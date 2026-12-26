@@ -1,7 +1,6 @@
 //! Accepted requests reserve their own terminal cell until it is delivered.
 
 use super::{Bssid, StaCommand, StaDisconnectReason};
-use oer_protocols_ieee80211_core_arbiter::AbsenceRefusal;
 
 use core::{fmt, marker::PhantomData};
 use oer_protocols_radio_contracts_installation::{PoolPath, Root};
@@ -156,7 +155,6 @@ pub enum BackgroundScanEnd {
     /// A dwell deadline cannot be represented. The terminal is delivered
     /// after restoring the connected link's receive configuration.
     DeadlineOverflow,
-    AbsenceRefused(AbsenceRefusal),
     CancelledAbsences,
     LinkEnded(StaDisconnectReason),
 }

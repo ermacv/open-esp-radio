@@ -19,8 +19,7 @@ use super::STA_RESPONSE_TIMEOUT;
 ///
 /// This 160-ms cadence comes from hardware-qualified open STA testing, not
 /// from a recovered vendor timer body. It remains explicit so
-/// later blob comparison can replace one policy value without changing the
-/// executor loop.
+/// later blob comparison can replace one policy value alone.
 pub struct StaAssociationRetrySchedule;
 
 impl StaAssociationRetrySchedule {
@@ -73,38 +72,34 @@ pub enum StaAssociationFailure {
 
 /// Result of observing a management frame.
 #[derive(Debug)]
-#[must_use = "retain the active association or deliver its terminal"]
+#[must_use]
 pub enum StaAssociationEvent {
-    Irrelevant(StaAssociationRuntime),
-    Associated { response: AssociationResponse },
-    Failed { failure: StaAssociationFailure },
-}
-
-/// What the association asks of its executor at one instant.
-#[derive(Debug)]
-#[must_use = "retain the active association or deliver its terminal"]
-pub enum StaAssociationPoll {
-    Idle(StaAssociationRuntime),
-    /// Send this Association Request now.
-    Transmit {
-        runtime: StaAssociationRuntime,
-        attempt: StaAssociationAttempt,
+    /// It goes on, changed or not.
+    Going,
+    Associated {
+        response: AssociationResponse,
     },
     Failed {
         failure: StaAssociationFailure,
     },
 }
 
-/// Allocation-free owner of one ordinary STA Association epoch.
-///
-/// A target executor polls it with the time, transmits the request it asks
-/// for, reports every completed RX descriptor and supplies extracted
-/// management frames, and waits until [`Self::next_deadline`] or the next
-/// frame. Polling and RX consume this owner: only an active result returns
-/// it, so a terminal cannot be polled or delivered twice. This type owns
-/// the one-second deadline, retransmission cadence,
-/// management sequence consumption and terminal response policy; it does not
-/// own timers, DMA or MAC registers.
+/// What the association asks for at one instant.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use]
+pub enum StaAssociationPoll {
+    Idle,
+    /// Send this Association Request now.
+    Transmit(StaAssociationAttempt),
+    Failed {
+        failure: StaAssociationFailure,
+    },
+}
+
+/// The association of a join: its requests, their deadline and what ends it. It changes where it
+/// lies: it is asked at each instant for the request that is due, takes each management frame of the
+/// access point, and names the instant at which it is to be asked next
+/// ([`Self::next_deadline`]). Behind its success or its failure nothing more is asked of it.
 ///
 /// SOURCE(esp32s31): complete `libnet80211.a[ieee80211_sta.o]::
 /// ieee80211_sta_new_state` Association branch arms the 1,000-ms state timer.
@@ -112,7 +107,6 @@ pub enum StaAssociationPoll {
 /// and remains isolated in [`StaAssociationRetrySchedule`] pending recovery of
 /// the vendor timer body.
 #[derive(Debug)]
-#[must_use = "retain this association until its terminal or cancel it"]
 pub struct StaAssociationRuntime {
     local: OwnAddress,
     bssid: Bssid,
@@ -128,7 +122,7 @@ enum AssociationStage {
     Returned(RequestEpoch),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 struct RequestEpoch {
     start: Instant,
     deadline: Instant,
@@ -184,13 +178,12 @@ impl StaAssociationRuntime {
     /// Advance to `now`: expire the epoch started at construction and its
     /// one-second deadline, or say when the retry schedule calls for a new
     /// request.
-    pub fn poll(mut self, now: Instant) -> StaAssociationPoll {
-        if let AssociationStage::Comeback(epoch) = self.stage {
+    pub fn poll(&mut self, now: Instant) -> StaAssociationPoll {
+        if let AssociationStage::Comeback(epoch) = &self.stage {
             if now < epoch.start {
-                self.stage = AssociationStage::Comeback(epoch);
-                return StaAssociationPoll::Idle(self);
+                return StaAssociationPoll::Idle;
             }
-            self.stage = AssociationStage::Returned(epoch);
+            self.stage = AssociationStage::Returned(*epoch);
         }
         let epoch = match &mut self.stage {
             AssociationStage::Initial(epoch)
@@ -206,12 +199,9 @@ impl StaAssociationRuntime {
         match StaAssociationRetrySchedule::offset(ordinal) {
             Some(offset) if now >= epoch.next_deadline() => {
                 epoch.sent = ordinal;
-                StaAssociationPoll::Transmit {
-                    runtime: self,
-                    attempt: StaAssociationAttempt { ordinal, offset },
-                }
+                StaAssociationPoll::Transmit(StaAssociationAttempt { ordinal, offset })
             }
-            _ => StaAssociationPoll::Idle(self),
+            _ => StaAssociationPoll::Idle,
         }
     }
 
@@ -238,13 +228,13 @@ impl StaAssociationRuntime {
 
     /// Classify one extracted management frame for the selected peer,
     /// received at `now`.
-    pub fn observe_management_frame(self, frame: &[u8], now: Instant) -> StaAssociationEvent {
+    pub fn observe_management_frame(&mut self, frame: &[u8], now: Instant) -> StaAssociationEvent {
         if let Some(disconnect) = parse_sta_disconnect(frame, self.local, self.bssid) {
-            return self.fail(StaAssociationFailure::PeerDisconnect(disconnect));
+            return Self::fail(StaAssociationFailure::PeerDisconnect(disconnect));
         }
         let Some(response) = parse_association_response(frame, self.local.get(), self.bssid.get())
         else {
-            return StaAssociationEvent::Irrelevant(self);
+            return StaAssociationEvent::Going;
         };
         if response.status_code == StatusCode::REFUSED_TEMPORARILY
             && let Some(comeback) = response.association_comeback
@@ -252,12 +242,12 @@ impl StaAssociationRuntime {
             return self.come_back(comeback, now);
         }
         if response.status_code != StatusCode::SUCCESS {
-            return self.fail(StaAssociationFailure::Rejected {
+            return Self::fail(StaAssociationFailure::Rejected {
                 status_code: response.status_code,
             });
         }
         if !response.matches_security(self.security) {
-            return self.fail(StaAssociationFailure::SecurityModeMismatch);
+            return Self::fail(StaAssociationFailure::SecurityModeMismatch);
         }
         StaAssociationEvent::Associated { response }
     }
@@ -270,9 +260,9 @@ impl StaAssociationRuntime {
     ///
     /// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_sta.o]::
     /// sta_recv_assoc` and `sta_assoc_comeback`.
-    fn come_back(mut self, comeback: ComebackTime, now: Instant) -> StaAssociationEvent {
+    fn come_back(&mut self, comeback: ComebackTime, now: Instant) -> StaAssociationEvent {
         if !matches!(self.stage, AssociationStage::Initial(_)) || comeback > MAXIMUM_COMEBACK {
-            return self.fail(StaAssociationFailure::ComebackRefused { comeback });
+            return Self::fail(StaAssociationFailure::ComebackRefused { comeback });
         }
         // The checked comeback is at most 5000 TUs; widening before the
         // fixed margin/product preserves its exact value.
@@ -280,17 +270,17 @@ impl StaAssociationRuntime {
         let wait = ComebackTime::new(comeback.get().saturating_add(COMEBACK_MARGIN_TU))
             .span::<oer_portable_time_values::Monotonic>();
         let Some(until) = now.checked_add(wait) else {
-            return self.fail(StaAssociationFailure::DeadlineOverflow);
+            return Self::fail(StaAssociationFailure::DeadlineOverflow);
         };
         let epoch = match RequestEpoch::new(until) {
             Ok(epoch) => epoch,
-            Err(error) => return self.fail(error),
+            Err(error) => return Self::fail(error),
         };
         self.stage = AssociationStage::Comeback(epoch);
-        StaAssociationEvent::Irrelevant(self)
+        StaAssociationEvent::Going
     }
 
-    fn fail(self, failure: StaAssociationFailure) -> StaAssociationEvent {
+    const fn fail(failure: StaAssociationFailure) -> StaAssociationEvent {
         StaAssociationEvent::Failed { failure }
     }
 }

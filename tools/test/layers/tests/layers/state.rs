@@ -691,19 +691,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Arbiter.next_id",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Lease.access_point",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.absence",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::StationPlaceReturns.lease",
+        "protocols/ieee80211/core/arbiter/src/lib.rs::Visit.access_point",
         "758/17",
     ),
     (
@@ -731,35 +719,11 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.confirmation",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.report",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.rsn",
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.fault",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.management",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.management",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Handshake.supplicant",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::NewConnection.confirmation",
         "758/17",
     ),
     (
@@ -771,39 +735,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.absence",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.absence_place",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.epoch",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.place",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.absence",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.absence_place",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.epoch",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::TransitionContext.place",
         "758/17",
     ),
     (

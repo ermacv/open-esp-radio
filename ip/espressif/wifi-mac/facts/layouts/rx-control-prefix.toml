@@ -34,10 +34,9 @@ access = "owned"
 
 [[layout.bytes.fields]]
 name = "RATE"
-values = [{ name = "OFDM_48M", value = 0x08 }, { name = "OFDM_24M", value = 0x09 }, { name = "OFDM_12M", value = 0x0a }, { name = "OFDM_6M", value = 0x0b }, { name = "OFDM_54M", value = 0x0c }, { name = "OFDM_36M", value = 0x0d }, { name = "OFDM_18M", value = 0x0e }, { name = "OFDM_9M", value = 0x0f }]
 bits = "4:0"
 writer = "hardware"
-description = "The PHY rate code; for 802.11b the transmission rate, otherwise the RATE field of the L-SIG, its bit R1 in bit 0: the values name the OFDM rates of IEEE 802.11-2020 Table 17-6. SOURCE: ESP_WIFI_SYS_S31_RXCTRL (esp_wifi_he_types.h:180), IEEE80211_L_SIG_RATE."
+description = "The rate's code, one of the non-HT codes of PLCP1%s.RATE, which names them for both directions: for 802.11b the transmission rate, otherwise the RATE field of the L-SIG, its bit R1 in bit 0 (IEEE 802.11-2020 Table 17-6). An HT or an HE PPDU's L-SIG says 6 Mb/s whatever its own rate is, which HE_SIGA1 and HE_SIGA2 say. SOURCE: ESP_WIFI_SYS_S31_RXCTRL (esp_wifi_he_types.h:180), IEEE80211_L_SIG_RATE, HW_WIFIMAC_RX_RATE_CODES_20261225."
 
 [[layout.bytes.fields]]
 name = "SIG_MODE"
@@ -260,7 +259,7 @@ naming = "descriptive"
 
 [[review]]
 entity = "WIFI_RX_CONTROL_PREFIX.RATE.RATE"
-sources = ["ESP_WIFI_SYS_S31_RXCTRL", "IEEE80211_L_SIG_RATE"]
+sources = ["ESP_WIFI_SYS_S31_RXCTRL", "IEEE80211_L_SIG_RATE", "HW_WIFIMAC_RX_RATE_CODES_20261225"]
 provenance = "reviewed"
 accuracy = "exact"
 completeness = "complete"

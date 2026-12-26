@@ -375,7 +375,9 @@ fn disabled_returns_both_deferred_frame_owners_at_finish() {
                 State::Leave(ref leave) if leave.step == LeaveStep::Disabled
             ));
             assert_eq!(world.frames.len(), before);
-            let _places = world.station.finish(StaDisconnectReason::Requested);
+            world
+                .station
+                .finish(StaDisconnectReason::Requested, world.arbiter);
             let DeferredEapol::Both { message3, group } = world.station.take_deferred() else {
                 panic!("disable must return both affine owners")
             };
@@ -603,11 +605,7 @@ fn retained_security_ies_fail_with_the_same_cause_during_the_initial_handshake()
         let State::Handshake(handshake) = &mut world.station.state else {
             panic!()
         };
-        handshake
-            .supplicant
-            .as_mut()
-            .unwrap()
-            .invalidate_security_ies_for_test();
+        handshake.supplicant.invalidate_security_ies_for_test();
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
         assert!(!world.station.is_connected());
         assert!(world.take().contains(&Seen::Notify(StaNotice::Disconnected(

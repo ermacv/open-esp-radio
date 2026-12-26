@@ -1,5 +1,5 @@
 use oer_protocols_ieee80211_contracts_lower_mac::*;
-use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, LeasePlace};
+use oer_protocols_ieee80211_core_arbiter::StationPlaces;
 use oer_protocols_ieee80211_core_datapath::engine::{STATION_COMMANDS, StationTickets};
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     StaConfig, StaTypes, Station, StationResources, StationRoom,
@@ -93,8 +93,7 @@ impl<'id> StaTypes for Types<'id> {
 fn construct<'p, 'id, const G: usize>(
     room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps, Callbacks>>,
     config: StaConfig<Caps, Callbacks>,
-    place: LeasePlace<'id>,
-    absence: AbsencePlace<'id>,
+    places: StationPlaces<'id>,
 ) -> (
     oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, Caps, Callbacks>>,
     oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>,
@@ -103,8 +102,7 @@ fn construct<'p, 'id, const G: usize>(
         room,
         config,
         StationResources {
-            place,
-            absence_place: absence,
+            places,
             permits: oer_protocols_ieee80211_core_roles_sta::machine::StationPermits {
                 tickets: StationTickets::of([(); STATION_COMMANDS]),
                 block: Block([0; 512]),
@@ -134,6 +132,6 @@ impl oer_protocols_ieee80211_core_roles_sta::machine::StaCallbacks for Callbacks
 
 #[test]
 fn a_station_builds_from_its_places_and_one_group_key() {
-    let constructor: fn(_, _, _, _) -> _ = construct::<1>;
+    let constructor: fn(_, _, _) -> _ = construct::<1>;
     core::hint::black_box(constructor);
 }

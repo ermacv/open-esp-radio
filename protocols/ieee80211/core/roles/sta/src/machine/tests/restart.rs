@@ -7,33 +7,39 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         let (mut world, _) = wpa2_connected::<2>(mint);
         let nonce_calls = world.station.config.callbacks.nonce_calls;
         assert!(nonce_calls > 0);
-        let previous_epoch = world.station.epoch;
-        let previous_lease = world.station.lease.id();
+        let previous_epoch = world.station.epochs.current();
         // The service takes the link back before the station finishes.
         world.unlink();
         world.port_stopped();
         world.arbiter.ends(ArbiterEnd::Stopped);
-        let mut places = world.station.finish(StaDisconnectReason::Requested);
+        world
+            .station
+            .finish(StaDisconnectReason::Requested, world.arbiter);
         while let Some(action) = world.arbiter.poll_action(at(50)) {
             if let ArbiterAction::Station(notice) = action {
-                places.returned(notice);
+                world.input(at(50), StaInput::Arbiter(notice));
             }
         }
         let mut permits = None;
+        let mut notices = Vec::new();
         while let Some(output) = world.station.poll_output() {
-            if let StaFinalOutput::Permits(whole) = output {
-                permits = Some(whole);
+            match output {
+                StaFinalOutput::Permits(whole) => permits = Some(whole),
+                StaFinalOutput::Notify(notice) => notices.push(notice),
+                StaFinalOutput::CommandCompleted(_) => {}
             }
         }
         let permits = permits.expect("nothing is on its way");
-        let places = places.whole().ok().unwrap();
         world.arbiter.begins(channel(6));
         world.port.on = channel(6);
         world.port.moves = PortMoves::Rests;
-        let (deferred, notice) = world.station.restart(places, permits);
+        assert_eq!(
+            notices,
+            [StaNotice::Disconnected(StaDisconnectReason::Requested)]
+        );
+        let deferred = world.station.rested().ok().unwrap().restart(permits);
         assert_eq!(world.station.config.callbacks.nonce_calls, nonce_calls);
         assert!(matches!(deferred, DeferredEapol::Empty));
-        assert!(notice.is_none());
         world.take();
         // The port's stop was the end of the last run's keys, its receive
         // rule and its HE association: the restarted station owes nothing
@@ -46,8 +52,7 @@ fn a_finished_station_restarts_in_place_idle_and_connects_at_once() {
         assert!(matches!(world.station.state, State::Idle));
         world.command(at(53), 1000, StaCommand::Connect).unwrap();
         world.run(at(53));
-        assert_ne!(world.station.epoch, previous_epoch);
-        assert_ne!(world.station.lease.id(), previous_lease);
+        assert_ne!(world.station.epochs.current(), previous_epoch);
         world.advance();
         world.receive(at(66), &wpa2_beacon());
         world.advance();
@@ -94,7 +99,16 @@ fn a_finished_station_gives_its_permits_once_its_frame_ended() {
         assert_eq!(world.losses.built, 1);
         let probe = world.submitted.pop().unwrap();
         world.port_stopped();
-        let _places = world.station.finish(StaDisconnectReason::Requested);
+        world
+            .station
+            .finish(StaDisconnectReason::Requested, world.arbiter);
+        // Its places come home, so its permits alone are waited for.
+        world.arbiter.ends(ArbiterEnd::Stopped);
+        while let Some(action) = world.arbiter.poll_action(at(0)) {
+            if let ArbiterAction::Station(notice) = action {
+                world.input(at(0), StaInput::Arbiter(notice));
+            }
+        }
         fn permits<'id>(world: &mut World<'id>) -> Option<StationPermits<Types<'id>, Caps>> {
             while let Some(output) = world.station.poll_output() {
                 if let StaFinalOutput::Permits(permits) = output {
@@ -103,9 +117,21 @@ fn a_finished_station_gives_its_permits_once_its_frame_ended() {
             }
             None
         }
+        let out = |world: &mut World<'_>| match world.station.rested() {
+            Ok(_) => None,
+            Err(NotRested::Out(out)) => {
+                assert_eq!((out.lease, out.absence), (PlaceAt::Home, PlaceAt::Home));
+                Some(out.permits)
+            }
+            Err(NotRested::Runs) => panic!("it is finished"),
+        };
         assert!(permits(&mut world).is_none(), "the probe has the block");
+        assert_eq!(out(&mut world), Some(PermitsAt::Out));
         world.end_transmission(at(1), probe, FrameEnd::NotAcknowledged);
+        // They are home, and nobody took them.
+        assert_eq!(out(&mut world), Some(PermitsAt::Owed));
         let whole = permits(&mut world).expect("each came back");
+        assert_eq!(out(&mut world), None, "it may restart");
         assert_eq!(whole.block.0.len(), BLOCK);
         assert!(permits(&mut world).is_none(), "once");
     });

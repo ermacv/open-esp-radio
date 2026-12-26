@@ -19,10 +19,9 @@ fn assert_scan_overflow(world: &mut World<'_>, now: Instant) {
             .is_some_and(|link| link.carrying == Carrying::Carrying)
     );
     assert_eq!(world.arbiter.channel(), Some(channel(6)));
-    assert!(world.station.absence.is_none());
-    assert!(world.station.absence_place.is_some());
+    assert!(world.station.absence.is_home());
     assert!(world.station.courier.may_receive());
-    assert!(matches!(world.station.lease, Held::Lease(_)));
+    assert!(matches!(world.station.lease, LeaseRight::Stays(_)));
     assert!(world.station.poll_deadline().is_none());
     assert!(poll!(world, now).is_none());
     assert!(world.arbiter.poll_action(now).is_none());
@@ -150,7 +149,7 @@ fn late_authentication_terminal_overflow_finishes_connect_once_with_all_credits(
             ]
         );
         assert!(world.frames.is_empty());
-        assert!(world.station.place.is_some());
+        assert!(matches!(world.station.lease, LeaseRight::Home(_)));
         assert!(poll!(world, late).is_none());
         assert!(world.station.poll_deadline().is_none());
     });
@@ -192,7 +191,7 @@ fn handshake_deadline_overflow_finishes_connect_without_sending_eapol() {
             );
             assert!(world.eapol.is_empty());
             assert!(matches!(world.station.state, State::Idle));
-            assert!(world.station.place.is_some());
+            assert!(matches!(world.station.lease, LeaseRight::Home(_)));
             assert!(world.no_keys());
             assert!(world.station.poll_deadline().is_none());
             assert!(poll!(world, late).is_none());

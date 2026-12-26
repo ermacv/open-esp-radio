@@ -8,7 +8,7 @@ One group key:
 ```
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/resources.rs"));
 fn main() {
-let constructor: fn(_, _, _, _) -> _ = construct::<1>;
+let constructor: fn(_, _, _) -> _ = construct::<1>;
 core::hint::black_box(constructor);
 }
 ```
@@ -18,7 +18,7 @@ No group key:
 ```compile_fail,E0080
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/resources.rs"));
 fn main() {
-let constructor: fn(_, _, _, _) -> _ = construct::<0>;
+let constructor: fn(_, _, _) -> _ = construct::<0>;
 core::hint::black_box(constructor);
 }
 ```
