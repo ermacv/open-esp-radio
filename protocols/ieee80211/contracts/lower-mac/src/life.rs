@@ -64,7 +64,8 @@ right!(
 );
 right!(
     /// The controller's half of a run: what opens the gate
-    /// ([`ShutGate::open`](crate::ShutGate::open)) and what asks anything
+    /// ([`ShutGate::open`](crate::ShutGate::open)), what lets an interface's data flow, whose
+    /// writes of keys, agreements and rules a stopped radio would lose, and what asks anything
     /// of the running radio. A confirmed start or retune gives one beside
     /// [`Running`], and nothing else makes one: a retune takes both, so
     /// while a retune is asked, runs or failed the gate is not opened.
@@ -205,15 +206,26 @@ pub const fn forge<'id>() -> (PortKey<'id>, Stopped<'id>, StopRight<'id>) {
     )
 }
 
-/// Why a start or a retune did not make the radio run.
+/// Which level a start failed at, in the order they come up. What was observed is in the
+/// diagnostic record of the level's owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StartFailure {
-    /// The PHY's step failed: the channel was not tuned.
-    Phy,
-    /// The MAC did not become ready (its cold handshake).
-    MacReadiness,
-    /// The start did not end within its bound.
-    Bound,
+    /// The radio did not come up: there was no MAC to start.
+    Radio,
+    /// The MAC did not become ready.
+    Mac,
+    /// The first channel was not tuned.
+    Channel,
+}
+
+/// Which level a retune failed at. The radio's own is none of them: it is up while the radio runs,
+/// and what fails in it asks for a stop.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RetuneCause {
+    /// The MAC did not go quiet: the channel was not touched.
+    Mac,
+    /// The new channel was not tuned.
+    Channel,
 }
 
 /// A start's poll.
@@ -233,7 +245,7 @@ pub enum StartPoll<'id> {
 pub struct StartFailed<'id> {
     /// The radio's position: stopped.
     pub stopped: Stopped<'id>,
-    /// Why the start failed.
+    /// The level it failed at.
     pub cause: StartFailure,
 }
 
@@ -253,8 +265,8 @@ pub enum RetunePoll<'id> {
 pub struct RetuneFailure<'id> {
     /// The radio's position: a failed retune.
     pub failed: RetuneFailed<'id>,
-    /// Why the retune failed.
-    pub cause: StartFailure,
+    /// The level it failed at.
+    pub cause: RetuneCause,
 }
 
 /// A stop's poll. A stop always ends.

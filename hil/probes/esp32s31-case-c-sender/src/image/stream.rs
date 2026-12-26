@@ -292,7 +292,7 @@ impl Source<'_> {
         tx: &mut Transmit<'_, '_, '_, '_, '_, '_, K>,
         now: oer_portable_time_values::Instant,
     ) -> Took {
-        let Ok(front) = self.plane.may_lend(tx, |_| true, self.queue) else {
+        let Ok(front) = self.plane.may_lend(tx, &QueueSet::ALL, self.queue) else {
             return Took::Waits;
         };
         let Ok(mut room) = tx.lend(self.queue.id().list(), front) else {

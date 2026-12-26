@@ -39,7 +39,6 @@ pub use oer_soc_espressif_esp32s31_pac::{
 };
 
 pub use crate::radio::ieee80211::registers::WifiRxCsiControlMask;
-pub use crate::radio::ieee80211::station_wake::StaTbttScheduleError;
 
 pub use crate::radio::modem::values::{
     CoexTimerClientValue, CoexTimerPtiValue, PhyForcedPowerIndex,

@@ -44,6 +44,7 @@ use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
 use super::keys::{EmptyKeyRoom, erased};
 use super::part::{AccessPointParts, Data, Has, HasClientLane, OnAir, Part, SaysHow, on_air};
 use super::radio::{Air, Announced, Leaves, Stays};
+use super::room::{RoomOf, Roomed};
 use super::station::{
     Behind, Done, EmptyRooms, Following, FrameEnd, FrameKeys, FramePlace, GivenFrame, Keys, Place,
     StopPlace, Then, TicketOf, Unsent, erased_word,
@@ -486,6 +487,12 @@ enum ClientPlace<T> {
     Reads(T, Option<ClientReading>),
 }
 
+/// The places of what a client's controller asked and what has not ended.
+struct ClientCell<T: AccessPointTickets> {
+    command: ClientPlace<T::Client>,
+    query: Place<T::Query>,
+}
+
 /// The place of a frame, whom it is for, and the places of its keys that are empty again.
 struct FrameCell<T, B, const CLIENTS: usize> {
     to: FrameTo<CLIENTS>,
@@ -495,7 +502,9 @@ struct FrameCell<T, B, const CLIENTS: usize> {
 
 /// The commands of an access point that were taken and have not ended, a place a ticket. What a
 /// command does lies with what it changes.
-pub struct AccessPointLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
+///
+/// What it has a client lies in a place of its own each, so that no frame has them all.
+pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
     frames: [FrameCell<T::Bss, B, CLIENTS>; GIVEN_FRAMES],
     pub(super) bss: BssIs<K>,
     start: Place<Started<T::Bss, K>>,
@@ -504,17 +513,33 @@ pub struct AccessPointLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: 
     /// How many switches were ordered, wrapping: it tells an announcement from the next.
     orders: u32,
     stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
-    clients: [ClientPlace<T::Client>; CLIENTS],
-    queries: [Place<T::Query>; CLIENTS],
+    clients: [Occupied<'r, ClientCell<T>>; CLIENTS],
 }
 
-impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K, CLIENTS> {
-    /// No command, in `place`.
+/// The places of an [`AccessPointLane`] and of its clients.
+pub struct AccessPointLaneRoom<'r, T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
+    lane: MaybeUninit<AccessPointLane<'r, T, B, K, CLIENTS>>,
+    clients: [MaybeUninit<ClientCell<T>>; CLIENTS],
+}
+
+impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> Roomed
+    for AccessPointLane<'r, T, B, K, CLIENTS>
+{
+    type Room = AccessPointLaneRoom<'r, T, B, K, CLIENTS>;
+    const EMPTY: Self::Room = AccessPointLaneRoom {
+        lane: MaybeUninit::uninit(),
+        clients: [const { MaybeUninit::uninit() }; CLIENTS],
+    };
+}
+
+impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, T, B, K, CLIENTS> {
+    /// No command, in `room`.
     // Of its own, so that the frames of an engine's making do not add up in one.
     #[inline(never)]
-    pub(super) fn new(place: &mut MaybeUninit<Self>) -> Occupied<'_, Self> {
+    pub(super) fn new(room: &'r mut RoomOf<Self>) -> Occupied<'r, Self> {
+        let AccessPointLaneRoom { lane, clients } = room;
         Occupied::fill(
-            place,
+            lane,
             Self {
                 frames: [const {
                     FrameCell {
@@ -529,8 +554,13 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
                 switch: Place::Free,
                 orders: 0,
                 stop: StopPlace::Free,
-                clients: [const { ClientPlace::Free }; CLIENTS],
-                queries: [const { Place::Free }; CLIENTS],
+                clients: clients.each_mut().map(|place| {
+                    let empty = ClientCell {
+                        command: ClientPlace::Free,
+                        query: Place::Free,
+                    };
+                    Occupied::fill(place, empty)
+                }),
             },
         )
     }
@@ -629,14 +659,9 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
             && matches!(self.start, Place::Free)
             && matches!(self.protection, Place::Free)
             && matches!(self.switch, Place::Free)
-            && self
-                .clients
-                .iter()
-                .all(|place| matches!(place, ClientPlace::Free))
-            && self
-                .queries
-                .iter()
-                .all(|place| matches!(place, Place::Free))
+            && self.clients.iter().all(|client| {
+                matches!(client.command, ClientPlace::Free) && matches!(client.query, Place::Free)
+            })
     }
 
     /// The place of a pairwise key of `client` is empty again. It is of a frame that is here;
@@ -662,7 +687,7 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
 }
 
 #[cfg(test)]
-impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K, CLIENTS> {
+impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'_, T, B, K, CLIENTS> {
     /// What lies in each place, for the search that merges equal states.
     pub(super) fn key(&self) -> std::string::String {
         let frames = self.frames.each_ref().map(|cell| {
@@ -676,8 +701,14 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<T, B, K,
                 FramePlace::Refused(_, why, _, behind) => std::format!("{why:?} {behind:?}"),
             }
         });
-        let clients = self.clients.each_ref().map(core::mem::discriminant);
-        let queries = self.queries.each_ref().map(core::mem::discriminant);
+        let clients = self
+            .clients
+            .each_ref()
+            .map(|client| core::mem::discriminant(&client.command));
+        let queries = self
+            .clients
+            .each_ref()
+            .map(|client| core::mem::discriminant(&client.query));
         let stop = core::mem::discriminant(&self.stop);
         let bss = match &self.bss {
             BssIs::Nothing => std::string::String::new(),
@@ -710,7 +741,7 @@ macro_rules! step {
             'id: 'r,
             P: EnginePort<'id, PEERS, BYTES, FRAMES>,
             S,
-            T: AccessPointTickets,
+            T: AccessPointTickets + 'r,
             N: Network<P::Room, P::Lent, PEERS, MSDU>,
             R: Rates<'id, P::Caps>,
             E: EventSink<DataEvent>,
@@ -735,7 +766,7 @@ macro_rules! step {
             S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
                 + Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
                 + Has<GroupPeer<'id, P, GROUPS>>
-                + HasClientLane<T, P::Block, P::Caps, CLIENTS>,
+                + HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>,
             P::Ack: Copy,
             P::BlockAck: Copy,
             P::Denial: Copy,
@@ -951,7 +982,7 @@ step! {
                 (ClientPlace::Reads(ticket, reads), false)
             }
         };
-        *client.index().slot(&mut engine.parts.lane().clients) = place;
+        client.index().slot(&mut engine.parts.lane().clients).command = place;
         if unlinks {
             return steps!(unlink(engine, turn, client));
         }
@@ -962,7 +993,7 @@ step! {
     fn take_query(engine, turn, command: QueryCommand<T::Query, CLIENTS>) -> Rest {
         let QueryCommand { client, ticket, word } = command;
         let QueryWord { transaction, how } = word;
-        *client.index().slot(&mut engine.parts.lane().queries) = Place::Taken(ticket);
+        client.index().slot(&mut engine.parts.lane().clients).query = Place::Taken(ticket);
         let access_point = clients!(engine);
         if access_point.data == Data::Flowing {
             access_point.query_is(client, Query::Waits(transaction, how));
@@ -1145,7 +1176,7 @@ macro_rules! ends {
             'id: 'r,
             P: EnginePort<'id, PEERS, BYTES, FRAMES>,
             S,
-            T: AccessPointTickets,
+            T: AccessPointTickets + 'r,
             const PEERS: usize,
             const CLIENTS: usize,
             const LENT: usize,
@@ -1163,7 +1194,7 @@ macro_rules! ends {
         where
             S: Has<Clients<'r, 'id, P, CLIENTS, AGREEMENTS, STAGING, WINDOW>>
                 + Has<GroupPeer<'id, P, GROUPS>>
-                + HasClientLane<T, P::Block, P::Caps, CLIENTS>,
+                + HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>,
         $body
     )*};
 }
@@ -1177,7 +1208,7 @@ ends! {
         }
         let lane = engine.parts.lane();
         for client in Client::every() {
-            let place = client.index().slot(&mut lane.clients);
+            let place = &mut client.index().slot(&mut lane.clients).command;
             let (ticket, word) = match core::mem::replace(place, ClientPlace::Free) {
                 ClientPlace::Free => continue,
                 ClientPlace::Linked(ticket, done, room) => {
@@ -1211,7 +1242,7 @@ ends! {
                 }
                 Query::Nothing => FrameEnd::NotSent(Unsent::Stopped),
             };
-            let place = client.index().slot(&mut engine.parts.lane().queries);
+            let place = &mut client.index().slot(&mut engine.parts.lane().clients).query;
             if let Some(ticket) = place.give() {
                 clients!(engine).query_is(client, Query::Nothing);
                 return Some(QueryEnd { client, ticket, end });

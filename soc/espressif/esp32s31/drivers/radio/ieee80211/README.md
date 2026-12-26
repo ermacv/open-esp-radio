@@ -70,10 +70,11 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   (`MacSeen::listen`), the first of a stop closes it, and a port let go closes it by the guard. A
   port that polls its MAC has none (`NoHandler`).
 - **The enables of the MAC's two banks** are the MAC's own: the run's start clears what stands and
-  enables the causes that the handler serves, its halt closes both. The power bank's enable is
-  held as a guard of two states, `Masked` and `Unmasked`, whose drop masks every source.
+  enables the causes that the handler serves, its halt closes both. The power bank stays closed:
+  its one cause is the station's beat, which nobody starts yet. Its owner holds the enable as a
+  guard of two states, `Masked` and `Unmasked`, whose drop masks every source (`power`).
 - **The MAC's run** (`run::MacRun`) is a place that holds the MAC's
-  registers and the power bank, open. `now` lends the view
+  registers. `now` lends the view
   of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume`;
   `Out`, a MAC that did not go idle.
   - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so
@@ -81,12 +82,14 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
     (`NothingOut`), which the shut gate's view, the transmit half's answer
     (`TxAir::nothing_out`) make; a run whose opening gave its queues up
     (`NoTransmit`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
-  - `halt` ends the run from any state: the station's TBTT and TSF and the
-    access point's TSF stopped, the power bank masked, the MAC's own banks closed and
+  - `halt` ends the run from any state: the MAC's timers stopped (the station's
+    TBTT and TSF, the access point's TSF), its own banks closed and
     cleared, the MAC asked to stop. It takes the handler's closed line as the proof that nobody
     is entered.
     The MAC goes to the radio's domain, whose reset of its block ends every
     stop.
+  - The timers lie outside the reset of the MAC's block. So the registers of a MAC whose core is
+    open stop them where they are let go without a halt.
   - The module's page lists every word a run switches on with what switches it
     off, and what stays.
 - **The link** (`link`) is what the port asks of the radio's session, on the

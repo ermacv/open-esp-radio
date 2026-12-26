@@ -54,7 +54,7 @@ use crate::aggregate::PpduLimit;
 use crate::cost::aggregate_air;
 use crate::engine::Peer;
 use crate::events::{DataEvent, DataLoss};
-use crate::names::{PeerOf, QueueOf};
+use crate::names::{PeerOf, PeerSet, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{QueueId, QueueSet, TxList};
@@ -451,7 +451,7 @@ impl<X> Linked<X> {
     pub(crate) fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        bars: impl Fn(QueueId<PEERS>) -> bool,
+        rivals: &QueueSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Result<FrontLength, Waits>
     where
@@ -464,11 +464,11 @@ impl<X> Linked<X> {
         // that the next chain is ready at the end of this one. Another queue
         // of its category with frames that wait, or that are being written, has the
         // next chain.
-        let mut others = engaged(port, queue.category());
-        others.remove(queue);
+        let mut others = rivals.each_of(queue.category());
+        let barred = others.any(|other| other != queue && engaged(port, other));
         let now = port.queue(queue.list());
         let lent = now.lent.get();
-        if others.each().any(bars)
+        if barred
             || now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid)
         {
             return Err(Waits::Queue);
@@ -1061,6 +1061,9 @@ pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     /// QoS and to the group. It goes on from link to link and from run to run.
     pub(crate) own: SequenceCounter,
     peers: Occupied<'r, [Linkage<X>; COUNT]>,
+    /// The places of the table that have a link: a walk goes over them alone, so that a pass costs
+    /// the peers that are linked. [`Self::link`] and [`Self::stop`] alone write it, with the place.
+    links: PeerSet<COUNT>,
     role: PhantomData<fn() -> I>,
 }
 
@@ -1084,6 +1087,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             generation: LinkSerial::BEFORE_ANY,
             own: SequenceCounter::new(SequenceNumber::ZERO),
             peers: Occupied::fill(room, const { [const { Linkage::Unlinked }; COUNT] }),
+            links: PeerSet::EMPTY,
             role: PhantomData,
         }
     }
@@ -1099,6 +1103,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// first run, at its ECWmin (IEEE Std 802.11-2020, 10.23.2.2).
     pub(crate) fn rest(&mut self) {
         self.windows = ByCategory::from_fn(|category| self.bss.edca.least(category));
+    }
+
+    /// The peers that are linked, in their order.
+    pub(crate) fn links(&self) -> impl Iterator<Item = PeerOf<I, COUNT>> + use<K, X, I, COUNT> {
+        self.links.each().map(PeerOf::of_index)
     }
 
     /// `peer`, when it is linked.
@@ -1135,7 +1144,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// The linked peer at `address`, with its link.
     pub(crate) fn at(&self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &PeerLink)> {
-        PeerOf::every().find_map(|peer| {
+        self.links().find_map(|peer| {
             let link = self.link_of(peer)?;
             (link.header.receiver() == address).then_some((peer, link))
         })
@@ -1236,7 +1245,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// The peer whose link is of the generation `serial`, while it holds.
     pub(crate) fn of_serial(&self, serial: LinkSerial) -> Option<(PeerOf<I, COUNT>, &Linked<X>)> {
-        PeerOf::every().find_map(|peer| {
+        self.links().find_map(|peer| {
             let linked = self.linked(peer)?;
             (linked.generation == serial).then_some((peer, linked))
         })
@@ -1271,6 +1280,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.generation = next;
         *peer.index().slot(&mut self.peers) =
             Linkage::Linked(Linked::new(link, self.generation, kept));
+        self.links.insert(peer.index());
     }
 
     /// The BSS's EDCA set is `edca` from now on: an access point's beacons
@@ -1313,6 +1323,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         E: EventSink<DataEvent>,
     {
         *peer.index().slot(&mut self.peers) = Linkage::Unlinked;
+        self.links.remove(peer.index());
         for tid in WmmUserPriority::ALL {
             withdraw_waiting(port, peer.queue(tid).id(), events, |_| {});
         }
@@ -1486,8 +1497,8 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// front is: `queue`'s link has it, one publication of an access category is laid
     /// behind the chain it has out, and the frame's sequence number lies
     /// inside its TID's window. What is lent counts as what is laid: it comes back as
-    /// frames, in their order. `bars` tells which other queues of the category hold it back
-    /// while a frame of theirs waits or is being written.
+    /// frames, in their order. A queue of `rivals`, another of the category, holds it back
+    /// while a frame of it waits or is being written.
     ///
     /// # Errors
     ///
@@ -1495,14 +1506,14 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        bars: impl Fn(QueueId<PEERS>) -> bool,
+        rivals: &QueueSet<PEERS>,
         queue: QueueOf<I, COUNT>,
     ) -> Result<FrontLength, Waits>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let linked = self.linked(queue.peer()).ok_or(Waits::Link)?;
-        linked.may_lend(port, bars, queue.id())
+        linked.may_lend(port, rivals, queue.id())
     }
 
     /// Lay the frame the network wrote in `room`, of `payload` octets behind its
@@ -1682,8 +1693,11 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
-        let waits = |queue: QueueId<1>| goes(queue.peer()).is_some();
-        publish_chosen(port, waits, choose, |port, queue| {
+        let mut waits = QueueSet::EMPTY;
+        if goes(crate::engine::ACCESS_POINT).is_some() {
+            waits.insert_all(crate::engine::ACCESS_POINT);
+        }
+        publish_chosen(port, &waits, choose, |port, queue| {
             let Some(order) = goes(queue.peer()) else {
                 return Attempt::Waits;
             };

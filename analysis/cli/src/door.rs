@@ -25,7 +25,8 @@ enum Format {
 #[derive(Clone, Copy, ValueEnum)]
 enum AbiArg {
     /// The RISC-V integer calling convention: a call keeps sp, gp, tp and
-    /// s0-s11.
+    /// s0-s11, and the words of the caller's frame below every address the
+    /// caller makes in it.
     RiscvInteger,
 }
 

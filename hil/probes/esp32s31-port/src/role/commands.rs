@@ -45,9 +45,12 @@ macro_rules! commands {
         }
 
         /// The interface's data flows.
-        pub(crate) fn flows<'r, 'e, 'p, 'id>(engine: &mut Engine<'r, 'e, 'p, 'id>) {
+        pub(crate) fn flows<'r, 'e, 'p, 'id>(
+            engine: &mut Engine<'r, 'e, 'p, 'id>,
+            live: &oer_protocols_ieee80211_contracts_lower_mac::LiveRunning<'id>,
+        ) {
             if let DataPlace::Rested(rested) = engine.data::<Part<'r, 'e, 'p, 'id>>() {
-                let _flowing = rested.flows();
+                let _flowing = rested.flows(live);
             }
         }
 

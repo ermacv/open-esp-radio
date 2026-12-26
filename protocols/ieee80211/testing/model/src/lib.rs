@@ -66,12 +66,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
     PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
     RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
-    RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal, Sent, SentOf,
-    Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
-    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
-    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs,
-    TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
-    ValueCommand, VifRole, Waiting,
+    RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal,
+    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
+    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
+    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort,
+    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -456,6 +456,8 @@ pub enum Part {
     NeedsStop,
     /// The lever: the MAC does not go idle before its reset.
     Busy,
+    /// The lever: the channel of the next move is not tuned.
+    Detuned,
     /// The lever: a start, a move and a stop answer "not yet".
     LifeHeld,
 }
@@ -465,7 +467,8 @@ pub enum Part {
 pub struct Parts(u16);
 
 impl Parts {
-    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::LifeHeld);
+    const LEVERS: u16 =
+        Self::bit(Part::Busy) | Self::bit(Part::Detuned) | Self::bit(Part::LifeHeld);
 
     const fn bit(part: Part) -> u16 {
         1 << part as u16
@@ -1328,6 +1331,22 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.counts.calls = self.counts.calls.saturating_add(1);
     }
 
+    /// A call that writes a link or an interface: the data flows by the proof of a run, so none comes
+    /// before a start is confirmed. One behind the stop's request finds what the stop took with it.
+    ///
+    /// # Panics
+    ///
+    /// The radio is stopped, or still starts: what is written there is lost in a port of a chip.
+    #[track_caller]
+    fn writes(&mut self) {
+        self.call();
+        assert!(
+            !matches!(self.phase, Phase::Stopped | Phase::Starting),
+            "a link or an interface is written of a radio that does not run: {:?}",
+            self.phase,
+        );
+    }
+
     /// Whoever polls with `cx` is woken by what comes next.
     fn waits(&self, cx: &Context<'_>) {
         if !self.has(Fault::WakesNobody) {
@@ -1548,9 +1567,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// Make the next start or retune fail with `failure`.
+    /// Make the next start fail with `failure`.
     pub const fn fail_start(&mut self, failure: StartFailure) {
         self.start_failure = Some(failure);
+    }
+
+    /// Make the next retune fail: its channel is not tuned.
+    pub const fn fail_retune(&mut self) {
+        self.parts.on(Part::Detuned);
     }
 
     /// The MAC does not go idle: a move over it fails, and a stop, which waits for no idle MAC,
@@ -2221,8 +2245,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.waits(cx);
             return Ok(RetunePoll::Pending(retuning));
         }
-        let busy = self.parts.has(Part::Busy).then_some(StartFailure::Bound);
-        if let Some(cause) = self.start_failure.take().or(busy) {
+        // The MAC goes quiet before the channel is touched.
+        let busy = self.parts.has(Part::Busy).then_some(RetuneCause::Mac);
+        let detuned = self
+            .parts
+            .has(Part::Detuned)
+            .then_some(RetuneCause::Channel);
+        if let Some(cause) = busy.or(detuned) {
+            self.parts.off(Part::Detuned);
             // The radio does not run; its stop takes it down.
             self.phase = Phase::RetuneFailed;
             return Err(RetuneFailure {
@@ -2809,7 +2839,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         peer: IndividualAddress,
         key: &Ccmp128Key,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Pairwise(slot.at());
         self.key_written::<I>(place);
         let key = match self.has(Fault::KeyUnwritten) {
@@ -2825,7 +2855,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _token: Sealed,
         key: &InstalledPairwise<'id, I>,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Pairwise(key.at());
         self.key_written::<I>(place);
         self.set_pairwise::<I>(key.at(), None);
@@ -2840,7 +2870,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         key_id: GroupKeyId,
         key: &Ccmp128Key,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Group(slot.at());
         self.key_written::<I>(place);
         let key = *key.as_bytes();
@@ -2853,7 +2883,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         _token: Sealed,
         installed: &InstalledGroup<'id, I>,
     ) {
-        self.call();
+        self.writes();
         let place = ChainKey::Group(installed.at());
         self.key_written::<I>(place);
         self.set_group::<I>(installed.at(), None);
@@ -2867,7 +2897,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
         slot: &AgreementSlot<'id, I>,
         agreement: &SupportedBlockAck<Self::Caps>,
     ) {
-        self.call();
+        self.writes();
         let (peer, tid, start, window) = agreement.get();
         let tid = match self.has(Fault::TidUnwritten) {
             true => Tid::constant::<0>(),
@@ -2883,7 +2913,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _token: Sealed, agreement: &Agreement<'id, I>) {
-        self.call();
+        self.writes();
         self.set_agreement::<I>(agreement.at(), None);
     }
 }
@@ -2899,7 +2929,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
-        self.call();
+        self.writes();
         let protection = match self.has(Fault::SettingDropsProtection) {
             true => InterfaceProtection::Open,
             false => protection,
@@ -2915,7 +2945,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
         rule: &I::Receive<Self::Caps>,
         protection: InterfaceProtection,
     ) {
-        self.call();
+        self.writes();
         let Some(held) = self.of::<I>().receive else {
             return;
         };
@@ -2928,7 +2958,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _token: Sealed, _receiving: &Receiving<'id, I>) {
-        self.call();
+        self.writes();
         if !self.has(Fault::EndLeavesReceive) {
             self.set_receive::<I>(None);
             self.of::<I>().ends_protection();
@@ -2936,14 +2966,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 
     fn start_tsf(&mut self, _token: Sealed, _stopped: &TsfStopped<'id>) -> Instant {
-        self.call();
+        self.writes();
         self.program(Programmed::Tsf(TsfIs::Running(self.clock)));
         self.access_point.tsf = Some(self.clock);
         self.clock
     }
 
     fn stop_tsf(&mut self, _token: Sealed, _running: &TsfRunning<'id>) {
-        self.call();
+        self.writes();
         if self.access_point.tsf.is_none() {
             self.counts.tsf_stopped_twice = self.counts.tsf_stopped_twice.saturating_add(1);
         }
@@ -2954,7 +2984,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 
     fn set_values(&mut self, values: ValueCommand) {
-        self.call();
+        self.writes();
         let programmed = match values {
             ValueCommand::SetHe(he) => {
                 self.values.he = Some(he);

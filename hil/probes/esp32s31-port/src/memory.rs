@@ -53,7 +53,7 @@ use oer_soc_espressif_esp32s31_hal::{
         },
         registers::{Chip, WifiRxDmaRegisters},
     },
-    system::{cycles::CycleCounter, owner::MacPowerInterruptRegisters},
+    system::cycles::CycleCounter,
 };
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
@@ -156,7 +156,6 @@ impl<'e> PortTypes for Types<'e> {
     type Clock = crate::LevelClock;
     type Mac = Chip;
     type Line = Closed<'e, crate::image::WifiIrq, 0>;
-    type Power = MacPowerInterruptRegisters;
 }
 
 /// What an access point asks to receive: its BSS and the Probe Requests that it answers.

@@ -156,7 +156,7 @@ fn start_station<'id, const LENT: usize, const P: usize, const W: usize>(
     let DataPlace::Rested(station) = engine.station() else {
         panic!("its data rests");
     };
-    let mut station = station.flows();
+    let mut station = station.flows(around.live());
     let PeerPlace::Free(free) = station.access_point() else {
         panic!("the access point is free");
     };
@@ -172,7 +172,7 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
     let DataPlace::Rested(ap) = engine.access_point() else {
         panic!("its data rests");
     };
-    let mut ap = ap.flows();
+    let mut ap = ap.flows(around.live());
     for (client, address) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = ap.client(Client::new(client).unwrap()) else {
             panic!("the client is free");

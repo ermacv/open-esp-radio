@@ -391,7 +391,31 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         *self.ends(chain) = line.push(number);
     }
 
-    /// Take `number` off the chain it is on, if any.
+    /// Take the first place off `chain`. The chain's head moves at every call,
+    /// to the place behind it or to nothing, whatever the place says of its
+    /// link: a loop that takes until nothing is left ends.
+    fn take_first(&mut self, chain: Chain) -> Option<PlaceNumber> {
+        let Line::Of { head, tail } = *self.ends(chain) else {
+            return None;
+        };
+        let next =
+            self.link_of(Some(head))
+                .and_then(|link| match core::mem::replace(link, Link::Off) {
+                    Link::On { next, .. } => next,
+                    Link::Off => None,
+                });
+        *self.ends(chain) = match next {
+            Some(head) => Line::Of { head, tail },
+            None => Line::Empty,
+        };
+        if let Some(Link::On { previous, .. }) = self.link_of(next) {
+            *previous = None;
+        }
+        Some(head)
+    }
+
+    /// Take `number` off the chain it is on, if any, wherever it stands
+    /// there.
     fn unlink(&mut self, number: PlaceNumber) {
         let Some(place) = self.get_mut(number) else {
             return;
@@ -742,10 +766,13 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     /// The next end not yet told, oldest first, as its place and its
     /// generation: each end is told once, and its result stays in its place.
     pub(crate) fn tell(&mut self) -> Option<(PlaceNumber, Serial)> {
-        let number = self.ended.head()?;
-        let serial = self.get(number)?.serial()?;
-        self.unlink(number);
-        Some((number, serial))
+        while let Some(number) = self.take_first(Chain::Ended) {
+            // A place without a command has no end to tell.
+            if let Some(serial) = self.get(number).and_then(Place::serial) {
+                return Some((number, serial));
+            }
+        }
+        None
     }
 
     /// The next end not yet told of a declared work, oldest first, with its
@@ -865,6 +892,73 @@ mod tests {
         );
         assert_eq!(places.get(number).and_then(Place::serial), None);
         assert!(places.idle());
+    }
+
+    /// The numbers on the ended chain, from its head.
+    fn on_ended<const CREDITS: usize>(
+        places: &Places<'static, (), 64, CREDITS, u8>,
+    ) -> impl Iterator<Item = PlaceNumber> {
+        let mut at = places.ended.head();
+        (0..=CREDITS).map_while(move |_| {
+            let number = at?;
+            at = places.get(number)?.next();
+            Some(number)
+        })
+    }
+
+    /// Each telling shortens the ended chain by its head, and after as many
+    /// as there are credits it is empty.
+    #[test]
+    fn each_telling_shortens_the_chain_until_it_is_empty() {
+        const CREDITS: usize = 5;
+        let mut places = Places::<'static, (), 64, CREDITS, u8>::new();
+        let mut serials = Serials::new();
+        let started = [0; CREDITS].map(|tag| {
+            let vacant = places.vacant().unwrap();
+            let number = vacant.number();
+            let serial = serials.next();
+            places.start(vacant, serial, declared(tag));
+            (number, serial)
+        });
+        // They end in another order than they began.
+        let ended = [3, 0, 4, 1, 2].map(|at: usize| started[at]);
+        for (number, _) in ended {
+            places.end_declared(number, Outcome::Accepted);
+        }
+        for told in 0..CREDITS {
+            let left = ended[told..].iter().map(|&(number, _)| number);
+            assert!(on_ended(&places).eq(left));
+            assert_eq!(places.tell(), Some(ended[told]));
+        }
+        assert_eq!(on_ended(&places).next(), None);
+        assert!(matches!(places.ended, Line::Empty));
+        assert_eq!(places.tell(), None);
+        // The chain serves again.
+        let (number, serial) = started[0];
+        assert_eq!(
+            places.take(number, serial),
+            Some(Taken::Ended(Outcome::Accepted))
+        );
+        let vacant = places.vacant().unwrap();
+        let (number, serial) = (vacant.number(), serials.next());
+        places.start(vacant, serial, declared(1));
+        places.end_declared(number, Outcome::Accepted);
+        assert_eq!(places.tell(), Some((number, serial)));
+        assert_eq!(places.tell(), None);
+    }
+
+    /// The head moves whatever its place says of its link: one that says it
+    /// is on no chain is told once, and not for ever.
+    #[test]
+    fn a_head_that_says_it_is_on_no_chain_is_taken_too() {
+        let mut places = TestPlaces::new();
+        let vacant = places.vacant().unwrap();
+        let (number, serial) = (vacant.number(), Serials::new().next());
+        places.start(vacant, serial, declared(1));
+        places.end_declared(number, Outcome::Accepted);
+        places.get_mut(number).unwrap().link = Link::Off;
+        assert_eq!(places.tell(), Some((number, serial)));
+        assert_eq!(places.tell(), None);
     }
 
     /// A command nobody observes frees its place at its end, with no result

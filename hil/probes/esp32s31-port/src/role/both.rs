@@ -81,9 +81,9 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     ))
 }
 
-pub(crate) fn flows(engine: &mut Engine<'_, '_, '_, '_>) {
-    as_station::flows(engine);
-    as_access_point::flows(engine);
+pub(crate) fn flows<'id>(engine: &mut Engine<'_, '_, '_, 'id>, live: &LiveRunning<'id>) {
+    as_station::flows(engine, live);
+    as_access_point::flows(engine, live);
 }
 
 /// The gate is the radio's: either interface's data lends it.

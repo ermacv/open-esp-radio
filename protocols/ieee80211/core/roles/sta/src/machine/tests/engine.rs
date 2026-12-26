@@ -517,7 +517,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             let DataPlace::Rested(data) = engine.data() else {
                 panic!("a new engine's data rests");
             };
-            let _ = data.flows();
+            let _ = data.flows(&live);
             let mut meeting = Meeting {
                 engine,
                 port,

@@ -2,11 +2,12 @@
 
 use core::task::{Context, Poll};
 
-use oer::network::EthernetHeader;
 use oer::network::ethernet::{
-    Answer, CopyReason, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
-    LinkSnapshot, LinkState, More, NeverHeld, PortWakes, Slot, Taken,
+    Answer, Asked, CopyReason, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
+    LinkSnapshot, LinkState, More, NeverHeld, PortWakes, Priority, Slot, Taken, Way,
 };
+use oer::network::wire::ip::Dscp;
+use oer::network::{EthernetHeader, Eui48};
 use oer_portable_memory_hand_over::QueueNotify;
 
 use crate::cable::Plug;
@@ -34,11 +35,16 @@ impl<W, P> HostPort<W, P> {
 }
 
 impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
-    fn raise(&mut self) {
-        self.raised = Raised::Something;
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> Way {
+        self.raised = Raised::Something;
+        Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         if self.raised == Raised::Nothing {
             return Lent::None;
         }
@@ -50,7 +56,7 @@ impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
         if let Answer::Written {
             frame: written,
             more,
-        } = write(&mut Slot::new(frame.room(), None))
+        } = write(Asked::ANY, &mut Slot::new(frame.room(), None))
         {
             frame.holds(written.octets());
             self.plug.out.send();

@@ -29,22 +29,12 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// The HAL production files that still hold driver code, with their exact
 /// marker counts. The list only shrinks: a lower count lowers its entry, and
 /// a file without markers leaves it. No new file belongs here.
-const HAL_SEQUENCES: &[(&str, usize)] = &[
-    ("soc/espressif/esp32s31/hal/src/system/boot.rs", 4),
-    ("soc/espressif/esp32s31/hal/src/radio/ieee80211/init.rs", 5),
-    (
-        "soc/espressif/esp32s31/hal/src/radio/ieee80211/init/cold/handshake.rs",
-        8,
-    ),
-];
+const HAL_SEQUENCES: &[(&str, usize)] = &[("soc/espressif/esp32s31/hal/src/system/boot.rs", 4)];
 
 /// The change that moves the driver code out of each HAL module, by path
 /// prefix below `soc/espressif/esp32s31/hal/src/`.
-pub(crate) const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] = &[
-    ("system/boot", "715/9"),
-    ("radio/ieee80211", "734/29"),
-    ("phy", "762/5"),
-];
+pub(crate) const HAL_SEQUENCE_REMOVAL: &[(&str, &str)] =
+    &[("system/boot", "715/9"), ("phy", "762/5")];
 
 /// HAL files whose markers a review found to be atoms, not waits or
 /// sequences, with the exact count and what each marker is. A changed count

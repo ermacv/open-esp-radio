@@ -52,8 +52,9 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_protocols_ieee80211_contracts_lower_mac::life::{
-    LiveRunning, Retired, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed,
-    StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    LiveRunning, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running,
+    StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping,
+    UnitsHome,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -238,8 +239,10 @@ pub enum End {
 /// Why a request did not reach what it asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unreached {
-    /// The start or the retune failed, and the radio is stopped.
-    StartRefused(StartFailure),
+    /// The start failed, and the radio is stopped.
+    StartFailed(StartFailure),
+    /// The retune failed, and the radio's stop follows.
+    RetuneFailed(RetuneCause),
     /// The port needed a stop: the start or the retune is given up.
     StartInterrupted,
     /// The deadline passed, while the machine waited for this.
@@ -268,8 +271,6 @@ pub enum Tell<'id> {
     /// an installation not yet retired, after [`Self::StopNetwork`] when
     /// the network stops.
     EndBinding,
-    /// To the data plane: the data flows.
-    DataFlows,
 }
 
 /// What comes after a step that rests.
@@ -343,11 +344,11 @@ pub enum Step<'m, 'id, C> {
     /// returns no permit, and the step rests.
     Released(Ended<'id>, Rest),
     /// Pass this on to its party, and go on.
-    Tell(Tell<'id>, Resume<'m, 'id, C, Told<'id>>),
+    Tell(Tell<'id>, Resume<'m, 'id, C, Told>),
     /// The one end of the open request: to the controller, and go on.
-    Ended(Ended<'id>, Resume<'m, 'id, C, Told<'id>>),
+    Ended(Ended<'id>, Resume<'m, 'id, C, Told>),
     /// To the controller: the run is interrupted, and go on.
-    Interrupted(Resume<'m, 'id, C, Told<'id>>),
+    Interrupted(Resume<'m, 'id, C, Told>),
     /// What is waited for changed: [`Resume::waiting`] reads it.
     Held(Resume<'m, 'id, C, Said>),
     /// The step is over, and what comes next.
@@ -396,8 +397,8 @@ pub struct AskMemory(());
 pub struct AskRetire(());
 
 /// A message is passed on; the step goes on.
-pub struct Told<'id> {
-    next: Next<'id>,
+pub struct Told {
+    next: Next,
 }
 
 /// A status is said; the step goes on.
@@ -541,14 +542,11 @@ enum NetworkStep {
 
 /// How a step goes on after a message.
 #[derive(Debug)]
-enum Next<'id> {
+enum Next {
     /// Towards the goal.
     Advance,
     /// The step rests with a wake.
     Wake,
-    /// The start's end, after the data was told it flows, with the run's
-    /// half that goes to the controller.
-    EndStarted(LiveRunning<'id>),
     /// The stopped installation's release, after its tokens were asked.
     Retirement,
     /// The binding's end, after the network was told to stop.
@@ -730,18 +728,13 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
     }
 
     /// The open request ends, its run not reached or over.
-    fn end(
-        self,
-        result: Result<End, Unreached>,
-        next: Next<'id>,
-        now: Instant,
-    ) -> Step<'m, 'id, C> {
+    fn end(self, result: Result<End, Unreached>, next: Next, now: Instant) -> Step<'m, 'id, C> {
         let permit = self.permit();
         self.ended(result, permit, next, now)
     }
 
     /// The open request ends in a running radio: the controller has its half
-    /// of the run.
+    /// of the run, by which it lets the data flow and opens the gate.
     fn end_started(self, live: LiveRunning<'id>, now: Instant) -> Step<'m, 'id, C> {
         let permit = Permit::Live(Live::Running(live));
         self.ended(Ok(End::Started), permit, Next::Wake, now)
@@ -751,7 +744,7 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         self,
         result: Result<End, Unreached>,
         permit: Permit<'id>,
-        next: Next<'id>,
+        next: Next,
         now: Instant,
     ) -> Step<'m, 'id, C> {
         *self.goal = Goal::None;
@@ -761,11 +754,10 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         )
     }
 
-    fn go(self, next: Next<'id>, now: Instant) -> Step<'m, 'id, C> {
+    fn go(self, next: Next, now: Instant) -> Step<'m, 'id, C> {
         match next {
             Next::Advance => self.advance(now),
             Next::Wake => self.wake(),
-            Next::EndStarted(live) => self.end_started(live, now),
             Next::Retirement => self.retirement(now),
             Next::EndBinding => Step::Tell(
                 Tell::EndBinding,
@@ -1038,22 +1030,14 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
 }
 
 impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskStart> {
-    /// The port's answer to the start: a running radio's data flows; a failed start ends the request with its cause.
+    /// The port's answer to the start: a confirmed one ends the request at once, as a retune does,
+    /// and its end alone says that the radio runs; a failed one ends it with its cause.
     pub fn answer(self, answer: Result<StartPoll<'id>, StartFailed<'id>>) -> Step<'m, 'id, C> {
         let Self { port, now, .. } = self;
         match answer {
             Ok(StartPoll::Running(running, live)) => {
                 *port.at = At::Running(running);
-                *port.goal = Goal::None;
-                Step::Tell(
-                    Tell::DataFlows,
-                    port.resume(
-                        now,
-                        Told {
-                            next: Next::EndStarted(live),
-                        },
-                    ),
-                )
+                port.end_started(live, now)
             }
             Ok(StartPoll::Pending(starting)) => {
                 *port.at = At::Starting(starting);
@@ -1061,7 +1045,7 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskStart> {
             }
             Err(StartFailed { stopped, cause }) => {
                 *port.at = At::Stopped(stopped);
-                port.end(Err(Unreached::StartRefused(cause)), Next::Wake, now)
+                port.end(Err(Unreached::StartFailed(cause)), Next::Wake, now)
             }
         }
     }
@@ -1084,7 +1068,7 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskRetune> {
             }
             Err(RetuneFailure { failed, cause }) => {
                 *port.at = At::RetuneFailed(failed);
-                port.end(Err(Unreached::StartRefused(cause)), Next::Advance, now)
+                port.end(Err(Unreached::RetuneFailed(cause)), Next::Advance, now)
             }
         }
     }
@@ -1203,7 +1187,7 @@ impl<'m, 'id, C: Copy> Releasing<'m, 'id, C> {
     }
 }
 
-impl<'m, 'id, C: Copy> Resume<'m, 'id, C, Told<'id>> {
+impl<'m, 'id, C: Copy> Resume<'m, 'id, C, Told> {
     /// The message is passed on: the step goes on.
     pub fn go(self) -> Step<'m, 'id, C> {
         let Self {

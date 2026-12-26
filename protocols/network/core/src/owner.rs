@@ -2,8 +2,9 @@
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, FramePort, FrameSource, Keep, Lent, More, PortWakes, Taken,
+    Answer, Asked, FramePort, FrameSource, Keep, Lent, More, PortWakes, Taken, Way,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -78,7 +79,7 @@ pub struct Transmitted<B, T> {
     /// The declared work that ended `Accepted` with this frame, with its producer's tag.
     pub ended: Option<(WorkId, T)>,
     /// What goes next, as the port was told that more waits.
-    pub goes_next: Option<Demand<B>>,
+    pub goes_next: Option<Grant<B>>,
 }
 
 /// What a look for a received frame found.
@@ -116,9 +117,14 @@ pub struct LentDatagram<B, H> {
 /// Why a grant sent nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unsent {
-    /// The port has no buffer to lend now: the work stays ready, and a buffer wakes who
+    /// The port has no buffer to lend now: what waits stays ready, and a buffer wakes who
     /// registered.
     NoBuffer,
+    /// Nothing waits any more for whom the buffer is: it went back unused.
+    NothingWaits,
+    /// No link of the port reaches the station: the work ended, and a datagram's outcome is
+    /// [`Outcome::Unreachable`](crate::Outcome::Unreachable).
+    Nowhere,
     /// The granted work ended, or is no longer that work, its peer's address
     /// among it: a final refusal of this grant, not of the work, which a
     /// new demand shows again.
@@ -129,6 +135,17 @@ pub enum Unsent {
     /// The producer declined to fill a declared work: it ended
     /// [`Outcome::Declined`](crate::Outcome::Declined).
     Declined,
+}
+
+/// Tell `port` that `grant`'s work waits, and hear whether there is a way for it.
+fn raised<B, P: FramePort>(port: &mut P, grant: &Grant<B>) -> Way {
+    let (destination, dscp) = grant.goes_to();
+    port.raise(destination, P::priority(dscp))
+}
+
+/// Whether a buffer for `asked` is for a frame of that DSCP to `destination`.
+fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> bool {
+    asked.has(destination, P::priority(dscp))
 }
 
 /// The sole owner of a core, its pool and its port: the core takes and gives
@@ -209,7 +226,50 @@ impl<
         }
     }
 
-    /// Send the granted work, if the port has a buffer: the frame is written there, and the
+    /// Tell the port of every work that may go, and end those that no link of it reaches: a
+    /// datagram [`Outcome::Unreachable`](crate::Outcome::Unreachable). The first that waits comes
+    /// back, for [`Self::publish`].
+    #[inline(never)]
+    pub fn raise<C: Count + ?Sized>(
+        &mut self,
+        now: Instant,
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+    ) -> Option<Grant<B>> {
+        let Self { core, pool, port } = self;
+        // Certainly no work: nothing is walked.
+        if core.idle() {
+            return None;
+        }
+        loop {
+            let mut first = None;
+            let mut nowhere = None;
+            for demand in core.demands(now, count).filter(|demand| goes(demand)) {
+                let grant = demand.grant();
+                let way = raised(port, &grant);
+                if way == Way::Nowhere {
+                    nowhere = Some(grant);
+                    break;
+                }
+                first.get_or_insert(grant);
+                match way {
+                    // All that waits belongs there, or waits for the one link.
+                    Way::Raised(asked) if asked.is_any() => break,
+                    Way::Later => break,
+                    Way::Raised(_) | Way::Nowhere => {}
+                }
+            }
+            match nowhere {
+                // Each pass ends one work, so the walk behind it is shorter.
+                Some(grant) => core.reject(now, &grant, Outcome::Unreachable, pool),
+                None => return first,
+            }
+        }
+    }
+
+    /// Fill the next buffer that the port lends for what was [raised](Self::raise): with
+    /// `expected` if the buffer is for it, or else with the first work of [`Self::demands`] that it
+    /// is for. The frame is written there, and the
     /// core commits it before the buffer is answered. A declared work's
     /// data is `produce`'s to write, in the slot itself, once its headers are
     /// there; no other work calls it. It ends `Accepted` in
@@ -217,8 +277,34 @@ impl<
     /// producer's one outcome, which no later end tells again. `count` hears the frame once it
     /// was written whole ([`Count::materialised`]).
     ///
-    /// The port is told whether more waits, of the works that `goes` admits; the first of them
-    /// comes back, so whoever goes on need not look for it again.
+    /// The port is told whether more waits that the buffer could have held, of the works that
+    /// `goes` admits; the first of them comes back, to be expected next.
+    ///
+    /// # Errors
+    /// [`Unsent`].
+    pub fn publish<C: Count + ?Sized>(
+        &mut self,
+        now: Instant,
+        expected: Option<Grant<B>>,
+        produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+    ) -> Result<Transmitted<B, T>, Unsent> {
+        let picks = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                     asked: Asked| {
+            expected
+                .filter(|grant| is_for::<P>(asked, grant.goes_to()))
+                .or_else(|| {
+                    let takes =
+                        |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
+                    core.first(now, takes, count).map(Demand::grant)
+                })
+        };
+        self.fill(now, picks, produce, &goes, count)
+    }
+
+    /// Send the granted work and no other, if the port lends a buffer for it now: for a port with
+    /// one link and no order of its own.
     ///
     /// # Errors
     /// [`Unsent`].
@@ -230,17 +316,46 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
+        if raised(&mut self.port, &grant) == Way::Nowhere {
+            self.core
+                .reject(now, &grant, Outcome::Unreachable, &mut self.pool);
+            return Err(Unsent::Nowhere);
+        }
+        let picks = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                     asked: Asked| {
+            Some(grant).filter(|grant| is_for::<P>(asked, grant.goes_to()))
+        };
+        self.fill(now, picks, produce, &goes, count)
+    }
+
+    /// Fill the next buffer that the port lends with the work that `picks` finds for it.
+    fn fill<C: Count + ?Sized>(
+        &mut self,
+        now: Instant,
+        picks: impl FnOnce(
+            &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            Asked,
+        ) -> Option<Grant<B>>,
+        produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+    ) -> Result<Transmitted<B, T>, Unsent> {
         let Self { core, pool, port } = self;
         // What the call below says, if the port has a buffer.
         let mut sent = Err(Unsent::NoBuffer);
-        port.raise();
-        let lent = port.lend(|slot| {
+        let lent = port.lend(|asked, slot| {
+            let Some(grant) = picks(core, asked) else {
+                sent = Err(Unsent::NothingWaits);
+                return Answer::Unused;
+            };
             // Its frame is left before the walk below, which would lie on it.
             match core.write_frame(now, &grant, slot, produce) {
                 Some(Ok(frame)) => {
                     counted(count, Count::materialised);
                     let ended = core.commit(now, grant, pool);
-                    let next = core.first(now, goes, count);
+                    let takes =
+                        |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
+                    let next = core.first(now, takes, count).map(Demand::grant);
                     let more = if next.is_some() { More::Yes } else { More::No };
                     sent = Ok(Transmitted {
                         ended,
@@ -249,7 +364,7 @@ impl<
                     Answer::Written { frame, more }
                 }
                 Some(Err(FillFailed::SlotTooShort)) => {
-                    core.reject(now, &grant, pool);
+                    core.reject(now, &grant, Outcome::Rejected, pool);
                     sent = Err(Unsent::SlotTooShort);
                     Answer::Unused
                 }
@@ -269,21 +384,6 @@ impl<
             Lent::One => sent,
             Lent::None => Err(Unsent::NoBuffer),
         }
-    }
-
-    /// See [`Core::first`].
-    pub fn first<C: Count + ?Sized>(
-        &self,
-        now: Instant,
-        goes: impl Fn(&Demand<B>) -> bool,
-        count: &C,
-    ) -> Option<Demand<B>> {
-        self.core.first(now, goes, count)
-    }
-
-    /// Give back unused every buffer that the port lends for what was raised: nothing waits.
-    pub fn nothing_waits(&mut self) {
-        while self.port.lend(|_| Answer::Unused) == Lent::One {}
     }
 
     /// Advance to `now`; see [`Core::tick`].

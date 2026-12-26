@@ -943,7 +943,7 @@ impl<'w, 'id> World<'w, 'id> {
                     return None;
                 };
                 self.stop = Stop::NotAsked;
-                let _ = data.flows();
+                let _ = data.flows(self.around.live());
                 None
             }
             Ask::Link => {

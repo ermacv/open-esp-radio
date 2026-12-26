@@ -1,7 +1,7 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
 use crate::{
-    radio::ieee80211::{mac as wifi_mac, station_wake::StationWakeState},
+    radio::ieee80211::mac as wifi_mac,
     radio::phy::i2c::PhyAdcRate,
     types::{ClearedMacInterrupts, MacInterruptSnapshot, MacPowerInterruptSnapshot},
 };
@@ -498,22 +498,14 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
 /// ```
 pub struct RadioAccess<M: MacPlacement = Chip> {
     pub(crate) registers: WifiRadioRegisters<M>,
-    station_wake: StationWakeState,
 }
 
 impl<M: MacPlacement> RadioAccess<M> {
-    pub(crate) fn from_clocked(
-        registers: WifiRadioRegisters<M>,
-        station_wake: StationWakeState,
-    ) -> Self {
-        Self {
-            registers,
-            station_wake,
-        }
+    pub(crate) const fn from_clocked(registers: WifiRadioRegisters<M>) -> Self {
+        Self { registers }
     }
 
-    /// The registers alone: the station's schedule is the run's, and ends with
-    /// it.
+    /// The registers alone.
     pub(crate) fn into_registers(self) -> WifiRadioRegisters<M> {
         self.registers
     }
@@ -528,12 +520,6 @@ impl<M: MacPlacement> RadioAccess<M> {
     ) -> crate::radio::ieee80211::registers::channel::MacTakenBackWords {
         self.registers.taken_back_words()
     }
-
-    /// Stop the station's TBTT, whether a schedule runs or not.
-    pub fn stop_station_tbtt(&mut self) {
-        self.registers.stop_station_tbtt();
-        self.station_wake = StationWakeState::default();
-    }
 }
 
 impl RadioAccess {
@@ -545,7 +531,7 @@ impl RadioAccess {
         let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
             .split(crate::system::root::host_place());
         let (mac, _rx_dma) = partitions.wifi.into_parts();
-        Self::from_clocked(WifiRadioRegisters::new(mac), StationWakeState::default())
+        Self::from_clocked(mac)
     }
 
     /// Replace the station TSF through this unique owner. A live HAL borrow
@@ -575,26 +561,7 @@ impl RadioAccess {
     pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {
         self.registers.mac.priorities()
     }
-
-    /// Borrow the Wi-Fi MAC together with the station wake state.
-    pub(crate) fn station_wake_parts_mut(
-        &mut self,
-    ) -> (&mut WifiRadioRegisters, &mut StationWakeState) {
-        (&mut self.registers, &mut self.station_wake)
-    }
-
-    /// Borrow the station TBTT and modem-wakeup capability. Both wake banks
-    /// are Wi-Fi MAC registers, so this needs no radio domain.
-    pub fn station_wake_hal(
-        &mut self,
-    ) -> crate::radio::ieee80211::station_wake::StationWakeHal<'_> {
-        let (registers, state) = self.station_wake_parts_mut();
-        crate::radio::ieee80211::station_wake::StationWakeHal::from_owned(registers, state)
-    }
 }
-
-#[cfg(test)]
-mod access_tests;
 
 /// Proof that the connected-STA beacon-filter policy was applied.
 pub struct ConnectedStaInterruptPrepared {

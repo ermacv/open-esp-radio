@@ -64,7 +64,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 };
 
 use crate::{
-    BankEnable, ClosedLine, KeeperRing, MacSeen, Masked, OpenLine, PortEnds, Receive, he,
+    ClosedLine, KeeperRing, MacSeen, OpenLine, PortEnds, Receive, he,
     life::{LineIs, Needs, Rights},
     link::StopNeeded,
     run::MacRun,
@@ -472,8 +472,6 @@ pub trait PortTypes {
     type Mac: MacPlacement;
     /// The line of the MAC's handler, closed.
     type Line: ClosedLine;
-    /// The power bank.
-    type Power: BankEnable;
 }
 
 /// The radio, as the port has it.
@@ -485,7 +483,7 @@ enum Radio<'e, C: PortTypes, W: ReceiveSide> {
         /// The handler's line, open but behind an entry that closed it. It goes first where a run is
         /// let go: the line closes before the power bank's mask.
         line: <C::Line as ClosedLine>::Open,
-        mac: MacRun<'e, C::Power, C::Mac>,
+        mac: MacRun<C::Mac>,
         served: W::Serving,
         powers: &'e TxPowerTable,
     },
@@ -494,7 +492,7 @@ enum Radio<'e, C: PortTypes, W: ReceiveSide> {
 /// What a run is started with: everything that whoever starts the radio made of the MAC.
 pub struct Begun<'e, C: PortTypes, W: ReceiveSide> {
     /// The MAC's run, its receive released.
-    pub mac: MacRun<'e, C::Power, C::Mac>,
+    pub mac: MacRun<C::Mac>,
     /// The published ring, and its walker enabled.
     pub ring: (W::Ring, <W::Ring as KeeperRing>::Enabled),
     /// The ring's server at rest.
@@ -508,11 +506,9 @@ pub struct Begun<'e, C: PortTypes, W: ReceiveSide> {
 }
 
 /// What a halted run gives back.
-pub struct Halted<'e, C: PortTypes, W: ReceiveSide> {
+pub struct Halted<C: PortTypes, W: ReceiveSide> {
     /// The MAC, for its block's reset.
     pub mac: HaltedMac<C::Mac>,
-    /// The power bank, masked.
-    pub power: Masked<'e, C::Power>,
     /// The line of the MAC's handler, closed.
     pub line: C::Line,
     /// The ring's server at rest, the ring and what was served; the walker's edge is spent.
@@ -622,7 +618,7 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     /// Halt the radio: the handler's line closed first, the ring's service ended and what it sent
     /// down brought home, then the MAC halted, its banks closed. The chains on the air end with the
     /// block's reset ([`Self::at_reset`]). `None`: no run was started.
-    pub async fn halt(&mut self) -> Option<Halted<'e, C, W>> {
+    pub async fn halt(&mut self) -> Option<Halted<C, W>> {
         let Radio::Runs {
             mac, line, served, ..
         } = core::mem::replace(&mut self.radio, Radio::Stopped)
@@ -637,10 +633,9 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
             record,
             outcome,
         } = self.rx.stop(served, &self.hart).await;
-        let (mac, power) = mac.halt(&line, edge, &self.counter);
+        let mac = mac.halt(&line, edge, &self.counter);
         Some(Halted {
             mac,
-            power,
             line,
             at,
             ring,
@@ -674,7 +669,10 @@ impl<'e, 'id, C: PortTypes, T, W: ReceiveSide> Port<'e, 'id, C, T, W> {
     }
 
     /// The running MAC, for a write of a link or an interface, with what the port keeps of them.
-    /// `None`: the radio is stopped, and the MAC holds nothing to write or to take back.
+    /// `None` has one meaning: the stop came first, and the reset it ends in takes every key,
+    /// agreement, rule and TSF with it, so there is nothing left to write. None comes before a
+    /// start: the data flows by the proof of a run (`LiveRunning`), and an installation stops it
+    /// before the port.
     fn writes(&mut self) -> Option<(&mut LinkWrites, WifiMacHal<'_, C::Mac>)> {
         match &mut self.radio {
             Radio::Runs { mac, .. } => Some((&mut self.writes, mac.access().wifi_mac_hal())),

@@ -258,9 +258,12 @@ impl<const PEERS: usize> Peer<PEERS> {
         Self(index)
     }
 
-    /// Every peer, in their order.
+    /// Every peer, in their order. No pass goes over them: it asks those that have a link.
     pub fn every() -> impl Iterator<Item = Self> {
-        Index::every().map(Self)
+        Index::every().map(|peer| {
+            crate::names::whole_table();
+            Self(peer)
+        })
     }
 
     /// Its entry of a table of the peers.
@@ -1266,7 +1269,7 @@ where
     /// DTIM beacon.
     fn going(&self, port: &P) -> QueueSet<PEERS> {
         let mut going = QueueSet::EMPTY;
-        for peer in Peer::every() {
+        for peer in self.parts.links_now().each().map(Peer::of_index) {
             match self.parts.goes(peer) {
                 Goes::Nothing | Goes::Ahead | Goes::Reply => {}
                 Goes::All | Goes::First => going.insert_all(peer),
@@ -1317,7 +1320,7 @@ where
             let mut queues = WmmUserPriority::ALL.into_iter();
             queues.any(|tid| port.queue(QueueId::new(peer, tid).list()).laid.get() != 0)
         };
-        for peer in Peer::every() {
+        for peer in self.parts.links_now().each().map(Peer::of_index) {
             match self.parts.goes(peer) {
                 Goes::Nothing | Goes::All | Goes::Ahead | Goes::First | Goes::Reply => {}
                 // A chain of its own from before it slept answers the poll, or misses and does then.
@@ -1520,7 +1523,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Option<Rest> {
         let mut rest: Option<Rest> = None;
-        for peer in Peer::every() {
+        for peer in self.parts.key_writes().each().map(Peer::of_index) {
             let Some(Keyed { written, home }) = self.parts.write_key(peer, turn.port, turn.events)
             else {
                 continue;
@@ -1619,19 +1622,19 @@ where
     ) -> Option<FrontLength> {
         // The one frame that the group has ahead waits behind nobody's.
         if matches!(self.parts.goes(queue.peer()), Goes::Ahead | Goes::First) {
-            return self.parts.may_lend(port, |_| false, queue);
+            return self.parts.may_lend(port, &QueueSet::EMPTY, queue);
         }
         let first = self.first();
-        let bars = |other: QueueId<PEERS>| {
-            let past = || {
-                self.queues.had_less(queue, other)
-                    && port.buffers_free().get() > LENT.saturating_add(S::OWN_BLOCKS)
-            };
+        let spares = port.buffers_free().get() > LENT.saturating_add(S::OWN_BLOCKS);
+        let mut rivals = QueueSet::EMPTY;
+        for other in going.each_of(queue.category()) {
             // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
             // what is laid meanwhile is ready for the moment that the group has none here.
-            going.has(other) && first != Some(other) && !past()
-        };
-        self.parts.may_lend(port, bars, queue)
+            if first != Some(other) && !(spares && self.queues.had_less(queue, other)) {
+                rivals.insert(other);
+            }
+        }
+        self.parts.may_lend(port, &rivals, queue)
     }
 
     /// Grant the network buffers for what waits, a grant against the `budget`: of the
@@ -1743,7 +1746,7 @@ where
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
         let data = publish_chosen(
             turn.port,
-            |queue| going.has(queue),
+            &going,
             |among| first_of(first, among, queues),
             |port, queue| {
                 let form = match parts.goes(queue.peer()) {
@@ -1956,7 +1959,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) {
         let part = self.part_mut();
-        let home = peer.index().slot(&mut part.keys).next(None);
+        let home = part.next_key(peer, None);
         if I::ROLE == VifRole::Station {
             for group in &mut part.groups {
                 let _: Option<KeyWritten> = group.remove(turn.port, |_| KeyStays::Leaves);
@@ -2813,7 +2816,10 @@ impl<
 {
     /// The data of the interface flows, at its own address: the frames to it are read, at an
     /// access point a stranger's too.
-    pub fn flows(self) -> FlowingData<'a, engine!(), part!()> {
+    ///
+    /// `_live` proves that the radio runs: what the data writes from here (a key, an agreement, a
+    /// rule) reaches a MAC that holds it, until the data stops, which comes before the radio's stop.
+    pub fn flows(self, _live: &LiveRunning<'id>) -> FlowingData<'a, engine!(), part!()> {
         let Self(mut engine) = self;
         engine.part_mut().data = Data::Flowing;
         FlowingData(engine)
@@ -3071,8 +3077,9 @@ where
     ) -> (Rest, Option<EmptyKeyRoom>) {
         let Self { mut engine, peer } = self;
         // Written at once when the peer's air is quiet.
-        let slot = peer.index().slot(&mut engine.part_mut().keys);
-        let (earlier, home) = (slot.take_home(), slot.next(Some(key)));
+        let part = engine.part_mut();
+        let earlier = peer.index().slot(&mut part.keys).take_home();
+        let home = part.next_key(peer, Some(key));
         engine.0.key_home(peer.peer(), home);
         let places = engine.0.advance_places(turn);
         (places.and(engine.0.intake(turn)), earlier)
@@ -3179,7 +3186,7 @@ where
         turn: &mut Turn<'_, P, N, R, E, C, D>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
-        let home = peer.index().slot(&mut engine.part_mut().keys).next(next);
+        let home = engine.part_mut().next_key(peer, next);
         engine.0.key_home(peer.peer(), home);
         // What the fragments' contexts hold was received under the key.
         engine.forget_fragments(peer);
@@ -3799,7 +3806,8 @@ where
             })
             .min_by_key(|queue| rank(queue.tid()))
     };
-    let longest = Peer::<PEERS>::every()
+    let peers = parts.links_now().each().map(Peer::of_index);
+    let longest = peers
         .filter_map(|peer| Some((parts.waits_since(peer)?, laid(peer)?)))
         .min_by_key(|(since, _)| *since);
     let Some((_, queue)) = longest else {

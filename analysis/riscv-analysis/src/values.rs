@@ -9,6 +9,9 @@ use oer_portable_values_address_space::{Address, Offset};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod alignment;
+mod frame;
+
+use frame::Frame;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Value {
@@ -1050,6 +1053,7 @@ fn analyze_with_symbols(
         control.checkpoint(1)?;
         operations.push(prepare(input, node, isa, control)?);
     }
+    symbols.frame = abi.and_then(|_| Frame::of(nodes, &operations));
     // The edges into each node, saturating: a node another path enters
     // starts a block, where a dispatch's slice stops.
     let mut incoming = reserve_vec::<u8>(nodes.len())?;
@@ -1066,67 +1070,85 @@ fn analyze_with_symbols(
     queue
         .try_reserve_exact(nodes.len())
         .map_err(|_| Error::new(ErrorCode::ResourceLimited, "value queue allocation refused"))?;
-    if let Ok(entry) = nodes.binary_search_by_key(&input.extent.start, |n| n.offset) {
-        let mut state = unknown_state();
-        if symbolic {
-            for (r, slot) in state.iter_mut().enumerate().skip(1) {
-                *slot = symbols.expression(
-                    u64::MAX,
-                    Expression::EntryRegister { register: r as u8 },
-                    control,
-                )?;
-            }
-        }
-        state[2] = Value::Stack(0);
-        states[entry] = Some(state);
-        queued[entry] = true;
-        queue.push_back(entry);
-    }
-    while let Some(index) = queue.pop_front() {
-        queued[index] = false;
-        let node = &nodes[index];
-        position(control, input.section, node.offset);
-        control.checkpoint(1)?;
-        let (out, _) = evaluate_steps(
-            Site {
-                op: operations[index],
-                node,
-                input,
-            },
-            states[index].unwrap(),
-            control,
-            &mut symbols,
-            symbolic,
-            abi,
-        )?;
-        let first = edges.partition_point(|e| e.from < node.offset);
-        for edge in edges[first..].iter().take_while(|e| e.from == node.offset) {
-            control.checkpoint(1)?;
-            if !matches!(
-                edge.relation,
-                EdgeKind::Fallthrough
-                    | EdgeKind::Taken
-                    | EdgeKind::Jump
-                    | EdgeKind::PossibleContinuation
-            ) {
-                continue;
-            }
-            let Some(target) = edge.target else { continue };
-            let Ok(to) = nodes.binary_search_by_key(&target, |n| n.offset) else {
-                continue;
-            };
-            let changed = match &mut states[to] {
-                None => {
-                    states[to] = Some(out);
-                    true
+    'solve: loop {
+        if let Ok(entry) = nodes.binary_search_by_key(&input.extent.start, |n| n.offset) {
+            let mut state = unknown_state();
+            if symbolic {
+                for (r, slot) in state.iter_mut().enumerate().skip(1) {
+                    *slot = symbols.expression(
+                        u64::MAX,
+                        Expression::EntryRegister { register: r as u8 },
+                        control,
+                    )?;
                 }
-                Some(old) => join(old, &out, &mut symbols.sets, control)?,
-            };
-            if changed && !queued[to] {
-                queued[to] = true;
-                queue.push_back(to);
+            }
+            state[2] = Value::Stack(0);
+            states[entry] = Some(state);
+            queued[entry] = true;
+            queue.push_back(entry);
+        }
+        while let Some(index) = queue.pop_front() {
+            queued[index] = false;
+            let node = &nodes[index];
+            position(control, input.section, node.offset);
+            control.checkpoint(1)?;
+            let (out, steps) = evaluate_steps(
+                Site {
+                    op: operations[index],
+                    node,
+                    input,
+                },
+                states[index].unwrap(),
+                control,
+                &mut symbols,
+                symbolic,
+                abi,
+            )?;
+            // An address of a word that the frame was taken to keep to itself: it
+            // keeps none, and the states are found again without that.
+            if let Some(frame) = symbols.frame
+                && steps.effects().iter().any(|effects| {
+                    effects.register.is_some_and(|(register, value)| {
+                        register != Reg::SP && !frame.keeps_from(value, &symbols.sets)
+                    })
+                })
+            {
+                symbols.frame = None;
+                states.fill(None);
+                queued.fill(false);
+                queue.clear();
+                continue 'solve;
+            }
+            let first = edges.partition_point(|e| e.from < node.offset);
+            for edge in edges[first..].iter().take_while(|e| e.from == node.offset) {
+                control.checkpoint(1)?;
+                if !matches!(
+                    edge.relation,
+                    EdgeKind::Fallthrough
+                        | EdgeKind::Taken
+                        | EdgeKind::Jump
+                        | EdgeKind::PossibleContinuation
+                ) {
+                    continue;
+                }
+                let Some(target) = edge.target else { continue };
+                let Ok(to) = nodes.binary_search_by_key(&target, |n| n.offset) else {
+                    continue;
+                };
+                let changed = match &mut states[to] {
+                    None => {
+                        states[to] = Some(out);
+                        true
+                    }
+                    Some(old) => join(old, &out, &mut symbols.sets, control)?,
+                };
+                if changed && !queued[to] {
+                    queued[to] = true;
+                    queue.push_back(to);
+                }
             }
         }
+        break;
     }
     // Prove each candidate once from the conservative fixed point. Both the
     // footprint and the edge postcondition consume this same witness.
@@ -1567,6 +1589,9 @@ struct Symbols {
     limit: usize,
     exhausted: bool,
     expression_limit_events: u64,
+    /// What of its frame the function keeps to itself, where the calling
+    /// convention is assumed.
+    frame: Option<Frame>,
 }
 impl Symbols {
     fn new(nodes: usize, _c: &mut Work) -> Result<Self> {
@@ -1578,6 +1603,7 @@ impl Symbols {
             })?;
         Ok(Self {
             symbolic_spills: false,
+            frame: None,
             relocated_loads: false,
             memory_words: false,
             sets: Sets::new(),
@@ -1752,6 +1778,13 @@ fn evaluate_steps(
         state = next;
         *slot = effects;
         out.len += 1;
+    }
+    if let Some(frame) = symbols.frame
+        && enabled
+        && op.gap.is_none()
+        && !op.interrupt_wait
+    {
+        frame.restore(&incoming, &mut state, out.effects());
     }
     Ok((state, out))
 }

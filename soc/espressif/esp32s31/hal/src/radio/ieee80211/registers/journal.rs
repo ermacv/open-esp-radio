@@ -62,10 +62,8 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
     memories: RadioMemories,
     run: impl FnOnce(MacParts<'l, A, M>) -> R,
 ) -> Result<R, HostTooSmall> {
-    let access = crate::system::owner::RadioAccess::from_clocked(
-        WifiRadioRegisters::hooked(log, memories)?,
-        crate::radio::ieee80211::station_wake::StationWakeState::default(),
-    );
+    let access =
+        crate::system::owner::RadioAccess::from_clocked(WifiRadioRegisters::hooked(log, memories)?);
     let walker = super::WifiRxDmaRegisters {
         dma: oer_ip_espressif_wifi_mac_block::registers::RxDma::new(
             oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,

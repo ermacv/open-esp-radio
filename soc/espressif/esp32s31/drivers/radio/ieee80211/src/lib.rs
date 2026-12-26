@@ -17,8 +17,8 @@
 //!   service: its outcome keeps it ([`KeeperOutcome`]), given with its end.
 //! - The way to the MAC's handler is the port's: its line, closed ([`ClosedLine`]) but for as long
 //!   as a run listens ([`MacSeen::listen`]). The enables of the MAC's two banks are the MAC's own,
-//!   from its run's start to its halt. The power bank's enable is held as a guard ([`Masked`],
-//!   [`Unmasked`]) whose drop masks every source.
+//!   from its run's start to its halt. The power bank stays closed until there is a beat; its
+//!   enable is a guard ([`Masked`], [`Unmasked`]) whose drop masks every source ([`power`]).
 //! - The MAC's run ([`run`]) is a place whose view offers what its state
 //!   allows: the quiet around a move of the channel, the release after it,
 //!   and from every state the halt whose end is the block's reset.
@@ -52,11 +52,13 @@ pub mod life;
 pub mod link;
 mod mac;
 mod port;
+pub mod power;
 pub mod received;
 mod ring;
 pub mod run;
 pub mod server;
 pub mod staged;
+pub mod start;
 pub mod transmit;
 pub mod wifi;
 pub mod writes;

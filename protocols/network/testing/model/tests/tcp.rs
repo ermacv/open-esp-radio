@@ -9,7 +9,9 @@ use std::rc::Rc;
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_contracts_ethernet::{Answer, FramePort, Lent, More, Slot};
+use oer_protocols_network_contracts_ethernet::{
+    Answer, Asked, FramePort, Lent, More, Priority, Slot,
+};
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
     Interface, Ipv4, ListenOptions, Mtu, NetworkOwner, NoServer, Progress, Read, Remote, Secret,
@@ -100,16 +102,23 @@ struct Port {
 }
 
 impl FramePort for Port {
-    fn raise(&mut self) {
-        self.raised = true;
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> oer_protocols_network_contracts_ethernet::Way {
+        self.raised = true;
+        oer_protocols_network_contracts_ethernet::Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         if !core::mem::take(&mut self.raised) {
             return Lent::None;
         }
         let mut buffer = vec![0; 1514];
-        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) {
+        if let Answer::Written { frame, more } =
+            write(Asked::ANY, &mut Slot::new(&mut buffer, None))
+        {
             buffer.truncate(frame.octets());
             self.went.borrow_mut().push(buffer);
             self.raised = more == More::Yes;

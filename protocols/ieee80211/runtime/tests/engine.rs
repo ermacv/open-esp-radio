@@ -19,8 +19,8 @@ use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
-    PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage, RxMeta,
-    RxMetadata, Signal, StartFailure, Station, StationReceive, Stopped, SupportedChannel,
+    PortPools, PortRate, PortRates, Protection, RegulatedChannel, RetryPlan, RetryStage,
+    RetuneCause, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, CopyPermit, DataPlace, EngineGate, EngineOfStation, FragmentContext, InterfacePolicy,
@@ -280,7 +280,6 @@ impl EventSink<DataEvent> for Events {
 /// What the installation machine told, by name.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Heard {
-    Flows,
     Started,
     Halted,
     Failed,
@@ -339,16 +338,18 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
     fn tell(&mut self, tell: Tell<'id>) {
         match tell {
             Tell::EndTokens(order) => self.order = Some(order),
-            Tell::DataFlows => {
-                let _ = data!(self, Rested).flows();
-                self.heard.push(Heard::Flows);
-            }
             Tell::EndBinding | Tell::StopNetwork => {}
         }
     }
     fn ended(&mut self, ended: Ended<'id>) {
         match ended {
             Ended::Request(end, permit) => {
+                // A start's end, not a move's: the data flows by the proof that comes with it.
+                if let Permit::Live(Live::Running(live)) = &permit
+                    && let DataPlace::Rested(data) = self.engine.data::<StationPart<'_, '_>>()
+                {
+                    let _ = data.flows(live);
+                }
                 self.permit = Some(permit);
                 self.heard.push(match end {
                     Ok(End::Started) => Heard::Started,
@@ -558,7 +559,7 @@ fn running_on(
             };
             let run = Request::run(live, on, None);
             let _ = step(machine, Input::Request(run), &mut port, &mut radio);
-            assert_eq!(radio.heard, [Heard::Flows, Heard::Started]);
+            assert_eq!(radio.heard, [Heard::Started]);
             radio.runs(&mut port);
             body(machine, &mut port, &mut radio);
             drop(radio);
@@ -1147,7 +1148,7 @@ fn a_move_whose_retune_fails_ends_with_the_radios_stop() {
         let mut place = MaybeUninit::uninit();
         let mover = StationMover::place(&mut place);
         port.set_air(BEST_EFFORT, Air::Ack);
-        port.fail_start(StartFailure::Phy);
+        port.fail_retune();
         let order = Move::Home {
             to: permitted(6),
             window: Window {
@@ -1171,7 +1172,7 @@ fn a_move_whose_retune_fails_ends_with_the_radios_stop() {
         radio.fails = true;
         let _ = step(machine, Input::Request(request), port, radio);
         let permit = radio.permit.take().expect("the retune ended");
-        let why = Unreached::StartRefused(StartFailure::Phy);
+        let why = Unreached::RetuneFailed(RetuneCause::Channel);
         let input = mover::Input::Ended(Err(why), permit);
         let (rests, _) = walk(mover, input, &mut *radio.engine, port, now);
         let Rests::Ended(MoveEnd::Failed(_, Permit::Live(Live::Stopped(_)))) = rests else {

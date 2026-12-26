@@ -698,6 +698,11 @@ once.
   stops answers each it holds, unused: a buffer that a dropped future held would be out
   for good.
 
+**A pass costs the clients that are linked, and not the places for them.** Every walk of a section goes
+over the peers that have a link (`DataPlane::links`), those of whose key a write waits, or the accounts
+that owe something; none goes over a whole table of peers. With two clients on a board a pass of an access
+point of fifteen places costs what one of four does.
+
 **The air of a category is shared by those that ask for it** (`TxQueues`). A queue asks
 while its data may go and something is still to go: something waits for it at the network and
 it may be granted a buffer, or a frame of it is being written or waits in the port. A held

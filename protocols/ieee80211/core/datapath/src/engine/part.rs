@@ -7,7 +7,7 @@
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
-use super::keys::{EmptyKeyRoom, KeyAir, Keyed, PeerKey};
+use super::keys::{EmptyKeyRoom, KeyAir, KeyRoom, Keyed, PeerKey};
 use super::radio::{Air, Leaves, Radio, Stay, Stays};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
@@ -22,7 +22,7 @@ use super::{
     Starting, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_queue,
 };
 use super::{NamedBss, Readers};
-use crate::names::{self, Client, Member, PeerOf, QueueOf, Whose};
+use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
 use crate::own::{
     self, BEACON_LINE, Came, Commanding, Fate, GivenLines, Going, LINES, Lane, Line, Lying, Manner,
     Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
@@ -40,9 +40,9 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, DataPlanePort, GroupSlot, HardwareIs, ManagementTxPlan, OpenGate, PairwiseSlot,
-    PhyRate, PortBase, PortRates, QueueNow, ReceivePort, Station, Stopped, TxContender, TxTypes,
-    UnitHandle, Waiting,
+    AccessPoint, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan, OpenGate,
+    PairwiseSlot, PhyRate, PortBase, PortRates, QueueNow, ReceivePort, Station, Stopped,
+    TxContender, TxTypes, UnitHandle, Waiting,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
@@ -78,6 +78,9 @@ pub struct Part<
     /// The peers' pairwise key places, each with the write that waits for its
     /// peer's air.
     pub(super) keys: [Occupied<'r, PeerKey<'id, I>>; COUNT],
+    /// The peers of whose key a write waits, or did: [`Self::next_key`] puts one in, and
+    /// [`Self::write_key`] takes it out. A pass asks them alone.
+    writes: PeerSet<COUNT>,
     /// The group key places: a station's hold the keys it receives group
     /// frames with, at most one of a key ID. An access point receives none from its group,
     /// and has none here: its slots are the group's own ([`GroupPeer`]).
@@ -229,6 +232,7 @@ impl<
                 keys: PairwiseSlot::onto(pairwise, keys.each_mut(), |place, slot| {
                     Occupied::fill(place, PeerKey::new(slot))
                 }),
+                writes: PeerSet::EMPTY,
                 groups: GroupSlot::onto(groups, group_places.each_mut(), |place, slot| {
                     Occupied::fill(place, GroupPlace::new(slot))
                 }),
@@ -284,10 +288,10 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> HasClientLane<T, P::Block, P::Caps, CLIENTS>
+> HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>
     for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
-    fn lane(&mut self) -> &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS> {
+    fn lane(&mut self) -> &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS> {
         &mut self.2
     }
 }
@@ -305,7 +309,7 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> HasClientLane<A, P::Block, P::Caps, CLIENTS>
+> HasClientLane<'r, A, P::Block, P::Caps, CLIENTS>
     for Both<
         'r,
         'id,
@@ -321,7 +325,7 @@ impl<
         A,
     >
 {
-    fn lane(&mut self) -> &mut AccessPointLane<A, P::Block, P::Caps, CLIENTS> {
+    fn lane(&mut self) -> &mut AccessPointLane<'r, A, P::Block, P::Caps, CLIENTS> {
         &mut self.4
     }
 }
@@ -366,8 +370,8 @@ pub(super) trait HasLane<T, B, K: 'static> {
 }
 
 /// The parts of a radio that have the places of an access point's commands.
-pub(super) trait HasClientLane<T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
-    fn lane(&mut self) -> &mut AccessPointLane<T, B, K, CLIENTS>;
+pub(super) trait HasClientLane<'r, T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
+    fn lane(&mut self) -> &mut AccessPointLane<'r, T, B, K, CLIENTS>;
 }
 
 /// The own addresses of a radio's station and access point, two different ones: a frame to
@@ -462,6 +466,12 @@ pub trait Parts<
     /// channel that it left. The next target time of a BSS that has it.
     fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant>;
 
+    /// The peers that have a link, the group among them.
+    fn links_now(&self) -> PeerSet<PEERS>;
+
+    /// The peers of whose key a write may wait, with a link or without; the group always.
+    fn key_writes(&self) -> PeerSet<PEERS>;
+
     /// `peer`'s link, when it has one.
     fn link_of(&self, peer: Peer<PEERS>) -> Option<&PeerLink>;
 
@@ -484,7 +494,7 @@ pub trait Parts<
     fn may_lend(
         &self,
         port: &P,
-        bars: impl Fn(QueueId<PEERS>) -> bool,
+        rivals: &QueueSet<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength>;
 
@@ -810,7 +820,7 @@ macro_rules! of_one_part {
         fn may_lend(
             &self,
             port: &P,
-            bars: impl Fn(QueueId<$peers>) -> bool,
+            rivals: &QueueSet<$peers>,
             queue: QueueId<$peers>,
         ) -> Option<FrontLength> {
             // A client that sleeps is sent one frame, so it is lent one buffer; one frame of the
@@ -821,8 +831,11 @@ macro_rules! of_one_part {
             $at!(
                 self,
                 queue.peer(),
-                |part, own| part.plane.may_lend(port, bars, own.queue(queue.tid())).ok(),
-                |_ap, group| group.may_lend(port, bars, queue)
+                |part, own| part
+                    .plane
+                    .may_lend(port, rivals, own.queue(queue.tid()))
+                    .ok(),
+                |_ap, group| group.may_lend(port, rivals, queue)
             )
         }
 
@@ -1073,6 +1086,34 @@ macro_rules! of_the_group {
     };
 }
 
+/// The names over the radio of `peers`, an interface's.
+fn over_the_radio<I: InterfaceRole, const COUNT: usize, const PEERS: usize>(
+    peers: impl Iterator<Item = PeerOf<I, COUNT>>,
+) -> PeerSet<PEERS> {
+    let mut set = PeerSet::EMPTY;
+    for peer in peers {
+        set.insert(peer.peer::<PEERS>().index());
+    }
+    set
+}
+
+/// The group's place.
+fn the_group<const PEERS: usize>() -> PeerSet<PEERS> {
+    let mut set = PeerSet::EMPTY;
+    set.insert(names::group::<PEERS>().index());
+    set
+}
+
+/// The group's place, while it is linked.
+fn group_now<'id, P: PortBase<'id>, const GROUPS: usize, const PEERS: usize>(
+    group: &GroupPeer<'id, P, GROUPS>,
+) -> PeerSet<PEERS> {
+    match group.link_of() {
+        Some(_) => the_group(),
+        None => PeerSet::EMPTY,
+    }
+}
+
 /// Where the radio is for a station when it left for whom `leaves` says: away for a while, its link
 /// rests; for good, it stands on its channel.
 const fn air_of_the_station(leaves: Option<&Leaves>) -> Air {
@@ -1099,7 +1140,7 @@ fn radio_is_of<
 >(
     access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     of_the_group: &mut GroupPeer<'id, P, GROUPS>,
-    lane: &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS>,
+    lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     (leaves, stay): (Option<&Leaves>, Stay),
     now: Instant,
 ) -> Option<Instant> {
@@ -1132,7 +1173,7 @@ fn beat_of<
 >(
     access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     of_the_group: &mut GroupPeer<'id, P, GROUPS>,
-    lane: &mut AccessPointLane<T, P::Block, P::Caps, CLIENTS>,
+    lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     port: &mut P,
     queues: &TxQueues<PEERS>,
     frames: u16,
@@ -1200,7 +1241,10 @@ pub type AccessPointParts<
 > = (
     Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
-    Occupied<'r, AccessPointLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>>,
+    Occupied<
+        'r,
+        AccessPointLane<'r, T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>,
+    >,
 );
 
 impl<
@@ -1230,6 +1274,14 @@ where
     }
 
     of_one_part!(alone, 1);
+
+    fn links_now(&self) -> PeerSet<1> {
+        self.0.links_now()
+    }
+
+    fn key_writes(&self) -> PeerSet<1> {
+        self.0.key_writes()
+    }
 
     fn gives(&self) -> QueueSet<1> {
         self.0.gives()
@@ -1388,6 +1440,14 @@ where
 
     of_one_part!(member, PEERS);
 
+    fn links_now(&self) -> PeerSet<PEERS> {
+        self.0.links_now().or(group_now(&self.1))
+    }
+
+    fn key_writes(&self) -> PeerSet<PEERS> {
+        self.0.key_writes().or(the_group())
+    }
+
     fn gives(&self) -> QueueSet<PEERS> {
         self.0.gives()
     }
@@ -1441,9 +1501,9 @@ where
             return;
         }
         for client in Client::<CLIENTS>::every() {
-            going.remove_peer(client.peer());
+            going.remove_all(client.peer());
         }
-        going.remove_peer(crate::names::group());
+        going.remove_all(crate::names::group());
     }
 
     fn data_went(&mut self, category: WmmAccessCategory) {
@@ -1558,7 +1618,10 @@ pub type Both<
     Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
-    Occupied<'r, AccessPointLane<A, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>>,
+    Occupied<
+        'r,
+        AccessPointLane<'r, A, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps, CLIENTS>,
+    >,
 );
 
 /// Both are asked, the station first; a received frame is for one of them at most, as each
@@ -1608,6 +1671,16 @@ where
     }
 
     of_one_part!(whose, PEERS);
+
+    fn links_now(&self) -> PeerSet<PEERS> {
+        let clients = self.1.links_now();
+        self.0.links_now().or(clients).or(group_now(&self.2))
+    }
+
+    fn key_writes(&self) -> PeerSet<PEERS> {
+        let clients = self.1.key_writes();
+        self.0.key_writes().or(clients).or(the_group())
+    }
 
     fn gives(&self) -> QueueSet<PEERS> {
         let mut gives = self.0.gives();
@@ -1686,9 +1759,9 @@ where
             return;
         }
         for client in Client::<CLIENTS>::every() {
-            going.remove_peer(client.peer());
+            going.remove_all(client.peer());
         }
-        going.remove_peer(crate::names::group());
+        going.remove_all(crate::names::group());
     }
 
     fn data_went(&mut self, category: WmmAccessCategory) {
@@ -2183,10 +2256,13 @@ impl<
             Says::Nothing | Says::Written | Says::Ended(_) => None,
         };
         let given = self.given.lines().iter().filter_map(Line::until);
-        let queries = PeerOf::every().filter_map(|peer| match self.query(peer) {
-            Query::Waits(_, SaysHow { until, .. }) => Some(until),
-            Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
-        });
+        let queries = self
+            .plane
+            .links()
+            .filter_map(|peer| match self.query(peer) {
+                Query::Waits(_, SaysHow { until, .. }) => Some(until),
+                Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
+            });
         [agreements, self.written.until(), says]
             .into_iter()
             .flatten()
@@ -2209,6 +2285,16 @@ impl<
         if self.data == Data::Flowing {
             self.links().tick(section);
         }
+    }
+
+    /// The names over the radio of the peers that have a link.
+    fn links_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
+        over_the_radio(self.plane.links())
+    }
+
+    /// The names over the radio of the peers of whose key a write may wait.
+    fn key_writes<const PEERS: usize>(&self) -> PeerSet<PEERS> {
+        over_the_radio(self.writes.each().map(PeerOf::<I, COUNT>::of_index))
     }
 
     /// Whether `peer` listens; a peer without a link does.
@@ -2238,7 +2324,9 @@ impl<
 
     /// Whether a client whose data goes sleeps.
     pub(super) fn sleeper(&self) -> Sleeper {
-        let sleeps = PeerOf::every()
+        let sleeps = self
+            .plane
+            .links()
             .filter_map(|peer| self.plane.linked(peer))
             .any(|linked| {
                 linked.kept.carriage == Carriage::Carrying && linked.kept.sleep != Sleep::Awake
@@ -2514,8 +2602,8 @@ impl<
             return;
         }
         let last = self.served.index().get();
-        let behind = PeerOf::every().filter(|peer| peer.index().get() > last);
-        let before = PeerOf::every().filter(|peer| peer.index().get() <= last);
+        let behind = self.plane.links().filter(|peer| peer.index().get() > last);
+        let before = self.plane.links().filter(|peer| peer.index().get() <= last);
         let next = behind.chain(before).find_map(|peer| {
             Some((
                 peer,
@@ -2660,7 +2748,7 @@ impl<
             given.given_up();
         }
         self.ends_behind(port);
-        for peer in PeerOf::every() {
+        for peer in self.plane.links() {
             if let Query::Waits(_, SaysHow { until, .. }) = self.query(peer)
                 && until <= now
             {
@@ -3058,6 +3146,16 @@ impl<
         }
     }
 
+    /// `peer`'s key is `next` once its air is quiet ([`PeerKey::next`]): the write waits.
+    pub(super) fn next_key(
+        &mut self,
+        peer: PeerOf<I, COUNT>,
+        next: Option<KeyRoom>,
+    ) -> Option<EmptyKeyRoom> {
+        self.writes.insert(peer.index());
+        peer.index().slot(&mut self.keys).next(next)
+    }
+
     /// `peer`'s key that waits is written, once its air is quiet: a removal and the next key's
     /// installation at most, told as one. What was written last.
     fn write_key<
@@ -3074,9 +3172,12 @@ impl<
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
+        if peer.index().entry(&self.keys).is() != KeyIs::Writing {
+            self.writes.remove(peer.index());
+            return None;
+        }
         // Stopped data writes no key: the radio's stop ends the run's.
         if self.data != Data::Flowing
-            || peer.index().entry(&self.keys).is() != KeyIs::Writing
             || !quiet(port, peer.peer())
             // Whoever it is for: it is one frame.
             || own_now(port, I::ROLE, |now| now.out.get() != 0)
@@ -3224,7 +3325,7 @@ impl<
         if self.data != Data::Flowing {
             return;
         }
-        for peer in PeerOf::every() {
+        for peer in self.plane.links() {
             let Some(linked) = self.plane.linked_mut(peer) else {
                 continue;
             };

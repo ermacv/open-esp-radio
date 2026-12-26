@@ -8,9 +8,7 @@
 //! The fences are among the accesses; the journal holds no word of the
 //! descriptors.
 
-use core::future::Future as _;
 use core::mem::MaybeUninit;
-use core::task::{Context, Poll, Waker};
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -23,8 +21,6 @@ use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
 use oer_portable_memory_dma::placed::SharedPlaced;
 use oer_portable_memory_placement::OfOneTest;
-use oer_portable_time_model::SkipClock;
-use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 
 use super::{BYTES, LONGEST, RING, TABLE_BASE};
@@ -34,7 +30,7 @@ use crate::radio::ieee80211::client::ResetMac;
 use crate::radio::ieee80211::dma::receive::{RxRing, RxRingParts, RxTable};
 use crate::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy,
-    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource,
+    MacSlowClockCalibration, MacSlowClockCalibrationSource, MacTxPowerSource, Started,
 };
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
 use crate::radio::phy::registers::journal::RadioMemories;
@@ -109,24 +105,14 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
         access, mut walker, ..
     } = parts;
     let config = MacColdStartConfig {
-        handshake_deadline: Duration::from_millis(1),
         station_address: STATION,
         access_point_address: ACCESS_POINT,
     };
-    let (clock, mut sources) = (SkipClock::new(), Sources);
-    let prepared = {
-        let preparing =
-            ResetMac::for_journal(access).prepare(&mut walker, &mut sources, &clock, config);
-        let mut preparing = core::pin::pin!(preparing);
-        match preparing
-            .as_mut()
-            .poll(&mut Context::from_waker(Waker::noop()))
-        {
-            Poll::Ready(Ok((prepared, _outcome))) => prepared,
-            Poll::Ready(Err((_at_rest, error))) => panic!("{error:?}"),
-            Poll::Pending => panic!("a ready MAC is waited for"),
-        }
+    let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
+    let Started::Ready(ready) = starting.look() else {
+        panic!("the edge is there");
     };
+    let prepared = ready.configure(&mut walker, &mut Sources, config);
     let mut open = prepared.open();
     let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
     let mut fresh: Vec<_> = fresh.collect();
@@ -216,6 +202,10 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker.order_device_accesses();
     registers.mac.release_stop_without_power_save();
     registers.select_wifi_no_power_save_regdma_link();
+    // The product's MAC is let go with its run here: its timers are stopped.
+    registers.stop_station_tbtt();
+    registers.stop_station_tsf();
+    registers.stop_softap_tsf();
 }
 
 brand!(over_zeros);

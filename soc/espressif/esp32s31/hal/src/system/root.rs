@@ -58,7 +58,7 @@ use crate::{
         usb_serial_jtag as usb,
     },
     radio::domain::RadioDomain,
-    radio::ieee80211::registers::{MacLocalTime, WifiMacPartition, WifiRxDmaRegisters},
+    radio::ieee80211::registers::{MacLocalTime, WifiRadioRegisters, WifiRxDmaRegisters},
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
@@ -767,7 +767,7 @@ impl RadioPartitions {
         Self {
             shared,
             wifi: WifiPartition {
-                mac: WifiMacPartition::new(
+                mac: WifiRadioRegisters::new(
                     wifi_mac,
                     wifi_mac_interface,
                     MacLocalTime::new(mac_local_time),
@@ -941,7 +941,7 @@ impl RadioHardware {
 /// The Wi-Fi MAC's partitions, taken from a concurrent split.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct WifiPartition {
-    mac: WifiMacPartition,
+    mac: WifiRadioRegisters,
     rx_dma: WifiRxDmaRegisters,
 }
 
@@ -951,11 +951,11 @@ impl WifiPartition {
         self.mac.mac_local_time()
     }
 
-    pub(crate) fn into_parts(self) -> (WifiMacPartition, WifiRxDmaRegisters) {
+    pub(crate) fn into_parts(self) -> (WifiRadioRegisters, WifiRxDmaRegisters) {
         (self.mac, self.rx_dma)
     }
 
-    pub(crate) const fn from_parts(mac: WifiMacPartition, rx_dma: WifiRxDmaRegisters) -> Self {
+    pub(crate) const fn from_parts(mac: WifiRadioRegisters, rx_dma: WifiRxDmaRegisters) -> Self {
         Self { mac, rx_dma }
     }
 }

@@ -20,8 +20,9 @@ use oer_portable_time_model::VirtualClock;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_contracts_ethernet::{
-    Answer, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort, FrameSource,
-    Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes, Slot, Taken,
+    Answer, Asked, CopyReason, EthernetFrame, EthernetFrameView, FrameLengthError, FramePort,
+    FrameSource, Holding, Keep, Lent, LinkSnapshot, LinkState, More, PortWakes, Priority, Slot,
+    Taken, Way,
 };
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
@@ -183,11 +184,16 @@ struct WirePort(Rc<RefCell<Wire>>);
 const BUFFER: usize = 1514;
 
 impl FramePort for WirePort {
-    fn raise(&mut self) {
-        self.0.borrow_mut().switches.on(WireSwitch::Raised);
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> Way {
+        self.0.borrow_mut().switches.on(WireSwitch::Raised);
+        Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         let mut wire = self.0.borrow_mut();
         if !wire.switches.has(WireSwitch::Raised) {
             return Lent::None;
@@ -203,7 +209,8 @@ impl FramePort for WirePort {
             room = 0;
         }
         let mut buffer = std::vec![0; room];
-        let Answer::Written { frame, more } = write(&mut Slot::new(&mut buffer, None)) else {
+        let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer, None))
+        else {
             wire.unused += 1;
             return Lent::One;
         };

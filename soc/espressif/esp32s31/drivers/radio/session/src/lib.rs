@@ -40,7 +40,7 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
-    Answers, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
+    Answers, Home, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{Tracking, tracking_due};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::PhyParamTrackingOutcome;
@@ -102,8 +102,18 @@ pub enum Turned<M: MacPlacement> {
     Tracked(Result<PhyParamTrackingOutcome, PhyFault>),
     /// The halted MAC's block was reset.
     Halted,
-    /// The MAC is home: the run is over. A PHY that failed in it goes down.
-    Home(MacAtRest<M>, Result<(), PhyFault>),
+    /// The MAC is home: the run is over.
+    Home(MacAtRest<M>, After),
+}
+
+/// What becomes of the PHY's registration after a run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "a registration that is to end is taken down by its owner"]
+pub enum After {
+    /// It stays, for the next run.
+    Stays,
+    /// It goes down: the PHY failed in the run, or the run's start failed at the MAC.
+    Ends,
 }
 
 /// The port's question for its MAC, to be answered by the run it begins.
@@ -161,8 +171,8 @@ impl Run {
 
     /// The next of the port's questions answered, or the next pass run.
     ///
-    /// Home is listened for through the whole run: a MAC whose core was never
-    /// opened, its first channel failed, comes home with no halt.
+    /// Home is listened for through the whole run: a MAC that the port asked for nothing, a
+    /// stop having come first, comes home with no reset.
     ///
     /// The one wait is for what comes next: a turn let go before it came took
     /// nothing, and from there the turn runs to its end. So its caller may wait
@@ -213,9 +223,15 @@ impl Run {
             .await
         };
         match came {
-            Next::Home((mac, reply)) => {
+            Next::Home((home, reply)) => {
                 reply.answer(());
-                Turned::Home(mac, self.phase.map(|_phase| ()))
+                let (mac, after) = match (home, self.phase) {
+                    (Home::Ended(mac), Ok(Phase::Lent | Phase::Halted)) => (mac, After::Stays),
+                    (Home::Ended(mac), Err(PhyFault)) | (Home::NotReady(mac), _) => {
+                        (mac, After::Ends)
+                    }
+                };
+                Turned::Home(mac, after)
             }
             Next::Halted((halted, reply)) => {
                 if let Ok(Phase::Lent) = self.phase {
@@ -266,7 +282,7 @@ pub async fn serve<T, P, M, N, O>(
     asked: Asked<'_, N, M>,
     link: &mut RunLink<N, M>,
     with: &mut With<'_, '_, T, P, O>,
-) -> (MacAtRest<M>, Result<(), PhyFault>)
+) -> (MacAtRest<M>, After)
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
@@ -276,7 +292,7 @@ where
 {
     let mut run = match pin!(Run::begin(on, mac, asked, with)).await {
         Ok(run) => run,
-        Err(mac) => return (mac, Err(PhyFault)),
+        Err(mac) => return (mac, After::Ends),
     };
     loop {
         if let Turned::Home(mac, after) = run.turn(on, link, with).await {
@@ -475,8 +491,9 @@ where
             }))
             .await;
             wifi = off;
-            if let Err(PhyFault) = after {
-                break None;
+            match after {
+                After::Stays => {}
+                After::Ends => break None,
             }
             // Nobody needs RF. It stays open for the policy's time.
             let idle = async {

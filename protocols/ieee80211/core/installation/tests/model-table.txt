@@ -44,10 +44,10 @@ dead ends: 0
 | starting | run | needs_stop | pending | stopping | err/start_interrupted, stop | wake |
 | starting | run | network_stopped | pending | starting | start | wake |
 | starting | run | network_stopped | refused | stopped | start, err/start_refused | wake |
-| starting | run | network_stopped | started | running | start, data_flows, ok/started | wake |
+| starting | run | network_stopped | started | running | start, ok/started | wake |
 | starting | run | turn | pending | starting | start | wake |
 | starting | run | turn | refused | stopped | start, err/start_refused | wake |
-| starting | run | turn | started | running | start, data_flows, ok/started | wake |
+| starting | run | turn | started | running | start, ok/started | wake |
 | stopped | - | halt | — | stopped | ok/halted | wake |
 | stopped | - | network_stopped | — | stopped | — | wake |
 | stopped | - | release_stays | — | stopped | end_binding | wake |
@@ -62,7 +62,7 @@ dead ends: 0
 | stopped | - | release_stops | pending | stopped | stop_network, end_binding, memory_home, held/memory | wake |
 | stopped | - | run | pending | starting | start | wake |
 | stopped | - | run | refused | stopped | start, err/start_refused | wake |
-| stopped | - | run | started | running | start, data_flows, ok/started | wake |
+| stopped | - | run | started | running | start, ok/started | wake |
 | stopped | - | tokens_ended | — | stopped | — | wake |
 | stopped | - | turn | — | stopped | — | wake |
 | stopped | release_stays | deadline | — | stopped | err/deadline | wake |
@@ -95,7 +95,7 @@ dead ends: 0
 | stopping | - | release_stops | pending | stopping | stop_network, end_binding, stop | wake |
 | stopping | - | run | ok, pending | starting | stop, rest, start | wake |
 | stopping | - | run | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
-| stopping | - | run | ok, started | running | stop, rest, start, data_flows, ok/started | wake |
+| stopping | - | run | ok, started | running | stop, rest, start, ok/started | wake |
 | stopping | - | run | pending | stopping | stop | wake |
 | stopping | - | turn | ok | stopped | stop, rest | wake |
 | stopping | - | turn | pending | stopping | stop | wake |
@@ -127,15 +127,15 @@ dead ends: 0
 | stopping | run | deadline | pending | stopping | err/deadline, stop | wake |
 | stopping | run | needs_stop | ok, pending | starting | stop, rest, start | wake |
 | stopping | run | needs_stop | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
-| stopping | run | needs_stop | ok, started | running | stop, rest, start, data_flows, ok/started | wake |
+| stopping | run | needs_stop | ok, started | running | stop, rest, start, ok/started | wake |
 | stopping | run | needs_stop | pending | stopping | stop | wake |
 | stopping | run | network_stopped | ok, pending | starting | stop, rest, start | wake |
 | stopping | run | network_stopped | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
-| stopping | run | network_stopped | ok, started | running | stop, rest, start, data_flows, ok/started | wake |
+| stopping | run | network_stopped | ok, started | running | stop, rest, start, ok/started | wake |
 | stopping | run | network_stopped | pending | stopping | stop | wake |
 | stopping | run | turn | ok, pending | starting | stop, rest, start | wake |
 | stopping | run | turn | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
-| stopping | run | turn | ok, started | running | stop, rest, start, data_flows, ok/started | wake |
+| stopping | run | turn | ok, started | running | stop, rest, start, ok/started | wake |
 | stopping | run | turn | pending | stopping | stop | wake |
 | stopping | service | halt | ok | stopped | stop, rest, ok/halted | wake |
 | stopping | service | halt | pending | stopping | stop | wake |

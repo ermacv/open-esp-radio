@@ -26,7 +26,6 @@ use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_composition::start::{SystemClock, Timer as AppTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{NoRadio, RunLink, SessionLink};
-use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::PhyRecord;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::{
     Commit, PhyParamTrackingOutcome, Updated,
@@ -35,7 +34,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{PollSpan, Seen, short_s
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyObserver, PhyTemperatureOutcome, Rf, register,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_session::{Asked, Policy, Run, Turned, With};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{After, Asked, Policy, Run, Turned, With};
 use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{
     Powered, SwitchedOff, TemperatureSensor,
 };
@@ -303,7 +302,7 @@ fn settle(timer: &SessionTimer<'_>) {
 
 /// How the PHY goes down once the port is at rest.
 enum Down<'e> {
-    /// An operation of it failed.
+    /// An operation of it failed, or the run's start failed at the MAC.
     Failed,
     /// The owner asked.
     Asked(service::TakeDownKind, Reply<'e>),
@@ -413,8 +412,9 @@ pub(crate) async fn life<N: QueueNotify>(
                 );
                 let went_down = timer.now();
                 kept.turned = None;
-                if let Err(PhyFault) = after {
-                    break (Down::Failed, powered);
+                match after {
+                    After::Stays => {}
+                    After::Ends => break (Down::Failed, powered),
                 }
                 // Nobody needs RF. It stays open for the policy's time.
                 let mut sensor = Sensor::On(powered);
@@ -555,7 +555,7 @@ async fn run<'t, N: QueueNotify>(
     kept: &mut Kept<'_>,
     sensor: &mut Powered<'_>,
     timer: &SessionTimer<'t>,
-) -> (MacAtRest, Result<(), PhyFault>) {
+) -> (MacAtRest, After) {
     let Ends { link, inbox } = ends;
     let first = kept.brought.is_none();
     let between = kept.between.take();
@@ -580,7 +580,7 @@ async fn run<'t, N: QueueNotify>(
     };
     let mut run = match begun {
         Ok(run) => run,
-        Err(mac) => return (mac, Err(PhyFault)),
+        Err(mac) => return (mac, After::Ends),
     };
     let begin_micros = micros_between(began, timer.now());
     if closed {
