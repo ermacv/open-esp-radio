@@ -179,6 +179,8 @@ pub(super) enum AwayAt {
 pub(super) enum Ends {
     /// As it is given back.
     Never,
+    /// So long behind its start.
+    After(Duration),
     At(Instant),
     /// It was given back: as soon as the absence from it is over.
     Now,
@@ -592,7 +594,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
         id: LeaseId<'id, Path>,
         (channel, dwell): (SupportedChannel<K>, Duration),
         policy: &ArbiterPolicy,
+        (leases, owed): (&mut Leases<'id, K, Path>, &mut Owed<K>),
     ) -> (PrimaryAt, Visit<'id, K, Path>) {
+        // An upstream that stays lost: our access point stops, and the station scans alone.
+        let actions = self.coordinator.upstream_rescan(now, policy.loss);
+        self.apply(actions, leases, owed);
         let search = self.coordinator.next_search(policy.search);
         let earliest = search.map_or(now, |next| next.max(now));
         let access_point = self.beside();
@@ -601,23 +607,19 @@ impl<K: Ieee80211Capabilities> Working<K> {
             let (slot, span) = self.span(earliest, (channel, dwell), policy);
             let visit = Visit {
                 id,
-                from: span.from,
-                until: span.until,
                 back: Some(span.back),
                 access_point,
             };
             (PrimaryAt::Away(span, AwayAt::Ready), slot, visit)
         } else {
             let from = earliest;
-            let until = from.saturating_add(policy.way()).saturating_add(dwell);
             let visit = Visit {
                 id,
-                from,
-                until,
                 back: None,
                 access_point,
             };
-            let ends = Ends::At(until);
+            // The station sets its receive rule there before it listens.
+            let ends = Ends::After(policy.way().saturating_add(dwell));
             (PrimaryAt::Waits { from, ends }, from, visit)
         };
         // The next one of a search is counted from the interval of this one, wherever in it this one
@@ -955,34 +957,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
         self.stands(target, leases, owed);
     }
 
-    /// When the lost upstream is not waited for any more. A stay of the station's is a join of it.
-    fn loss_due<Path: PoolPath>(
-        &self,
-        policy: &ArbiterPolicy,
-        leases: &Leases<'_, K, Path>,
-    ) -> Option<Instant> {
-        match &leases.primary {
-            Primary::Leased(
-                _,
-                _,
-                _,
-                PrimaryAt::Follows { .. }
-                | PrimaryAt::Waits {
-                    ends: Ends::Never, ..
-                }
-                | PrimaryAt::Goes {
-                    ends: Ends::Never, ..
-                }
-                | PrimaryAt::Runs {
-                    ends: Ends::Never, ..
-                },
-            ) => None,
-            Primary::Free | Primary::Leased(..) | Primary::Ended(..) => {
-                self.coordinator.upstream_loss_due(policy.loss)
-            }
-        }
-    }
-
     /// What is due at `now`, and the move that is to be ordered. Nothing is while one is out.
     pub(super) fn plan<Path: PoolPath>(
         &mut self,
@@ -994,14 +968,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
         let Out::Nothing = self.out else {
             return None;
         };
-        // A lost upstream past the loss policy: the access point stops and
-        // the station scans alone.
-        if let Some(due) = self.loss_due(policy, leases)
-            && now >= due
-        {
-            let actions = self.coordinator.upstream_rescan();
-            self.apply(actions, leases, owed);
-        }
         // An upstream's switch that is still to be said.
         let actions = self.coordinator.upstream_leaves(now);
         self.apply(actions, leases, owed);
@@ -1156,6 +1122,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
             PrimaryAt::Runs { ends, .. } => {
                 let over = match ends {
                     Ends::Never => false,
+                    // The first turn behind its start: what it was waited for took nothing of it.
+                    Ends::After(lasts) => {
+                        *ends = Ends::At(now.saturating_add(*lasts));
+                        false
+                    }
                     Ends::At(at) => now >= *at,
                     Ends::Now => true,
                 };
@@ -1216,8 +1187,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             },
             Primary::Free | Primary::Ended(..) => None,
         };
-        let loss = self.loss_due(policy, leases);
-        [pair, absence, primary, loss].into_iter().flatten().min()
+        [pair, absence, primary].into_iter().flatten().min()
     }
 }
 

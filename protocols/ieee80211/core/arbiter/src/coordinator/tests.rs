@@ -283,12 +283,20 @@ fn a_rescan_that_finds_no_upstream_restarts_the_access_point_on_its_channel_and_
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
     coordinator.upstream_lost(at(FIRST_TBTT));
     assert_eq!(
-        actions(coordinator.upstream_rescan()),
+        actions(
+            coordinator.upstream_rescan(at(FIRST_TBTT + 30_000_000), UpstreamLossPolicy::DEFAULT)
+        ),
         [CoordinatorAction::StopAccessPoint]
     );
     // The station scans alone: nothing is due meanwhile.
     assert_eq!(coordinator.upstream_loss_due(policy), None);
-    assert!(coordinator.upstream_rescan().into_iter().next().is_none());
+    assert!(
+        coordinator
+            .upstream_rescan(at(FIRST_TBTT + 30_000_000), UpstreamLossPolicy::DEFAULT)
+            .into_iter()
+            .next()
+            .is_none()
+    );
     let failed = at(FIRST_TBTT + 31_000_000);
     assert_eq!(
         actions(coordinator.upstream_rescan_failed(failed)),
@@ -318,7 +326,9 @@ fn a_rescan_that_joins_the_upstream_starts_the_access_point_on_its_new_channel()
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
     coordinator.upstream_lost(at(FIRST_TBTT));
     assert_eq!(
-        actions(coordinator.upstream_rescan()),
+        actions(
+            coordinator.upstream_rescan(at(FIRST_TBTT + 30_000_000), UpstreamLossPolicy::DEFAULT)
+        ),
         [CoordinatorAction::StopAccessPoint]
     );
     // It starts once it stopped.
