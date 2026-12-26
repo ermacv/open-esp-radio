@@ -9,9 +9,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, InterfaceRights, Retired, RoomsHome, Running, Station, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    AccessPointRoom, BothAddresses, BothLayout, EitherEnd, EngineOfBoth, Peer, Rest, RoomOf,
-    RxRefusals,
+    AccessPointRoom, BothAddresses, BothLayout, EitherEnd, EngineOfBoth, FrameEnd, Peer, Rest,
+    RoomOf, RxRefusals,
 };
+use oer_protocols_ieee80211_wire::{block_ack::frame::BlockAckWindow, sequence::SequenceNumber};
 
 use super::{
     BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, as_access_point,
@@ -120,6 +121,53 @@ pub(crate) fn unlink(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal
         None => as_station::unlink(on, at),
         Some(at) => as_access_point::unlink(on, at),
     }
+}
+
+pub(crate) fn names(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal> {
+    match at.checked_sub(1) {
+        None => as_station::names(on, at),
+        Some(at) => as_access_point::names(on, at),
+    }
+}
+
+pub(crate) fn next(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Option<SequenceNumber>, Refusal> {
+    match at.checked_sub(1) {
+        None => as_station::next(on, at),
+        Some(at) => as_access_point::next(on, at),
+    }
+}
+
+pub(crate) fn unnames(
+    on: On<'_, '_, '_, '_, '_>,
+    at: u8,
+    window: Option<BlockAckWindow>,
+) -> Result<Rest, Refusal> {
+    match at.checked_sub(1) {
+        None => as_station::unnames(on, at, window),
+        Some(at) => as_access_point::unnames(on, at, window),
+    }
+}
+
+pub(crate) fn asks(
+    on: On<'_, '_, '_, '_, '_>,
+    at: u8,
+    between: ([u8; 6], [u8; 6]),
+    first: SequenceNumber,
+) -> Result<Rest, Refusal> {
+    match at.checked_sub(1) {
+        None => as_station::asks(on, at, between, first),
+        Some(at) => as_access_point::asks(on, at, between, first),
+    }
+}
+
+/// Of the interface that asked: the other has no frame out.
+pub(crate) fn asked(mut on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
+    let (owed, end) = as_station::probed(on.again());
+    if end.is_some() {
+        return (owed, end);
+    }
+    let (then, end) = as_access_point::asked(on);
+    (owed.and(then), end)
 }
 
 /// The engine goes with its installation, which is retired: every place that it was given is home.

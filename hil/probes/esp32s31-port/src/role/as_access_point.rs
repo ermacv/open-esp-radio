@@ -6,13 +6,14 @@ use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, Ieee80211Capabilities, ReceiveFilter, SupportedFilter,
+    TxPort as _,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
         AccessPointCommanded as _, AccessPointEnd, BSS_COMMANDS, BssCommand, BssEnd, BssFacts,
-        BssKeys, BssSays, BssTickets, Carrying, FlowingData, FreePeer, GroupWindow, NotStarted,
-        Starts,
+        BssKeys, BssSays, BssTickets, Carrying, FlowingData, FrameEnd, FrameTo, FreePeer,
+        GroupWindow, NotStarted, Starts,
     },
     names::Client,
     plane::BssData,
@@ -184,6 +185,33 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
         )
         | None => Err(Refusal::StepFailed),
     }
+}
+
+/// Give the engine the ADDBA Request of the access point at `own` to its client `at`, whose first
+/// frame is `first`.
+pub(crate) fn asks(
+    on: On<'_, '_, '_, '_, '_>,
+    at: u8,
+    (own, peer): ([u8; 6], [u8; 6]),
+    first: SequenceNumber,
+) -> Result<Rest, Refusal> {
+    let to = FrameTo::Client(named(at)?);
+    let frame = super::addba(on.port, (own, peer, own), first, on.now)?;
+    let [ticket, ..] = BssTickets::of([(); BSS_COMMANDS]).frames;
+    Ok(on.engine.bss(
+        BssCommand::Frame(ticket, to, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
+/// What the ADDBA Request came to, once it ended, and what is left to do.
+pub(crate) fn asked(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
+    let owed = on.engine.clients_follow(&mut on.ends.turn(on.port, on.now));
+    let Some(BssEnd::Frame(_, end, block, _)) = on.engine.bss_ended(on.port) else {
+        return (owed, None);
+    };
+    on.port.block_unused(block);
+    (owed, Some(end))
 }
 
 /// The radio stopped, and the interface's data rests: the BSS that ran ends, and the place of its
