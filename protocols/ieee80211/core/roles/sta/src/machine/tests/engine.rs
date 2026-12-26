@@ -8,25 +8,23 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, GateNow, PortPools, PortRate, PortRates, RadioPort, RetryPlan,
-    RxMetadata, StartPoll, TxPort,
+    BackoffDraw, BackoffSource, GateNow, PortPools, RadioPort, RxMetadata, StartPoll, TxPort,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{RetunePoll, Running};
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EmptyLinkRoom, EngineData, EngineOfStation, FlowingData, FragmentContext,
-    InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, Rates, ReceivePolicy, Rest, Room,
+    InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, ReceivePolicy, Rest, Room,
     RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
-use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataLink, PpduPlan, RateLesson,
-};
+use oer_protocols_ieee80211_core_datapath::plane::{BssData, DataLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_testing_model::{
     MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps,
     ModelLent, ModelPort, ModelRoom, StationModel,
@@ -40,6 +38,7 @@ type StationEngine<'r, 'm> = EngineOfStation<
     'r,
     'm,
     Port<'m>,
+    OneRate,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -55,6 +54,7 @@ type StationPart<'r, 'm> = Part<
     'm,
     Port<'m>,
     oer_protocols_ieee80211_contracts_lower_mac::Station,
+    OneRate,
     1,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -166,35 +166,6 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
     }
 }
 
-/// One rate for every single; nothing aggregates.
-struct OneRate<'m>(PortRate<'m, ModelCaps>);
-
-impl<'m> Rates<'m, ModelCaps> for OneRate<'m> {
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        _plan: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'m, ModelCaps>> {
-        None
-    }
-    fn single<const PEERS: usize>(
-        &mut self,
-        _plan: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'m, ModelCaps>> {
-        RetryPlan::new(oer_protocols_ieee80211_contracts_lower_mac::RetryStage {
-            rate: self.0,
-            transmissions: core::num::NonZeroU8::MIN,
-            protection: oer_protocols_ieee80211_contracts_lower_mac::Protection::None,
-        })
-    }
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _peer: At<PEERS>,
-        _lesson: RateLesson<A, B, D>,
-        _now: Instant,
-    ) {
-    }
-}
-
 /// What the engine told, for the station.
 /// One ticket is enough for who reads a unit as it comes.
 type Desk = UnitDesk<(), 1>;
@@ -262,7 +233,6 @@ struct Meeting<'e, 'm> {
     /// The proof of the run, but in a retune.
     running: Option<Running<'m>>,
     net: Net,
-    rates: OneRate<'m>,
     told: Controller,
     losses: Losses,
     /// The MSDUs the network offers as the link is handed over: between the
@@ -275,14 +245,13 @@ struct Meeting<'e, 'm> {
 }
 
 /// What a section is lent here.
-type Section<'t, 'm> = Turn<'t, Port<'m>, (Net, OneRate<'m>, Losses, Controller, LeastBackoff)>;
+type Section<'t, 'm> = Turn<'t, Port<'m>, (Net, Losses, Controller, LeastBackoff)>;
 
 macro_rules! turn {
     ($meeting:expr, $now:expr) => {
         Section {
             port: &mut $meeting.port,
             network: &mut $meeting.net,
-            rates: &mut $meeting.rates,
             events: &mut $meeting.losses,
             told: &mut $meeting.told,
             draws: &mut LeastBackoff,
@@ -448,6 +417,7 @@ impl DataEngine for Meeting<'_, '_> {
                         own: link.bss.own,
                     },
                     peer: link.peer,
+                    rates: link.rates,
                 };
                 let facts = Occupied::fill(leaked(), LinkFacts::Made(link));
                 let _ = self
@@ -505,9 +475,6 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
             else {
                 panic!("the model starts at once");
             };
-            let rate = port
-                .rate(PhyRate::Legacy(LegacyRate::Ofdm24M))
-                .expect("the model has the rate");
             let policy = ReceivePolicy {
                 late: Duration::from_millis(10),
                 first: Duration::from_millis(60),
@@ -524,6 +491,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                     InterfacePolicy {
                         bss: BssData::unknown(),
                         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                        rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                     },
                 ),
                 install.data,
@@ -539,7 +507,6 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 port,
                 running: None,
                 net: Net::default(),
-                rates: OneRate(rate),
                 told: Controller::default(),
                 losses: Losses::default(),
                 at_handover: Vec::new(),

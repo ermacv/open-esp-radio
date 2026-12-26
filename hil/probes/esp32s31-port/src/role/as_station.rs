@@ -18,6 +18,7 @@ use oer_protocols_ieee80211_core_datapath::{
     },
     names::PeerOf,
     plane::BssData,
+    plane::NewLink,
 };
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
@@ -30,8 +31,8 @@ use oer_protocols_ieee80211_wire::{
     sequence::SequenceNumber,
 };
 
-use super::{Engine, PlaceOf, WINDOW, new_link};
-use crate::ends::{Crossing, Crossings, Lent};
+use super::{Engine, PlaceOf, WINDOW, link_rates, new_link};
+use crate::ends::{Crossing, Crossings, Lent, Steadily};
 use crate::memory::{Caps, ProbePort, STAGING};
 
 pub(super) const GROUPS: usize = 1;
@@ -43,6 +44,7 @@ pub(crate) type Part<'r, 'e, 'p, 'id> = oer_protocols_ieee80211_core_datapath::e
     'id,
     ProbePort<'e, 'p, 'id>,
     Station,
+    Steadily,
     1,
     GROUPS,
     AGREEMENTS,
@@ -85,7 +87,11 @@ fn link<'r, 'e, 'p, 'id>(
     );
     let link = StationLink {
         bss: BssData::unknown(),
-        link: new_link(header),
+        link: NewLink {
+            data: new_link(header),
+            first: SequenceNumber::ZERO,
+        },
+        rates: link_rates()?,
     };
     Some(free.link(link, Carrying::Carrying, turn))
 }

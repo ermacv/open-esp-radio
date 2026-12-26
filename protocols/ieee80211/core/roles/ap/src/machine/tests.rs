@@ -108,6 +108,12 @@ type ApRoom<'r> = AccessPointRoom<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
 
 /// What the access point under test shares with its engine, which is the bench.
 enum Types {}
+/// The signal of every frame over the noise floor.
+const METRIC: LinkMetric = LinkMetric::new(
+    oer_protocols_ieee80211_wire::power::Dbm::new(-40),
+    oer_protocols_ieee80211_wire::power::Dbm::new(-95),
+);
+
 impl AccessPointTypes for Types {
     type Tickets = ();
     type Block = Block;
@@ -251,7 +257,7 @@ struct Bench<'p> {
     /// What the last association made known.
     made: Option<ClientFacts>,
     /// The link that was made last.
-    link: Option<PeerLink>,
+    link: Option<ClientLink>,
     /// What the members ask of every transmitter, as the engine was told last.
     protection: Option<ApBssProtection>,
     /// The switch that it was told last.
@@ -538,7 +544,10 @@ impl<'p> Bench<'p> {
                 let (link, room) = room.vacate();
                 self.link = Some(link);
                 (
-                    Some(format!("{index}: link made {:?}", link.header.protection())),
+                    Some(format!(
+                        "{index}: link made {:?}",
+                        link.link.header.protection()
+                    )),
                     ClientEndWord::Linked(Done::Done, room),
                 )
             }
@@ -598,7 +607,7 @@ impl<'p> Bench<'p> {
         self.ap.receive(
             at(self.now),
             frame,
-            integrity,
+            (integrity, METRIC),
             ApLent {
                 aes: &mut SoftwareAes128,
                 random: &mut self.random,

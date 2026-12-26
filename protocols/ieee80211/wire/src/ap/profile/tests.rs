@@ -176,9 +176,11 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     request[28..].copy_from_slice(&[1, 3, 108, 0x82, 0x84]);
     assert!(matches!(
         parse_ap_management_request(&profile, &request, Eui48::new(address)),
-        Some(ApManagementRequest::Association {
-            legacy_rate: Some(crate::phy::LegacyRate::Dsss2M(_)),
-            ..
-        })
+        Some(ApManagementRequest::Association { legacy_rates, .. })
+            if legacy_rates == crate::rates::of_rate_elements(
+                &[2, 4],
+                &[],
+                crate::rates::RateSelection::All
+            )
     ));
 }

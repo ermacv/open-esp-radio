@@ -22,20 +22,24 @@ use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Width};
 use oer_protocols_ieee80211_core_datapath::engine::{
     ClientReading, Done, FrameEnd, LastHeard, Then,
 };
+use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
     Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage,
 };
 use oer_protocols_ieee80211_core_security_rsn::{OwnedEapolFrame, Pmk};
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
 use oer_protocols_ieee80211_wire::ap::{ApAssociationAsked, ApPeerDisconnectKind};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
-use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
+use oer_protocols_ieee80211_wire::phy::DsssPreamble;
 use oer_protocols_ieee80211_wire::security::{LinkProtection, rsn::Akm};
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
@@ -137,14 +141,40 @@ pub enum ClientFormat {
 /// What a client's association request made known of it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClientFacts {
-    /// The highest legacy rate the client and the BSS share.
-    pub legacy_rate: LegacyRate,
+    /// The legacy rates that the client and the BSS share.
+    pub legacy_rates: NegotiatedLegacyRates,
     /// The shortest DSSS preamble the client receives.
     pub preamble: DsssPreamble,
     pub format: ClientFormat,
     pub qos: PeerQos,
+    /// Its signal over the noise floor in the request.
+    pub link_metric: LinkMetric,
     /// How long it may sleep before it listens to a beacon: its Listen Interval.
     pub sleeps: Duration,
+}
+
+impl ClientFacts {
+    /// What the rate controller of its link is made of. It is as wide as it receives: the port's
+    /// channel says how wide a frame goes.
+    pub(crate) fn rates(&self) -> LinkRates {
+        LinkRates {
+            peer: RatePeer {
+                legacy_rates: self.legacy_rates,
+                format: match self.format {
+                    ClientFormat::NonHt => PeerFormat::NonHt,
+                    ClientFormat::Ht(ht) => PeerFormat::Ht {
+                        width: if ht.supports_40_mhz() {
+                            Width::Mhz40
+                        } else {
+                            Width::Mhz20
+                        },
+                        ht,
+                    },
+                },
+            },
+            metric: self.link_metric,
+        }
+    }
 }
 
 /// Why a client's association ended.

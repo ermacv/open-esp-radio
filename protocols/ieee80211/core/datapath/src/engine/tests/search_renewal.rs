@@ -201,7 +201,7 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
         linked(engine, |peer| {
             agree(peer, WmmUserPriority::UP0, 8, &mut around)
         });
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         around.net.pace = Pace::Later;
         let keys = key_ends(&around).len();
         let mut world = World {

@@ -30,7 +30,7 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
-use oer_ip_espressif_wifi_mac_block::MacAckSnr;
+use crate::transmit::ResponseSnr;
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -610,7 +610,10 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// Whoever has the parts has them of a radio that rests: an installation's scope returns with
     /// its release alone
     /// ([`Released`](oer_protocols_ieee80211_contracts_lower_mac::Released)).
+    ///
+    /// The image's set of capabilities lies in the port's ([`crate::capabilities`]), or it does not build.
     pub const fn over(rights: Rights<'id>, tx: T, parts: &'r mut PortParts<C, W>) -> Self {
+        crate::capabilities::narrowed::<C::Caps>();
         Self { rights, tx, parts }
     }
 
@@ -988,8 +991,8 @@ where
 {
     type Room = Room<TxRoom<B, PLACE, BYTES>, N>;
     type Block = Block<TxRoom<B, PLACE, BYTES>, N>;
-    type Ack = MacAckSnr;
-    type BlockAck = MacAckSnr;
+    type Ack = ResponseSnr;
+    type BlockAck = ResponseSnr;
     type Denial = NoDenial;
 }
 

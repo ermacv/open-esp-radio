@@ -156,6 +156,11 @@ impl Support {
     pub const fn is_supported(self) -> bool {
         matches!(self, Self::Supported)
     }
+
+    /// Whether whoever states this states no more than `chip` does.
+    const fn within(self, chip: Self) -> bool {
+        chip.is_supported() || !self.is_supported()
+    }
 }
 
 /// The rates a backend sends.
@@ -345,6 +350,121 @@ impl LowerMacCapabilities {
         largest
     }
 
+    /// The first of these that `chip` does not have, by its name; `None` where it has all.
+    ///
+    /// An image states its own set, its chip's narrowed (`..CAPS`), and the port that is made for
+    /// it holds the one against the other as it is built. So a format, a width or a rate that an
+    /// image leaves out is not offered, not asked for and not answered, and one that its chip has
+    /// not does not build.
+    pub const fn beyond(&self, chip: &Self) -> Option<&'static str> {
+        let (own, has) = (&self.formats, &chip.formats);
+        let (sends, can) = (&self.rates, &chip.rates);
+        let limits = [
+            (chip.bands.includes(self.bands), "bands"),
+            (has.non_ht.includes(own.non_ht), "formats.non_ht"),
+            (has.ht.includes(own.ht), "formats.ht"),
+            (has.he.includes(own.he), "formats.he"),
+            (sends.dsss_cck.within(can.dsss_cck), "rates.dsss_cck"),
+            (sends.ofdm.within(can.ofdm), "rates.ofdm"),
+            (
+                match (sends.ht_max_mcs, can.ht_max_mcs) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(own), Some(most)) => own.index() <= most.index(),
+                },
+                "rates.ht_max_mcs",
+            ),
+            (
+                match (sends.he_max_mcs, can.he_max_mcs) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(own), Some(most)) => own.index() <= most.index(),
+                },
+                "rates.he_max_mcs",
+            ),
+            (sends.he_dcm.within(can.he_dcm), "rates.he_dcm"),
+            (sends.he_ldpc.within(can.he_ldpc), "rates.he_ldpc"),
+            (
+                sends.spatial_streams.count() <= can.spatial_streams.count(),
+                "rates.spatial_streams",
+            ),
+            (
+                self.ampdu.max_subframes.get() <= chip.ampdu.max_subframes.get(),
+                "ampdu.max_subframes",
+            ),
+            (
+                chip.ampdu.formats.includes(self.ampdu.formats),
+                "ampdu.formats",
+            ),
+            (
+                self.ampdu.max_length.within(chip.ampdu.max_length),
+                "ampdu.max_length",
+            ),
+            (
+                self.max_mpdu_length.get() <= chip.max_mpdu_length.get(),
+                "max_mpdu_length",
+            ),
+            (
+                match (self.tx_power_ceiling_min_dbm, chip.tx_power_ceiling_min_dbm) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(own), Some(least)) => own.get() >= least.get(),
+                },
+                "tx_power_ceiling_min_dbm",
+            ),
+            (
+                chip.individual_no_ack.includes(self.individual_no_ack),
+                "individual_no_ack",
+            ),
+            (
+                chip.station_receive_filters
+                    .includes(self.station_receive_filters),
+                "station_receive_filters",
+            ),
+            (
+                chip.access_point_receive_filters
+                    .includes(self.access_point_receive_filters),
+                "access_point_receive_filters",
+            ),
+            (
+                self.rx_block_ack_max_tid.get() <= chip.rx_block_ack_max_tid.get(),
+                "rx_block_ack_max_tid",
+            ),
+            (
+                match (self.rx_block_ack_max_window, chip.rx_block_ack_max_window) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(own), Some(most)) => own.get() <= most.get(),
+                },
+                "rx_block_ack_max_window",
+            ),
+            (
+                chip.rx_amsdu_in_ampdu || !self.rx_amsdu_in_ampdu,
+                "rx_amsdu_in_ampdu",
+            ),
+            (
+                self.edca_max_aifsn.get() <= chip.edca_max_aifsn.get(),
+                "edca_max_aifsn",
+            ),
+            (
+                self.edca_max_cw_exponent.get() <= chip.edca_max_cw_exponent.get(),
+                "edca_max_cw_exponent",
+            ),
+            (
+                self.edca_max_txop_limit.units() <= chip.edca_max_txop_limit.units(),
+                "edca_max_txop_limit",
+            ),
+        ];
+        let mut limits: &[(bool, &'static str)] = &limits;
+        while let Some(((within, name), rest)) = limits.split_first() {
+            if !*within {
+                return Some(name);
+            }
+            limits = rest;
+        }
+        None
+    }
+
     /// The receive rules an interface of `role` may request.
     pub const fn receive_filters(self, role: VifRole) -> ReceiveFilter {
         match role {
@@ -357,7 +477,7 @@ impl LowerMacCapabilities {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ReceiveRule;
+    use crate::{AmpduLengthTable, ChainLength, LongestAmpdu, ReceiveRule};
     use oer_protocols_ieee80211_wire::{
         channel::Ghz2_4Channel,
         phy::{Dcm, HeGiLtf, HeRate, HtGuardInterval, HtRate, SpatialStreams},
@@ -396,6 +516,134 @@ mod tests {
             edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
                 u16::MAX,
             ),
+        }
+    }
+
+    /// A set lies in its chip's as it is and with a thing less, and each thing more is told by its
+    /// name.
+    #[test]
+    fn what_a_chip_does_not_have_is_named() {
+        let chip = LowerMacCapabilities {
+            rates: RateSupport {
+                he_dcm: Support::Unsupported,
+                ..capabilities(Width::Mhz20.set()).rates
+            },
+            rx_amsdu_in_ampdu: false,
+            ..capabilities(Width::Mhz20.set())
+        };
+        assert_eq!(chip.beyond(&chip), None);
+        let less = LowerMacCapabilities {
+            formats: FormatWidths {
+                he: Set::EMPTY,
+                ..chip.formats
+            },
+            rates: RateSupport {
+                he_max_mcs: None,
+                he_ldpc: Support::Unsupported,
+                ..chip.rates
+            },
+            tx_power_ceiling_min_dbm: None,
+            rx_block_ack_max_window: None,
+            ..chip
+        };
+        assert_eq!(less.beyond(&chip), None);
+        assert_eq!(chip.beyond(&less), Some("formats.he"));
+
+        let aggregates = |lengths| AmpduCapabilities {
+            max_subframes: ChainLength::constant::<2>(),
+            formats: PhyFormat::Ht.set(),
+            max_length: lengths,
+        };
+        const LONG: AmpduLengthTable =
+            AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
+        const SHORT: AmpduLengthTable = {
+            let mut table = LONG;
+            table.he[3][2][11] = Some(LongestAmpdu::constant::<65_534>());
+            table
+        };
+        let aggregating = LowerMacCapabilities {
+            ampdu: aggregates(&SHORT),
+            ..chip
+        };
+        type Caps = LowerMacCapabilities;
+        let more: [(&str, Caps, Caps); 10] = [
+            (
+                "bands",
+                chip,
+                Caps {
+                    bands: Set::EMPTY,
+                    ..chip
+                },
+            ),
+            ("formats.ht", capabilities(Width::Mhz40.set()), chip),
+            (
+                "rates.ht_max_mcs",
+                chip,
+                Caps {
+                    rates: RateSupport {
+                        ht_max_mcs: HtMcs::new(6),
+                        ..chip.rates
+                    },
+                    ..chip
+                },
+            ),
+            (
+                "rates.he_dcm",
+                Caps {
+                    rates: RateSupport {
+                        he_dcm: Support::Supported,
+                        ..chip.rates
+                    },
+                    ..chip
+                },
+                chip,
+            ),
+            ("ampdu.max_subframes", aggregating, chip),
+            (
+                "ampdu.max_length",
+                Caps {
+                    ampdu: aggregates(&LONG),
+                    ..chip
+                },
+                aggregating,
+            ),
+            (
+                "max_mpdu_length",
+                Caps {
+                    max_mpdu_length: crate::MpduOctets::constant::<2305>(),
+                    ..chip
+                },
+                chip,
+            ),
+            (
+                "tx_power_ceiling_min_dbm",
+                Caps {
+                    tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(
+                        -1,
+                    )),
+                    ..chip
+                },
+                chip,
+            ),
+            (
+                "rx_block_ack_max_window",
+                chip,
+                Caps {
+                    rx_block_ack_max_window: None,
+                    ..chip
+                },
+            ),
+            (
+                "rx_amsdu_in_ampdu",
+                Caps {
+                    rx_amsdu_in_ampdu: true,
+                    ..chip
+                },
+                chip,
+            ),
+        ];
+        for (name, own, chip) in more {
+            assert_eq!(own.beyond(&chip), Some(name));
         }
     }
 

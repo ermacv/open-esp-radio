@@ -14,7 +14,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     GIVEN_FRAMES, GivenFrame, Keys, NewKey, NotStarted, Permit, QueryCommand, QueryWord, Starts,
     Then, TicketOf, bss_kind,
 };
-use oer_protocols_ieee80211_core_datapath::plane::PeerLink;
+use oer_protocols_ieee80211_core_datapath::plane::ClientLink;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::Spp;
@@ -373,7 +373,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
     pub(super) fn link(
         &mut self,
         place: Index<CLIENTS>,
-        link: PeerLink,
+        link: ClientLink,
     ) -> Option<ClientCommand<ClientTicket<T>, CLIENTS>> {
         let has = self.permits_mut()?;
         let room = place.slot(&mut has.clients).link.take(())?;

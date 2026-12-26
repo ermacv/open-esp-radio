@@ -69,7 +69,7 @@ const LIMIT: usize = 7;
 #[test]
 fn an_unanswered_reply_goes_as_often_as_its_plan_and_no_more() {
     on_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 3);
+        super::lists::transmissions(engine, 3);
         hears(engine, &mut around, &asks(CLIENT_A, 0), meta());
         for _ in 0..LIMIT {
             ends(engine, &mut around, VOICE, Air::NoAck);
@@ -95,7 +95,7 @@ fn an_unanswered_reply_goes_as_often_as_its_plan_and_no_more() {
 fn an_unanswered_request_goes_again_on_a_quiet_link() {
     for answers in [true, false] {
         on_clients(|engine, mut around| {
-            super::lists::transmissions(&mut around, 1);
+            super::lists::transmissions(engine, 1);
             super::clients::agree(engine, &mut around, 0, 8);
             around.net.offer(1, UP0, CLIENT_A);
             let _ = engine.offered(&mut around.turn());
@@ -128,7 +128,7 @@ fn an_unanswered_request_goes_again_on_a_quiet_link() {
 #[test]
 fn an_unanswered_request_goes_again_when_its_recipient_answers() {
     on_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 2);
+        super::lists::transmissions(engine, 2);
         super::clients::agree(engine, &mut around, 0, 8);
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
@@ -275,7 +275,7 @@ fn a_reply_that_missed_goes_behind_the_data_that_waits() {
 #[test]
 fn a_frame_that_missed_rests_while_its_client_sleeps() {
     on_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 3);
+        super::lists::transmissions(engine, 3);
         hears(engine, &mut around, &request(CLIENT_A, 0, 1), meta());
         assert_eq!(own_frames!(engine, around).len(), 1);
         around.pass(1_100);

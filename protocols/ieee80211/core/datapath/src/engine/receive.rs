@@ -74,6 +74,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Rest as PortRest, Round, RxCryptoStatus, RxEvidence, RxHead, RxHeader, RxMeta, RxMetadata,
     UnitHandle, UnitRef, VifRole,
 };
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ccmp::{
     CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber, GroupKeyId,
 };
@@ -300,6 +301,7 @@ pub(super) struct Links<
     'r,
     'id,
     I: InterfaceRole,
+    Pace: RateControl,
     K: Ieee80211Capabilities,
     H: 'r,
     const COUNT: usize,
@@ -308,7 +310,7 @@ pub(super) struct Links<
     const STAGING: usize,
     const WINDOW: usize,
 > {
-    pub(super) senders: Senders<'a, 'r, 'id, K, I, COUNT, GROUPS>,
+    pub(super) senders: Senders<'a, 'r, 'id, K, I, Pace, COUNT, GROUPS>,
     pub(super) agreements: &'a mut Agreements<'r, 'id, I, K, H, COUNT, BANKS, STAGING, WINDOW>,
 }
 
@@ -317,12 +319,13 @@ impl<
     I,
     K,
     H,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const BANKS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>
+> Links<'_, '_, 'id, I, Pace, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>
 where
     I: InterfaceRole,
     K: Ieee80211Capabilities,
@@ -706,6 +709,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         C,
         I,
         K,
+        Pace: RateControl,
         const PEERS: usize,
         const COUNT: usize,
         const GROUPS: usize,
@@ -714,7 +718,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        links: Links<'_, '_, 'id, I, Pace, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         others: Length<STAGING>,
         (handle, readers): (UnitHandle<'id, H>, Readers),
     ) -> LastPlace
@@ -841,6 +845,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         P,
         I,
         K,
+        Pace: RateControl,
         const COUNT: usize,
         const GROUPS: usize,
         const BANKS: usize,
@@ -848,7 +853,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        links: Links<'_, '_, 'id, I, Pace, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         now: Instant,
     ) where
         P: DataPlanePort<'id, Caps = K, Held = H>,
@@ -915,6 +920,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         C,
         I,
         K,
+        Pace: RateControl,
         const PEERS: usize,
         const COUNT: usize,
         const GROUPS: usize,
@@ -923,7 +929,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     >(
         &mut self,
         port: &mut P,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        links: Links<'_, '_, 'id, I, Pace, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         others: Length<STAGING>,
         network: &mut N,
         told: &mut C,
@@ -949,6 +955,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         C,
         I,
         K,
+        Pace: RateControl,
         const PEERS: usize,
         const COUNT: usize,
         const GROUPS: usize,
@@ -957,7 +964,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        links: Links<'_, '_, 'id, I, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
+        links: Links<'_, '_, 'id, I, Pace, K, H, COUNT, GROUPS, BANKS, STAGING, WINDOW>,
         others: Length<STAGING>,
     ) where
         P: DataPlanePort<'id, Held = H>,
@@ -983,10 +990,20 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     ///
     /// The packet number is read here, before a delivery writes Ethernet
     /// addresses over its header; what waits for the network was checked.
-    fn next_in_order<P, N, C, I, K, const PEERS: usize, const COUNT: usize, const GROUPS: usize>(
+    fn next_in_order<
+        P,
+        N,
+        C,
+        I,
+        K,
+        Pace: RateControl,
+        const PEERS: usize,
+        const COUNT: usize,
+        const GROUPS: usize,
+    >(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
-        senders: &mut Senders<'_, '_, 'id, K, I, COUNT, GROUPS>,
+        senders: &mut Senders<'_, '_, 'id, K, I, Pace, COUNT, GROUPS>,
         handle: UnitHandle<'id, H>,
         outside: Length<STAGING>,
     ) where
@@ -1310,9 +1327,9 @@ fn offer<
 
 /// The agreement a BlockAckReq of a linked peer to this interface names, and
 /// the number it moves the window to.
-fn window<M, K, I, const COUNT: usize, const GROUPS: usize>(
+fn window<M, K, I, Pace: RateControl, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
-    senders: &mut Senders<'_, '_, '_, K, I, COUNT, GROUPS>,
+    senders: &mut Senders<'_, '_, '_, K, I, Pace, COUNT, GROUPS>,
 ) -> Option<(RxLane<COUNT>, SequenceNumber)>
 where
     K: Ieee80211Capabilities,
@@ -1383,10 +1400,20 @@ const fn carried(meta: &RxMeta) -> Carried {
 /// The route of a staged unit. Of data it takes nothing: a frame's packet number
 /// and Sequence Control are taken as it leaves the reorder ([`accept`]). A management frame waits
 /// for none, and its number is taken here.
-fn route<'s, 'r, 'id, M: RxMetadata, K, I, const COUNT: usize, const GROUPS: usize>(
+fn route<
+    's,
+    'r,
+    'id,
+    M: RxMetadata,
+    K,
+    I,
+    Pace: RateControl,
+    const COUNT: usize,
+    const GROUPS: usize,
+>(
     view: &Received<'_, M>,
     stay: Stay,
-    senders: &'s mut Senders<'_, 'r, 'id, K, I, COUNT, GROUPS>,
+    senders: &'s mut Senders<'_, 'r, 'id, K, I, Pace, COUNT, GROUPS>,
     now: Instant,
 ) -> Route<'s, 'r, 'id, I, COUNT, GROUPS>
 where

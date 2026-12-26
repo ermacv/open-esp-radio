@@ -10,6 +10,7 @@
 //! DTIM beacon that announced them the group's frames go, once it went.
 
 use core::num::NonZeroU8;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
@@ -323,11 +324,12 @@ impl<
     'r,
     'id: 'r,
     P,
+    Pace: RateControl,
     const CLIENTS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>
+> Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>
 where
     P: ReceivePort<'id>,
 {

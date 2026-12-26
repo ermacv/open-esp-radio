@@ -452,7 +452,7 @@ layouts = ["layouts/rx-descriptor.toml"]
 name = "TIMG0"
 type = "TIMG"
 base = 0x20580000
-extent = { size = 0x1000 }        # covered by the instance's sources
+extent = { size = 0x100 }        # covered by the instance's sources
 sources = ["IDF_REG_BASE_H"]
 
 [[instances]]
@@ -624,8 +624,10 @@ sources share the chip expansion budget. Copied identities, roles, input
 names and source-string slots count toward its text limit. Budget checks
 precede relation expansion; parent-chain validation visits each clock once.
 
-There are no power-domain or instance `parents` fields: S31 subsystem
-membership and reset propagation are not established by the sources.
+There are no power-domain or instance `parents` fields: the root states no S31
+subsystem's members and no reset that holds several blocks. Where a source establishes
+such a reset, the owner of its word says so (`CRYPTO_CTRL0`'s three, in
+`soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/crypto.rs`).
 Known common controls use explicit field links and shared controls.
 Reference counts, module dependency sets, enable/reset order, writers,
 retention and fixed write sequences belong to HAL or PAC policy. In-block
@@ -653,7 +655,7 @@ ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`:
 name = "TIMG0"
 type = "TIMG"
 base = 0x20580000
-extent = { size = 0x1000 }
+extent = { size = 0x100 }
 sources = ["IDF_REG_BASE_H"]
 clocks = [
   { role = "bus", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_APB_CLK_EN", sources = ["IDF_TIMG_LL"] },
@@ -667,18 +669,17 @@ resets = [
 muxes = [
   { role = "t0", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_T0_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["IDF_TIMER_LL"] },
   { role = "t1", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_T1_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["IDF_TIMER_LL"] },
-  { role = "wdt", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_WDT_SRC_SEL", inputs = { 0 = "XTAL" }, sources = ["IDF_MWDT_LL"] },
 ]
 
 [[instances]]
-name = "USB_SERIAL_JTAG"
+name = "USB_DEVICE"
 type = "USB_SERIAL_JTAG"
 base = 0x20391000
-extent = { size = 0x1000 }
+extent = { size = 0x84 }
 sources = ["IDF_REG_BASE_H"]
 clocks = [
   { role = "bus", field = "HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN", sources = ["IDF_USB_LL"] },
-  { role = "48m", field = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN", sources = ["IDF_USB_LL"] },
+  { role = "phy", field = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN", sources = ["IDF_USB_LL"] },
 ]
 resets = [
   { role = "block", field = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_RST_EN", sources = ["IDF_USB_LL"] },
@@ -714,7 +715,7 @@ muxes = [{ role = "32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_S
 [[shared-controls]]
 name = "MODEM_32K"
 field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL"
-instances = ["MODEM_PWR", "COEX"]  # MODEM_PWR has LP-timer and Wi-Fi-power outputs
+instances = ["COEX", "MODEM_PWR"]  # MODEM_PWR has LP-timer and Wi-Fi-power outputs
 sources = ["IDF_MODEM_CLOCK_HAL"]
 
 [[gate-groups]]
@@ -765,7 +766,7 @@ sources = ["IDF_INTERRUPTS_H"]
 [[unbound-interrupts]]
 source = 95
 name = "MSPI_FLASH"
-reason = "The source covers the flash controller pair; the raising instance is not established."
+reason = "Raising instance is unresolved between SPI0 and SPI1."
 sources = ["IDF_INTERRUPTS_H"]
 ```
 

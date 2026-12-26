@@ -12,6 +12,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxAgreements;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayFrontier, CcmpRxReplayState};
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::ap::PsPoll;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_compressed_block_ack_request;
@@ -28,9 +29,18 @@ use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 
 /// The linked peers of an interface, as a receive round reads them.
-pub(super) struct Senders<'a, 'r, 'id, K, I, const COUNT: usize, const GROUPS: usize> {
+pub(super) struct Senders<
+    'a,
+    'r,
+    'id,
+    K,
+    I,
+    Pace: RateControl,
+    const COUNT: usize,
+    const GROUPS: usize,
+> {
     pub(super) at: At,
-    pub(super) plane: &'a mut DataPlane<'r, K, Kept, I, COUNT>,
+    pub(super) plane: &'a mut DataPlane<'r, K, Kept<Pace>, I, COUNT>,
     pub(super) keys: &'a mut [Occupied<'r, PeerKey<'id, I>>; COUNT],
     pub(super) groups: &'a mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
@@ -291,9 +301,9 @@ impl At {
 }
 
 /// Who `linked`, at `peer` of the interface at `own`, is.
-fn rx_peer<I: InterfaceRole, const COUNT: usize>(
+fn rx_peer<I: InterfaceRole, Pace: RateControl, const COUNT: usize>(
     peer: PeerOf<I, COUNT>,
-    linked: &Linked<Kept>,
+    linked: &Linked<Kept<Pace>>,
     own: Eui48,
 ) -> Option<RxPeer<I, COUNT>> {
     let link = &linked.link;
@@ -315,8 +325,8 @@ fn rx_peer<I: InterfaceRole, const COUNT: usize>(
     })
 }
 
-impl<'r, 'id, K, I, const COUNT: usize, const GROUPS: usize>
-    Senders<'_, 'r, 'id, K, I, COUNT, GROUPS>
+impl<'r, 'id, K, I, Pace: RateControl, const COUNT: usize, const GROUPS: usize>
+    Senders<'_, 'r, 'id, K, I, Pace, COUNT, GROUPS>
 where
     K: Ieee80211Capabilities,
     I: InterfaceRole,

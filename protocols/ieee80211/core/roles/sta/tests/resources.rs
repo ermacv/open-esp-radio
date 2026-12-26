@@ -55,6 +55,29 @@ impl oer_protocols_ieee80211_contracts_lower_mac::FrameRoom for Block {
     }
 }
 
+/// The metadata of a port that measures every frame's signal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Measured(RxMeta);
+
+impl oer_protocols_ieee80211_contracts_lower_mac::RxMetadata for Measured {
+    fn common(&self) -> &RxMeta {
+        &self.0
+    }
+}
+
+impl oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata for Measured {
+    fn link_metric(&self) -> oer_protocols_ieee80211_contracts_lower_mac::LinkMetric {
+        METRIC
+    }
+}
+
+/// The signal of every frame over the noise floor.
+const METRIC: oer_protocols_ieee80211_contracts_lower_mac::LinkMetric =
+    oer_protocols_ieee80211_contracts_lower_mac::LinkMetric::new(
+        oer_protocols_ieee80211_wire::power::Dbm::new(-40),
+        oer_protocols_ieee80211_wire::power::Dbm::new(-95),
+    );
+
 struct Types<'id>(core::marker::PhantomData<fn(&'id ()) -> &'id ()>);
 impl<'id> StaTypes for Types<'id> {
     type ArbiterPath = oer_protocols_radio_contracts_installation::Root<
@@ -65,7 +88,7 @@ impl<'id> StaTypes for Types<'id> {
     >;
     type Ticket = ();
     type Block = Block;
-    type RxMeta = RxMeta;
+    type RxMeta = Measured;
 }
 fn construct<'p, 'id, const G: usize>(
     room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps, Callbacks>>,

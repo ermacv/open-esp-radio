@@ -30,24 +30,29 @@ use oer_hil_services_wifi_port::{Key, Protection, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_contracts_lower_mac::{Running, Stopped};
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Running, Stopped};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
     engine::{
         EmptyKeyRoom, EngineData, InterfacePolicy, KeyRoom, NewKey, Peer, PeerPlace, ReceivePolicy,
         Rest,
     },
-    plane::{BssData, NewLink, PeerLink},
+    plane::{BssData, LinkRates, PeerLink},
 };
-use oer_protocols_ieee80211_core_upper_mac::{block_ack::BankShare, ccmp::CcmpPacketNumberStep};
+use oer_protocols_ieee80211_core_upper_mac::{
+    block_ack::BankShare,
+    ccmp::CcmpPacketNumberStep,
+    phy_mode::PeerFormat,
+    rate_control::{NegotiatedLegacyRates, RatePeer},
+};
 use oer_protocols_ieee80211_wire::{
     data::{DataHeaderTemplate, PeerQos},
     frame::FrameProtection,
+    power::Dbm,
     security::LinkProtection,
-    sequence::SequenceNumber,
 };
 
-use crate::ends::Ends;
+use crate::ends::{Ends, Steady};
 use crate::memory::{Caps, MPDU, ProbePort};
 
 /// The clients that an access point has places for: the most that a network of ours serves, so that the
@@ -79,10 +84,11 @@ const RECEIVE: ReceivePolicy = ReceivePolicy {
 };
 
 /// What the interface goes by.
-fn policy() -> InterfacePolicy<Caps> {
+fn policy(steady: &'static Steady) -> InterfacePolicy<Caps, &'static Steady> {
     InterfacePolicy {
         bss: BssData::unknown(),
         agreements: BankShare::new(1),
+        rates: steady,
     }
 }
 
@@ -92,7 +98,7 @@ type PlaceOf<'a, 'r, 'e, 'p, 'id, M> = PeerPlace<'a, Engine<'r, 'e, 'p, 'id>, M>
 /// The engine with what a section of it is lent.
 pub(crate) struct On<'a, 'r, 'e, 'p, 'id> {
     pub(crate) engine: &'a mut Engine<'r, 'e, 'p, 'id>,
-    pub(crate) ends: &'a mut Ends<'id>,
+    pub(crate) ends: &'a mut Ends,
     pub(crate) port: &'a mut ProbePort<'e, 'p, 'id>,
     pub(crate) now: Instant,
 }
@@ -156,18 +162,26 @@ fn new_key(room: EmptyKeyRoom, peer: IndividualAddress, named: Key) -> KeyRoom {
     )
 }
 
-/// A link without QoS, so without aggregates.
-fn new_link(header: DataHeaderTemplate) -> NewLink {
-    NewLink {
-        data: PeerLink {
-            header,
-            retry: None,
-            ht: None,
-            windows: [None; 8],
-            management: FrameProtection::Unprotected,
-            sleeps: Duration::ZERO,
+/// What a link's controller is made of. The probe's asks for none of it.
+fn link_rates() -> Option<LinkRates> {
+    Some(LinkRates {
+        peer: RatePeer {
+            legacy_rates: NegotiatedLegacyRates::from_rate_elements(&[0x0c, 0x30], &[])?,
+            format: PeerFormat::NonHt,
         },
-        first: SequenceNumber::ZERO,
+        metric: LinkMetric::new(Dbm::new(0), Dbm::new(0)),
+    })
+}
+
+/// A link without QoS, so without aggregates.
+fn new_link(header: DataHeaderTemplate) -> PeerLink {
+    PeerLink {
+        header,
+        retry: None,
+        ht: None,
+        windows: [None; 8],
+        management: FrameProtection::Unprotected,
+        sleeps: Duration::ZERO,
     }
 }
 

@@ -459,8 +459,8 @@ mod air {
     pub(super) fn replay(offers: u32, path: &[Move]) -> Visit<Move, Fact> {
         running::<Layout, _>(|run| {
             let mut slot = MaybeUninit::uninit();
-            let (engine, mut around, _) = both(run, &mut slot);
-            super::super::lists::transmissions(&mut around, 2);
+            let (engine, around, _) = both(run, &mut slot);
+            super::super::lists::transmissions(engine, 2);
             let mut world = World {
                 engine,
                 around,

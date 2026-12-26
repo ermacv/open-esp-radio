@@ -47,6 +47,7 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 };
 use oer_soc_espressif_family_radio_ieee80211_receive_list::Anomaly;
 
+pub mod capabilities;
 pub mod he;
 pub mod life;
 pub mod link;

@@ -28,7 +28,7 @@ oer-portable-time-model = { path = "../../../portable/time/model" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn", features = ["test-support"] }
-oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../testing/model" }
 oer-protocols-ieee80211-wire = { path = "../wire" }

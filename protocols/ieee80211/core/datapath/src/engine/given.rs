@@ -7,6 +7,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     LayingBlock, ManagementTxPlan, PhyRate, ReceivePort, Seal, TxContender, TxResponse,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
@@ -31,12 +32,13 @@ impl<
     'id: 'r,
     P,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+> Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 where
     P: ReceivePort<'id>,
 {

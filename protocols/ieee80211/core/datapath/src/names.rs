@@ -1,5 +1,5 @@
 //! The names of peers. A peer has one name over the whole radio ([`Peer`]), by which the
-//! queues, the port's lists, the network and the rate policy know it; and it is a peer of one
+//! queues, the port's lists and the network know it; and it is a peer of one
 //! interface, which names it among its own ([`PeerOf`]). An interface's tables, and the views
 //! its controller acts through, take that name alone, so a client's given to a station does
 //! not build.

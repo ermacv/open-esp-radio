@@ -83,6 +83,40 @@ impl AmpduLengthTable {
         }
     }
 
+    /// Whether it states none longer than `chip` does, rate by rate.
+    pub(crate) const fn within(&self, chip: &Self) -> bool {
+        // Both tables have one shape, so each is walked as its lengths in one row.
+        let pairs = [
+            (
+                self.ht.as_flattened().as_flattened(),
+                chip.ht.as_flattened().as_flattened(),
+            ),
+            (
+                self.he.as_flattened().as_flattened(),
+                chip.he.as_flattened().as_flattened(),
+            ),
+        ];
+        let mut pairs: &[_] = &pairs;
+        while let Some(((own, most), rest)) = pairs.split_first() {
+            let (mut own, mut most): (&[_], &[_]) = (own, most);
+            while let (Some((length, others)), Some((longest, beyond))) =
+                (own.split_first(), most.split_first())
+            {
+                let is_within = match (length, longest) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(length), Some(longest)) => length.0.get() <= longest.0.get(),
+                };
+                if !is_within {
+                    return false;
+                }
+                (own, most) = (others, beyond);
+            }
+            pairs = rest;
+        }
+        true
+    }
+
     /// The longest A-MPDU at `rate`; `None` at a rate the backend sends none
     /// at.
     pub(crate) fn at(&self, rate: AmpduPhy) -> Option<LongestAmpdu> {

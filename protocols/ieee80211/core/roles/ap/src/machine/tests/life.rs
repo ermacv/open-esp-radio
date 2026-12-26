@@ -776,7 +776,7 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
     );
     // It listens to every tenth beacon of 100 time units.
     assert_eq!(
-        bench.link.map(|link| link.sleeps),
+        bench.link.map(|link| link.link.sleeps),
         Some(Duration::from_micros(10 * 100 * 1024))
     );
     assert_eq!(bench.ended(Delivered), "0: joined");

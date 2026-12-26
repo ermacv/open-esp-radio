@@ -108,8 +108,8 @@ pub(crate) fn installation<B: Brand<Window = DmaWindow>, const PLACE: usize, con
 type Chain = u8;
 
 /// A single's publication and an aggregate's.
-pub(crate) type Single<'id> = SinglePpdu<'id, ModelCaps>;
-pub(crate) type Burst<'id> = AggregatePpdu<'id, ModelCaps>;
+pub(crate) type Single<'id, K = ModelCaps> = SinglePpdu<'id, K>;
+pub(crate) type Burst<'id, K = ModelCaps> = AggregatePpdu<'id, K>;
 
 /// The port that checks the rates of these tests' publications.
 type RatePort<'id> = ModelPort<'id, StationModel, MODEL_PLACES, ()>;
@@ -155,12 +155,12 @@ fn protection(chain: Chain) -> Protection {
 }
 
 /// A single at `rate` that solicits `response`, chain `chain`'s.
-pub(crate) fn single<'id>(
-    port: &impl PortRates<'id, Caps = ModelCaps>,
+pub(crate) fn single<'id, K>(
+    port: &impl PortRates<'id, Caps = K>,
     rate: PhyRate,
     response: TxResponse,
     chain: Chain,
-) -> Single<'id> {
+) -> Single<'id, K> {
     SinglePpdu {
         rate: port
             .rate(rate)
@@ -172,12 +172,12 @@ pub(crate) fn single<'id>(
 }
 
 /// An aggregate at `rate` to a recipient of `spacing`, chain `chain`'s.
-fn burst<'id>(
-    port: &impl PortRates<'id, Caps = ModelCaps>,
+fn burst<'id, K>(
+    port: &impl PortRates<'id, Caps = K>,
     rate: PhyRate,
     spacing: MinimumMpduStartSpacing,
     chain: Chain,
-) -> Burst<'id> {
+) -> Burst<'id, K> {
     let rate = port.rate(rate).expect("the port sends it");
     let rate = port.ampdu_rate(rate).expect("the port aggregates at it");
     AggregatePpdu {
@@ -855,7 +855,7 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
             air: once(rate),
             response: SingleResponse::BlockAck {
                 report: BlockAckReport::new(SequenceNumber::ZERO, 0b1),
-                ack: snr,
+                ack: ResponseSnr(snr),
             },
         }),
         "the one that came"
@@ -1348,7 +1348,7 @@ fn an_aggregate_is_delivered_by_its_block_ack_alone() {
                 SequenceNumber::new(4_093).expect("a sequence number"),
                 0b1011
             ),
-            ack: snr,
+            ack: ResponseSnr(snr),
         })
     );
     assert_eq!(end(EndIs::Sent, None), lost);
@@ -1369,4 +1369,16 @@ fn an_aggregate_is_delivered_by_its_block_ack_alone() {
         end(EndIs::Aborted, came),
         TxOutcome::Indeterminate(IndeterminateCause::Aborted)
     );
+}
+
+/// The MAC's code of a response's signal over the noise reads as a signed number of dB, below the
+/// noise too.
+#[test]
+fn the_ratio_of_a_response_is_signed() {
+    for (code, db) in [(0xe6, 70), (0xa0, 0), (0x8b, -21)] {
+        let snr = ResponseSnr(MacAckSnr::from_bits_model(code));
+        let sample = SnrSample::Measured(Snr::new(db));
+        assert_eq!(AckSnr::snr_sample(&snr), sample);
+        assert_eq!(BlockAckSnr::snr_sample(&snr), sample);
+    }
 }

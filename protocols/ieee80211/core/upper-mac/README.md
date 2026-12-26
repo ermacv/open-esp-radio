@@ -23,7 +23,8 @@ settled outcome is such a lesson is read in one place, the contract's own
 end that says nothing of the channel, teach nothing. Every controller
 takes both; a link without aggregates never has their lesson.
 
-A controller is asked with the width that may go now, because that is a fact of the moment: a link
+A controller lies in the data engine's link of its peer: it is made with the link (`RateControl::new`)
+and ends with it. It is asked with the width that may go now, because that is a fact of the moment: a link
 made at 40 MHz whose channel, or whose network's rules, leave it 20 is answered with the same MCS
 at 20 MHz. The record behind the answer stays, and so 40 MHz are back when the channel is.
 

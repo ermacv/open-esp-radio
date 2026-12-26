@@ -223,8 +223,15 @@ fn gives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, (goes, tag): 
 
 /// The port runs on channel `number` now.
 fn tuned(around: &mut Beside<'_>, number: u8) {
+    tuned_to(
+        around,
+        Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap(),
+    );
+}
+
+/// The port runs on `to` now.
+pub(super) fn tuned_to(around: &mut Beside<'_>, to: Channel) {
     let live = around.live.take().expect("the radio runs");
-    let to = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
     let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
         .permit(RegulatedChannel::from(to))
         .unwrap();

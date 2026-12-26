@@ -781,10 +781,11 @@ fn eapol_that_waits_ends_by_its_time_wherever_it_lies() {
 
 /// The open link of a station, as its controller tells it.
 pub(super) fn data_link() -> DataLink<ModelCaps> {
-    let StationLink { bss, link } = station_link(1, HOUR);
+    let StationLink { bss, link, rates } = station_link(1, HOUR);
     DataLink {
         bss,
         peer: link.data,
+        rates,
     }
 }
 

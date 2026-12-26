@@ -66,6 +66,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
+use oer_protocols_ieee80211_contracts_lower_mac::SignalMetadata;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, CcmpReceiveSequenceError, GroupKeyId};
 /// Why an EAPOL-Key packet is not one, as [`StaDisconnectReason::InvalidEapol`]
 /// carries it.
@@ -205,8 +206,9 @@ pub trait StaTypes {
     type Ticket;
     /// The buffer that the port lent for the station's frames.
     type Block: FrameRoom;
-    /// The metadata the port gives a received frame.
-    type RxMeta: RxMetadata;
+    /// The metadata the port gives a received frame: with its signal over the noise floor, from
+    /// which the rates of a link start.
+    type RxMeta: SignalMetadata;
 }
 
 /// The network one connection joins: its SSID and how it protects its link.
@@ -698,6 +700,10 @@ enum CurveUse {
 }
 
 /// Where the station's link with its access point is.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it stays in the station's place, and what the engine is told waits there once an association"
+)]
 enum LinkCustody<K> {
     None,
     /// The station associated: the engine is to be told of the link.
@@ -1435,10 +1441,10 @@ fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<
 }
 
 /// The data plane's state of a link, all known at the association: its
-/// header template, the EDCA set in force, the rate of the station's own frames, the retry of the transmit
+/// header template, what its rate controller is made of, the EDCA set in force, the rate of the station's own frames, the retry of the transmit
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
 /// operational yet.
-fn link_data<M, K: Ieee80211Capabilities>(
+fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
     header: oer_protocols_ieee80211_wire::data::DataHeaderTemplate,
     peer: &Peer<M>,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
@@ -1474,6 +1480,10 @@ fn link_data<M, K: Ieee80211Capabilities>(
             windows: [None; 8],
             management,
             sleeps: Duration::ZERO,
+        },
+        rates: oer_protocols_ieee80211_core_datapath::plane::LinkRates {
+            peer: associated.rate_peer(),
+            metric: peer.response.link_metric(),
         },
     }
 }

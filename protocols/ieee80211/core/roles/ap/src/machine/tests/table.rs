@@ -213,9 +213,13 @@ fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
         let facts = bench.made.expect("its link was made");
         assert_eq!(facts.qos, qos);
         let link = bench.link.expect("and told to the engine");
-        assert_eq!(link.header.peer_qos(), qos);
-        assert_eq!(link.ht.is_some(), !ht.is_empty());
-        assert_eq!(link.management, FrameProtection::Unprotected);
+        assert_eq!(link.link.header.peer_qos(), qos);
+        assert_eq!(link.link.ht.is_some(), !ht.is_empty());
+        assert_eq!(link.link.management, FrameProtection::Unprotected);
+        // The rates of its link start from what the request said and how it was heard.
+        assert_eq!(link.rates.metric, METRIC);
+        assert_eq!(link.rates.peer.legacy_rates, facts.legacy_rates);
+        assert_eq!(link.rates.peer.format.ht().is_some(), !ht.is_empty());
         assert_eq!(matches!(facts.format, ClientFormat::Ht(_)), !ht.is_empty());
         assert_eq!(bench.ended(FrameEnd::Delivered), "0: m1 #1");
         assert_eq!(bench.frame[0] & 0x80 != 0, qos == PeerQos::Qos);
@@ -589,7 +593,7 @@ fn a_client_that_would_sleep_too_long_is_refused_and_left_as_it_is() {
     let request = listens(client.association(), 20);
     assert_eq!(bench.hear(&request), "0: link made Ccmp, 0: association 0");
     let link = bench.link.expect("the engine was told");
-    assert_eq!(link.sleeps, POLICY.sleep);
+    assert_eq!(link.link.sleeps, POLICY.sleep);
     for beacons in [21, u16::MAX] {
         check(
             "association for too long a sleep",

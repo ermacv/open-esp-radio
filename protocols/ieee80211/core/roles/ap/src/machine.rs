@@ -34,6 +34,8 @@
 //! from.
 
 use core::mem::MaybeUninit;
+use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates;
 
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
@@ -51,7 +53,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     ClientEnd, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, NewKey, NotStarted,
     QueryCommand, QueryEnd, QueryWord, SaysHow, Switches, Then, Unsent,
 };
-use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, PeerLink};
+use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
     OwnedEapolFrame, RsnInterface,
     authenticator::{Message3, Message3Material},
@@ -649,7 +651,7 @@ impl Members {
         let Some(facts) = place.client.member() else {
             return;
         };
-        if !facts.legacy_rate.is_ofdm() {
+        if !facts.legacy_rates.has_ofdm() {
             self.erp = self.erp.with_use_protection(true);
             if facts.preamble == DsssPreamble::Long {
                 self.erp = self.erp.with_barker(true);
@@ -1123,12 +1125,13 @@ impl<
 
     /// Take one received frame: a management frame to the access point, or
     /// the EAPOL of a client. Data is its link's, never the machine's.
-    /// `integrity` is the port's evidence of a protected frame.
+    /// `integrity` is the port's evidence of a protected frame, and `link_metric` the frame's
+    /// signal over the noise floor.
     pub fn receive<E: Aes128Engine, R: RandomSource>(
         &mut self,
         now: Instant,
         frame: &[u8],
-        integrity: Integrity,
+        (integrity, link_metric): (Integrity, LinkMetric),
         lent: ApLent<'_, E, R>,
     ) -> ApReceived {
         let Some(mut door) = self.door() else {
@@ -1168,18 +1171,20 @@ impl<
                 asked,
                 listens,
                 security,
-                legacy_rate,
+                legacy_rates,
                 ht_capabilities,
                 preamble,
             } => {
-                let facts = legacy_rate.map(|legacy_rate| ClientFacts {
-                    legacy_rate,
+                let rates = NegotiatedLegacyRates::of_set(legacy_rates);
+                let facts = rates.map(|legacy_rates| ClientFacts {
+                    legacy_rates,
                     preamble,
                     format: match ht_capabilities {
                         None => ClientFormat::NonHt,
                         Some(ht) => ClientFormat::Ht(ht),
                     },
                     qos: asked.wmm.qos(),
+                    link_metric,
                     sleeps: door.network.beacon_interval.listened(listens),
                 });
                 door.receive_association(now, peer, asked, &security, facts, lent.random)
@@ -1561,6 +1566,10 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     windows: [None; 8],
                     management: make.management,
                     sleeps: make.facts.sleeps,
+                };
+                let link = ClientLink {
+                    link,
+                    rates: make.facts.rates(),
                 };
                 make.went();
                 Owed::word(desk.courier.link(client, link))

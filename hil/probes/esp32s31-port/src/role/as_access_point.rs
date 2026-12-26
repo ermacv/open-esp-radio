@@ -5,7 +5,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, PhyRate, SupportedFilter,
+    AccessPoint, AccessPointReceive, Ieee80211Capabilities, PhyRate, ReceiveFilter, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
@@ -16,6 +16,7 @@ use oer_protocols_ieee80211_core_datapath::{
     },
     names::Client,
     plane::BssData,
+    plane::ClientLink,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_wire::{
@@ -32,8 +33,8 @@ use oer_protocols_ieee80211_wire::{
     tsf::{BeaconInterval, TimeUnits},
 };
 
-use super::{CLIENTS, Engine, PlaceOf, WINDOW, new_link};
-use crate::ends::{Crossing, Crossings, Lent};
+use super::{CLIENTS, Engine, PlaceOf, WINDOW, link_rates, new_link};
+use crate::ends::{Crossing, Crossings, Lent, Steadily};
 use crate::memory::{Caps, ProbePort, STAGING};
 
 pub(super) const AGREEMENTS: usize = 1;
@@ -45,6 +46,7 @@ pub(crate) type Part<'r, 'e, 'p, 'id> = oer_protocols_ieee80211_core_datapath::e
     'id,
     ProbePort<'e, 'p, 'id>,
     AccessPoint,
+    Steadily,
     CLIENTS,
     0,
     AGREEMENTS,
@@ -62,10 +64,12 @@ fn peer<'a, 'r, 'e, 'p, 'id>(
     data.client(name)
 }
 
+/// What it asks to receive: its BSS and the Probe Requests that it answers.
+const RECEIVES: ReceiveFilter = Caps::CAPS.access_point_receive_filters;
+
 /// What is received: its own BSS, whoever the peer is.
 fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
-    SupportedFilter::new(crate::memory::ACCESS_POINT_RECEIVES)
-        .map(|filter| AccessPointReceive { filter })
+    SupportedFilter::new(RECEIVES).map(|filter| AccessPointReceive { filter })
 }
 
 /// Link the peer.
@@ -76,7 +80,14 @@ fn link<'r, 'e, 'p, 'id>(
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
     let header = DataHeaderTemplate::to_client(peer, own, qos, protection);
-    Some(free.link(new_link(header), Carrying::Carrying, turn))
+    Some(free.link(
+        ClientLink {
+            link: new_link(header),
+            rates: link_rates()?,
+        },
+        Carrying::Carrying,
+        turn,
+    ))
 }
 
 /// What the network advertises. Nobody joins by it: the host tells each board its peers.
@@ -123,8 +134,7 @@ fn says() -> Option<BssSays> {
 /// there is one.
 pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result<Rest, Refusal> {
     let receives = AccessPointReceive {
-        filter: SupportedFilter::new(crate::memory::ACCESS_POINT_RECEIVES)
-            .ok_or(Refusal::StepFailed)?,
+        filter: SupportedFilter::new(RECEIVES).ok_or(Refusal::StepFailed)?,
     };
     let says = says().ok_or(Refusal::StepFailed)?;
     let room = on.ends.words.bss.take()?;

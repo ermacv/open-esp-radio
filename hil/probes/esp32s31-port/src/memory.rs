@@ -11,11 +11,10 @@ use oer_portable_memory_hand_over::AffineSpscQueue;
 use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
 };
-use oer_portable_values_bounded::{Index, bits::U8};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
-    LongestAmpdu, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveFilter,
-    ReceiveRule, Support, Width,
+    AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
+    MpduOctets, PhyFormat, RateSupport, Width,
 };
 #[cfg(any(feature = "access-point", feature = "both"))]
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -31,10 +30,10 @@ use oer_protocols_ieee80211_core_roles_ap::machine::AP_FRAME_CAPACITY;
 use oer_protocols_ieee80211_wire::{
     beacon::{AP_BEACON_CAPACITY, AP_PROBE_RESPONSE_CAPACITY},
     data::DataHeaderTemplate,
-    phy::{HtMcs, SpatialStreams},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     MacSeen, OwnRing, PortEnds, Receive, RingRest,
+    capabilities::CAPS,
     link::PortLink,
     server::TaskServer,
     staged::Staging,
@@ -59,7 +58,7 @@ use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
 
-use crate::ends::Net;
+use crate::ends::{Net, Steady};
 use crate::image::OfPort;
 use crate::role::{Engine, Layout, PEERS};
 
@@ -163,50 +162,25 @@ impl<'e> PortTypes for Types<'e> {
     type Targets = PhyTargets;
 }
 
-/// What an access point asks to receive: its BSS and the Probe Requests that it answers.
-pub(crate) const ACCESS_POINT_RECEIVES: ReceiveFilter =
-    ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set());
-
-/// What the probe's rates and rules are checked against: singles at non-HT rates.
+/// What the probe takes of the port: HT at 20 MHz and no HE, aggregates of its own buffers.
 pub(crate) struct Caps;
 impl Ieee80211Capabilities for Caps {
     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        bands: Band::Ghz2_4.set(),
         formats: FormatWidths {
-            non_ht: Width::Mhz20.set(),
             ht: Width::Mhz20.set(),
-            he: Width::Mhz20.set(),
+            ..CAPS.formats
         },
         rates: RateSupport {
-            dsss_cck: Support::Supported,
-            ofdm: Support::Supported,
-            ht_max_mcs: HtMcs::new(7),
             he_max_mcs: None,
-            he_dcm: Support::Unsupported,
-            he_ldpc: Support::Unsupported,
-            spatial_streams: SpatialStreams::ONE,
+            ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
             max_subframes: ChainLength::constant::<BUFFERS>(),
             formats: PhyFormat::Ht.set(),
-            max_length: &AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>())),
+            ..CAPS.ampdu
         },
         max_mpdu_length: MpduOctets::constant::<MPDU>(),
-        tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
-        individual_no_ack: PhyFormat::NonHt.set(),
-        station_receive_filters: ReceiveRule::BSS_MEMBER,
-        // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
-        access_point_receive_filters: ACCESS_POINT_RECEIVES,
-        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
-        rx_block_ack_max_window: Some(
-            oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
-        ),
-        rx_amsdu_in_ampdu: oer_soc_espressif_esp32s31_drivers_radio_ieee80211::RX_AMSDU_IN_AMPDU,
-        edca_max_aifsn: U8::constant::<15>(),
-        edca_max_cw_exponent: U8::constant::<10>(),
-        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
-            u16::MAX,
-        ),
+        ..CAPS
     };
 }
 
@@ -253,8 +227,8 @@ type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
 static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
 pub(crate) const AIR_OCTETS: usize = size_of::<Air<'static>>();
-/// The network that the engine serves.
-static NET: Place<OfNet, MaybeUninit<Net>> = Place::new(MaybeUninit::uninit());
+/// The network that the engine serves, and what its links' rates go by.
+static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::uninit());
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
 
@@ -301,7 +275,7 @@ pub(crate) struct Memory {
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) port: &'static mut Ground<PORT_OCTETS>,
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
-    pub(crate) net: &'static mut MaybeUninit<Net>,
+    pub(crate) net: &'static mut MaybeUninit<(Net, Steady)>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
 }

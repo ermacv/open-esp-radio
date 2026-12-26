@@ -50,7 +50,7 @@ fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 16);
         around.port.set_air(VOICE, Air::Hold);
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         link(engine, &mut around, LinkProtection::Open);
         act(engine, around);
     });
@@ -134,8 +134,7 @@ fn a_frame_to_the_group_goes_once_at_its_own_rate() {
             assert_eq!(frame[10..16], ACCESS_POINT_ADDRESS);
             assert_eq!(frame[16..22], STATION);
             assert!(laid(&around).is_empty());
-            assert!(around.rates.asked.is_empty());
-            assert_eq!(around.rates.lessons, 0);
+            assert_eq!(lessons(engine), 0);
         });
     }
 }

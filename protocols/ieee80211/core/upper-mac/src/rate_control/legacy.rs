@@ -35,8 +35,8 @@ impl NegotiatedLegacyRates {
         Self::of_set(Set::of_each(carried))
     }
 
-    /// The rates of a nonempty `set`.
-    fn of_set(set: Set<SupportedRate>) -> Option<Self> {
+    /// The rates of `set`; `None` of an empty one.
+    pub fn of_set(set: Set<SupportedRate>) -> Option<Self> {
         let first = set.members().next()?.rate();
         let mut constrained = [None; <SupportedRate as Member>::ALL.len()];
         for (slot, rate) in constrained

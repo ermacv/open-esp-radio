@@ -15,7 +15,8 @@ use crate::management::{
     AidField, AssociationId, TIMEOUT_INTERVAL_ELEMENT_LEN, association_comeback_element,
 };
 use crate::management::{AuthenticationAlgorithm, AuthenticationTransaction};
-use crate::phy::{DsssPreamble, LegacyRate};
+use crate::phy::DsssPreamble;
+use crate::rates::{RateSelection, SupportedRate as SharedRate, of_rate_elements};
 use crate::status::{ReasonCode, StatusCode};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
@@ -155,9 +156,8 @@ pub enum ApManagementRequest<'a> {
         /// How seldom it wakes to listen to beacons, in power save.
         listens: crate::management::ListenInterval,
         security: ApAssociationSecurityObservation<'a>,
-        /// The highest legacy rate the peer and this AP's advertisement
-        /// share; `None` without one.
-        legacy_rate: Option<LegacyRate>,
+        /// The legacy rates that the peer and this AP's advertisement share.
+        legacy_rates: oer_portable_values_bounded::Set<SharedRate>,
         /// Complete one-stream HT receive facts supplied by the peer.
         ht_capabilities: Option<HtPeerCapabilities>,
         /// The shortest DSSS preamble the peer receives: short when its
@@ -414,7 +414,7 @@ pub fn parse_ap_management_request<'a>(
                 asked: ApAssociationAsked { kind, wmm },
                 listens,
                 security: association_security_observation(information_elements, capabilities),
-                legacy_rate: shared_legacy_rate(profile, information_elements, preamble),
+                legacy_rates: shared_legacy_rates(profile, information_elements),
                 ht_capabilities,
                 preamble,
             })
@@ -587,13 +587,12 @@ fn association_security_observation(
     observation
 }
 
-/// The highest rate of the request's rates `bytes` that `profile` has too.
-fn shared_legacy_rate(
+/// The rates of the request's elements `bytes` that `profile` has too.
+fn shared_legacy_rates(
     profile: &Advertisement,
     bytes: &[u8],
-    preamble: DsssPreamble,
-) -> Option<LegacyRate> {
-    let mut highest: Option<LegacyRate> = None;
+) -> oer_portable_values_bounded::Set<SharedRate> {
+    let mut asked = oer_portable_values_bounded::Set::EMPTY;
     let mut remaining = oer_portable_values_wire::Reader::new(bytes);
     while let Ok(&[id, length]) = remaining.array::<2>() {
         let Ok(value) = remaining.take(usize::from(length)) else {
@@ -603,16 +602,15 @@ fn shared_legacy_rate(
             ElementId::new(id),
             ElementId::SUPPORTED_RATES | ElementId::EXTENDED_SUPPORTED_RATES
         ) {
-            highest = value
-                .iter()
-                .map(|encoded| crate::phy::SupportedRate::from_bytes([*encoded]).rate())
-                .filter(|units| profile.legacy_rates.supports(*units))
-                .filter_map(|units| LegacyRate::of_500_kbps(units, preamble))
-                .chain(highest)
-                .max_by_key(|rate| rate.kbps());
+            asked = asked.union(of_rate_elements(value, &[], RateSelection::All));
         }
     }
-    highest
+    let ours = &profile.legacy_rates;
+    asked.intersection(of_rate_elements(
+        ours.supported(),
+        ours.extended(),
+        RateSelection::All,
+    ))
 }
 
 /// Encode the response to one successful or rejected Open System request:

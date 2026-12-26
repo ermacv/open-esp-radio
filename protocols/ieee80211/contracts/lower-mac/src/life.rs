@@ -444,8 +444,8 @@ pub trait RadioPort<'id>: PortBase<'id> {
     fn release(&mut self, rooms: RoomsHome<'id>, right: StopRight<'id>) -> Released<'id>;
 }
 
-/// The rates a port sends on the channel it runs on: what a rate policy and a controller
-/// make their rates by. The engine is given checked ones and asks for none.
+/// The rates a port sends on the channel it runs on: what a controller's frames
+/// and the engine, which mints what a peer's rate controller answers, make their rates by.
 pub trait PortRates<'id>: PortBase<'id> {
     /// The channel the port runs on.
     fn channel(&self) -> crate::Channel;
