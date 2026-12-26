@@ -136,6 +136,35 @@ fn a_restart_the_console_stayed_through_is_told_by_the_boot_the_case_was_on() {
     assert_eq!(board.resets.get(), 0);
 }
 
+/// The first frame of the new start shows that the device restarted, long before its Hello. The
+/// console stayed, so what the start says in between is heard on it.
+#[test]
+fn what_a_start_says_before_its_hello_is_heard_by_who_follows_the_restart() {
+    let board = FakeBoard::new(vec![rts(true, true)]);
+    let (mut device, link) = oer_board_host_link::test_support::Device::new(100);
+    device.hello(crate::fakes::hello());
+    assert_eq!(link.boot(RECONNECT.hello).unwrap().boot_id, 100);
+    device.reboot_without_hello(101);
+    device.unasked();
+    assert!(link.left(100, RECONNECT.hello).unwrap().is_some());
+    device.write(b"why the last one ended\n");
+    device.hello(crate::fakes::hello());
+    let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
+    // The board's console has the boot 100 still for who opens it again.
+    assert_eq!(
+        dut.follow_restart(100, Duration::ZERO)
+            .map(|boot| boot.boot_id),
+        Ok(101)
+    );
+    let heard = dut.heard();
+    assert!(
+        heard
+            .iter()
+            .any(|line| line.shown == "why the last one ended"),
+        "{heard:?}"
+    );
+}
+
 /// The new boot's Hello is lost after the case's link had heard that boot: the boot that a
 /// later reset has to leave is the one heard last, and not the one the case was on.
 #[test]
@@ -147,8 +176,8 @@ fn a_restart_followed_without_a_hello_keeps_the_boot_that_was_heard() {
     device.reboot(101, crate::fakes::hello());
     device.unanswered();
     let mut dut = Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT);
-    // The reopened console says nothing.
-    assert!(dut.follow_restart(100, Duration::ZERO).is_err());
+    // Nobody is at the console for a while, and the one that is opened then says nothing.
+    assert!(dut.follow_restart(100, Duration::from_nanos(1)).is_err());
     assert_eq!(dut.last_boot(), Some(101));
 }
 

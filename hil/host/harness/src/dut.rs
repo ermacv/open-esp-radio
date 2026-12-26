@@ -407,9 +407,22 @@ impl Device for Dut<'_> {
         // The console may have stayed through the reset, and the link have heard the new
         // boot on it: what the restart is told by is the boot the case was on.
         self.seen = self.last_boot();
-        self.let_go_running();
-        std::thread::sleep(unread);
         let what = "the device's restart";
+        let link = self.link.take();
+        if let Some(link) = link {
+            // The console stayed, and the start behind the restart speaks on it: to open it
+            // again would lose what that start says meanwhile.
+            let speaks = unread.is_zero() && matches!(link.left(left, Duration::ZERO), Ok(Some(_)));
+            if speaks {
+                let answered = link.boot(self.reconnect.hello);
+                if !matches!(answered, Err(LinkError::Transport(_))) {
+                    return self.take(link, answered, Some(left), what);
+                }
+                self.seen = link.running_boot_id().or(self.seen);
+            }
+            self.let_go(link);
+        }
+        std::thread::sleep(unread);
         let (link, answered) = self.reopen(what)?;
         self.take(link, answered, Some(left), what)
     }

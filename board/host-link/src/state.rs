@@ -21,8 +21,8 @@ pub const MAX_PENDING: usize = 16;
 /// and is counted as lost.
 pub const NOTES_CAPACITY: usize = 1024;
 
-/// Ended boots whose counters [`Health`] keeps.
-pub const PAST_BOOTS: usize = 4;
+/// Ended boots whose counters [`Health`] keeps: one link may follow a board over many restarts.
+pub const PAST_BOOTS: usize = 64;
 
 /// What the device said to a request.
 #[derive(Debug, Eq, PartialEq)]
