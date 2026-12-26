@@ -1029,7 +1029,8 @@ macro_rules! of_one_part {
                 self,
                 queue.peer(),
                 |part, own| {
-                    part.plane.settled(own.queue(queue.tid()), &ended);
+                    part.plane
+                        .settled(own.queue(queue.tid()), &ended, port, events);
                     part.own_came(ended.given);
                     // What answered a poll was delivered or given up.
                     if ended.kept == 0 || ended.delivered != 0 {

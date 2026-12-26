@@ -98,7 +98,8 @@ its own: every instant and every arena is its caller's. It holds today:
 - `engine::station`: what a station's controller commands (`StationCommand`), taken by
   `Engine::command`, and each command's end (`StationEnd`), given by `Engine::ended`;
 - `events`: what the plane reports (`DataEvent`: a lost MSDU or MPDU with
-  its reason, `DataLost`, and how an aggregate settled, `AggregateSettled`)
+  its reason, `DataLost`, how an aggregate settled, `AggregateSettled`, and a BlockAck that said
+  more than was sent, `BlockAckOverstated`)
   to the `&mut impl EventSink<DataEvent>` its caller lends `completed`,
   `stop` and `withdraw_unpublished`;
 - `cost`: what one attempt of the network's data costs on the air
@@ -784,6 +785,19 @@ at its rate's own width, the one at which a port sends it. A
 limit of zero bounds nothing. The limit is the plane's alone: it is read of
 the set in force as the aggregate is published and never crosses the port.
 A single MPDU is not cut by the limit: nothing here fragments it.
+
+**A BlockAck is believed about what was sent.** A TID's window keeps the newest number that was on the
+air (IEEE Std 802.11-2024, 10.25.6.8), and what a BlockAck says beyond it is told, `BlockAckOverstated`.
+A number counts from its chain's end: a chain that was denied the air, that got no CTS or that was
+withdrawn sent none; one whose end nobody knows may have.
+
+- *Bits of numbers that did not go yet*: the recipient keeps bits of long ago, and they would tell a lost
+  frame as delivered. The frames up to the last such bit go alone, each with an Ack of its own.
+- *A window that begins past the next number*: somebody moved it with a BlockAckReq in our name, which
+  nothing protects. The answer says nothing of the chain, for its frames or for the rates; what waits of
+  the TID, the chain's frames among it, takes numbers from that start on.
+- Not told apart: an old bit of a number that no BlockAck showed before it went, and a window that a
+  stranger moved inside what was sent.
 
 **An agreement's end** (`DataPlane::agreement_ended`), whoever ended it: what was sent under it and is
 not acknowledged is not sent again (IEEE Std 802.11-2024, 11.5.3.4). What waits for its retry is withdrawn

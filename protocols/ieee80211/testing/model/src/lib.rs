@@ -1203,8 +1203,8 @@ pub struct ModelPort<
     returns: Rc<Cell<PlaceSet>>,
     /// Whoever polled last.
     waits: Waits,
-    /// The frames the next aggregate's BlockAck acknowledges.
-    acknowledge: Option<FrameSet>,
+    /// What the next aggregate's BlockAck says.
+    says: PeerSays,
     /// Every publication, in order.
     published: Vec<Publication>,
     record: Vec<Programmed>,
@@ -1324,7 +1324,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
             out: Rc::new(Cell::new(PlaceSet::EMPTY)),
             waits: Waits::default(),
-            acknowledge: None,
+            says: PeerSays::Received,
             published: Vec::new(),
             record: Vec::new(),
             counts: Counts::default(),
@@ -1626,7 +1626,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// Let the next aggregate's BlockAck acknowledge only the frames of
     /// `frames`, by their positions.
     pub const fn acknowledge(&mut self, frames: FrameSet) {
-        self.acknowledge = Some(frames);
+        self.says = PeerSays::Of(frames);
+    }
+
+    /// Let the next aggregate's BlockAck be `report`, whatever was sent.
+    pub const fn report(&mut self, report: BlockAckReport) {
+        self.says = PeerSays::Report(report);
     }
 
     /// Every publication, in order.
@@ -1724,7 +1729,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                 ))
                 .collect::<Vec<_>>(),
             self.airs,
-            self.acknowledge,
+            self.says,
         )
     }
 
@@ -1849,11 +1854,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                         .filter(|_| plan.response == TxResponse::BlockAck)
                         .and_then(|frame| parse_compressed_block_ack_request(&frame.mpdu))
                         .map(|request| {
-                            let bits = self.acknowledge.take();
-                            BlockAckReport::new(
-                                request.starting_sequence,
-                                bits.map_or(u64::MAX, FrameSet::bits),
-                            )
+                            let bits = match core::mem::take(&mut self.says) {
+                                PeerSays::Received => u64::MAX,
+                                PeerSays::Of(frames) => frames.bits(),
+                                PeerSays::Report(report) => return report,
+                            };
+                            BlockAckReport::new(request.starting_sequence, bits)
                         });
                     let report = report.filter(|_| fault != Some(Fault::BlockAckAsAck));
                     let told = match (fault, plan.response) {
@@ -1870,7 +1876,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
                     let frames = self.lists.of(chain.from).take(chain.count.get());
                     let report = block_ack(
                         frames.map(|frame| frame.mpdu.as_slice()),
-                        self.acknowledge.take(),
+                        core::mem::take(&mut self.says),
                     );
                     let air = match (fault, air) {
                         (Some(Fault::ReportsTheUnanswered), Air::NoAck) => Air::Ack,
@@ -2113,15 +2119,29 @@ fn single_end(
     }
 }
 
+/// What the peer's next BlockAck says.
+#[derive(Clone, Copy, Debug, Default)]
+enum PeerSays {
+    /// That it received all.
+    #[default]
+    Received,
+    /// That it received the frames of these positions.
+    Of(FrameSet),
+    /// This, whatever it received.
+    Report(BlockAckReport),
+}
+
 /// The BlockAck the peer answers the aggregate of the MPDUs `frames` with:
 /// its window begins at the first one's sequence number, and the bit of each
-/// frame `acknowledge` names by its position, or of every one, is set. The
+/// frame that `says` names by its position, or of every one, is set. The
 /// peer reads the numbers from the frames; one without the field it did not
 /// receive.
-fn block_ack<'f>(
-    frames: impl Iterator<Item = &'f [u8]>,
-    acknowledge: Option<FrameSet>,
-) -> BlockAckReport {
+fn block_ack<'f>(frames: impl Iterator<Item = &'f [u8]>, says: PeerSays) -> BlockAckReport {
+    let named = match says {
+        PeerSays::Received => None,
+        PeerSays::Of(frames) => Some(frames),
+        PeerSays::Report(report) => return report,
+    };
     let mut numbers = frames
         .map(|mpdu| sequence_control(mpdu).map(SequenceNumber::from_sequence_control))
         .enumerate()
@@ -2132,7 +2152,7 @@ fn block_ack<'f>(
         .map_or(SequenceNumber::ZERO, |&(_, first)| first);
     let bitmap = numbers
         .filter(|&(position, _)| {
-            acknowledge.is_none_or(|frames| {
+            named.is_none_or(|frames| {
                 u8::try_from(position).is_ok_and(|position| frames.contains(position))
             })
         })

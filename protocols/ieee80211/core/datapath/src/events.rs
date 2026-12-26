@@ -12,6 +12,22 @@ pub enum DataEvent {
     AggregateSettled(AggregateSettled),
     /// The engine did not lay a frame the network had written: it is lost.
     MsduRefused(crate::plane::IntakeRefusal),
+    /// A BlockAck of this TID said more than had been sent.
+    BlockAckOverstated {
+        tid: oer_protocols_ieee80211_wire::qos::WmmUserPriority,
+        what: Overstated,
+    },
+}
+
+/// What a BlockAck said that no frame of ours can have made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Overstated {
+    /// So many numbers were acknowledged before a frame of them went: the frames up to the last of
+    /// them go alone.
+    Bits(u8),
+    /// The recipient's window begins this far behind the newest number that went, past the next one:
+    /// our numbers go on from there.
+    Window(u16),
 }
 
 /// How one data aggregate's members settled.

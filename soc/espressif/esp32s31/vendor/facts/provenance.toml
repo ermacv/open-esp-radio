@@ -6180,6 +6180,12 @@ code = "6e7b2964f8efedf755d8234ed284b94c47b44b0d9ed2b7c9ed72333427f239b2"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
+symbol = "ppTxqInBaAckHole"
+code = "35a0e1f4b71fcf83e76220d52e4140c727951948affaffb5e6113e379826dd8e"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
 symbol = "pp_coex_tx_request"
 code = "76cb756bd283c6c16e4328a3a579ee6acdb2451b921c4ed9086be53b26268e2c"
 
