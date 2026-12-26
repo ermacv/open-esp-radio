@@ -39,9 +39,7 @@ impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// Bit 31 is the TSF enable. Bit 30 is deliberately left unnamed by the
     /// recovered model because no complete enable leaf proves its semantics.
     pub fn stop_softap_tsf(&mut self) {
-        self.power.aux_tsf_control.modify_softap_control(|w| {
-            w.clear_tsf_enable().clear_bit_30_opaque();
-        });
+        self.power.stop_softap_tsf();
     }
 }
 

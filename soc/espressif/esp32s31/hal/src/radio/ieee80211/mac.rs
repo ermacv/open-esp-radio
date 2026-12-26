@@ -26,7 +26,7 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_portable_time_contracts_settle::SettleLimit;
 use oer_portable_values_bounded::bits::U32;
 
-use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
+use crate::radio::ieee80211::registers::{Chip, MacPlacement, StaTbttSchedule, WifiRadioRegisters};
 
 /// Complete identity of one hardware MAC interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,6 +150,30 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
             MAC_STOP_HOLD,
             counter,
         ));
+    }
+
+    /// Start the station's TBTT schedule, as the vendor's power manager does at each beacon that
+    /// moves it. Its event is the power bank's. It ends by [`Self::stop_station_tbtt`], or with the
+    /// MAC's halt.
+    pub fn start_station_tbtt(&mut self, schedule: StaTbttSchedule) {
+        self.registers.start_station_tbtt(schedule);
+    }
+
+    /// Replace the station's TBTT interval, which a schedule that runs goes on with. The next
+    /// start writes it again, so without one nothing holds it.
+    pub fn set_station_tbtt_interval(&mut self, interval_tu: u16) {
+        self.registers.set_station_tbtt_interval(interval_tu);
+    }
+
+    /// Replace the station's TBTT lead and the wake lead beside it.
+    pub fn set_station_tbtt_ahead(&mut self, ahead_micros: u16, wake_ahead_micros: u16) {
+        self.registers
+            .set_station_tbtt_ahead(ahead_micros, wake_ahead_micros);
+    }
+
+    /// Stop the station's TBTT schedule, whether one runs or not.
+    pub fn stop_station_tbtt(&mut self) {
+        self.registers.stop_station_tbtt();
     }
 
     /// Stop the station's TSF.

@@ -4,7 +4,7 @@
 
 extern crate std;
 
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked};
+use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge, WalkerEnabled};
@@ -22,13 +22,12 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
 use std::vec::Vec;
 
 use super::*;
-use crate::{Masked, NoHandler};
+use crate::NoHandler;
 
 type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
 type Placement<'l> = JournalPlacement<'l, Model, Unmarked>;
-type Power<'l> = MacPowerInterruptRegisters<Placement<'l>>;
-type TestRun<'e, 'l> = MacRun<'e, Power<'l>, Placement<'l>, NoTransmit>;
+type TestRun<'l> = MacRun<Placement<'l>, NoTransmit>;
 
 const READY: BusyFor = BusyFor::Time(Duration::from_micros(3));
 
@@ -54,6 +53,14 @@ fn writes(log: &Log, from: usize) -> Vec<Access> {
         .collect()
 }
 
+/// Where `steps` were made.
+fn places(steps: &[Access]) -> Vec<(Region, u32)> {
+    steps
+        .iter()
+        .map(|step| (step.region, step.offset.get()))
+        .collect()
+}
+
 /// The writes `body` makes.
 fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
     let from = log.accesses().len();
@@ -62,16 +69,15 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
 }
 
 /// A run up over the parts, which sends nothing, its walker taken as started.
-fn up<'e, 'l>(access: RadioAccess<Placement<'l>>, power: &'e mut Power<'l>) -> TestRun<'e, 'l> {
+fn up(access: RadioAccess<Placement<'_>>) -> TestRun<'_> {
     MacRun::start(
         OpenMac::for_journal(access).without_transmit(),
-        Masked::take(power).publish(PowerEvents::StationTbtt),
         &WalkerEnabled::of_modelled_ring(),
     )
 }
 
 /// A stop's writes are its steps' in their order: the walker's edge, the
-/// station's TBTT and TSF and the access point's TSF, the power bank, the MAC's banks closed and
+/// station's TBTT and TSF and the access point's TSF, the MAC's banks closed and
 /// cleared with its request, the block's reset last. The
 /// words begin as ones, as if every beat ran and every cause was enabled, and
 /// end as each step leaves them.
@@ -82,7 +88,7 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
             mut radio,
             access,
             mut walker,
-            mut power,
+            ..
         } = parts;
         let mut steps = Vec::new();
         let mut mac = OpenMac::for_journal(access);
@@ -90,19 +96,22 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
         steps.extend(writes_of(log, || {
             edge = Some(WalkerEdge::of_modelled_ring(&mut walker));
         }));
-        steps.extend(writes_of(log, || mac.access().stop_station_tbtt()));
-        steps.extend(writes_of(log, || {
-            mac.access().wifi_mac_hal().stop_station_tsf();
+        let mut timers = writes_of(log, || mac.wifi_mac_hal().stop_station_tbtt());
+        timers.extend(writes_of(log, || mac.wifi_mac_hal().stop_station_tsf()));
+        timers.extend(writes_of(log, || {
+            mac.wifi_mac_hal().stop_access_point_tsf()
         }));
-        steps.extend(writes_of(log, || {
-            mac.access().wifi_mac_hal().stop_access_point_tsf();
-        }));
-        steps.extend(writes_of(log, || power.mask_all_power_interrupts()));
         let mut halted = None;
-        steps.extend(writes_of(log, || {
+        let halt = writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
             halted = Some(HaltedMac::halt(mac, edge, log));
-        }));
+        });
+        // The halt makes the three itself, first of all: they are not made twice.
+        let (stops, rest) = halt.split_at(timers.len());
+        assert_eq!(places(stops), places(&timers));
+        assert!(!rest.is_empty());
+        steps.extend(timers);
+        steps.extend(rest);
         steps.extend(writes_of(log, || {
             let halted = halted.take().expect("the MAC was halted");
             let _reset =
@@ -115,22 +124,16 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
             mut radio,
             access,
             mut walker,
-            mut power,
+            ..
         } = parts;
-        let run = up(access, &mut power);
+        let run = up(access);
         // The words again as the other journal's stop finds them.
         let from = log.accesses().len();
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let (halted, _power) = run.halt(&NoHandler, edge, log);
+        let halted = run.halt(&NoHandler, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
         (writes(log, from), log.memories())
     });
-    let places = |steps: &[Access]| -> Vec<_> {
-        steps
-            .iter()
-            .map(|step| (step.region, step.offset))
-            .collect()
-    };
     assert_eq!(places(&whole.0), places(&one_by_one.0));
     let words = |(steps, memories): &(Vec<Access>, Vec<(_, Vec<u32>)>)| -> Vec<u32> {
         steps
@@ -148,10 +151,8 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
 #[test]
 fn a_quiet_run_offers_its_release_and_a_released_one_its_quiet() {
     over(READY, 0, |log, parts| {
-        let MacParts {
-            access, mut power, ..
-        } = parts;
-        let mut run = up(access, &mut power);
+        let MacParts { access, .. } = parts;
+        let mut run = up(access);
         for _ in 0..2 {
             let Run::Up(up) = run.now() else {
                 panic!("the MAC runs")
@@ -175,73 +176,17 @@ fn a_busy_mac_leaves_a_run_that_only_halts() {
             mut radio,
             access,
             mut walker,
-            mut power,
+            ..
         } = parts;
-        let mut run = up(access, &mut power);
+        let mut run = up(access);
         let Run::Up(up) = run.now() else {
             panic!("the MAC runs")
         };
         assert!(up.quiet_unsent(log).is_err());
         assert!(matches!(run.now(), Run::Out));
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let (halted, _power) = run.halt(&NoHandler, edge, log);
+        let halted = run.halt(&NoHandler, edge, log);
         let _reset = WifiOn::for_journal(&mut radio).reset_halted(halted, PhyChannelWidth::Mhz20);
-    });
-}
-
-/// A run opens the power bank masked first, then without what an earlier one
-/// latched, then with its own event: an old cause is not taken for a new one.
-#[test]
-fn a_run_opens_the_power_bank_without_what_was_latched() {
-    over(READY, 0, |log, parts| {
-        let MacParts { mut power, .. } = parts;
-        let mut steps = writes_of(log, || power.mask_all_power_interrupts());
-        steps.extend(writes_of(log, || power.clear_standing_power_interrupts()));
-        steps.extend(writes_of(log, || power.enable_station_tbtt_interrupt()));
-        let from = log.accesses().len();
-        let open = Masked::take(&mut power).publish(PowerEvents::StationTbtt);
-        assert_eq!(writes(log, from), steps);
-        drop(open);
-    });
-}
-
-/// The order of an opening: the bank masked, then one sample of what stands,
-/// then that sample alone cleared, then the run's own event enabled.
-#[test]
-fn an_opening_clears_what_it_sampled_after_the_mask() {
-    over(READY, 0x5a5a_5a5a, |log, parts| {
-        let MacParts { mut power, .. } = parts;
-        let masked = Masked::take(&mut power);
-        let from = log.accesses().len();
-        let open = masked.publish(PowerEvents::StationTbtt);
-        let made = log.accesses().split_off(from);
-        let [_, mask, sample, clear, _, enable] = made.as_slice() else {
-            panic!("the mask, the sample, its clear and the enable: {made:?}");
-        };
-        assert_eq!((mask.direction, mask.value), (Direction::Write, 0));
-        assert_eq!(sample.direction, Direction::Read);
-        assert_ne!(sample.offset, mask.offset);
-        assert_eq!(
-            (clear.direction, clear.value),
-            (Direction::Write, sample.value)
-        );
-        assert_eq!(enable.offset, mask.offset);
-        assert_ne!(enable.value, 0);
-        drop(open);
-    });
-}
-
-/// A run let go masks the power bank: nothing of it is enabled.
-#[test]
-fn a_run_let_go_masks_the_power_bank() {
-    over(READY, 0, |log, parts| {
-        let MacParts {
-            access, mut power, ..
-        } = parts;
-        let masked = writes_of(log, || power.mask_all_power_interrupts());
-        let run = up(access, &mut power);
-        let let_go = writes_of(log, || drop(run));
-        assert_eq!(let_go, masked);
     });
 }
 
@@ -258,15 +203,81 @@ fn a_start_opens_the_banks_before_the_receive() {
         }));
     });
     over(READY, u32::MAX, |log, parts| {
-        let MacParts {
-            access, mut power, ..
-        } = parts;
-        let power = Masked::take(&mut power).publish(PowerEvents::StationTbtt);
+        let MacParts { access, .. } = parts;
         let made = writes_of(log, || {
             let open = OpenMac::for_journal(access).without_transmit();
-            let run = MacRun::start(open, power, &WalkerEnabled::of_modelled_ring());
-            core::mem::drop(run);
+            let run = MacRun::start(open, &WalkerEnabled::of_modelled_ring());
+            drop(run);
         });
         assert_eq!(made.get(..steps.len()), Some(steps.as_slice()));
+    });
+}
+
+/// A run let go stops the MAC's three timers, which no reset of its block reaches, whichever of them
+/// ran, and writes nothing else.
+#[test]
+fn a_run_let_go_stops_the_timers() {
+    let stops = over(READY, u32::MAX, |log, parts| {
+        let mut mac = OpenMac::for_journal(parts.access);
+        let stops = writes_of(log, || mac.wifi_mac_hal().stop_station_tbtt())
+            .into_iter()
+            .chain(writes_of(log, || mac.wifi_mac_hal().stop_station_tsf()))
+            .chain(writes_of(log, || {
+                mac.wifi_mac_hal().stop_access_point_tsf()
+            }))
+            .collect::<Vec<_>>();
+        assert!(!stops.is_empty());
+        stops
+    });
+    over(READY, u32::MAX, |log, parts| {
+        let run = up(parts.access);
+        assert_eq!(writes_of(log, || drop(run)), stops);
+    });
+}
+
+/// A MAC that went through its halt has nothing left to stop: its registers let go at rest, whose
+/// clock may be closed, touch nothing.
+#[test]
+fn a_halted_mac_let_go_touches_nothing() {
+    over(READY, u32::MAX, |log, parts| {
+        let MacParts {
+            access, mut walker, ..
+        } = parts;
+        let run = up(access);
+        let edge = WalkerEdge::of_modelled_ring(&mut walker);
+        let halted = run.halt(&NoHandler, edge, log);
+        let from = log.accesses().len();
+        drop(halted);
+        assert_eq!(log.accesses().len(), from);
+    });
+}
+
+/// A start opens nothing of the power bank: no run touches its words.
+#[test]
+fn a_run_leaves_the_power_bank_closed() {
+    over(READY, 0, |log, parts| {
+        let MacParts {
+            access,
+            mut walker,
+            mut power,
+            ..
+        } = parts;
+        let bank: Vec<_> = {
+            let from = log.accesses().len();
+            power.clear_standing_power_interrupts();
+            let touched = log.accesses().into_iter().skip(from);
+            touched
+                .map(|access| (access.region, access.offset))
+                .collect()
+        };
+        let from = log.accesses().len();
+        let run = up(access);
+        let edge = WalkerEdge::of_modelled_ring(&mut walker);
+        let _halted = run.halt(&NoHandler, edge, log);
+        let made = log.accesses().split_off(from);
+        assert!(
+            made.iter()
+                .all(|access| !bank.contains(&(access.region, access.offset)))
+        );
     });
 }

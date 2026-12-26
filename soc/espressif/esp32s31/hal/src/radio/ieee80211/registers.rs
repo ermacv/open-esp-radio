@@ -84,61 +84,40 @@ fn host_words(size: usize, fill: u32) -> std::vec::Vec<u32> {
 macro_rules! mac_blocks {
     (
         mac { $($mac:ident = $mac_part:ident: $mac_block:ident,)* }
-        power { $($power:ident = $power_part:ident: $power_block:ident,)* }
+        power { $($(#[$held:meta])* $power:ident = $power_part:ident: $power_block:ident,)* }
     ) => {
-        /// Wi-Fi's words of `MODEM_PWR` but its interrupt bank's.
+        /// Wi-Fi's words of `MODEM_PWR` but its interrupt bank's. The MAC's three timers lie in
+        /// them, outside the reset of the MAC's block: they are stopped as the MAC halts, and as the
+        /// words of a MAC that may run them are let go.
         pub(crate) struct PowerWords<P: Placement> {
-            $(pub(crate) $power: $power_block<P>,)*
+            $($(#[$held])* pub(crate) $power: $power_block<P>,)*
+            /// Whether they may run.
+            timers: Timers,
         }
 
         impl WifiRadioRegisters {
-            /// Assemble the Wi-Fi register set. This performs no MMIO.
-            pub fn new(partition: WifiMacPartition) -> Self {
-                let WifiMacPartition {
-                    mac:
-                        WifiMacPeripherals {
-                            $($mac_part,)*
-                            $($power_part,)*
-                            wifi_phy_rate_oracle_wifi_bb,
-                            wifi_phy_rate_oracle_wifi_bb_brx,
-                        },
-                    interface:
-                        WifiMacInterfacePeripherals {
-                            wifi_mac_interface_address,
-                        },
-                    local_time,
-                } = partition;
+            /// Assemble the Wi-Fi register set from the partitions of the PAC root. This performs no
+            /// MMIO.
+            pub(crate) fn new(
+                WifiMacPeripherals {
+                    $($mac_part,)*
+                    $($power_part,)*
+                    wifi_phy_rate_oracle_wifi_bb,
+                    wifi_phy_rate_oracle_wifi_bb_brx,
+                }: WifiMacPeripherals,
+                WifiMacInterfacePeripherals {
+                    wifi_mac_interface_address,
+                }: WifiMacInterfacePeripherals,
+                local_time: MacLocalTime,
+            ) -> Self {
                 Self {
                     mac: Mac {
                         $($mac: $mac_part,)*
                         interface_address: wifi_mac_interface_address,
                     },
-                    power: PowerWords { $($power: $power_part,)* },
+                    power: PowerWords { $($power: $power_part,)* timers: Timers::Stopped },
                     baseband: wifi_phy_rate_oracle_wifi_bb,
                     baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
-                    local_time,
-                }
-            }
-
-            /// Return the partition. This performs no MMIO.
-            pub fn into_partition(self) -> WifiMacPartition {
-                let Self {
-                    mac: Mac { $($mac: $mac_part,)* interface_address: wifi_mac_interface_address },
-                    power: PowerWords { $($power: $power_part,)* },
-                    baseband: wifi_phy_rate_oracle_wifi_bb,
-                    baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
-                    local_time,
-                } = self;
-                WifiMacPartition {
-                    mac: WifiMacPeripherals {
-                        $($mac_part,)*
-                        $($power_part,)*
-                        wifi_phy_rate_oracle_wifi_bb,
-                        wifi_phy_rate_oracle_wifi_bb_brx,
-                    },
-                    interface: WifiMacInterfacePeripherals {
-                        wifi_mac_interface_address,
-                    },
                     local_time,
                 }
             }
@@ -161,6 +140,7 @@ macro_rules! mac_blocks {
                     },
                     power: PowerWords {
                         $($power: $power_block::new(Block::hooked(log, memories.modem_pwr)?),)*
+                        timers: Timers::Stopped,
                     },
                     baseband: WifiPhyRateOracleWifiBb::new(Block::hooked(log, memories.wifi_bb)?),
                     baseband_rx: WifiPhyRateOracleWifiBbBrx::new(
@@ -239,6 +219,7 @@ macro_rules! mac_blocks {
                         power: PowerWords {
                             $($power: $power_block::host(&mut self.$power_part)
                                 .expect("the part's host words"),)*
+                            timers: Timers::Stopped,
                         },
                         baseband: WifiPhyRateOracleWifiBb::host(&mut self.wifi_phy_rate_oracle_wifi_bb)
                             .expect("the part's host words"),
@@ -336,6 +317,7 @@ mac_blocks! {
         sta_tbtt_target = wifi_mac_sta_tbtt_target: WifiMacStaTbttTarget,
         tsf_load = wifi_mac_tsf_load: WifiMacTsfLoad,
         tsf_status = wifi_mac_tsf_status: WifiMacTsfStatus,
+        #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
         tsf_timer = wifi_mac_tsf_timer: WifiMacTsfTimer,
     }
 }
@@ -439,39 +421,9 @@ pub struct WifiRadioRegisters<M: MacPlacement = Chip> {
     local_time: MacLocalTime<M::Power>,
 }
 
-/// The Wi-Fi MAC partitions of the PAC root with a copy of the MAC
-/// local-time read: what a concurrent split hands the Wi-Fi client.
-#[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct WifiMacPartition {
-    mac: WifiMacPeripherals,
-    interface: WifiMacInterfacePeripherals,
-    local_time: MacLocalTime,
-}
-
-impl WifiMacPartition {
-    /// Take the partitions of `oer_soc_espressif_esp32s31_pac::take`. This performs no
-    /// MMIO.
-    pub(crate) fn new(
-        mac: WifiMacPeripherals,
-        interface: WifiMacInterfacePeripherals,
-        local_time: MacLocalTime,
-    ) -> Self {
-        Self {
-            mac,
-            interface,
-            local_time,
-        }
-    }
-
-    /// The MAC local-time read this partition holds a copy of.
-    pub const fn mac_local_time(&self) -> MacLocalTime {
-        self.local_time
-    }
-}
-
 impl<M: MacPlacement> WifiRadioRegisters<M> {
     /// The MAC local-time read the Wi-Fi registers hold a copy of.
-    pub fn mac_local_time(&self) -> MacLocalTime<M::Power> {
+    pub const fn mac_local_time(&self) -> MacLocalTime<M::Power> {
         self.local_time
     }
 }
@@ -540,3 +492,4 @@ pub use rx::dma::MacRxNextDescriptorObservation;
 pub use rx::walker::{Reload, Walker};
 pub use slow_clock::MacRtcCalibration;
 pub use tsf::StaTbttSchedule;
+use tsf::Timers;

@@ -13,10 +13,10 @@
 //! |---|---|---|
 //! | the enables of the MAC's two banks (`WIFI_MAC`): the causes that the handler serves, and none | the run's start | [`MacRun::halt`], behind the walker's edge |
 //! | the MAC's block, all of it: receive, queues, keys, agreements, priorities, the causes raised | the cold preparation and the run | the block's reset at every stop |
-//! | the station's TBTT (`MODEM_PWR`, `STA_TSF_CONTROL` bit 26) | a connected station | [`MacRun::halt`], as `hal_disable_sta_tbtt`: this bit, then the bank's |
-//! | the station's TSF (the same word, bits 31, 27, 22:19) | a connected station | [`MacRun::halt`], as `hal_disable_sta_tsf` |
-//! | the access point's TSF (`SOFTAP_CONTROL`) | an access point's start | [`MacRun::halt`], as `hal_disable_softap_tsf` |
-//! | the power bank's enable (`MODEM_PWR`) | the run's opening ([`PowerEvents`]) | [`MacRun::halt`], or the guard's end |
+//! | the station's TBTT (`MODEM_PWR`, `STA_TSF_CONTROL` bit 26) | a connected station | [`MacRun::halt`], as `hal_disable_sta_tbtt`; the MAC's registers let go |
+//! | the station's TSF (the same word, bits 31, 27, 22:19) | a connected station | the same, as `hal_disable_sta_tsf` |
+//! | the access point's TSF (`SOFTAP_CONTROL`) | an access point's start | the same, as `hal_disable_softap_tsf` |
+//! | the power bank's enable (`MODEM_PWR`) | nobody ([`crate::power`]) | - |
 //!
 //! What stays, written whole by each user before it is read, or the same at
 //! every start:
@@ -45,31 +45,9 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{WalkerEdge,
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{NoTransmit, TxQueues};
-use oer_soc_espressif_esp32s31_hal::system::owner::{MacPowerInterruptRegisters, RadioAccess};
+use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 
-use crate::{BankEnable, ClosedLine, Masked, Unmasked};
-
-/// The events of the power bank a run opens.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PowerEvents {
-    /// The station's TBTT. The beat itself is a connected station's.
-    StationTbtt,
-}
-
-impl<M: MacPlacement> BankEnable for MacPowerInterruptRegisters<M> {
-    type Mask = PowerEvents;
-
-    /// What an earlier run latched is cleared first, by one sample of it.
-    fn publish(&mut self, events: PowerEvents) {
-        self.clear_standing_power_interrupts();
-        match events {
-            PowerEvents::StationTbtt => self.enable_station_tbtt_interrupt(),
-        }
-    }
-    fn mask_all(&mut self) {
-        self.mask_all_power_interrupts();
-    }
-}
+use crate::ClosedLine;
 
 /// The proof that no chain of this port is on the air, nor waits in a queue
 /// for it: what a quiet takes, because the MAC's stop request would cut one
@@ -105,56 +83,54 @@ enum RunState {
 }
 
 /// The MAC's run in its place: the open MAC, with the right `Q` to its transmit
-/// queues, and the power bank, open. A run let go without a halt masks the power bank;
-/// its MAC stays as it is until the block is reset, and enters nobody, for the guard of the
+/// queues. A run let go without a halt stops the MAC's timers, which lie outside its block; the rest
+/// of the MAC stays as it is until the block is reset, and enters nobody, for the guard of the
 /// handler's line goes with it.
 #[must_use = "a run ends by its halt, whose part the radio's domain resets"]
-pub struct MacRun<'e, P: BankEnable, M: MacPlacement = Chip, Q = TxQueues> {
+pub struct MacRun<M: MacPlacement = Chip, Q = TxQueues> {
     open: OpenMac<M, Q>,
-    power: Unmasked<'e, P>,
     state: RunState,
 }
 
 /// The view of the state the run is in ([`MacRun::now`]).
-pub enum Run<'r, 'e, P: BankEnable, M: MacPlacement = Chip, Q = TxQueues> {
+pub enum Run<'r, M: MacPlacement = Chip, Q = TxQueues> {
     /// The MAC runs.
-    Up(RunUp<'r, 'e, P, M, Q>),
+    Up(RunUp<'r, M, Q>),
     /// The MAC is idle, its stop request standing.
-    Quiet(RunQuiet<'r, 'e, P, M, Q>),
+    Quiet(RunQuiet<'r, M, Q>),
     /// The MAC did not go idle: nothing but a halt is offered.
     Out,
 }
 
 /// The run while the MAC runs.
 #[must_use = "a view is used or let go; the state is the place's"]
-pub struct RunUp<'r, 'e, P: BankEnable, M: MacPlacement = Chip, Q = TxQueues> {
-    run: &'r mut MacRun<'e, P, M, Q>,
+pub struct RunUp<'r, M: MacPlacement = Chip, Q = TxQueues> {
+    run: &'r mut MacRun<M, Q>,
 }
 
 /// The run while the MAC is quiet.
 #[must_use = "a quiet MAC receives nothing until it is resumed"]
-pub struct RunQuiet<'r, 'e, P: BankEnable, M: MacPlacement = Chip, Q = TxQueues> {
-    run: &'r mut MacRun<'e, P, M, Q>,
+pub struct RunQuiet<'r, M: MacPlacement = Chip, Q = TxQueues> {
+    run: &'r mut MacRun<M, Q>,
 }
 
-impl<'e, P: BankEnable, M: MacPlacement, Q> MacRun<'e, P, M, Q> {
-    /// The run of an open MAC, its walker started and its power bank open: the MAC's interrupt
+impl<M: MacPlacement, Q> MacRun<M, Q> {
+    /// The run of an open MAC, its walker started: the MAC's interrupt
     /// banks cleared and the handler's causes enabled, then the MAC's receive released. The
     /// handler's line is closed still: what the MAC raises waits for its opening
     /// ([`MacSeen::listen`](crate::MacSeen::listen)). The core stays open until the block's
     /// reset.
-    pub fn start(mut open: OpenMac<M, Q>, power: Unmasked<'e, P>, walker: &WalkerEnabled) -> Self {
+    pub fn start(mut open: OpenMac<M, Q>, walker: &WalkerEnabled) -> Self {
         open.open_interrupts();
         open.start_receive(walker);
         Self {
             open,
-            power,
             state: RunState::Up,
         }
     }
 
     /// The view of the state the run is in.
-    pub fn now(&mut self) -> Run<'_, 'e, P, M, Q> {
+    pub fn now(&mut self) -> Run<'_, M, Q> {
         match self.state {
             RunState::Up => Run::Up(RunUp { run: self }),
             RunState::Quiet => Run::Quiet(RunQuiet { run: self }),
@@ -179,12 +155,9 @@ impl<'e, P: BankEnable, M: MacPlacement, Q> MacRun<'e, P, M, Q> {
         self.open.readings()
     }
 
-    /// End the run, from whatever state it is in, behind the end of its ring's service: the
-    /// station's TBTT and TSF
-    /// and the access point's TSF stopped, the power bank masked, then the MAC's own banks closed
-    /// and cleared and the MAC
-    /// halted after the walker's `edge`. The MAC goes to the radio's domain,
-    /// which resets its block; the bank comes back masked.
+    /// End the run, from whatever state it is in, behind the end of its ring's service: the MAC is
+    /// halted after the walker's `edge` ([`HaltedMac::halt`]), its timers first, and goes to the
+    /// radio's domain, which resets its block.
     ///
     /// The line of the MAC's handler is closed already, before anything else of the stop: `_line`
     /// is that proof. So where the MAC's banks are closed is seen by nobody, and behind the edge
@@ -194,22 +167,13 @@ impl<'e, P: BankEnable, M: MacPlacement, Q> MacRun<'e, P, M, Q> {
         _line: &L,
         edge: WalkerEdge,
         counter: &K,
-    ) -> (HaltedMac<M>, Masked<'e, P>) {
-        let Self {
-            mut open,
-            power,
-            state: _,
-        } = self;
-        open.access().stop_station_tbtt();
-        let mut mac = open.wifi_mac_hal();
-        mac.stop_station_tsf();
-        mac.stop_access_point_tsf();
-        let power = power.mask();
-        (HaltedMac::halt(open, edge, counter), power)
+    ) -> HaltedMac<M> {
+        let Self { open, state: _ } = self;
+        HaltedMac::halt(open, edge, counter)
     }
 }
 
-impl<'r, 'e, P: BankEnable, M: MacPlacement, Q> RunUp<'r, 'e, P, M, Q> {
+impl<'r, M: MacPlacement, Q> RunUp<'r, M, Q> {
     /// Ask the MAC to stop, and wait until it is idle: the PHY may tune then.
     /// `out` proves that the request cuts no chain. The walker, the ring, its
     /// keeper and both banks stay as they are.
@@ -235,7 +199,7 @@ impl<'r, 'e, P: BankEnable, M: MacPlacement, Q> RunUp<'r, 'e, P, M, Q> {
         self,
         _out: NothingOut<'_>,
         counter: &K,
-    ) -> Result<RunQuiet<'r, 'e, P, M, Q>, MacBusy> {
+    ) -> Result<RunQuiet<'r, M, Q>, MacBusy> {
         let Self { run } = self;
         run.state = RunState::Out;
         run.open.quiet(counter)?;
@@ -244,7 +208,7 @@ impl<'r, 'e, P: BankEnable, M: MacPlacement, Q> RunUp<'r, 'e, P, M, Q> {
     }
 }
 
-impl<'r, 'e, P: BankEnable, M: MacPlacement> RunUp<'r, 'e, P, M, NoTransmit> {
+impl<'r, M: MacPlacement> RunUp<'r, M, NoTransmit> {
     /// [`Self::quiet`] of a run that starts no chain: its MAC gave the queues
     /// up at its opening
     /// ([`OpenMac::without_transmit`]).
@@ -255,14 +219,14 @@ impl<'r, 'e, P: BankEnable, M: MacPlacement> RunUp<'r, 'e, P, M, NoTransmit> {
     pub fn quiet_unsent<K: SettleCounter + ?Sized>(
         self,
         counter: &K,
-    ) -> Result<RunQuiet<'r, 'e, P, M, NoTransmit>, MacBusy> {
+    ) -> Result<RunQuiet<'r, M, NoTransmit>, MacBusy> {
         self.quiet(NothingOut::proved(), counter)
     }
 }
 
-impl<'r, 'e, P: BankEnable, M: MacPlacement, Q> RunQuiet<'r, 'e, P, M, Q> {
+impl<'r, M: MacPlacement, Q> RunQuiet<'r, M, Q> {
     /// Let the MAC run again, on whatever channel the PHY is tuned to.
-    pub fn resume(self) -> RunUp<'r, 'e, P, M, Q> {
+    pub fn resume(self) -> RunUp<'r, M, Q> {
         let Self { run } = self;
         run.open.resume();
         run.state = RunState::Up;

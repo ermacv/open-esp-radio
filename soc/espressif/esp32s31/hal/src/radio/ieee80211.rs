@@ -11,8 +11,6 @@ pub mod mac;
 /// The Wi-Fi MAC register owners and their operations over the generated parts.
 pub mod registers;
 
-pub mod station_wake;
-
 pub mod tx_queue;
 
 /// Role-neutral hardware cold-start before DMA and interrupt publication.

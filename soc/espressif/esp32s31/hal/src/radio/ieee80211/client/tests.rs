@@ -148,7 +148,7 @@ fn a_life_let_go_takes_the_level_down() {
         },
         |log| {
             over(log, |_, mut domain, wifi| {
-                let _ = at_once(wifi.on(&mut domain, async |_, mac| (mac.into(), ())));
+                let _off = at_once(wifi.on(&mut domain, async |_, mac| (mac.into(), ())));
             });
         },
     );
@@ -290,7 +290,7 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
 fn a_first_reset_writes_no_word_of_a_key() {
     let mut log = Log::new(AsWritten);
     over(&mut log, |log, mut domain, wifi| {
-        let _ = at_once(wifi.on(&mut domain, async |on, mac| {
+        let _off = at_once(wifi.on(&mut domain, async |on, mac| {
             (on.first_reset(mac, WIDTH).into(), ())
         }));
         assert_eq!(key_words(&writes(log)), []);

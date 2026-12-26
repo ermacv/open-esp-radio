@@ -2100,8 +2100,8 @@ struct RingRest {
     question: crate::receive::StateQuestion,
 }
 
-/// The right to the MAC's handler and the power bank, in the worker's frame: a run opens
-/// them.
+/// The right to the MAC's handler, which a run opens, and the power bank, which stays closed, in the
+/// worker's frame.
 struct Banks {
     line: Line<WifiIrq>,
     power: MacPowerInterruptRegisters,
@@ -2114,7 +2114,7 @@ struct RingUp<'e> {
     /// The line of the MAC's handler.
     line: Open<'e, WifiIrq, 0>,
     reader: crate::receive::StateReader,
-    run: crate::radio::MacRun<'e, NoTransmit>,
+    run: crate::radio::MacRun<NoTransmit>,
 }
 
 /// The port's start: the MAC of the session, its cold preparation and its first
@@ -2148,13 +2148,10 @@ async fn begun<'e, 'a: 'e>(
         at,
         question: crate::receive::StateQuestion { reader, answerer },
     } = rest;
-    let (run, ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST, _>(
-        prepared,
-        OpenMac::without_transmit,
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Masked::take(&mut banks.power),
-        place,
-        parts,
-    );
+    // Nobody of this image opens the power bank.
+    banks.power.mask_all_power_interrupts();
+    let (run, ring, enabled) =
+        begin::<_, BYTES, RING, RING_LONGEST, _>(prepared, OpenMac::without_transmit, place, parts);
     let running = kept.receive.start(
         at,
         crate::receive::Stamped::new(
@@ -2183,8 +2180,8 @@ struct RingDown {
 }
 
 /// The one stop of a run: the line of the MAC's handler closed, the keeper's end,
-/// the MAC's halt and its block's reset, the ring's release, what the keeper sent down given back up, the power bank's guard
-/// ended while the MAC's block is clocked, and the MAC home.
+/// the MAC's halt and its block's reset, the ring's release, what the keeper sent down given back up,
+/// and the MAC home.
 async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let RingUp {
         running,
@@ -2207,14 +2204,9 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let told = crate::receive::words(ring.standing(), ring.descriptor_controls());
     let (standing, controls, seats) = crate::receive::ring_report(&told);
     kept.last_ring = pair::ring_state(standing, controls, seats);
-    let crate::own_run::Stopped {
-        mac,
-        parts,
-        place,
-        power,
-    } = stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
+    let crate::own_run::Stopped { mac, parts, place } =
+        stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
     kept.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
-    drop(power);
     kept.questions.home.call(mac.into()).await;
     RingDown {
         ring: RingRest {
