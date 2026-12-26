@@ -156,7 +156,7 @@ impl Run {
     where
         T: Timer + SettleCounter + WaitTally,
         P: RadioPlacement,
-        M: MacPlacement,
+        M: MacPlacement<Radio = P>,
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
@@ -188,7 +188,7 @@ impl Run {
     where
         T: Timer + SettleCounter + WaitTally,
         P: RadioPlacement,
-        M: MacPlacement,
+        M: MacPlacement<Radio = P>,
         N: QueueNotify,
         O: PhyObserver + Copy,
     {
@@ -288,7 +288,7 @@ pub async fn serve<T, P, M, N, O>(
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
-    M: MacPlacement,
+    M: MacPlacement<Radio = P>,
     N: QueueNotify,
     O: PhyObserver + Copy,
 {
@@ -462,7 +462,7 @@ pub async fn session<T, P, M, N, R, O>(
 where
     T: Timer + SettleCounter + WaitTally,
     P: RadioPlacement,
-    M: MacPlacement,
+    M: MacPlacement<Radio = P>,
     N: QueueNotify,
     R: QueueNotify,
     O: PhyObserver + Copy,

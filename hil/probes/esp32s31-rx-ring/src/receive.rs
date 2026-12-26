@@ -2,6 +2,7 @@
 //! of line 20 (P3), the queues and latches between it and the radio task,
 //! and the types the driver crate's operations run over.
 
+use oer_ip_espressif_wifi_mac_block::receive::Standing;
 use oer_ip_espressif_wifi_mac_receive_order::{Cursor, Pointer, Stray};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Handle, HandleSet};
@@ -17,7 +18,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     server::{KeeperParts, LevelServer},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Standing;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;

@@ -2,24 +2,30 @@
 
 use core::mem::MaybeUninit;
 
+use oer_ip_espressif_wifi_mac_block::receive::{
+    RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled,
+};
 use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::Occupied;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::{
-    RxRing, RxRingParts, WalkerEdge, WalkerEnabled,
-};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacPlacement, Walker, WifiRxDmaRegisters,
+    MacPlacement, WifiRxDmaRegisters,
 };
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 
 use crate::{KeeperRing, Service};
 
+/// The walker of the MAC `M` started on its published ring.
+pub type Enabled<M> = WalkerEnabled<<M as MacPlacement>::Mac>;
+
 /// A ring that its port publishes at each start and releases at each stop, and that rests in the
 /// port in between ([`Self::Rest`]): its table, its walker's registers and every buffer's handle.
-pub trait PublishedRing: KeeperRing<Enabled = WalkerEnabled, Edge = WalkerEdge> + Sized {
+pub trait PublishedRing:
+    KeeperRing<Enabled = Enabled<Self::Mac>, Edge = WalkerEdge<<Self::Mac as MacPlacement>::Mac>>
+    + Sized
+{
     /// Where the registers of the walker's MAC lie.
     type Mac: MacPlacement;
     /// The ring while it is not published.
@@ -32,7 +38,7 @@ pub trait PublishedRing: KeeperRing<Enabled = WalkerEnabled, Edge = WalkerEdge> 
     fn publish<const LONGEST: usize, Q>(
         rest: Self::Rest,
         mac: &mut OpenMac<Self::Mac, Q>,
-    ) -> (Self, WalkerEnabled);
+    ) -> (Self, Enabled<Self::Mac>);
     /// The ring released over the MAC at its reset, behind the walker's edge.
     fn release(self, mac: &ResetMac<Self::Mac>) -> Self::Rest;
 }
@@ -75,15 +81,15 @@ impl<B: Brand<Window = DmaWindow> + 'static, const BYTES: usize, const N: usize,
 impl<B, const BYTES: usize, const N: usize, K> KeeperRing for HalRing<B, BYTES, N, K>
 where
     B: Brand<Window = DmaWindow> + 'static,
-    K: Walker + 'static,
+    K: Walker<DmaWindow> + 'static,
 {
-    type Enabled = WalkerEnabled;
-    type Edge = WalkerEdge;
+    type Enabled = WalkerEnabled<K::Placement>;
+    type Edge = WalkerEdge<K::Placement>;
     type Spares = HandleSet<B>;
     type Control = WifiRxDmaDescriptorControl;
     const DESCRIPTORS: usize = N;
 
-    fn stop(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
+    fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
         self.ring.stop_walker(enabled)
     }
 
@@ -143,13 +149,13 @@ where
     B: Brand<Window = DmaWindow> + 'static,
     M: MacPlacement + 'static,
 {
-    type Enabled = WalkerEnabled;
-    type Edge = WalkerEdge;
+    type Enabled = Enabled<M>;
+    type Edge = WalkerEdge<M::Mac>;
     type Spares = HandleSet<B>;
     type Control = WifiRxDmaDescriptorControl;
     const DESCRIPTORS: usize = N;
 
-    fn stop(&mut self, enabled: WalkerEnabled) -> WalkerEdge {
+    fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
         self.ring.stop(enabled)
     }
 
@@ -178,14 +184,14 @@ where
     fn publish<const LONGEST: usize, Q>(
         rest: Self::Rest,
         mac: &mut OpenMac<M, Q>,
-    ) -> (Self, WalkerEnabled) {
+    ) -> (Self, Enabled<M>) {
         let RingRest {
             parts,
             place,
             cycles,
         } = rest;
         let (parts, parts_place) = parts.vacate();
-        let (mut ring, start) = RxRing::publish_cold::<LONGEST, _>(place, parts, mac);
+        let (mut ring, start) = mac.publish_ring::<LONGEST, _, _, _, _>(place, parts);
         let enabled = ring.enable_walker(start);
         let ring = Self {
             ring: HalRing::new(ring, cycles),
@@ -199,7 +205,7 @@ where
             ring: HalRing { ring, cycles },
             parts,
         } = self;
-        let (released, place) = RxRing::release(ring, mac);
+        let (released, place) = mac.release_ring(ring);
         RingRest {
             parts: Occupied::fill(parts, released),
             place,

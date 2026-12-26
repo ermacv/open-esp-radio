@@ -56,7 +56,6 @@ use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{OpenMac, ResetMac},
-    dma::receive::WalkerEnabled,
     dma::transmit::{TxInstallation, TxRoom},
     init::{MacColdSources, MacColdStartConfig},
     mac::WifiMacHal,
@@ -296,12 +295,12 @@ pub trait ReceiveSide {
         &self,
         rest: <Self::Ring as PublishedRing>::Rest,
         mac: &mut OpenMac<<Self::Ring as PublishedRing>::Mac, Q>,
-    ) -> (Self::Ring, WalkerEnabled);
+    ) -> (Self::Ring, <Self::Ring as KeeperRing>::Enabled);
     /// [`Receive::start`].
     fn start(
         &mut self,
         at: Self::Resting,
-        ring: (Self::Ring, WalkerEnabled),
+        ring: (Self::Ring, <Self::Ring as KeeperRing>::Enabled),
         hart: &Self::Hart,
     ) -> Self::Serving;
     /// [`Receive::stop`].
@@ -393,14 +392,14 @@ impl<
         &self,
         rest: <V::Ring as PublishedRing>::Rest,
         mac: &mut OpenMac<<V::Ring as PublishedRing>::Mac, Q>,
-    ) -> (V::Ring, WalkerEnabled) {
+    ) -> (V::Ring, <V::Ring as KeeperRing>::Enabled) {
         <V::Ring as PublishedRing>::publish::<L, _>(rest, mac)
     }
 
     fn start(
         &mut self,
         at: V::Resting,
-        (ring, walker): (V::Ring, WalkerEnabled),
+        (ring, walker): (V::Ring, <V::Ring as KeeperRing>::Enabled),
         hart: &V::Hart,
     ) -> V::Serving {
         self.receive.start(at, ring, walker, hart)
