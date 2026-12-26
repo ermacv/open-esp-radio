@@ -2721,6 +2721,38 @@ fn a_single_whose_rts_nobody_answers_is_given_up_at_its_plans_end() {
     });
 }
 
+/// A frame that loses its slot to another queue has an attempt less each time and a wider window
+/// (IEEE Std 802.11-2024, 10.23.2.12.1 and 10.23.2.2), and is given up at its plan's end. It was
+/// not sent, so it goes without the Retry bit until an attempt of its own goes unanswered.
+#[test]
+fn a_frame_that_loses_its_slot_spends_an_attempt_unsent() {
+    let run_of = |airs: [Air; 3]| {
+        running::<AccessPointModel<2>, _>(|run| {
+            let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
+            let (engine, mut around) = access_point(run, &mut slot, 4);
+            lists::transmissions(&mut around, 3);
+            around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
+            around.port.set_air(BEST_EFFORT, Air::Hold);
+            let _ = engine.offered(&mut around.turn());
+            for air in airs {
+                around.port.set_air(BEST_EFFORT, air);
+                let _ = engine.transmitted(&mut around.turn());
+                around.port.set_air(BEST_EFFORT, Air::Hold);
+            }
+            assert!(laid(&around).is_empty(), "given up behind the third");
+            assert_eq!(around.seen.0, [Event::Lost(DataLoss::RetryLimit)]);
+            let published = around.port.published().iter();
+            published
+                .map(|went| (went.backoff.get(), went.frames[0][1] & 0x08 != 0))
+                .collect::<Vec<_>>()
+        })
+    };
+    let collided = run_of([Air::Collides; 3]);
+    assert_eq!(collided, [(15, false), (31, false), (63, false)]);
+    let unanswered = run_of([Air::Collides, Air::NoAck, Air::Collides]);
+    assert_eq!(unanswered, [(15, false), (31, false), (63, true)]);
+}
+
 /// An end with neither a transmission nor a collision leaves the contention window where it was
 /// (IEEE Std 802.11-2024, 10.23.2.2).
 #[test]
