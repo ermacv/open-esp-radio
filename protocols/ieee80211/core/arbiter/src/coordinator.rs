@@ -27,7 +27,7 @@
 //!   absences from it, one after each of the access point's TBTTs while the
 //!   search is dense, one about every [`ApSearchPolicy::sparse_interval`]
 //!   after that. Found on the access point's channel, the station joins it
-//!   again; found elsewhere, the access point announces the move first.
+//!   again; found elsewhere, it is joined as any network elsewhere is.
 //! - **The upstream stays lost.** An [`UpstreamLossPolicy`] bounds the
 //!   search: [`UpstreamLossPolicy::after`] the loss, the access point stops,
 //!   the station scans alone and joins the upstream, and the access point
@@ -356,11 +356,6 @@ enum Upstream<K> {
         since: Instant,
         last: Option<Instant>,
     },
-    /// Found, but not joined yet; the access point may still be announcing
-    /// the move to this channel.
-    Joining {
-        since: Instant,
-    },
     /// Scanned for by the station alone on the port, the access point
     /// stopped by the [`UpstreamLossPolicy`]; it starts again on `fallback`
     /// when the scan finds none.
@@ -533,7 +528,6 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             | Upstream::Leaving { .. }
             | Upstream::Goes { .. }
             | Upstream::Searching { .. }
-            | Upstream::Joining { .. }
             | Upstream::Rescanning { .. }
             | Upstream::Returning { .. } => {}
         }
@@ -575,7 +569,6 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             | Upstream::Connected(_)
             | Upstream::Leaving { .. }
             | Upstream::Searching { .. }
-            | Upstream::Joining { .. }
             | Upstream::Rescanning { .. } => match was {
                 AccessPoint::Stopping => self.start_if_servable(),
                 AccessPoint::Stopped | AccessPoint::Starting | AccessPoint::Running(_) => {
@@ -760,7 +753,6 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             | Upstream::Goes { .. }
             | Upstream::Connected(_)
             | Upstream::Searching { .. }
-            | Upstream::Joining { .. }
             | Upstream::Rescanning { .. }
             | Upstream::Returning { .. } => CoordinatorActions::none(),
         }
@@ -788,38 +780,9 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             }
             Upstream::None
             | Upstream::Searching { .. }
-            | Upstream::Joining { .. }
             | Upstream::Rescanning { .. }
             | Upstream::Returning { .. } => {}
         }
-    }
-
-    /// The station heard the upstream on `channel` while it searched.
-    pub fn upstream_found(
-        &mut self,
-        now: Instant,
-        channel: SupportedChannel<K>,
-    ) -> CoordinatorActions<K> {
-        let Upstream::Searching { since, .. } = self.upstream else {
-            return CoordinatorActions::none();
-        };
-        self.upstream = Upstream::Joining { since };
-        let AccessPoint::Running(schedule) = self.access_point else {
-            return CoordinatorActions::none();
-        };
-        if channel == schedule.channel {
-            return CoordinatorActions::none();
-        }
-        if !self.policy.serves(channel.channel()) {
-            return CoordinatorActions::one(self.unservable());
-        }
-        // The access point moves first. The station's lease, owned by the
-        // arbiter, admits the join once that move finishes.
-        CoordinatorActions::one(CoordinatorAction::Switch {
-            target: channel,
-            mode: ChannelSwitchMode::Continue,
-            at: schedule.switch_at(now, self.policy.announce_count),
-        })
     }
 
     /// When the [`UpstreamLossPolicy`] acts on the upstream lost while the
@@ -866,14 +829,6 @@ impl<K: Ieee80211Capabilities> ChannelCoordinator<K> {
             channel: fallback,
             at: now,
         })
-    }
-
-    /// A discovered upstream refused the join. Resume searching without
-    /// restarting the dense period that began at the original loss.
-    pub(super) fn join_failed(&mut self) {
-        if let Upstream::Joining { since, .. } = self.upstream {
-            self.upstream = Upstream::Searching { since, last: None };
-        }
     }
 
     /// Start the wanted access point on the upstream's channel, when the

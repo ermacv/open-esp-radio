@@ -895,7 +895,7 @@ from then on it has one end, which brings the ticket back.
 | `Ask` | the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the TID's next number | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
 | `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
-| `Release` | the link's data goes | at once |
+| `Release` | the link's data goes: now, or as the access point shows that it has our Message 4 (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
 | `Unlink` | ends the link | once none of its keys is installed or being written |
 | `Receive` | sets the interface's receive rule, and what is done with its protected frames | at once |
 | `He` | sets the interface's HE state | at once |

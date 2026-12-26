@@ -388,24 +388,19 @@ impl<'id> World<'id> {
                 Bss::Off | Bss::On(_) => {}
             },
             8 | 9 => {
-                let purpose = numbers.below(3);
+                let joins = numbers.below(3) == 0;
                 let on = channel(other);
                 self.primary = self.primary.take().map(|has| match has {
                     Has::Place(place) => {
-                        let asked = match purpose {
-                            0 => self
+                        let asked = match joins {
+                            true => self
                                 .arbiter
                                 .join(now, on, place)
                                 .map(Primary::Stay)
                                 .map_err(|(_, place)| place),
-                            1 => self
+                            false => self
                                 .arbiter
-                                .visit(now, on, Purpose::Scan, ms(10), place)
-                                .map(Primary::Visit)
-                                .map_err(|(_, place)| place),
-                            _ => self
-                                .arbiter
-                                .visit(now, on, Purpose::Search, ms(10), place)
+                                .visit(now, on, ms(10), place)
                                 .map(Primary::Visit)
                                 .map_err(|(_, place)| place),
                         };
@@ -457,15 +452,13 @@ impl<'id> World<'id> {
                 },
             ),
             17 => {
-                let fact = match (self.link, numbers.below(3)) {
-                    (Link::None, _) => return,
-                    (Link::Up, _) => {
+                let fact = match self.link {
+                    Link::None => return,
+                    Link::Up => {
                         self.link = Link::Lost;
                         UpstreamFact::Lost
                     }
-                    (Link::Lost, 0) => UpstreamFact::Found(channel(other)),
-                    (Link::Lost, 1) => UpstreamFact::JoinFailed,
-                    (Link::Lost, _) => UpstreamFact::NotFound,
+                    Link::Lost => UpstreamFact::NotFound,
                 };
                 self.arbiter.upstream(now, fact);
             }

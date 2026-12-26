@@ -269,6 +269,15 @@ impl<B: FrameRoom> GivenFrame<B> {
     }
 }
 
+/// When the data of a held link goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LetGo {
+    Now,
+    /// As the access point's first frame under the key shows that it has the Message 4 which went with
+    /// [`Then::Release`], or as anything else opens the link.
+    AsShown,
+}
+
 /// What becomes of a TID whose agreement was asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Agreed {
@@ -476,8 +485,10 @@ station_commands! {
     Unlink unlink () ->
         /// The link ended, and none of its keys is installed.
         Unlinked ();
-    /// The link's data goes.
-    Release release () -> Released (done: Done);
+    /// The link's data goes, at once or as the access point shows that it has our Message 4.
+    Release release (when: LetGo) ->
+        /// The link is open, whatever opened it; or it ended, or there was none.
+        Released (done: Done);
     /// The interface receives this.
     Receive receive (rule: StationReceive<K>, protection: InterfaceProtection)
         -> Receives (done: Done);
@@ -506,13 +517,21 @@ pub struct StationLane<T, B, K: 'static> {
     agreement: Place<TicketOf<kind::Agreement, T>>,
     link: Place<(TicketOf<kind::Link, T>, Done, EmptyLinkRoom<K>)>,
     unlink: Place<TicketOf<kind::Unlink, T>>,
-    release: Place<(TicketOf<kind::Release, T>, Done)>,
+    release: Place<(TicketOf<kind::Release, T>, Released)>,
     receive: Place<(TicketOf<kind::Receive, T>, Done)>,
     he: Place<(TicketOf<kind::He, T>, Done)>,
     is: Place<TicketOf<kind::Is, T>>,
     stop: StopPlace<TicketOf<kind::Stop, T>>,
     /// The places of the frame's keys that are empty again.
     rooms: EmptyRooms,
+}
+
+/// What came of a release.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Released {
+    Ended(Done),
+    /// It ends as the link is open, or over. What opens it lies with the link.
+    Waits,
 }
 
 pub(super) enum Place<T> {
@@ -920,10 +939,13 @@ where
             engine.parts.lane().unlink = Place::Taken(ticket);
             return unlink(engine, turn);
         }
-        StationCommand::Release(ticket) => {
+        StationCommand::Release(ticket, LetGo::Now) => {
             let (done, rest) = release(engine, turn);
-            engine.parts.lane().release = Place::Taken((ticket, done));
+            engine.parts.lane().release = Place::Taken((ticket, Released::Ended(done)));
             return rest;
+        }
+        StationCommand::Release(ticket, LetGo::AsShown) => {
+            engine.parts.lane().release = Place::Taken((ticket, Released::Waits));
         }
         StationCommand::Receive(ticket, rule, protection) => {
             let done = receives(engine, &rule, protection, turn.port);
@@ -1370,7 +1392,11 @@ pub(super) fn station_ends<
     if let Some((ticket, done, room)) = lane.link.give() {
         end(StationEnd::Linked(ticket, done, room));
     }
-    if let Some((ticket, done)) = lane.release.give() {
+    if let Some((ticket, came)) = lane.release.give() {
+        let done = match came {
+            Released::Ended(done) => done,
+            Released::Waits => Done::Stopped,
+        };
         end(StationEnd::Released(ticket, done));
     }
     if let Some((ticket, done)) = lane.receive.give() {
@@ -1431,12 +1457,22 @@ where
         Says::Ended(fate) => Some(fate),
         Says::Nothing | Says::Yet(..) | Says::Written => None,
     };
+    let linked = station.plane.linked(PeerOf::ACCESS_POINT);
+    let link = linked.map(|linked| linked.kept.carriage.is());
     let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
     let lane = engine.parts.lane();
     if let Some((ticket, done, room)) = lane.link.give() {
         return Some(StationEnd::Linked(ticket, done, room));
     }
-    if let Some((ticket, done)) = lane.release.give() {
+    let released = match (&lane.release, link) {
+        (Place::Free, _) | (Place::Taken((_, Released::Waits)), Some(Carrying::Held)) => None,
+        (Place::Taken((_, Released::Ended(done))), _) => Some(*done),
+        (Place::Taken((_, Released::Waits)), Some(Carrying::Carrying)) => Some(Done::Done),
+        (Place::Taken((_, Released::Waits)), None) => Some(Done::Stopped),
+    };
+    if let Some(done) = released
+        && let Some((ticket, _)) = lane.release.give()
+    {
         return Some(StationEnd::Released(ticket, done));
     }
     if let Some((ticket, done)) = lane.receive.give() {

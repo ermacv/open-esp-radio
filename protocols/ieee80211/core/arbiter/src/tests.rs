@@ -180,7 +180,7 @@ fn visits<'id>(
     place: LeasePlace<'id>,
 ) -> Visit<'id, Caps> {
     arbiter
-        .visit(now, channel(number), Purpose::Scan, ms(dwell), place)
+        .visit(now, channel(number), ms(dwell), place)
         .expect("the radio runs")
 }
 
@@ -832,9 +832,7 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
         let mut now = at(10);
         let mut spans = Vec::new();
         for _ in 0..5 {
-            let there = arbiter
-                .visit(now, channel(6), Purpose::Search, ms(10), place)
-                .unwrap();
+            let there = arbiter.visit(now, channel(6), ms(10), place).unwrap();
             // Which of our intervals it lies in.
             spans.push((there.from().as_micros() - 50_000) / 102_400);
             now = arbiter.poll_deadline().unwrap();
@@ -875,40 +873,76 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
     });
 }
 
-/// A failed join resumes the search and its deadline, and gives no new one.
+/// A join waits for no loss, and one that failed resumes the search and its deadline: it gives no new
+/// one.
 #[test]
 fn a_failed_upstream_join_resumes_the_original_loss_deadline() {
     installed(|mint| {
-        let (arbiter, _home, _) = connected(mint);
+        let (arbiter, home, _) = connected(mint);
         runs(arbiter, 1);
         arbiter.upstream(at(10), UpstreamFact::Lost);
+        arbiter.leave(home);
+        let place = gone(arbiter, at(10));
         assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
-        arbiter.upstream(at(20), UpstreamFact::Found(channel(1)));
-        assert_eq!(arbiter.poll_deadline(), None);
-        arbiter.upstream(at(40_000), UpstreamFact::JoinFailed);
-        assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
+        let join = joins(arbiter, at(20), 1, place);
         assert!(matches!(
-            one(arbiter, at(40_000)),
-            ArbiterAction::AccessPoint(AccessPointCommand::Stop)
+            one(arbiter, at(20)),
+            ArbiterAction::Station(StationNotice::LeaseStarted)
         ));
         assert_eq!(arbiter.poll_deadline(), None);
+        assert_eq!(actions(arbiter, at(40_000)).len(), 0);
+        arbiter.leave(join);
+        let _place = gone(arbiter, at(20_000));
+        assert_eq!(arbiter.poll_deadline(), Some(at(30_010)));
     });
 }
 
-/// The upstream is found on another channel: our access point says once that it goes there.
+/// The station's place comes back at `now`, and nothing else is owed.
+fn gone<'id>(arbiter: &mut TestArbiter<'id>, now: Instant) -> LeasePlace<'id> {
+    match one(arbiter, now) {
+        ArbiterAction::Station(StationNotice::LeaseEnded(place)) => place,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The upstream is found on another channel, and joined there: our access point says once that it goes
+/// there, until the station is connected behind the move.
 #[test]
-fn an_upstream_found_elsewhere_is_announced_once() {
+fn a_join_of_an_upstream_found_elsewhere_is_announced_once() {
     installed(|mint| {
-        let (arbiter, _home, _) = connected(mint);
+        let (arbiter, home, _) = connected(mint);
         runs(arbiter, 1);
         arbiter.upstream(at(10), UpstreamFact::Lost);
-        for now in [at(20), at(30)] {
-            arbiter.upstream(now, UpstreamFact::Found(channel(6)));
-        }
-        let said = one(arbiter, at(30));
+        arbiter.leave(home);
+        let place = gone(arbiter, at(10));
+        let join = joins(arbiter, at(20), 6, place);
+        let mut told = actions(arbiter, at(20));
+        let on = join.from();
+        arbiter.access_point(AccessPointFact::Switches {
+            target: channel(6),
+            at: on,
+        });
+        told.extend(actions(arbiter, on));
+        arbiter.moved(MoveDone::Moved);
+        told.extend(actions(arbiter, on));
+        runs(arbiter, 6);
+        arbiter.upstream(on, UpstreamFact::Connected(channel(6)));
+        told.extend(actions(arbiter, on.saturating_add(ms(5_000))));
+        let said: Vec<_> = told
+            .iter()
+            .filter(|action| matches!(action, ArbiterAction::AccessPoint(_)))
+            .collect();
         assert!(
-            matches!(said, ArbiterAction::AccessPoint(command) if command == switches(6, tbtt(5, 0)))
+            matches!(&said[..], [ArbiterAction::AccessPoint(command)] if *command == switches(6, on)),
+            "{said:?}"
         );
+        assert!(
+            told.iter().any(|action| matches!(
+                action,
+                ArbiterAction::Station(StationNotice::LeaseStarted)
+            ))
+        );
+        assert_eq!(arbiter.poll_deadline(), None);
     });
 }
 

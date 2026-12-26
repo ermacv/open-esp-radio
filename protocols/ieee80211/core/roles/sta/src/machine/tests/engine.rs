@@ -436,7 +436,7 @@ impl DataEngine for Meeting<'_, '_> {
                 return self.settles(now);
             }
             StationCommand::Unlink(ticket) => StationCommand::Unlink(ticket),
-            StationCommand::Release(ticket) => StationCommand::Release(ticket),
+            StationCommand::Release(ticket, when) => StationCommand::Release(ticket, when),
             StationCommand::Is(ticket, is, how) => StationCommand::Is(ticket, is, how),
             StationCommand::Ask(..)
             | StationCommand::Agreement(..)

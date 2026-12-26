@@ -3937,7 +3937,7 @@ use room::EngineRoom;
 pub use room::{RoomOf, Roomed};
 pub use station::{
     Agreed, Done, EmptyGroupRoom, EmptyLinkRoom, EmptyRooms, EndWord, FrameClass, FrameEnd,
-    FrameKeys, FrameOrder, GivenFrame, GroupRoom, GroupWord, Keys, LinkFacts, LinkRoom,
+    FrameKeys, FrameOrder, GivenFrame, GroupRoom, GroupWord, Keys, LetGo, LinkFacts, LinkRoom,
     STATION_COMMANDS, StationCommand, StationCommanded, StationEnd, StationIs, StationLane,
     StationTickets, StationWord, Then, TicketOf, Unsent, kind,
 };

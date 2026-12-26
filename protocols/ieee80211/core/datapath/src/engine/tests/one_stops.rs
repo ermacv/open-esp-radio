@@ -67,7 +67,7 @@ fn begins<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout
                 };
                 let _ = empty.install(new_key(1), &mut around.turn());
             });
-            let release = StationCommand::Release(tickets().release);
+            let release = StationCommand::Release(tickets().release, LetGo::Now);
             let _ = engine.command(release, &mut around.turn());
             while engine.ended(&mut around.port).is_some() {}
         }

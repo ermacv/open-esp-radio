@@ -14,8 +14,7 @@ use crate::coordinator::{
 };
 use crate::{
     AbsencePlace, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason, LeaseId,
-    LeasePlace, LeaveReason, MoveDone, MoveOrder, Purpose, Refusal, StationNotice, UpstreamFact,
-    Visit,
+    LeasePlace, LeaveReason, MoveDone, MoveOrder, Refusal, StationNotice, UpstreamFact, Visit,
 };
 
 /// What the access point is owed: one command, or its stop with the start behind it.
@@ -591,16 +590,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
         &mut self,
         now: Instant,
         id: LeaseId<'id, Path>,
-        (channel, purpose, dwell): (SupportedChannel<K>, Purpose, Duration),
+        (channel, dwell): (SupportedChannel<K>, Duration),
         policy: &ArbiterPolicy,
     ) -> (PrimaryAt, Visit<'id, K, Path>) {
-        let earliest = match purpose {
-            Purpose::Search => self
-                .coordinator
-                .next_search(policy.search)
-                .map_or(now, |next| next.max(now)),
-            Purpose::Scan => now,
-        };
+        let search = self.coordinator.next_search(policy.search);
+        let earliest = search.map_or(now, |next| next.max(now));
         let access_point = self.beside();
         let away = !self.home.channel().carries(channel.channel());
         let (at, slot, visit) = if away && access_point.is_some() {
@@ -626,10 +620,9 @@ impl<K: Ieee80211Capabilities> Working<K> {
             let ends = Ends::At(until);
             (PrimaryAt::Waits { from, ends }, from, visit)
         };
-        // The next one is counted from the interval of this one, wherever in it this one lies.
-        if purpose == Purpose::Search {
-            self.coordinator.searches(slot);
-        }
+        // The next one of a search is counted from the interval of this one, wherever in it this one
+        // lies.
+        self.coordinator.searches(slot);
         (at, visit)
     }
 
@@ -780,11 +773,6 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 leases.cancel_absence(CancelReason::UpstreamLost);
                 self.forgets_the_upstream();
                 self.coordinator.upstream_lost(now);
-                return;
-            }
-            UpstreamFact::Found(channel) => self.coordinator.upstream_found(now, channel),
-            UpstreamFact::JoinFailed => {
-                self.coordinator.join_failed();
                 return;
             }
             UpstreamFact::NotFound => self.coordinator.upstream_rescan_failed(now),
@@ -967,6 +955,34 @@ impl<K: Ieee80211Capabilities> Working<K> {
         self.stands(target, leases, owed);
     }
 
+    /// When the lost upstream is not waited for any more. A stay of the station's is a join of it.
+    fn loss_due<Path: PoolPath>(
+        &self,
+        policy: &ArbiterPolicy,
+        leases: &Leases<'_, K, Path>,
+    ) -> Option<Instant> {
+        match &leases.primary {
+            Primary::Leased(
+                _,
+                _,
+                _,
+                PrimaryAt::Follows { .. }
+                | PrimaryAt::Waits {
+                    ends: Ends::Never, ..
+                }
+                | PrimaryAt::Goes {
+                    ends: Ends::Never, ..
+                }
+                | PrimaryAt::Runs {
+                    ends: Ends::Never, ..
+                },
+            ) => None,
+            Primary::Free | Primary::Leased(..) | Primary::Ended(..) => {
+                self.coordinator.upstream_loss_due(policy.loss)
+            }
+        }
+    }
+
     /// What is due at `now`, and the move that is to be ordered. Nothing is while one is out.
     pub(super) fn plan<Path: PoolPath>(
         &mut self,
@@ -980,7 +996,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
         };
         // A lost upstream past the loss policy: the access point stops and
         // the station scans alone.
-        if let Some(due) = self.coordinator.upstream_loss_due(policy.loss)
+        if let Some(due) = self.loss_due(policy, leases)
             && now >= due
         {
             let actions = self.coordinator.upstream_rescan();
@@ -1200,7 +1216,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             },
             Primary::Free | Primary::Ended(..) => None,
         };
-        let loss = self.coordinator.upstream_loss_due(policy.loss);
+        let loss = self.loss_due(policy, leases);
         [pair, absence, primary, loss].into_iter().flatten().min()
     }
 }
