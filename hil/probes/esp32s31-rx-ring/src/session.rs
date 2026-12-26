@@ -231,7 +231,7 @@ impl Kept<'_> {
                 .into()
             }
             ReceiverCommand::SnapshotUp(request) if self.stored.brought.is_some() => {
-                pair::page(&self.up, request.page).into()
+                pair::page(self.up, request.page).into()
             }
             ReceiverCommand::SnapshotUp(_) => service::SnapshotPage::Refused(when).into(),
             ReceiverCommand::PhySearches(_) if self.stored.brought.is_some() => {
@@ -710,7 +710,7 @@ async fn run<'t, N: QueueNotify>(
 /// The registers after a bring-up, in a frame of its own.
 #[inline(never)]
 fn pair_up(kept: &mut Kept<'_>, phy: &mut Phy<'_, '_, '_>, sensor: &Powered<'_>, code: Code) {
-    phy::up(&mut kept.up, kept.reset, phy, sensor, code);
+    phy::up(kept.up, kept.reset, phy, sensor, code);
 }
 
 /// What a take-down did, or the registration to make after it, with the
