@@ -25,6 +25,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand};
 
 mod copies;
+mod interrupts;
 mod lineage;
 mod phy_archive;
 use oer_build_repository_checkout::Checkout;
@@ -100,6 +101,12 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Check {
+    /// Check the number of every interrupt source of the chip's rows against the vendor's
+    /// pinned list; fetches the pins first when one is missing.
+    Interrupts {
+        #[arg(long)]
+        chip: String,
+    },
     /// Check that every vendor function production and the register model
     /// cite is registered with its reviewed, still pinned code; fetches the
     /// pins first when one is missing. Every verified chip without `--chip`.
@@ -114,10 +121,16 @@ fn verified_chips(ctx: &Checkout) -> Result<Vec<String>> {
     oer_build_pins_artifacts::artifacts::project::projects(&ctx.root)
 }
 
-fn provenance(parent: oer_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
+/// Fetch the pins of `chip` when one is missing.
+fn fetched(parent: oer_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
     if !oer_build_pins_artifacts::artifacts::unfetched(&ctx.root, chip)?.is_empty() {
         oer_build_pins_artifacts::artifacts::fetch_vendor_sources(parent, &ctx.root, chip)?;
     }
+    Ok(())
+}
+
+fn provenance(parent: oer_os_process::Parent, ctx: &Checkout, chip: &str) -> Result<()> {
+    fetched(parent, ctx, chip)?;
     oer_tools_vendor_provenance::registry::check(parent, &ctx.root, chip)
 }
 
@@ -154,6 +167,10 @@ fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
             parent, &ctx.root, &chip, &accept, rebuild, baseline,
         )?,
         Command::Check { check } => match check {
+            Check::Interrupts { chip } => {
+                fetched(parent, &ctx, &chip)?;
+                interrupts::check(&ctx.root, &chip)?;
+            }
             Check::Provenance { chip: Some(chip) } => provenance(parent, &ctx, &chip)?,
             Check::Provenance { chip: None } => {
                 for chip in verified_chips(&ctx)? {

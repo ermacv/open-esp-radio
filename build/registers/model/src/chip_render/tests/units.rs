@@ -468,7 +468,7 @@ fn an_instance_binds_every_role_and_every_output_its_unit_asks_for() {
         (
             (
                 "source = 6\ninstance = \"PULSE1\"\noutput = \"SECOND\"",
-                "source = 6\ninstance = \"RADIO1\"",
+                "source = 6\ninstance = \"COUNTER\"",
             ),
             "binds 0 interrupt sources to the output SECOND",
         ),

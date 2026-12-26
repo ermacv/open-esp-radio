@@ -1061,6 +1061,34 @@ rejects!(
     ErrorKind::Output(_)
 );
 
+/// The two sources of one instance, whose type names no outputs: nobody could tell the
+/// rows apart. One source of such a type needs no name.
+#[test]
+fn an_instance_of_several_sources_names_its_outputs() -> TestResult {
+    let fixture = Fixture::new()?;
+    fixture.edit(
+        "types/ble.toml",
+        "[[interrupt-outputs]]\nname = \"EVENT\"\nsources = [\"SRC_BLOB\"]\n",
+        "",
+    )?;
+    fixture.edit(
+        "root.toml",
+        "source = 20\ninstance = \"BLE\"\noutput = \"EVENT\"",
+        "source = 20\ninstance = \"BLE\"",
+    )?;
+    fixture.edit(
+        "root.toml",
+        "source = 29\ninstance = \"BLE\"\noutput = \"EVENT\"",
+        "source = 29\ninstance = \"BLE\"",
+    )?;
+    let error = fixture.rejection()?;
+    assert!(
+        error.to_string().contains("raises several sources"),
+        "{error}"
+    );
+    Ok(())
+}
+
 // Analog-I2C space.
 rejects!(
     duplicate_analog_code,

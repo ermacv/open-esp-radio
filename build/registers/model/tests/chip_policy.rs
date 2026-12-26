@@ -1246,8 +1246,17 @@ fn two_timer_sources() -> TestResult<Fixture> {
         .edit(
             "root.toml",
             "[[interrupts]]\nname = \"TIMER1_INTR\"",
-            "[[interrupts]]\nname = \"TIMER0_NRT_INTR\"\nsource = 2\ninstance = \"TIMER0\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupts]]\nname = \"TIMER1_INTR\"",
+            "[[interrupts]]\nname = \"TIMER0_NRT_INTR\"\nsource = 2\ninstance = \"TIMER0\"\noutput = \"NRT\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupts]]\nname = \"TIMER1_INTR\"",
+        )?
+        .edit(
+            "types/timer.toml",
+            "\n[review]\n",
+            "\n[[interrupt-outputs]]\nname = \"EVENT\"\nsources = [\"SRC_HEADER\"]\n\n[[interrupt-outputs]]\nname = \"NRT\"\nsources = [\"SRC_HEADER\"]\n\n[review]\n",
         )?;
+    for (source, instance) in [(0, "TIMER0"), (1, "TIMER1")] {
+        let row = format!("source = {source}\ninstance = \"{instance}\"\n");
+        fixture.edit("root.toml", &row, &format!("{row}output = \"EVENT\"\n"))?;
+    }
     Ok(fixture)
 }
 

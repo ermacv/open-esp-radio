@@ -536,6 +536,7 @@ jobs:
         run: |
           cargo pins fetch --chip esp32s31
           cargo vendor-check check provenance --chip esp32s31
+          cargo vendor-check check interrupts --chip esp32s31
 
   mutants:
     # Mutation testing (tools/README.md, "Mutation testing"): on a pull

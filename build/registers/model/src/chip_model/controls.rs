@@ -8,7 +8,7 @@ use oer_build_registers_shape::mmio::{
 };
 
 use super::{
-    ExpandedRegister, Location, RootFile,
+    ExpandedField, ExpandedRegister, Location, RootFile,
     error::{Error, ErrorKind, refused},
 };
 
@@ -29,6 +29,11 @@ impl ControlKind {
         }
     }
 }
+
+/// The dictionary of a field that is a clock's gate, and that of one that is a reset:
+/// what the field's own type says it is.
+const GATE: &str = "CLOCK_GATE";
+const RESET: &str = "RESET";
 
 /// A checked field reference with its absolute register address and bit range.
 #[derive(Clone, Debug)]
@@ -109,6 +114,36 @@ pub(super) fn expand(
                     class: field.class.label(),
                     width: field.width.get(),
                 },
+            ));
+        }
+        // The field's own type says what it is, so a row of the other kind is a wrong row.
+        let other = match kind {
+            ControlKind::Clock => [RESET].as_slice(),
+            ControlKind::Reset => &[GATE],
+            ControlKind::Mux => &[GATE, RESET],
+        };
+        if let Some(says) = field
+            .dictionary
+            .as_deref()
+            .filter(|dictionary| other.contains(dictionary))
+        {
+            return Err(refused(
+                context,
+                entity,
+                ErrorKind::Control(format!(
+                    "{identity} is linked as a {}, and its type says {says}",
+                    kind.label()
+                )),
+            ));
+        }
+        if kind != ControlKind::Mux && field.class == FieldClass::Plain && field.values.is_empty() {
+            return Err(refused(
+                context,
+                entity,
+                ErrorKind::Control(format!(
+                    "{identity} is linked as a {}, and its type names no value of it",
+                    kind.label()
+                )),
             ));
         }
         Ok(ResolvedField {
@@ -316,7 +351,61 @@ pub(super) fn expand(
             sources: group.sources.clone(),
         });
     }
+    let linked = field_kinds.keys().copied().collect::<BTreeSet<_>>();
+    check_unbound(context, root, &fields, &linked)?;
     Ok(Controls { links, groups })
+}
+
+/// Every field whose type says that it is a gate or a reset is linked, or grouped, or
+/// named as unbound with a reason, once: a row that is missing is seen.
+fn check_unbound(
+    context: Context<'_>,
+    root: &RootFile,
+    fields: &BTreeMap<&str, (&ExpandedField, u64)>,
+    linked: &BTreeSet<&str>,
+) -> Result<(), Error> {
+    let marked = |field: &ExpandedField| {
+        matches!(field.dictionary.as_deref(), Some(GATE | RESET)) && field.width == ONE_BIT
+    };
+    let mut unbound = BTreeSet::new();
+    for control in &root.unbound_controls {
+        let fail = |reason: &str| {
+            refused(
+                context,
+                &control.field,
+                ErrorKind::Control(format!("unbound control: {reason}")),
+            )
+        };
+        context.sources(&control.field, &control.sources)?;
+        if control.reason.trim().is_empty() {
+            return Err(fail("needs a nonblank reason"));
+        }
+        if !fields
+            .get(control.field.as_str())
+            .is_some_and(|(field, _)| marked(field))
+        {
+            return Err(fail("its type does not say that it is a gate or a reset"));
+        }
+        if linked.contains(control.field.as_str()) {
+            return Err(fail("an instance or a group has it"));
+        }
+        if !unbound.insert(control.field.as_str()) {
+            return Err(fail("it is listed twice"));
+        }
+    }
+    for (&identity, (field, _)) in fields {
+        if marked(field) && !linked.contains(identity) && !unbound.contains(identity) {
+            return Err(refused(
+                context,
+                identity,
+                ErrorKind::Control(
+                    "is a gate or a reset that no instance and no group binds; bind it, or name it in [[unbound-controls]]"
+                        .to_owned(),
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Charge copied text and relation records before building any lookup or output.
@@ -380,6 +469,17 @@ fn preflight(
             (group.name.len() as u64)
                 .saturating_add(strings(&group.fields))
                 .saturating_add(strings(&group.sources)),
+        )?;
+    }
+    for control in &root.unbound_controls {
+        budget.include(
+            context,
+            &control.field,
+            1,
+            1u64.saturating_add(control.sources.len() as u64),
+            (control.field.len() as u64)
+                .saturating_add(control.reason.len() as u64)
+                .saturating_add(strings(&control.sources)),
         )?;
     }
     for shared in &root.shared_controls {

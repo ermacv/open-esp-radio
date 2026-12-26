@@ -80,6 +80,8 @@ pub struct ExpandedField {
     pub class: FieldClass,
     /// The field's named values, its dictionary's when it has one.
     pub values: Vec<Value>,
+    /// The dictionary those values are, if they are one.
+    pub dictionary: Option<String>,
     pub review: ReviewAnnotation,
 }
 
@@ -830,7 +832,8 @@ fn check_instances(
 }
 
 /// Interrupt sources have unique names and numbers and name an MMIO
-/// instance and, when its type names outputs, one of them.
+/// instance and, when its type names outputs, one of them. A type whose instance
+/// raises several names them: the row says which.
 fn check_interrupts(
     context: Context<'_>,
     root: &RootFile,
@@ -893,6 +896,19 @@ fn check_interrupts(
             None if !outputs.is_empty() => {
                 return Err(fail(ErrorKind::Output(format!(
                     "type {} names its outputs; name one",
+                    block_type.name()
+                ))));
+            }
+            None if root
+                .interrupts
+                .iter()
+                .filter(|other| other.instance == interrupt.instance)
+                .count()
+                > 1 =>
+            {
+                return Err(fail(ErrorKind::Output(format!(
+                    "{} raises several sources, and type {} names no outputs to tell them apart",
+                    interrupt.instance,
                     block_type.name()
                 ))));
             }
@@ -1264,6 +1280,7 @@ fn expand(
                     width,
                     class: field.class,
                     values: field.values.clone(),
+                    dictionary: field.dictionary.clone(),
                 });
             }
             fields.sort_by_key(|field| field.low);

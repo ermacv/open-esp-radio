@@ -7,6 +7,31 @@ name = "HP_SYSTEM"
 description = "The HP system registers: software interrupts between the cores, core stall status, pad and memory controls."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYSTEM_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_CORE_CONTROL", "ESP_IDF_4D59230D_S31_FROM_CPU"]
 
+[[interrupt-outputs]]
+name = "FROM_CPU_0"
+description = "The software interrupt 0, which a hart raises by its word."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L84"]
+
+[[interrupt-outputs]]
+name = "FROM_CPU_1"
+description = "The software interrupt 1, which a hart raises by its word."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L85"]
+
+[[interrupt-outputs]]
+name = "FROM_CPU_2"
+description = "The software interrupt 2, which a hart raises by its word."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L86"]
+
+[[interrupt-outputs]]
+name = "FROM_CPU_3"
+description = "The software interrupt 3, which a hart raises by its word."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L87"]
+
+[[interrupt-outputs]]
+name = "SYSREG"
+description = "The interrupt of the register block itself; what raises it is not established."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L132"]
+
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYSTEM_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 provenance = "imported"

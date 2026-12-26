@@ -506,13 +506,25 @@ fn timg0_keeps_its_bus_timer_watchdog_gates_and_group_reset() {
             .collect::<Vec<_>>(),
         [(0, "XTAL"), (1, "RC_FAST"), (2, "REF_F80M")]
     );
-    // The LL's XTAL assertion never writes a selector encoding, and its
-    // default-clock comment names P4. Neither establishes an S31 input.
-    for instance in ["TIMG0", "TIMG1"] {
-        assert!(!model.controls().iter().any(|link| {
-            link.instance == instance && link.kind == ControlKind::Mux && link.role == "wdt"
-        }));
-    }
+    // The vendor's watchdog runs on XTAL from the select's reset value, which it never
+    // writes: that is code 0 of the group whose select our start stores, and no other
+    // code. Of timer group 0's select nothing is stated.
+    let watchdog = |instance: &str| {
+        model
+            .controls()
+            .iter()
+            .find(|link| {
+                link.instance == instance && link.kind == ControlKind::Mux && link.role == "wdt"
+            })
+            .map(|link| {
+                link.inputs
+                    .iter()
+                    .map(|(code, name)| (*code, name.as_str()))
+                    .collect::<Vec<_>>()
+            })
+    };
+    assert_eq!(watchdog("TIMG1"), Some(vec![(0, "XTAL")]));
+    assert_eq!(watchdog("TIMG0"), None);
 }
 
 #[test]
@@ -547,19 +559,25 @@ fn root_controls_keep_policy_dependencies_and_unestablished_relations_absent() {
         .iter()
         .filter(|link| link.instance == "SPI1")
         .collect::<Vec<_>>();
-    assert_eq!(spi1.len(), 3);
+    // Three gates of the vendor's, and the two resets that a stand run showed to clear
+    // both controllers' words.
+    let source = |kind| match kind {
+        ControlKind::Clock => "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810",
+        _ => "HW_S31_FLASH_RESET_WORDS_20261221",
+    };
+    let count = |kind| spi1.iter().filter(|link| link.kind == kind).count();
+    assert_eq!(
+        (count(ControlKind::Clock), count(ControlKind::Reset)),
+        (3, 2)
+    );
+    assert_eq!(spi1.len(), 5);
     for link in spi1 {
-        assert_eq!(link.kind, ControlKind::Clock);
-        assert!(
-            link.sources
-                .iter()
-                .any(|source| source == "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810")
-        );
+        assert!(link.sources.iter().any(|cited| cited == source(link.kind)));
         let shared = model
             .shared_controls()
             .iter()
             .find(|shared| shared.field == link.field.identity)
-            .expect("the established FLASH gate has explicit users");
+            .expect("the established FLASH control has explicit users");
         assert_eq!(shared.instances, ["SPI0", "SPI1"]);
     }
 }
