@@ -2,9 +2,11 @@
 //! pair owes, and the station's two leases with what each came to.
 
 use core::mem;
+use core::num::NonZeroU64;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, SupportedChannel};
+use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_radio_contracts_installation::PoolPath;
 
 use crate::coordinator::{
@@ -13,7 +15,7 @@ use crate::coordinator::{
 use crate::{
     AbsencePlace, AbsenceRefusal, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason,
     ChannelRequest, Lease, LeaseId, LeasePlace, LeaveReason, MoveDone, MoveOrder, Purpose, Refusal,
-    StationNotice, SwitchMode, UpstreamFact,
+    StationNotice, UpstreamFact,
 };
 
 /// What the access point is owed: one command, or its stop with the start behind it.
@@ -468,12 +470,72 @@ enum Beside {
     Between,
 }
 
+/// Where in the beacon interval the absences beside an access point begin.
+///
+/// An access point's beacon comes at one phase of our interval for as long as its interval is ours
+/// or a multiple, which most are. So a place of the absences that never moves hears some of them
+/// never. The place moves once a round over the channels, so that each channel has every place in
+/// its turn, however many channels there are.
+enum Places<K> {
+    /// None was asked yet.
+    None,
+    Round {
+        /// The channel that the round began with: the next round begins as it comes again.
+        first: SupportedChannel<K>,
+        place: u32,
+        /// The absences since.
+        visits: u32,
+    },
+}
+
+/// More absences than any round has: the channels are others now, and `first` does not come again.
+const LONGEST_ROUND: u32 = 64;
+
+impl<K> Places<K> {
+    /// The place of an absence for `channel`, the next one.
+    fn next(&mut self, channel: SupportedChannel<K>) -> u32 {
+        let (first, place, visits) = match *self {
+            Self::None => (channel, 0, 0),
+            Self::Round {
+                first,
+                place,
+                visits,
+            } if channel == first || visits >= LONGEST_ROUND => (channel, place.wrapping_add(1), 0),
+            Self::Round {
+                first,
+                place,
+                visits,
+            } => (first, place, visits.saturating_add(1)),
+        };
+        *self = Self::Round {
+            first,
+            place,
+            visits,
+        };
+        place
+    }
+}
+
+/// How far behind the first place that fits the one of number `place` is, of absences that listen for
+/// `listens` and may begin anywhere in `room`: the places step over it by no more than what one
+/// listens, so all of them together hear all of it.
+fn stepped(place: u32, room: Duration, listens: Duration) -> Duration {
+    let one = NonZeroU64::new(listens.as_micros()).unwrap_or(NonZeroU64::MIN);
+    let steps = room.covering(NonZeroDomainDuration::from_micros(one));
+    let at = u64::from(place)
+        .checked_rem(steps.saturating_add(1))
+        .unwrap_or(0);
+    let behind = room.as_micros().saturating_mul(at);
+    Duration::from_micros(behind.checked_div(steps).unwrap_or(0))
+}
+
 pub(super) struct Working<K> {
     coordinator: ChannelCoordinator<K>,
     /// Where the port stands, or comes home to.
     home: SupportedChannel<K>,
     pair: Pair<K>,
     out: Out<K>,
+    places: Places<K>,
 }
 
 /// `lead` before `at`, or the clock's beginning.
@@ -488,6 +550,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             home: channel,
             pair: Pair::Stays,
             out: Out::Nothing,
+            places: Places::None,
         }
     }
 
@@ -531,26 +594,38 @@ impl<K: Ieee80211Capabilities> Working<K> {
         }
     }
 
-    /// The times of an absence of `dwell` from `earliest` on: beside an access point behind one of its
-    /// target times, alone at once.
+    /// The times of an absence of `dwell` to `channel` from `earliest` on, and the beginning that its
+    /// place is counted from: beside an access point behind one of its target times, home again before
+    /// the next, alone at once.
     fn span(
-        &self,
+        &mut self,
         earliest: Instant,
-        dwell: Option<Duration>,
+        (channel, dwell): (SupportedChannel<K>, Option<Duration>),
         policy: &ArbiterPolicy,
-    ) -> Option<Span> {
-        let from = match self.coordinator.schedule() {
-            Some(schedule) => crate::slot(schedule, earliest, policy.guard)?,
-            None => earliest,
-        };
+    ) -> Option<(Instant, Span)> {
+        let ways = policy.way().saturating_add(policy.way());
         let length = dwell.map_or(policy.absence, |dwell| {
             dwell
                 .max(policy.min_listen.saturating_add(policy.lead))
-                .saturating_add(policy.way())
-                .saturating_add(policy.way())
+                .saturating_add(ways)
                 .min(policy.absence)
         });
-        Span::new(from, from.checked_add(length)?, policy)
+        let (slot, from) = match self.coordinator.schedule() {
+            Some(schedule) => {
+                let slot = crate::slot(schedule, earliest, policy.guard)?;
+                // As far from the next beacon as from the last.
+                let taken = length
+                    .saturating_add(policy.guard)
+                    .saturating_add(policy.guard);
+                let room = schedule.beacon_interval.span().saturating_sub(taken);
+                let place = self.places.next(channel);
+                let behind = stepped(place, room, length.saturating_sub(ways));
+                (slot, slot.checked_add(behind)?)
+            }
+            None => (earliest, earliest),
+        };
+        let span = Span::new(from, from.checked_add(length)?, policy)?;
+        Some((slot, span))
     }
 
     /// How a primary lease of `request` would go.
@@ -578,11 +653,11 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 .map_or(now, |next| next.max(now)),
             Purpose::Scan { .. } | Purpose::Connect => now,
         };
-        let at = if away && self.coordinator.schedule().is_some() {
-            let span = self
-                .span(earliest, dwell, policy)
+        let (at, slot) = if away && self.coordinator.schedule().is_some() {
+            let (slot, span) = self
+                .span(earliest, (request.channel, dwell), policy)
                 .ok_or(Refusal::ScheduleExhausted)?;
-            PrimaryAt::Away(span, AwayAt::Ready)
+            (PrimaryAt::Away(span, AwayAt::Ready), slot)
         } else {
             let ends = match dwell {
                 Some(dwell) => Ends::At(
@@ -593,19 +668,12 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 ),
                 None => Ends::Never,
             };
-            PrimaryAt::Waits {
-                from: earliest,
-                ends,
-            }
+            let from = earliest;
+            (PrimaryAt::Waits { from, ends }, from)
         };
+        // The next one is counted from the interval of this one, wherever in it this one lies.
         if let Purpose::Search { .. } = request.purpose {
-            self.coordinator.searches(match &at {
-                PrimaryAt::Away(span, _) => span.from,
-                PrimaryAt::Waits { .. }
-                | PrimaryAt::Follows { .. }
-                | PrimaryAt::Goes { .. }
-                | PrimaryAt::Runs { .. } => earliest,
-            });
+            self.coordinator.searches(slot);
         }
         Ok(at)
     }
@@ -627,10 +695,10 @@ impl<K: Ieee80211Capabilities> Working<K> {
                     .checked_add(schedule.beacon_interval.span())
                     .ok_or(Refusal::ScheduleExhausted)?;
                 self.coordinator.follow_announced(now);
-                owed.access_point = ToAccessPoint::Announce(AccessPointCommand::AnnounceSwitch {
+                owed.access_point = ToAccessPoint::Announce(AccessPointCommand::Switch {
                     target,
-                    mode: SwitchMode::Continue,
-                    count,
+                    mode: ChannelSwitchMode::Continue,
+                    at: from,
                 });
                 Ok(PrimaryAt::Follows { from, deadline })
             }
@@ -649,9 +717,9 @@ impl<K: Ieee80211Capabilities> Working<K> {
 
     /// The times of an absence from a primary lease that `ends` so.
     pub(super) fn absence(
-        &self,
+        &mut self,
         now: Instant,
-        purpose: Purpose,
+        ChannelRequest { channel, purpose }: ChannelRequest<K>,
         ends: Ends,
         policy: &ArbiterPolicy,
     ) -> Result<Span, AbsenceRefusal> {
@@ -661,7 +729,8 @@ impl<K: Ieee80211Capabilities> Working<K> {
         };
         let span = now
             .checked_add(policy.preparation)
-            .and_then(|earliest| self.span(earliest, dwell, policy))
+            .and_then(|earliest| self.span(earliest, (channel, dwell), policy))
+            .map(|(_, span)| span)
             .ok_or(AbsenceRefusal::ScheduleExhausted)?;
         match ends {
             Ends::Never => Ok(span),
@@ -703,6 +772,8 @@ impl<K: Ieee80211Capabilities> Working<K> {
                     self.pair = Pair::Moves { target, at };
                 }
             }
+            // The join that it was for ends by its deadline.
+            AccessPointFact::TooLate => self.coordinator.switch_was_late(),
             AccessPointFact::Stopped => {
                 let actions = self.coordinator.access_point_stopped();
                 // Its announced move went with it.
@@ -763,7 +834,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
                 self.coordinator.upstream_lost(now);
                 return;
             }
-            UpstreamFact::Found(channel) => self.coordinator.upstream_found(channel),
+            UpstreamFact::Found(channel) => self.coordinator.upstream_found(now, channel),
             UpstreamFact::JoinFailed => {
                 self.coordinator.join_failed();
                 return;
@@ -805,17 +876,9 @@ impl<K: Ieee80211Capabilities> Working<K> {
     ) {
         for action in actions {
             match action {
-                CoordinatorAction::AnnounceSwitch {
-                    target,
-                    mode,
-                    count,
-                } => {
+                CoordinatorAction::Switch { target, mode, at } => {
                     owed.access_point =
-                        ToAccessPoint::Announce(AccessPointCommand::AnnounceSwitch {
-                            target,
-                            mode: mode.into(),
-                            count,
-                        });
+                        ToAccessPoint::Announce(AccessPointCommand::Switch { target, mode, at });
                 }
                 CoordinatorAction::Retune { channel, at } => {
                     self.pair = Pair::Moves {
@@ -981,7 +1044,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             let actions = self.coordinator.upstream_rescan();
             self.apply(actions, leases, owed);
         }
-        // An upstream's switch that lay too far ahead to be said.
+        // An upstream's switch that is still to be said.
         let actions = self.coordinator.upstream_leaves(now);
         self.apply(actions, leases, owed);
 
@@ -1198,11 +1261,7 @@ impl<K: Ieee80211Capabilities> Working<K> {
             Primary::Free | Primary::Ended(..) => None,
         };
         let loss = self.coordinator.upstream_loss_due(policy.loss);
-        let leaves = self.coordinator.upstream_leaves_at();
-        [pair, absence, primary, loss, leaves]
-            .into_iter()
-            .flatten()
-            .min()
+        [pair, absence, primary, loss].into_iter().flatten().min()
     }
 }
 

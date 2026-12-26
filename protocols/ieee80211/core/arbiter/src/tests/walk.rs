@@ -155,16 +155,23 @@ impl<'id> World<'id> {
                 self.bss = Bss::Starts(on.channel().number());
             }
             AccessPointCommand::Stop => self.bss = Bss::Stops,
-            AccessPointCommand::AnnounceSwitch { target, count, .. } => {
+            AccessPointCommand::Switch { target, at, .. } => {
                 self.reached.push("announced");
-                if let Bss::On(_) = self.bss {
-                    let ahead = Duration::from_micros(102_400 * u64::from(count));
-                    self.announced =
-                        Some((target.channel().number(), self.now().saturating_add(ahead)));
-                    let (_, at) = self.announced.unwrap();
-                    self.arbiter
-                        .access_point(AccessPointFact::Switches { target, at });
+                let Bss::On(_) = self.bss else {
+                    return;
+                };
+                // The first target time that is not before it, behind one beacon.
+                let first = self.now / 102_400 + 1;
+                let tbtt = at.as_micros().div_ceil(102_400);
+                if tbtt <= first {
+                    self.reached.push("late");
+                    self.arbiter.access_point(AccessPointFact::TooLate);
+                    return;
                 }
+                let at = Instant::from_micros(tbtt * 102_400);
+                self.announced = Some((target.channel().number(), at));
+                self.arbiter
+                    .access_point(AccessPointFact::Switches { target, at });
             }
         }
     }

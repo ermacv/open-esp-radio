@@ -2168,10 +2168,7 @@ fn advance_until(world: &mut World<'_>, seen: impl Fn(&Seen) -> bool) -> Instant
 }
 
 fn announces(seen: &Seen) -> bool {
-    matches!(
-        seen,
-        Seen::AccessPoint(AccessPointCommand::AnnounceSwitch { .. })
-    )
+    matches!(seen, Seen::AccessPoint(AccessPointCommand::Switch { .. }))
 }
 
 #[test]
@@ -2187,15 +2184,7 @@ fn beside_an_access_point_a_join_elsewhere_moves_it_and_one_too_soon_after_waits
         world.receive(at(53), &beacon_on(6));
         // The join waits for the access point's announced move.
         let asked = advance_until(&mut world, announces);
-        assert!(
-            world
-                .take()
-                .contains(&Seen::AccessPoint(AccessPointCommand::AnnounceSwitch {
-                    target: channel(6),
-                    mode: oer_protocols_ieee80211_core_arbiter::SwitchMode::Continue,
-                    count: 5,
-                }))
-        );
+        assert!(world.take().iter().any(|seen| matches!(seen, Seen::AccessPoint(AccessPointCommand::Switch { target, .. }) if *target == channel(6))));
         assert_eq!(world.arbiter.channel(), Some(channel(1)));
         // The switch is due: the port moves, and the join authenticates there.
         world.arbiter.access_point(AccessPointFact::Switches {
@@ -2233,15 +2222,7 @@ fn beside_an_access_point_a_join_elsewhere_moves_it_and_one_too_soon_after_waits
         let retried = advance_until(&mut world, announces);
         assert!(retried >= asked.saturating_add(Duration::from_secs(30)));
         assert_eq!(world.arbiter.channel(), Some(channel(6)));
-        assert!(
-            world
-                .take()
-                .contains(&Seen::AccessPoint(AccessPointCommand::AnnounceSwitch {
-                    target: channel(1),
-                    mode: oer_protocols_ieee80211_core_arbiter::SwitchMode::Continue,
-                    count: 5,
-                }))
-        );
+        assert!(world.take().iter().any(|seen| matches!(seen, Seen::AccessPoint(AccessPointCommand::Switch { target, .. }) if *target == channel(1))));
     });
 }
 

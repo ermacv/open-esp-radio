@@ -111,7 +111,8 @@ and its retune is a request of the machine above.
 - **A retune that fails ends the move** (`Failed`), with the permit that the request's end gave: the
   installation machine stops the radio.
 - **A turn is owed to a move under way** behind each pass over the data, which is what shuts a closing
-  gate, and at the instant of its rest.
+  gate, and at the instant of its rest. The runtime makes both in one call (`radio::pass`), and nobody can walk
+  the mover otherwise.
 - **The [arbiter](../arbiter/README.md) says which move, and when.** No image orders one yet.
 
 Its test (`src/mover/tests.rs`) is a search of every order of time, the air's end, the retune's end,

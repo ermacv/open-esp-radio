@@ -373,9 +373,8 @@ transmission of a single at one stage (`TxStage`: a rate and a
 protection; the retry plan is the engine's) or an aggregate's
 (`AggregatePpdu`); outcomes are
 `SingleOutcome` and `AggregateOutcome`.
-`RxEvidence` and `RxCryptoStatus` describe receive provenance. What the arbiter reads of a
-MAC service and a monitor's receive metadata are in `contract`
-(`MacServiceCapabilities`, `MacRxMetadata`), a VIF's EDCA
+`RxEvidence` and `RxCryptoStatus` describe receive provenance. A monitor's receive metadata are in `contract`
+(`MacRxMetadata`), a VIF's EDCA
 table is an `EdcaParameterSet`, the monitor boundary (`monitor`) carries
 the tap point, the channel context, the observed frame and the injection
 request. The access point's receive rules are in `access_point`.
