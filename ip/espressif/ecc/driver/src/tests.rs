@@ -1,6 +1,5 @@
 //! The engine over a journal of register accesses, the block answered by its
-//! model (`oer-ip-espressif-ecc-model`) behind its clock's word and its
-//! memories' power: what each operation answers, beside the software engine,
+//! model (`oer-ip-espressif-ecc-model`) behind what its chip feeds it with: what each operation answers, beside the software engine,
 //! what it leaves, and what stops it.
 
 use core::{
@@ -22,25 +21,26 @@ use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    CryptoClocks, CryptoClocksOn, Reference240,
-};
-use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::{CryptoClock, Reference240 as Reference240Word, crypto_ctrl0},
-    hp_system::{EccMemoryPower, ecc_mem_lp_ctrl},
-};
-use oer_soc_espressif_esp32s31_testing_models::regions;
+use oer_portable_values_address_space::Address;
 
 use super::*;
 
-/// The accelerator in its chip: its clock's word and its memories' power
-/// decide whether it is there.
+/// What the accelerator's chip does to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Fed {
+    Off,
+    /// On, and held in its reset.
+    Held,
+    On,
+}
+
+/// The accelerator in a chip.
 struct Chip {
     ecc: Model,
-    clocks: Cell<u32>,
-    power: Cell<u32>,
-    /// The accelerator was reached while it had no clock, stood in reset or
-    /// had no memories.
+    fed: Cell<Fed>,
+    /// How often it was reset.
+    resets: Cell<usize>,
+    /// The accelerator was reached while it was off or stood in reset.
     dark: Cell<bool>,
     /// Whether the ECDSA block may take the accelerator, as its reset leaves
     /// it.
@@ -51,39 +51,81 @@ struct Chip {
 }
 
 impl Chip {
-    fn is_on(&self) -> bool {
-        let clocks = self.clocks.get();
-        let open = crypto_ctrl0::REG_CRYPTO_SYS_CLK_EN_MASK
-            | crypto_ctrl0::REG_CRYPTO_SEC_CLK_EN_MASK
-            | crypto_ctrl0::REG_CRYPTO_ECC_CLK_EN_MASK;
-        let held = crypto_ctrl0::REG_CRYPTO_RST_EN_MASK
-            | crypto_ctrl0::REG_CRYPTO_ECC_RST_EN_MASK
-            | crypto_ctrl0::REG_CRYPTO_ECDSA_RST_EN_MASK;
-        clocks & open == open
-            && clocks & held == 0
-            && self.power.get() & ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK == 0
-    }
-
-    fn reached(&self, region: Region) {
-        if region == regions::ecc::REGION && !self.is_on() {
+    fn reached(&self) {
+        if self.fed.get() != Fed::On {
             self.dark.set(true);
         }
     }
 }
 
+/// The accelerator's region in the journal.
+fn region() -> Region {
+    Region::new(
+        "ECC",
+        Address::new(0x1000),
+        oer_ip_espressif_ecc_block::registers::SIZE,
+    )
+    .expect("the block's region")
+}
+
+/// The line that holds the accelerator in its reset.
+struct Reset<'a>(&'a Log);
+
+impl ResetLine<resets::Block> for Reset<'_> {
+    fn assert(&self) {
+        let chip = self.0.answers();
+        assert_ne!(
+            chip.fed.replace(Fed::Held),
+            Fed::Off,
+            "a reset with no clock"
+        );
+        chip.ecc.reset(now(self.0));
+        chip.resets.set(chip.resets.get() + 1);
+        chip.free.set(true);
+    }
+
+    fn release(&self) {
+        self.0.answers().fed.set(Fed::On);
+    }
+}
+
+/// What the accelerator runs on.
+struct Wired<'a> {
+    reset: Reset<'a>,
+    rate: Hertz,
+}
+
+impl<'a> Supply for Wired<'a> {
+    type Place = Hooked<'a, Log>;
+    type Reset = Reset<'a>;
+    const SLOWEST: Hertz = CRYSTAL;
+
+    fn rate(&self) -> Hertz {
+        self.rate
+    }
+
+    fn reset_line(&self) -> &Reset<'a> {
+        &self.reset
+    }
+
+    fn switch_on(&mut self) {
+        self.reset.0.answers().fed.set(Fed::Held);
+        self.reset.assert();
+        self.reset.release();
+    }
+
+    fn switch_off(&mut self) {
+        self.reset.0.answers().fed.set(Fed::Off);
+    }
+}
+
+const REFERENCE: Hertz = Hertz::constant::<240_000_000>();
+const CRYSTAL: Hertz = Hertz::constant::<40_000_000>();
+
 impl Answers for Chip {
     fn written(&self, write: &Write) {
-        self.reached(write.region);
-        if write.region == regions::hp_sys_clkrst::REGION
-            && write.offset == offset!(crypto_ctrl0::OFFSET)
+        self.reached();
         {
-            self.clocks.set(write.word);
-            if write.word & crypto_ctrl0::REG_CRYPTO_ECC_RST_EN_MASK != 0 {
-                self.ecc.reset(write.now);
-                self.free.set(true);
-            }
-        }
-        if write.region == regions::ecc::REGION {
             if write.offset == offset!(free::OFFSET) {
                 self.free.set(write.word & free::FREE_MASK != 0);
             }
@@ -97,29 +139,16 @@ impl Answers for Chip {
                 }
             }
         }
-        if write.region == regions::hp_sys::REGION
-            && write.offset == offset!(ecc_mem_lp_ctrl::OFFSET)
-        {
-            self.power.set(write.word);
-        }
         self.ecc.written(write);
     }
 
     fn answer(&self, read: &Read) -> u32 {
-        self.reached(read.region);
+        self.reached();
         self.ecc.answer(read).unwrap_or_else(|| read.written())
     }
 }
 
 type Log = JournalLog<Chip>;
-
-struct Hooks<'a>(core::marker::PhantomData<&'a Log>);
-
-impl<'a> Places for Hooks<'a> {
-    type Ecc = Hooked<'a, Log>;
-    type Clocks = Hooked<'a, Log>;
-    type Power = Hooked<'a, Log>;
-}
 
 /// Whether the interrupt's handler runs when its line is raised.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -243,44 +272,26 @@ impl Waits for Lent<'_, '_> {
     }
 }
 
-type Curve<'h, 's, 'a> = EccCurve<'h, Hooks<'a>, Switch<'s>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
+type Curve<'h, 's, 'a> = EccCurve<'h, Wired<'a>, Switch<'s>, Lent<'h, 'a>, &'h JournalLog<Chip>>;
 
-/// The crypto clocks' source of a test.
-#[derive(Clone, Copy, Debug)]
-enum From {
-    Reference,
-    Crystal,
-}
-
-/// `body` with the crypto clocks on and what the engine is made of. The words
-/// of the chip are ones where nothing was written.
+/// `body` with what the engine is made of, from a clock of `rate`. The words
+/// are ones where nothing was written.
 fn with(
-    source: From,
+    rate: Hertz,
     pace: Pace,
     body: impl for<'a> FnOnce(&Executor<'a>, &mut dyn FnMut(&mut dyn FnMut(&mut Curve<'_, '_, 'a>))),
 ) {
     let mut log = JournalLog::new(Chip {
-        ecc: Model::new(regions::ecc::REGION, pace),
-        clocks: Cell::new(u32::MAX),
-        power: Cell::new(u32::MAX),
+        ecc: Model::new(region(), pace),
+        fed: Cell::new(Fed::Off),
+        resets: Cell::new(0),
         dark: Cell::new(false),
         free: Cell::new(true),
         loose: Cell::new(false),
     });
-    let ecc = log.block(regions::ecc::REGION, u32::MAX);
-    let clocks = log.block(regions::hp_sys_clkrst::REGION, u32::MAX);
-    let system = log.block(regions::hp_sys::REGION, u32::MAX);
+    let ecc = log.block(region(), u32::MAX);
     let log = &log;
     let status = StatusWords::new(Block::hooked(log, ecc).expect("the status"));
-    let word = CryptoClock::new(Block::hooked(log, clocks).expect("the clocks"));
-    let reference = Reference240Word::new(Block::hooked(log, clocks).expect("the reference"));
-    let mut memories = EccMemories::new(EccMemoryPower::new(
-        Block::hooked(log, system).expect("the power"),
-    ));
-    let mut clocks: CryptoClocksOn<_> = CryptoClocks::new(word).set_up(match source {
-        From::Reference => CryptoSource::Reference240(Reference240::new(reference)),
-        From::Crystal => CryptoSource::Crystal,
-    });
     let engine = Engine::new(Block::hooked(log, ecc).expect("the engine"));
     let (accelerator, done) = split(engine, status);
     let executor = Executor {
@@ -295,8 +306,10 @@ fn with(
     body(&executor, &mut |run| {
         let mut curve: Curve<'_, '_, '_> = EccCurve::new(
             &mut accelerator,
-            clocks.lend().ecc,
-            &mut memories,
+            Wired {
+                reset: Reset(log),
+                rate,
+            },
             Lent(&executor),
             log,
         );
@@ -311,8 +324,8 @@ fn with(
 }
 
 /// `body` with the engine once.
-fn on(source: From, pace: Pace, body: impl for<'a> Fn(&Executor<'a>, &mut Curve<'_, '_, 'a>)) {
-    with(source, pace, |executor, engine| {
+fn on(rate: Hertz, pace: Pace, body: impl for<'a> Fn(&Executor<'a>, &mut Curve<'_, '_, 'a>)) {
+    with(rate, pace, |executor, engine| {
         engine(&mut |curve| body(executor, curve));
     });
 }
@@ -415,15 +428,12 @@ fn answers(executor: &Executor<'_>, curve: &mut Curve<'_, '_, '_>) {
     assert_eq!(octets(&answer), octets(&software(&step)));
 }
 
-const BOTH: [(From, Pace); 2] = [
-    (From::Reference, Pace::REFERENCE_240),
-    (From::Crystal, Pace::CRYSTAL),
-];
+const BOTH: [(Hertz, Pace); 2] = [(REFERENCE, Pace::REFERENCE_240), (CRYSTAL, Pace::CRYSTAL)];
 
 #[test]
 fn every_operation_answers_as_the_software_does_from_either_source() {
-    for (source, pace) in BOTH {
-        on(source, pace, |executor, curve| {
+    for (rate, pace) in BOTH {
+        on(rate, pace, |executor, curve| {
             let g = || Point::GENERATOR;
             answers(executor, curve);
             let other = software(&times(LONG, g()));
@@ -480,7 +490,7 @@ fn every_operation_answers_as_the_software_does_from_either_source() {
 
 #[test]
 fn the_future_of_an_operation_holds_its_state_once() {
-    on(From::Reference, Pace::REFERENCE_240, |_, curve| {
+    on(REFERENCE, Pace::REFERENCE_240, |_, curve| {
         let map = Mapped {
             value: [3; MAP_LEN],
         };
@@ -494,7 +504,7 @@ fn the_future_of_an_operation_holds_its_state_once() {
 
 #[test]
 fn a_procedure_gives_way_after_each_turn_and_a_calculation_never() {
-    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+    on(REFERENCE, Pace::REFERENCE_240, |executor, curve| {
         answers(executor, curve);
         assert_eq!(executor.ways.replace(0), 0);
         let map = Mapped {
@@ -513,7 +523,7 @@ fn a_procedure_gives_way_after_each_turn_and_a_calculation_never() {
 
 #[test]
 fn an_operation_let_go_is_stopped_and_erased_and_the_next_is_right() {
-    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+    on(REFERENCE, Pace::REFERENCE_240, |executor, curve| {
         let product = times(LONG, Point::GENERATOR);
         let map = Mapped {
             value: [3; MAP_LEN],
@@ -546,7 +556,7 @@ fn an_operation_let_go_is_stopped_and_erased_and_the_next_is_right() {
 
 #[test]
 fn a_block_that_does_not_end_stops_the_operation_alone() {
-    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+    on(REFERENCE, Pace::REFERENCE_240, |executor, curve| {
         let ecc = &executor.log.answers().ecc;
         let map = Mapped {
             value: [3; MAP_LEN],
@@ -571,7 +581,7 @@ fn a_block_that_does_not_end_stops_the_operation_alone() {
 
 #[test]
 fn an_interrupt_that_does_not_run_is_told_apart_and_its_late_word_is_no_later_end() {
-    on(From::Reference, Pace::REFERENCE_240, |executor, curve| {
+    on(REFERENCE, Pace::REFERENCE_240, |executor, curve| {
         executor.handler.set(Handler::Never);
         assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
         assert_eq!(
@@ -590,28 +600,34 @@ fn an_interrupt_that_does_not_run_is_told_apart_and_its_late_word_is_no_later_en
 
 #[test]
 fn a_product_from_the_crystal_is_overdue_by_the_reference_s_limit() {
-    on(From::Reference, Pace::CRYSTAL, |executor, curve| {
+    on(REFERENCE, Pace::CRYSTAL, |executor, curve| {
         assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
     });
 }
 
 #[test]
 fn the_engine_goes_off_with_its_value_and_comes_on_again_as_the_first_time() {
-    with(From::Reference, Pace::REFERENCE_240, |executor, engine| {
+    with(REFERENCE, Pace::REFERENCE_240, |executor, engine| {
         let chip = executor.log.answers();
         for _ in 0..2 {
-            assert!(!chip.is_on());
+            assert_eq!(chip.fed.get(), Fed::Off);
             chip.ecc.fill(0x5a5a_5a5a);
             engine(&mut |curve| {
-                assert!(chip.is_on() && is_erased(executor));
+                assert!(chip.fed.get() == Fed::On && is_erased(executor));
                 answers(executor, curve);
+                chip.resets.set(0);
             });
-            assert!(!chip.is_on() && is_erased(executor));
-            assert_eq!(
-                chip.clocks.get() & crypto_ctrl0::REG_CRYPTO_ECC_CLK_EN_MASK,
-                0
-            );
-            assert_ne!(chip.power.get() & ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK, 0);
+            assert!(chip.fed.get() == Fed::Off && is_erased(executor));
+            assert_eq!(chip.resets.get(), 1, "it goes off from a reset");
         }
     });
+}
+
+/// Twice the longest a product was measured to take, from either clock, and never less than a
+/// product takes.
+#[test]
+fn a_limit_is_the_longest_calculation_s_steps_at_the_clock_s_rate() {
+    for (rate, millis) in [(REFERENCE, 15), (CRYSTAL, 90)] {
+        assert_eq!(limit(rate), Duration::from_millis(millis));
+    }
 }

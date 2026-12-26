@@ -446,8 +446,9 @@ back, because nothing left the domain.
 
 `Hardware::ecc` has the unit's words and its status (`ip/espressif/ecc`,
 source 57), and the power of its memories (`EccMemories`). Its gate and its
-reset are lent by `Hardware::crypto_clocks` (`EccClock`). The driver is
-`oer-soc-espressif-esp32s31-drivers-ecc`.
+reset are lent by `Hardware::crypto_clocks` (`EccClock`). `EccSupply` puts the clock and the
+power together as the unit's `Supply`, by which its driver, `oer-ip-espressif-ecc-driver`,
+switches it on and off.
 
 ## Typical AES
 

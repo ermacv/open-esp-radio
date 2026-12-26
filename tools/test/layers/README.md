@@ -34,6 +34,7 @@ network's Ethernet contract its two codecs.
 | --- | --- | --- |
 | `UnitOrder` | `ip/<vendor>/<unit>/receive-order` | portable |
 | `Unit` | `ip/<vendor>/<unit>/block` | portable, hardware access, unit orders. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
+| `UnitDriver` | `ip/<vendor>/<unit>/driver` | portable, hardware access, units; no chip |
 | `Facts` | a family's `registers/*`, a chip's `knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
@@ -44,7 +45,7 @@ network's Ethernet contract its two codecs.
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, facts, shared vocabulary, portable, hardware access |
-| `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, every protocol role, portable, Embassy adapters, hardware access; no HIL |
+| `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, units' drivers, every protocol role, portable, Embassy adapters, hardware access; no HIL |
 | `Application` | `oer`, and a chip's `entry` | as a composition, compositions and entries |
 | `ObservationContract` | none today | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HostLink` | `protocols/host-link/*` | portable |
@@ -90,7 +91,7 @@ protocol core, runtime or core-side policy. Only `Composition` assembles
 runtimes with backends.
 
 `portable/time/contracts/settle`, the one busy-wait a driver may make, is hardware code's: a
-unit's block, a chip's HAL, blocks, drivers and models, the family's `boot`, drivers and radio
+unit's block and driver, a chip's HAL, blocks, drivers and models, the family's `boot`, drivers and radio
 crates, the probes and `portable/time/model` may depend on it, and so may a host
 tool (role `Tool`), which lends a settle counter to the hardware code it runs on
 the host (`tools/vendor/run`) and reaches no image; no other package does, a

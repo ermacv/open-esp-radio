@@ -2584,6 +2584,26 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
+]
+
+[[package]]
+name = "oer-ip-espressif-ecc-driver"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-ecc-model",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-software-curve",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
+ "oer-portable-values-counter",
+ "zeroize",
 ]
 
 [[package]]
@@ -3609,6 +3629,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "oer-ip-espressif-ecc-driver",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3619,7 +3640,6 @@ dependencies = [
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "oer-soc-espressif-esp32s31-drivers-aes",
- "oer-soc-espressif-esp32s31-drivers-ecc",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-boot",
@@ -3731,28 +3751,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-family-boot",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-drivers-ecc"
-version = "0.1.0"
-dependencies = [
- "embassy-futures",
- "oer-ip-espressif-ecc-block",
- "oer-ip-espressif-ecc-model",
- "oer-portable-crypto-contracts-engine",
- "oer-portable-crypto-software-curve",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-contracts-settle",
- "oer-portable-time-values",
- "oer-portable-values-address-space",
- "oer-soc-espressif-esp32s31-ip-hp-sys-block",
- "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
- "zeroize",
 ]
 
 [[package]]

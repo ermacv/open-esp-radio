@@ -153,7 +153,6 @@ mod pac_authority {
     /// The flash's driver: its tests place the command port's partition
     /// over host memory (a dev-dependency; its code names no PAC item).
     const FLASH: &str = "soc/espressif/esp32s31/drivers/flash";
-    const ECC: &str = "soc/espressif/esp32s31/drivers/ecc";
     const PAC: &str = "oer-soc-espressif-esp32s31-pac";
 
     fn inspect(
@@ -204,7 +203,6 @@ mod pac_authority {
                             | WATCHDOG
                             | PSRAM
                             | FLASH
-                            | ECC
                     ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
@@ -352,6 +350,36 @@ fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
         (Role::Hal, "soc/espressif/esp32s31/hal"),
     ] {
         assert!(!role_allows(Role::UnitOrder, to, path), "{path}");
+    }
+}
+
+/// A unit's driver knows its block and no chip: what lies in other blocks' words its chip gives it,
+/// by the block's own interface.
+#[test]
+fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
+    let driver = "ip/espressif/ecc/driver";
+    assert_eq!(role(driver), Some(Role::UnitDriver));
+    for (to, path) in [
+        (Role::Unit, "ip/espressif/ecc/block"),
+        (Role::Portable, "portable/crypto/contracts/engine"),
+        (Role::HardwareAccess, "portable/machine/mmio"),
+    ] {
+        assert!(role_allows(Role::UnitDriver, to, path), "{path}");
+    }
+    for (to, path) in [
+        (Role::Pac, "soc/espressif/esp32s31/pac"),
+        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::ChipBlock, "soc/espressif/esp32s31/ip/hp-sys/block"),
+        (Role::Facts, "soc/espressif/esp32s31/knowledge"),
+        (Role::HardwareDriver, "soc/espressif/family/boot"),
+        (Role::UnitDriver, driver),
+        (Role::UnitModel, "ip/espressif/ecc/model"),
+    ] {
+        assert!(!role_allows(Role::UnitDriver, to, path), "{path}");
+    }
+    assert!(role_allows(Role::Composition, Role::UnitDriver, driver));
+    for from in [Role::Unit, Role::Pac, Role::Hal, Role::HilImage] {
+        assert!(!role_allows(from, Role::UnitDriver, driver), "{from:?}");
     }
 }
 

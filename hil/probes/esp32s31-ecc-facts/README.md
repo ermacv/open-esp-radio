@@ -11,7 +11,7 @@ host sends, and answers with what the hardware showed. A calculation is
 started with the hart's interrupts masked and polled by its raw status; its
 time is the hart's cycles from the start's store to the read that saw the end.
 An operation of the contract goes through the product's driver instead
-(`soc/espressif/esp32s31/drivers/ecc`), which is set up for it and taken down.
+(`ip/espressif/ecc/driver`), which is set up for it and taken down.
 The host program holds the expected results and the verdict
 ([`ecc-facts`](../../scenarios/ecc-facts/README.md)).
 

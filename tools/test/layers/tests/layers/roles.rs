@@ -79,6 +79,9 @@ pub(crate) enum Role {
     /// `ip/<vendor>/<unit>/receive-order`: the order of a list the unit's hardware and its
     /// driver share, without `unsafe` and without a register: the unit's block has its atoms.
     UnitOrder,
+    /// `ip/<vendor>/<unit>/driver`: the unit's sequence, waits and failure over its block. What it
+    /// asks of its chip is the block's interface, so it names none.
+    UnitDriver,
     /// A chip driver on `ip` alone: its sequence, waits and failure over its
     /// blocks' devices, given every wanted value by its caller. It names no
     /// HAL item.
@@ -194,9 +197,12 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         .or_else(|| role_of_path(path))
 }
 
-/// Whether `path` is the code of a unit of hardware: its block, or the order that it keeps.
+/// Whether `path` is the code of a unit of hardware: its block, its driver, or the order that it keeps.
 pub(crate) fn unit_code(path: &str) -> bool {
-    matches!(role(path), Some(Role::Unit | Role::UnitOrder))
+    matches!(
+        role(path),
+        Some(Role::Unit | Role::UnitOrder | Role::UnitDriver)
+    )
 }
 
 /// The role a path says: a folder is what its code knows, so its place is
@@ -207,6 +213,7 @@ fn role_of_path(path: &str) -> Option<Role> {
         // A unit's or a block's directory holds its parts.
         ["ip", _, _, "block"] => Role::Unit,
         ["ip", _, _, "receive-order"] => Role::UnitOrder,
+        ["ip", _, _, "driver"] => Role::UnitDriver,
         ["ip", _, _, "model"] => Role::UnitModel,
         ["soc", _, _, "ip", _, "block"] => Role::ChipBlock,
         ["soc", _, _, "ip", _, "model"] => Role::BlockModel,
@@ -289,6 +296,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         to,
         Role::Hal
             | Role::HardwareDriver
+            | Role::UnitDriver
             | Role::IpDriver
             | Role::ChipAdapter
             | Role::CoreSidePolicy
@@ -325,6 +333,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // A unit is bound to no chip: no PAC, no chip's facts, no other
         // block.
         Role::Unit => matches!(to, Role::Portable | Role::HardwareAccess | Role::UnitOrder),
+        // A unit's driver knows its block alone.
+        Role::UnitDriver => matches!(to, Role::Portable | Role::HardwareAccess | Role::Unit),
         // A block stands on its PAC partitions alone: no other block, no HAL.
         // A block's device, and the family's register vocabulary its
         // transactions are typed by (the analog bus's fields).
@@ -522,6 +532,7 @@ fn keeps_the_backend_rule(role: Role) -> bool {
             | Role::Pac
             | Role::Hal
             | Role::ChipBlock
+            | Role::UnitDriver
             | Role::IpDriver
             | Role::HardwareDriver
             | Role::ChipAdapter

@@ -110,7 +110,9 @@ divide among owners, what it asks of what carries it, and the sources they
 cite); `block/`, its devices and operations, whose recipe renders the facts;
 where the hardware and its driver share a list, the order kept over it, without
 `unsafe` and without a register (`wifi-mac/receive-order/`), over which `block/` has the
-atoms; and, where a test needs one, `model/`, its host model. A unit is a block inside a SoC, whose instances, their
+atoms; where no chip is needed to say it, `driver/`, its sequence, waits and failure over
+`block/`, which asks for what lies in other blocks' words (a power, a gate, a reset, a rate) by an
+interface of `block/` that the chip fulfils (`ecc/driver/`); and, where a test needs one, `model/`, its host model. A unit is a block inside a SoC, whose instances, their
 bindings and the owners of their divisions are the chip's, or a part that a
 package, a module or a board carries beside the SoC (its type says `space =
 "byte-registers"`), whose operations are sans-IO over a transport's interface of
@@ -267,7 +269,7 @@ network codecs carry and stands on `oer-portable-values-wire` alone. A package
 `ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
 MMIO among it, and names no chip; the PAC depends on it, which makes its
 instances and claims their words, and so do the HAL and the chip's drivers on
-blocks. A unit whose facts say that it lies beside the SoC takes no MMIO and no
+blocks. Its `driver` stands on it and `portable/`, and a chip's composition takes it. A unit whose facts say that it lies beside the SoC takes no MMIO and no
 instructions, and the PAC does not depend on it. A model
 (`ip/<vendor>/<unit>/model`, `soc/<vendor>/<soc>/ip/<block>/model`) is given its
 role by the path's component: a unit's stands on its unit, `portable/` and the

@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
-    Calculation, Done, Ecc, EccMemories, EccPlacement, EccSurroundings, Memory, ModBase,
+    Calculation, Done, Ecc, EccMemories, EccPlacement, EccSupply, EccSurroundings, Memory, ModBase,
     SecurityMode, VerificationResult, WorkMode,
 };
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
@@ -257,8 +257,7 @@ impl<'t> Bench<'t> {
         crate::operate::run(
             &mut oer_soc_espressif_esp32s31_composition::crypto::EccEngine::new(
                 &mut self.ecc,
-                views.ecc,
-                &mut self.memories,
+                EccSupply::new(views.ecc, &mut self.memories),
                 EccWaits::new(&ENDED, self.timer),
                 self.cycles,
             ),

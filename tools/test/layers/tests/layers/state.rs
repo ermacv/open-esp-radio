@@ -919,15 +919,15 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
-        "soc/espressif/esp32s31/drivers/ecc/src/lib.rs::EccCurve.last_stop",
+        "ip/espressif/ecc/driver/src/lib.rs::EccCurve.last_stop",
         RECORD,
     ),
     (
-        "soc/espressif/esp32s31/drivers/ecc/src/lib.rs::Products.last_stop",
+        "ip/espressif/ecc/driver/src/lib.rs::Products.last_stop",
         RECORD,
     ),
     (
-        "soc/espressif/esp32s31/drivers/ecc/src/lib.rs::Running.last_stop",
+        "ip/espressif/ecc/driver/src/lib.rs::Running.last_stop",
         RECORD,
     ),
     (
