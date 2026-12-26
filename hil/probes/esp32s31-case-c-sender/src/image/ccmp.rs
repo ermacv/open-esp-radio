@@ -29,11 +29,28 @@ const LONGEST: usize = Case::AmsduLong.protected_length();
 /// One case's ends: acknowledged, ACK timeouts, other, seal refusals.
 type Ends = [u32; 4];
 
+/// What the cell counts, what it came to, and its frame in work.
+pub(super) struct Counted {
+    pub(super) cases: heapless::Vec<service::CaseEnds, { service::CASES }>,
+    ends: [Ends; CASES.len()],
+    /// The sealed frame, kept for its one publication (a payload the book's
+    /// lay copies into its buffer).
+    sealed: [u8; LONGEST],
+}
+
+impl Counted {
+    pub(super) const NONE: Self = Self {
+        cases: heapless::Vec::new(),
+        ends: [[0; 4]; CASES.len()],
+        sealed: [0; LONGEST],
+    };
+}
+
 pub(super) async fn series(
     parts: AmsduParts<'_, '_, '_>,
     access: &mut OpenMac,
     timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
-    cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
+    counted: &mut Counted,
 ) -> Result<(), RoundStop> {
     let AmsduParts {
         sender,
@@ -55,10 +72,12 @@ pub(super) async fn series(
     let association = CcmpAssociation::new(Spp::NotNegotiated);
     let key = Ccmp128Key::new(&TEMPORAL_KEY);
     let mut engine = SoftwareAes128;
-    // The sealed frame, kept for its one publication (a payload the book's
-    // lay copies into its buffer).
-    let mut sealed = [0_u8; LONGEST];
-    let mut ends: [Ends; CASES.len()] = [[0; 4]; CASES.len()];
+    let Counted {
+        cases,
+        ends,
+        sealed,
+    } = counted;
+    *ends = [[0; 4]; CASES.len()];
     let mut pn = 0_u64;
     for round in 0..rounds {
         for case in order(round).into_iter().filter(|case| case.qos()) {
@@ -112,7 +131,7 @@ pub(super) async fn series(
     // refused.
     for each in CASES
         .iter()
-        .zip(ends)
+        .zip(&*ends)
         .filter(|(case, _)| case.qos())
         .map(|(case, row)| service::CaseEnds {
             tag: case.tag(),

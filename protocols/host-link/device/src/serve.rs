@@ -363,11 +363,14 @@ pub trait Serve<O> {
     ) -> Result<Written<'f>, Place<'f>>;
 }
 
-/// A command, run on the commanding value `C`.
+/// A command, run on the commanding value `C`. Its answer may borrow from that value: it is
+/// written from where it lies, before another command is run.
 pub trait Run<C> {
-    type Answer: Answer;
+    type Answer<'c>: Answer
+    where
+        C: 'c;
     type Trap: Traps;
-    fn run(self, commander: &mut C) -> impl Future<Output = Ran<Self::Answer, Self::Trap>>;
+    fn run(self, commander: &mut C) -> impl Future<Output = Ran<Self::Answer<'_>, Self::Trap>>;
 }
 
 impl<O> Serve<O> for NoRequests {
@@ -397,7 +400,10 @@ impl<O> Serve<O> for NoRequests {
 }
 
 impl<C> Run<C> for Infallible {
-    type Answer = Infallible;
+    type Answer<'c>
+        = Infallible
+    where
+        C: 'c;
     type Trap = Infallible;
     async fn run(self, _commander: &mut C) -> Ran<Infallible, Infallible> {
         match self {}
@@ -454,9 +460,13 @@ impl<O1, O2, A: Serve<O1>, B: Serve<O2>> Serve<(O1, O2)> for Either<A, B> {
 }
 
 impl<C1, C2, A: Run<C1>, B: Run<C2>> Run<(C1, C2)> for Either<A, B> {
-    type Answer = Either<A::Answer, B::Answer>;
+    type Answer<'c>
+        = Either<A::Answer<'c>, B::Answer<'c>>
+    where
+        C1: 'c,
+        C2: 'c;
     type Trap = <A::Trap as Traps>::Or<B::Trap>;
-    async fn run(self, commander: &mut (C1, C2)) -> Ran<Self::Answer, Self::Trap> {
+    async fn run(self, commander: &mut (C1, C2)) -> Ran<Self::Answer<'_>, Self::Trap> {
         match self {
             Self::First(command) => {
                 let (answer, after) = command.run(&mut commander.0).await?;

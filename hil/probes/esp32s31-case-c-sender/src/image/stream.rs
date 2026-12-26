@@ -323,6 +323,21 @@ impl Source<'_> {
     }
 }
 
+/// What a stream leaves in its caller's place, since its future is long enough without it.
+pub(super) struct Kept {
+    /// What it came to.
+    pub(super) came: Streamed,
+    /// Its one peer in the plane, new for each stream.
+    peers: PlaneRoom<(), 1>,
+}
+
+impl Kept {
+    pub(super) const NEW: Self = Self {
+        came: Streamed::of(StreamEnded::Sent),
+        peers: PlaneRoom::EMPTY,
+    };
+}
+
 /// The stream's rates: one of each kind.
 #[derive(Clone, Copy)]
 struct Rates {
@@ -508,20 +523,20 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
 
 impl<'id> Sender<'_, 'id> {
     /// The host's `request` from `to`'s transmitter to its receiver; what
-    /// it came to is written into `streamed`, the caller's place for it.
+    /// it came to is written into `kept`, the caller's place for it.
     pub(super) async fn stream(
         &mut self,
         access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
         gate: &OpenGate<'_, 'id>,
-        streamed: &mut Streamed,
+        kept: &mut Kept,
     ) {
-        *streamed = Streamed::of(StreamEnded::Sent);
+        kept.came = Streamed::of(StreamEnded::Sent);
         let (link, rates) = match self.planned(to, request) {
             Ok(planned) => planned,
             Err(refusal) => {
-                streamed.ended = StreamEnded::Refused(refusal);
+                kept.came.ended = StreamEnded::Refused(refusal);
                 return;
             }
         };
@@ -531,8 +546,8 @@ impl<'id> Sender<'_, 'id> {
                     access,
                     timer,
                     (to, request, msdu),
-                    (link, rates, gate),
-                    streamed,
+                    (&link, &rates, gate),
+                    kept,
                 )
                 .await
             }
@@ -543,17 +558,17 @@ impl<'id> Sender<'_, 'id> {
                         access,
                         timer,
                         (to, request, msdu),
-                        (link, rates, gate),
-                        streamed,
+                        (&link, &rates, gate),
+                        kept,
                     )
                     .await;
                 remove_key(access);
                 sent
             }
         };
-        streamed.tally.raised = self.raised();
+        kept.came.tally.raised = self.raised();
         if let Err((phase, index)) = sent {
-            streamed.ended = StreamEnded::Failed(service::Failure { phase, index });
+            kept.came.ended = StreamEnded::Failed(service::Failure { phase, index });
         }
     }
 
@@ -612,8 +627,8 @@ impl<'id> Sender<'_, 'id> {
         access: &mut OpenMac,
         timer: &(impl Timer + SettleCounter),
         (to, request, msdu): (&Addresses, &service::Stream, &mut Msdu),
-        (link, rates, gate): (Linked, Rates, &OpenGate<'_, 'id>),
-        streamed: &mut Streamed,
+        (link, rates, gate): (&Linked, &Rates, &OpenGate<'_, 'id>),
+        kept: &mut Kept,
     ) -> Result<(), Failure> {
         let Linked {
             bss,
@@ -621,7 +636,7 @@ impl<'id> Sender<'_, 'id> {
             tid,
             start,
             window,
-        } = link;
+        } = *link;
         let queue = QueueOf::<Station, 1>::of_tid(tid);
         // The MSDU, every one the same octets: to the receiver, from the
         // transmitter, each octet after the header its offset's low byte.
@@ -654,15 +669,15 @@ impl<'id> Sender<'_, 'id> {
             publication,
             block_acks,
             ..
-        } = streamed;
+        } = &mut kept.came;
         let mut seen = Seen {
             tally,
             disturb: request.disturb,
             block_ack: None,
         };
-        let mut peers = PlaneRoom::EMPTY;
+        kept.peers = PlaneRoom::EMPTY;
         let mut laying = Source {
-            plane: DataPlane::new(&mut peers, bss, RtsThreshold::Off),
+            plane: DataPlane::new(&mut kept.peers, bss, RtsThreshold::Off),
             frame,
             queue,
             key,

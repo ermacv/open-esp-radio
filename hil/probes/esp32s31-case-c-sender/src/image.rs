@@ -6,19 +6,20 @@
 //! (`amsdu`) or cell E's (`ccmp`).
 use crate::apart::apart;
 use crate::own_run::{Cold, Failure};
-use crate::own_run::{Done, Stopped, phase, stop_after_edge};
 use crate::own_run::{Questions, begin};
+use crate::own_run::{Stopped, phase, stop_after_edge};
 use crate::pair;
 use crate::radio::{Identity, PortParts, RadioTimer, TaskTimer, split};
 use core::convert::Infallible;
 use core::future::Future as _;
 use core::mem::MaybeUninit;
 use core::task::Poll;
+use oer_hil_agent::lent;
 use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, SenderRequest};
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
-use oer_portable_memory_placement::{Next, Place, Rights, pinned};
+use oer_portable_memory_placement::{Next, Occupied, Place, Rights, pinned};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::GateNow;
@@ -70,7 +71,10 @@ type OfLink = Next<OfHost>;
 type OfRelease = Next<OfLink>;
 type OfCommands = Next<OfRelease>;
 /// The rights of the DMA memory, behind them.
-type OfRx = Next<OfCommands>;
+type OfOutcome = Next<OfCommands>;
+type OfStart = Next<OfOutcome>;
+type OfKept = Next<OfStart>;
+type OfRx = Next<OfKept>;
 type OfRxTable = Next<OfRx>;
 type OfTx = Next<OfRxTable>;
 type OfTxTable = Next<OfTx>;
@@ -112,7 +116,7 @@ pub type RadioNotify = LevelNotify<
     oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
 >;
 /// The radio level's end of the hand-over.
-pub type RadioWork = crate::radio::Work<SenderCommand, Outcome, RadioNotify>;
+pub type RadioWork = lent::Asks<'static, 'static, SenderCommand, Outcome, RadioNotify>;
 
 /// What the radio level's task is started with, and what its end gives
 /// back whole: a second start takes exactly what the first took.
@@ -122,6 +126,7 @@ pub struct RadioStart {
     parts: PortParts,
     link: PortLink<RadioNotify>,
     work: RadioWork,
+    kept: &'static mut Kept,
     alarm: RadioAlarmProgram,
     /// What the level's timer reads.
     clock: SystemClock,
@@ -132,7 +137,9 @@ pub type RadioAlarmProgram = oer_soc_espressif_esp32s31_composition::level_alarm
 
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
-        start: RadioStart, future<'a>: SessionRun<'a>, output: RadioStart,
+        start: Occupied<'static, RadioStart>,
+        future<'a>: SessionRun<'a>,
+        output: Occupied<'static, RadioStart>,
     } = session_future;
 }
 
@@ -183,7 +190,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (host, rights) = rights.next();
     let (link, rights) = rights.next();
     let (release, rights) = rights.next();
-    let (commands, dma) = rights.next();
+    let (commands, rights) = rights.next();
+    let (outcome, rights) = rights.next();
+    let (level_start, rights) = rights.next();
+    let (kept, dma) = rights.next();
     // The radio's level task has a timer of its own (TIMG0 T0).
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -253,23 +263,24 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (release, mut released) = RELEASE.take(release).split();
-    let (commands, work) = COMMANDS
-        .take(commands)
-        .write(crate::radio::handover(asked))
-        .split();
-    let commands = oer_hil_agent::line::Line::new(commands);
+    let (commands, work) = COMMANDS.take(commands).write(lent::exchange(asked)).split();
+    let commands = lent::Line::new(commands, lent::Blank::new(OUTCOME.take(outcome)));
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
     radio_line.start(
         resting,
-        RadioStart {
-            dma,
-            parts,
-            link,
-            work,
-            alarm,
-            clock: time.clock,
-        },
+        Occupied::fill(
+            START.take(level_start),
+            RadioStart {
+                dma,
+                parts,
+                link,
+                work,
+                kept: KEPT.take(kept),
+                alarm,
+                clock: time.clock,
+            },
+        ),
         &on_hart,
     );
     let mut owner = Owner {
@@ -370,8 +381,8 @@ static HOST: Place<OfHost, HostPlace> = Place::new(HostPlace {
 });
 
 /// What the radio level's task gives for a command: one variant an
-/// endpoint's answer, a refusal included. Its copy into the hand-over's
-/// place and out of it is a payload's copy.
+/// endpoint's answer, a refusal included. It is made in its maker's frame and
+/// copied once, a payload, into its place, where the owner reads it.
 pub(crate) enum Answer {
     LevelRestarted(service::LevelRestarted),
     SnapshotPage(service::SnapshotPage),
@@ -509,7 +520,7 @@ impl oer_hil_agent::serve::Answer for Answer {
 /// it for each command, and it commands the radio level's task through the
 /// radio's hand-over, whose asking end it holds alone.
 pub(crate) struct Owner<'t> {
-    commands: crate::radio::Commands<SenderCommand, Outcome, RadioNotify>,
+    commands: lent::Line<'static, 'static, SenderCommand, Outcome, RadioNotify>,
     /// The application's question for the radio back.
     release: oer_hil_agent::line::Line<'static, Release, ()>,
     /// The radio level's line, in the owner's place for the image's life.
@@ -534,10 +545,34 @@ pub(crate) enum Outcome {
     Ending,
 }
 
-impl oer_hil_agent::serve::Run<Owner<'_>> for SenderCommand {
-    type Answer = Answer;
+/// A command's answer: where the radio level's task laid it, or the owner's own.
+pub(crate) enum Given<'c> {
+    Lies(&'c Answer),
+    Restarted(service::LevelRestarted),
+}
+
+impl oer_hil_agent::serve::Answer for Given<'_> {
+    fn write<'f>(
+        &self,
+        frame: oer_hil_agent::serve::Frame<'f>,
+    ) -> oer_hil_agent::serve::Written<'f> {
+        match self {
+            Self::Lies(answer) => answer.write(frame),
+            Self::Restarted(answer) => frame.write(answer),
+        }
+    }
+}
+
+impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for SenderCommand {
+    type Answer<'c>
+        = Given<'c>
+    where
+        Owner<'t>: 'c;
     type Trap = core::convert::Infallible;
-    async fn run(self, owner: &mut Owner<'_>) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
+    async fn run<'c>(
+        self,
+        owner: &'c mut Owner<'t>,
+    ) -> oer_hil_agent::serve::Ran<Given<'c>, Self::Trap> {
         use oer_hil_agent::serve::{After, Unanswered};
         let restart = match self {
             SenderCommand::LevelRestart(request) => Some(request.disabled),
@@ -547,11 +582,11 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for SenderCommand {
         // owner.
         match owner.commands.call(self).await {
             // The port at rest: the PHY goes down with the radio's release.
-            Outcome::Answer(Answer::Stopped(stopped @ service::Stopped::Stopped { .. })) => {
+            Outcome::Answer(answer @ Answer::Stopped(service::Stopped::Stopped { .. })) => {
                 owner.release.call(Release).await;
-                Ok((Answer::Stopped(stopped), After::Nothing))
+                Ok((Given::Lies(answer), After::Nothing))
             }
-            Outcome::Answer(answer) => Ok((answer, After::Nothing)),
+            Outcome::Answer(answer) => Ok((Given::Lies(answer), After::Nothing)),
             // The radio level's task ended at rest: the owner retires it and
             // starts it again with what it gave back.
             Outcome::Ending => {
@@ -568,7 +603,7 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for SenderCommand {
                     disabled,
                 )
                 .await;
-                Ok((Answer::LevelRestarted(restarted), After::Nothing))
+                Ok((Given::Restarted(restarted), After::Nothing))
             }
         }
     }
@@ -589,8 +624,26 @@ impl service::SenderObserver for Observing {
 /// The radio's hand-over between its owner and the radio level's task.
 static COMMANDS: Place<
     OfCommands,
-    MaybeUninit<crate::radio::Handover<SenderCommand, Outcome, RadioNotify>>,
+    MaybeUninit<lent::Lent<'static, SenderCommand, Outcome, RadioNotify>>,
 > = Place::new(MaybeUninit::uninit());
+/// The level's start, there but for the task's life, which takes it out and puts it back.
+static START: Place<OfStart, MaybeUninit<RadioStart>> = Place::new(MaybeUninit::uninit());
+/// The place of every outcome. What lies there first is nobody's answer.
+static OUTCOME: Place<OfOutcome, Outcome> = Place::new(Outcome::Ending);
+
+/// What the sender's long series count and what they came to, in a place of its own beside the
+/// worker's state.
+struct Kept {
+    /// The rounds' counts, and the last ones' ends.
+    rounds: amsdu::Counted,
+    /// The last stream's answer, and its peer.
+    stream: stream::Kept,
+}
+
+static KEPT: Place<OfKept, Kept> = Place::new(Kept {
+    rounds: amsdu::Counted::NONE,
+    stream: stream::Kept::NEW,
+});
 
 mod amsdu;
 #[cfg(feature = "ccmp")]
@@ -610,26 +663,35 @@ static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUni
 static RELEASE: Place<OfRelease, oer_portable_memory_hand_over::exchange::Exchange<Release, ()>> =
     Place::new(oer_portable_memory_hand_over::exchange::Exchange::new());
 
-type SessionRun<'a> = impl core::future::Future<Output = RadioStart>;
+type SessionRun<'a> = impl core::future::Future<Output = Occupied<'static, RadioStart>>;
 
 /// The radio level's one task: the worker that drives the radio, each step
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended before its bring-up by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
 fn session_future<'a>(
-    start: oer_soc_espressif_family_platform_executor::Given<'a, RadioStart>,
+    start: oer_soc_espressif_family_platform_executor::Given<'a, Occupied<'static, RadioStart>>,
     _own: oer_soc_espressif_family_platform_executor::OwnLevel,
 ) -> SessionRun<'a> {
     async move {
-        // Kept whole where it lies between the waits: taken apart here, it
-        // would cross this poll's frame.
-        let mut start = start.take();
+        // Out of its place, which stays empty until the end fills it again. Kept whole between the
+        // waits: taken apart here, it would cross this poll's frame.
+        let (mut start, place) = start.take().vacate();
         let clock = start.clock;
         let timer = TaskTimer::new(clock);
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
         let worked = {
-            pinned!(body = worker(start.dma, start.parts, start.link, start.work, &timer));
+            pinned!(
+                body = worker(
+                    start.dma,
+                    start.parts,
+                    start.link,
+                    start.work,
+                    start.kept,
+                    &timer
+                )
+            );
             pinned!(mut driven = oer_soc_espressif_family_platform_executor::level::drive(
                 &timer,
                 &mut start.alarm,
@@ -642,14 +704,18 @@ fn session_future<'a>(
             .await
         };
         match worked {
-            Ok((dma, parts, link, work)) => RadioStart {
-                dma,
-                parts,
-                link,
-                work,
-                alarm: start.alarm,
-                clock,
-            },
+            Ok((dma, parts, link, work, kept)) => Occupied::fill(
+                place,
+                RadioStart {
+                    dma,
+                    parts,
+                    link,
+                    work,
+                    kept,
+                    alarm: start.alarm,
+                    clock,
+                },
+            ),
             Err(never) => match never {},
         }
     }
@@ -674,7 +740,7 @@ fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]>
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'e> = Done<'e, SenderCommand, Outcome, RadioNotify>;
+type Reply<'e> = lent::Owes<'e, 'static, 'static, SenderCommand, Outcome, RadioNotify>;
 
 /// Gives a command's result, and the radio level's end back for the next one.
 ///
@@ -725,7 +791,7 @@ async fn down(
     mut inbox: &mut RadioWork,
 ) -> Result<core::convert::Infallible, core::convert::Infallible> {
     loop {
-        let (request, identity) = inbox.next().await;
+        let (request, identity) = lent::next(inbox).await;
         inbox = refuse(identity, request, Refusal::Down);
     }
 }
@@ -745,6 +811,15 @@ fn next(sequence: &mut u16) -> u16 {
     this
 }
 
+/// What the worker gives back at its end at rest: what its start took.
+type Returned = (
+    Rights<OfRx>,
+    PortParts,
+    PortLink<RadioNotify>,
+    RadioWork,
+    &'static mut Kept,
+);
+
 /// The sender's worker: each step the host asks for, in its order.
 /// A restart asked before the bring-up ends it, the port's parts, its ends of the
 /// link and the hand-over's end given back.
@@ -753,17 +828,17 @@ async fn worker(
     parts: PortParts,
     link: PortLink<RadioNotify>,
     mut inbox: RadioWork,
+    kept: &'static mut Kept,
     waits: &TaskTimer,
-) -> Result<(Rights<OfRx>, PortParts, PortLink<RadioNotify>, RadioWork), core::convert::Infallible>
-{
+) -> Result<Returned, core::convert::Infallible> {
     let bring = loop {
-        let (request, id) = inbox.next().await;
+        let (request, id) = lent::next(&mut inbox).await;
         match request {
             SenderCommand::BringUp(_) => break id,
             // Before the bring-up: the end, answered before the task returns.
             SenderCommand::LevelRestart(_) => {
                 id.answer(Outcome::Ending);
-                return Ok((dma, parts, link, inbox));
+                return Ok((dma, parts, link, inbox, kept));
             }
             other => {
                 refuse(id, other, Refusal::NotUp);
@@ -783,7 +858,7 @@ async fn worker(
                     &timer,
                     (dma, parts),
                     &mut questions,
-                    &mut air,
+                    (&mut air, kept),
                     installed::Installed::new(mint)
                 )
             );
@@ -864,7 +939,7 @@ async fn serving<'e, 'id>(
     timer: &RadioTimer<'_>,
     (dma, parts): (Rights<OfRx>, PortParts),
     questions: &mut Questions<RadioNotify>,
-    air: &mut MaybeUninit<transmit::Air>,
+    (air, kept): (&mut MaybeUninit<transmit::Air>, &mut Kept),
     installed: installed::Installed<'id>,
 ) -> Left<'e> {
     let PortParts {
@@ -929,10 +1004,7 @@ async fn serving<'e, 'id>(
     });
     // The receiver the host named, absent until its `target`.
     let mut receiver = None;
-    // The last round's ends, written by the rounds where they are kept.
-    let mut cases = heapless::Vec::new();
-    // The last stream's answer, written by the stream where it is kept.
-    let mut streamed = service::Streamed::of(service::StreamEnded::Sent);
+    let Kept { rounds, stream } = kept;
     let mut steps = Steps::Open;
     let (stopped, began) = loop {
         let came = {
@@ -949,7 +1021,7 @@ async fn serving<'e, 'id>(
         if let Came::StopNeeded = came {
             break (Stop::Needed(inbox), timer.now());
         }
-        let (request, id) = inbox.next().await;
+        let (request, id) = lent::next(inbox).await;
         match request {
             SenderCommand::SnapshotUp(request) => {
                 let power = transmit::queue_power(run.open());
@@ -1057,13 +1129,13 @@ async fn serving<'e, 'id>(
                     timer,
                     (&data, &request, &mut *msdu),
                     &open_gate,
-                    &mut streamed,
+                    stream,
                 ));
-                if matches!(streamed.ended, service::StreamEnded::Failed(_)) {
+                if matches!(stream.came.ended, service::StreamEnded::Failed(_)) {
                     // A chain may still be the hardware's.
                     steps = Steps::Failed;
                 }
-                inbox = answer(id, || streamed.clone());
+                inbox = answer(id, || stream.came.clone());
             }
             SenderCommand::Keyed(request) => {
                 let Some(peer) = receiver else {
@@ -1285,13 +1357,13 @@ async fn serving<'e, 'id>(
                     },
                     run.open(),
                     timer,
-                    &mut cases,
+                    rounds,
                 ));
                 let micros = timer.now().saturating_duration_since(began).record_micros();
                 match sent {
                     Ok(()) => {
                         inbox = answer(id, || service::Sent::Sent {
-                            cases: cases.clone(),
+                            cases: rounds.cases.clone(),
                             micros,
                         })
                     }

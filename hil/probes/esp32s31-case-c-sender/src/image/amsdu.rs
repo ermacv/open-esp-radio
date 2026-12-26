@@ -4,8 +4,10 @@
 //! drawn order; counted per case and per the frame before it.
 use oer_portable_memory_placement::pinned;
 
+#[cfg(not(feature = "ccmp"))]
+use super::service;
 use super::transmit::Sender;
-use super::{Failure, OpenMac, Timer, service};
+use super::{Failure, OpenMac, Timer};
 #[cfg(not(feature = "ccmp"))]
 use crate::case_c::{CASES, before_index, byte, order};
 
@@ -15,6 +17,26 @@ pub(super) struct AmsduParts<'a, 'p, 'id> {
     pub(super) station: [u8; 6],
     pub(super) peer: [u8; 6],
     pub(super) rounds: u32,
+}
+
+#[cfg(feature = "ccmp")]
+pub(super) use super::ccmp::Counted;
+
+/// What the rounds count, and what they came to.
+#[cfg(not(feature = "ccmp"))]
+pub(super) struct Counted {
+    pub(super) cases: heapless::Vec<service::CaseEnds, { service::CASES }>,
+    /// Per case, by the frame before it (or none): acknowledged, ACK
+    /// timeouts, other ends.
+    ends: [[[u32; 3]; CASES.len() + 1]; CASES.len()],
+}
+
+#[cfg(not(feature = "ccmp"))]
+impl Counted {
+    pub(super) const NONE: Self = Self {
+        cases: heapless::Vec::new(),
+        ends: [[[0; 3]; CASES.len() + 1]; CASES.len()],
+    };
 }
 
 /// A failed step of the rounds and the frame it was at.
@@ -38,22 +60,22 @@ pub(super) fn at(round: u32, case: crate::case_c::Case) -> impl Fn(Failure) -> R
 
 /// The rounds, each frame awaited; per case, by the frame before it:
 /// acknowledged, ACK timeouts, other ends.
-/// The cases' ends are written into `cases`, the caller's place for them,
+/// The cases' ends are written into `counted`, the caller's place for them,
 /// emptied first.
 pub(super) async fn series(
     parts: AmsduParts<'_, '_, '_>,
     access: &mut OpenMac,
     timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
-    cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
+    counted: &mut Counted,
 ) -> Result<(), RoundStop> {
     #[cfg(feature = "ccmp")]
     {
-        pinned!(series = super::ccmp::series(parts, access, timer, cases));
+        pinned!(series = super::ccmp::series(parts, access, timer, counted));
         series.await
     }
     #[cfg(not(feature = "ccmp"))]
     {
-        pinned!(rounds = rounds(parts, access, timer, cases));
+        pinned!(rounds = rounds(parts, access, timer, counted));
         rounds.await
     }
 }
@@ -64,7 +86,7 @@ async fn rounds(
     parts: AmsduParts<'_, '_, '_>,
     access: &mut OpenMac,
     timer: &(impl Timer + oer_portable_time_contracts_settle::SettleCounter),
-    cases: &mut heapless::Vec<service::CaseEnds, { service::CASES }>,
+    counted: &mut Counted,
 ) -> Result<(), RoundStop> {
     let AmsduParts {
         sender,
@@ -72,9 +94,8 @@ async fn rounds(
         peer,
         rounds,
     } = parts;
-    // Per case, by the frame before it (or none): acknowledged, ACK
-    // timeouts, other ends.
-    let mut ends = [[[0_u32; 3]; CASES.len() + 1]; CASES.len()];
+    let Counted { cases, ends } = counted;
+    *ends = Counted::NONE.ends;
     for round in 0..rounds {
         for case in order(round) {
             let counter = case.counter(round);
@@ -107,7 +128,7 @@ async fn rounds(
     // refused.
     for each in CASES
         .iter()
-        .zip(&ends)
+        .zip(&*ends)
         .map(|(case, row)| service::CaseEnds {
             tag: case.tag(),
             acknowledged: row.map(|ends| ends[0]),

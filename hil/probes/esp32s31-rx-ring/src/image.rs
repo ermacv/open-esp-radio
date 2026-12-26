@@ -17,13 +17,14 @@
 use crate::apart::apart;
 use crate::case_c::{CASES, Case, byte, word_padded};
 use crate::own_run::{Cold, Failure, HomePowers};
-use crate::own_run::{Done, phase, stop_after_edge};
 use crate::own_run::{Questions, StartWaits, begin};
+use crate::own_run::{phase, stop_after_edge};
 use crate::pair;
 use crate::radio::{Identity, PortParts, RadioTimer, TaskTimer, split};
 use crate::session::{Ask, Told};
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
+use oer_hil_agent::lent;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{
@@ -32,7 +33,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
-use oer_portable_memory_placement::{Next, Place, Rights, pinned};
+use oer_portable_memory_placement::{Next, Occupied, Place, Rights, pinned};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::{Duration, Instant};
@@ -121,12 +122,16 @@ type OfHost = Next<First>;
 type OfLink = Next<OfHost>;
 type OfAsks = Next<OfLink>;
 type OfCommands = Next<OfAsks>;
-type OfSeen = Next<OfCommands>;
+type OfOutcome = Next<OfCommands>;
+type OfStart = Next<OfOutcome>;
+type OfTold = Next<OfStart>;
+type OfSeen = Next<OfTold>;
 type OfFatal = Next<OfSeen>;
 /// The rights of the DMA memory, behind them.
 type OfSession = Next<OfFatal>;
 type OfPort = Next<OfSession>;
-type OfRx = Next<OfPort>;
+type OfRest = Next<OfPort>;
+type OfRx = Next<OfRest>;
 type OfRxTable = Next<OfRx>;
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
@@ -169,7 +174,7 @@ pub type RadioNotify = LevelNotify<
     oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
 >;
 /// The radio level's end of the hand-over.
-pub type RadioWork = crate::radio::Work<ReceiverCommand, Outcome, RadioNotify>;
+pub type RadioWork = lent::Asks<'static, 'static, ReceiverCommand, Outcome, RadioNotify>;
 
 /// What the radio level's task is started with, and what its end gives
 /// back whole: a second start takes exactly what the first took.
@@ -188,7 +193,9 @@ pub type RadioAlarmProgram = oer_soc_espressif_esp32s31_composition::level_alarm
 
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
-        start: RadioStart, future<'a>: SessionRun<'a>, output: RadioStart,
+        start: Occupied<'static, RadioStart>,
+        future<'a>: SessionRun<'a>,
+        output: Occupied<'static, RadioStart>,
     } = session_future;
 }
 
@@ -383,10 +390,14 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (link, rights) = rights.next();
     let (asks, rights) = rights.next();
     let (commands, rights) = rights.next();
+    let (outcome, rights) = rights.next();
+    let (level_start, rights) = rights.next();
+    let (told, rights) = rights.next();
     let (seen, rights) = rights.next();
     let (fatal, rights) = rights.next();
     let (session_place, rights) = rights.next();
-    let (port, dma) = rights.next();
+    let (port, rights) = rights.next();
+    let (rest, dma) = rights.next();
     // The radio's level task has a timer of its own (TIMG0 T0).
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -495,16 +506,19 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (asks, mut inbox) = ASKS.take(asks).split();
-    let (commands, work) = COMMANDS
-        .take(commands)
-        .write(crate::radio::handover(asked))
-        .split();
-    let commands = oer_hil_agent::line::Line::new(commands);
+    let (commands, work) = COMMANDS.take(commands).write(lent::exchange(asked)).split();
+    let commands = lent::Line::new(commands, lent::Blank::new(OUTCOME.take(outcome)));
     // The acceptance point: the radio level's task started, its line
     // enabled; its first entry comes once interrupts are enabled.
     start_level(
         (&mut radio_line, resting, &on_hart),
-        (dma, (mac_seen, wifi_line), keeper, PORT.take(port)),
+        (
+            dma,
+            (mac_seen, wifi_line),
+            keeper,
+            (PORT.take(port), REST.take(rest)),
+        ),
+        START.take(level_start),
         |ring| RadioStart {
             parts,
             questions: Questions::new(link),
@@ -516,7 +530,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     )?;
     let mut owner = Owner {
         commands,
-        session: oer_hil_agent::line::Line::new(asks),
+        session: lent::Line::new(asks, lent::Blank::new(TOLD.take(told))),
         identity,
         cycles: chip.cycles,
         cycles_per_micro,
@@ -576,7 +590,10 @@ type RingClaim = (
     Rights<OfRx>,
     (MacSeen, Line<WifiIrq>),
     KeeperClaim,
-    &'static mut MaybeUninit<PortStored>,
+    (
+        &'static mut MaybeUninit<PortStored>,
+        &'static mut MaybeUninit<RingRest>,
+    ),
 );
 
 /// Claim the ring's parts, once an image, and start the radio level's task with them: in a frame of
@@ -588,12 +605,18 @@ fn start_level(
         oer_soc_espressif_family_platform_executor::Resting<RadioLevel>,
         &oer_portable_machine_riscv::OnHart<0>,
     ),
-    (dma, seen, keeper, stored): RingClaim,
+    (dma, seen, keeper, (stored, lies)): RingClaim,
+    place: &'static mut MaybeUninit<RadioStart>,
     with: impl FnOnce(RingParts) -> RadioStart,
 ) -> Result<(), StartFault> {
-    let ring = RingParts::claim(dma, seen, keeper, stored.write(PortStored::default()))
-        .map_err(|_| name!("ring"; 32))?;
-    line.start(resting, with(ring), hart);
+    let ring = RingParts::claim(
+        dma,
+        seen,
+        keeper,
+        (stored.write(PortStored::default()), lies),
+    )
+    .map_err(|_| name!("ring"; 32))?;
+    line.start(resting, Occupied::fill(place, with(ring)), hart);
     Ok(())
 }
 
@@ -1442,8 +1465,8 @@ static HOST: Place<OfHost, HostPlace> = Place::new(HostPlace {
 });
 
 /// What the radio level's task gives for a command: one variant an
-/// endpoint's answer, a refusal included. Its copy into the hand-over's
-/// place and out of it is a payload's copy.
+/// endpoint's answer, a refusal included. It is made in its maker's frame and
+/// copied once, a payload, into its place, where the owner reads it.
 pub(crate) enum Answer {
     SnapshotPage(service::SnapshotPage),
     BroughtUp(service::BroughtUp),
@@ -1658,9 +1681,9 @@ impl oer_hil_agent::serve::Answer for Answer {
 /// it for each command, and it commands the radio level's task through the
 /// radio's hand-over, whose asking end it holds alone.
 pub(crate) struct Owner<'t> {
-    commands: crate::radio::Commands<ReceiverCommand, Outcome, RadioNotify>,
+    commands: lent::Line<'static, 'static, ReceiverCommand, Outcome, RadioNotify>,
     /// The application's questions of the radio's session.
-    session: oer_hil_agent::line::Line<'static, Ask, Told>,
+    session: lent::Line<'static, 'static, Ask, Told>,
     identity: Identity,
     /// The radio level's task, running: its retirement is the owner's.
     radio: RadioLine,
@@ -1678,10 +1701,62 @@ pub(crate) struct Owner<'t> {
     cycles_per_micro: Ticks<HartCycles>,
 }
 
-impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
-    type Answer = Answer;
+/// A command's answer: where the port's or the session's task laid it, the port's with what the
+/// session adds, or the owner's own.
+pub(crate) enum Given<'c> {
+    Lies(&'c Answer),
+    BroughtUp(Identity, &'c StartWaits, &'c service::BroughtUpPhy),
+    Turned(&'c PortTurn, &'c crate::session::TurnRead),
+    Stopped(&'c service::Stopped),
+    TakenDown(service::TakenDown),
+    HandedOver(service::HandedOver),
+    Restarted(service::LevelRestarted),
+}
+
+impl oer_hil_agent::serve::Answer for Given<'_> {
+    fn write<'f>(
+        &self,
+        frame: oer_hil_agent::serve::Frame<'f>,
+    ) -> oer_hil_agent::serve::Written<'f> {
+        match self {
+            Self::Lies(answer) => answer.write(frame),
+            Self::BroughtUp(identity, waited, phy) => frame.write(&service::BroughtUp::Up {
+                station: identity.station,
+                ap: identity.ap,
+                lent_micros: waited.lent,
+                channel_micros: waited.channel,
+                phy: Some(**phy),
+            }),
+            Self::Turned(turn, read) => frame.write(&service::Turned::Turned {
+                before: turn.before,
+                after: turn.after,
+                handles: turn.handles,
+                stop_micros: turn.stop_micros,
+                keeper: turn.keeper,
+                rf: read.rf,
+                start_micros: turn.start_micros,
+                channel_micros: turn.channel_micros,
+                temperature_dac: read.temperature_dac,
+                record: read.record,
+            }),
+            Self::Stopped(answer) => frame.write(*answer),
+            Self::TakenDown(answer) => frame.write(answer),
+            Self::HandedOver(answer) => frame.write(answer),
+            Self::Restarted(answer) => frame.write(answer),
+        }
+    }
+}
+
+impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
+    type Answer<'c>
+        = Given<'c>
+    where
+        Owner<'t>: 'c;
     type Trap = core::convert::Infallible;
-    async fn run(self, owner: &mut Owner<'_>) -> oer_hil_agent::serve::Ran<Answer, Self::Trap> {
+    async fn run<'c>(
+        self,
+        owner: &'c mut Owner<'t>,
+    ) -> oer_hil_agent::serve::Ran<Given<'c>, Self::Trap> {
         use oer_hil_agent::serve::{After, Unanswered};
         // The session's own, whatever the port does.
         if let ReceiverCommand::SnapshotUp(_)
@@ -1693,7 +1768,7 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
         | ReceiverCommand::SetPasses(_) = self
         {
             return match owner.session.call(Ask::Host(self)).await {
-                Told::Answer(answer) => Ok((answer, After::Nothing)),
+                Told::Answer(answer) => Ok((Given::Lies(answer), After::Nothing)),
                 _ => Err(Unanswered),
             };
         }
@@ -1715,23 +1790,27 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
         let given = owner.commands.call(command).await;
         // Answered: the answer is the owner's.
         let answered = owner.cycles.sample();
-        // What the session adds to it is asked for beside it, and it stays where it is meanwhile.
-        let asks = match &given {
-            Outcome::Started(_) => Some(Ask::BroughtUp),
-            Outcome::Turned(_) => Some(Ask::Turned),
-            _ => None,
-        };
-        if let Some(ask) = asks {
-            let told = owner.session.call(ask).await;
-            return completed(owner.identity, &given, &told)
-                .map(|answer| (answer, After::Nothing))
-                .ok_or(Unanswered);
-        }
         let answer = match given {
-            Outcome::Answer(Answer::Stopped(stopped)) => owner.stopped(taking, stopped).await,
-            Outcome::Answer(answer) => answer,
-            // Completed above.
-            Outcome::Started(_) | Outcome::Turned(_) => return Err(Unanswered),
+            // The port stopped, or refused to: the PHY goes down, as `taking` says for a take-down.
+            Outcome::Answer(Answer::Stopped(stopped)) => match taking {
+                None => {
+                    if let service::Stopped::Stopped { .. } = stopped {
+                        let _released = owner.session.call(Ask::Release).await;
+                    }
+                    Given::Stopped(stopped)
+                }
+                Some(kind) => Given::TakenDown(taken_down(&mut owner.session, kind, stopped).await),
+            },
+            Outcome::Answer(answer) => Given::Lies(answer),
+            // What the session adds to it is asked for beside it.
+            Outcome::Started(waited) => match owner.session.call(Ask::BroughtUp).await {
+                Told::BroughtUp(phy) => Given::BroughtUp(owner.identity, waited, phy),
+                _ => return Err(Unanswered),
+            },
+            Outcome::Turned(turn) => match owner.session.call(Ask::Turned).await {
+                Told::Turned(read) => Given::Turned(turn, read),
+                _ => return Err(Unanswered),
+            },
             // The radio level's task ended at rest: the owner retires it and
             // starts it again with what it gave back.
             Outcome::Ending => {
@@ -1748,11 +1827,11 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
                     disabled,
                 )
                 .await;
-                Answer::LevelRestarted(restarted)
+                Given::Restarted(restarted)
             }
             Outcome::Marks(Marks { taken, answering }) => {
                 let (taken, answering) = (taken.reading(), answering.reading());
-                Answer::HandedOver(service::HandedOver::Spans {
+                Given::HandedOver(service::HandedOver::Spans {
                     down: taken.since(asked).count(),
                     held: answering.since(taken).count(),
                     up: answered.since(answering).count(),
@@ -1764,73 +1843,30 @@ impl oer_hil_agent::serve::Run<Owner<'_>> for ReceiverCommand {
     }
 }
 
-/// The port's part of a bring-up or of a turn, completed by the session's; none where the session
-/// told something else.
-fn completed(identity: Identity, given: &Outcome, told: &Told) -> Option<Answer> {
-    Some(match (given, told) {
-        (Outcome::Started(waited), Told::BroughtUp(phy)) => service::BroughtUp::Up {
-            station: identity.station,
-            ap: identity.ap,
-            lent_micros: waited.lent,
-            channel_micros: waited.channel,
-            phy: Some(*phy),
-        }
-        .into(),
-        (Outcome::Turned(turn), Told::Turned(read)) => service::Turned::Turned {
-            before: turn.before,
-            after: turn.after,
-            handles: turn.handles,
-            stop_micros: turn.stop_micros,
-            keeper: turn.keeper,
-            rf: read.rf,
-            start_micros: turn.start_micros,
-            channel_micros: turn.channel_micros,
-            temperature_dac: read.temperature_dac,
-            record: read.record,
-        }
-        .into(),
-        _ => return None,
-    })
-}
-
-impl Owner<'_> {
-    /// The port stopped, or refused to: the PHY goes down, as `taking` says for
-    /// a take-down.
-    async fn stopped(
-        &mut self,
-        taking: Option<service::TakeDownKind>,
-        stopped: service::Stopped,
-    ) -> Answer {
-        let Some(kind) = taking else {
-            if let service::Stopped::Stopped { .. } = stopped {
-                let _released = self.session.call(Ask::Release).await;
-            }
-            return stopped.into();
-        };
-        let keeper = match stopped {
-            service::Stopped::Stopped { keeper, .. } => keeper.unwrap_or_default(),
-            service::Stopped::Refused(refusal) => {
-                return service::TakenDown::Refused(refusal).into();
-            }
-            service::Stopped::Failed(failure) => {
-                return service::TakenDown::Failed(failure).into();
-            }
-        };
-        match self.session.call(Ask::TakeDown(kind)).await {
-            Told::TakenDown(taken) => service::TakenDown::Down {
-                record: taken.record,
-                cycles: taken.cycles.count(),
-                polls: taken.polls,
-                finished: taken.finished,
-                keeper,
-            },
-            Told::Refused(refusal) => service::TakenDown::Refused(refusal),
-            _ => service::TakenDown::Failed(service::Failure {
-                phase: TAKE_DOWN,
-                index: 1,
-            }),
-        }
-        .into()
+/// The PHY down as `kind` asks, behind the port's stop.
+async fn taken_down(
+    session: &mut lent::Line<'static, 'static, Ask, Told>,
+    kind: service::TakeDownKind,
+    stopped: &service::Stopped,
+) -> service::TakenDown {
+    let keeper = match stopped {
+        service::Stopped::Stopped { keeper, .. } => keeper.unwrap_or_default(),
+        service::Stopped::Refused(refusal) => return service::TakenDown::Refused(*refusal),
+        service::Stopped::Failed(failure) => return service::TakenDown::Failed(*failure),
+    };
+    match session.call(Ask::TakeDown(kind)).await {
+        Told::TakenDown(taken) => service::TakenDown::Down {
+            record: taken.record,
+            cycles: taken.cycles.count(),
+            polls: taken.polls,
+            finished: taken.finished,
+            keeper,
+        },
+        Told::Refused(refusal) => service::TakenDown::Refused(*refusal),
+        _ => service::TakenDown::Failed(service::Failure {
+            phase: TAKE_DOWN,
+            index: 1,
+        }),
     }
 }
 
@@ -1849,36 +1885,43 @@ impl service::ReceiverObserver for Observing {
 /// The radio's hand-over between its owner and the radio level's task.
 static COMMANDS: Place<
     OfCommands,
-    MaybeUninit<crate::radio::Handover<ReceiverCommand, Outcome, RadioNotify>>,
+    MaybeUninit<lent::Lent<'static, ReceiverCommand, Outcome, RadioNotify>>,
 > = Place::new(MaybeUninit::uninit());
+/// The level's start, there but for the task's life, which takes it out and puts it back.
+static START: Place<OfStart, MaybeUninit<RadioStart>> = Place::new(MaybeUninit::uninit());
+/// The place of every outcome. What lies there first is nobody's answer.
+static OUTCOME: Place<OfOutcome, Outcome> = Place::new(Outcome::Ending);
 
 /// The link of the port and the session, for the image's life.
 static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUninit::uninit());
 /// The owner's questions of the session. Both ends are tasks of the application's
 /// executor, so an ordinary waker tells either.
-static ASKS: Place<OfAsks, oer_portable_memory_hand_over::exchange::Exchange<Ask, Told>> =
-    Place::new(oer_portable_memory_hand_over::exchange::Exchange::new());
+static ASKS: Place<OfAsks, lent::Lent<'static, Ask, Told>> = Place::new(lent::Lent::new());
+/// The place of all that the session tells. What lies there first is nobody's answer.
+static TOLD: Place<OfTold, Told> = Place::new(Told::Released);
 
 /// The session's readings and its book of waits.
 static SESSION: Place<OfSession, crate::session::SessionPlace> =
     Place::new(crate::session::SessionPlace::new());
 /// What the port keeps for the host's questions.
 static PORT: Place<OfPort, MaybeUninit<PortStored>> = Place::new(MaybeUninit::uninit());
+/// The ring at rest, there whenever no run has it.
+static REST: Place<OfRest, MaybeUninit<RingRest>> = Place::new(MaybeUninit::uninit());
 
-type SessionRun<'a> = impl core::future::Future<Output = RadioStart>;
+type SessionRun<'a> = impl core::future::Future<Output = Occupied<'static, RadioStart>>;
 
 /// The radio level's one task: the port, each step as the host asks for it,
 /// under its timer's driver, its polls counted. Ended at rest by a restart, it
 /// gives its start back whole.
 #[define_opaque(SessionRun)]
 fn session_future<'a>(
-    start: oer_soc_espressif_family_platform_executor::Given<'a, RadioStart>,
+    start: oer_soc_espressif_family_platform_executor::Given<'a, Occupied<'static, RadioStart>>,
     own: oer_soc_espressif_family_platform_executor::OwnLevel,
 ) -> SessionRun<'a> {
     async move {
-        // Kept whole where it lies between the waits: taken apart here, it
-        // would cross this poll's frame.
-        let mut start = start.take();
+        // Out of its place, which stays empty until the end fills it again. Kept whole between the
+        // waits: taken apart here, it would cross this poll's frame.
+        let (mut start, place) = start.take().vacate();
         let clock = start.clock;
         let timer = TaskTimer::new(clock);
         // Made in this future's own state, once: each poll counted. Its
@@ -1910,14 +1953,17 @@ fn session_future<'a>(
             })
             .await
         };
-        RadioStart {
-            parts,
-            questions,
-            ring,
-            work,
-            alarm: start.alarm,
-            clock,
-        }
+        Occupied::fill(
+            place,
+            RadioStart {
+                parts,
+                questions,
+                ring,
+                work,
+                alarm: start.alarm,
+                clock,
+            },
+        )
     }
 }
 
@@ -1973,7 +2019,7 @@ fn taken_back(
 /// The permit of one command's result: the radio level's task names no
 /// part of the HIL agent, only the service's request and answer types as
 /// data.
-type Reply<'e> = Done<'e, ReceiverCommand, Outcome, RadioNotify>;
+type Reply<'e> = lent::Owes<'e, 'static, 'static, ReceiverCommand, Outcome, RadioNotify>;
 
 /// Gives a command's result, and the radio level's end back for the next one.
 ///
@@ -2032,6 +2078,8 @@ pub struct RingParts {
     question: crate::receive::StateQuestion,
     /// Where the port keeps what the host asks to be told.
     stored: &'static mut PortStored,
+    /// Where the ring rests.
+    lies: &'static mut MaybeUninit<RingRest>,
 }
 
 /// What the receive port's claim takes: the keeper's line, the proof of its
@@ -2052,7 +2100,7 @@ impl RingParts {
         dma: Rights<OfRx>,
         (seen, wifi_line): (MacSeen, Line<WifiIrq>),
         keeper: KeeperClaim,
-        stored: &'static mut PortStored,
+        (stored, lies): (&'static mut PortStored, &'static mut MaybeUninit<RingRest>),
     ) -> Result<Self, Failure> {
         let (rx, dma) = dma.next();
         let (rx_table, _left) = dma.next();
@@ -2077,6 +2125,7 @@ impl RingParts {
             keeper,
             question,
             stored,
+            lies,
         })
     }
 }
@@ -2176,6 +2225,8 @@ struct RingUp<'e> {
     line: Open<'e, WifiIrq, 0>,
     reader: crate::receive::StateReader,
     run: crate::own_run::MacRun<NoTransmit>,
+    /// Where the ring rested, empty until the stop.
+    lies: &'static mut MaybeUninit<RingRest>,
 }
 
 /// The MAC of the session, its cold preparation and its first channel, with the powers there. A
@@ -2196,17 +2247,20 @@ async fn prepared(
 /// the walker, the MAC's receive; then the keeper started with the ring and the
 /// line of the MAC's handler opened.
 fn begun<'e, 'a: 'e>(
-    rest: RingRest,
+    rest: Occupied<'static, RingRest>,
     (prepared, powers): (PreparedMac, TxPowerTable),
     banks: &'e mut Banks,
     kept: &mut Kept<'a>,
 ) -> RingUp<'e> {
-    let RingRest {
-        parts,
-        place,
-        at,
-        question: crate::receive::StateQuestion { reader, answerer },
-    } = rest;
+    let (
+        RingRest {
+            parts,
+            place,
+            at,
+            question: crate::receive::StateQuestion { reader, answerer },
+        },
+        lies,
+    ) = rest.vacate();
     // Nobody of this image opens the power bank.
     banks.power.mask_all_power_interrupts();
     let (run, ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST, _>(
@@ -2230,12 +2284,13 @@ fn begun<'e, 'a: 'e>(
         line,
         reader,
         run,
+        lies,
     }
 }
 
 /// The port down: the ring at rest, the MAC home.
 struct RingDown {
-    ring: RingRest,
+    ring: Occupied<'static, RingRest>,
     keeper: service::KeeperRecord,
 }
 
@@ -2248,6 +2303,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         line,
         reader,
         run,
+        lies,
     } = up;
     let line = line.close();
     let Ended {
@@ -2261,9 +2317,11 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     let (mut ring, answerer) = ring.into_parts();
     // The ring as the run left it, before the reset: after an anomaly no service
     // tells it.
-    let told = crate::receive::words(ring.standing(), ring.descriptor_controls());
-    let (standing, controls, seats) = crate::receive::ring_report(&told);
-    kept.stored.last_ring = pair::ring_state(standing, controls, seats);
+    kept.stored.last_ring = {
+        let told = crate::receive::words(ring.standing(), ring.descriptor_controls());
+        let (standing, controls, seats) = crate::receive::ring_report(&told);
+        pair::ring_state(standing, controls, seats)
+    };
     let crate::own_run::Stopped { mac, parts, place } =
         stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
     kept.stored.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
@@ -2272,12 +2330,15 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
         .await;
     RingDown {
-        ring: RingRest {
-            parts,
-            place,
-            at,
-            question: crate::receive::StateQuestion { reader, answerer },
-        },
+        ring: Occupied::fill(
+            lies,
+            RingRest {
+                parts,
+                place,
+                at,
+                question: crate::receive::StateQuestion { reader, answerer },
+            },
+        ),
         keeper: crate::receive::record_of(&record, outcome),
     }
 }
@@ -2311,6 +2372,7 @@ fn worker<'a>(
         keeper,
         question,
         stored,
+        lies,
     } = ring;
     // What an earlier start kept is another's.
     *stored = PortStored::default();
@@ -2329,22 +2391,25 @@ fn worker<'a>(
         receive,
         stored,
     };
-    let mut rest = RingRest {
-        parts: RxRingParts {
-            table,
-            walker,
-            arena,
-            ring: handles,
+    let mut rest = Occupied::fill(
+        lies,
+        RingRest {
+            parts: RxRingParts {
+                table,
+                walker,
+                arena,
+                ring: handles,
+            },
+            place,
+            at: keeper,
+            question,
         },
-        place,
-        at: keeper,
-        question,
-    };
+    );
     async move {
         let mut commands = &mut inbox;
         loop {
             let bring = loop {
-                let (request, id) = commands.next().await;
+                let (request, id) = lent::next(commands).await;
                 commands = match request {
                     ReceiverCommand::BringUp(_) => break id,
                     ReceiverCommand::LevelWait(request) => {
@@ -2354,18 +2419,21 @@ fn worker<'a>(
                     // At rest: the end, answered before the task returns.
                     ReceiverCommand::LevelRestart(_) => {
                         id.answer(Outcome::Ending);
-                        let RingRest {
-                            parts:
-                                RxRingParts {
-                                    table,
-                                    walker,
-                                    arena,
-                                    ring: handles,
-                                },
-                            place,
-                            at,
-                            question,
-                        } = rest;
+                        let (
+                            RingRest {
+                                parts:
+                                    RxRingParts {
+                                        table,
+                                        walker,
+                                        arena,
+                                        ring: handles,
+                                    },
+                                place,
+                                at,
+                                question,
+                            },
+                            lies,
+                        ) = rest.vacate();
                         let Banks { line, power } = banks;
                         return Returned {
                             parts: PortParts {
@@ -2386,6 +2454,7 @@ fn worker<'a>(
                                 keeper: at,
                                 question,
                                 stored: kept.stored,
+                                lies,
                             },
                             work: inbox,
                         };
@@ -2462,7 +2531,7 @@ async fn running<'x>(
     waited: StartWaits,
     begins: Begins<'x>,
     kept: &mut Kept<'_>,
-) -> (RingRest, RunEnd<'x>) {
+) -> (Occupied<'static, RingRest>, RunEnd<'x>) {
     let mut commands = match begins {
         Begins::BringUp(id) => id.answer(Outcome::Started(waited)),
         Begins::Turn(turning) => turned(turning, waited, &mut up.running, kept).await,
@@ -2482,7 +2551,7 @@ async fn running<'x>(
         if let Came::StopNeeded = came {
             return (stop(up, kept).await.ring, RunEnd::Rest(commands));
         }
-        let (request, id) = commands.next().await;
+        let (request, id) = lent::next(commands).await;
         // Taken: the command is this task's.
         let taken = crate::cells::Handed::of(kept.cycles.sample());
         commands = match request {

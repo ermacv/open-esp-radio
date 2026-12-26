@@ -46,7 +46,8 @@ pub enum Either<A, B> {
 /// its endpoint's response type: failures belong in that type.
 ///
 /// An observation may borrow: its request from the frame that it came in, and its answer from
-/// the observing value. A command owns its request, since another may come where it lay.
+/// the observing value. A command owns its request, since another may come where it lay; its
+/// answer may borrow from the commanding value, where it lies until it is written.
 ///
 /// A program whose observer leaves an endpoint out does not compile:
 ///
@@ -333,6 +334,25 @@ macro_rules! __unit {
 #[macro_export]
 macro_rules! __commander {
     ([] $($rest:tt)*) => {};
+    // Every command opens a stream: none has an answer of its own.
+    ([$commander:ident] [$vis:vis] [$commands:ident] $traps:tt []) => {
+        /// What answers the service's commands, later.
+        $vis trait $commander {}
+
+        impl<C: $commander> $crate::serve::Run<C> for $commands {
+            type Answer<'c>
+                = ::core::convert::Infallible
+            where
+                C: 'c;
+            type Trap = $crate::__trap!($traps);
+            async fn run(
+                self,
+                _: &mut C,
+            ) -> $crate::serve::Ran<::core::convert::Infallible, Self::Trap> {
+                match self {}
+            }
+        }
+    };
     (
         [$commander:ident] [$vis:vis] [$commands:ident] $traps:tt
         [$(($cv:ident $cm:ident $cty:ty))*]
@@ -346,7 +366,7 @@ macro_rules! __commander {
                 ) -> impl ::core::future::Future<
                     Output = $crate::__command_output!(
                         $traps
-                        <$cty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'static>
+                        <$cty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'_>
                     ),
                 >;
             )*
@@ -354,13 +374,13 @@ macro_rules! __commander {
 
         const _: () = {
             /// One command's answer, written from where it lies.
-            pub enum Answer {
+            pub enum Answer<'c> {
                 $($cv(
-                    <$cty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'static>,
+                    <$cty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'c>,
                 ),)*
             }
 
-            impl $crate::serve::Answer for Answer {
+            impl $crate::serve::Answer for Answer<'_> {
                 fn write<'f>(&self, frame: $crate::serve::Frame<'f>) -> $crate::serve::Written<'f> {
                     match *self {
                         $(Self::$cv(ref answer) => frame.write(answer),)*
@@ -369,9 +389,15 @@ macro_rules! __commander {
             }
 
             impl<C: $commander> $crate::serve::Run<C> for $commands {
-                type Answer = Answer;
+                type Answer<'c>
+                    = Answer<'c>
+                where
+                    C: 'c;
                 type Trap = $crate::__trap!($traps);
-                async fn run(self, commander: &mut C) -> $crate::serve::Ran<Answer, Self::Trap> {
+                async fn run(
+                    self,
+                    commander: &mut C,
+                ) -> $crate::serve::Ran<Answer<'_>, Self::Trap> {
                     match self {
                         $($commands::$cv(request) => Ok($crate::__command_then!(
                             $traps Answer::$cv, commander.$cm(request).await

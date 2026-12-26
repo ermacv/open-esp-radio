@@ -82,13 +82,16 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
         ("hil/probes/esp32s31-port/src/image.rs", 2),
         ("hil/probes/esp32s31-port/src/run.rs", 1),
-        ("hil/probes/esp32s31-case-c-sender/src/own_run.rs", 2),
+        ("hil/probes/esp32s31-case-c-sender/src/own_run.rs", 1),
         ("hil/probes/esp32s31-case-c-sender/src/radio.rs", 4),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
             12,
         ),
+        // A question's asker is a task of the application's; a worker on another level is told by
+        // its line's pend.
+        ("protocols/hil/agent/src/lent.rs", 11),
         ("protocols/hil/agent/src/line.rs", 3),
         ("portable/memory/hand-over/src/exchange.rs", 13),
         ("portable/memory/hand-over/src/lib.rs", 1),
