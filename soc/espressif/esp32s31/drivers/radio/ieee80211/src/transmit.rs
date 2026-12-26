@@ -1084,8 +1084,12 @@ fn settings<K: Ieee80211Capabilities>(
         // SOURCE: the earlier backend's direct-MPDU profile (scheduler
         // priority, packet priority and count 1), which every transmit run
         // on the stand used; the fields are those of
-        // `libpp[hal_coex.o]::hal_set_tx_pti`. The vendor's value a
-        // category is not read.
+        // `libpp[hal_coex.o]::hal_set_tx_pti`. The vendor's
+        // are of his coexistence table, by the frame's event: a beacon's
+        // 10 and Data's 1 to 3 by its category, and in the scheduler's
+        // field no more than 5 (`libpp[hal_mac.o]::mac_tx_set_pti`,
+        // `libnet80211[ieee80211_output.o]::ieee80211_set_tx_pti`). Ours are
+        // one for all while no other radio shares the air.
         scheduler_priority: Pti::from_bits(U32::constant::<1>()),
         packet_priority: Pti::from_bits(U32::constant::<1>()),
         priority_count: MacTxPtiCount::from_bits(U32::constant::<1>()),

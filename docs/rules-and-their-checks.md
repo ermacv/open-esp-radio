@@ -95,7 +95,7 @@ fails it, and so does a stale entry.
 | | Lints: `exit`, `infinite_loop` | build |
 | | No quarantine: the lint `mem_forget` | build |
 | | No new quarantine: `layers/` `memory_kept_out_and_quarantines_are_listed_and_only_shrink` (`KEPT_OUT`) lists the names (`Poison`, `Quarantin`, `ResetRequired`, `Unfinished`) and doors (`ManuallyDrop`, `mem::forget`, `Box::leak`) left, by file, and fails on a new one | build |
-| | That no quarantine is left | nothing |
+| | That no quarantine is left | nothing (`KEPT_OUT` lists none by name) |
 | | A quarantine beyond those names and doors; that a proof states an impossible state, and that a recovery path exists | review |
 | Unsafe | `layers/` `every_crate_above_the_unsafe_boundary_forbids_unsafe_code` (the packages that hold it, `BELOW_THE_BOUNDARY`) and `the_page_on_unsafe_lists_the_packages_that_hold_it`; `sync_impls.rs`; `instructions.rs` (`asm!` only in `oer-portable-machine-riscv`, ABI assembly only in its listed files) | build |
 | | CI's `miri` job: the tests of the libraries that hold `unsafe` reach no undefined behaviour, but for the packages `OUTSIDE_MIRI` names and the modules without `unsafe` of those in `PARTLY_UNDER_MIRI` | build |

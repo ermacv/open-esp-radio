@@ -22,25 +22,26 @@ contention; the backend writes the count it is given. The core allocates protect
 before handoff; the backend formats the supplied PN with the installed key ID
 in the CCMP header, which retries retain.
 
-## The parts of every port
+## What every contract holds to
 
-| Part | Semantics |
-| --- | --- |
-| Submission | Immediate admission of one request with a caller-chosen correlation identity. A refusal is the call's result, never a later event, and a value, not a fault. Synchronous when the backend can decide without waiting; asynchronous only if the backend needs a fresh hardware reading, with a bounded wait that depends on no other submission or event |
-| Events | One asynchronous stream of owned events with exactly one consumer; loss is counted, never silent (the receive port's keeper counts each frame it had no place for) |
-| Capabilities | What the backend supports, read before submission |
-| Lifecycle | Enable, disable and cancellation of submitted work, each with a terminal event; disable ends the work in flight first |
-
-- **Correlation identities.** Each port has its own identity type, so a
-  completion of one port cannot be taken for another's work.
-- **One consumer.** Users that share a port share it through a router that
-  owns the stream and dispatches by identity. Taking an event only dequeues
-  it. Timed work the backend does in software runs in its driver, which owns
-  the radio by value and serves the port's requests as messages.
-- **A port exists only while its backend is installed.** Installation hands
-  out the port (for the protocol's consumer) and a control (for the
-  composition: the backend's own operations such as statistics and diagnostic
-  reads); uninstall consumes both, so "not installed" is never a refusal.
+- **A contract is cut by plane.** Each part is a trait of its own, and a core is bound on the
+  parts that it uses: the radio's life, the transmit side, receive, the writes of a link and
+  those of a controller, the facts.
+- **Every right is a value.** An installation makes its rights once, branded by it; a
+  transition takes the right it needs and gives the next. So a call with a spent, a stale or a
+  foreign right cannot be written, and no call refuses for a state that its caller holds.
+- **What is given is accepted at its call.** Before it there is a refusal with its owners back,
+  after it an end. The end is asked of the port by the one that holds the port, in its turn, and
+  carries what the caller laid beside the work: no identity chosen by a caller, and no stream of
+  events.
+- **The port says facts, and once each.** Whether something ended, whether something came, when to
+  look again, and that the port needs its stop. The last has no payload: what was observed goes to
+  the backend's diagnostic record ([an anomaly is an indication](../CLAUDE.md#code)).
+- **One owner.** One task holds the port and serves it; who else needs the radio asks that task,
+  by the hand-over between them.
+- **What is set up is taken down.** A stop ends each work in flight, drops nothing that its
+  caller laid, and leaves the port in the state that its start begins from. An installation ends by
+  its retirement and its release, which take every right and give the parts back.
 - **Capabilities are limits.** What a backend sends and receives (bands, rates,
   the longest aggregate, window sizes) is a constant record of its type, and a
   backend that does not do a thing says so there: one that aggregates nothing
@@ -53,9 +54,7 @@ in the CCMP header, which retries retain.
   (`oer-protocols-radio-contracts-coex`) and name each request by the port's own `Operation`
   enum; the chip family's coexistence owner maps both onto its arbitration
   below the port. There is no urgency level.
-- **Names.** `*Port` is a portable contract trait, `*Service` a portable state
-  machine that consumes ports, `*Hardware` a chip or family register seam
-  below a port.
+- **Names.** A trait of a contract that a backend fulfils is a `*Port`.
 
 Shared-PHY work (calibration, tracking, retune) is not a lifecycle operation
 of a port: it is the PHY owner's ([architecture](architecture.md#radio-system)).
