@@ -132,8 +132,8 @@ pub use contention::{
     Backoff, BackoffDraw, BackoffSource, Contention, RemainingLifetime, WindowExponent,
 };
 pub use life::{
-    Install, LiveRunning, MintSeal, PortBase, PortKey, PortPools, PortRates, RadioPort, Released,
-    Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, RoomsHome, Running,
+    Install, MintSeal, PortBase, PortKey, PortPools, PortRates, RadioPort, Released, Retired,
+    RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, RoomsHome, Running,
     StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, UnitsHome,
 };

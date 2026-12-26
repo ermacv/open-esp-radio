@@ -58,18 +58,10 @@ right!(
     Starting
 );
 right!(
-    /// The radio runs: a confirmed start or retune. The machine's half of a
-    /// run, all a stop needs; a retune takes [`LiveRunning`] with it.
+    /// The radio runs: a confirmed start or retune, and nothing else makes one. A stop and a retune take
+    /// it. Lent, it is the proof that opens the gate ([`ShutGate::open`](crate::ShutGate::open)) and
+    /// lets the data flow, whose writes of keys, agreements and rules a stopped radio would lose.
     Running
-);
-right!(
-    /// The controller's half of a run: what opens the gate
-    /// ([`ShutGate::open`](crate::ShutGate::open)), what lets the data flow, whose
-    /// writes of keys, agreements and rules a stopped radio would lose, and what asks anything
-    /// of the running radio. A confirmed start or retune gives one beside
-    /// [`Running`], and nothing else makes one: a retune takes both, so
-    /// while a retune is asked, runs or failed the gate is not opened.
-    LiveRunning
 );
 right!(
     /// A retune in progress.
@@ -147,10 +139,10 @@ impl<'id> PortKey<'id> {
         Starting { brand }
     }
 
-    /// A start is confirmed: the radio runs, the run's two halves made.
-    pub const fn started(&self, starting: Starting<'id>) -> (Running<'id>, LiveRunning<'id>) {
+    /// A start is confirmed: the radio runs.
+    pub const fn started(&self, starting: Starting<'id>) -> Running<'id> {
         let Starting { brand } = starting;
-        (Running { brand }, LiveRunning { brand })
+        Running { brand }
     }
 
     /// A start failed: the port stopped what it began, and the radio is
@@ -160,18 +152,16 @@ impl<'id> PortKey<'id> {
         Stopped { brand }
     }
 
-    /// A retune began: both halves of the run end.
-    pub const fn retune(&self, running: Running<'id>, live: LiveRunning<'id>) -> Retuning<'id> {
+    /// A retune began: the run ends.
+    pub const fn retune(&self, running: Running<'id>) -> Retuning<'id> {
         let Running { brand } = running;
-        let LiveRunning { brand: _ } = live;
         Retuning { brand }
     }
 
-    /// A retune is confirmed: the radio runs on the new channel, the run's
-    /// two halves made.
-    pub const fn retuned(&self, retuning: Retuning<'id>) -> (Running<'id>, LiveRunning<'id>) {
+    /// A retune is confirmed: the radio runs on the new channel.
+    pub const fn retuned(&self, retuning: Retuning<'id>) -> Running<'id> {
         let Retuning { brand } = retuning;
-        (Running { brand }, LiveRunning { brand })
+        Running { brand }
     }
 
     /// A retune failed: the radio does not run, until a stop.
@@ -272,8 +262,8 @@ pub enum StartPoll<'id> {
     /// Still in progress: the port wakes its caller when it may go on, which no fact says, or names
     /// the instant ([`PortWake::deadline`](crate::PortWake::deadline)).
     Pending(Starting<'id>),
-    /// The radio runs: the machine's half and the controller's.
-    Running(Running<'id>, LiveRunning<'id>),
+    /// The radio runs.
+    Running(Running<'id>),
 }
 
 /// A start that failed: the port stopped what it began before it
@@ -294,9 +284,8 @@ pub enum RetunePoll<'id> {
     /// Still in progress: the port wakes its caller when it may go on, which no fact says, or names
     /// the instant ([`PortWake::deadline`](crate::PortWake::deadline)).
     Pending(Retuning<'id>),
-    /// The radio runs on the new channel: the machine's half and the
-    /// controller's.
-    Running(Running<'id>, LiveRunning<'id>),
+    /// The radio runs on the new channel.
+    Running(Running<'id>),
 }
 
 /// A retune that failed: the radio is opened and no longer tuned, and only
@@ -401,12 +390,11 @@ pub trait RadioPort<'id>: PortBase<'id> {
     ) -> Result<StartPoll<'id>, StartFailed<'id>>;
 
     /// Begin a retune of the running radio to `channel`. The gate is shut
-    /// and stays so until the retune's end: `live` came through a request
-    /// made under the shut gate, and nothing opens it without one.
+    /// and stays so until the retune's end: it was asked under the shut gate, and what opens the gate
+    /// is `running`, lent.
     fn retune(
         &mut self,
         running: Running<'id>,
-        live: LiveRunning<'id>,
         channel: Self::Channel,
         now: oer_portable_time_values::Instant,
     ) -> Retuning<'id>;

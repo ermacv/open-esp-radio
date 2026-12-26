@@ -1,11 +1,11 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::{GatePort, LiveRunning, OpenGate, ShutGate};
+use oer_protocols_ieee80211_contracts_lower_mac::{GatePort, OpenGate, Running, ShutGate};
 // An open gate offers no opening: a shut gate does.
 pub fn open<'id, P: GatePort<'id>>(
     port: &mut P,
     shut: ShutGate<'_, 'id>,
     open: OpenGate<'_, 'id>,
-    live: &LiveRunning<'id>,
+    live: &Running<'id>,
 ) {
     let _ = (&shut, &open);
     #[cfg(ui_reject)]

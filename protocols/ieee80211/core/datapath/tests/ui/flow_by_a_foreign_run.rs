@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::life::LiveRunning;
+use oer_protocols_ieee80211_contracts_lower_mac::life::Running;
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -14,8 +14,8 @@ pub type StationEngine<'r, 'id> =
 // ui-error@+1: one or more lifetime errors were found in this item
 pub fn flows<'a, 'b>(
     engine: &mut StationEngine<'_, 'a>,
-    own: &LiveRunning<'a>,
-    foreign: &LiveRunning<'b>,
+    own: &Running<'a>,
+    foreign: &Running<'b>,
 ) {
     let _ = (own, foreign);
     // Neither brand outlives the other: rustc says one at the engine and one at the proof.

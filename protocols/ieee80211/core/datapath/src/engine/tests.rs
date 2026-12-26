@@ -17,8 +17,8 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, LiveRunning, PairwiseAt, Protection,
-    RetryStage, SupportedEdca,
+    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage,
+    SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, PortRates, TxPort, VifRole};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
@@ -605,8 +605,8 @@ impl EventSink<DataEvent> for Seen {
     }
 }
 
-/// Open the gate of `$data`, a flowing data's handle, by the controller's
-/// half of the run: the pass's rest.
+/// Open the gate of `$data`, a flowing data's handle, by the proof that the
+/// radio runs: the pass's rest.
 macro_rules! open_gate {
     ($data:expr, $around:expr) => {{
         let live = $around.live.take().expect("the radio runs");
@@ -926,8 +926,8 @@ pub(super) struct Around<'id, L: Queues, const P: usize = MODEL_PLACES> {
     pub rates: Fixed<'id>,
     pub seen: Seen,
     pub told: Controller,
-    /// The controller's half of the run.
-    pub live: Option<LiveRunning<'id>>,
+    /// The radio's run, while it runs.
+    pub live: Option<oer_protocols_ieee80211_contracts_lower_mac::Running<'id>>,
     pub draws: FixedDraws,
     pub micros: u64,
 }
@@ -937,13 +937,13 @@ type TurnOver<'t, 'id, P, G> = Turn<'t, P, (Net<G>, Fixed<'id>, Seen, Controller
 
 impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
     /// The proof that the radio runs.
-    pub const fn live(&self) -> &LiveRunning<'id> {
+    pub const fn live(&self) -> &oer_protocols_ieee80211_contracts_lower_mac::Running<'id> {
         self.live.as_ref().expect("the radio runs")
     }
 
     pub fn new(
         mut port: ModelPort<'id, L, P, Frame, L::Queue>,
-        live: LiveRunning<'id>,
+        live: oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
         net: Net<L::Grant>,
     ) -> Self {
         let rates = fixed(&port);
@@ -1091,7 +1091,7 @@ fn station<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     &'e mut StationEngineOn<'e, 'id, LENT, P, W>,
     Around<'id, StationModel, P>,
 ) {
-    let (engine, around, _, _) = station_with_radio(run, slot, budget, attempts, lifetime);
+    let (engine, around, _) = station_with_radio(run, slot, budget, attempts, lifetime);
     (engine, around)
 }
 
@@ -1105,7 +1105,6 @@ fn station_with_radio<'e, 'id, const LENT: usize, const P: usize, const W: usize
 ) -> (
     &'e mut StationEngineOn<'e, 'id, LENT, P, W>,
     Around<'id, StationModel, P>,
-    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     station_over(run, slot, budget, attempts, lifetime, &mut [])
@@ -1134,14 +1133,12 @@ pub(super) fn station_over<
 ) -> (
     &'e mut StationEngineOn<'e, 'id, LENT, P, W>,
     Around<'id, StationModel, P>,
-    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     let Running {
         port,
         data: rights,
         gate,
-        running,
         live,
         right,
     } = run;
@@ -1169,7 +1166,7 @@ pub(super) fn station_over<
         Carrying::Carrying,
         &mut around.turn(),
     );
-    (engine, around, running, right)
+    (engine, around, right)
 }
 
 /// The window of `size` MPDUs that a peer grants.
@@ -2057,8 +2054,7 @@ fn a_stop_during_a_removal_writes_nothing_and_tells_no_end() {
 fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, running, mut right) =
-            station_with_radio(run, &mut slot, 4, 2, HOUR);
+        let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
         around.net.offer(1, WmmUserPriority::UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         let _ = install_key(&mut *engine, &mut around, 1);
@@ -2072,13 +2068,17 @@ fn a_stop_during_a_key_change_drops_it_and_the_rest_shuts_the_gate() {
             "the gate rests at the radio's stop"
         );
         let seen = &mut around.seen;
-        let (_running, _live) =
-            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
+        let _live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
-            });
+            },
+        );
         assert_eq!(key_ends(&around), [] as [KeyWritten; 0]);
         assert_eq!(key_writes(&around), [] as [bool; 0]);
         assert_eq!(engine.gate.is(), GateIs::Shut);
@@ -2391,8 +2391,7 @@ fn a_link_that_ends_sends_every_waiting_msdu_home_once() {
 fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, running, mut right) =
-            station_with_radio(run, &mut slot, 4, 2, HOUR);
+        let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
         for id in 1..=3 {
             around.net.offer(id, WmmUserPriority::UP0, DESTINATION);
         }
@@ -2406,13 +2405,17 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         assert_eq!(around.net.home(), [1, 2, 3]);
         assert_eq!(around.seen.0, [Event::Lost(DataLoss::LeftBehind)]);
         let seen = &mut around.seen;
-        let (_running, live) =
-            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
-            });
+            },
+        );
         around.live = Some(live);
         assert_eq!(
             around.seen.0[1..],
@@ -2452,18 +2455,21 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
 fn halt<'id>(
     engine: &mut StationEngine<'_, 'id, 8>,
     around: &mut Around<'id, StationModel>,
-    running: oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     right: &mut oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
     let _ = stop_data!(engine, &mut around.turn());
     let seen = &mut around.seen;
-    let (_running, live) =
-        crate::model::cycle(&mut around.port, running, right, |port, stopped| {
+    let live = crate::model::cycle(
+        &mut around.port,
+        around.live.take().unwrap(),
+        right,
+        |port, stopped| {
             let EngineData::Stopped(data) = engine.data() else {
                 panic!("the data is stopped");
             };
             data.rest(stopped, port, seen);
-        });
+        },
+    );
     around.live = Some(live);
 }
 
@@ -2494,14 +2500,13 @@ fn flow_again<'id>(engine: &mut StationEngine<'_, 'id, 8>, around: &mut Around<'
 fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs_as_the_first() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, running, mut right) =
-            station_with_radio(run, &mut slot, 4, 2, HOUR);
+        let (engine, mut around, mut right) = station_with_radio(run, &mut slot, 4, 2, HOUR);
         let _ = install_key(&mut *engine, &mut around, 1);
         let _ = engine.round(&mut around.turn());
         assert!(transmit_key(engine));
         assert_eq!(key_writes(&around), [true]);
         assert_eq!(key_ends(&around), [KeyWritten::Installed]);
-        halt(&mut *engine, &mut around, running, &mut right);
+        halt(&mut *engine, &mut around, &mut right);
         assert_eq!(
             engine.parts.0.keys[0].is(),
             KeyIs::Empty,
@@ -2534,7 +2539,7 @@ where
     AccessPointModel<CLIENTS>:
         Queues<Queue = TxList<PEERS>, Grant = Grant<ModelRoom, PEERS, MSDU>> + Clients<CLIENTS>,
 {
-    let (engine, around, _, _) = access_point_with_radio(run, slot, budget);
+    let (engine, around, _) = access_point_with_radio(run, slot, budget);
     (engine, around)
 }
 
@@ -2546,7 +2551,6 @@ fn access_point_with_radio<'e, 'id, const CLIENTS: usize, const PEERS: usize, co
 ) -> (
     &'e mut ApEngine<'e, 'id, CLIENTS, PEERS, LENT>,
     Around<'id, AccessPointModel<CLIENTS>>,
-    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 )
 where
@@ -2557,7 +2561,6 @@ where
         port,
         data: rights,
         gate,
-        running,
         live,
         right,
     } = run;
@@ -2589,7 +2592,7 @@ where
         };
         let _ = free.link(client_link(client), Carrying::Carrying, &mut around.turn());
     }
-    (engine, around, running, right)
+    (engine, around, right)
 }
 
 /// What a pass costs grows with the clients that are linked and not with the places for them: with
@@ -3103,7 +3106,7 @@ fn a_client_linked_held_keeps_its_data_until_released() {
 fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
-        let (engine, mut around, running, mut right) = access_point_with_radio(run, &mut slot, 4);
+        let (engine, mut around, mut right) = access_point_with_radio(run, &mut slot, 4);
         around.net.offer(1, WmmUserPriority::UP0, CLIENT_A);
         around.net.offer(2, WmmUserPriority::UP0, CLIENT_A);
         around.port.set_air(BEST_EFFORT, Air::Hold);
@@ -3118,13 +3121,17 @@ fn an_access_points_halt_reports_its_single_unknown_once_at_the_radio_s_stop() {
             "2, laid beside it, is left behind"
         );
         let seen = &mut around.seen;
-        let (_running, live) =
-            crate::model::cycle(&mut around.port, running, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, seen);
-            });
+            },
+        );
         around.live = Some(live);
         assert_eq!(
             around.seen.0[1..],

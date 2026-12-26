@@ -18,9 +18,9 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth,
-    EdcaParameterSet, GateNow, LiveRunning, ManagementTxPlan, PhyRate, PortPools, PortRate,
-    PortWake, RadioPort, ReceiveRule, RegulatedChannel, Retired, RetryPlan, RoomsHome, RxMeta,
-    RxMetadata, Signal, StartPoll, StopFrom, StopPoll, Stopped, SupportedChannel, SupportedEdca,
+    EdcaParameterSet, GateNow, ManagementTxPlan, PhyRate, PortPools, PortRate, PortWake, RadioPort,
+    ReceiveRule, RegulatedChannel, Retired, RetryPlan, RoomsHome, Running, RxMeta, RxMetadata,
+    Signal, StartPoll, StopFrom, StopPoll, Stopped, SupportedChannel, SupportedEdca,
     SupportedFilter, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -45,7 +45,7 @@ use oer_protocols_ieee80211_core_installation::mover::{
     BssMove, Input, Move, MoveEnd, Mover, Rests, Stands,
 };
 use oer_protocols_ieee80211_core_installation::{
-    self as installation, End, Ended, Live, Permit, Request, Tell, Waited,
+    self as installation, End, Ended, Live, LiveRuns, Permit, Request, Tell, Waited,
 };
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
@@ -349,8 +349,7 @@ macro_rules! on_lanes {
                 let mut $port = Port::new(install.key, on);
                 let mut cx = Context::from_waker(Waker::noop());
                 let starting = $port.start(install.stopped, on, NOW);
-                let Ok(StartPoll::Running(running, live)) =
-                    $port.poll_start(starting, &mut cx, NOW)
+                let Ok(StartPoll::Running(running)) = $port.poll_start(starting, &mut cx, NOW)
                 else {
                     panic!("the model starts at once");
                 };
@@ -395,7 +394,7 @@ macro_rules! on_lanes {
                                 gate_right,
                                 &mut [] as &mut [FragmentContext; 0],
                             );
-                            flows!($engine, $port, &live);
+                            flows!($engine, $port, &$life.1);
 
                             let $tickets = (BssTickets::of(tickets), client_tickets, query_tickets);
                             let (tickets, client_tickets, query_tickets) = $act;
@@ -920,14 +919,13 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
                 [ApNotice::Stopped]
             );
             let starting = port.start(stopped, on, NOW);
-            let Ok(StartPoll::Running(again, live)) = port.poll_start(starting, &mut cx, NOW)
-            else {
+            let Ok(StartPoll::Running(again)) = port.poll_start(starting, &mut cx, NOW) else {
                 panic!("the model starts at once");
             };
             running = again;
             // The stop of the radio had stopped it, and the engine knew.
             assert_eq!(port.counts().tsf_stopped_twice, 0);
-            flows!(engine, port, &live);
+            flows!(engine, port, &running);
         }
         let AccessPointPermits {
             tickets,
@@ -949,10 +947,10 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
 
 /// The controller of a machine whose runs and retunes come to their end; the test lets the data flow.
 #[derive(Default)]
-struct RunEnds<'id>(Vec<LiveRunning<'id>>);
+struct RunEnds<'id>(Vec<LiveRuns<'id>>);
 
 impl<'id> RunEnds<'id> {
-    fn live(&mut self) -> LiveRunning<'id> {
+    fn permit(&mut self) -> LiveRuns<'id> {
         self.0.pop().expect("the request ended")
     }
 }
@@ -968,11 +966,12 @@ impl<'id> Parties<'id, Port<'id>> for RunEnds<'id> {
         unreachable!("nothing releases the installation");
     }
     fn tell(&mut self, _: Tell<'id>) {}
-    fn ended(&mut self, ended: Ended<'id>) {
-        let Ended::Request(Ok(End::Started), Permit::Live(Live::Running(live))) = ended else {
+    fn ended(&mut self, ended: Ended<'id>, running: Option<&Running<'id>>, _: &mut Port<'id>) {
+        let Ended::Request(Ok(End::Started), Permit::Live(Live::Running(permit))) = ended else {
             panic!("the radio runs: {ended:?}");
         };
-        self.0.push(live);
+        assert!(running.is_some(), "its end lends the proof");
+        self.0.push(permit);
     }
     fn interrupted(&mut self) {}
     fn held(&mut self, _: Waited) {}
@@ -1022,8 +1021,8 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         let mut ends = RunEnds::default();
         let run = installation::Input::Request(Request::run(live, on, None));
         let _ = drive(machine, run, &mut port, &mut ends, &mut cx, NOW);
-        let live = ends.live();
-        flows!(engine, port, &live);
+        let permit = ends.permit();
+        flows!(engine, port, machine.live(&permit).expect("the radio runs"));
 
         let start = BssCommand::Start(bss_tickets.start, facts(), BssKeys::Open);
         let _ = engine.bss(start, &mut at!(NOW));
@@ -1050,27 +1049,27 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         let bss = BssMove::new(announced, late, |to| permits(to.get()).ok_or(())).unwrap();
         let mut place = MaybeUninit::uninit();
         let mover = Mover::place(&mut place);
-        let order = Input::Order(Move::Bss(bss), Stands { live, on });
-        let (rests, _) = walk(mover, order, &mut *engine, &mut port, NOW);
+        let order = Input::Order(Move::Bss(bss), Stands { permit, on });
+        let (rests, _) = walk(mover, order, machine, &mut *engine, &mut port, NOW);
         assert!(matches!(rests, Rests::Until(Some(at)) if at == begins));
         for now in [Instant::from_micros(INTERVAL + 2), begins] {
             let _ = engine.due(&mut at!(now));
             let _ = engine.transmitted(&mut at!(now));
         }
 
-        let (rests, owed) = walk(mover, Input::Turn, &mut *engine, &mut port, begins);
+        let (rests, owed) = walk(mover, Input::Turn, machine, &mut *engine, &mut port, begins);
         assert!(matches!(rests, Rests::Until(None)));
         assert_eq!(owed, Rest::Round);
         let _ = engine.round(&mut at!(begins));
         let before = port.published().len();
-        let (rests, _) = walk(mover, Input::Turn, &mut *engine, &mut port, begins);
+        let (rests, _) = walk(mover, Input::Turn, machine, &mut *engine, &mut port, begins);
         let Rests::Retune(request) = rests else {
             panic!("the gate is shut: {rests:?}");
         };
         let retune = installation::Input::Request(request);
         let _ = drive(machine, retune, &mut port, &mut ends, &mut cx, begins);
-        let input = Input::Ended(Ok(End::Started), Permit::Live(Live::Running(ends.live())));
-        let (rests, _) = walk(mover, input, &mut *engine, &mut port, begins);
+        let input = Input::Ended(Ok(End::Started), Permit::Live(Live::Running(ends.permit())));
+        let (rests, _) = walk(mover, input, machine, &mut *engine, &mut port, begins);
         let Rests::Ended(MoveEnd::Moved {
             next_beacon: Some(next),
             stands,

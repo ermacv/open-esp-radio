@@ -140,11 +140,10 @@ pub(super) fn both<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     both_of(run, slot, bss)
 }
 
-/// The engine, what is around it, the running radio and the right to stop it.
+/// The engine, what is around it, the running radio with it, and the right to stop it.
 type Bench<'e, 'id, const LENT: usize, const P: usize, const W: usize> = (
     &'e mut BothEngine<'e, 'id, LENT, P, W>,
     Around<'id, Layout, P>,
-    oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
     oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 );
 
@@ -158,7 +157,6 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
         port,
         data: rights,
         gate,
-        running,
         live,
         right,
     } = run;
@@ -178,7 +176,7 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
     start_access_point(engine, &mut around);
     let mut data = flowing!(engine, station);
     let _ = open_gate!(data, around);
-    (engine, around, running, right)
+    (engine, around, right)
 }
 
 /// The data flows from rest.
@@ -223,7 +221,7 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
 fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
-        let (engine, around, _, _) = both(run, &mut slot);
+        let (engine, around, _) = both(run, &mut slot);
         act(engine, around);
     });
 }
@@ -1031,22 +1029,25 @@ fn both_rest_at_the_radios_stop_and_flow_again() {
     const NEW_OWN: [u8; 6] = [2, 0, 0, 0, 0, 0x39];
     running::<Layout, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<BothEngine<'_, '_>>>::uninit();
-        let (engine, mut around, radio, mut right) = both(run, &mut slot);
+        let (engine, mut around, mut right) = both(run, &mut slot);
         offer(engine, &mut around, CLIENT_A, 1..3);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 3..4);
         let _ = stop_data!(engine, &mut around.turn());
         assert_eq!(around.net.answers.len(), 0);
         let _ = engine.round(&mut around.turn());
-        around.live = None;
         let mut seen = Seen::default();
-        let (_radio, live) =
-            crate::model::cycle(&mut around.port, radio, &mut right, |port, stopped| {
+        let live = crate::model::cycle(
+            &mut around.port,
+            around.live.take().unwrap(),
+            &mut right,
+            |port, stopped| {
                 let EngineData::Stopped(data) = engine.data() else {
                     panic!("the data is stopped");
                 };
                 data.rest(stopped, port, &mut seen);
                 engine.addresses(stopped, pair(NEW_STATION, NEW_OWN));
-            });
+            },
+        );
         assert_eq!(
             seen.0,
             [Event::Lost(DataLoss::Indeterminate)],

@@ -121,18 +121,18 @@ pub(super) use commands;
 /// expanded in.
 macro_rules! radio {
     () => {
-        use oer_protocols_ieee80211_contracts_lower_mac::{GateNow, LiveRunning};
+        use oer_protocols_ieee80211_contracts_lower_mac::{GateNow, Running};
         use oer_protocols_ieee80211_core_datapath::engine::RxRefusals;
 
         /// The radio runs: the gate opens.
         pub(crate) fn opens<'id>(
             on: On<'_, '_, '_, '_, 'id>,
-            live: &LiveRunning<'id>,
+            running: &Running<'id>,
         ) -> Option<Rest> {
             let mut data = flowing(on.engine)?;
             let ((), owed) = data.gate(&mut on.ends.turn(on.port, on.now), |gate, port| {
                 if let GateNow::Shut(shut) = gate {
-                    let _open = shut.open(port, live);
+                    let _open = shut.open(port, running);
                 }
             });
             Some(owed)

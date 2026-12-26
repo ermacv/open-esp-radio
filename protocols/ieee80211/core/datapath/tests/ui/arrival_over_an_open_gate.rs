@@ -1,5 +1,5 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::life::LiveRunning;
+use oer_protocols_ieee80211_contracts_lower_mac::life::Running;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Arrival, EngineGate, EngineOfStation, Leaves,
 };
@@ -15,7 +15,7 @@ pub type StationEngine<'r, 'id> =
 // neither, and a closing gate nothing.
 pub fn moves<'id>(
     engine: &mut StationEngine<'_, 'id>,
-    live: &LiveRunning<'id>,
+    live: &Running<'id>,
     port: &mut Port<'id>,
     now: oer_portable_time_values::Instant,
 ) {

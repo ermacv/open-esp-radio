@@ -6,7 +6,7 @@ use core::mem::MaybeUninit;
 use oer_hil_services_wifi_port::{Join, Refusal, Renew};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRights, LiveRunning, Retired, RoomsHome, Station, TransmitGate,
+    AccessPoint, InterfaceRights, Retired, RoomsHome, Running, Station, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointRoom, BothAddresses, BothLayout, EitherEnd, EngineOfBoth, Peer, Rest, RoomOf,
@@ -84,8 +84,8 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
 }
 
 /// The gate is the radio's: either interface's data lends it.
-pub(crate) fn opens<'id>(on: On<'_, '_, '_, '_, 'id>, live: &LiveRunning<'id>) -> Option<Rest> {
-    as_station::opens(on, live)
+pub(crate) fn opens<'id>(on: On<'_, '_, '_, '_, 'id>, running: &Running<'id>) -> Option<Rest> {
+    as_station::opens(on, running)
 }
 
 /// The radio's, which both count in one place.

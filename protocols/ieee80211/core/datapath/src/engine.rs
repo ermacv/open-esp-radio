@@ -89,10 +89,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ClosingGate, ControlCommands,
     DataPlanePort, FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs,
     Ieee80211Capabilities, InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole,
-    KeyStays, KeyWritten, LiveRunning, NoBuffer, NotLaid, OpenGate, PLACES, PortRate, RadioLayout,
-    Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate,
-    Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender, UnitHandle,
-    VifRole,
+    KeyStays, KeyWritten, NoBuffer, NotLaid, OpenGate, PLACES, PortRate, RadioLayout,
+    Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, Running,
+    ShutGate, Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender,
+    UnitHandle, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
@@ -2057,13 +2057,13 @@ impl<
     const STAGING: usize,
 > ShutEngine<'_, 'id, S, engine!()>
 {
-    /// The radio stands on a channel as `arrival` says, and the gate opens, by the controller's half
-    /// of the run: what is on its channel goes on, and what is not rests. What it told; the round
-    /// that is owed lets the rest go.
+    /// The radio stands on a channel as `arrival` says, and the gate opens, by the proof that the
+    /// radio runs: what is on its channel goes on, and what is not rests. What it told; the round that
+    /// is owed lets the rest go.
     pub fn arrives(
         self,
         arrival: &Arrival,
-        live: &LiveRunning<'id>,
+        running: &Running<'id>,
         port: &mut P,
         now: Instant,
     ) -> (Arrived, Rest) {
@@ -2079,7 +2079,7 @@ impl<
             Arrival::Stayed => *stay,
         };
         let next_beacon = parts.radio_is(leaves, *stay, now);
-        let _: OpenGate<'_, 'id> = gate.open(port, live);
+        let _: OpenGate<'_, 'id> = gate.open(port, running);
         let arrived = Arrived {
             stay: *stay,
             next_beacon,
@@ -2603,9 +2603,9 @@ impl<
     /// an access point a stranger's too. An interface begins by its controller's command and hears
     /// nothing before it.
     ///
-    /// `_live` proves that the radio runs: what the data writes from here (a key, an agreement, a
+    /// `_running` proves that the radio runs: what the data writes from here (a key, an agreement, a
     /// rule) reaches a MAC that holds it, until the data stops, which comes before the radio's stop.
-    pub fn flows(self, _live: &LiveRunning<'id>) -> FlowingEngine<'a, engine!()> {
+    pub fn flows(self, _running: &Running<'id>) -> FlowingEngine<'a, engine!()> {
         let Self(engine) = self;
         engine.data = Data::Flowing;
         FlowingEngine(engine)

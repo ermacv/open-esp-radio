@@ -62,16 +62,16 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ControlCommands, Delivery, Facts, FrameRoom, FrameSet, FrontLength, GatePort, GroupAt,
     GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause, InstalledGroup,
     InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection, InterfaceRole, Joins,
-    Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LiveRunning, LongestAmpdu,
-    LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
-    PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
-    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Released, Rest,
-    Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running,
-    RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy,
-    SinglePpdu, SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll,
-    Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping,
-    SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender,
-    TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu, LowerMacCapabilities,
+    NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey, PortPools, PortRates,
+    PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout, RadioPort, RateSupport,
+    ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Released, Rest, Retired, RetuneCause,
+    RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead, RxMeta, Seal, Sent,
+    SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse,
+    Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe,
+    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken,
+    TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
+    ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -2236,14 +2236,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             });
         }
         self.phase = Phase::Running;
-        let (running, live) = self.key.started(starting);
-        Ok(StartPoll::Running(running, live))
+        Ok(StartPoll::Running(self.key.started(starting)))
     }
 
     fn retune(
         &mut self,
         running: Running<'id>,
-        live: LiveRunning<'id>,
         channel: Self::Channel,
         _now: Instant,
     ) -> Retuning<'id> {
@@ -2252,7 +2250,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
         self.phase = Phase::Retuning;
         self.channel = channel;
         self.program(Programmed::Channel(channel.channel()));
-        self.key.retune(running, live)
+        self.key.retune(running)
     }
 
     fn poll_retune(
@@ -2282,8 +2280,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             });
         }
         self.phase = Phase::Running;
-        let (running, live) = self.key.retuned(retuning);
-        Ok(RetunePoll::Running(running, live))
+        Ok(RetunePoll::Running(self.key.retuned(retuning)))
     }
 
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {

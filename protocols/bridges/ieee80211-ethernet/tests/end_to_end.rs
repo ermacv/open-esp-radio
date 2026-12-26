@@ -421,8 +421,7 @@ macro_rules! on_radio {
                 let mut $model = Model::new(install.key, on);
                 let mut cx = Context::from_waker(Waker::noop());
                 let starting = $model.start(install.stopped, on, NOW);
-                let Ok(StartPoll::Running(_running, live)) =
-                    $model.poll_start(starting, &mut cx, NOW)
+                let Ok(StartPoll::Running(running)) = $model.poll_start(starting, &mut cx, NOW)
                 else {
                     panic!("the model starts at once");
                 };
@@ -467,13 +466,13 @@ macro_rules! on_radio {
                 let EngineData::Rested(rested) = $engine.data() else {
                     panic!("the data rests");
                 };
-                let ((), _) = rested.flows(&live).interface::<Station<'_, '_>>().gate(
+                let ((), _) = rested.flows(&running).interface::<Station<'_, '_>>().gate(
                     &mut turn!($radio, $model, $rates),
                     |gate, port| {
                         let GateNow::Shut(shut) = gate else {
                             panic!("the gate is shut");
                         };
-                        let _open = shut.open(port, &live);
+                        let _open = shut.open(port, &running);
                     },
                 );
                 let Some(mut data) = $engine.interface::<Station<'_, '_>>() else {

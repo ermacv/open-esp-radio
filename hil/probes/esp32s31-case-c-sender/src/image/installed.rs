@@ -32,10 +32,10 @@ impl<'id> Installed<'id> {
             ..
         } = mint.into_pools();
         // The probe's own bring-up started the radio.
-        let (_running, live) = key.started(key.start(stopped));
+        let running = key.started(key.start(stopped));
         let mut port = ProbeRadio(PhantomData);
         if let GateNow::Shut(shut) = gate.now() {
-            let _open = shut.open(&mut port, &live);
+            let _open = shut.open(&mut port, &running);
         }
         Self { port, gate }
     }
