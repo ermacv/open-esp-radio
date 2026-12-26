@@ -222,7 +222,8 @@ impl<const COUNT: usize> PeerSet<COUNT> {
         Self(self.0 & !other.0)
     }
 
-    /// The places, in their order.
+    /// The places, in their order. Each step takes out the very bit that it found, so the walk ends
+    /// whatever the word holds.
     pub(crate) fn each(self) -> impl Iterator<Item = Index<COUNT>> {
         let mut left = self;
         core::iter::from_fn(move || {
@@ -334,6 +335,22 @@ pub(crate) mod tests {
         assert!(set.less(other).each().eq([0, 31].map(at)));
         assert_eq!(PeerSet::<32>::ALL.each().count(), 32);
         assert!(PeerSet::<3>::ALL.each().eq(Index::every()));
+    }
+
+    /// A walk over a full set, of a table of any size, has as many steps as the set has bits.
+    #[test]
+    fn a_walk_has_as_many_steps_as_its_set_has_bits() {
+        fn walk<const COUNT: usize>() {
+            // One step more would show a walk that goes on.
+            let steps = PeerSet::<COUNT>::ALL.each().take(COUNT + 1);
+            assert!(steps.eq(Index::every()), "{COUNT} places");
+            // Bits that no place has end it too.
+            let bits = PeerSet::<COUNT>(u32::MAX).each().take(33).count();
+            assert_eq!(bits, 32, "{COUNT} places");
+        }
+        walk::<1>();
+        walk::<5>();
+        walk::<17>();
     }
 
     #[test]
