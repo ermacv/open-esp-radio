@@ -11,7 +11,7 @@
 //! | the MAC ([`NeedsMac`]) | the MAC, its block reset, RF open; or [`NoRadio`] | a start |
 //! | a channel | tuned; or [`TuneFailed`] | the first channel, and each move |
 //! | the halted MAC's reset | the MAC at its reset, which is the reset's proof | every stop of a MAC whose core was open |
-//! | the MAC is home | noted | the end of every run |
+//! | the MAC is home, and how its run ended ([`Home`]) | noted | the end of every run |
 //!
 //! Each question has a place of its own, an exchange, so neither side has an
 //! arm for an answer or a question of another kind; and asking spends the
@@ -51,6 +51,17 @@ pub enum NoRadio {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TuneFailed;
 
+/// The MAC at rest, home from its run, and how that run ended for the port.
+#[must_use = "the MAC goes home to the session"]
+pub enum Home<M: MacPlacement = Chip> {
+    /// The run ended by its stop, or by what the session itself told the port. The PHY stays
+    /// registered, unless it failed.
+    Ended(MacAtRest<M>),
+    /// The start failed at the MAC: it did not become ready. The level above it ends with it, so the
+    /// session takes the PHY's registration down, each time, and the next start is as the first.
+    NotReady(MacAtRest<M>),
+}
+
 /// The answer to the port's question for its MAC.
 pub type Lent<M = Chip> = Result<ResetMac<M>, NoRadio>;
 /// The answer to a channel.
@@ -77,7 +88,7 @@ pub struct Link<N, M: MacPlacement = Chip> {
     mac: Exchange<NeedsMac, Lent<M>, AtomicWaker, N>,
     channel: Exchange<Ghz2_4Channel, Tuned, AtomicWaker, N>,
     reset: Exchange<HaltedMac<M>, Reset<M>, AtomicWaker, N>,
-    home: Exchange<MacAtRest<M>, (), AtomicWaker, N>,
+    home: Exchange<Home<M>, (), AtomicWaker, N>,
     asks: Latch<Asks>,
     port: N,
 }
@@ -146,7 +157,7 @@ pub struct PortLink<N: 'static, M: MacPlacement + 'static = Chip> {
     /// For the halted MAC's reset.
     pub reset: Ask<HaltedMac<M>, Reset<M>, N>,
     /// The MAC back at rest.
-    pub home: Ask<MacAtRest<M>, (), N>,
+    pub home: Ask<Home<M>, (), N>,
     /// Whether the session needs a stop.
     pub stop: StopNeeded,
 }
@@ -193,7 +204,7 @@ pub struct RunLink<N: 'static, M: MacPlacement + 'static = Chip> {
     /// A halted MAC.
     pub reset: Answers<HaltedMac<M>, Reset<M>, N>,
     /// The MAC, home.
-    pub home: Answers<MacAtRest<M>, (), N>,
+    pub home: Answers<Home<M>, (), N>,
     /// The session's indication.
     pub stop: NeedStop<N>,
 }

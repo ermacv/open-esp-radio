@@ -1331,7 +1331,10 @@ async fn serving<'e, 'id>(
     )
     .await;
     sender.retire(&mut mac, timer);
-    questions.home.call(mac.into()).await;
+    questions
+        .home
+        .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
+        .await;
     let micros = timer.now().saturating_duration_since(began).record_micros();
     match stopped {
         Stop::Asked(id) => Left::Stopped(id, micros),

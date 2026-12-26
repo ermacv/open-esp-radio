@@ -133,8 +133,8 @@ pub use contention::{
 };
 pub use life::{
     Install, LiveRunning, MintSeal, PortBase, PortKey, PortPools, PortRates, RadioPort, Retired,
-    RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed, StartFailure,
-    StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
+    RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running, StartFailed,
+    StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, UnitsHome,
 };
 pub use receive::{
     Joined, Lendable, PLACES, PlaceSet, ReceivePort, Received, Rest, RingUnits, Round, RxHead,

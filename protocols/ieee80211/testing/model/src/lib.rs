@@ -66,12 +66,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
     PortPools, PortRates, PortWake, Ppdu, Protection, Publish, Published, QueueNow, RadioLayout,
     RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, RegulatedChannel, Rest, Retired,
-    RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal, Sent, SentOf,
-    Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu, SingleResponse, Staged,
-    StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom,
-    StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs,
-    TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome,
-    ValueCommand, VifRole, Waiting,
+    RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, Running, RxHead, RxMeta, Seal,
+    Sent, SentOf, Settlement, Signal, SingleEnd, SingleOutcome, SinglePhy, SinglePpdu,
+    SingleResponse, Staged, StagedPlaces, StartFailed, StartFailure, StartPoll, Starting, Station,
+    StationHe, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedBlockAck,
+    SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped, TxContender, TxOutcome, TxPort,
+    TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
@@ -456,6 +456,8 @@ pub enum Part {
     NeedsStop,
     /// The lever: the MAC does not go idle before its reset.
     Busy,
+    /// The lever: the channel of the next move is not tuned.
+    Detuned,
     /// The lever: a start, a move and a stop answer "not yet".
     LifeHeld,
 }
@@ -465,7 +467,8 @@ pub enum Part {
 pub struct Parts(u16);
 
 impl Parts {
-    const LEVERS: u16 = Self::bit(Part::Busy) | Self::bit(Part::LifeHeld);
+    const LEVERS: u16 =
+        Self::bit(Part::Busy) | Self::bit(Part::Detuned) | Self::bit(Part::LifeHeld);
 
     const fn bit(part: Part) -> u16 {
         1 << part as u16
@@ -1564,9 +1567,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         }
     }
 
-    /// Make the next start or retune fail with `failure`.
+    /// Make the next start fail with `failure`.
     pub const fn fail_start(&mut self, failure: StartFailure) {
         self.start_failure = Some(failure);
+    }
+
+    /// Make the next retune fail: its channel is not tuned.
+    pub const fn fail_retune(&mut self) {
+        self.parts.on(Part::Detuned);
     }
 
     /// The MAC does not go idle: a move over it fails, and a stop, which waits for no idle MAC,
@@ -2237,8 +2245,14 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
             self.waits(cx);
             return Ok(RetunePoll::Pending(retuning));
         }
-        let busy = self.parts.has(Part::Busy).then_some(StartFailure::Bound);
-        if let Some(cause) = self.start_failure.take().or(busy) {
+        // The MAC goes quiet before the channel is touched.
+        let busy = self.parts.has(Part::Busy).then_some(RetuneCause::Mac);
+        let detuned = self
+            .parts
+            .has(Part::Detuned)
+            .then_some(RetuneCause::Channel);
+        if let Some(cause) = busy.or(detuned) {
+            self.parts.off(Part::Detuned);
             // The radio does not run; its stop takes it down.
             self.phase = Phase::RetuneFailed;
             return Err(RetuneFailure {

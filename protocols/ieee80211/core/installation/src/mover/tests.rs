@@ -20,7 +20,7 @@ use std::vec::Vec;
 use std::{format, println};
 
 use super::*;
-use crate::{Aim, StartFailure};
+use crate::{Aim, RetuneCause};
 use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
 use oer_protocols_ieee80211_contracts_lower_mac::{GateNow, TransmitGate};
 
@@ -218,7 +218,7 @@ impl<'id> World<'id> {
                     self.channel = to;
                     Input::Ended(Ok(End::Started), Permit::Live(Live::Running(live)))
                 } else {
-                    let why = Unreached::StartRefused(StartFailure::Phy);
+                    let why = Unreached::RetuneFailed(RetuneCause::Channel);
                     let brand = core::marker::PhantomData;
                     let stopped = Live::Stopped(crate::LiveStopped { brand });
                     Input::Ended(Err(why), Permit::Live(stopped))

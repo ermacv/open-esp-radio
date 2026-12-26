@@ -10,7 +10,8 @@ depends on the other.
 - **Its life** (`session`) never ends. The PHY is registered when the port asks
   for its MAC. Between two runs RF closes after the policy's idle time, the
   registration stays, and the sensor is off while RF is closed. The PHY goes down
-  when an operation of it failed, after the MAC is home, or when the application
+  when an operation of it failed or the run's start failed at the MAC (`Home::NotReady`),
+  after the MAC is home, or when the application
   asks the radio back (`Release`), which is looked at between runs.
 - **One run** (`Run`, whole in `serve`) is the body of Wi-Fi's level (`WifiOff::on`): RF woken
   when it was closed, a due tracking pass, the MAC's block reset and the MAC lent;
