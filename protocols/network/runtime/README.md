@@ -81,14 +81,15 @@ was still owed, and what it was granted stays its own.
 
 ## Publishing
 
-A turn's publishing takes the ready work the core lists first, one frame at a
-time, until the port has no buffer or the turn's eight frames are spent: control
+A turn's publishing first raises the ready work at the port, then fills each buffer that the port
+lends, until it lends none or the turn's eight frames are spent. The port chooses the station and the
+priority; among the works that one buffer is for the first goes that the core lists: control
 first as listed, then the sockets in turn from the one whose turn it is, one
-datagram each, which is what the core's list gives first after each frame it
-takes. The network chooses no air: a frame that is written goes in the port's queue,
+datagram each. The network chooses no air: a frame that is written goes in the port's queue,
 and the port's MAC decides when it goes and charges its attempts (for Wi-Fi,
 the station's queues per peer and TID). No await falls between a buffer and
-its answer, so a cancelled `run` leaves none unanswered.
+its answer, so a cancelled `run` leaves none unanswered. Raising walks the whole list only for a port
+that tells its works apart: one that lends for any work says so to the first.
 
 Where the core is certainly idle (`NetworkOwner::idle`), nothing is walked and
 publishing ends. The core is idle when no ARP reply, echo reply or DHCP
@@ -105,7 +106,8 @@ offers, so an offer of the turn is a running work by then.
 | written | the core commits the work; the next frame goes |
 | the work is no longer that work (`Stale`), does not fit the buffer (`SlotTooShort`), or is declined | the work ends as before; the next frame goes |
 | no buffer (`NoBuffer`) | the work stays ready and is raised at the port; publishing ends for the turn |
-| nothing is left to go | a buffer that the port lends for what was raised before goes back unused |
+| no link reaches its station (`Nowhere`) | the work ends, a datagram `Unreachable` |
+| nothing waits for whom the buffer is (`NothingWaits`) | it goes back unused |
 
 Keys are not the network's: a port whose link is down or has no key lends no buffer. The
 core's own state (an address, a neighbor, a lease) is read when each frame is
@@ -391,7 +393,7 @@ only these:
 | `told` | each end an ended chain tells (`Core::next_end`), the sockets' in the delivery and the producer's |
 | `return_batches`, `blocks_returned`, `credits_restored` | each return batch that took something (`returns_of`, in a turn or a pass of the wait), the blocks it brought home and the receive loans it gave back to the pool's account |
 | `no_credit`, `no_credit_loans` | each `NotLent::NoCredit` refusal in `NetworkOwner::take_frame`, and the loans out of the account at the refusal |
-| `materialised` | each frame `NetworkOwner::transmit` wrote whole in the port's slot, whatever the port answers |
+| `materialised` | each frame `NetworkOwner::publish` wrote whole in the port's slot, whatever the port answers |
 | `stage_ticks` | the clock between stage ends, as spans of its own unit (`Ticks`): `Intake` (link, tick, commands), `Returns` (returns, blocks given), `Receive`, `Publish` (offers, frames), `Settle` (eviction, delivery, the turn's end), and `Waiting`, a pass's return servicing |
 
 Off, a turn reads no clock and updates no counter. What it still costs is

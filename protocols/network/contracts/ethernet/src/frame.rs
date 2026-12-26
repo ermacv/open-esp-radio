@@ -2,7 +2,8 @@
 //! came where they lie.
 
 use core::task::{Context, Poll};
-use oer_protocols_ieee802_wire::Eui48;
+use oer_portable_values_bounded::bits::U8;
+use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -19,7 +20,7 @@ pub enum Answer {
     Written {
         /// Its octets, which the slot has counted.
         frame: Filled,
-        /// Whether another waits.
+        /// Whether another waits that the same buffer could have held.
         more: More,
     },
 }
@@ -36,27 +37,141 @@ pub enum More {
 /// Whether a port had a buffer to lend.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Lent {
-    /// None: every one is in use, the link is down, or nothing was raised. What was raised
+    /// None: every one is in use, no link may send now, or nothing was raised. What was raised
     /// waits, and a buffer for it wakes who registered ([`PortWakes::register`]).
     None,
     /// One, and it is answered.
     One,
 }
 
+/// How much a frame matters on its link, from 0 to 7: the priority of IEEE Std 802.1Q.
+/// Which of them goes first is the port's to say, and need not be the highest number.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Priority(U8<3>);
+
+impl Priority {
+    pub const BEST_EFFORT: Self = Self::new(U8::constant::<0>());
+
+    #[must_use]
+    pub const fn new(number: U8<3>) -> Self {
+        Self(number)
+    }
+
+    #[must_use]
+    pub const fn number(self) -> U8<3> {
+        self.0
+    }
+}
+
+/// A set of [`Priority`]s.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Priorities(u8);
+
+impl Priorities {
+    pub const NONE: Self = Self(0);
+    pub const EVERY: Self = Self(u8::MAX);
+
+    /// This set with `priority`.
+    #[must_use]
+    pub const fn with(self, priority: Priority) -> Self {
+        Self(self.0 | Self::bit(priority))
+    }
+
+    #[must_use]
+    pub const fn has(self, priority: Priority) -> bool {
+        self.0 & Self::bit(priority) != 0
+    }
+
+    /// Below eight by the priority's making.
+    const fn bit(priority: Priority) -> u8 {
+        1_u8.wrapping_shl(priority.0.get() as u32)
+    }
+}
+
+/// Whom a link of a port reaches.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Reaches {
+    /// Every station, whatever the frame's destination: a cable, or a station's access point.
+    Everyone,
+    /// This station alone: a client of an access point.
+    Station(Eui48),
+    /// Every frame to a group address: the clients of an access point together.
+    Groups,
+}
+
+impl Reaches {
+    /// Whether a frame to `destination` goes this way.
+    #[must_use]
+    pub fn has(self, destination: Eui48) -> bool {
+        match self {
+            Self::Everyone => true,
+            Self::Station(station) => station == destination,
+            Self::Groups => matches!(destination.kind(), Eui48Kind::Group(_)),
+        }
+    }
+}
+
+/// Whom a lent buffer is for: the oldest work that is [asked](Self::has) for goes in it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Asked {
+    pub reaches: Reaches,
+    pub priorities: Priorities,
+}
+
+impl Asked {
+    /// Of a port with one link and no order of its own: any work.
+    pub const ANY: Self = Self {
+        reaches: Reaches::Everyone,
+        priorities: Priorities::EVERY,
+    };
+
+    /// Whether any frame may go in the buffer.
+    #[must_use]
+    pub fn is_any(self) -> bool {
+        self == Self::ANY
+    }
+
+    /// Whether a frame to `destination` of `priority` may go in the buffer.
+    #[must_use]
+    pub fn has(self, destination: Eui48, priority: Priority) -> bool {
+        self.priorities.has(priority) && self.reaches.has(destination)
+    }
+}
+
+/// What a port says to a work that waits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Way {
+    /// It will lend a buffer for it: one that is for all of this, so whatever else waits and
+    /// belongs there need not be raised.
+    Raised(Asked),
+    /// Its one link is down. The work waits; once the link is there the port wakes who registered
+    /// ([`PortWakes::register`]), and the work is raised again.
+    Later,
+    /// No link of it reaches that station, and none is waited for: the work ends.
+    Nowhere,
+}
+
 /// The transmit half of a port: whoever waits is told by it when to write.
 ///
-/// A port keeps one bit of what waits. [`Self::raise`] and [`More::Yes`] set it, a buffer that
-/// is lent clears it. [`More::No`] clears nothing: a work raised right after it was said would be
-/// lost.
+/// A port keeps one bit of what waits for each of its links and each priority. [`Self::raise`] and
+/// [`More::Yes`] set it, a buffer that is lent for it clears it, and so does the end of the link.
+/// [`More::No`] clears nothing: a work raised right after it was said would be lost.
+///
+/// The links are the port's, and so is their table: the network names a station by its address and
+/// hears whether there is a way.
 pub trait FramePort {
-    /// Something waits to be sent. It may be said as often as one likes.
-    fn raise(&mut self);
+    /// How much a frame matters whose IP header has `dscp`; one that is not IP is
+    /// [`Priority::BEST_EFFORT`].
+    fn priority(dscp: Dscp) -> Priority;
 
-    /// Lend one free buffer to `write`, if something was raised and there is one, and take it
+    /// A frame of `priority` waits for `destination`. It may be said as often as one likes.
+    fn raise(&mut self, destination: Eui48, priority: Priority) -> Way;
+
+    /// Lend one free buffer to `write`, if there is one for something that was raised, and take it
     /// back with its answer.
     ///
     /// The buffer is lent for the call alone, so its answer is made here and nowhere else.
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent;
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent;
 
     /// End a burst of frames: one that was written may wait for this before the port acts on it.
     fn flush(&mut self) {}

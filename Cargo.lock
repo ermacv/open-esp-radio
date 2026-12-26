@@ -3443,6 +3443,7 @@ dependencies = [
 name = "oer-protocols-network-contracts-ethernet"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-values-bounded",
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-wire",
 ]

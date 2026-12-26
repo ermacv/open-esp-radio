@@ -7,13 +7,16 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use oer_hil_services_ethernet::{Give, Given, Rest, Taken, Worked, parts};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_contracts_ethernet::{Answer, FramePort, Lent, More, Slot};
+use oer_protocols_network_contracts_ethernet::{
+    Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
+};
 use oer_protocols_network_core::{
     BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeasePlace, LeaseTable,
     LeaseTime, Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, ServingMtu, TcpTerms,
     Terms, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::ip::Dscp;
 
 /// What the host leases the device: its only address, so the same in each case.
 pub const ADDRESS: Ipv4Address = Ipv4Address::new([192, 0, 2, 100]);
@@ -95,17 +98,23 @@ impl Outbox {
 }
 
 impl FramePort for Outbox {
-    fn raise(&mut self) {
-        self.raised = Raised::Something;
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> Way {
+        self.raised = Raised::Something;
+        Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         if self.raised == Raised::Nothing {
             return Lent::None;
         }
         self.raised = Raised::Nothing;
         let mut place = vec![0; LONGEST];
-        if let Answer::Written { frame, more } = write(&mut Slot::new(&mut place, None)) {
+        if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut place, None))
+        {
             place.truncate(frame.octets());
             // The host lives as long as its core, and hears every frame.
             let _heard = self.out.send(place);

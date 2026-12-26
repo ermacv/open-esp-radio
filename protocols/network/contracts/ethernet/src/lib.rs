@@ -3,10 +3,11 @@
 
 //! What a network and the port under it agree on.
 //!
-//! **A port lends, and refuses nothing.** The network says that something waits
-//! ([`FramePort::raise`]); a port with a free buffer lends it for the length of one call
-//! ([`FramePort::lend`]), in which the network writes its next frame where the device sends it
-//! from and answers what became of the buffer ([`Answer`]). So a frame is written once, a buffer
+//! **A port lends, and refuses nothing.** The network says for which station and priority something
+//! waits ([`FramePort::raise`]); the port chooses who goes next, and lends a free buffer for the
+//! length of one call ([`FramePort::lend`]), in which the network writes the oldest frame that the
+//! buffer is for ([`Asked`]) where the device sends it
+//! from, and answers what became of the buffer ([`Answer`]). So a frame is written once, a buffer
 //! cannot be kept or answered twice, and what waits lies with the network alone. A driver of a
 //! plain Ethernet device is such a port too: it lends its own buffers, as the cable of the image
 //! `hil-network` does.
@@ -23,8 +24,8 @@ mod slot;
 pub use device::{CopyReason, EthernetFrame, EthernetFrameView, LinkSnapshot};
 
 pub use frame::{
-    Answer, Class, FramePort, FrameSource, Holding, Keep, Lent, More, NeverHeld, PortWakes, Ready,
-    Taken,
+    Answer, Asked, Class, FramePort, FrameSource, Holding, Keep, Lent, More, NeverHeld, PortWakes,
+    Priorities, Priority, Reaches, Ready, Taken, Way,
 };
 pub use slot::{Filled, Held, Slot};
 

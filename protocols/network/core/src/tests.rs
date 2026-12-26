@@ -20,7 +20,9 @@ use crate::{
     NetworkClaim, NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal,
     Unsent, claim, with_local_network,
 };
-use oer_protocols_network_contracts_ethernet::{Answer, Class, FramePort, Lent, More, Slot};
+use oer_protocols_network_contracts_ethernet::{
+    Answer, Asked, Class, FramePort, Lent, More, Priority, Slot, Way,
+};
 
 const SIZE: usize = 1536;
 const BLOCKS: usize = 8;
@@ -177,11 +179,16 @@ impl oer_protocols_network_contracts_ethernet::FrameSource for Port {
 const BUFFER: usize = 2048;
 
 impl FramePort for Port {
-    fn raise(&mut self) {
-        self.raised = true;
+    fn priority(_: Dscp) -> Priority {
+        Priority::BEST_EFFORT
     }
 
-    fn lend(&mut self, write: impl FnOnce(&mut Slot<'_>) -> Answer) -> Lent {
+    fn raise(&mut self, _: Eui48, _: Priority) -> Way {
+        self.raised = true;
+        Way::Raised(Asked::ANY)
+    }
+
+    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         if !self.raised || self.faults.has(PortFault::Full) {
             return Lent::None;
         }
@@ -190,7 +197,7 @@ impl FramePort for Port {
         let (mut place, held) = self.buffer.take().unwrap_or_default();
         place.resize(room, 0);
         let mut slot = Slot::new(&mut place, held);
-        let answer = write(&mut slot);
+        let answer = write(Asked::ANY, &mut slot);
         let held = slot.held();
         if self.faults.has(PortFault::KeepsBuffer) {
             self.buffer = Some((place.clone(), held));
@@ -590,9 +597,9 @@ fn a_frame_says_whether_more_waits() {
             let _command = stack.send(at(1), &socket, peer(), block).unwrap();
         }
         stack.port_mut().answers.clear();
-        let mut next = stack.poll_demand(at(1));
+        let mut next = stack.poll_demand(at(1)).map(crate::Demand::grant);
         while let Some(demand) = next {
-            let sent = stack.transmit(at(1), demand.grant(), unproduced, |_| true, &());
+            let sent = stack.transmit(at(1), demand, unproduced, |_| true, &());
             next = sent.unwrap().goes_next;
         }
         let more: Vec<_> = stack
@@ -617,13 +624,13 @@ fn a_buffer_for_what_no_longer_waits_goes_back_unused() {
         let socket = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"gone");
         let _command = stack.send(at(1), &socket, peer(), block).unwrap();
-        stack.port_mut().faults.inject(PortFault::Full);
-        assert_eq!(send_next(stack, at(1)), Err(Unsent::NoBuffer));
+        let expected = stack.raise(at(1), |_| true, &());
+        assert!(expected.is_some());
         let _closed = stack.close(socket).unwrap();
         stack.port_mut().answers.clear();
-        stack.port_mut().faults.clear(PortFault::Full);
-        stack.nothing_waits();
-        stack.nothing_waits();
+        let mut publish = || stack.publish(at(1), None, unproduced, |_| true, &());
+        assert_eq!(publish(), Err(Unsent::NothingWaits));
+        assert_eq!(publish(), Err(Unsent::NoBuffer));
         assert_eq!(stack.port().answers, [Answer::Unused]);
     });
 }
@@ -1998,6 +2005,7 @@ mod echo;
 mod ends;
 mod idle;
 mod lending;
+mod links;
 mod materialised;
 mod prepared;
 mod produced;
