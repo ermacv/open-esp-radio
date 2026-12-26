@@ -1519,6 +1519,10 @@ pub struct StreamUnits {
     pub otherwise: u32,
     /// How the port says they were carried.
     pub carried: Carried,
+    /// MEASURE: the least and the most rate that the port says of them, in kb/s, and those of
+    /// which it says none.
+    pub kbps: Option<(u32, u32)>,
+    pub untold: u32,
 }
 
 /// Frames by the evidence the port gives of their aggregate.

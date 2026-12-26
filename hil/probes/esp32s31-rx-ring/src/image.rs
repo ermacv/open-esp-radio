@@ -1146,6 +1146,7 @@ fn take(
         Seen::Stream { .. } => {
             rate(counts, header);
             came(&mut counts.stream, header);
+            said(&mut counts.stream, header, frame);
             told(counts, header, frame);
         }
     }
@@ -1196,6 +1197,27 @@ fn told(counts: &mut Counts, header: &[u8; FRAME_AT], frame: &[u8]) {
     use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
     let vouched = received::frame(header, keeper::FrameBytes::new(frame.len()));
     counts.headers = counts.headers.saturating_add(u32::from(vouched.is_err()));
+}
+
+/// MEASURE: the rate that the port says of a `stream` frame.
+fn said(units: &mut service::StreamUnits, header: &[u8; FRAME_AT], frame: &[u8]) {
+    use oer_protocols_ieee80211_contracts_lower_mac::{Channel, RxEvidence, RxMetadata as _};
+    use oer_protocols_ieee80211_wire::{channel::ChannelWidth, power::Dbm};
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received;
+    let rate = received::frame(header, keeper::FrameBytes::new(frame.len()))
+        .ok()
+        .zip(Channel::ghz2_4(13, ChannelWidth::Mhz20).ok())
+        .map(|(frame, channel)| frame.meta(channel, Dbm::new(-90)).common().rate);
+    match rate {
+        Some(RxEvidence::HardwareObserved(rate) | RxEvidence::ProtocolValidated(rate)) => {
+            let kbps = rate.nominal_kbps();
+            units.kbps = Some(match units.kbps {
+                None => (kbps, kbps),
+                Some((least, most)) => (least.min(kbps), most.max(kbps)),
+            });
+        }
+        Some(RxEvidence::Unavailable) | None => units.untold = units.untold.saturating_add(1),
+    }
 }
 
 /// How a `stream` frame came, by its receive header: kept of the first, and
