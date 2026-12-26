@@ -95,9 +95,10 @@ slot for a caller to poll.
 **What a number is, its type says.** A rate as the vendor's schedules name it is a
 `RateCode`, whose meaning depends on the schedule's kind; a share of what was sent is a
 `SuccessShare` of 128 parts, and a threshold gives part of it back for a good signal; an
-SNR is an `Snr` in dB. **The vendor compares an SNR without its sign**, though he stores
-it with one: `Snr::vendor_octet` is the one place that does it here, so an SNR below
-zero gives the greatest margin, as in the vendor.
+SNR is an `Snr` in dB. **An SNR has its sign**, a
+departure from the vendor by the owner's word: he stores a signed octet and compares it
+without its sign, so that -1 dB reads as 255 and a link that hears nothing keeps its rate. The pair
+`rate-good` of `cargo vendor-run` shows both.
 
 ## How the rate of a frame sent alone moves
 
@@ -115,8 +116,3 @@ the vendor's as the next frame is picked, so behind a pause ours is later by tha
 pair `rate-evaluated` of [`cargo vendor-run`](../../../../../../tools/vendor/run/README.md) shows it.
 And each peer counts its evaluations, of which every fourth judges a settled record, where the
 vendor has one count for all peers. A time that never was is none, and not the zero of a boot.
-
-## Known defects
-
-- **A bad signal reads as a great one** where the ACK's SNR lies below zero: the vendor's
-  comparison without the sign, kept in `Snr::vendor_octet`.

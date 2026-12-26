@@ -125,6 +125,7 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
                 | Paired::HeAmpduLength
                 | Paired::SystimerTarget
                 | Paired::RateEvaluated
+                | Paired::RateGood
         );
         assert_eq!(pair.standing().is_none(), of_case, "{}", pair.name());
     }

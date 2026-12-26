@@ -6330,6 +6330,12 @@ code = "489c6e0366be92e2b4c6787ad782c85c4565e08a1cd5b1e2fdc12df5332f7bdf"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
+symbol = "TRC_PER_IS_GOOD"
+code = "c0a55ac4af7209f4524cfbcb51134e8e44eff3e69f5d578a47caf3dd84fde06f"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
 symbol = "he_get_min_subframe_len_dcm"
 code = "5710ea73266dba675d92b963ff061f765c1c162a72aa3acef078be10ecb1dbef"
 
@@ -6344,6 +6350,12 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "rc11GRate2SchedIdx"
 code = "bc891d5f2cf1761a6c4e8085e7bf4d3c5f5ed2a7548d398d34129034ec3e7118"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
+symbol = "rcClearCurSched"
+code = "71545bb7055d145923452cf762850fdfb84a3ef94e14f64a44f19d1c9d217c9e"
 
 [[function]]
 artifact = "libpp"
@@ -6372,6 +6384,12 @@ code = "0e320cb34bebab5cfd4fbf80f2d438487488542c6d33bc87d74fcd55421fe95c"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
+symbol = "rcLowerSched"
+code = "139fe596ba602b45848c341e1cc0012f79609626eb0ff931c49d55f391120376"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
 symbol = "rcP2P11GSchedTbl"
 code = "133a98238253f3e651b9e8bcdb17581ebcb15c58e06fefe1d19615949123883f"
 
@@ -6386,6 +6404,12 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "rcTxUpdatePer"
 code = "065587d2fd881fee572e14774bb9c8409c3876712829e1bd709cdf38ae649587"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
+symbol = "rcUpSched"
+code = "63c69b4c5c2d6db69535eec1aa0300e68a8ba32dd852f586636765cd2451ff7b"
 
 [[function]]
 artifact = "libpp"
@@ -6408,6 +6432,12 @@ code = "1de5d93f51176dccf5a45e3d2cc377531be1fbb2da767330ffc1669f8f98a1cd"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
+symbol = "rcUpdateRate"
+code = "d0c83fb8499f1c9cdfe48242d4f19c9b7a61c2acbe616bdb6a7bd61a931e4435"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
 symbol = "rcUpdateTxDone"
 code = "416433b9770e896abc03ed6c787a78820710f90d6d81e94222ca61172dca03f9"
 
@@ -6422,6 +6452,12 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "rc_get_trc"
 code = "9b6472fa6ef20647beec3721766af0bf4daa40e2ab8f2cad8af9ccf41bdbd971"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
+symbol = "rssi_margin"
+code = "275f047f795a1bf0921fa01019f559361cebe11050129fca23143fff8fbd3d87"
 
 [[function]]
 artifact = "libpp"

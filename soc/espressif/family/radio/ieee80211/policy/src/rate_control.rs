@@ -84,17 +84,6 @@ impl Snr {
     pub const fn db(self) -> i8 {
         self.0
     }
-
-    /// The octet as the vendor compares it with a rate's need: without its
-    /// sign, so that an SNR below zero reads as a great one.
-    ///
-    /// SOURCE(esp32s31): the vendor stores a signed octet
-    /// (`libpp[trc.o]::rcUpdateTxDone+0x4a..+0x4c`, before `rcUpdateAckSnr`) and
-    /// loads it without its sign (`TRC_PER_IS_GOOD+0xa`,
-    /// `rcUpdateRate+0x144`, both `lbu`); `rssi_margin` compares unsigned.
-    const fn vendor_octet(self) -> u8 {
-        self.0.cast_unsigned()
-    }
 }
 
 /// A share of what was sent, in 128 parts: the vendor's Q7.
@@ -540,6 +529,12 @@ fn trial_failed(raise_after: &mut Duration) {
 /// What the ACK's SNR has above the need of the rate, as the part of the share
 /// that a threshold gives back for it; nothing without a sample.
 ///
+/// **An SNR below zero is above no need**, a departure from the vendor by the
+/// owner's word of 2026-12-26: he stores a signed octet
+/// (`libpp[trc.o]::rcUpdateTxDone+0x4a..+0x4c`, before `rcUpdateAckSnr`), loads it
+/// without its sign (`TRC_PER_IS_GOOD+0xa`, `rcUpdateRate+0x144`, both `lbu`) and
+/// compares it so, and -1 dB is 255, far above every need.
+///
 /// SOURCE(esp32s31): complete `libpp[trc.o]::rssi_margin`, its table of 36 codes.
 const fn rssi_margin(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessShare {
     let need = match rate.get() {
@@ -559,8 +554,8 @@ const fn rssi_margin(rate: RateCode, filtered_ack_snr: Option<Snr>) -> SuccessSh
         _ => return SuccessShare::NONE,
     };
     let over = match filtered_ack_snr {
-        Some(snr) => snr.vendor_octet().saturating_sub(need),
-        None => 0,
+        Some(snr) if snr.db() > need => snr.db().saturating_sub(need).cast_unsigned(),
+        Some(_) | None => 0,
     };
     // `rssi_margin+0x38..+0x44`: the product's low octet (`andi a5, a5, 255`).
     let scaled = (over >> 1).wrapping_mul(3);

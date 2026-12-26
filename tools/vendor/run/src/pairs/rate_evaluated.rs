@@ -55,6 +55,13 @@ pub struct Case {
     pause: u32,
 }
 
+impl Case {
+    /// A controller at `index` whose ACKs have `snr`.
+    pub(super) const fn at(index: u8, snr: i8) -> Self {
+        Self { index, snr, ..GOOD }
+    }
+}
+
 /// A hundred ends, each at its first transmission, on a record of the middle.
 const GOOD: Case = Case {
     index: 5,
@@ -79,7 +86,7 @@ const BAD: Case = Case {
     ..GOOD
 };
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 21] = [
     GOOD,
     // The fastest already: what was found is forgotten all the same.
     Case { index: 0, ..GOOD },
@@ -169,6 +176,13 @@ const CASES: [Case; 20] = [
         pause: 900_000,
         ..BAD
     },
+    // A signal below the noise, and a share short of the record's threshold, 96.
+    Case {
+        snr: -1,
+        share: 90,
+        transmissions: 142,
+        ..BAD
+    },
 ];
 
 /// The pair.
@@ -188,13 +202,16 @@ pub const PAIR: Pair<Case> = Pair {
     models: super::mac_quiet::models,
     run_ours,
     answered: &[("read_hw_noisefloor", 0), ("trc_set_bf_report_rate", 0)],
-    differences: &["it is evaluated as an exchange ends, not as the next frame is picked"],
+    differences: &[
+        "it is evaluated as an exchange ends, not as the next frame is picked",
+        "an SNR below zero gives nothing of the share back",
+    ],
     expected: super::Expected::Case(expected),
 };
 
 /// The vendor's controller, its table of records and the function that finds a rate's
 /// place in it.
-const CONTROLLER: Address<Space> = Address::new(0xfff8_0000);
+pub(super) const CONTROLLER: Address<Space> = Address::new(0xfff8_0000);
 const RECORDS: Address<Space> = Address::new(0xfff7_0000);
 const PLACE_OF_RATE: Address<Space> = Address::new(0xfff6_0000);
 const RECORD_BYTES: u32 = 12;
@@ -217,7 +234,7 @@ const FIELDS: [(&str, u32, u32); 8] = [
 const INDEX: &str = "the record";
 const STANDING: &str = "its standing";
 
-fn record(index: u8) -> Option<RateScheduleRef> {
+pub(super) fn record(index: u8) -> Option<RateScheduleRef> {
     rate_schedule(
         RateScheduleKind::Dot11Ax,
         RecordIndex::try_from_byte(index)?,
@@ -228,7 +245,7 @@ const fn ago(micros: u32) -> u32 {
     NOW.wrapping_sub(micros)
 }
 
-fn given(case: Case) -> Vec<Segment> {
+pub(super) fn given(case: Case) -> Vec<Segment> {
     let records: Vec<u8> = (0..16)
         .filter_map(|index| {
             let mut octets = *record(index)?.record();
@@ -396,9 +413,19 @@ fn run_ours<'c>(
 ///    past a pause, whose own end makes it. The engine asks for a frame's plan several
 ///    times, and a question changes nothing (the architect's word, 2026-12-26).
 ///
+/// 2. **an SNR below zero gives nothing of the share back** ([`super::rate_good`], by whose
+///    reason and `SOURCE:`). The case's trial, which the vendor settles by it, is lowered.
+///
 /// The reads of the clock are the vendor's own way to the time that ours is given.
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {
     let ended = ago(case.pause);
+    if case.snr < 0 {
+        return steps(
+            case.index.saturating_add(1),
+            false,
+            [0, 0, 0, NOW, ago(case.raised), NOW, 0, 500_000],
+        );
+    }
     if ended.wrapping_sub(ago(case.evaluated)) < 125_000 && case.pause != 0 {
         return steps(
             case.index,

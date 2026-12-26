@@ -1065,10 +1065,11 @@ fn a_margin_is_three_halves_of_the_snr_over_its_reference() {
         let share = rssi_margin(RateCode::new(0x10), Some(Snr::new(snr)));
         assert_eq!(share.parts(), margin, "SNR {snr}");
     }
-    // Below zero the vendor reads the octet without its sign, 190 of -66 dB, and
-    // the product's octet wraps before the limit: (182 >> 1) * 3 is 273.
-    let share = rssi_margin(RateCode::new(0x10), Some(Snr::new(-66)));
-    assert_eq!(share.parts(), 17);
+    // Below zero it is above no need, down to the least there is.
+    for snr in [-1, -66, i8::MIN] {
+        let share = rssi_margin(RateCode::new(0x10), Some(Snr::new(snr)));
+        assert_eq!(share, SuccessShare::NONE, "SNR {snr}");
+    }
 }
 
 /// A hundred ends of one exchange each, every exchange with `retries`, a
@@ -1262,4 +1263,22 @@ fn a_share_is_good_past_a_hundred_and_past_the_record_s_threshold() {
     // MCS 7 needs 33 dB; ten more give back fifteen parts.
     assert!(!good(1, 101, Some(Snr::new(43))));
     assert!(good(1, 102, Some(Snr::new(43))));
+}
+
+/// The worst link does not keep a rate, nor raise it, by a signal that reads as a
+/// great one.
+#[test]
+fn a_signal_below_the_noise_gives_no_share_back() {
+    let record = schedule_state(crate::rate_schedule::record(RateScheduleKind::Dot11N, 5));
+    let below = Some(Snr::new(-1));
+    for share in 0..=128 {
+        assert_eq!(
+            is_good(record, SuccessShare(share), below),
+            is_good(record, SuccessShare(share), None),
+        );
+    }
+    // Worth its place at 75 parts, and held at 60 by the vendor.
+    let mut trial = judged(Standing::Trial, 5, 60);
+    trial.evaluate(at(200_000), below, None);
+    assert_eq!(trial.current_schedule.reference.index(), place(6));
 }
