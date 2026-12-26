@@ -4,7 +4,7 @@ use core::task::{Context, Poll};
 
 use oer::network::ethernet::{
     Answer, Asked, CopyReason, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
-    LinkSnapshot, LinkState, More, NeverHeld, PortWakes, Priority, Slot, Taken, Way,
+    LinkSnapshot, LinkState, More, NeverHeld, NoPlace, PortWakes, Priority, Slot, Taken, Way,
 };
 use oer::network::wire::ip::Dscp;
 use oer::network::{EthernetHeader, Eui48};
@@ -87,6 +87,13 @@ impl<W: QueueNotify, P: QueueNotify> PortWakes for HostPort<W, P> {
 
 impl<W: QueueNotify, P: QueueNotify> FrameSource for HostPort<W, P> {
     type Held = NeverHeld;
+    type CopyPlace = NoPlace;
+
+    fn take_places(&mut self, _: impl FnMut() -> Option<Self::CopyPlace>) {}
+
+    fn poll_home(&mut self, _: &mut Context<'_>, _: impl FnMut(Self::CopyPlace)) -> Poll<()> {
+        Poll::Ready(())
+    }
 
     fn take_frame(
         &mut self,

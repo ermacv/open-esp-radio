@@ -116,6 +116,7 @@ pub use block::{
     Block, BlockPlace, BlockRefused, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
     GroupsFull, NewPool, Pool, claim,
 };
+pub use block::{CopyPlaces, PlaceOfBlocks};
 pub use brand::{Brand, ImageNetwork, LocalNetwork, NetworkClaim, with_local_network};
 pub use dhcp::server::{
     LeasePlace, LeaseTable, LeaseTime, Link, NoServer, Probe, Server, ServerEvent, Serves, Serving,

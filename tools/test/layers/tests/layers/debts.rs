@@ -591,8 +591,8 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     ),
     (
         "protocols/bridges/ieee80211-ethernet/src/radio.rs::_sent",
-        1,
-        "correct: the lane has a cell for each link, unit and buffer, and an engine that lends more buffers does not build",
+        2,
+        "correct: the lane has a cell for each link, unit, copy and buffer, the way home one for each place, and an engine that lends more buffers does not build",
     ),
     (
         "protocols/ieee80211/runtime/src/installation.rs::_released",

@@ -1,9 +1,11 @@
 //! Station-owned BSS observations and candidate selection.
 
-use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_wire::scan::{ScanFrame, ScanRecord};
+use core::mem::MaybeUninit;
 
-pub const SCAN_RECORD_CAPACITY: usize = 32;
+use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::Instant;
+use oer_portable_values_bounded::Length;
+use oer_protocols_ieee80211_wire::scan::{ElementList, ScanFrame, ScanRecord};
 
 /// The scan result: its records and whether it holds every BSS heard.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -52,50 +54,76 @@ pub struct BssObservation {
     pub received_at: Option<Instant>,
 }
 
-/// Fixed-capacity BSS table owned by one radio task.
-pub struct ScanTable<const N: usize = SCAN_RECORD_CAPACITY> {
-    records: [Option<BssObservation>; N],
-    length: usize,
+/// The place of a [`ScanTable`]'s cells.
+pub struct ScanRoom<const N: usize> {
+    cells: [MaybeUninit<Cell>; N],
+    free: MaybeUninit<Cell>,
+}
+
+impl<const N: usize> ScanRoom<N> {
+    /// The room with nothing in it.
+    pub const EMPTY: Self = Self {
+        cells: [const { MaybeUninit::uninit() }; N],
+        free: MaybeUninit::uninit(),
+    };
+}
+
+/// What a cell holds: a network that was heard, or none.
+type Cell = Option<BssObservation>;
+
+/// The networks a station heard, at most `N`, in the order it heard them first.
+///
+/// A frame is decoded in the free cell, where its network stays: the cell takes the position of
+/// the network, and what lay there is the free one. So no record is copied.
+pub struct ScanTable<'r, const N: usize> {
+    /// Each cell lies where it was made, and its handle at the position of its network.
+    cells: [Occupied<'r, Cell>; N],
+    free: Occupied<'r, Cell>,
+    length: Length<N>,
     completeness: ScanCompleteness,
 }
 
-impl<const N: usize> ScanTable<N> {
-    pub const fn new() -> Self {
+impl<'r, const N: usize> ScanTable<'r, N> {
+    /// The empty table, its cells made in `room`, one after another.
+    pub fn new(room: &'r mut ScanRoom<N>) -> Self {
         Self {
-            records: [None; N],
-            length: 0,
+            cells: room.cells.each_mut().map(|cell| Occupied::fill(cell, None)),
+            free: Occupied::fill(&mut room.free, None),
+            length: Length::ZERO,
             completeness: ScanCompleteness::Complete,
         }
     }
 
     pub fn clear(&mut self) {
-        self.records.fill(None);
-        self.length = 0;
+        for cell in &mut self.cells {
+            **cell = None;
+        }
+        self.length = Length::ZERO;
         self.completeness = ScanCompleteness::Complete;
     }
 
-    /// Present observations in insertion order, excluding vacant cells.
+    /// Present observations in insertion order.
     pub fn records(&self) -> impl Iterator<Item = &ScanRecord> + Clone {
         self.observations().map(|observation| &observation.record)
     }
 
     /// Present observations with their reception times, in insertion order.
     pub fn observations(&self) -> impl Iterator<Item = &BssObservation> + Clone {
-        self.records.iter().flatten()
+        self.cells
+            .iter()
+            .take(self.length.get())
+            .filter_map(|cell| cell.as_ref())
     }
 
     /// The observation at `index`, as a [`ScanObservation`] names it;
-    /// `None` for a vacant cell or an index past the table.
+    /// `None` for an index past those that are present.
     pub fn get(&self, index: usize) -> Option<&ScanRecord> {
-        self.records
-            .get(index)?
-            .as_ref()
-            .map(|observation| &observation.record)
+        self.records().nth(index)
     }
 
     pub fn summary(&self) -> ScanSummary {
         ScanSummary {
-            records: self.length,
+            records: self.length.get(),
             completeness: self.completeness,
         }
     }
@@ -143,100 +171,76 @@ impl<const N: usize> ScanTable<N> {
         let Some(frame) = ScanFrame::parse(frame) else {
             return ScanObservation::Ignored;
         };
-        let erp = crate::association::erp_protection(frame.erp_elements());
-        let mut record = frame.into_record();
-        // A frame without a DS Parameter Set names no channel: the BSS is
-        // taken to be where the frame was heard.
-        let channel = record.ds_channel.unwrap_or(receive_channel);
-
-        for (index, existing) in self.records.iter_mut().take(self.length).enumerate() {
-            let Some(BssObservation {
-                record: existing,
-                channel: existing_channel,
-                erp: existing_erp,
-                rssi: existing_rssi,
-                received_at: existing_received_at,
-            }) = existing
-            else {
-                continue;
-            };
-            if existing.bssid == record.bssid {
-                // A BSS record is current control-plane state, not a sample
-                // selected by peak RSSI. HT/ERP protection, WMM and Operation
-                // elements can change while a BSSID remains the same. Keeping
-                // the strongest historical frame would retain stale policy
-                // indefinitely whenever a later beacon happened to be even
-                // one dB weaker.
-                //
-                // A hidden-SSID beacon is the one exception to wholesale
-                // replacement: preserve an SSID learned from a probe response
-                // while still taking every current advertised parameter from
-                // the latest complete frame.
-                if record.ssid_bytes().is_empty() && !existing.ssid_bytes().is_empty() {
-                    record.copy_ssid_from(existing);
-                }
-                if record.information_elements
-                    == oer_protocols_ieee80211_wire::scan::ElementList::Truncated
-                    && existing.information_elements
-                        == oer_protocols_ieee80211_wire::scan::ElementList::Complete
-                {
-                    // A malformed suffix cannot prove that a previously
-                    // observed security/protection element disappeared. Keep
-                    // the complete record, but retain the current signal
-                    // sample used to select among BSSIDs and this frame's
-                    // ERP decision: either its ERP elements were checked
-                    // whole, or their damage asks for protection. The next
-                    // complete frame sets it anew.
-                    if *existing_rssi == rssi && *existing_erp == erp {
-                        return ScanObservation::Duplicate { index };
-                    }
-                    *existing_rssi = rssi;
-                    *existing_erp = erp;
-                    return ScanObservation::Updated { index };
-                }
-                if *existing == record
-                    && *existing_channel == channel
-                    && *existing_erp == erp
-                    && *existing_rssi == rssi
-                    && *existing_received_at == received_at
-                {
-                    return ScanObservation::Duplicate { index };
-                }
-                *existing = record;
-                *existing_channel = channel;
-                *existing_erp = erp;
-                *existing_rssi = rssi;
-                *existing_received_at = received_at;
-                return ScanObservation::Updated { index };
-            }
-        }
-
-        if !admit(&record) {
-            return ScanObservation::Ignored;
-        }
-        let index = self.length;
-        // Every cell below `length` is occupied, so the first vacant one is
-        // `length`; there is none when the table holds `N` records.
-        let Some(vacant) = self.records.get_mut(index) else {
-            self.completeness = ScanCompleteness::Truncated;
-            return ScanObservation::Dropped;
-        };
-        *vacant = Some(BssObservation {
-            record,
-            channel,
-            erp,
+        let heard = self.free.insert(BssObservation {
+            record: ScanRecord::new(frame.bssid()),
+            channel: receive_channel,
+            erp: crate::association::erp_protection(frame.erp_elements()),
             rssi,
             received_at,
         });
-        // `index` names a cell of an array of `N` cells, so `index + 1 <= N`.
-        self.length = index.wrapping_add(1);
-        ScanObservation::Inserted { index }
-    }
-}
+        frame.decode(&mut heard.record);
+        // A frame without a DS Parameter Set names no channel: the BSS is
+        // taken to be where the frame was heard.
+        if let Some(channel) = heard.record.ds_channel {
+            heard.channel = channel;
+        }
 
-impl<const N: usize> Default for ScanTable<N> {
-    fn default() -> Self {
-        Self::new()
+        for (index, cell) in self.cells.iter_mut().take(self.length.get()).enumerate() {
+            let Some(known) = cell.as_mut() else {
+                continue;
+            };
+            if known.record.bssid != heard.record.bssid {
+                continue;
+            }
+            // A BSS record is current control-plane state, not a sample
+            // selected by peak RSSI. HT/ERP protection, WMM and Operation
+            // elements can change while a BSSID remains the same. Keeping
+            // the strongest historical frame would retain stale policy
+            // indefinitely whenever a later beacon happened to be even
+            // one dB weaker.
+            //
+            // A hidden-SSID beacon is the one exception to wholesale
+            // replacement: preserve an SSID learned from a probe response
+            // while still taking every current advertised parameter from
+            // the latest complete frame.
+            if heard.record.ssid_bytes().is_empty() && !known.record.ssid_bytes().is_empty() {
+                heard.record.copy_ssid_from(&known.record);
+            }
+            if heard.record.information_elements == ElementList::Truncated
+                && known.record.information_elements == ElementList::Complete
+            {
+                // A malformed suffix cannot prove that a previously
+                // observed security/protection element disappeared. Keep
+                // the complete record, but retain the current signal
+                // sample used to select among BSSIDs and this frame's
+                // ERP decision: either its ERP elements were checked
+                // whole, or their damage asks for protection. The next
+                // complete frame sets it anew.
+                if known.rssi == heard.rssi && known.erp == heard.erp {
+                    return ScanObservation::Duplicate { index };
+                }
+                let BssObservation { rssi, erp, .. } = known;
+                (*rssi, *erp) = (heard.rssi, heard.erp);
+                return ScanObservation::Updated { index };
+            }
+            if known == heard {
+                return ScanObservation::Duplicate { index };
+            }
+            core::mem::swap(cell, &mut self.free);
+            return ScanObservation::Updated { index };
+        }
+
+        if !admit(&heard.record) {
+            return ScanObservation::Ignored;
+        }
+        let index = self.length.get();
+        let Some(vacant) = self.cells.get_mut(index) else {
+            self.completeness = ScanCompleteness::Truncated;
+            return ScanObservation::Dropped;
+        };
+        core::mem::swap(vacant, &mut self.free);
+        self.length = self.length.increment();
+        ScanObservation::Inserted { index }
     }
 }
 
@@ -272,4 +276,4 @@ pub fn best_matching_ssid_and_security<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -89,7 +89,9 @@ beside its decoded `ScanRecord` (`scan::BssObservation`). A connect's scan
 admits a BSS into its table (16 records) only when it names the profile's
 SSID, so other networks heard on earlier channels never crowd out its own;
 a held record is updated by any frame of its BSSID. A background scan
-records every BSS.
+records every BSS. A frame is decoded in the table's free cell, where its
+network stays: what is heard of a known one takes its position, and the old
+cell is the free one, so no record is copied.
 
 **No step of the station computes a point.** Its SAE exchange
 (`join::sae::StaSaeAuthentication`, a sum that changes in the join's place)
@@ -349,9 +351,10 @@ after checking its subtype and all three header addresses.
 `StaSecurity::Personal` carries both the SAE credential and PSK PMK; AKM
 selection follows the BSS qualification.
 
-`Station::build` makes the station in the place it is lent, where it stays. It
+`Station::build` makes the station in the room it is lent (`StationRoom`), where it stays, and
+its tables beside it, each cell in its place. It
 takes the station's two places with the channel arbiter (`StationResources`)
-and returns the occupied place and the three command credits. Its
+and returns the station, which holds its place, and the three command credits. Its
 `GroupCapacity<GROUPS>` proof names how many group keys the port holds at
 once; a `const` item evaluates it, and a zero capacity fails the build, since
 any later profile may protect its link.

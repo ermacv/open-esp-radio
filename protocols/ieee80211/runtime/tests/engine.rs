@@ -305,10 +305,13 @@ struct Radio<'e, 'id> {
     fails: bool,
 }
 
+/// What a section is lent here.
+type Section<'t, 'id> = Turn<'t, Port<'id>, (Net, OneRate<'id>, Events, Controller, NoDraw)>;
+
 /// A section's turn of `$radio` over `$port`.
 macro_rules! lent {
     ($radio:expr, $port:expr) => {
-        &mut Turn {
+        &mut Section {
             port: $port,
             network: &mut $radio.net,
             rates: &mut $radio.rates,

@@ -446,6 +446,13 @@ impl PortWakes for Medium {
 impl FrameSource for Medium {
     /// The medium lends no buffer: each frame is its copy.
     type Held = oer_protocols_network_contracts_ethernet::NeverHeld;
+    type CopyPlace = oer_protocols_network_contracts_ethernet::NoPlace;
+
+    fn take_places(&mut self, _: impl FnMut() -> Option<Self::CopyPlace>) {}
+
+    fn poll_home(&mut self, _: &mut Context<'_>, _: impl FnMut(Self::CopyPlace)) -> Poll<()> {
+        Poll::Ready(())
+    }
 
     fn take_frame(
         &mut self,

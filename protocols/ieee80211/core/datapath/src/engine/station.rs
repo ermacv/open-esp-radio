@@ -16,13 +16,12 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::Occupied;
-use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffSource, FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten,
-    LinkCommands, ManagementTxPlan, NewGroup, ReceivePort, Station, StationHe, StationReceive,
-    SupportedEdca, TxContender, TxResponse, ValueCommand,
+    FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
+    ManagementTxPlan, NewGroup, ReceivePort, Station, StationHe, StationReceive, SupportedEdca,
+    TxContender, TxResponse, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
@@ -40,10 +39,9 @@ use super::keys::{EmptyKeyRoom, KeyRoom, erased};
 use super::part::{Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
 use super::radio::FrameGoes;
 use super::{
-    Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Network, Parts, PeerPlace,
-    Rates, ReceiveRule, Rest, StationLink, Told, Turn, withdraw_own,
+    Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Parts, PeerPlace, ReceiveRule,
+    Rest, StationLink, Surrounds, Turn, withdraw_own,
 };
-use crate::events::DataEvent;
 use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
 use crate::plane::{DataLink, NewLink};
@@ -671,30 +669,15 @@ pub trait StationCommanded<
 >
 {
     /// Take `command`, and let go what it lets go.
-    fn command<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn command<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         command: StationCommand<T, P::Block, P::Caps>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest;
 
     /// Do what follows a frame that ended, and what a frame waits for that a key goes before. A
     /// pump asks behind each section, before [`Self::ended`]: what is left to do.
-    fn follows<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest;
+    fn follows<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest;
 
     /// The next command that ended, with its ticket. A pump asks behind each section, until there
     /// is none.
@@ -704,29 +687,17 @@ pub trait StationCommanded<
 /// The commands of a station, taken and given by its engine, whichever other interface it has.
 macro_rules! commanded {
     () => {
-        fn command<
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
-        >(
+        fn command<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
             command: StationCommand<T, P::Block, P::Caps>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             take(self, command, turn)
         }
 
-        fn follows<
-            N: Network<P::Room, P::Lent, PEERS, MSDU>,
-            R: Rates<'id, P::Caps>,
-            E: EventSink<DataEvent>,
-            C: Told<'id, P::Lent, P::Meta, PEERS>,
-            D: BackoffSource,
-        >(
+        fn follows<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             follow(self, turn)
         }
@@ -848,11 +819,7 @@ fn take<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -865,7 +832,7 @@ fn take<
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     command: StationCommand<T, P::Block, P::Caps>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
@@ -963,11 +930,7 @@ fn told<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -980,7 +943,7 @@ fn told<
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     facts: &LinkFacts<P::Caps>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> (Done, Rest)
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
@@ -1060,11 +1023,7 @@ fn installs<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1077,7 +1036,7 @@ fn installs<
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     keys: FrameKeys,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
@@ -1130,11 +1089,7 @@ fn follow<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1146,7 +1101,7 @@ fn follow<
     const FRAMES: usize,
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
@@ -1184,11 +1139,7 @@ fn follow_frame<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1200,7 +1151,7 @@ fn follow_frame<
     const FRAMES: usize,
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
@@ -1282,11 +1233,7 @@ fn unlink<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1298,7 +1245,7 @@ fn unlink<
     const FRAMES: usize,
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
@@ -1321,11 +1268,7 @@ fn release<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1337,7 +1280,7 @@ fn release<
     const FRAMES: usize,
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> (Done, Rest)
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>

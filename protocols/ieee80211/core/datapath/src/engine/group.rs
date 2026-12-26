@@ -45,7 +45,7 @@ use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use super::{
     BackoffSource, DataEvent, DataLoss, EnginePort, EngineTx, FrontLength, Goes, Rest, Starting,
-    Turn,
+    Surrounding, Turn,
 };
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
@@ -569,11 +569,11 @@ impl<'id, P: LinkCommands<'id> + ReceivePort<'id>> EmptyGroupTxKey<'_, 'id, P> {
     /// Install `key` at once: its packet numbers begin anew, `step` apart. The group's data goes
     /// from now on, what was laid under the last key too, whose age counts from here; the round
     /// that sends it is owed.
-    pub fn install<N, R, E, C, D>(
+    pub fn install<X: Surrounding>(
         self,
         (key_id, key): (GroupKeyId, &Ccmp128Key),
         step: CcmpPacketNumberStep,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { place, last, link } = self;
         let new = || {

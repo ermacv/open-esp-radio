@@ -14,20 +14,58 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
-use oer_protocols_ieee80211_core_datapath::network::Sends as _;
+use oer_protocols_ieee80211_core_datapath::network::{Receives as _, Sends as _};
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
-    FramePort as _, FrameSource as _, LinkState, PortWakes as _, Priority, Way,
+    CopyPlace, FramePort as _, FrameSource as _, LinkState, PortWakes as _, Priority, Way,
 };
 
 use crate::{Interface, Lanes, Marks};
 
 const PREEMPTIONS: usize = 3;
 
-type Between = Lanes<ModelRoom, ModelLent, 1, 1500, 1, 1, 3, AtomicWaker, AtomicWaker>;
-type Radio =
-    crate::Radio<'static, ModelRoom, ModelLent, 1, 1500, 1, 1, 3, AtomicWaker, AtomicWaker, 0>;
-type Port = crate::Port<'static, ModelRoom, ModelLent, 1, 1500, 1, 1, 3, AtomicWaker, AtomicWaker>;
+/// A place of the network's to copy into.
+#[derive(Debug)]
+struct Place([u8; 4]);
+
+impl CopyPlace for Place {
+    const OCTETS: usize = 4;
+
+    fn octets(&mut self) -> &mut [u8] {
+        &mut self.0
+    }
+}
+
+type Between = Lanes<ModelRoom, ModelLent, Place, 1, 1500, 1, 1, 1, 5, AtomicWaker, AtomicWaker>;
+type Radio = crate::Radio<
+    'static,
+    ModelRoom,
+    ModelLent,
+    Place,
+    1,
+    1500,
+    1,
+    1,
+    1,
+    5,
+    AtomicWaker,
+    AtomicWaker,
+    0,
+>;
+type Port = crate::Port<
+    'static,
+    ModelRoom,
+    ModelLent,
+    Place,
+    1,
+    1500,
+    1,
+    1,
+    1,
+    5,
+    AtomicWaker,
+    AtomicWaker,
+>;
 
 fn placed<T>(place: T) -> &'static mut T {
     Box::leak(Box::new(place))
@@ -51,6 +89,8 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 /// it is taken: each word is made by this thread, as the checker's are.
 fn ends() -> (&'static mut Radio, &'static mut Port) {
     let lanes: &'static mut Between = placed(Lanes::new(
+        AtomicWaker::new(),
+        AtomicWaker::new(),
         AtomicWaker::new(),
         AtomicWaker::new(),
         AtomicWaker::new(),
@@ -140,4 +180,27 @@ fn what_waits_wakes_the_radio() {
 
 fn voice() -> Priority {
     crate::qos::priority(oer_protocols_ieee80211_wire::qos::WmmUserPriority::UP6)
+}
+
+/// The network gives a place and stops, while the radio looks: the place comes home, and neither
+/// sleeps on.
+#[test]
+fn a_place_that_is_given_comes_home() {
+    let mut model = loom::model::Builder::new();
+    model.preemption_bound = Some(PREEMPTIONS);
+    model.check(|| {
+        let (radio, port) = ends();
+        // Each word once by this thread.
+        port.take_places(|| Some(Place([0; 4])));
+        radio.round_begins();
+        let network = thread::spawn(move || {
+            let mut home = 0;
+            run(poll_fn(|cx| port.poll_home(cx, |_| home += 1)));
+            assert_eq!(home, 1);
+            port
+        });
+        run(poll_fn(|cx| radio.poll_end_copies(cx)));
+        let port = network.join().unwrap();
+        rest(radio, port);
+    });
 }

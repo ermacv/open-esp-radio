@@ -137,6 +137,9 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn stranger(&mut self, _: IndividualAddress) {}
 }
 
+/// What a section is lent beside the port: nobody but a controller.
+type Section<'t, 'id> = Turn<'t, Port<'id>, (Nobody, Nobody, (), Unread, Nobody)>;
+
 impl BackoffSource for Nobody {
     fn draw(&mut self) -> BackoffDraw {
         BackoffDraw(0)
@@ -225,7 +228,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         timeout: TimeUnits::new(0),
                     },
                 ));
-                let mut turn = Turn {
+                let mut turn = Section {
                     port: &mut port,
                     network: &mut Nobody,
                     rates: &mut Nobody,

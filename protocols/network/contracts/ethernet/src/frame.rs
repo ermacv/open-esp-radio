@@ -4,7 +4,7 @@
 use core::task::{Context, Poll};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
-use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind};
 
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -201,6 +201,23 @@ pub trait FrameSource: PortWakes {
     /// [`NeverHeld`] for a port that lends none.
     type Held: EthernetFrame;
 
+    /// Memory of the network's that this port copies a received frame into, where it cannot lend:
+    /// [`NoPlace`] for a port that never copies so.
+    type CopyPlace: CopyPlace;
+
+    /// Take a place from `next` for each frame that this port may still copy: it asks as long as it
+    /// has a cell for one, and a place that is given is never refused.
+    ///
+    /// The places come home by [`Self::take_frame`], written ([`Taken::Copied`]) or empty
+    /// ([`Taken::Returned`]), or by [`Self::poll_home`].
+    fn take_places(&mut self, next: impl FnMut() -> Option<Self::CopyPlace>);
+
+    /// The network stops for good: this port asks for no place any more, lets go of what came, and
+    /// gives each of its places to `home`. Ready once none is out; `cx` hears of what comes.
+    ///
+    /// It may be asked again and again, and is ready at once from then on.
+    fn poll_home(&mut self, cx: &mut Context<'_>, home: impl FnMut(Self::CopyPlace)) -> Poll<()>;
+
     /// Show the next received frame to `read`, with how the port holds it.
     /// A frame in a buffer the port may lend ([`Holding::Lendable`]) is
     /// handed over when `read` answers [`Keep::Keep`]; any other frame stays
@@ -208,7 +225,7 @@ pub trait FrameSource: PortWakes {
     fn take_frame(
         &mut self,
         read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
-    ) -> Taken<Self::Held>;
+    ) -> Taken<Self::Held, Self::CopyPlace>;
 
     /// The link now: its state and its epoch, which a new association moves.
     /// A change of it wakes what [`PortWakes::register`] registered.
@@ -246,17 +263,58 @@ impl<P: PortWakes> PortWakes for &mut P {
 
 impl<P: FrameSource> FrameSource for &mut P {
     type Held = P::Held;
+    type CopyPlace = P::CopyPlace;
+
+    fn take_places(&mut self, next: impl FnMut() -> Option<Self::CopyPlace>) {
+        P::take_places(self, next);
+    }
+
+    fn poll_home(&mut self, cx: &mut Context<'_>, home: impl FnMut(Self::CopyPlace)) -> Poll<()> {
+        P::poll_home(self, cx, home)
+    }
 
     fn take_frame(
         &mut self,
         read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
-    ) -> Taken<Self::Held> {
+    ) -> Taken<Self::Held, Self::CopyPlace> {
         P::take_frame(self, read)
     }
 
     fn link(&self) -> LinkSnapshot {
         P::link(self)
     }
+}
+
+/// Memory that a port copies a received frame's payload into.
+pub trait CopyPlace {
+    /// How many octets it has.
+    const OCTETS: usize;
+
+    /// They, all of them, for a payload that begins at the first.
+    fn octets(&mut self) -> &mut [u8];
+}
+
+/// The place of a port that copies into none: it cannot be.
+#[derive(Debug)]
+pub enum NoPlace {}
+
+impl CopyPlace for NoPlace {
+    const OCTETS: usize = 0;
+
+    fn octets(&mut self) -> &mut [u8] {
+        match *self {}
+    }
+}
+
+/// A received frame that its port copied into a place of the network's.
+#[derive(Debug)]
+pub struct CopiedFrame<C> {
+    pub destination: Eui48,
+    pub source: Eui48,
+    pub ether_type: EtherType,
+    /// Its payload's octets, from the first of the place's on.
+    pub length: usize,
+    pub place: C,
 }
 
 /// The buffer of a port that lends none: it cannot be.
@@ -289,17 +347,21 @@ pub enum Keep {
 
 /// What a look for a received frame found.
 #[derive(Debug)]
-pub enum Taken<H> {
+pub enum Taken<H, C = NoPlace> {
     /// No frame waited.
     Empty,
     /// A frame was shown, and its buffer stayed the port's.
     Read,
     /// A frame was shown and its buffer kept: the reader's now.
     Kept(H),
+    /// A frame that was not shown, for it lies in memory of the reader's own.
+    Copied(CopiedFrame<C>),
+    /// No frame, but a place that came home empty: the port has no use for it any more.
+    Returned(C),
 }
 
-impl<H> Taken<H> {
-    /// Whether a frame was there.
+impl<H, C> Taken<H, C> {
+    /// Whether something was there.
     pub const fn found(&self) -> bool {
         !matches!(self, Self::Empty)
     }

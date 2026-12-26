@@ -100,17 +100,17 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// build ([`Holds`]).
     const BUFFERS: usize;
 
-    /// The most frames to a group that wait here for an access point's group; none of a
-    /// station's network, whose access point takes them.
+    /// How many frames to an access point's group one window takes beside the one ahead: the group's
+    /// share of the air, its access point's to choose. None of a station's network, whose access
+    /// point takes them.
     ///
-    /// The composition gives it once, for the store. The engine reads it for the window after a
-    /// DTIM beacon, in which the group's frames go before the clients': all that waited goes,
-    /// so the window is as long as the store is deep.
+    /// The engine reads it for the window after a DTIM beacon, in which the group's frames go before
+    /// the clients'. **It bounds nothing that waits here**: what is more than a window takes waits in
+    /// the network for the next one, and is bounded there as every frame is.
     ///
-    /// **It is a share of the air as well.** A full frame at 1 Mbit/s takes some 12.8 ms with its
-    /// access, and a beacon interval has 102.4 ms. The window is the store and the frame ahead,
-    /// and with a DTIM in every beacon each may be full: a store of three takes half of the
-    /// interval, one of seven all of it, and the clients get nothing. A faster lowest basic
+    /// A full frame at 1 Mbit/s takes some 12.8 ms with its access, and a beacon interval has
+    /// 102.4 ms. With a DTIM in every beacon each window may be full: with three it takes half of
+    /// the interval, with seven all of it, and the clients get nothing. A faster lowest basic
     /// rate and a longer DTIM period make the share less in proportion.
     const GROUP_FRAMES: u8;
 

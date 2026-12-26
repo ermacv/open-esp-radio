@@ -2,7 +2,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::*;
 use oer_protocols_ieee80211_core_arbiter::{AbsencePlace, LeasePlace};
 use oer_protocols_ieee80211_core_datapath::engine::{STATION_COMMANDS, StationTickets};
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    StaConfig, StaTypes, Station, StationResources,
+    StaConfig, StaTypes, Station, StationResources, StationRoom,
 };
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs};
 struct Caps;
@@ -68,16 +68,16 @@ impl<'id> StaTypes for Types<'id> {
     type RxMeta = RxMeta;
 }
 fn construct<'p, 'id, const G: usize>(
-    station: &'p mut core::mem::MaybeUninit<Station<'id, Types<'id>, Caps, Callbacks>>,
+    room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, Caps, Callbacks>>,
     config: StaConfig<Caps, Callbacks>,
     place: LeasePlace<'id>,
     absence: AbsencePlace<'id>,
 ) -> (
-    oer_portable_memory_placement::Occupied<'p, Station<'id, Types<'id>, Caps, Callbacks>>,
+    oer_portable_memory_placement::Occupied<'p, Station<'p, 'id, Types<'id>, Caps, Callbacks>>,
     oer_protocols_ieee80211_core_roles_sta::machine::StaCommandCredits<'id>,
 ) {
     Station::build::<G>(
-        station,
+        room,
         config,
         StationResources {
             place,

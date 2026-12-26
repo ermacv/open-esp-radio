@@ -41,13 +41,10 @@
 use core::future::{pending, poll_fn};
 use core::task::{Context, Poll};
 use oer_portable_memory_placement::pinned;
-use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::{BackoffSource, Facts, PortWake, Signal};
-use oer_protocols_ieee80211_core_datapath::engine::{Engine, Parts, Rates, Rest, Told, Turn};
-use oer_protocols_ieee80211_core_datapath::events::DataEvent;
-use oer_protocols_ieee80211_core_datapath::network::Network;
+use oer_protocols_ieee80211_contracts_lower_mac::{Facts, PortWake, Signal};
+use oer_protocols_ieee80211_core_datapath::engine::{Engine, Parts, Rest, Surrounds, Turn};
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
 /// What the network has for the engine.
@@ -177,11 +174,7 @@ pub fn turn<
     'id: 'r,
     P,
     S,
-    N,
-    R,
-    E,
-    C,
-    D,
+    X,
     const PEERS: usize,
     const LENT: usize,
     const MSDU: usize,
@@ -192,7 +185,7 @@ pub fn turn<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     owed: Rest,
     came: Came,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, X>,
 ) -> Rest
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -200,11 +193,7 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
-    N: Network<P::Room, P::Lent, PEERS, MSDU>,
-    R: Rates<'id, P::Caps>,
-    E: EventSink<DataEvent>,
-    C: Told<'id, P::Lent, P::Meta, PEERS>,
-    D: BackoffSource,
+    X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let mut rest = Rest::Event;
     if came.port.tx.is_raised() {
