@@ -25,11 +25,14 @@ use oer_ip_espressif_wifi_mac_block::{
 
 use oer_portable_time_contracts_settle::SettleLimit;
 use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_counter::Reading;
 
 use oer_ip_espressif_wifi_mac_block::MAC_STOP_HOLD;
 
 pub use crate::radio::ieee80211::registers::phy_rate::NoiseFloor;
-use crate::radio::ieee80211::registers::{Chip, MacPlacement, StaTbttSchedule, WifiRadioRegisters};
+use crate::radio::ieee80211::registers::{
+    Chip, MacPlacement, MacTime, StaTbttSchedule, WifiRadioRegisters,
+};
 
 /// Complete identity of one hardware MAC interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -418,9 +421,8 @@ impl<M: MacPlacement> WifiMacHal<'_, M> {
         self.pac_mut().set_station_tsf(value);
     }
 
-    /// The Wi-Fi MAC local time: the free-running microsecond counter whose
-    /// readings receive timestamps carry.
-    pub fn mac_local_time(&self) -> u32 {
+    /// The Wi-Fi MAC's local time, whose readings the receive headers carry.
+    pub fn mac_local_time(&self) -> Reading<MacTime> {
         self.pac().mac_local_time().now()
     }
 

@@ -39,6 +39,7 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_counter::Reading;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Agreement, AgreementSlot, ChainKey, ControlCommands, Facts, FrontLength, GatePort, GroupSlot,
@@ -59,7 +60,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     dma::transmit::{TxInstallation, TxRoom},
     init::{MacColdSources, MacColdStartConfig},
     mac::WifiMacHal,
-    registers::MacPlacement,
+    registers::{MacPlacement, MacTime},
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     Block, Book, BuffersHome, Chain, Port as BookPort, Room,
@@ -550,8 +551,6 @@ pub struct PortParts<C: PortTypes, W: ReceiveSide> {
     hart: W::Hart,
     /// The channel of the run, or the last one's.
     channel: SupportedChannel<C::Caps>,
-    /// The instant at which the round that is open began.
-    round: Instant,
     radio: Radio<C, W>,
 }
 
@@ -585,7 +584,6 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
             clock,
             hart,
             channel,
-            round: Instant::EPOCH,
             radio: Radio::Rests(rest),
         };
         Occupied::fill(place, parts)
@@ -675,18 +673,20 @@ where
 }
 
 /// What the port says of its installation to its staging places.
-struct Heard<'p> {
+struct Heard<'p, M: MacPlacement> {
     writes: &'p LinkWrites,
     channel: Channel,
     noise: Dbm,
+    mac: WifiMacHal<'p, M>,
 }
 
-impl Reception for Heard<'_> {
+impl<M: MacPlacement> Reception for Heard<'_, M> {
     fn asks(&self, head: &RxHead) -> Asked {
         self.writes.asks(head)
     }
-    fn verified(&self, header: &RxHeader) -> RxCryptoStatus {
-        self.writes.verified(header)
+    fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
+        self.writes
+            .verified((header, began), || self.mac.mac_local_time())
     }
     fn channel(&self) -> Channel {
         self.channel
@@ -845,9 +845,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const STAGING: usize = W::STAGING;
     const RING: RingUnits = W::UNITS;
 
-    fn round_open(&mut self, _: &Sealed, now: Instant) -> usize {
-        self.parts.round = now;
-        self.parts.writes.round_opened(now);
+    fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
         self.parts.rx.open()
     }
 
@@ -856,15 +854,19 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let Some(runs) = self.parts.radio.runs() else {
             return StagedPlaces::EMPTY;
         };
+        let mac = runs.mac.access().wifi_mac_hal();
+        // Before the ring is served: what began before it lies there, or runs yet.
+        let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {
             writes: &self.parts.writes,
             channel: self.parts.channel.channel(),
-            noise: Dbm::new(runs.mac.access().wifi_mac_hal().noise_floor().dbm()),
+            noise: Dbm::new(mac.noise_floor().dbm()),
+            mac,
         };
         let served = &mut runs.served;
         let (staged, emptied) = self.parts.rx.service(served, &heard, &self.parts.hart);
-        if emptied == Emptied::Yes {
-            self.parts.writes.round_emptied(self.parts.round);
+        if let (Emptied::Yes, Some(began)) = (emptied, began) {
+            self.parts.writes.round_emptied(began);
         }
         staged
     }

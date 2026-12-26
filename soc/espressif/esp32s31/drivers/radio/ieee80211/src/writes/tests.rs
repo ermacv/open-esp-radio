@@ -401,24 +401,23 @@ fn an_ended_rule_asks_for_nothing_of_its_own() {
     });
 }
 
-/// A frame is an earlier key's from a key's removal until a round behind the longest frame's time
-/// reads the queue down to empty, whichever comes last; a key of the other kind changes nothing of
-/// it, nor one of the other interface.
+/// A frame that began behind the last removal of a key of its kind is the present key's, and every
+/// other is an earlier one's, over the turn of the counter too. The doubt ends with a round that
+/// began the longest frame's time behind the removal and read the queue down to empty; a key of the
+/// other kind changes nothing of it, nor one of the other interface.
 #[test]
-fn a_key_is_settled_by_an_empty_queue_behind_the_longest_frame() {
+fn a_frame_is_an_earlier_keys_unless_it_began_behind_the_removal() {
     use RxCryptoStatus::{
         DecryptedAndIntegrityVerified as Present, VerifiedUnderAnEarlierKey as Earlier,
     };
-    let said = |writes: &LinkWrites, to: Eui48| {
+    const LONGEST: u32 = 31_000;
+    // The counter's word is zero in these registers: so is the reading of each removal.
+    let time = Reading::<MacTime>::new;
+    let said = |writes: &LinkWrites, to: Eui48, (began, now): (u32, u32)| {
         let head = head([0x08, 0x42], [to, BSS, OTHER]);
-        writes.verified(head.header().unwrap())
+        writes.verified((head.header().unwrap(), time(began)), || time(now))
     };
-    let both = |writes: &LinkWrites| (said(writes, OURS), said(writes, Eui48::BROADCAST));
-    let at = |millis| {
-        Instant::EPOCH
-            .checked_add(Duration::from_millis(millis))
-            .unwrap()
-    };
+    let all = Eui48::BROADCAST;
     let mut writes = LinkWrites::new();
     written(|mac| {
         writes.set_receive(
@@ -428,23 +427,35 @@ fn a_key_is_settled_by_an_empty_queue_behind_the_longest_frame() {
             (member(VifRole::Station), SEALED),
         );
         writes.install_pairwise(mac, (VifRole::Station, PAIRWISE), one(BSS), &key());
-        // The first key of a link: nothing was verified before it.
-        assert_eq!(both(&writes), (Present, Present));
+        // The first key of a link: nothing was verified before it, and no clock is read.
+        assert_eq!(said(&writes, OURS, (0, 9)), Present);
+        assert!(writes.round_begins(|| panic!("no key is gone")).is_none());
         writes.remove_key(mac, VifRole::Station, PAIRWISE);
         writes.install_pairwise(mac, (VifRole::Station, PAIRWISE), one(BSS), &key());
-        assert_eq!(both(&writes), (Earlier, Present));
-        writes.round_opened(at(100));
-        // Empty, and a frame of the earlier key may run yet.
-        writes.round_emptied(at(100));
-        writes.round_opened(at(131));
-        writes.round_emptied(at(131));
-        assert_eq!(both(&writes), (Earlier, Present));
-        // Long enough, and the queue was not read to its end.
-        writes.round_opened(at(140));
-        assert_eq!(both(&writes), (Earlier, Present));
-        writes.round_emptied(at(140));
-        assert_eq!(both(&writes), (Present, Present));
-        // A removal between two rounds is counted from the next one.
+        for (began, now, expected) in [
+            // At the reading, and before it, over the counter's turn.
+            (0, 9, Earlier),
+            (u32::MAX, 9, Earlier),
+            // The time that an 802.11b frame keeps of a PPDU long ago.
+            (1 << 31, 9, Earlier),
+            (10, 9, Earlier),
+            (1, 9, Present),
+            (9, 9, Present),
+            // The first frame since the removal, more than half a turn behind it.
+            (0xc000_0000, 0xc000_0400, Present),
+        ] {
+            assert_eq!(said(&writes, OURS, (began, now)), expected, "{began} {now}");
+            assert_eq!(
+                said(&writes, all, (began, now)),
+                Present,
+                "no group key went"
+            );
+        }
+        assert_eq!(writes.round_begins(|| time(7)).map(Reading::count), Some(7));
+        writes.round_emptied(time(LONGEST));
+        assert_eq!(said(&writes, OURS, (0, 9)), Earlier, "it may run yet");
+        writes.round_emptied(time(LONGEST + 1));
+        assert_eq!(said(&writes, OURS, (0, 9)), Present);
         writes.install_group(
             mac,
             (VifRole::Station, GROUP),
@@ -452,10 +463,10 @@ fn a_key_is_settled_by_an_empty_queue_behind_the_longest_frame() {
             &key(),
         );
         writes.remove_key(mac, VifRole::Station, GROUP);
-        writes.round_emptied(at(500));
-        assert_eq!(both(&writes), (Present, Earlier));
+        assert_eq!(said(&writes, all, (0, 9)), Earlier);
+        assert_eq!(said(&writes, OURS, (0, 9)), Present);
         writes.install_pairwise(mac, (VifRole::AccessPoint, PAIRWISE), one(OTHER), &key());
         writes.remove_key(mac, VifRole::AccessPoint, PAIRWISE);
-        assert_eq!(both(&writes), (Present, Earlier));
+        assert_eq!(said(&writes, OURS, (0, 9)), Present, "the station's");
     });
 }

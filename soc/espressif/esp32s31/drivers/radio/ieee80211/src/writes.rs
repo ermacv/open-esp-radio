@@ -26,8 +26,9 @@ use oer_ip_espressif_wifi_mac_block::{
     MacRxAgreementWindow,
     registers::{dictionaries::SppAmsdu, entry_peer_control},
 };
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{Length, bits::U32};
+use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AgreementAt, ChainKey, Ieee80211Capabilities, InterfaceProtection, ReceiveFilter, ReceiveRule,
@@ -36,7 +37,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::{mac::WifiMacHal, registers::MacPlacement},
+    radio::ieee80211::{
+        mac::WifiMacHal,
+        registers::{MAC_TIME_RATE, MacPlacement, MacTime},
+    },
     types::MacInterface,
 };
 
@@ -76,33 +80,46 @@ enum Rule {
 ///
 /// The hardware takes a key as a frame begins (`HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223`), so
 /// one that began before a key's removal lands this long after it at the most.
-const LONGEST_FRAME: Duration = Duration::from_millis(31);
+const LONGEST_FRAME: Ticks<MacTime> =
+    match MAC_TIME_RATE.ticks_up(Duration::from_millis(31)).narrow() {
+        Some(ticks) => ticks,
+        None => panic!("a frame is shorter than the counter's turn"),
+    };
 
-/// Whether a frame that lies before the rounds may have been verified under a key that is gone.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What stands between a frame that the MAC opened and the keys that are installed now.
+#[derive(Clone, Copy, Debug)]
 enum Keys {
-    /// None may: no key was removed since the port read its queue down to empty.
+    /// No key was removed whose frame may lie before the rounds yet.
     Settled,
-    /// A key was removed since the last round opened.
-    Removed,
-    /// One was, before this instant.
-    Since(Instant),
+    /// One was, the last of them before this reading.
+    Removed(Reading<MacTime>),
 }
 
 impl Keys {
-    /// A round opened at `now`.
-    fn opened(&mut self, now: Instant) {
-        if *self == Self::Removed {
-            *self = Self::Since(now);
+    /// Whether a frame that began at `began`, and landed before `now`, may be a removed key's:
+    /// it is unless it began behind the reading. The two are spans from the reading, modulo the
+    /// counter's turn, and nothing is widened.
+    ///
+    /// An 802.11b frame has no time of its own: its header keeps the start of the last PPDU of
+    /// another format, never later than its own. So behind a removal one of the present key's may be
+    /// told as the earlier key's and be lost, though it was acknowledged, until a PPDU of another
+    /// format is on the air or the doubt ends. The reverse needs a time that stood for a whole turn,
+    /// some 71 minutes, and no PPDU of another format in them.
+    /// SOURCE(esp32s31): HW_WIFIMAC_RX_TIME_IS_A_PPDU_S_START_20261225.
+    fn opened(self, began: Reading<MacTime>, now: Reading<MacTime>) -> bool {
+        match self {
+            Self::Settled => false,
+            Self::Removed(at) => {
+                let behind = began.since(at);
+                behind.is_zero() || !now.since(at).reaches(behind)
+            }
         }
     }
 
-    /// The queue was read down to empty by the round that opened at `now`.
-    fn emptied(&mut self, now: Instant) {
-        if let Self::Since(removed) = *self
-            && now
-                .checked_duration_since(removed)
-                .is_some_and(|since| since > LONGEST_FRAME)
+    /// The queue was read down to empty by a round that began at `began`.
+    fn emptied(&mut self, began: Reading<MacTime>) {
+        if let Self::Removed(at) = *self
+            && !LONGEST_FRAME.reaches(began.since(at))
         {
             *self = Self::Settled;
         }
@@ -213,27 +230,46 @@ impl LinkWrites {
         }
     }
 
-    /// A round opened at `now`.
-    pub fn round_opened(&mut self, now: Instant) {
+    const fn removals(&self) -> [Keys; 4] {
+        let Self {
+            station,
+            access_point,
+        } = self;
+        [
+            station.pairwise,
+            station.group,
+            access_point.pairwise,
+            access_point.group,
+        ]
+    }
+
+    /// The MAC's time, by `now`, where a round's beginning is asked for: while a removed key's frame
+    /// may lie before the rounds ([`Self::round_emptied`]).
+    pub fn round_begins(&self, now: impl FnOnce() -> Reading<MacTime>) -> Option<Reading<MacTime>> {
+        self.removals()
+            .iter()
+            .any(|keys| matches!(keys, Keys::Removed(_)))
+            .then(now)
+    }
+
+    /// The round that began at `began` read the port's queue down to empty.
+    pub fn round_emptied(&mut self, began: Reading<MacTime>) {
         for interface in [&mut self.station, &mut self.access_point] {
-            interface.pairwise.opened(now);
-            interface.group.opened(now);
+            interface.pairwise.emptied(began);
+            interface.group.emptied(began);
         }
     }
 
-    /// The round that opened at `now` read the port's queue down to empty.
-    pub fn round_emptied(&mut self, now: Instant) {
-        for interface in [&mut self.station, &mut self.access_point] {
-            interface.pairwise.emptied(now);
-            interface.group.emptied(now);
-        }
-    }
-
-    /// What a checked MIC of the frame `header` says of the keys installed now: that a key of its
-    /// kind and its interface was removed lately is all that is known, and the frame is said to be
-    /// an earlier key's then, as the contract asks of a port that cannot tell. A key that is
-    /// installed where none was removed makes no frame doubtful: nothing was verified before it.
-    pub fn verified(&self, header: &RxHeader) -> RxCryptoStatus {
+    /// What a checked MIC of the frame `header`, which began at `began`, says of the keys installed
+    /// now: it is an earlier key's where it began before the last removal of a key of its kind and
+    /// its interface. The hardware takes a key as a frame begins
+    /// (`HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223`). `now` reads the MAC's time, and only behind
+    /// a removal.
+    pub fn verified(
+        &self,
+        (header, began): (&RxHeader, Reading<MacTime>),
+        now: impl FnOnce() -> Reading<MacTime>,
+    ) -> RxCryptoStatus {
         let group = IndividualAddress::new(header.receiver).is_none();
         let of = |interface: &Interface| {
             let addressed = match interface.rule {
@@ -248,9 +284,17 @@ impl LinkWrites {
                 (true, false) => interface.pairwise,
             }
         };
-        match (of(&self.station), of(&self.access_point)) {
-            (Keys::Settled, Keys::Settled) => RxCryptoStatus::DecryptedAndIntegrityVerified,
-            _ => RxCryptoStatus::VerifiedUnderAnEarlierKey,
+        let earlier = match (of(&self.station), of(&self.access_point)) {
+            (Keys::Settled, Keys::Settled) => false,
+            (station, access_point) => {
+                let now = now();
+                station.opened(began, now) || access_point.opened(began, now)
+            }
+        };
+        if earlier {
+            RxCryptoStatus::VerifiedUnderAnEarlierKey
+        } else {
+            RxCryptoStatus::DecryptedAndIntegrityVerified
         }
     }
 
@@ -329,7 +373,8 @@ impl LinkWrites {
         mac.clear_ccmp_entry(entries::entry(role, at));
         let interface = self.interface(role);
         interface.keys = interface.keys.decrement();
-        *interface.removed(at) = Keys::Removed;
+        // Read behind the write: a frame that began under the key began no later.
+        *interface.removed(at) = Keys::Removed(mac.mac_local_time());
         if interface.rule == Rule::Off {
             self.end_cipher(mac, role);
         }

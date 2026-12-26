@@ -16,12 +16,14 @@ use core::marker::PhantomData;
 use oer_ip_espressif_wifi_mac_block::receive::FLOOR;
 use oer_portable_memory_dma::arena::{Arena, Beyond, Brand, Handle, HandleSet, Held, Home, Loan};
 use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_counter::Reading;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     PLACES, PlaceSet, Rest, RxCryptoStatus, RxEvidence, RxHead, RxHeader, Signal, Staged,
     StagedPlaces, Taken,
 };
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacTime;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, FrameBytes, Place};
 
 use crate::{
@@ -42,8 +44,9 @@ pub enum Asked {
 pub trait Reception {
     /// Whether the interfaces' rules ask for the frame `head`.
     fn asks(&self, head: &RxHead) -> Asked;
-    /// What a checked MIC of the frame `header` says of the keys installed now.
-    fn verified(&self, header: &RxHeader) -> RxCryptoStatus;
+    /// What a checked MIC of the frame `header`, which began at `began`, says of the keys installed
+    /// now.
+    fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus;
     /// The channel received on.
     fn channel(&self) -> Channel;
     /// The noise floor received over.
@@ -441,7 +444,7 @@ fn read(
     }
     let crypto = match (&head, vouched.mic) {
         (RxHead::Frame(header), Mic::Checked) if header.control.protected() => {
-            RxEvidence::HardwareObserved(reception.verified(header))
+            RxEvidence::HardwareObserved(reception.verified(header, vouched.began()))
         }
         // A MIC cut from a frame that says it had none.
         (_, Mic::Checked) => return Err(Why::LENGTH),
