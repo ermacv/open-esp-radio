@@ -405,7 +405,9 @@ impl EventSink<DataEvent> for Told {
             DataEvent::DataLost(_) => self.lost = self.lost.saturating_add(1),
             DataEvent::AggregateSettled(settled) => self.aggregate = Some(settled),
             DataEvent::BlockAckStartsAhead { frames, .. } => self.before_start = frames,
-            DataEvent::MsduRefused(_) | DataEvent::BlockAckOverstated { .. } => {}
+            DataEvent::AloneSettled { .. }
+            | DataEvent::MsduRefused(_)
+            | DataEvent::BlockAckOverstated { .. } => {}
         }
     }
 }

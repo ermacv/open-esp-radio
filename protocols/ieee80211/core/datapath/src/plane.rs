@@ -59,12 +59,13 @@ use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{QueueId, QueueSet, TxList};
 use crate::record::{
-    Attempt, Believes, Ended, EngineTx, Frame, Holds, LinkSerial, Miss, NextWindow, OwnReads,
-    PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, engaged, expired,
+    Attempt, Believes, Ended, EngineTx, Frame, GivenUp, Holds, LinkSerial, Miss, NextWindow,
+    OwnReads, PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, engaged, expired,
     publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
 };
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
@@ -76,14 +77,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
     ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, RetryPlan, Seal, SingleOutcome, SinglePpdu, Station, SupportedEdca,
-    TxResponse, TxStage, VifRole, Waiting, WindowExponent,
+    RemainingLifetime, RetryPlan, Seal, SinglePpdu, Station, SupportedEdca, TxResponse, TxStage,
+    VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
 };
-use oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RatePeer};
 use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
     management, qos::AcAdmission, rate_control::BlockAckTally,
@@ -731,7 +732,7 @@ impl<X> Linked<X> {
                     What::Own(..) => tell(own::left(&record)),
                 }
                 self.passed(queue.tid(), record.sequence.wrapping_add(1));
-                return Attempt::Dropped;
+                return Attempt::Dropped(GivenUp::Unheard);
             }
             Published::Nothing => {}
         }
@@ -743,18 +744,22 @@ impl<X> Linked<X> {
                 return Attempt::Waits;
             }
         };
+        let mut given_up = GivenUp::Unheard;
         // No chain of the category is out, so the head is the oldest that
         // waits, and every number of the TID before it left the port settled:
         // the one after it is the oldest the window can still wait for.
         if let Some(record) = port.withdraw(queue.list()) {
             match record.what {
-                What::Msdu(_) => report(events, || DataEvent::DataLost(loss)),
+                What::Msdu(tries) => {
+                    report(events, || DataEvent::DataLost(loss));
+                    given_up = GivenUp::of(loss, tries);
+                }
                 // It is none of the network's: its writer is told.
                 What::Own(..) => tell(own::left(&record)),
             }
             self.passed(queue.tid(), sequence.wrapping_add(1));
         }
-        Attempt::Dropped
+        Attempt::Dropped(given_up)
     }
 
     /// Lend the head of `queue` to `write`, as [`Self::rewrite`] each frame.
@@ -999,13 +1004,18 @@ pub struct AggregateRates<'c, K> {
     pub rate: AmpduRate<'c, K>,
 }
 
-/// What one chain's end teaches the peer's rate controller, in the outcome form it
-/// reads: a single MPDU's with its ACK evidence `A`, or an A-MPDU's with
+/// What a chain's end teaches the peer's rate controller, in the form it
+/// reads: a single MPDU's that left with it, with its ACK evidence `A`, or an A-MPDU's with
 /// its BlockAck evidence `B` and tally.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RateLesson<A, B, D> {
-    /// A single MPDU of the network's data ended.
-    Single(SingleOutcome<A, D>),
+    /// An MPDU of the network's data that went alone left.
+    Single {
+        /// How often it was on the air alone.
+        attempts: NonZeroU16,
+        /// How it left.
+        left: AloneLeft<A>,
+    },
     /// An A-MPDU of the network's data ended.
     Aggregate {
         /// Its subframes and those the BlockAck acknowledged.
@@ -1644,7 +1654,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                 }
             });
             if rewritten == Rewritten::Lost {
-                return Attempt::Dropped;
+                return Attempt::Dropped(GivenUp::Unheard);
             }
         }
         linked.publish_head(port, air, queue.id(), (order, given), starting, events)

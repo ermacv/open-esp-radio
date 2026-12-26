@@ -846,9 +846,11 @@ window and owes a BlockAckReq. The debt lies in the window (`TxWindow`), marked 
 function that moves a window past a
 dropped frame, which a settlement, a withdrawal at publication and a key
 change (`DataPlane::rehead`) call; the engine writes it. The
-end's `RateLesson` is what the peer's rate controller learns from (`RateControl::alone_settled`,
-`RateControl::aggregate_settled`), and `Ended::cost` is what the attempt
-cost.
+end's `RateLesson` is what the peer's rate controller learns from (`RateControl::alone_left`,
+`RateControl::aggregate_settled`): an aggregate's at each of its ends, a frame's that goes alone once,
+as it leaves, with all its attempts that were on the air. One given up by its plan or its time as its turn
+came again teaches there (`Attempt::Dropped`). `DataEvent::AloneSettled` tells each end of a frame alone, and `Ended::cost`
+is what the attempt cost.
 **What the engine writes itself** is owed by a state of its own, a reply by the receive
 agreements and a BlockAckReq by the plane's window, and no controller hears of it; an ADDBA
 Request by its controller's `Ask`, and a Null by its `Is`, whose ends they are. An interface

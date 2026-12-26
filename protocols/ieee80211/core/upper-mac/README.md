@@ -17,10 +17,11 @@ decisions leave as values, and nothing waits.
 
 `RateControl` is told a `NonZeroU16` transmission count with `MpduOutcome`
 for an ordinary MPDU, or a checked `BlockAckTally` for an aggregate. A tally
-cannot contain zero attempts or more acknowledgements than attempts. What of a
-settled outcome is such a lesson is read in one place, the contract's own
-`alone_settled` and `aggregate_settled`: an attempt that never went on the air, and an
-end that says nothing of the channel, teach nothing. Every controller
+cannot contain zero attempts or more acknowledgements than attempts. What is such
+a lesson is read in one place, the contract's own `alone_left` and `aggregate_settled`: an MPDU
+sent alone teaches once, as it leaves its queue, delivered (`AloneLeft::Delivered`) or given up by its
+plan or its time (`AloneLeft::GivenUp`), with all its transmissions that were on the air; an aggregate
+teaches at each of its ends that says something of the channel. Every controller
 takes both; a link without aggregates never has their lesson.
 
 A controller lies in the data engine's link of its peer: it is made with the link (`RateControl::new`)

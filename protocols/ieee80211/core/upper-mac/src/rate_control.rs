@@ -12,8 +12,8 @@ use core::num::NonZeroU16;
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AckSnr, AggregateEnd, AggregateOutcome, BlockAckSnr, LinkMetric, RateSample, RateSupport,
-    RetryPlan, SingleOutcome, Snr, SnrSample, TxOutcome, Width,
+    AckSnr, AggregateEnd, AggregateOutcome, BlockAckSnr, LinkMetric, RateSupport, RetryPlan,
+    SingleResponse, Snr, SnrSample, TxOutcome, Width,
 };
 use {crate::phy_mode::PeerFormat, oer_protocols_ieee80211_wire::phy::PhyRate};
 
@@ -100,18 +100,27 @@ pub enum SoundingReport {
     Ofdm6M,
 }
 
+/// How an MPDU that went alone left its queue, with the evidence `A` of its answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AloneLeft<A> {
+    /// Delivered: this answered it, or it asked for no answer.
+    Delivered(SingleResponse<A>),
+    /// Given up: the transmissions of its plan or its time ran out.
+    GivenUp,
+}
+
 /// The rates of the network's data to one linked peer: made with the link and ended
 /// with it.
 ///
-/// - **Being asked changes nothing.** A rate moves at the end of an exchange and
-///   nowhere else.
+/// - **Being asked changes nothing.** A rate moves as an MPDU sent alone leaves, at the end of
+///   an aggregate, and nowhere else.
 /// - **It is asked with the width that may go now**, which is a fact of the moment
 ///   and none of the link: the channel and the network's rules may leave 20 MHz to a
 ///   link made at 40. The answer has the same MCS at either.
 /// - **Every controller learns of aggregates**, that of a link without them too: such
 ///   a link's lessons never come, and nothing has to refuse them.
 ///
-/// What an end teaches is read here once, for every policy ([`Self::alone_settled`],
+/// What an end teaches is read here once, for every policy ([`Self::alone_left`],
 /// [`Self::aggregate_settled`]).
 ///
 /// A zero-count observation cannot reach a controller:
@@ -170,7 +179,7 @@ pub trait RateControl: Sized + 'static {
     /// The profile of the peer's sounding reports.
     fn report(&self) -> SoundingReport;
 
-    /// A data MPDU's exchange ended at `now` after `attempts` transmissions, with
+    /// A data MPDU sent alone left at `now` after `attempts` transmissions, all of them, with
     /// `outcome` and the response's SNR where it was measured.
     fn alone_ended(
         &mut self,
@@ -184,18 +193,19 @@ pub trait RateControl: Sized + 'static {
     /// where it was measured.
     fn aggregate_ended(&mut self, now: Instant, tally: BlockAckTally, snr: Option<Snr>);
 
-    /// What the settled `outcome` of an MPDU sent alone teaches. One that never went on
-    /// the air, or whose end is not known or says nothing of the channel, teaches nothing.
-    fn alone_settled<A: AckSnr, D>(&mut self, now: Instant, outcome: &SingleOutcome<A, D>) {
-        let (outcome, snr) = match outcome.rate_sample() {
-            Some(RateSample::Acked(ack)) => (MpduOutcome::Acknowledged, measured(ack.snr_sample())),
-            // A frame that solicited no response went out, which is all it asked for.
-            Some(RateSample::Unsolicited) => (MpduOutcome::Acknowledged, None),
-            Some(RateSample::Unanswered) => (MpduOutcome::Unacknowledged, None),
-            None => return,
+    /// What an MPDU sent alone teaches, once, as it leaves its queue at `now` so: `attempts` are
+    /// those of its transmissions alone in which it was on the air. One that never was teaches
+    /// nothing, and so does one that left for a reason of the engine's.
+    fn alone_left<A: AckSnr>(&mut self, now: Instant, attempts: NonZeroU16, left: &AloneLeft<A>) {
+        let (outcome, snr) = match left {
+            AloneLeft::Delivered(
+                SingleResponse::Ack(ack) | SingleResponse::BlockAck { ack, .. },
+            ) => (MpduOutcome::Acknowledged, measured(ack.snr_sample())),
+            // It went out, which is all it asked for.
+            AloneLeft::Delivered(SingleResponse::Unsolicited) => (MpduOutcome::Acknowledged, None),
+            AloneLeft::GivenUp => (MpduOutcome::Unacknowledged, None),
         };
-        // A port sends an MPDU once a publication.
-        self.alone_ended(now, NonZeroU16::MIN, outcome, snr);
+        self.alone_ended(now, attempts, outcome, snr);
     }
 
     /// What the settled `outcome` of an A-MPDU teaches, `tally` its MPDUs that went and
