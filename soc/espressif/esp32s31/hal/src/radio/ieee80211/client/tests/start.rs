@@ -145,13 +145,14 @@ fn walker_enable<P: Placement>(walker: &mut RxDma<P>, enable: WalkerEnable) {
     });
 }
 
-/// `mac_rxbuf_init`: its four words, a fence, and the whole BASE, a fence behind it.
+/// `mac_rxbuf_init`: its four words, the first two the image's DMA memory
+/// ([`DMA_MEMORY`](crate::radio::ieee80211::registers::journal::DMA_MEMORY)), a fence, and the whole BASE, a fence behind it.
 fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
     walker.modify_rx_descriptor_upper_limit(|w| {
-        w.set_offset(U32::constant::<0x7_ffff>());
+        w.set_offset(U32::constant::<0x1_f2ff>());
     });
     walker.modify_rx_descriptor_lower_limit(|w| {
-        w.set_offset(U32::constant::<4>());
+        w.set_offset(U32::constant::<0x5100>());
     });
     walker.modify_rx_descriptor_high_window::<DmaWindow>(|w| {
         w.set_address_high_prefix();

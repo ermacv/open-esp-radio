@@ -276,7 +276,10 @@ render refuses a DMA output anywhere else. A pointer that keeps only the low
 bits of an address reads zero there as none: the register model refuses such
 a pointer when its memory crosses the bits it does not keep, so only that
 memory's first address can read so, and the script asserts that each DMA
-output begins past its region's origin. The runtime link
+output begins past its region's origin. It asserts as well that nothing but DMA outputs lies
+between the first of them and the last: the Wi-Fi MAC is held to that one span
+(`Limits` of its unit), which the runtime reads from the link and hands over with the
+MAC's registers. The runtime link
 uses `--orphan-handling=error`, so a mistyped section name cannot leave a
 static unplaced. A storage that publishes its own addresses
 binds from a placed value: the receive ring's descriptor table, which the

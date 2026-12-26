@@ -45,6 +45,8 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu, spi_mem_s, spi1_mem_s,
 };
 
+use oer_ip_espressif_wifi_mac_block::receive::Limits;
+
 use crate::{
     peripherals::{
         cache_counters::CacheCounters,
@@ -322,10 +324,12 @@ impl Root {
     /// The family adoption driver consumes these owners; staged images use
     /// it through the platform-runtime runner. Cold boot is never repeated.
     ///
-    /// `speaks` is where the console's writer goes on from: the bootstrap spoke before it.
+    /// `speaks` is where the console's writer goes on from: the bootstrap spoke before it. `dma` is
+    /// the image's whole DMA memory, as its link gives it: the MAC is held to it.
     pub fn into_runtime(
         self,
         speaks: oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks,
+        dma: core::ops::Range<usize>,
     ) -> oer_soc_espressif_family_boot::adoption::Owners<RuntimePort> {
         // Every part the runtime does not take is named here, with who left it as it
         // is. To let one go writes nothing: what ran runs on, and no code reaches its
@@ -567,18 +571,21 @@ impl Root {
                     command_port: spi1_flash,
                 },
                 cache: L1Cache::new(cache_boot),
-                radio: RadioHardware::new(RadioPartitions::compose(RadioParts {
-                    wifi_mac,
-                    wifi_mac_interface,
-                    wifi_rx_dma,
-                    mac_local_time,
-                    radio_phy,
-                    coexistence,
-                    shared_radio,
-                    analog_bus,
-                    temperature_sensor,
-                    chip_clocks,
-                })),
+                radio: RadioHardware::new(RadioPartitions::compose(
+                    RadioParts {
+                        wifi_mac,
+                        wifi_mac_interface,
+                        wifi_rx_dma,
+                        mac_local_time,
+                        radio_phy,
+                        coexistence,
+                        shared_radio,
+                        analog_bus,
+                        temperature_sensor,
+                        chip_clocks,
+                    },
+                    dma,
+                )),
             },
         }
     }
@@ -749,8 +756,9 @@ impl RadioPartitions {
     /// no MMIO.
     ///
     /// The shared baseband's RSSI word moves to the IEEE
-    /// 802.15.4 partition; the modem ETM channels go to their protocols.
-    fn compose(parts: RadioParts) -> Self {
+    /// 802.15.4 partition; the modem ETM channels go to their protocols. `dma` is what the MAC is
+    /// held to.
+    fn compose(parts: RadioParts, dma: core::ops::Range<usize>) -> Self {
         let RadioParts {
             wifi_mac,
             wifi_mac_interface,
@@ -779,7 +787,7 @@ impl RadioPartitions {
                     wifi_mac_interface,
                     MacLocalTime::new(mac_local_time),
                 ),
-                rx_dma: receive_walker(wifi_rx_dma),
+                rx_dma: receive_walker(wifi_rx_dma, Limits::round(dma)),
             },
             analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
                 analog_bus.i2c_ana_mst,
@@ -918,18 +926,21 @@ impl RadioHardware {
             chip_clocks,
             ..
         } = partitions;
-        Self::new(RadioPartitions::compose(RadioParts {
-            wifi_mac,
-            wifi_mac_interface,
-            wifi_rx_dma,
-            mac_local_time,
-            radio_phy,
-            coexistence,
-            shared_radio,
-            analog_bus,
-            temperature_sensor,
-            chip_clocks,
-        }))
+        Self::new(RadioPartitions::compose(
+            RadioParts {
+                wifi_mac,
+                wifi_mac_interface,
+                wifi_rx_dma,
+                mac_local_time,
+                radio_phy,
+                coexistence,
+                shared_radio,
+                analog_bus,
+                temperature_sensor,
+                chip_clocks,
+            },
+            0..0,
+        ))
     }
 
     /// Reassemble the neutral root from a returning route.

@@ -59,7 +59,7 @@ mod words;
 use descriptor::{RxDescriptor, cursor_ring_index, rx_armed_word};
 pub use walker::{ReceiveWalker, Reload, Walker};
 use walker::{held::Operations, of};
-pub use words::MacRxNextDescriptorObservation;
+pub use words::{Limits, MacRxNextDescriptorObservation};
 
 #[cfg(test)]
 pub(crate) mod tests;

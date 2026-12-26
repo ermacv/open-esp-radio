@@ -18,6 +18,9 @@ impl<'a, A: Answers, M: Copy> MacPlacement for JournalPlacement<'a, A, M> {
     type BasebandRx = Hooked<'a, JournalLog<A, M>>;
 }
 
+/// The DMA memory of the image that a journal's run stands for.
+pub const DMA_MEMORY: core::ops::Range<usize> = 0x2f00_5100..0x2f01_f300;
+
 /// Lend `run` the Wi-Fi MAC's registers over `memories` of `log`.
 pub fn with_mac<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
@@ -67,6 +70,7 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
         oer_ip_espressif_wifi_mac_block::registers::RxDma::new(
             oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
         ),
+        oer_ip_espressif_wifi_mac_block::receive::Limits::round(DMA_MEMORY),
     );
     let power = crate::system::owner::MacPowerInterruptRegisters {
         inner: super::MacPowerInterruptRegisters::new(

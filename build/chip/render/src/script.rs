@@ -897,6 +897,26 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
             ));
         }
     }
+    for (span, [start, end]) in crate::sections::one_spans(chip.rows, image) {
+        for row in rows.iter().filter(|row| row.requires != span.requirement) {
+            items.push(assert(
+                Expr::size(&row.name)
+                    .eq(number(0))
+                    .or(Expr::symbol(&end).le(Expr::addr(&row.name)))
+                    .or(Expr::addr(&row.name)
+                        .plus(Expr::size(&row.name))
+                        .le(Expr::symbol(&start))),
+                format!(
+                    "{} lies inside the {} memory, which is one span",
+                    row.name, span.name
+                ),
+                family(format!(
+                    "[[link.requirements]] `{}`: `one-span`",
+                    span.requirement
+                )),
+            ));
+        }
+    }
     Ok(items)
 }
 
@@ -1525,6 +1545,25 @@ mod tests {
             need.off_origin = false;
         }
         assert_eq!(off_origin(&rows), Vec::<String>::new());
+    }
+
+    /// Every other output with something in it lies before the DMA memory or behind it: the MAC is
+    /// held to one pair of limits, and what lay between would be within its reach.
+    #[test]
+    fn nothing_but_dma_memory_lies_inside_it() {
+        let runtime = scripts_of(&inputs()).unwrap().runtime;
+        let refused =
+            |output: &str| format!("\"{output} lies inside the dma memory, which is one span\"");
+        for output in [".critical.bss", ".isr.stack", ".text", ".stack"] {
+            assert!(runtime.contains(&refused(output)), "{output}");
+        }
+        for output in [".dma.data", ".dma.bss"] {
+            assert!(!runtime.contains(&refused(output)), "{output}");
+        }
+        assert!(runtime.contains(
+            "ASSERT((((SIZEOF(.critical.bss) == 0) || (__runtime_dma_bss_end <= ADDR(.critical.bss))) \
+             || ((ADDR(.critical.bss) + SIZEOF(.critical.bss)) <= __runtime_dma_data_start)), "
+        ));
     }
 
     /// Every image's link refuses an entry that a hart would not enter at.

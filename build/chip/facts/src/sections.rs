@@ -267,6 +267,10 @@ pub struct Requirement {
     /// consumer reads as no address.
     #[serde(default)]
     pub off_origin: bool,
+    /// The outputs of this requirement are one span, by this name: the runtime reads it whole, and
+    /// the link refuses another output inside it.
+    #[serde(default)]
+    pub one_span: Option<String>,
     pub consumer: String,
 }
 
