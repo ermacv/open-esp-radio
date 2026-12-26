@@ -11,16 +11,15 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, AggregateOutcome, ChainLength, EdcaParameterSet, FrameSet, SingleOutcome,
-    SingleResponse, Station, SupportedEdca, TxEstimate, TxPort, TxResponse,
+    AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleEnd, SingleResponse, Station,
+    SupportedEdca, TxEstimate, TxOutcome, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduRate, GateNow, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
-    RetryStage, RxMeta, TransmitGate,
+    RetryStage, TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
-use oer_protocols_ieee80211_core_upper_mac::rate_selection::{FrameRates, RateSelection};
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, Went,
 };
@@ -1916,76 +1915,6 @@ fn mpdu_lengths(model: Installed<'_>) {
         frames[0][OPEN_FRONT..],
         ethernet(0, PAYLOAD)[ETHERNET_HEADER_LEN..]
     );
-}
-
-/// The single MPDUs' outcomes a selection was taught, by their ACK SNR.
-#[derive(Default)]
-struct Taught(Vec<Option<i8>>);
-
-/// A backend's ACK evidence in the test: measured or not.
-#[derive(Clone, Copy)]
-enum Evidence {
-    Measured(i8),
-    Unmeasured,
-}
-
-impl RateSelection<RxMeta, i8, ()> for Taught {
-    fn packet_number_step(&self) -> CcmpPacketNumberStep {
-        CcmpPacketNumberStep::ONE
-    }
-    fn plan<R>(&self, _: FrameRates, _: impl Fn(PhyRate) -> Option<R>) -> Option<RetryPlan<R>> {
-        None
-    }
-    fn associated(
-        &mut self,
-        _: &oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer,
-        _: &RxMeta,
-    ) {
-    }
-    fn disconnected(&mut self) {}
-    fn completed<D>(&mut self, _: Instant, frame: FrameRates, outcome: &SingleOutcome<i8, D>) {
-        assert_eq!(frame, FrameRates::Data);
-        self.0.push(match outcome {
-            TxOutcome::Ended(SingleEnd::Delivered {
-                response: SingleResponse::Ack(snr),
-                ..
-            }) => Some(*snr),
-            _ => None,
-        });
-    }
-    fn completed_aggregate<D>(
-        &mut self,
-        _: Instant,
-        _: BlockAckTally,
-        _: &AggregateOutcome<(), D>,
-    ) {
-    }
-}
-
-#[test]
-fn a_single_lesson_reaches_the_selection_through_its_ack_evidence() {
-    let air = oer_protocols_ieee80211_contracts_lower_mac::Air {
-        transmissions: NonZeroU16::MIN,
-        rate: ht(),
-    };
-    let acked = |response| {
-        RateLesson::<Evidence, (), ()>::Single(TxOutcome::Ended(SingleEnd::Delivered {
-            air,
-            response: SingleResponse::Ack(response),
-        }))
-    };
-    let ack = |response| match response {
-        Evidence::Measured(snr) => Some(snr),
-        Evidence::Unmeasured => None,
-    };
-    let mut rates = Taught::default();
-    let now = Instant::from_micros(1);
-    acked(Evidence::Measured(20)).teach(now, &mut rates, ack);
-    // Evidence the selection cannot read teaches nothing.
-    acked(Evidence::Unmeasured).teach(now, &mut rates, ack);
-    RateLesson::<Evidence, (), ()>::Single(TxOutcome::Ended(SingleEnd::AckTimeout(air)))
-        .teach(now, &mut rates, ack);
-    assert_eq!(rates.0, [Some(20), None]);
 }
 
 /// HE-MCS 7 on 20 MHz, one stream.

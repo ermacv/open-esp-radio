@@ -570,11 +570,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "764/4",
     ),
     (
-        "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::_unavailable",
-        1,
-        "758/15",
-    ),
-    (
         "soc/espressif/family/interrupt-table/src/context_cell.rs::_borrow",
         1,
         "correct: a guard held to the end of its scope: it clears the borrow flag",

@@ -1,0 +1,698 @@
+//! The controller through its seam: what it answers for a peer, at a width, and what
+//! the ends of exchanges teach it.
+
+extern crate std;
+
+use std::vec::Vec;
+
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AckSnr, AggregateEnd, AggregateOutcome, Air, AmpduCapabilities, Band, BlockAckReport,
+    BlockAckSnr, FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause,
+    LinkMetric, LowerMacCapabilities, MpduOctets, PhyFormat, RateSupport, ReceiveRule, RetryPlan,
+    SingleEnd, SingleOutcome, SingleResponse, Snr, SnrSample, Support, TxOutcome, Width,
+    WithdrawCause,
+};
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{
+    MpduOutcome, NegotiatedLegacyRates, RateControl, RatePeer, SoundingReport,
+};
+use oer_protocols_ieee80211_wire::{
+    ht::ht_peer_capabilities,
+    phy::{
+        FecCoding, HeGiLtf, HeMcs, HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate,
+        PpduBandwidth, SpatialStreams,
+    },
+    power::Dbm,
+};
+
+use super::{MaybeUninit, NonZeroU16, at, tally};
+
+use super::super::{
+    EspressifRateControl, RateScheduleKind, RateScheduleState, Standing, schedule_state,
+};
+use crate::rate_record::RateScheduleRef;
+use crate::rate_schedule::{record, record_count, schedule_publication_limit};
+use crate::retry_ladder::ordinary_retry_rate;
+
+/// The S31's rates.
+struct Caps;
+
+impl Ieee80211Capabilities for Caps {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        bands: Band::Ghz2_4.set(),
+        formats: FormatWidths {
+            non_ht: Width::Mhz20.set(),
+            ht: Width::Mhz20.set(),
+            he: Width::Mhz20.set(),
+        },
+        rates: RateSupport {
+            dsss_cck: Support::Supported,
+            ofdm: Support::Supported,
+            ht_max_mcs: HtMcs::new(7),
+            he_max_mcs: HeMcs::new(9),
+            he_dcm: Support::Unsupported,
+            he_ldpc: Support::Supported,
+            spatial_streams: SpatialStreams::ONE,
+        },
+        ampdu: AmpduCapabilities::NONE,
+        max_mpdu_length: MpduOctets::constant::<2304>(),
+        tx_power_ceiling_min_dbm: None,
+        individual_no_ack: PhyFormat::NonHt.set(),
+        station_receive_filters: ReceiveRule::BSS_MEMBER,
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+        rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),
+        rx_block_ack_max_window: None,
+        rx_amsdu_in_ampdu: true,
+        edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+        edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+        edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(
+            u16::MAX,
+        ),
+    };
+}
+
+/// The same port without HE's LDPC and above HE-MCS 7.
+struct Narrow;
+
+impl Ieee80211Capabilities for Narrow {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        rates: RateSupport {
+            he_max_mcs: HeMcs::new(7),
+            he_ldpc: Support::Unsupported,
+            ..Caps::CAPS.rates
+        },
+        ..Caps::CAPS
+    };
+}
+
+/// A port without HE.
+struct NoHe;
+
+impl Ieee80211Capabilities for NoHe {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        rates: RateSupport {
+            he_max_mcs: None,
+            he_ldpc: Support::Unsupported,
+            ..Caps::CAPS.rates
+        },
+        ..Caps::CAPS
+    };
+}
+
+type Control = EspressifRateControl<Caps>;
+
+/// The controller of `peer` on the port `K`, which [`RateControl::place`] writes.
+fn control_on<K: Ieee80211Capabilities>(
+    peer: &RatePeer,
+    metric: LinkMetric,
+) -> EspressifRateControl<K> {
+    EspressifRateControl::new(peer, &K::CAPS.rates, metric)
+}
+
+fn control(peer: &RatePeer, metric: LinkMetric) -> Control {
+    control_on(peer, metric)
+}
+
+fn legacy_rates() -> NegotiatedLegacyRates {
+    NegotiatedLegacyRates::from_rate_elements(&[2, 4, 11, 22, 12, 18, 24, 36], &[48, 72, 96, 108])
+        .unwrap()
+}
+
+fn legacy_peer() -> RatePeer {
+    RatePeer {
+        format: PeerFormat::NonHt,
+        legacy_rates: legacy_rates(),
+    }
+}
+
+/// An HT20 peer, with or without the 20 MHz short guard
+/// interval.
+fn ht_peer_at_20_mhz(gi: HtGuardInterval) -> RatePeer {
+    let mut element = [0_u8; 28];
+    element[..6].copy_from_slice(&[
+        45,
+        26,
+        if gi == HtGuardInterval::Short {
+            0x20
+        } else {
+            0
+        },
+        0,
+        0x17,
+        0xff,
+    ]);
+    RatePeer {
+        format: PeerFormat::Ht {
+            width: Width::Mhz20,
+            ht: ht_peer_capabilities(&element).unwrap(),
+        },
+        legacy_rates: legacy_rates(),
+    }
+}
+
+/// An HT40 peer, with or without the 40 MHz short guard interval.
+fn ht_peer_at_40_mhz(gi40: HtGuardInterval) -> RatePeer {
+    let mut element = [0_u8; 28];
+    // Supported Channel Width Set, SM power save disabled and the 20 MHz
+    // short guard interval; the 40 MHz one on request.
+    let info = if gi40 == HtGuardInterval::Short {
+        0x6e
+    } else {
+        0x2e
+    };
+    element[..6].copy_from_slice(&[45, 26, info, 0, 0x17, 0xff]);
+    RatePeer {
+        format: PeerFormat::Ht {
+            width: Width::Mhz40,
+            ht: ht_peer_capabilities(&element).unwrap(),
+        },
+        ..ht_peer_at_20_mhz(HtGuardInterval::Short)
+    }
+}
+
+fn he_link() -> RatePeer {
+    RatePeer {
+        format: PeerFormat::He {
+            ht: *ht_peer_at_20_mhz(HtGuardInterval::Short)
+                .format
+                .ht()
+                .unwrap(),
+            he: he_peer(),
+        },
+        legacy_rates: legacy_rates(),
+    }
+}
+
+/// The metric of a frame `db` dB over the noise floor.
+fn metric(db: i8) -> LinkMetric {
+    LinkMetric::new(Dbm::new(db), Dbm::new(0))
+}
+
+/// The rate of every transmission of `plan`.
+fn rates(plan: &RetryPlan<PhyRate>) -> Vec<PhyRate> {
+    plan.stages()
+        .flat_map(|stage| core::iter::repeat_n(stage.rate, usize::from(stage.transmissions.get())))
+        .collect()
+}
+
+fn first(control: &Control) -> PhyRate {
+    control.alone(Width::Mhz40).first().rate
+}
+
+/// The state of what a control knows, to say that nothing of it moved.
+fn state(control: &Control) -> std::string::String {
+    std::format!("{:?}", control.association())
+}
+
+/// A response's evidence, as the S31's: measured, or named by its hardware condition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Evidence {
+    Measured(i8),
+    StatusWithoutSample,
+}
+
+impl Evidence {
+    fn sample(self) -> SnrSample {
+        match self {
+            Self::Measured(snr) => SnrSample::Measured(Snr::new(snr)),
+            Self::StatusWithoutSample => SnrSample::Unmeasured,
+        }
+    }
+}
+
+impl AckSnr for Evidence {
+    fn snr_sample(&self) -> SnrSample {
+        self.sample()
+    }
+}
+
+impl BlockAckSnr for Evidence {
+    fn snr_sample(&self) -> SnrSample {
+        self.sample()
+    }
+}
+
+type Outcome = SingleOutcome<Evidence, ()>;
+
+fn air(transmissions: u16) -> Air {
+    Air {
+        transmissions: NonZeroU16::new(transmissions).unwrap(),
+        rate: PhyRate::Legacy(LegacyRate::Ofdm6M),
+    }
+}
+
+fn acked(transmissions: u16, ack: Evidence) -> Outcome {
+    TxOutcome::Ended(SingleEnd::Delivered {
+        air: air(transmissions),
+        response: SingleResponse::Ack(ack),
+    })
+}
+
+fn unanswered(transmissions: u16) -> Outcome {
+    TxOutcome::Ended(SingleEnd::AckTimeout(air(transmissions)))
+}
+
+fn block_acked(ack: Evidence) -> AggregateOutcome<Evidence, ()> {
+    TxOutcome::Ended(AggregateEnd::Delivered {
+        air: air(1),
+        report: BlockAckReport::new(
+            oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO,
+            0b111,
+        ),
+        ack,
+    })
+}
+
+/// The contract's walk of a frame sent alone, a transmission at a time: down the
+/// ladder of its first rate, the last rate where the ladder has none, for as many
+/// transmissions as the record grants.
+fn walked(control: &Control, schedule: RateScheduleRef, width: Width) -> Vec<PhyRate> {
+    let initial = control.decode.rate(schedule, width);
+    let mut last = initial;
+    (0..schedule_publication_limit(schedule))
+        .map(|failures| {
+            if failures > 0
+                && let Some(rate) = ordinary_retry_rate(initial, failures)
+            {
+                last = control.decode.negotiated(rate);
+            }
+            last
+        })
+        .collect()
+}
+
+#[test]
+fn a_controller_is_made_in_its_place() {
+    let (peer, metric) = (ht_peer_at_20_mhz(HtGuardInterval::Short), metric(20));
+    let mut slot = MaybeUninit::uninit();
+    let placed: &mut Control = RateControl::place(&mut slot, (), &peer, &Caps::CAPS.rates, metric);
+    let made = control(&peer, metric);
+    assert_eq!(state(placed), state(&made));
+    assert_eq!(
+        rates(&placed.alone(Width::Mhz20)),
+        rates(&made.alone(Width::Mhz20))
+    );
+}
+
+#[test]
+fn a_frame_sent_alone_walks_the_vendor_s_ladder_for_its_whole_budget() {
+    for (peer, kinds) in [
+        (
+            legacy_peer(),
+            &[RateScheduleKind::Dot11B, RateScheduleKind::Dot11G][..],
+        ),
+        (
+            ht_peer_at_40_mhz(HtGuardInterval::Short),
+            &[RateScheduleKind::Dot11N][..],
+        ),
+        (he_link(), &[RateScheduleKind::Dot11Ax][..]),
+    ] {
+        let mut control = control(&peer, metric(60));
+        for kind in kinds {
+            for index in 0..record_count(*kind) {
+                let schedule = record(*kind, u8::try_from(index).unwrap());
+                // The Long Range records, which no link of ours reaches.
+                if matches!(schedule_state(schedule).rate.get(), 0x29 | 0x2a) {
+                    continue;
+                }
+                control.association.runtime.current_schedule =
+                    RateScheduleState::of(schedule, Standing::Settled);
+                for width in [Width::Mhz20, Width::Mhz40] {
+                    assert_eq!(
+                        rates(&control.alone(width)),
+                        walked(&control, schedule, width),
+                        "{kind:?} {index} {width:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The rate as HT, which it is.
+fn ht(rate: PhyRate) -> HtRate {
+    match rate {
+        PhyRate::Ht(rate) => rate,
+        rate => panic!("an HT link's rate is {rate:?}"),
+    }
+}
+
+#[test]
+fn a_40_mhz_link_whose_channel_becomes_20_keeps_its_mcs() {
+    let mut control = control(&ht_peer_at_40_mhz(HtGuardInterval::Short), metric(60));
+    // At the rate it began with, and at each that it comes to under pressure.
+    for _ in 0..24 {
+        let asked = state(&control);
+        let wide = rates(&control.alone(Width::Mhz40));
+        let narrow = rates(&control.alone(Width::Mhz20));
+        assert_eq!(wide.len(), narrow.len());
+        for (wide, narrow) in wide.iter().zip(&narrow) {
+            match (*wide, *narrow) {
+                (PhyRate::Ht(wide), PhyRate::Ht(narrow)) => {
+                    assert_eq!(wide.bandwidth(), PpduBandwidth::Mhz40);
+                    assert_eq!(narrow.bandwidth(), PpduBandwidth::Mhz20);
+                    assert_eq!(wide.mcs(), narrow.mcs());
+                }
+                (wide, narrow) => assert_eq!(wide, narrow),
+            }
+        }
+        let (wide_one, narrow_one) = (
+            ht(control.aggregate(Width::Mhz40)),
+            ht(control.aggregate(Width::Mhz20)),
+        );
+        assert_eq!(wide_one.bandwidth(), PpduBandwidth::Mhz40);
+        assert_eq!(narrow_one.bandwidth(), PpduBandwidth::Mhz20);
+        assert_eq!(wide_one.mcs(), narrow_one.mcs());
+        // Being asked moves nothing: the 40 MHz are back with the channel.
+        assert_eq!(state(&control), asked);
+        assert_eq!(rates(&control.alone(Width::Mhz40)), wide);
+        control.alone_settled(at(1), &unanswered(8));
+        control.aggregate_settled(
+            at(1),
+            tally(500, 0),
+            &TxOutcome::<AggregateEnd<Evidence, ()>>::Ended(AggregateEnd::AckTimeout(air(1))),
+        );
+    }
+    let slowest = first(&control);
+    assert!(!matches!(slowest, PhyRate::Ht(rate) if rate.mcs().index() == 7));
+}
+
+#[test]
+fn the_guard_interval_is_the_peer_s_word_for_each_width() {
+    // The short one at 20 MHz alone.
+    let control = control(&ht_peer_at_40_mhz(HtGuardInterval::Normal), metric(60));
+    let first = |width| ht(control.alone(width).first().rate);
+    assert_eq!(first(Width::Mhz40).mcs(), first(Width::Mhz20).mcs());
+    assert!(!first(Width::Mhz40).short_gi());
+    assert!(first(Width::Mhz20).short_gi());
+}
+
+#[test]
+fn a_20_mhz_link_is_no_wider_for_being_asked_at_40() {
+    let control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
+    assert_eq!(
+        rates(&control.alone(Width::Mhz40)),
+        rates(&control.alone(Width::Mhz20))
+    );
+    assert_eq!(
+        control.aggregate(Width::Mhz40).bandwidth(),
+        PpduBandwidth::Mhz20
+    );
+}
+
+#[test]
+fn every_rate_belongs_to_the_negotiated_legacy_set() {
+    for (supported, extended) in [
+        (&[0x82, 0x84, 0x8b, 0x96][..], &[][..]),
+        (&[0x82, 0x84][..], &[][..]),
+        (&[0x82, 0x8b][..], &[0x0c, 0x30][..]),
+        (&[0x8c][..], &[][..]),
+        (
+            &[0x82, 0x84, 0x8b, 0x96][..],
+            &[12, 18, 24, 36, 48, 72, 96, 108][..],
+        ),
+    ] {
+        for mut peer in [
+            legacy_peer(),
+            ht_peer_at_20_mhz(HtGuardInterval::Short),
+            ht_peer_at_40_mhz(HtGuardInterval::Short),
+            he_link(),
+        ] {
+            peer.legacy_rates =
+                NegotiatedLegacyRates::from_rate_elements(supported, extended).unwrap();
+            for signal in [-20, 0, 20, 60, 100] {
+                let mut control = control(&peer, metric(signal));
+                for _ in 0..32 {
+                    let mut asked = rates(&control.alone(Width::Mhz40));
+                    asked.push(control.aggregate(Width::Mhz40));
+                    for rate in asked {
+                        if let PhyRate::Legacy(rate) = rate {
+                            assert!(peer.legacy_rates.contains(rate), "{peer:?}: {rate:?}");
+                        } else {
+                            assert!(peer.format.ht().is_some(), "{peer:?}");
+                        }
+                    }
+                    control.alone_settled(at(1), &unanswered(32));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_he_rate_is_within_what_the_port_sends() {
+    let he = |rate| match rate {
+        PhyRate::He(rate) => (rate.mcs().index(), rate.fec()),
+        rate => panic!("an HE link starts at {rate:?}"),
+    };
+    let whole = control(&he_link(), metric(60));
+    assert_eq!(he(first(&whole)), (9, FecCoding::Ldpc));
+    let narrow = control_on::<Narrow>(&he_link(), metric(60));
+    assert_eq!(
+        he(narrow.alone(Width::Mhz20).first().rate),
+        (7, FecCoding::Bcc)
+    );
+    assert_eq!(he(narrow.aggregate(Width::Mhz20)), (7, FecCoding::Bcc));
+    // A port without HE has a controller for the links that it does have.
+    let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
+    let without = control_on::<NoHe>(&peer, metric(60));
+    assert_eq!(
+        without.alone(Width::Mhz20).first().rate,
+        first(&control(&peer, metric(60)))
+    );
+}
+
+#[test]
+fn a_link_s_reports_go_at_the_profile_of_its_metric() {
+    let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
+    assert_eq!(
+        control(&peer, metric(14)).report(),
+        SoundingReport::LowestIndex
+    );
+    assert_eq!(control(&peer, metric(13)).report(), SoundingReport::Ofdm6M);
+}
+
+#[test]
+fn a_weaker_link_starts_at_a_slower_rate() {
+    let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
+    let weakest = first(&control(&peer, metric(i8::MIN)));
+    let strong = first(&control(&peer, metric(60)));
+    assert!(weakest.nominal_kbps() < strong.nominal_kbps());
+}
+
+#[test]
+fn every_ht_schedule_rate_takes_the_short_guard_interval_exactly_where_the_peer_supports_it() {
+    let with = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60)).decode;
+    let without = control(&ht_peer_at_20_mhz(HtGuardInterval::Normal), metric(60)).decode;
+    let mut long_in_schedule = 0;
+    for index in 0..14 {
+        let schedule = crate::rate_schedule::record(RateScheduleKind::Dot11N, index);
+        let raw = crate::rate_code::phy_rate(
+            schedule.kind(),
+            schedule_state(schedule).rate,
+            PpduBandwidth::Mhz20,
+            HeGiLtf::Ltf2xGi800Ns,
+        );
+        if let Some(PhyRate::Ht(rate)) = raw {
+            let (PhyRate::Ht(short), PhyRate::Ht(long)) = (
+                with.rate(schedule, Width::Mhz20),
+                without.rate(schedule, Width::Mhz20),
+            ) else {
+                panic!("an HT schedule decodes to HT");
+            };
+            assert!(short.short_gi());
+            assert!(!long.short_gi());
+            assert_eq!(short.mcs(), rate.mcs());
+            assert_eq!(long.mcs(), rate.mcs());
+            long_in_schedule += usize::from(!rate.short_gi());
+        }
+    }
+    // The schedule itself names long-GI rates, MCS 7 among them.
+    assert!(long_in_schedule > 0);
+}
+
+#[test]
+fn an_association_at_the_long_guard_mcs7_record_sends_with_the_short_guard_interval() {
+    let decode = control(&ht_peer_at_40_mhz(HtGuardInterval::Short), metric(60)).decode;
+    let schedule = crate::rate_schedule::record(RateScheduleKind::Dot11N, 1);
+    assert_eq!(decode.rate(schedule, Width::Mhz40).nominal_kbps(), 150_000);
+}
+
+#[test]
+fn an_ht_association_at_40_mhz_reaches_mcs7_at_40_mhz_with_the_short_guard_interval_both_support() {
+    let fastest = |peer: &RatePeer| {
+        let decode = control(peer, metric(60)).decode;
+        (0..14)
+            .map(|index| crate::rate_schedule::record(RateScheduleKind::Dot11N, index))
+            .filter_map(|schedule| match decode.rate(schedule, Width::Mhz40) {
+                PhyRate::Ht(rate) => Some(rate),
+                _ => None,
+            })
+            .inspect(|rate| assert_eq!(rate.bandwidth(), PpduBandwidth::Mhz40))
+            .max_by_key(|rate| PhyRate::Ht(*rate).nominal_kbps())
+            .expect("an HT schedule rate")
+    };
+    let short = fastest(&ht_peer_at_40_mhz(HtGuardInterval::Short));
+    assert_eq!(short.mcs(), HtMcs::SINGLE_STREAM_MAX);
+    assert!(short.short_gi());
+    assert_eq!(PhyRate::Ht(short).nominal_kbps(), 150_000);
+    // A peer without the 40 MHz short guard interval gets the long one.
+    let long = fastest(&ht_peer_at_40_mhz(HtGuardInterval::Normal));
+    assert_eq!(long.mcs(), HtMcs::SINGLE_STREAM_MAX);
+    assert!(!long.short_gi());
+    assert_eq!(PhyRate::Ht(long).nominal_kbps(), 135_000);
+}
+
+#[test]
+fn retry_pressure_lowers_the_rate() {
+    let mut control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
+    let before = first(&control).nominal_kbps();
+    // Exchanges of ten attempts each add two to the retry pressure; past
+    // six the controller moves to the next, slower schedule.
+    for _ in 0..4 {
+        control.alone_ended(
+            at(1),
+            NonZeroU16::new(10).unwrap(),
+            MpduOutcome::Unacknowledged,
+            None,
+        );
+    }
+    assert!(first(&control).nominal_kbps() < before);
+}
+
+#[test]
+fn an_end_teaches_what_the_same_end_told_by_hand_does() {
+    let peer = ht_peer_at_20_mhz(HtGuardInterval::Short);
+    let (mut told, mut settled) = (control(&peer, metric(60)), control(&peer, metric(60)));
+    let count = |n| NonZeroU16::new(n).unwrap();
+    for (n, snr) in [(2, 30), (2, 18), (3, 25)] {
+        settled.alone_settled(at(1), &acked(n, Evidence::Measured(snr)));
+        told.alone_ended(
+            at(1),
+            count(n),
+            MpduOutcome::Acknowledged,
+            Some(Snr::new(snr)),
+        );
+        assert_eq!(state(&settled), state(&told));
+    }
+    assert_eq!(settled.association().latest_ack_snr(), Some(Snr::new(25)));
+    settled.alone_settled(at(1), &acked(4, Evidence::StatusWithoutSample));
+    told.alone_ended(at(1), count(4), MpduOutcome::Acknowledged, None);
+    settled.alone_settled(
+        at(1),
+        &Outcome::Ended(SingleEnd::Delivered {
+            air: air(1),
+            response: SingleResponse::Unsolicited,
+        }),
+    );
+    told.alone_ended(at(1), count(1), MpduOutcome::Acknowledged, None);
+    assert_eq!(state(&settled), state(&told));
+    for _ in 0..64 {
+        settled.alone_settled(at(1), &unanswered(8));
+        told.alone_ended(at(1), count(8), MpduOutcome::Unacknowledged, None);
+    }
+    assert_eq!(state(&settled), state(&told));
+    assert_eq!(first(&settled), first(&told));
+}
+
+#[test]
+fn an_end_that_says_nothing_of_the_channel_teaches_nothing() {
+    let mut control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
+    let before = state(&control);
+    for outcome in [
+        Outcome::Indeterminate(IndeterminateCause::HardwareTimeout),
+        Outcome::Withdrawn(WithdrawCause::KeyRemoved),
+        Outcome::Withdrawn(WithdrawCause::GateClosed),
+        TxOutcome::Ended(SingleEnd::ContentionLimit(None)),
+        TxOutcome::Ended(SingleEnd::ContentionLimit(Some(air(3)))),
+        TxOutcome::Ended(SingleEnd::CtsTimeout(None)),
+        TxOutcome::Ended(SingleEnd::AirDenied {
+            denial: (),
+            air: Some(air(2)),
+        }),
+    ] {
+        for _ in 0..64 {
+            control.alone_settled(at(1), &outcome);
+        }
+        assert_eq!(state(&control), before, "{outcome:?}");
+    }
+    for outcome in [
+        AggregateOutcome::<Evidence, ()>::Withdrawn(WithdrawCause::GateClosed),
+        TxOutcome::Indeterminate(IndeterminateCause::HardwareTimeout),
+        TxOutcome::Ended(AggregateEnd::CtsTimeout(None)),
+    ] {
+        control.aggregate_settled(at(1), tally(4, 0), &outcome);
+        assert_eq!(state(&control), before, "{outcome:?}");
+    }
+    // One transmission on the air does.
+    control.alone_settled(at(1), &acked(1, Evidence::StatusWithoutSample));
+    assert_ne!(state(&control), before);
+}
+
+#[test]
+fn a_block_ack_without_a_sample_leaves_the_filter_and_still_counts_its_window() {
+    let mut control = control(&ht_peer_at_20_mhz(HtGuardInterval::Short), metric(60));
+    assert_eq!(control.association().filtered_ack_snr(), None);
+    control.aggregate_settled(at(1_000), tally(4, 4), &block_acked(Evidence::Measured(30)));
+    let filtered = control.association().filtered_ack_snr();
+    let latest = control.association().latest_ack_snr();
+    assert_eq!(latest, Some(Snr::new(30)));
+    let before = std::format!("{:?}", control.association().ampdu_runtime());
+    control.aggregate_settled(
+        at(1_000),
+        tally(4, 1),
+        &block_acked(Evidence::StatusWithoutSample),
+    );
+    // Nor does one that no BlockAck answered.
+    control.aggregate_settled(
+        at(1_000),
+        tally(4, 0),
+        &TxOutcome::<AggregateEnd<Evidence, ()>>::Ended(AggregateEnd::AckTimeout(air(1))),
+    );
+    assert_eq!(control.association().filtered_ack_snr(), filtered);
+    assert_eq!(control.association().latest_ack_snr(), latest);
+    assert_ne!(
+        std::format!("{:?}", control.association().ampdu_runtime()),
+        before
+    );
+    // A measured BlockAck moves the filter again.
+    control.aggregate_settled(at(1_000), tally(4, 4), &block_acked(Evidence::Measured(10)));
+    assert_ne!(control.association().filtered_ack_snr(), filtered);
+}
+
+#[test]
+fn a_link_without_aggregates_has_their_walk_and_never_moves_it() {
+    let mut control = control(&legacy_peer(), metric(60));
+    let walk = std::format!("{:?}", control.association().ampdu_runtime());
+    assert_eq!(control.aggregate(Width::Mhz20), first(&control));
+    for turn in 1..64 {
+        control.alone_settled(at(turn * 200_000), &unanswered(8));
+    }
+    assert_eq!(
+        std::format!("{:?}", control.association().ampdu_runtime()),
+        walk
+    );
+}
+
+/// An HE peer of MCS 0 to 11 with LDPC, on an association of AID 1.
+fn he_peer() -> HePeer {
+    use oer_protocols_ieee80211_wire::he::{parse_he_capabilities, parse_he_peer_state};
+    let capability = [
+        255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x30, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
+        0x00, 0x02, 0x82, 0x01, 0xfd, 0xff, 0xfd, 0xff,
+    ];
+    let state = parse_he_peer_state(&capability, &HE_OPERATION).unwrap();
+    HePeer {
+        capabilities: parse_he_capabilities(&capability).unwrap(),
+        state,
+        association: HeAssociation::new(
+            &state,
+            oer_protocols_ieee80211_wire::management::AidField::from_bytes([1, 0xc0]),
+            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x17]).spacing(),
+        )
+        .unwrap(),
+    }
+}
+
+/// An HE Operation element of BSS color 5.
+const HE_OPERATION: [u8; 9] = [255, 7, 36, 0, 0, 0, 5, 0xfd, 0xff];

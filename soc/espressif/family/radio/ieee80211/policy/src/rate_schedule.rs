@@ -23,6 +23,8 @@ const RATE_SCHEDULE_KINDS: [RateScheduleKind; 9] = [
     RateScheduleKind::P2pDot11N,
 ];
 
+use core::num::NonZeroU8;
+
 use crate::rate_control::SuccessShare;
 use crate::rate_record::RateScheduleKind;
 use crate::rate_record::{
@@ -408,6 +410,43 @@ pub const MAX_SCHEDULE_PUBLICATION_LIMIT: u8 = {
     }
     most
 };
+
+/// The attempts of a record's four rates, in order: together its budget
+/// ([`schedule_publication_limit`]).
+pub const fn schedule_attempts(schedule: RateScheduleRef) -> [NonZeroU8; 4] {
+    let [_, first, _, second, _, third, _, fourth, ..] = *schedule.record();
+    // No record has a zero ([`ATTEMPTS_FILL_THE_BUDGET`]): one, and what is past it.
+    const fn attempts(count: u8) -> NonZeroU8 {
+        NonZeroU8::MIN.saturating_add(count.saturating_sub(1))
+    }
+    [
+        attempts(first),
+        attempts(second),
+        attempts(third),
+        attempts(fourth),
+    ]
+}
+
+/// Every record gives each of its four rates an attempt, and all of them its budget.
+const ATTEMPTS_FILL_THE_BUDGET: () = {
+    let mut kinds: &[RateScheduleKind] = &RATE_SCHEDULE_KINDS;
+    while let Some((kind, rest)) = kinds.split_first() {
+        let mut records = arena_records(*kind);
+        while let Some((record, others)) = records.split_first() {
+            let [_, first, _, second, _, third, _, fourth, limit, ..] = *record;
+            if first == 0 || second == 0 || third == 0 || fourth == 0 {
+                panic!("a rate of a record has no attempt");
+            }
+            let all = first as u16 + second as u16 + third as u16 + fourth as u16;
+            if all != limit as u16 {
+                panic!("a record's attempts are not its budget");
+            }
+            records = others;
+        }
+        kinds = rest;
+    }
+};
+const _: () = ATTEMPTS_FILL_THE_BUDGET;
 
 /// Select the rate byte for a non-aggregate retry counter.
 ///

@@ -2400,12 +2400,6 @@ code = "892418579e01321a162b5b0a4cfc47ae305b389542cf571724e19ebfa84d17c2"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_api.o"
-symbol = "esp_wifi_config_11b_rate"
-code = "1528c64005a82939b2e65e6984a2708ba5aa9d2d6542acc894fe84b06bbfa4c9"
-
-[[function]]
-artifact = "libnet80211"
-member = "ieee80211_api.o"
 symbol = "esp_wifi_config_80211_tx"
 code = "d9124e337505e621ea7f22587d2a7d7f093b6534d7fb7c0f453f0986987c5291"
 
@@ -6324,12 +6318,6 @@ code = "c93bcb8686043d6ee41e7c692c3370ddb25e6777a306de3bc4bd8fb8bf0bcbb2"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "Basic11BGSched"
-code = "489c6e0366be92e2b4c6787ad782c85c4565e08a1cd5b1e2fdc12df5332f7bdf"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
 symbol = "TRC_PER_IS_GOOD"
 code = "c0a55ac4af7209f4524cfbcb51134e8e44eff3e69f5d578a47caf3dd84fde06f"
 
@@ -6338,12 +6326,6 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "he_get_min_subframe_len_dcm"
 code = "5710ea73266dba675d92b963ff061f765c1c162a72aa3acef078be10ecb1dbef"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
-symbol = "rc11BSchedTbl"
-code = "c1b271c2e922f2e7bc52828f2946b07c428c42a3e6e80787b24b023668e39155"
 
 [[function]]
 artifact = "libpp"
@@ -6372,26 +6354,8 @@ code = "dbc24842eafe8527908d836302aede0b4c2e1bf5ee7b02cc435e61420f207807"
 [[function]]
 artifact = "libpp"
 member = "trc.o"
-symbol = "rcGetSched"
-code = "b6a05dcff114d7780af16b9a609d9ccce05817b44fa93c49660b4158364a4347"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
-symbol = "rcLoRaSchedTbl"
-code = "0e320cb34bebab5cfd4fbf80f2d438487488542c6d33bc87d74fcd55421fe95c"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
 symbol = "rcLowerSched"
 code = "139fe596ba602b45848c341e1cc0012f79609626eb0ff931c49d55f391120376"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
-symbol = "rcP2P11GSchedTbl"
-code = "133a98238253f3e651b9e8bcdb17581ebcb15c58e06fefe1d19615949123883f"
 
 [[function]]
 artifact = "libpp"
@@ -6470,12 +6434,6 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "rx11AXRate2AMPDULimit_update"
 code = "1e321c47ece18f68151d511d91590e8227900897aec51c1bc48a18d985819514"
-
-[[function]]
-artifact = "libpp"
-member = "trc.o"
-symbol = "trc_init"
-code = "7e47b90f0b36b0c1fa8b02b1fd438007ebe6f5843504bacb8382563a62172241"
 
 [[function]]
 artifact = "libpp"

@@ -44,7 +44,7 @@
 //! air. A frame dropped under an agreement, at its settlement or
 //! withdrawn at a publication, moves the TID's window, and the recipient's
 //! is owed a BlockAckReq, which the window holds ([`DataPlane::bar_owed`]).
-//! The end also teaches the rate selection
+//! The end also teaches the peer's rate controller
 //! ([`RateLesson`]) and charges what it cost ([`crate::cost`]).
 //!
 //! The plane reads no clock: every instant is the caller's.
@@ -75,17 +75,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
     ManagementTxPlan, NotLaid, OpenGate, PortRate, Ppdu, Protection, Publish, Published,
-    RemainingLifetime, RetryPlan, RxMetadata, Seal, SingleEnd, SingleOutcome, SingleResponse,
-    Station, SupportedEdca, TxOutcome, TxResponse, VifRole, Waiting, WindowExponent,
+    RemainingLifetime, RetryPlan, Seal, SingleOutcome, Station, SupportedEdca, TxResponse, VifRole,
+    Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
 use oer_protocols_ieee80211_core_upper_mac::sequence::{SequenceCounter, SequenceSpace};
 use oer_protocols_ieee80211_core_upper_mac::{
-    management,
-    qos::AcAdmission,
-    rate_control::BlockAckTally,
-    rate_selection::{FrameRates, LinkGeneration, RateSelection},
+    management, qos::AcAdmission, rate_control::BlockAckTally,
 };
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets, SubframeDistance};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
@@ -321,7 +318,7 @@ pub struct BssData<K> {
     /// [`BssColor::ZERO`].
     pub color: BssColor,
     /// How what the engine writes itself goes: at a rate that every station of the BSS receives
-    /// ([`management_rate`](oer_protocols_ieee80211_core_upper_mac::rate_selection::management_rate)),
+    /// ([`management_rate`](oer_protocols_ieee80211_core_upper_mac::management::management_rate)),
     /// so often.
     pub own: ManagementTxPlan,
 }
@@ -941,14 +938,6 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
             kind: PpduKind::Single,
         }
     }
-
-    /// The rate record the plan's rate comes from.
-    pub const fn frame_rates(&self) -> FrameRates {
-        match self.kind {
-            PpduKind::Single => FrameRates::Data,
-            PpduKind::Aggregate => FrameRates::Aggregate,
-        }
-    }
 }
 
 /// The rates of the plane's publications, asked by the kind the plane
@@ -970,13 +959,13 @@ pub trait PlanRates<'id, K, const PEERS: usize> {
     fn aggregate(&mut self, plan: PpduPlan<PEERS>) -> Option<AggregateRates<'id, K>>;
 }
 
-/// An aggregate's rates, as its rate selection answers them.
+/// An aggregate's rates, as the peer's controller answers them.
 pub struct AggregateRates<'id, K> {
     /// The aggregate's rate.
     pub rate: AmpduRate<'id, K>,
 }
 
-/// What one chain's end teaches the rate selection, in the outcome form it
+/// What one chain's end teaches the peer's rate controller, in the outcome form it
 /// reads: a single MPDU's with its ACK evidence `A`, or an A-MPDU's with
 /// its BlockAck evidence `B` and tally.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -990,70 +979,6 @@ pub enum RateLesson<A, B, D> {
         /// How it ended.
         outcome: AggregateOutcome<B, D>,
     },
-}
-
-impl<A: Copy, B: Copy, D: Copy> RateLesson<A, B, D> {
-    /// Teach `rates` at `now`, on its rules for a current link's terminal:
-    /// only an outcome with a rate sample, or an A-MPDU that went on the
-    /// air, teaches it. A single MPDU's response evidence reaches the
-    /// selection as its ACK evidence through `ack`; one `ack` cannot read
-    /// teaches nothing.
-    pub fn teach<M: RxMetadata, E, S: RateSelection<M, E, B>>(
-        &self,
-        now: Instant,
-        rates: &mut S,
-        ack: impl Fn(A) -> Option<E>,
-    ) {
-        match self {
-            Self::Single(outcome) => {
-                if let Some(outcome) = single_with(*outcome, ack) {
-                    rates.learn(now, FrameRates::Data, LinkGeneration::Current, &outcome);
-                }
-            }
-            Self::Aggregate { tally, outcome } => {
-                rates.learn_aggregate(now, LinkGeneration::Current, *tally, outcome);
-            }
-        }
-    }
-}
-
-/// `outcome` with its response evidence read through `ack`; `None` when
-/// `ack` cannot read it.
-fn single_with<A, E, D>(
-    outcome: SingleOutcome<A, D>,
-    ack: impl Fn(A) -> Option<E>,
-) -> Option<SingleOutcome<E, D>> {
-    Some(match outcome {
-        TxOutcome::Ended(SingleEnd::Delivered { air, response }) => {
-            let response = match response {
-                SingleResponse::Unsolicited => SingleResponse::Unsolicited,
-                SingleResponse::Ack(response) => SingleResponse::Ack(ack(response)?),
-                SingleResponse::BlockAck {
-                    report,
-                    ack: response,
-                } => SingleResponse::BlockAck {
-                    report,
-                    ack: ack(response)?,
-                },
-            };
-            TxOutcome::Ended(SingleEnd::Delivered { air, response })
-        }
-        TxOutcome::Ended(SingleEnd::AckTimeout(air)) => {
-            TxOutcome::Ended(SingleEnd::AckTimeout(air))
-        }
-        TxOutcome::Ended(SingleEnd::CtsTimeout(air)) => {
-            TxOutcome::Ended(SingleEnd::CtsTimeout(air))
-        }
-        TxOutcome::Ended(SingleEnd::ContentionLimit(air)) => {
-            TxOutcome::Ended(SingleEnd::ContentionLimit(air))
-        }
-        TxOutcome::Ended(SingleEnd::AirDenied { denial, air }) => {
-            TxOutcome::Ended(SingleEnd::AirDenied { denial, air })
-        }
-        TxOutcome::Expired { msdus } => TxOutcome::Expired { msdus },
-        TxOutcome::Withdrawn(cause) => TxOutcome::Withdrawn(cause),
-        TxOutcome::Indeterminate(cause) => TxOutcome::Indeterminate(cause),
-    })
 }
 
 /// What of a queue goes, and under what.

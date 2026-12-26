@@ -4457,7 +4457,6 @@ dependencies = [
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-wire",
- "oer-tools-test-ui-cases",
 ]
 
 [[package]]

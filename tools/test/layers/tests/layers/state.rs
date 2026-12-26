@@ -687,14 +687,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it",
     ),
     (
-        "soc/espressif/family/radio/ieee80211/policy/src/rate_control.rs::StaRateControlAssociation.ampdu_runtime",
-        "correct: the A-MPDU walk of an HT or HE link, which no other link has",
-    ),
-    (
-        "soc/espressif/family/radio/ieee80211/policy/src/rate_selection.rs::EspressifRateSelection.control",
-        "758/15",
-    ),
-    (
         "protocols/ieee80211/core/arbiter/src/configuration.rs::WifiConfig.access_point",
         "758/17",
     ),

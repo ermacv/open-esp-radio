@@ -99,19 +99,3 @@ pub struct RateScheduleRecordState {
     /// The record's place in its arena.
     pub index: RecordIndex,
 }
-
-/// The profile a station's beamforming reports go at: the three that the
-/// recovered policy chooses among. Each says the signal mode, the rate, and
-/// DCM, ER SU and the matching ER SU acknowledgement together.
-///
-/// SOURCE(esp32s31): complete `libpp[trc.o]::trc_set_bf_report_rate`.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BeamformingReportRate {
-    /// A good link: mode one, code 16, the lowest index.
-    LowestIndex,
-    /// A bad link to a peer that takes both: mode two, code 16, with DCM in the
-    /// extended-range format.
-    DcmExtendedRange,
-    /// A bad link otherwise: mode zero, code 11, OFDM at 6 Mb/s.
-    Ofdm6M,
-}
