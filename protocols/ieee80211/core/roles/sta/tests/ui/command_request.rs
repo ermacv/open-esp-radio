@@ -1,9 +1,9 @@
 #![no_std]
-use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_ieee80211_core_roles_sta::machine::{StaRequest, StaTypes, Station};
 
-pub fn submit<'id, T: StaTypes, K: Ieee80211Capabilities>(
-    station: &mut Station<'_, 'id, T, K>,
+pub fn submit<'id, T: StaTypes, C: InstanceChannel>(
+    station: &mut Station<'_, 'id, T, C>,
     now: oer_portable_time_values::Instant,
     request: StaRequest<'id, T::ConfigurationPath>,
 ) {

@@ -631,11 +631,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
 /// nowhere: a spent `LaunchPermit`.
 const KEPT_OUT: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/family/platform/executor/src/given.rs",
-        1,
-        "correct: the handle's one word, spent by the take that gives its start to the caller; nothing is kept",
-    ),
-    (
         "portable/memory/placement/src/occupied.rs",
         1,
         "correct: the handle's one word, spent by the vacating that gives its value and its place to the caller; nothing is kept",

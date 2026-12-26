@@ -1,5 +1,4 @@
-//! What the executor's types refuse on the chip: a start's handle beside the future made around
-//! it, another executor's alarm and timer, and what the `unsafe` blocks trust, forged. Each case
+//! What the executor's types refuse on the chip: another executor's alarm and timer, and what the `unsafe` blocks trust, forged. Each case
 //! compiles as written and fails with its marked errors when `ui_reject` is set.
 #![cfg(not(target_os = "none"))]
 

@@ -93,13 +93,13 @@ impl core::future::Future for Steps {
 
 crate::level_task! {
     pub TestLevel: TaskToken, TestBinding {
-        start: u8, future<'a>: Steps, output: u32,
+        start: u8, future: Steps, output: u32,
     } = make;
 }
 
-fn make(start: crate::Given<'_, u8>, _own: super::OwnLevel) -> Steps {
+fn make(start: u8, _own: super::OwnLevel) -> Steps {
     Steps {
-        left: start.take(),
+        left: start,
         polls: 0,
     }
 }
@@ -297,11 +297,13 @@ fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
     line.start(resting, 0, &OnHart::host());
     model.run();
     assert_eq!(POLLS.load(Ordering::Relaxed), 1);
-    // A late alarm: its handler pends the line.
-    model.log.lock().unwrap().push((34, TaskWrite::Pend));
-    model.run();
-    assert_eq!(model.entries, 2, "the line entered");
-    assert_eq!(POLLS.load(Ordering::Relaxed), 1, "and polled nothing");
+    // Late alarms: the handler pends the line, and one entry leaves the place as it found it.
+    for entries in [2, 3] {
+        model.log.lock().unwrap().push((34, TaskWrite::Pend));
+        model.run();
+        assert_eq!(model.entries, entries, "the line entered");
+        assert_eq!(POLLS.load(Ordering::Relaxed), 1, "and polled nothing");
+    }
     let (ended, _output) = end_of(&mut line).expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);

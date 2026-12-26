@@ -16,8 +16,8 @@
 //! - **A start** ([`LevelLine::start`]) takes [`Resting`], writes the start
 //!   into the place, enables the line and pends it: the acceptance point.
 //! - **The poll** ([`enter`]) is the place's one entry operation, under the
-//!   vector's witness: the future made in place around the start's handle
-//!   ([`Given`](crate::Given)) at the first entry, polled with the level waker, and at its end dropped and its
+//!   vector's witness: the future made in place from the start
+//!   at the first entry, polled with the level waker, and at its end dropped and its
 //!   output sent.
 //! - **The end** ([`LevelLine::ended`]) gives the output with [`Ended`];
 //!   **the retirement** ([`LevelLine::retire`]) takes it, disables the line,
@@ -64,7 +64,6 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::{Duration, Instant};
 use place::LevelOwner;
 
-use crate::Given;
 use crate::task::{PollBoundary, Wakes};
 
 mod next_entry;
@@ -83,16 +82,16 @@ pub trait LevelHost: Sized + 'static {
     /// most. A larger one stays in its place and crosses as an
     /// [`Occupied`](oer_portable_memory_placement::Occupied).
     type Start: Send + 'static;
-    /// The task's future, around the handle of its start.
-    type Future<'a>: Future<Output = Self::Output>;
+    /// The task's future.
+    type Future: Future<Output = Self::Output> + 'static;
     /// What the task returns: it crosses from the entry to the owner, as a start does.
     type Output: Send + 'static;
     /// The task's place, of a type no other host has.
     fn place() -> &'static LevelPlace<Self>;
-    /// The task's future around its start's handle, and from its own level, which the entry
+    /// The task's future from its start and from its own level, which the entry
     /// makes from its proof of the hart when it makes the future: the future
     /// keeps it.
-    fn make<'a>(start: Given<'a, Self::Start>, own: OwnLevel) -> Self::Future<'a>;
+    fn make(start: Self::Start, own: OwnLevel) -> Self::Future;
 }
 
 /// The line of level task `H`: the place's owner side, the line's control
@@ -523,7 +522,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
 /// ```ignore
 /// oer_soc_espressif_family_platform_executor::level_task! {
 ///     pub RadioLevel: RadioTask, Esp32s31 {
-///         start: RadioStart, future<'a>: RadioRun<'a>, output: RadioEnd,
+///         start: RadioStart, future: RadioRun, output: RadioEnd,
 ///     } = radio_run;
 /// }
 /// ```
@@ -531,7 +530,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
 macro_rules! level_task {
     (
         $vis:vis $host:ident: $entry:ty, $binding:ty {
-            start: $start:ty, future<$life:lifetime>: $future:ty, output: $output:ty $(,)?
+            start: $start:ty, future: $future:ty, output: $output:ty $(,)?
         } = $make:path;
     ) => {
         /// A level task's host.
@@ -541,15 +540,15 @@ macro_rules! level_task {
             type Entry = $entry;
             type Binding = $binding;
             type Start = $start;
-            type Future<$life> = $future;
+            type Future = $future;
             type Output = $output;
             fn place() -> &'static $crate::level::LevelPlace<Self> {
                 static PLACE: $crate::level::LevelPlace<$host> =
                     $crate::level::LevelPlace::new();
                 &PLACE
             }
-            fn make<$life>(
-                start: $crate::Given<$life, $start>,
+            fn make(
+                start: $start,
                 own: $crate::level::OwnLevel,
             ) -> $future {
                 $make(start, own)

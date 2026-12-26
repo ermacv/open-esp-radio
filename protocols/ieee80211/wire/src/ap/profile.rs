@@ -11,8 +11,9 @@ use crate::{
         WMM_NIBBLE_MAX, WMM_PARAMETER_ELEMENT_LEN, WmmAcParameters, encode_wmm_parameter_element,
     },
     ht::HtLocalCapabilities,
-    phy::SupportedRate,
+    phy::LegacyRate,
     qos::WmmAccessCategory,
+    rates::{RateField, SupportedRate},
     security::LinkProtection,
 };
 
@@ -47,51 +48,73 @@ impl LegacyRates {
     }
 }
 
-/// The channel of a BSS an [`Advertisement`] can be sent on: the proof that
-/// the two belong together, which the frame writers take.
+/// The channel of a BSS that an [`Advertisement`] can be sent on, with the rate that every station of
+/// the BSS has there: the proof that the two belong together, which the frame writers take.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApChannel(Channel);
-
-/// Why a channel is none of an advertisement's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApChannelError {
-    /// A 2.4 GHz channel outside 1 to 13.
-    InvalidPrimaryChannel,
-    /// The channel is in the 5 GHz band and the advertisement has a DSSS or
-    /// HR/DSSS rate (1, 2, 5.5 or 11 Mbit/s), which that band does not carry.
-    DsssRateIn5Ghz,
+pub struct ApChannel {
+    channel: Channel,
+    rate: LegacyRate,
 }
 
 impl ApChannel {
-    /// `channel`, for a BSS that sends `advertisement`.
-    ///
-    /// # Errors
-    ///
-    /// The two do not belong together.
-    pub fn new(channel: Channel, advertisement: &Advertisement) -> Result<Self, ApChannelError> {
+    /// `channel`, for a BSS that sends `advertisement`. `None`: the band carries no basic rate of the
+    /// advertisement's, or it is the 5 GHz one, which does not carry a DSSS or HR/DSSS rate (1, 2, 5.5
+    /// or 11 Mbit/s) that the advertisement names.
+    pub const fn new(channel: Channel, advertisement: &Advertisement) -> Option<Self> {
         let rates = &advertisement.legacy_rates;
+        let (supported, extended) = (rates.supported(), rates.extended());
         match channel.band() {
-            Band::Ghz2_4 if !(1..=13).contains(&channel.number()) => {
-                Err(ApChannelError::InvalidPrimaryChannel)
-            }
-            Band::Ghz5
-                if rates
-                    .supported()
-                    .iter()
-                    .chain(rates.extended())
-                    .map(|rate| SupportedRate::from_bytes([*rate]).rate())
-                    .any(|rate| matches!(rate, 2 | 4 | 11 | 22)) =>
-            {
-                Err(ApChannelError::DsssRateIn5Ghz)
-            }
-            Band::Ghz2_4 | Band::Ghz5 => Ok(Self(channel)),
+            Band::Ghz2_4 => {}
+            Band::Ghz5 if names_dsss(supported) || names_dsss(extended) => return None,
+            Band::Ghz5 => {}
+        }
+        match lowest_basic(extended, lowest_basic(supported, None)) {
+            Some(rate) => Some(Self { channel, rate }),
+            None => None,
         }
     }
 
     /// The channel.
     pub const fn get(self) -> Channel {
-        self.0
+        self.channel
     }
+
+    /// The lowest basic rate: the access point's own frames go at it, and its group's.
+    pub const fn rate(self) -> LegacyRate {
+        self.rate
+    }
+}
+
+/// Whether an element's rates name a DSSS or HR/DSSS one.
+const fn names_dsss(mut octets: &[u8]) -> bool {
+    while let [octet, rest @ ..] = octets {
+        if let Some(rate) = SupportedRate::of_units(RateField::from_bytes([*octet]).rate())
+            && !rate.rate().is_ofdm()
+        {
+            return true;
+        }
+        octets = rest;
+    }
+    false
+}
+
+/// The lowest of `lowest` and an element's basic rates.
+const fn lowest_basic(mut octets: &[u8], mut lowest: Option<LegacyRate>) -> Option<LegacyRate> {
+    while let [octet, rest @ ..] = octets {
+        octets = rest;
+        let field = RateField::from_bytes([*octet]);
+        if !field.basic() {
+            continue;
+        }
+        if let Some(rate) = SupportedRate::of_units(field.rate()) {
+            let rate = rate.rate();
+            lowest = match lowest {
+                Some(other) if other.kbps() <= rate.kbps() => Some(other),
+                Some(_) | None => Some(rate),
+            };
+        }
+    }
+    lowest
 }
 
 /// Advertised WMM access parameters in standard ACI order: BE, BK, VI, VO.

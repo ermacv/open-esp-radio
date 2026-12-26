@@ -2,7 +2,6 @@
 use core::marker::PhantomData;
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_family_interrupt_table::{TaskEntry, TaskLineControl};
-use oer_soc_espressif_family_platform_executor::Given;
 use oer_soc_espressif_family_platform_executor::level::{LevelHost, LevelLine, LevelPlace, OwnLevel, Resting};
 
 /// A host with everything of `H`'s but the entry.
@@ -11,12 +10,12 @@ impl<H: LevelHost, E: TaskEntry + 'static> LevelHost for Second<H, E> {
     type Entry = E;
     type Binding = H::Binding;
     type Start = H::Start;
-    type Future<'a> = H::Future<'a>;
+    type Future = H::Future;
     type Output = H::Output;
     fn place() -> &'static LevelPlace<Self> {
         loop {}
     }
-    fn make<'a>(start: Given<'a, Self::Start>, own: OwnLevel) -> Self::Future<'a> {
+    fn make(start: Self::Start, own: OwnLevel) -> Self::Future {
         H::make(start, own)
     }
 }

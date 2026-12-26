@@ -452,7 +452,7 @@ impl DataEngine for Meeting<'_, '_> {
     fn stands(&mut self, on: Channel, now: Instant) {
         let running = self.running.take().expect("the radio runs");
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-        let retuning = self.port.retune(running, permitted(on), now);
+        let retuning = self.port.retune(running, active(on).supported(), now);
         let Ok(RetunePoll::Running(running)) = self.port.poll_retune(retuning, &mut cx, now) else {
             panic!("the model tunes at once");
         };
@@ -472,9 +472,16 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
     let future = core::pin::pin!(left_as_it_stands(
         async |mint: Mint<'_, PortPools<StationModel>>| {
             let install = mint.into_pools();
-            let mut port = Port::new(install.key, channel::<ModelCaps>(1));
+            let mut port = Port::new(
+                install.key,
+                active::<ModelCaps>(channel(1).channel()).supported(),
+            );
             let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
-            let starting = port.start(install.stopped, channel::<ModelCaps>(1), Instant::EPOCH);
+            let starting = port.start(
+                install.stopped,
+                active::<ModelCaps>(channel(1).channel()).supported(),
+                Instant::EPOCH,
+            );
             let Ok(StartPoll::Running(running)) =
                 port.poll_start(starting, &mut cx, Instant::EPOCH)
             else {

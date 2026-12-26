@@ -341,10 +341,8 @@ call in public (`vector`, `task_vector`, the entry's proof, its one token) is
 - A level's place is entered by one side at a time: by its entry while the line is
   enabled and by its owner while it is disabled. Two proofs of zero size, taken and given, keep the
   owner's order.
-- One turn (`given::turn`): at the first the start is read out of its
-  slot and the future made in the storage; the future never moves until it is
-  dropped there, and its end is told after its drop. The handle to the start ends
-  with the future.
+- One turn (`turn::turn`): at the first the future is made in the storage; it never
+  moves until it is dropped there, and its end is told after its drop.
 - A waker's word is a task's (odd) or a level's slot (even), told apart by
   constants the build checks. The binding's one table of functions keeps the
   contract of `RawWaker`: a clone copies the word, a drop does nothing.

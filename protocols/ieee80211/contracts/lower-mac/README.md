@@ -373,6 +373,14 @@ frame of the present one below its number.
 
 ## Vocabulary
 
+**An instance's channels are made once**, where it is put together (module `instance`), of the regulatory domain
+and the capabilities; for a country that the build names the list is a constant, and a refused channel does not build.
+What may be done on a channel is its type: on an `ActiveChannel` the radio may begin to transmit, so a scan asks
+there; a `StationChannel`, of a station alone, is that or a passive one, where a scan listens and sends nothing. A
+`BssChannel` is an active one of an instance with an access point, made with what the access point advertises
+(`ApChannel`), so its start and its switch refuse no channel. An instance with both roles has one list of them for the
+two, of one band, which a BSS does not leave. Its price: it sees no network where its access point may not be.
+
 The PHY and channel values come from
 [`oer-protocols-ieee80211-wire`](../../wire/src/phy.rs): `Channel` and
 `PhyRate`. A port's limits are its capabilities (`LowerMacCapabilities`,

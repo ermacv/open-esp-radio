@@ -43,9 +43,9 @@
 //!   point, and tells the station where the port went ([`StationNotice::Moved`]) or that it must leave.
 //!   A stay goes along with the port and remains the same lease.
 //! - **A join elsewhere** beside a running access point follows the [`ApFollowPolicy`]: the access point
-//!   announces its move to the station's channel and the join's lease starts with the move; one it may
-//!   not serve stops it, or refuses the join ([`Refusal::Unservable`]). The announced move is never
-//!   withdrawn. Within the follow interval of its last such move, a join elsewhere is refused with the
+//!   announces its move to the station's channel and the join's lease starts with the move. It may be
+//!   wherever the station joins: an instance with both has one list of channels, of [`BssChannel`]s,
+//!   and one with a station alone starts no access point. The announced move is never withdrawn. Within the follow interval of its last such move, a join elsewhere is refused with the
 //!   moment to retry ([`Refusal::TooSoon`]); the interval doubles after each failed join that followed a
 //!   move, up to [`ApFollowPolicy::max_follow_interval`].
 //! - **It stays in its place through every end**, of a move and of a run. A run's end
@@ -65,7 +65,6 @@
 #[cfg(test)]
 extern crate std;
 
-pub mod channel;
 pub mod coordinator;
 
 mod working;
@@ -73,9 +72,9 @@ mod working;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, Monotonic};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ArbiterAuthority, Ieee80211Capabilities, SupportedChannel,
+    ArbiterAuthority, BssChannel, Ieee80211Capabilities, InstanceChannel, StationChannel,
 };
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
@@ -129,15 +128,15 @@ pub struct StationPlaces<
 #[must_use = "it goes back through `Arbiter::visited`, or ends by its notice"]
 pub struct Visit<
     'id,
-    K,
+    C,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     id: LeaseId<'id, Path>,
     back: Option<Instant>,
-    access_point: Option<SupportedChannel<K>>,
+    access_point: Option<C>,
 }
 
-impl<K, Path: PoolPath> Visit<'_, K, Path> {
+impl<C: InstanceChannel, Path: PoolPath> Visit<'_, C, Path> {
     /// When the port begins its way home, which is until when the station may listen there; `None`
     /// where the port remains.
     pub const fn back(&self) -> Option<Instant> {
@@ -146,7 +145,7 @@ impl<K, Path: PoolPath> Visit<'_, K, Path> {
 
     /// The channel of the access point beside the station as the lease was granted, if one runs: a join
     /// there needs no move of it.
-    pub const fn access_point(&self) -> Option<SupportedChannel<K>> {
+    pub const fn access_point(&self) -> Option<C> {
         self.access_point
     }
 }
@@ -217,9 +216,6 @@ pub struct NotThere;
 pub enum Refusal {
     /// [`NoRun`].
     NoRun,
-    /// The station joins where the access point beside it may not follow,
-    /// and the policy keeps the access point.
-    Unservable,
     /// A join away from the running access point's channel too soon after
     /// its last move to where the station joins: the station may ask again
     /// at `retry_at` ([`ApFollowPolicy`]'s interval, doubled after each
@@ -235,9 +231,6 @@ pub enum Refusal {
 pub enum LeaveReason {
     /// The application stopped the service normally.
     Stopped,
-    /// The upstream moved where the access point may not follow, and the
-    /// policy keeps the access point.
-    Unservable,
     /// The upstream moves to another band. A link does not outlive its band: its rates, its
     /// slot and its protection were derived of that one. The station joins anew.
     AnotherBand,
@@ -280,7 +273,7 @@ pub enum CancelReason {
 #[must_use = "deliver the notice and return any admission place to the station"]
 pub enum StationNotice<
     'id,
-    K,
+    C,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     /// The lease started: the port runs on its channel, or the absence for it is ordered.
@@ -299,61 +292,54 @@ pub enum StationNotice<
     /// The port moved without the station's request, inside its link's band
     /// ([`LeaveReason::AnotherBand`]), and stands on this channel. The stay goes along. It is the channel
     /// of the last notice where the port went there and back.
-    Moved(SupportedChannel<K>),
+    Moved(C),
     /// The station must leave its network.
     Leave(LeaveReason),
 }
 
 /// What the arbiter tells the access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccessPointCommand<K> {
+pub enum AccessPointCommand<C> {
     /// Switch to `target` at the first target time that is not before `at`, and say so in each
     /// beacon until then. [`AccessPointFact::Switches`] or [`AccessPointFact::TooLate`] answers it.
     Switch {
-        target: SupportedChannel<K>,
+        target: C,
         /// What its peers do until the switch.
         mode: ChannelSwitchMode,
         at: Instant,
     },
-    /// Start on the channel.
-    Start(SupportedChannel<K>),
+    /// Start on the channel, with a beacon each [`Arbiter::beacon_interval`].
+    Start(C),
     /// Stop: release the peers and close the BSS.
     Stop,
 }
 
 /// The access point's facts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AccessPointFact<K> {
-    /// It runs on `channel`, its next TBTT at `next_tbtt`, one every
-    /// `beacon_interval`; repeated at each TBTT.
+pub enum AccessPointFact<C> {
+    /// It runs where the port stands, its next TBTT at `next_tbtt`, one every interval that the
+    /// instance's policy names; repeated at each TBTT.
     Running {
-        /// Its channel.
-        channel: SupportedChannel<K>,
         /// Its next TBTT.
         next_tbtt: Instant,
-        /// Its beacon interval.
-        beacon_interval: BeaconInterval,
     },
     /// It stopped.
     Stopped,
     /// It announced a switch, and says nothing on its channel from `at` on.
-    Switches {
-        target: SupportedChannel<K>,
-        at: Instant,
-    },
+    Switches { target: C, at: Instant },
     /// No beacon was left to announce the switch that it was told of.
     TooLate,
 }
 
 /// What the station reports of its upstream.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum UpstreamFact<K> {
+pub enum UpstreamFact<C> {
     /// It joined its upstream on the channel.
-    Connected(SupportedChannel<K>),
+    Connected(C),
     /// Its upstream announced a switch to `target` at `at`.
     SwitchAnnounced {
-        /// The channel.
-        target: SupportedChannel<K>,
+        /// The channel, one of the instance's.
+        target: C,
         /// What the station does until the switch.
         mode: ChannelSwitchMode,
         /// When the upstream switches.
@@ -368,21 +354,15 @@ pub enum UpstreamFact<K> {
 
 /// A move of the radio, one at a time: the next is ordered behind the end of the last.
 #[derive(Debug, Eq, PartialEq)]
-pub enum MoveOrder<K> {
+pub enum MoveOrder<C> {
     /// To this channel, from `from` on, and to stay there. No BSS of ours runs.
-    Home {
-        to: SupportedChannel<K>,
-        from: Instant,
-    },
+    Home { to: C, from: Instant },
     /// With our BSS, which announced this switch.
-    Bss {
-        to: SupportedChannel<K>,
-        at: Instant,
-    },
+    Bss { to: C, at: Instant },
     /// To this channel for the station alone, and home again: it begins between `from` and `latest`,
     /// and the way home begins at `back`.
     Absence {
-        to: SupportedChannel<K>,
+        to: C,
         from: Instant,
         latest: Instant,
         back: Instant,
@@ -404,15 +384,15 @@ pub enum MoveDone {
 #[must_use = "perform the action"]
 pub enum ArbiterAction<
     'id,
-    K,
+    C,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     /// Tell the station.
-    Station(StationNotice<'id, K, Path>),
+    Station(StationNotice<'id, C, Path>),
     /// Tell the access point.
-    AccessPoint(AccessPointCommand<K>),
+    AccessPoint(AccessPointCommand<C>),
     /// Order this of the radio. [`Arbiter::moved`] or [`Arbiter::ends`] answers it.
-    Move(MoveOrder<K>),
+    Move(MoveOrder<C>),
 }
 
 /// The arbiter's policy.
@@ -445,27 +425,98 @@ pub struct ArbiterPolicy {
 }
 
 impl ArbiterPolicy {
-    /// The same, checked.
+    /// The policy of a station alone.
     ///
     /// # Errors
     ///
     /// The follow interval's bounds are inverted, or an absence has no room for its two ways, the
     /// shortest listening and a lead's worth of delay at its beginning.
-    pub fn checked(self) -> Result<CheckedArbiterPolicy, ArbiterPolicyError> {
-        if self.follow.min_follow_interval > self.follow.max_follow_interval {
-            return Err(ArbiterPolicyError::FollowIntervalOrder);
+    pub const fn alone<K: Ieee80211Capabilities>(
+        self,
+    ) -> Result<CheckedArbiterPolicy<StationChannel<K>>, ArbiterPolicyError> {
+        match self.fits() {
+            Ok(()) => Ok(CheckedArbiterPolicy {
+                policy: self,
+                beacons: (),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The policy of a station beside an access point whose beacons are `beacons` apart: the longest
+    /// absence lies between two of them, a guard from each. Below that it does not build:
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+    /// use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, CheckedArbiterPolicy};
+    /// use oer_protocols_ieee80211_testing_model::ModelCaps;
+    /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(33)).unwrap();
+    /// const _: () = match ArbiterPolicy::DEFAULT.beside::<ModelCaps>(BEACONS) {
+    ///     Ok(_) => {}
+    ///     Err(_) => panic!("an absence would reach over a beacon"),
+    /// };
+    /// ```
+    /// ```
+    /// use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+    /// use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, CheckedArbiterPolicy};
+    /// use oer_protocols_ieee80211_testing_model::ModelCaps;
+    /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(34)).unwrap();
+    /// const _: () = match ArbiterPolicy::DEFAULT.beside::<ModelCaps>(BEACONS) {
+    ///     Ok(_) => {}
+    ///     Err(_) => panic!("an absence would reach over a beacon"),
+    /// };
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::alone`], or the interval is too short.
+    pub const fn beside<K: Ieee80211Capabilities>(
+        self,
+        beacons: BeaconInterval,
+    ) -> Result<CheckedArbiterPolicy<BssChannel<K>>, ArbiterPolicyError> {
+        if let Err(error) = self.fits() {
+            return Err(error);
         }
         let needed = self
-            .quiet
-            .checked_add(self.retune)
-            .and_then(|one| one.checked_mul(2))
-            .and_then(|ways| ways.checked_add(self.min_listen))
-            .and_then(|used| used.checked_add(self.lead))
-            .ok_or(ArbiterPolicyError::AbsenceBudgetOverflow)?;
-        if needed > self.absence {
+            .absence
+            .saturating_add(self.guard)
+            .saturating_add(self.guard);
+        if needed.as_micros() > beacons.span::<Monotonic>().as_micros() {
+            return Err(ArbiterPolicyError::AbsenceOverBeacons { needed });
+        }
+        Ok(CheckedArbiterPolicy {
+            policy: self,
+            beacons,
+        })
+    }
+
+    /// Whether its times fit together.
+    const fn fits(&self) -> Result<(), ArbiterPolicyError> {
+        let (least, most) = (
+            self.follow.min_follow_interval,
+            self.follow.max_follow_interval,
+        );
+        if least.as_micros() > most.as_micros() {
+            return Err(ArbiterPolicyError::FollowIntervalOrder);
+        }
+        let (Some(way), Some(rest)) = (
+            self.quiet.checked_add(self.retune),
+            self.min_listen.checked_add(self.lead),
+        ) else {
+            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
+        };
+        let Some(ways) = way.checked_mul(2) else {
+            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
+        };
+        let Some(needed) = ways.checked_add(rest) else {
+            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
+        };
+        if needed.as_micros() > self.absence.as_micros() {
             return Err(ArbiterPolicyError::AbsenceTooShort { needed });
         }
-        Ok(CheckedArbiterPolicy(self))
+        Ok(())
     }
 
     /// A 10 ms preparation, absences 2 ms after the TBTT, at most 30 ms with their two ways of at most
@@ -493,9 +544,13 @@ impl ArbiterPolicy {
     }
 }
 
-/// An arbiter policy whose times fit together.
+/// An arbiter policy whose times fit together, for an instance of the channels `C`: with the interval
+/// of its access point's beacons, where it has one.
 #[derive(Clone, Copy, Debug)]
-pub struct CheckedArbiterPolicy(ArbiterPolicy);
+pub struct CheckedArbiterPolicy<C: InstanceChannel> {
+    policy: ArbiterPolicy,
+    beacons: C::Beacons,
+}
 
 /// A policy rejected before constructing any arbiter or lease places.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -506,6 +561,9 @@ pub enum ArbiterPolicyError {
     AbsenceBudgetOverflow,
     /// The absence has no room for both ways, the shortest listening and a lead.
     AbsenceTooShort { needed: Duration },
+    /// The longest absence and a guard on each side of it, which is this, is longer than the beacons are
+    /// apart: our access point would be away at its own beacon's time.
+    AbsenceOverBeacons { needed: Duration },
 }
 
 /// Why a run ended.
@@ -520,33 +578,74 @@ pub enum ArbiterEnd {
 /// The arbiter. It is built in its place, and stays there through the runs of its installation.
 pub struct Arbiter<
     'id,
-    K,
+    C: InstanceChannel,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     policy: ArbiterPolicy,
+    beacons: C::Beacons,
     /// The next lease's name.
     next_id: u64,
-    owed: Owed<K>,
-    leases: working::Leases<'id, K, Path>,
-    run: Run<K>,
+    owed: Owed<C>,
+    leases: working::Leases<'id, C, Path>,
+    run: Run<C>,
 }
 
 /// Whether the radio runs, as the arbiter was told.
-enum Run<K> {
+enum Run<C> {
     Off,
-    On(Working<K>),
+    On(Working<C>),
 }
 
-impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
+/// An instance with an access point: each of its channels is one where the access point may be.
+///
+/// The arbiter of a station alone has none:
+/// ```compile_fail,E0599
+/// use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, StationChannel};
+/// use oer_protocols_ieee80211_core_arbiter::Arbiter;
+/// fn wants<'id, K: Ieee80211Capabilities>(arbiter: &mut Arbiter<'id, StationChannel<K>>) {
+///     arbiter.want_access_point();
+/// }
+/// ```
+/// ```
+/// use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities};
+/// use oer_protocols_ieee80211_core_arbiter::Arbiter;
+/// fn wants<'id, K: Ieee80211Capabilities>(arbiter: &mut Arbiter<'id, BssChannel<K>>) {
+///     arbiter.want_access_point();
+/// }
+/// ```
+impl<K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'_, BssChannel<K>, Path> {
+    /// How often our access point sends a beacon, wherever it starts: on [`Self::channel`], by its owner,
+    /// or as [`AccessPointCommand::Start`] says.
+    pub const fn beacon_interval(&self) -> BeaconInterval {
+        self.beacons
+    }
+
+    /// The composition wants the access point to run, in this run of the radio.
+    pub fn want_access_point(&mut self) {
+        if let Run::On(run) = &mut self.run {
+            run.want_access_point(&mut self.leases, &mut self.owed);
+        }
+    }
+
+    /// The access point's fact.
+    pub fn access_point(&mut self, fact: AccessPointFact<BssChannel<K>>) {
+        if let Run::On(run) = &mut self.run {
+            run.access_point(fact, self.beacons, &mut self.leases, &mut self.owed);
+        }
+    }
+}
+
+impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
     /// The arbiter of a radio that does not run yet, written into `place`, and the station's places
     /// for its primary lease and its absence.
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
-        CheckedArbiterPolicy(policy): CheckedArbiterPolicy,
+        CheckedArbiterPolicy { policy, beacons }: CheckedArbiterPolicy<C>,
         _authority: ArbiterAuthority<'id, Path>,
     ) -> (&'p mut Self, StationPlaces<'id, Path>) {
         let arbiter = place.write(Self {
             policy,
+            beacons,
             next_id: 0,
             owed: Owed::NOTHING,
             leases: working::Leases::FREE,
@@ -567,7 +666,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
 
     /// The radio runs, on `channel`, and stands there. A run is as the first: nothing of the last one
     /// is left but what it owes yet.
-    pub fn begins(&mut self, channel: SupportedChannel<K>) {
+    pub fn begins(&mut self, channel: C) {
         self.ends(ArbiterEnd::PortFailed);
         self.run = Run::On(Working::new(self.policy.follow, channel));
     }
@@ -590,29 +689,15 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
     }
 
     /// The channel that the port stands on, or comes home to from an absence; `None` without a run.
-    pub fn channel(&self) -> Option<SupportedChannel<K>> {
+    pub fn channel(&self) -> Option<C> {
         match &self.run {
             Run::On(run) => Some(run.home()),
             Run::Off => None,
         }
     }
 
-    /// The composition wants the access point to run, in this run of the radio.
-    pub fn want_access_point(&mut self) {
-        if let Run::On(run) = &mut self.run {
-            run.want_access_point(&mut self.leases, &mut self.owed);
-        }
-    }
-
-    /// The access point's fact.
-    pub fn access_point(&mut self, fact: AccessPointFact<K>) {
-        if let Run::On(run) = &mut self.run {
-            run.access_point(fact, &mut self.leases, &mut self.owed);
-        }
-    }
-
     /// The station's fact about its upstream at `now`.
-    pub fn upstream(&mut self, now: Instant, fact: UpstreamFact<K>) {
+    pub fn upstream(&mut self, now: Instant, fact: UpstreamFact<C>) {
         if let Run::On(run) = &mut self.run {
             run.upstream(now, fact, &mut self.leases, &mut self.owed);
         }
@@ -643,10 +728,10 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
     pub fn visit(
         &mut self,
         now: Instant,
-        channel: SupportedChannel<K>,
+        channel: C,
         dwell: Duration,
         place: LeasePlace<'id, Path>,
-    ) -> Result<Visit<'id, K, Path>, (NoRun, LeasePlace<'id, Path>)> {
+    ) -> Result<Visit<'id, C, Path>, (NoRun, LeasePlace<'id, Path>)> {
         let id = self.name();
         let Run::On(run) = &mut self.run else {
             return Err((NoRun, place));
@@ -669,7 +754,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
     pub fn join(
         &mut self,
         now: Instant,
-        channel: SupportedChannel<K>,
+        channel: C,
         place: LeasePlace<'id, Path>,
     ) -> Result<Stay<'id, Path>, (Refusal, LeasePlace<'id, Path>)> {
         let id = self.name();
@@ -694,7 +779,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
     pub fn absence(
         &mut self,
         now: Instant,
-        channel: SupportedChannel<K>,
+        channel: C,
         dwell: Duration,
         home: &Stay<'id, Path>,
         place: AbsencePlace<'id, Path>,
@@ -723,7 +808,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
     /// The station gives its visit back. One that did not start is cancelled, one that the port comes
     /// home from ends by its time, and any other ends now. One that ended meanwhile has its notice owed
     /// already, as in [`Self::leave`] and [`Self::stays`].
-    pub fn visited(&mut self, visit: Visit<'id, K, Path>) {
+    pub fn visited(&mut self, visit: Visit<'id, C, Path>) {
         self.given_back(visit.id);
     }
 
@@ -752,7 +837,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
 
     /// The next action at `now`, if any. The owner takes every action before it waits again.
     #[must_use = "perform the action before waiting"]
-    pub fn poll_action(&mut self, now: Instant) -> Option<ArbiterAction<'id, K, Path>> {
+    pub fn poll_action(&mut self, now: Instant) -> Option<ArbiterAction<'id, C, Path>> {
         if let Some(action) = self.poll_notice() {
             return Some(action);
         }
@@ -768,7 +853,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
     /// The next thing owed: the access point's commands, then the station's notices, starts before
     /// ends and the absence's before the primary lease's. The station is told to leave once it has its
     /// absence's place.
-    fn poll_notice(&mut self) -> Option<ArbiterAction<'id, K, Path>> {
+    fn poll_notice(&mut self) -> Option<ArbiterAction<'id, C, Path>> {
         let away = match &self.run {
             Run::On(run) => run.is_out(),
             Run::Off => false,
@@ -801,7 +886,7 @@ impl<'id, K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'id, K, Path> {
 
 /// The first absence slot that starts at or after `earliest`: the guard
 /// after one of the schedule's TBTTs. Past the clock's end it is that end.
-fn slot<K>(schedule: &ApSchedule<K>, earliest: Instant, guard: Duration) -> Instant {
+fn slot<C>(schedule: &ApSchedule<C>, earliest: Instant, guard: Duration) -> Instant {
     let first = schedule.next_tbtt.saturating_add(guard);
     let interval = schedule.beacon_interval;
     let steps = interval.covering(earliest.saturating_duration_since(first));

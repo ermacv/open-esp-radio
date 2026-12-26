@@ -3,7 +3,6 @@
 
 use super::*;
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
-use oer_protocols_ieee80211_core_arbiter::coordinator::{ApFollowPolicy, ApUnservable};
 
 /// What the arbiter owes, but for the radio: its notices go to the station, and a move that it orders
 /// is over at once where `moves`.
@@ -51,43 +50,6 @@ fn without_a_run_a_connect_is_refused_once() {
         world.arbiter.ends(ArbiterEnd::PortFailed);
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         refused(&mut world, at(0), Refusal::NoRun);
-    });
-}
-
-#[test]
-fn where_the_access_point_may_not_follow_the_join_is_refused_once() {
-    installed(|mint| {
-        let policy = ArbiterPolicy {
-            follow: ApFollowPolicy {
-                bands: oer_portable_values_bounded::set::Set::EMPTY,
-                unservable: ApUnservable::LeaveUpstream,
-                ..ApFollowPolicy::DEFAULT
-            },
-            ..POLICY
-        };
-        let mut world = World::beside::<2>(mint, 3, policy, |config, resources| {
-            let (mut station, credits) = build_station::<2>(config, resources);
-            station
-                .set_profile(test_profile(StaSecurity::Open))
-                .unwrap();
-            (station, credits)
-        });
-        access_point_on_1(&mut world);
-        world.command(at(0), 1, StaCommand::Connect).unwrap();
-        world.run(at(0));
-        world.advance();
-        world.advance();
-        world.receive(at(53), &beacon_on(6));
-        while !matches!(world.station.state, State::Join(_) | State::Idle) {
-            world.advance();
-        }
-        let refused = StaDisconnectReason::Refused(Refusal::Unservable);
-        assert!(
-            world
-                .take()
-                .contains(&Seen::Notify(StaNotice::Disconnected(refused)))
-        );
-        assert!(poll!(world, at(1_000)).is_none());
     });
 }
 
@@ -219,9 +181,7 @@ fn a_leave_waits_for_no_absence_that_did_not_begin() {
 fn the_arbiter_hears_of_the_upstream_as_the_link_stands() {
     fn starts(world: &mut World<'_>, now: Instant) -> bool {
         world.run(now);
-        world
-            .take()
-            .contains(&Seen::AccessPoint(AccessPointCommand::Start(channel(6))))
+        world.take().contains(&Seen::Start(6))
     }
     installed(|mint| {
         let mut world = connected_world(mint);

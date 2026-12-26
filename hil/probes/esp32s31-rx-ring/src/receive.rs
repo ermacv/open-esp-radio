@@ -55,12 +55,12 @@ pub(crate) type KeeperEnd = port::KeeperEnd<KeeperRing, RadioFromKeeper, COPY, C
 pub(crate) type KeeperPlaces =
     port::server::KeeperPlaces<KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
 
-pub(crate) type KeeperRun<'a> = impl core::future::Future<Output = Occupied<'static, KeeperEnd>>;
+pub(crate) type KeeperRun = impl core::future::Future<Output = Occupied<'static, KeeperEnd>>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) KeeperLevel: KeeperTask, Esp32s31 {
         start: Occupied<'static, KeeperStart>,
-        future<'a>: KeeperRun<'a>,
+        future: KeeperRun,
         output: Occupied<'static, KeeperEnd>,
     } = keeper_future;
 }
@@ -68,14 +68,11 @@ oer_soc_espressif_family_platform_executor::level_task! {
 /// The keeper's future: the driver crate's keeper over the HAL's ring, pinned
 /// where it is made; each poll of it stamped by the probe.
 #[define_opaque(KeeperRun)]
-fn keeper_future<'a>(
-    start: oer_soc_espressif_family_platform_executor::Given<'a, Occupied<'static, KeeperStart>>,
-    own: OwnLevel,
-) -> KeeperRun<'a> {
+fn keeper_future(start: Occupied<'static, KeeperStart>, own: OwnLevel) -> KeeperRun {
     async move {
         // The keeper's raise of the radio task: made here, from its own level
         // (made by its entry) and the pend its start carries.
-        pinned!(mut keeper = port::keep(start.take(), |pend| KeeperRaise::new(own, pend)));
+        pinned!(mut keeper = port::keep(start, |pend| KeeperRaise::new(own, pend)));
         core::future::poll_fn(|cx| {
             let entered = stamps::entered(oer_portable_machine_riscv::cycle32);
             let polled = keeper.as_mut().poll(cx);

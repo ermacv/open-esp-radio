@@ -33,6 +33,8 @@
 
 extern crate std;
 
+pub mod channels;
+
 use core::cell::Cell;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;

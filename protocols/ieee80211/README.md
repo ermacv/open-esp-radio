@@ -83,8 +83,10 @@ and a beacon refuses a 5 GHz advertisement containing a DSSS rate. Chip AP
 profiles supply their own advertisement values.
 
 [`core/arbiter`](core/arbiter/README.md) decides the channel
-of a port shared by a station and an access point. The upstream BSS chooses it; the AP follows
-within `ApFollowPolicy`, or `ApUnservable` selects which role stops. The
+of a port shared by a station and an access point. The upstream BSS chooses it, and the AP follows, by
+`ApFollowPolicy` no oftener than it says. Where one may transmit is no question of the arbiter's: an
+instance's channels are made once of the regulatory domain and the chip (`contracts/lower-mac`,
+`instance`), and those of an instance with both roles are all ones where its AP may be. The
 coordinator turns upstream channel switches into AP announcements and one
 port retune. Its search policy schedules upstream searches between AP TBTTs.
 It takes facts and returns actions for the port owner to execute.

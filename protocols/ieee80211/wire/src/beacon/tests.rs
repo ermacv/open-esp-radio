@@ -1,7 +1,7 @@
 use std::{vec, vec::Vec};
 
 use super::*;
-use crate::ap::profile::{ApChannelError, tests::TEST_ADVERTISEMENT};
+use crate::{ap::profile::tests::TEST_ADVERTISEMENT, phy::LegacyRate};
 use oer_portable_values_bounded::Index;
 
 use crate::channel::{Channel, ChannelWidth, Ghz2_4Channel};
@@ -259,28 +259,31 @@ const OFDM_ADVERTISEMENT: Advertisement = Advertisement::new(
 )
 .unwrap();
 
+/// The band carries the advertisement's rates, and one of them is basic: the lowest is the BSS's own.
+/// Which channels there are is the country's to say.
 #[test]
 fn a_channel_belongs_to_an_advertisement_of_its_band() {
     let ghz5 = Channel::ghz5(36, ChannelWidth::Mhz40Above).unwrap();
-    assert_eq!(
-        ApChannel::new(ghz5, &TEST_ADVERTISEMENT),
-        Err(ApChannelError::DsssRateIn5Ghz)
-    );
-    assert_eq!(
-        ApChannel::new(ghz5, &OFDM_ADVERTISEMENT).map(ApChannel::get),
-        Ok(ghz5)
-    );
+    assert_eq!(ApChannel::new(ghz5, &TEST_ADVERTISEMENT), None);
+    let of = ApChannel::new(ghz5, &OFDM_ADVERTISEMENT).unwrap();
+    assert_eq!((of.get(), of.rate()), (ghz5, LegacyRate::Ofdm6M));
     // One DSSS rate among the extended ones is enough.
     for rate in [0x82, 4, 11, 0x96] {
         let mut advertisement = OFDM_ADVERTISEMENT;
         advertisement.legacy_rates = LegacyRates::new([0x8c; 8], [0x8c, 0x8c, 0x8c, rate]);
-        assert!(ApChannel::new(ghz5, &advertisement).is_err(), "{rate}");
+        assert_eq!(ApChannel::new(ghz5, &advertisement), None, "{rate}");
     }
-    for (number, admitted) in [(1, true), (13, true), (14, false)] {
+    for number in [1, 13, 14] {
         let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
-        for advertisement in [&TEST_ADVERTISEMENT, &OFDM_ADVERTISEMENT] {
-            assert_eq!(ApChannel::new(channel, advertisement).is_ok(), admitted);
-        }
+        let rate = |advertisement: &_| ApChannel::new(channel, advertisement).map(ApChannel::rate);
+        assert_eq!(rate(&TEST_ADVERTISEMENT), Some(LegacyRate::Dsss1M));
+        assert_eq!(rate(&OFDM_ADVERTISEMENT), Some(LegacyRate::Ofdm6M));
+        // The lowest may be an extended one; no basic one is no channel.
+        let mut advertisement = OFDM_ADVERTISEMENT;
+        advertisement.legacy_rates = LegacyRates::new([0xb0; 8], [0x0c, 0x98, 0x98, 0x98]);
+        assert_eq!(rate(&advertisement), Some(LegacyRate::Ofdm12M));
+        advertisement.legacy_rates = LegacyRates::new([0x0c; 8], [0x18; 4]);
+        assert_eq!(rate(&advertisement), None);
     }
 }
 

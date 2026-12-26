@@ -32,9 +32,16 @@ impl<C> From<C> for RegulatedChannel<C> {
     }
 }
 
+impl RegulatedChannel<Channel> {
+    /// The frequencies that it occupies.
+    pub const fn span(self) -> FrequencySpan {
+        *self.0.select(&SPANS)
+    }
+}
+
 impl RadioChannel for RegulatedChannel<Channel> {
     fn span(&self) -> FrequencySpan {
-        *self.0.select(&SPANS)
+        Self::span(*self)
     }
 }
 

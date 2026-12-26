@@ -52,7 +52,7 @@ enum Told {
 }
 
 enum Primary<'id> {
-    Visit(Visit<'id, Caps>),
+    Visit(Visit<'id, Ours>),
     Stay(Stay<'id>),
 }
 
@@ -71,7 +71,7 @@ struct World<'id> {
     home: u8,
     bss: Bss,
     announced: Option<(u8, Instant)>,
-    order: Option<MoveOrder<Caps>>,
+    order: Option<MoveOrder<Ours>>,
     primary: Option<Has<LeasePlace<'id>, Primary<'id>>>,
     absence: Option<Has<AbsencePlace<'id>, Absence<'id>>>,
     ready: bool,
@@ -110,7 +110,7 @@ impl<'id> World<'id> {
         self.fails("A3 it does not rest");
     }
 
-    fn ordered(&mut self, order: MoveOrder<Caps>) {
+    fn ordered(&mut self, order: MoveOrder<Ours>) {
         if self.order.is_some() || !self.runs {
             self.fails("A1 a move beside another, or without a run");
         }
@@ -150,7 +150,7 @@ impl<'id> World<'id> {
         self.order = Some(order);
     }
 
-    fn commanded(&mut self, command: AccessPointCommand<Caps>) {
+    fn commanded(&mut self, command: AccessPointCommand<Ours>) {
         match command {
             AccessPointCommand::Start(on) => {
                 if self.bss != Bss::Off && self.bss != Bss::Stops {
@@ -183,7 +183,7 @@ impl<'id> World<'id> {
         }
     }
 
-    fn told(&mut self, notice: StationNotice<'id, Caps>) {
+    fn told(&mut self, notice: StationNotice<'id, Ours>) {
         match notice {
             StationNotice::LeaseStarted => {
                 self.reached.push("lease");
@@ -268,10 +268,10 @@ impl<'id> World<'id> {
 
     fn beacons(&mut self) {
         if let Bss::On(on) = self.bss {
+            // The channel is the arbiter's to say: a BSS that runs is where the port stands.
+            assert_eq!(self.arbiter.channel(), Some(channel(on)));
             self.arbiter.access_point(AccessPointFact::Running {
-                channel: channel(on),
                 next_tbtt: Instant::from_micros((self.now / 102_400 + 1) * 102_400),
-                beacon_interval: BEACONS,
             });
         }
     }
