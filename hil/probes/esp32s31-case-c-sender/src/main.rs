@@ -19,6 +19,9 @@ mod case_c;
 mod channel;
 #[cfg(target_arch = "riscv32")]
 mod image;
+// What the hardware changed of a buffer: looked for on the chip, tested on the host.
+#[cfg(any(test, target_arch = "riscv32"))]
+mod laid;
 // The transmit queues' runs: the radio counts them on the chip; the host
 // tests the counts.
 #[cfg(any(test, target_arch = "riscv32"))]
