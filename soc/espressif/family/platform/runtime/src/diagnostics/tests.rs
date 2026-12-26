@@ -49,6 +49,13 @@ fn a_panic_is_told_with_its_start_its_place_and_its_message() {
     assert_eq!(told(None, None, 9).0, ["7 1 src/main.rs 42 7"]);
 }
 
+/// The record is cleared by this answer, so a line that was cut is never a whole one.
+#[test]
+fn a_panic_whose_line_was_cut_acknowledges_nothing() {
+    assert_eq!(told(None, Some("test panic"), 0).1, Written::Cut);
+    assert_eq!(told(None, None, 0).1, Written::Cut);
+}
+
 /// The longest file and the longest message have room.
 #[test]
 fn nothing_of_the_longest_panic_is_cut() {
