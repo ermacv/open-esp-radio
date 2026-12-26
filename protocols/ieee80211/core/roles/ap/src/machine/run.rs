@@ -4,6 +4,7 @@
 //! drew is in the state that holds it: a run that stops has no key.
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::engine::NotStarted;
@@ -15,9 +16,11 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::computation::SaeCredential,
     sae::responder::SaeResponder,
 };
+use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::SaePwe;
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use super::admission::Admission;
 use super::{ApNotServing, ApNotice, ApStartRefused};
@@ -61,12 +64,43 @@ pub(super) enum Run<S> {
     Idle,
     /// The run's keys, drawn at its start. The engine has the BSS and its group key before any
     /// client is admitted.
-    Keyed(S, Keyed),
+    Keyed(S, Keyed, Air),
     /// Every client leaves, or left with the port's stop; then the interface is left empty, and the
     /// application is told.
-    Stopping(Interface, Curve),
+    Stopping(Interface, Curve, Air),
     /// The application is told that the network is not up.
     Refused(NotStarted),
+}
+
+/// Where a run is on the air: its channel is said here alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Air {
+    pub channel: ApChannel,
+    pub interval: BeaconInterval,
+    pub goes: Goes,
+}
+
+/// Whether the network goes to another channel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Goes {
+    Stays,
+    /// The engine says so in its beacons: the new channel begins at the instant.
+    To(ApChannel, Instant),
+}
+
+impl Air {
+    /// The time is `now`: the network is on its new channel from that one's beginning.
+    fn settle(&mut self, now: Instant) {
+        if let Goes::To(channel, begins) = self.goes
+            && begins <= now
+        {
+            *self = Self {
+                channel,
+                interval: self.interval,
+                goes: Goes::Stays,
+            };
+        }
+    }
 }
 
 /// How far a run with its keys is.
@@ -180,8 +214,8 @@ impl<S> Run<S> {
     const fn phase(&self) -> Phase {
         match self {
             Self::Idle => Phase::Idle,
-            Self::Keyed(_, Keyed::Start | Keyed::Starting | Keyed::Opening) => Phase::Starting,
-            Self::Keyed(_, Keyed::Serving) => Phase::Serving,
+            Self::Keyed(_, Keyed::Start | Keyed::Starting | Keyed::Opening, _) => Phase::Starting,
+            Self::Keyed(_, Keyed::Serving, _) => Phase::Serving,
             Self::Stopping(..) => Phase::Stopping,
             Self::Refused(_) => Phase::Ended,
         }
@@ -190,6 +224,7 @@ impl<S> Run<S> {
     /// Begin a run with the keys `draw` gives.
     fn start(
         &mut self,
+        air: Air,
         draw: impl FnOnce() -> Result<S, RandomRefused>,
     ) -> Result<(), ApStartRefused> {
         if self.phase() != Phase::Idle {
@@ -198,6 +233,7 @@ impl<S> Run<S> {
         *self = Self::Keyed(
             draw().map_err(|RandomRefused| ApStartRefused::NoRandom)?,
             Keyed::Start,
+            air,
         );
         Ok(())
     }
@@ -205,17 +241,17 @@ impl<S> Run<S> {
     /// Begin its stop: the run's secrets erase, and the interface is left empty when nobody is
     /// left.
     fn stop(&mut self) -> Result<(), ApNotServing> {
-        let has = self.interface().ok_or(ApNotServing)?;
-        *self = Self::Stopping(has, Curve::Awaited);
+        let (has, air) = self.interface().ok_or(ApNotServing)?;
+        *self = Self::Stopping(has, Curve::Awaited, air);
         Ok(())
     }
 
-    /// What the engine has of a run that does not stop yet.
-    const fn interface(&self) -> Option<Interface> {
+    /// What the engine has of a run that does not stop yet, and where that is.
+    const fn interface(&self) -> Option<(Interface, Air)> {
         match self {
-            Self::Keyed(_, Keyed::Start) => Some(Interface::Empty),
-            Self::Keyed(_, Keyed::Starting) => Some(Interface::Starting),
-            Self::Keyed(_, Keyed::Opening | Keyed::Serving) => Some(Interface::Up),
+            Self::Keyed(_, Keyed::Start, air) => Some((Interface::Empty, *air)),
+            Self::Keyed(_, Keyed::Starting, air) => Some((Interface::Starting, *air)),
+            Self::Keyed(_, Keyed::Opening | Keyed::Serving, air) => Some((Interface::Up, *air)),
             Self::Idle | Self::Stopping(..) | Self::Refused(_) => None,
         }
     }
@@ -224,8 +260,8 @@ impl<S> Run<S> {
     /// the end of its stop.
     fn finish(&mut self) {
         match (self.interface(), &mut *self) {
-            (Some(has), _) => *self = Self::Stopping(has, Curve::Left),
-            (None, Self::Stopping(_, curve)) => *curve = Curve::Left,
+            (Some((has, air)), _) => *self = Self::Stopping(has, Curve::Left, air),
+            (None, Self::Stopping(_, curve, _)) => *curve = Curve::Left,
             (None, Self::Idle | Self::Keyed(..) | Self::Refused(_)) => {}
         }
     }
@@ -233,17 +269,32 @@ impl<S> Run<S> {
     /// Whether its stop waits for the curve engine.
     const fn curve(&self) -> Curve {
         match self {
-            Self::Stopping(_, curve) => *curve,
+            Self::Stopping(_, curve, _) => *curve,
             Self::Idle | Self::Keyed(..) | Self::Refused(_) => Curve::Awaited,
+        }
+    }
+
+    /// Where it is on the air, from its start to the end of its stop.
+    const fn air(&self) -> Option<Air> {
+        match self {
+            Self::Keyed(_, _, air) | Self::Stopping(_, _, air) => Some(*air),
+            Self::Idle | Self::Refused(_) => None,
+        }
+    }
+
+    const fn air_mut(&mut self) -> Option<&mut Air> {
+        match self {
+            Self::Keyed(_, _, air) | Self::Stopping(_, _, air) => Some(air),
+            Self::Idle | Self::Refused(_) => None,
         }
     }
 
     /// Its start came to `starts`.
     fn started(&mut self, starts: Result<(), NotStarted>) {
         match (&mut *self, starts) {
-            (Self::Keyed(_, step @ Keyed::Starting), Ok(())) => *step = Keyed::Opening,
-            (Self::Keyed(_, Keyed::Starting), Err(why)) => *self = Self::Refused(why),
-            (Self::Stopping(has @ Interface::Starting, _), starts) => {
+            (Self::Keyed(_, step @ Keyed::Starting, _), Ok(())) => *step = Keyed::Opening,
+            (Self::Keyed(_, Keyed::Starting, _), Err(why)) => *self = Self::Refused(why),
+            (Self::Stopping(has @ Interface::Starting, ..), starts) => {
                 *has = match starts {
                     Ok(()) => Interface::Up,
                     Err(_) => Interface::Empty,
@@ -256,7 +307,7 @@ impl<S> Run<S> {
 
     /// The interface is empty.
     const fn stopped(&mut self) {
-        if let Self::Stopping(has @ Interface::Stopping, _) = self {
+        if let Self::Stopping(has @ Interface::Stopping, ..) = self {
             *has = Interface::Empty;
         }
     }
@@ -265,15 +316,15 @@ impl<S> Run<S> {
     /// `None` while its start or its stop is on its way, and of a run that does not stop.
     fn cleared(&mut self) -> Option<Cleared> {
         match self {
-            Self::Stopping(Interface::Empty, _) => {
+            Self::Stopping(Interface::Empty, ..) => {
                 *self = Self::Idle;
                 Some(Cleared::Stopped)
             }
-            Self::Stopping(has @ Interface::Up, _) => {
+            Self::Stopping(has @ Interface::Up, ..) => {
                 *has = Interface::Stopping;
                 Some(Cleared::Stop)
             }
-            Self::Stopping(Interface::Starting | Interface::Stopping, _)
+            Self::Stopping(Interface::Starting | Interface::Stopping, ..)
             | Self::Idle
             | Self::Keyed(..)
             | Self::Refused(_) => None,
@@ -293,7 +344,7 @@ impl<S: RunKeys> Run<S> {
     /// What the run owes now, handed out.
     fn step<const CLIENTS: usize>(&mut self, may_start: MayStart) -> Option<RunStep<CLIENTS>> {
         match self {
-            Self::Keyed(keys, step @ Keyed::Start) if may_start == MayStart::Yes => {
+            Self::Keyed(keys, step @ Keyed::Start, _) if may_start == MayStart::Yes => {
                 *step = Keyed::Starting;
                 Some(RunStep::Start(keys.group().map(
                     |GroupKeys { gtk, .. }| NetworkKey {
@@ -302,7 +353,7 @@ impl<S: RunKeys> Run<S> {
                     },
                 )))
             }
-            Self::Keyed(_, step @ Keyed::Opening) => {
+            Self::Keyed(_, step @ Keyed::Opening, _) => {
                 *step = Keyed::Serving;
                 Some(RunStep::Notify(ApNotice::Started))
             }
@@ -317,7 +368,7 @@ impl<S: RunKeys> Run<S> {
     /// Its keys, while it serves.
     fn serving(&self) -> Option<&S> {
         match self {
-            Self::Keyed(keys, Keyed::Serving) => Some(keys),
+            Self::Keyed(keys, Keyed::Serving, _) => Some(keys),
             Self::Idle | Self::Keyed(..) | Self::Stopping(..) | Self::Refused(_) => None,
         }
     }
@@ -340,17 +391,40 @@ impl Security {
     }
 
     /// Begin a run. A protected one draws its keys from `random`.
-    pub(super) fn start<R: RandomSource>(&mut self, random: &mut R) -> Result<(), ApStartRefused> {
+    pub(super) fn start<R: RandomSource>(
+        &mut self,
+        air: Air,
+        random: &mut R,
+    ) -> Result<(), ApStartRefused> {
         match self {
-            Self::Open(run) => run.start(|| Ok(NoKeys)),
-            Self::Wpa2 { run, .. } => run.start(|| RsnGtk::draw(GROUP_KEY_ID, random)),
-            Self::Wpa3 { run, .. } => run.start(|| {
+            Self::Open(run) => run.start(air, || Ok(NoKeys)),
+            Self::Wpa2 { run, .. } => run.start(air, || RsnGtk::draw(GROUP_KEY_ID, random)),
+            Self::Wpa3 { run, .. } => run.start(air, || {
                 Ok(Wpa3Keys {
                     gtk: RsnGtk::draw(GROUP_KEY_ID, random)?,
                     igtk: RsnIgtk::draw(IgtkKeyId::Four, random)?,
                     tokens: SaeTokenKey::draw(random)?,
                 })
             }),
+        }
+    }
+
+    /// Where its run is, as it was settled last.
+    pub(super) const fn air(&self) -> Option<Air> {
+        of_run!(self, run => run.air())
+    }
+
+    /// Where its run is at `now`.
+    pub(super) fn settle(&mut self, now: Instant) -> Option<Air> {
+        let air = of_run!(self, run => run.air_mut())?;
+        air.settle(now);
+        Some(*air)
+    }
+
+    /// The engine announces that the network goes to `target`, whose channel begins at `begins`.
+    pub(super) fn goes(&mut self, target: ApChannel, begins: Instant) {
+        if let Some(air) = of_run!(self, run => run.air_mut()) {
+            air.goes = Goes::To(target, begins);
         }
     }
 

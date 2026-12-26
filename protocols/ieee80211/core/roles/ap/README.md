@@ -43,7 +43,7 @@ key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
 | `machine::admission` | The place of a newcomer, and the association a client may begin |
 | `client` | One client: a sum by state, what moves it, and what it owes as a view of the state that owes it |
 | `client::protection` | An authorized client's protected management frames and the SA Query of each side |
-| `profile` | The network: its name, security, channel, beacon and number of clients |
+| `profile` | The network: its name, security, DTIM period and number of clients |
 | `policy` | The application's numbers |
 | `security_policy` | What a network offers in its RSN element and whom it admits |
 
@@ -188,9 +188,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
   falls silent at it until the radio has moved with it; no machine here moves the
   radio (that is the installation's `Mover`): without that a stop and a new start
   serve again.
-- Whether the access point's advertisement can be sent on a network's channel
-  (`ApChannel`) is asked when the network is given: the advertisement is the
-  image's and the channel the application's.
+- Its channel and its beacons' interval are said at its start (`AccessPoint::start`), and the run alone holds them; as
+  the engine's word of a switch says that the new channel begins, it is the run's. The channel is one that the
+  composition made with the access point's advertisement (`BssChannel`), so neither a start nor a switch refuses it.
 - A silent client is not polled before
   it leaves, as the vendor does not.
 - 40 MHz in 2.4 GHz is the profile's choice: the 20/40 coexistence rules are

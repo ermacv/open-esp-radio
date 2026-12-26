@@ -8,18 +8,33 @@
 //! An [`InstanceChannel`] is what an instance's channels are:
 //!
 //! - of a station alone a [`StationChannel`]: a scan asks on an active one and listens on another;
-//! - of a station and an access point together an [`ActiveChannel`]. The access point may be wherever
-//!   the station is, so it follows a join by its announced move, and nothing refuses that as the
-//!   instance runs. The price: such an instance does not see a network where its access point may not
-//!   be.
+//! - of an access point, alone or beside a station, a [`BssChannel`]: an active one of its band, on
+//!   which its advertisement can be sent. The access point may be wherever the station is, so it follows
+//!   a join by its announced move, and nothing refuses that as the instance runs. The price: such an
+//!   instance does not see a network where its access point may not be, nor one of another band.
 //!
 //! ```
 //! # use oer_protocols_ieee80211_contracts_lower_mac::*;
 //! # use oer_protocols_radio_regulatory::*;
+//! # use oer_protocols_ieee80211_wire::ap::profile::*;
+//! # use oer_protocols_ieee80211_wire::extensions::wmm::*;
+//! # use oer_protocols_ieee80211_wire::ht::*;
+//! # const ADVERTISEMENT: Advertisement = Advertisement::new(
+//! #     LegacyRates::new([0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60], [0x6c, 0x12, 0x24, 0x48]),
+//! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1),
+//! #     WmmParameters::new(0, Uapsd::NotSupported, [WmmAcParameters {
+//! #         admission_control_mandatory: false,
+//! #         aifsn: oer_portable_values_bounded::bits::U8::constant::<3>(),
+//! #         ecw_min: oer_portable_values_bounded::bits::U8::constant::<4>(),
+//! #         ecw_max: oer_portable_values_bounded::bits::U8::constant::<10>(),
+//! #         txop_limit: TxopLimit::new(0),
+//! #     }; 4]).unwrap(),
+//! #     oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([1, 0]),
+//! # ).unwrap();
 //! # struct Chip;
 //! # impl Ieee80211Capabilities for Chip {
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-//! #         bands: Band::Ghz2_4.set(),
+//! #         bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
 //! #         formats: FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 //! #         rates: RateSupport {
 //! #             dsss_cck: Support::Supported,
@@ -46,15 +61,17 @@
 //! # const fn number(number: u8) -> Channel {
 //! #     match Channel::ghz2_4(number, ChannelWidth::Mhz20) { Ok(channel) => channel, Err(_) => panic!("a channel") }
 //! # }
-//! /// A country that lets one begin on channel 1, and on channel 13 listen alone.
+//! /// A country that lets one begin on channels 1 and 36, and on channel 13 listen alone.
 //! const COUNTRY: RegulatoryDomain = {
-//!     const SPANS: [FrequencySpan; 2] = [
+//!     const SPANS: [FrequencySpan; 3] = [
 //!         FrequencySpan::new(2_400_000, 2_460_000).unwrap(),
 //!         FrequencySpan::new(2_460_000, 2_483_000).unwrap(),
+//!         FrequencySpan::new(5_170_000, 5_190_000).unwrap(),
 //!     ];
 //!     const RULES: &[Rule] = &[
 //!         Rule::new(SPANS[0], 40_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
 //!         Rule::new(SPANS[1], 40_000, Mbm::new(2_000), RuleFlag::NoIr.set()),
+//!         Rule::new(SPANS[2], 20_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
 //!     ];
 //!     match (Country::new(*b"XX"), RULES) {
 //!         (Ok(country), rules) => match RegulatoryDomain::new(country, rules) {
@@ -72,16 +89,24 @@
 //!     };
 //! assert!(matches!(STATION, [StationChannel::Active(_), StationChannel::Passive(_)]));
 //! // With an access point it has channel 1.
-//! const BOTH: [ActiveChannel<Chip>; 1] = match ActiveChannel::all(&COUNTRY, [number(1)]) {
+//! const BOTH: [BssChannel<Chip>; 1] = match BssChannel::all(&COUNTRY, &ADVERTISEMENT, [number(1)]) {
 //!     Ok(channels) => channels,
 //!     Err(_) => panic!("a channel is refused"),
 //! };
 //! assert_eq!(BOTH[0].channel(), number(1));
 //! // What is refused says why.
-//! assert_eq!(ActiveChannel::<Chip>::of(&COUNTRY, number(13)), Err(ChannelRefused::ListenOnly));
+//! let bss = |channel| BssChannel::<Chip>::all(&COUNTRY, &ADVERTISEMENT, [channel]);
+//! assert_eq!(bss(number(13)), Err(ChannelRefused::ListenOnly));
 //! assert_eq!(StationChannel::<Chip>::all(&COUNTRY, []), Err(ChannelRefused::Empty));
+//! // Its rates name DSSS ones, which 5 GHz does not carry; and a BSS does not leave its band.
+//! let ghz5 = Channel::ghz5(36, ChannelWidth::Mhz20).unwrap();
+//! assert_eq!(bss(ghz5), Err(ChannelRefused::Advertisement));
+//! assert_eq!(
+//!     BssChannel::<Chip>::all(&COUNTRY, &ADVERTISEMENT, [number(1), ghz5]),
+//!     Err(ChannelRefused::AnotherBand)
+//! );
 //! let wide = Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap();
-//! assert_eq!(ActiveChannel::<Chip>::of(&COUNTRY, wide), Err(ChannelRefused::Chip));
+//! assert_eq!(bss(wide), Err(ChannelRefused::Chip));
 //! assert_eq!(
 //!     StationChannel::<Chip>::all(&COUNTRY, [number(1), number(14)]),
 //!     Err(ChannelRefused::Domain(Refused::NotAllocated))
@@ -94,10 +119,25 @@
 //! ```compile_fail,E0080
 //! # use oer_protocols_ieee80211_contracts_lower_mac::*;
 //! # use oer_protocols_radio_regulatory::*;
+//! # use oer_protocols_ieee80211_wire::ap::profile::*;
+//! # use oer_protocols_ieee80211_wire::extensions::wmm::*;
+//! # use oer_protocols_ieee80211_wire::ht::*;
+//! # const ADVERTISEMENT: Advertisement = Advertisement::new(
+//! #     LegacyRates::new([0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60], [0x6c, 0x12, 0x24, 0x48]),
+//! #     HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0, 0]), 3, 0xff, 1),
+//! #     WmmParameters::new(0, Uapsd::NotSupported, [WmmAcParameters {
+//! #         admission_control_mandatory: false,
+//! #         aifsn: oer_portable_values_bounded::bits::U8::constant::<3>(),
+//! #         ecw_min: oer_portable_values_bounded::bits::U8::constant::<4>(),
+//! #         ecw_max: oer_portable_values_bounded::bits::U8::constant::<10>(),
+//! #         txop_limit: TxopLimit::new(0),
+//! #     }; 4]).unwrap(),
+//! #     oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([1, 0]),
+//! # ).unwrap();
 //! # struct Chip;
 //! # impl Ieee80211Capabilities for Chip {
 //! #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-//! #         bands: Band::Ghz2_4.set(),
+//! #         bands: Band::Ghz2_4.set().union(Band::Ghz5.set()),
 //! #         formats: FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
 //! #         rates: RateSupport {
 //! #             dsss_cck: Support::Supported,
@@ -124,15 +164,17 @@
 //! # const fn number(number: u8) -> Channel {
 //! #     match Channel::ghz2_4(number, ChannelWidth::Mhz20) { Ok(channel) => channel, Err(_) => panic!("a channel") }
 //! # }
-//! /// A country that lets one begin on channel 1, and on channel 13 listen alone.
+//! /// A country that lets one begin on channels 1 and 36, and on channel 13 listen alone.
 //! const COUNTRY: RegulatoryDomain = {
-//!     const SPANS: [FrequencySpan; 2] = [
+//!     const SPANS: [FrequencySpan; 3] = [
 //!         FrequencySpan::new(2_400_000, 2_460_000).unwrap(),
 //!         FrequencySpan::new(2_460_000, 2_483_000).unwrap(),
+//!         FrequencySpan::new(5_170_000, 5_190_000).unwrap(),
 //!     ];
 //!     const RULES: &[Rule] = &[
 //!         Rule::new(SPANS[0], 40_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
 //!         Rule::new(SPANS[1], 40_000, Mbm::new(2_000), RuleFlag::NoIr.set()),
+//!         Rule::new(SPANS[2], 20_000, Mbm::new(2_000), oer_portable_values_bounded::Set::EMPTY),
 //!     ];
 //!     match (Country::new(*b"XX"), RULES) {
 //!         (Ok(country), rules) => match RegulatoryDomain::new(country, rules) {
@@ -142,8 +184,8 @@
 //!         _ => panic!("a country"),
 //!     }
 //! };
-//! const BOTH: [ActiveChannel<Chip>; 2] =
-//!     match ActiveChannel::all(&COUNTRY, [number(1), number(13)]) {
+//! const BOTH: [BssChannel<Chip>; 2] =
+//!     match BssChannel::all(&COUNTRY, &ADVERTISEMENT, [number(1), number(13)]) {
 //!         Ok(channels) => channels,
 //!         Err(_) => panic!("the access point may not be there"),
 //!     };
@@ -154,7 +196,7 @@
 //!
 //! ```compile_fail,E0308
 //! # use oer_protocols_ieee80211_contracts_lower_mac::*;
-//! fn for_both<K>(_: &[ActiveChannel<K>]) {}
+//! fn for_both<K>(_: &[BssChannel<K>]) {}
 //! fn put_together<K>(station: &[StationChannel<K>]) {
 //!     for_both(station);
 //! }
@@ -162,7 +204,9 @@
 
 use oer_protocols_radio_regulatory::{Initiate, Refused, RegulatoryDomain};
 
-use crate::{Channel, Ieee80211Capabilities, RegulatedChannel, SupportedChannel};
+use crate::{Band, Channel, Ieee80211Capabilities, RegulatedChannel, SupportedChannel};
+use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, ApChannel};
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 /// Why a channel is none of an instance's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -173,6 +217,10 @@ pub enum ChannelRefused {
     Chip,
     /// The country lets one listen there, and not begin to transmit.
     ListenOnly,
+    /// It is of another band than the first one, and an access point does not leave its band.
+    AnotherBand,
+    /// The access point's advertisement cannot be sent there.
+    Advertisement,
     /// The list names none.
     Empty,
 }
@@ -182,10 +230,14 @@ mod sealed {
 }
 
 /// A channel of an instance, as its roles may use it: a [`StationChannel`] of a station alone, an
-/// [`ActiveChannel`] of a station and an access point together.
+/// [`BssChannel`] of an instance with an access point.
 pub trait InstanceChannel: sealed::Sealed + Copy + Eq + core::fmt::Debug + 'static {
     /// What the chip supports.
     type Caps: Ieee80211Capabilities;
+
+    /// What an instance of these channels is told of its access point's beacons: their interval, or
+    /// nothing where it has none.
+    type Beacons: Copy + 'static;
 
     /// The channel as the port is tuned to it.
     fn supported(self) -> SupportedChannel<Self::Caps>;
@@ -215,60 +267,35 @@ const fn supported<K: Ieee80211Capabilities>(
     }
 }
 
-/// `all` of a channel type, by its own `of`: a constant is made without a trait's call.
-macro_rules! all {
-    () => {
-        /// Each of `channels` as `domain` and the chip have it.
-        ///
-        /// # Errors
-        ///
-        /// Why the first that is refused is, or that there is none.
-        pub const fn all<const N: usize>(
-            domain: &RegulatoryDomain,
-            channels: [Channel; N],
-        ) -> Result<[Self; N], ChannelRefused> {
-            let [first, ..] = channels.as_slice() else {
-                return Err(ChannelRefused::Empty);
-            };
-            let mut made = match Self::of(domain, *first) {
-                Ok(first) => [first; N],
+/// Each of a list's channels made of one of `$channels` by `$made`: a constant is made without a
+/// closure's call.
+macro_rules! each {
+    ($channels:expr, |$channel:ident| $made:expr) => {{
+        let all: &[Channel] = $channels.as_slice();
+        let [$channel, ..] = all else {
+            return Err(ChannelRefused::Empty);
+        };
+        let mut made = match $made {
+            Ok(first) => [first; N],
+            Err(refused) => return Err(refused),
+        };
+        let (mut places, mut rest) = (made.as_mut_slice(), all);
+        while let ([place, places_left @ ..], [$channel, rest_left @ ..]) = (places, rest) {
+            *place = match $made {
+                Ok(channel) => channel,
                 Err(refused) => return Err(refused),
             };
-            let mut places = made.as_mut_slice();
-            let mut rest = channels.as_slice();
-            while let ([place, places_left @ ..], [channel, channels_left @ ..]) = (places, rest) {
-                *place = match Self::of(domain, *channel) {
-                    Ok(channel) => channel,
-                    Err(refused) => return Err(refused),
-                };
-                places = places_left;
-                rest = channels_left;
-            }
-            Ok(made)
+            (places, rest) = (places_left, rest_left);
         }
-    };
+        Ok(made)
+    }};
 }
 
-/// A channel on which the radio may begin to transmit: an access point may be there, and a scan may ask.
-/// The domain's word alone makes one.
+/// A channel on which the radio may begin to transmit: a scan may ask there. The domain's word alone
+/// makes one.
 pub struct ActiveChannel<K>(SupportedChannel<K>);
 
 impl<K: Ieee80211Capabilities> ActiveChannel<K> {
-    /// `channel`, as `domain` and the chip have it.
-    ///
-    /// # Errors
-    ///
-    /// Why the radio may not begin to transmit there.
-    pub const fn of(domain: &RegulatoryDomain, channel: Channel) -> Result<Self, ChannelRefused> {
-        match StationChannel::of(domain, channel) {
-            Ok(StationChannel::Active(channel)) => Ok(channel),
-            Ok(StationChannel::Passive(_)) => Err(ChannelRefused::ListenOnly),
-            Err(refused) => Err(refused),
-        }
-    }
-
-    all!();
-
     /// The channel as the port is tuned to it.
     pub const fn supported(self) -> SupportedChannel<K> {
         self.0
@@ -277,6 +304,77 @@ impl<K: Ieee80211Capabilities> ActiveChannel<K> {
     /// The channel.
     pub const fn channel(self) -> Channel {
         self.0.channel()
+    }
+}
+
+/// A channel of an instance with an access point: the radio may begin to transmit there, and the access
+/// point's advertisement can be sent.
+pub struct BssChannel<K> {
+    active: ActiveChannel<K>,
+    says: ApChannel,
+}
+
+impl<K: Ieee80211Capabilities> BssChannel<K> {
+    /// Each of `channels` as `domain` and the chip have it, for an access point that sends
+    /// `advertisement`. They are of one band: a BSS does not leave its own, since what its clients'
+    /// links are made of holds in that one alone.
+    ///
+    /// # Errors
+    ///
+    /// Why the first that is refused is, or that there is none.
+    pub const fn all<const N: usize>(
+        domain: &RegulatoryDomain,
+        advertisement: &Advertisement,
+        channels: [Channel; N],
+    ) -> Result<[Self; N], ChannelRefused> {
+        let [first, ..] = channels.as_slice() else {
+            return Err(ChannelRefused::Empty);
+        };
+        let band = first.band();
+        each!(channels, |channel| Self::of(
+            domain,
+            advertisement,
+            band,
+            *channel
+        ))
+    }
+
+    const fn of(
+        domain: &RegulatoryDomain,
+        advertisement: &Advertisement,
+        band: Band,
+        channel: Channel,
+    ) -> Result<Self, ChannelRefused> {
+        let active = match StationChannel::of(domain, channel) {
+            Ok(StationChannel::Active(active)) => active,
+            Ok(StationChannel::Passive(_)) => return Err(ChannelRefused::ListenOnly),
+            Err(refused) => return Err(refused),
+        };
+        match (band, channel.band()) {
+            (Band::Ghz2_4, Band::Ghz2_4) | (Band::Ghz5, Band::Ghz5) => {}
+            (Band::Ghz2_4, Band::Ghz5) | (Band::Ghz5, Band::Ghz2_4) => {
+                return Err(ChannelRefused::AnotherBand);
+            }
+        }
+        match ApChannel::new(channel, advertisement) {
+            Some(says) => Ok(Self { active, says }),
+            None => Err(ChannelRefused::Advertisement),
+        }
+    }
+
+    /// The channel as the access point's frames name it.
+    pub const fn says(self) -> ApChannel {
+        self.says
+    }
+
+    /// The channel as the port is tuned to it.
+    pub const fn supported(self) -> SupportedChannel<K> {
+        self.active.0
+    }
+
+    /// The channel.
+    pub const fn channel(self) -> Channel {
+        self.active.channel()
     }
 }
 
@@ -307,26 +405,38 @@ impl<K: Ieee80211Capabilities> StationChannel<K> {
         }
     }
 
-    all!();
+    /// Each of `channels` as `domain` and the chip have it.
+    ///
+    /// # Errors
+    ///
+    /// Why the first that is refused is, or that there is none.
+    pub const fn all<const N: usize>(
+        domain: &RegulatoryDomain,
+        channels: [Channel; N],
+    ) -> Result<[Self; N], ChannelRefused> {
+        each!(channels, |channel| Self::of(domain, *channel))
+    }
 }
 
-impl<K> sealed::Sealed for ActiveChannel<K> {}
+impl<K> sealed::Sealed for BssChannel<K> {}
 impl<K> sealed::Sealed for StationChannel<K> {}
 
-impl<K: Ieee80211Capabilities> InstanceChannel for ActiveChannel<K> {
+impl<K: Ieee80211Capabilities> InstanceChannel for BssChannel<K> {
     type Caps = K;
+    type Beacons = BeaconInterval;
 
     fn supported(self) -> SupportedChannel<K> {
-        self.0
+        self.active.0
     }
 
     fn active(self) -> Option<ActiveChannel<K>> {
-        Some(self)
+        Some(self.active)
     }
 }
 
 impl<K: Ieee80211Capabilities> InstanceChannel for StationChannel<K> {
     type Caps = K;
+    type Beacons = ();
 
     fn supported(self) -> SupportedChannel<K> {
         match self {
@@ -375,7 +485,7 @@ macro_rules! compared {
     )*};
 }
 
-value!(ActiveChannel, PassiveChannel, StationChannel);
+value!(ActiveChannel, PassiveChannel, StationChannel, BssChannel);
 compared!(ActiveChannel, PassiveChannel);
 
 impl<K> PartialEq for StationChannel<K> {
@@ -396,5 +506,22 @@ impl<K> core::fmt::Debug for StationChannel<K> {
             Self::Active(channel) => channel.fmt(formatter),
             Self::Passive(channel) => channel.fmt(formatter),
         }
+    }
+}
+
+impl<K> PartialEq for BssChannel<K> {
+    fn eq(&self, other: &Self) -> bool {
+        (self.active, self.says) == (other.active, other.says)
+    }
+}
+
+impl<K> Eq for BssChannel<K> {}
+
+impl<K> core::fmt::Debug for BssChannel<K> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter
+            .debug_tuple("BssChannel")
+            .field(&self.says)
+            .finish()
     }
 }

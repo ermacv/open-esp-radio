@@ -66,7 +66,7 @@ pub use capabilities::{
 pub use control::{ReceiveFilter, ReceiveRule, VifRole};
 pub use extensions::{AmpduCapabilities, AmpduLengthTable, LongestAmpdu};
 pub use instance::{
-    ActiveChannel, ChannelRefused, InstanceChannel, PassiveChannel, StationChannel,
+    ActiveChannel, BssChannel, ChannelRefused, InstanceChannel, PassiveChannel, StationChannel,
 };
 pub use operation::{ConnectionFrame, Operation, TxOperation};
 pub use owner::{

@@ -44,7 +44,7 @@
 //!   A stay goes along with the port and remains the same lease.
 //! - **A join elsewhere** beside a running access point follows the [`ApFollowPolicy`]: the access point
 //!   announces its move to the station's channel and the join's lease starts with the move. It may be
-//!   wherever the station joins: an instance with both has one list of channels, of [`ActiveChannel`]s,
+//!   wherever the station joins: an instance with both has one list of channels, of [`BssChannel`]s,
 //!   and one with a station alone starts no access point. The announced move is never withdrawn. Within the follow interval of its last such move, a join elsewhere is refused with the
 //!   moment to retry ([`Refusal::TooSoon`]); the interval doubles after each failed join that followed a
 //!   move, up to [`ApFollowPolicy::max_follow_interval`].
@@ -72,9 +72,9 @@ mod working;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, Monotonic};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ActiveChannel, ArbiterAuthority, Ieee80211Capabilities, InstanceChannel,
+    ArbiterAuthority, BssChannel, Ieee80211Capabilities, InstanceChannel, StationChannel,
 };
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
@@ -308,7 +308,7 @@ pub enum AccessPointCommand<C> {
         mode: ChannelSwitchMode,
         at: Instant,
     },
-    /// Start on the channel.
+    /// Start on the channel, with a beacon each [`Arbiter::beacon_interval`].
     Start(C),
     /// Stop: release the peers and close the BSS.
     Stop,
@@ -317,15 +317,11 @@ pub enum AccessPointCommand<C> {
 /// The access point's facts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessPointFact<C> {
-    /// It runs on `channel`, its next TBTT at `next_tbtt`, one every
-    /// `beacon_interval`; repeated at each TBTT.
+    /// It runs where the port stands, its next TBTT at `next_tbtt`, one every interval that the
+    /// instance's policy names; repeated at each TBTT.
     Running {
-        /// Its channel.
-        channel: C,
         /// Its next TBTT.
         next_tbtt: Instant,
-        /// Its beacon interval.
-        beacon_interval: BeaconInterval,
     },
     /// It stopped.
     Stopped,
@@ -429,27 +425,98 @@ pub struct ArbiterPolicy {
 }
 
 impl ArbiterPolicy {
-    /// The same, checked.
+    /// The policy of a station alone.
     ///
     /// # Errors
     ///
     /// The follow interval's bounds are inverted, or an absence has no room for its two ways, the
     /// shortest listening and a lead's worth of delay at its beginning.
-    pub fn checked(self) -> Result<CheckedArbiterPolicy, ArbiterPolicyError> {
-        if self.follow.min_follow_interval > self.follow.max_follow_interval {
-            return Err(ArbiterPolicyError::FollowIntervalOrder);
+    pub const fn alone<K: Ieee80211Capabilities>(
+        self,
+    ) -> Result<CheckedArbiterPolicy<StationChannel<K>>, ArbiterPolicyError> {
+        match self.fits() {
+            Ok(()) => Ok(CheckedArbiterPolicy {
+                policy: self,
+                beacons: (),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The policy of a station beside an access point whose beacons are `beacons` apart: the longest
+    /// absence lies between two of them, a guard from each. Below that it does not build:
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+    /// use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, CheckedArbiterPolicy};
+    /// use oer_protocols_ieee80211_testing_model::ModelCaps;
+    /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(33)).unwrap();
+    /// const _: () = match ArbiterPolicy::DEFAULT.beside::<ModelCaps>(BEACONS) {
+    ///     Ok(_) => {}
+    ///     Err(_) => panic!("an absence would reach over a beacon"),
+    /// };
+    /// ```
+    /// ```
+    /// use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+    /// use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, CheckedArbiterPolicy};
+    /// use oer_protocols_ieee80211_testing_model::ModelCaps;
+    /// use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
+    /// const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(34)).unwrap();
+    /// const _: () = match ArbiterPolicy::DEFAULT.beside::<ModelCaps>(BEACONS) {
+    ///     Ok(_) => {}
+    ///     Err(_) => panic!("an absence would reach over a beacon"),
+    /// };
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::alone`], or the interval is too short.
+    pub const fn beside<K: Ieee80211Capabilities>(
+        self,
+        beacons: BeaconInterval,
+    ) -> Result<CheckedArbiterPolicy<BssChannel<K>>, ArbiterPolicyError> {
+        if let Err(error) = self.fits() {
+            return Err(error);
         }
         let needed = self
-            .quiet
-            .checked_add(self.retune)
-            .and_then(|one| one.checked_mul(2))
-            .and_then(|ways| ways.checked_add(self.min_listen))
-            .and_then(|used| used.checked_add(self.lead))
-            .ok_or(ArbiterPolicyError::AbsenceBudgetOverflow)?;
-        if needed > self.absence {
+            .absence
+            .saturating_add(self.guard)
+            .saturating_add(self.guard);
+        if needed.as_micros() > beacons.span::<Monotonic>().as_micros() {
+            return Err(ArbiterPolicyError::AbsenceOverBeacons { needed });
+        }
+        Ok(CheckedArbiterPolicy {
+            policy: self,
+            beacons,
+        })
+    }
+
+    /// Whether its times fit together.
+    const fn fits(&self) -> Result<(), ArbiterPolicyError> {
+        let (least, most) = (
+            self.follow.min_follow_interval,
+            self.follow.max_follow_interval,
+        );
+        if least.as_micros() > most.as_micros() {
+            return Err(ArbiterPolicyError::FollowIntervalOrder);
+        }
+        let (Some(way), Some(rest)) = (
+            self.quiet.checked_add(self.retune),
+            self.min_listen.checked_add(self.lead),
+        ) else {
+            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
+        };
+        let Some(ways) = way.checked_mul(2) else {
+            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
+        };
+        let Some(needed) = ways.checked_add(rest) else {
+            return Err(ArbiterPolicyError::AbsenceBudgetOverflow);
+        };
+        if needed.as_micros() > self.absence.as_micros() {
             return Err(ArbiterPolicyError::AbsenceTooShort { needed });
         }
-        Ok(CheckedArbiterPolicy(self))
+        Ok(())
     }
 
     /// A 10 ms preparation, absences 2 ms after the TBTT, at most 30 ms with their two ways of at most
@@ -477,9 +544,13 @@ impl ArbiterPolicy {
     }
 }
 
-/// An arbiter policy whose times fit together.
+/// An arbiter policy whose times fit together, for an instance of the channels `C`: with the interval
+/// of its access point's beacons, where it has one.
 #[derive(Clone, Copy, Debug)]
-pub struct CheckedArbiterPolicy(ArbiterPolicy);
+pub struct CheckedArbiterPolicy<C: InstanceChannel> {
+    policy: ArbiterPolicy,
+    beacons: C::Beacons,
+}
 
 /// A policy rejected before constructing any arbiter or lease places.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -490,6 +561,9 @@ pub enum ArbiterPolicyError {
     AbsenceBudgetOverflow,
     /// The absence has no room for both ways, the shortest listening and a lead.
     AbsenceTooShort { needed: Duration },
+    /// The longest absence and a guard on each side of it, which is this, is longer than the beacons are
+    /// apart: our access point would be away at its own beacon's time.
+    AbsenceOverBeacons { needed: Duration },
 }
 
 /// Why a run ended.
@@ -504,10 +578,11 @@ pub enum ArbiterEnd {
 /// The arbiter. It is built in its place, and stays there through the runs of its installation.
 pub struct Arbiter<
     'id,
-    C,
+    C: InstanceChannel,
     Path: PoolPath = Root<oer_protocols_radio_contracts_installation::LocalId<'id>>,
 > {
     policy: ArbiterPolicy,
+    beacons: C::Beacons,
     /// The next lease's name.
     next_id: u64,
     owed: Owed<C>,
@@ -532,13 +607,19 @@ enum Run<C> {
 /// }
 /// ```
 /// ```
-/// use oer_protocols_ieee80211_contracts_lower_mac::{ActiveChannel, Ieee80211Capabilities};
+/// use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities};
 /// use oer_protocols_ieee80211_core_arbiter::Arbiter;
-/// fn wants<'id, K: Ieee80211Capabilities>(arbiter: &mut Arbiter<'id, ActiveChannel<K>>) {
+/// fn wants<'id, K: Ieee80211Capabilities>(arbiter: &mut Arbiter<'id, BssChannel<K>>) {
 ///     arbiter.want_access_point();
 /// }
 /// ```
-impl<K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'_, ActiveChannel<K>, Path> {
+impl<K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'_, BssChannel<K>, Path> {
+    /// How often our access point sends a beacon, wherever it starts: on [`Self::channel`], by its owner,
+    /// or as [`AccessPointCommand::Start`] says.
+    pub const fn beacon_interval(&self) -> BeaconInterval {
+        self.beacons
+    }
+
     /// The composition wants the access point to run, in this run of the radio.
     pub fn want_access_point(&mut self) {
         if let Run::On(run) = &mut self.run {
@@ -547,9 +628,9 @@ impl<K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'_, ActiveChannel<K>, Pat
     }
 
     /// The access point's fact.
-    pub fn access_point(&mut self, fact: AccessPointFact<ActiveChannel<K>>) {
+    pub fn access_point(&mut self, fact: AccessPointFact<BssChannel<K>>) {
         if let Run::On(run) = &mut self.run {
-            run.access_point(fact, &mut self.leases, &mut self.owed);
+            run.access_point(fact, self.beacons, &mut self.leases, &mut self.owed);
         }
     }
 }
@@ -559,11 +640,12 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
     /// for its primary lease and its absence.
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
-        CheckedArbiterPolicy(policy): CheckedArbiterPolicy,
+        CheckedArbiterPolicy { policy, beacons }: CheckedArbiterPolicy<C>,
         _authority: ArbiterAuthority<'id, Path>,
     ) -> (&'p mut Self, StationPlaces<'id, Path>) {
         let arbiter = place.write(Self {
             policy,
+            beacons,
             next_id: 0,
             owed: Owed::NOTHING,
             leases: working::Leases::FREE,

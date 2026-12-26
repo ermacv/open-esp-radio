@@ -1,14 +1,10 @@
-//! The network an access point serves: its name, its security, its channel
-//! and its clients' number.
+//! The network an access point serves: its name, its security and its clients' number.
 
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee80211_contracts_lower_mac::ActiveChannel;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
-use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
-use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::security_policy::ApSecurityPolicy;
 
@@ -67,56 +63,29 @@ impl<const CLIENTS: usize> ApClientLimit<CLIENTS> {
     }
 }
 
-/// The network: what the application chooses of it.
-///
-/// It is on a channel where one may begin to transmit, which no other channel says of itself:
-/// ```compile_fail,E0308
-/// use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
-/// use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
-/// fn goes_to<K>(profile: &mut ApProfile<K, 4>, channel: SupportedChannel<K>) {
-///     profile.channel = channel;
-/// }
-/// ```
-/// ```
-/// use oer_protocols_ieee80211_contracts_lower_mac::ActiveChannel;
-/// use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
-/// fn goes_to<K>(profile: &mut ApProfile<K, 4>, channel: ActiveChannel<K>) {
-///     profile.channel = channel;
-/// }
-/// ```
-pub struct ApProfile<K, const CLIENTS: usize> {
+/// The network: what the application chooses of it. On which channel it runs, and how often it sends a
+/// beacon, is said at its start ([`AccessPoint::start`](crate::machine::AccessPoint::start)).
+pub struct ApProfile<const CLIENTS: usize> {
     pub ssid: Ssid,
     pub security: ApSecurity,
-    pub channel: ActiveChannel<K>,
-    pub beacon_interval: BeaconInterval,
     /// Every how many beacons one announces group traffic.
     pub dtim_period: DtimPeriod,
     pub limit: ApClientLimit<CLIENTS>,
 }
 
-impl<K, const CLIENTS: usize> core::fmt::Debug for ApProfile<K, CLIENTS> {
+impl<const CLIENTS: usize> core::fmt::Debug for ApProfile<CLIENTS> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ApProfile")
             .field("ssid", &self.ssid)
             .field("security", &self.security.policy())
-            .field("channel", &self.channel)
             .field("limit", &self.limit)
             .finish_non_exhaustive()
     }
 }
 
-/// Why a profile was not taken.
+/// The access point serves its present network: it takes another once it told that it stopped.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApProfileError {
-    /// The access point serves its present network: it takes another once it
-    /// told that it stopped.
-    Serving,
-    /// The access point's advertisement cannot be sent on the channel.
-    Channel(ApChannelError),
-    /// The access point advertises no basic rate that the channel's band has: it has none for its
-    /// own frames.
-    NoBasicRate,
-}
+pub struct ApServes;
 
 #[cfg(test)]
 mod tests {

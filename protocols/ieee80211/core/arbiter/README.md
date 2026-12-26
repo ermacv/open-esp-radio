@@ -66,9 +66,11 @@ never withdrawn, and a second such join within the policy's
 `min_follow_interval` is refused with the moment to retry. An access point that does not say in time when it switches
 (`AccessPointFact::Switches`) ends the lease (`SwitchTimeout`). One that stops lets the join go alone.
 
-**The policy's times fit together** (`ArbiterPolicy::checked`): an absence has room for both its ways, each of what is
+**The policy's times fit together** (`ArbiterPolicy::alone`, or `beside` an access point; a constant): an absence has room for both its ways, each of what is
 set aside for the air (`quiet`) and a retune, for the shortest listening, and for a lead's worth of delay at its
-beginning. `quiet` is no bound of a chain: one that lasts longer takes from the listening.
+beginning. Beside an access point it lies between two of its beacons, a guard from each: the interval is checked with
+the policy, and the arbiter names it to whoever starts the access point (`Arbiter::beacon_interval`). `quiet` is no
+bound of a chain: one that lasts longer takes from the listening.
 
 `coordinator` keeps the access point's follow, search and loss policies
 (`ChannelCoordinator`, `ApFollowPolicy`, `ApSearchPolicy`,
@@ -90,7 +92,7 @@ ends without `UpstreamFact::Connected` resumes the search from the original loss
 policy's time.
 
 **Our access point may be wherever the station is.** The arbiter is of an instance's channels
-(`Arbiter<C>`). Those of an instance with both roles are `ActiveChannel`s, on which one may begin to transmit, and
+(`Arbiter<C>`). Those of an instance with both roles are `BssChannel`s, where its access point may be, and
 only the arbiter of such an instance takes an access point's facts and starts one. So a join beside our access point
 has one way, the announced move, and no channel puts the access point out of use. A channel that is none of the
 instance's never comes here: the station does not follow its network there.

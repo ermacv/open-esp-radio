@@ -358,12 +358,12 @@ fn a_run_draws_every_key_or_does_not_start() {
     // The GTK, the IGTK and the key of the tokens.
     for draws in 0..3 {
         assert_eq!(
-            bench.ap.start(&mut Ends(draws)),
+            bench.ap.start(channel(6), INTERVAL, &mut Ends(draws)),
             Err(ApStartRefused::NoRandom)
         );
         assert_eq!(bench.steps(), "");
     }
-    bench.ap.start(&mut Ends(3)).unwrap();
+    bench.ap.start(channel(6), INTERVAL, &mut Ends(3)).unwrap();
     assert_eq!(bench.steps(), "bss starts");
 }
 

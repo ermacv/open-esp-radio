@@ -126,12 +126,7 @@ fn lost_beside_ours<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
 /// Our access point runs on channel 6, its next target time at `next`.
 pub(super) fn ours(next: u32) -> AccessPointFact<Ours> {
     AccessPointFact::Running {
-        channel: channel(6),
         next_tbtt: at(next),
-        beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
-            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
-        )
-        .unwrap(),
     }
 }
 

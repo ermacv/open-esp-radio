@@ -268,10 +268,10 @@ impl<'id> World<'id> {
 
     fn beacons(&mut self) {
         if let Bss::On(on) = self.bss {
+            // The channel is the arbiter's to say: a BSS that runs is where the port stands.
+            assert_eq!(self.arbiter.channel(), Some(channel(on)));
             self.arbiter.access_point(AccessPointFact::Running {
-                channel: channel(on),
                 next_tbtt: Instant::from_micros((self.now / 102_400 + 1) * 102_400),
-                beacon_interval: BEACONS,
             });
         }
     }

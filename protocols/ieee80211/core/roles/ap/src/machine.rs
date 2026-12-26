@@ -45,7 +45,7 @@ use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint as AccessPointRole, AccessPointReceive, ActiveChannel, Ieee80211Capabilities,
+    AccessPoint as AccessPointRole, AccessPointReceive, BssChannel, Ieee80211Capabilities,
     ReceiveRule, SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -63,11 +63,9 @@ use oer_protocols_ieee80211_core_security_rsn::{
         ResponderAsker, SaeCounts, SaeDrop, SaeLent, SaeReceived, SaeReply, SaeResponder, SaeRoom,
     },
 };
-use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::unicast;
-use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, BssProtection, Widest};
+use oer_protocols_ieee80211_core_upper_mac::protection::{BssProtection, Widest};
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
-use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 use oer_protocols_ieee80211_wire::ap::{
     AP_ASSOCIATION_RESPONSE_LEN, ApAssociationAnswer, ApAssociationAsked, ApAssociationRefusal,
     ApAssociationResponse, ApAssociationSecurityObservation, ApDataFrame, ApManagementRequest,
@@ -111,7 +109,7 @@ use crate::client::{
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::ApPolicy;
-use crate::profile::{ApClientLimit, ApProfile, ApProfileError, ApSecurity};
+use crate::profile::{ApClientLimit, ApProfile, ApSecurity, ApServes};
 use crate::security_policy::ApSecurityPolicy;
 
 mod admission;
@@ -121,7 +119,7 @@ mod run;
 use admission::{Admission, admit, place_for_newcomer};
 pub use courier::{AccessPointPermits, AccessPointTypes, ClientPermits};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag};
-use run::{Cleared, Curve, GroupKeys, MayStart, Phase, Run, RunStep, Security};
+use run::{Air, Cleared, Curve, Goes, GroupKeys, MayStart, Phase, Run, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -204,13 +202,8 @@ enum Life<const CLIENTS: usize> {
 /// What the application chose of the network, its security apart.
 struct Network<const CLIENTS: usize> {
     ssid: Ssid,
-    channel: ApChannel,
-    beacon_interval: BeaconInterval,
     dtim_period: DtimPeriod,
     limit: ApClientLimit<CLIENTS>,
-    /// The rate of the access point's own frames and of its group's: the lowest that every
-    /// station of the BSS has.
-    rate: LegacyRate,
 }
 
 /// A frame to an address that no client's place answers: one at a time, a
@@ -428,15 +421,6 @@ pub enum ApStartRefused {
     NoRandom,
     /// The access point gave its permits back ([`AccessPoint::give`]).
     NoPermits,
-}
-
-/// Why the network does not move to another channel.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ApSwitchRefused {
-    /// It does not serve.
-    NotServing,
-    /// Its advertisement cannot be sent there.
-    Channel(ApChannelError),
 }
 
 /// The network does not run, or stops already.
@@ -692,12 +676,6 @@ impl Members {
     }
 }
 
-/// The rates that every station of the BSS has.
-fn basic_rates(advertisement: &Advertisement) -> BasicRates {
-    let rates = &advertisement.legacy_rates;
-    BasicRates::from_rate_elements(rates.supported(), rates.extended())
-}
-
 /// What an association's response says of the BSS.
 struct ResponseFacts {
     channel: ApChannel,
@@ -740,6 +718,7 @@ struct Door<'m, 'r, T: AccessPointTypes, K: 'static, const CLIENTS: usize, const
     config: &'m ApConfig<K>,
     courier: &'m Courier<T, K, CLIENTS>,
     network: &'m Network<CLIENTS>,
+    air: Air,
     admission: Admission<'m, 'r, EXCHANGES>,
     places: &'m mut [Occupied<'r, Place>; CLIENTS],
     reply: &'m mut Reply<Say>,
@@ -834,26 +813,16 @@ impl<
     ///
     /// # Errors
     ///
-    /// The access point serves; or its advertisement cannot be sent on the
-    /// network's channel, and it has no network then.
-    pub fn set_profile(&mut self, profile: &ApProfile<K, CLIENTS>) -> Result<(), ApProfileError> {
+    /// The access point serves.
+    pub fn set_profile(&mut self, profile: &ApProfile<CLIENTS>) -> Result<(), ApServes> {
         if self.phase() != Phase::Idle {
-            return Err(ApProfileError::Serving);
+            return Err(ApServes);
         }
-        self.life = Life::Bare;
-        let channel = ApChannel::new(profile.channel.channel(), &self.config.advertisement)
-            .map_err(ApProfileError::Channel)?;
-        let basic = basic_rates(&self.config.advertisement);
-        let rate = management_rate(channel.get().band(), Some(&basic))
-            .ok_or(ApProfileError::NoBasicRate)?;
         self.life = Life::Given(
             Network {
                 ssid: profile.ssid,
-                channel,
-                beacon_interval: profile.beacon_interval,
                 dtim_period: profile.dtim_period,
                 limit: profile.limit,
-                rate,
             },
             match &profile.security {
                 ApSecurity::Open => Security::Open(Run::Idle),
@@ -870,20 +839,60 @@ impl<
         Ok(())
     }
 
-    /// Start the network. A protected one draws its group keys here, so that
-    /// no run continues another's packet numbers.
+    /// Start the network on `channel`, where the radio is, with a beacon each `interval`. A protected one
+    /// draws its group keys here, so that no run continues another's packet numbers.
+    ///
+    /// The channel is one that the composition made with this access point's advertisement. No other
+    /// says of itself that an access point may be there:
+    ///
+    /// ```compile_fail,E0308
+    /// use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
+    /// use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPoint, AccessPointTypes};
+    /// # use oer_portable_crypto_contracts_engine::random::RandomSource;
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+    /// # use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
+    /// fn starts<T: AccessPointTypes, K: Ieee80211Capabilities, R: RandomSource>(
+    ///     access_point: &mut AccessPoint<'_, T, K, 4, 1>,
+    ///     (channel, interval, random): (SupportedChannel<K>, BeaconInterval, &mut R),
+    /// ) {
+    ///     let _started = access_point.start(channel, interval, random);
+    /// }
+    /// ```
+    /// ```
+    /// use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
+    /// use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPoint, AccessPointTypes};
+    /// # use oer_portable_crypto_contracts_engine::random::RandomSource;
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+    /// # use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
+    /// fn starts<T: AccessPointTypes, K: Ieee80211Capabilities, R: RandomSource>(
+    ///     access_point: &mut AccessPoint<'_, T, K, 4, 1>,
+    ///     (channel, interval, random): (BssChannel<K>, BeaconInterval, &mut R),
+    /// ) {
+    ///     let _started = access_point.start(channel, interval, random);
+    /// }
+    /// ```
     ///
     /// # Errors
     ///
     /// Nothing changed.
-    pub fn start<R: RandomSource>(&mut self, random: &mut R) -> Result<(), ApStartRefused> {
+    pub fn start<R: RandomSource>(
+        &mut self,
+        channel: BssChannel<K>,
+        interval: BeaconInterval,
+        random: &mut R,
+    ) -> Result<(), ApStartRefused> {
         let Life::Given(_, security) = &mut self.life else {
             return Err(ApStartRefused::NoNetwork);
         };
         if matches!(self.courier, Courier::Empty) {
             return Err(ApStartRefused::NoPermits);
         }
-        security.start(random)?;
+        let air = Air {
+            channel: channel.says(),
+            interval,
+            goes: Goes::Stays,
+        };
+        security.start(air, random)?;
         self.protection = ApBssProtection::default();
         Ok(())
     }
@@ -918,19 +927,21 @@ impl<
     ///
     /// # Errors
     ///
-    /// Nothing changed.
+    /// The network does not serve; nothing changed.
     pub fn switch(
         &mut self,
-        target: ActiveChannel<K>,
+        target: BssChannel<K>,
         mode: ChannelSwitchMode,
         at: Instant,
-    ) -> Result<(), ApSwitchRefused> {
+    ) -> Result<(), ApNotServing> {
         if self.phase() != Phase::Serving {
-            return Err(ApSwitchRefused::NotServing);
+            return Err(ApNotServing);
         }
-        let target = ApChannel::new(target.channel(), &self.config.advertisement)
-            .map_err(ApSwitchRefused::Channel)?;
-        self.moves = Moves::Owed(BssSwitch { target, mode, at });
+        self.moves = Moves::Owed(BssSwitch {
+            target: target.says(),
+            mode,
+            at,
+        });
         Ok(())
     }
 
@@ -1017,6 +1028,11 @@ impl<
                 if let Some(()) = self.courier.switches(ticket)
                     && self.phase() == Phase::Serving
                 {
+                    if let (Switches::At(announced), Life::Given(_, security)) =
+                        (switches, &mut self.life)
+                    {
+                        security.goes(announced.target(), announced.begins());
+                    }
                     self.switched = Switched::Told(switches);
                 }
             }
@@ -1087,6 +1103,7 @@ impl<
             config: &self.config,
             courier: &self.courier,
             network,
+            air: security.air()?,
             admission,
             places: &mut self.places,
             reply: &mut self.reply,
@@ -1184,7 +1201,7 @@ impl<
                     },
                     qos: asked.wmm.qos(),
                     link_metric,
-                    sleeps: door.network.beacon_interval.listened(listens),
+                    sleeps: door.air.interval.listened(listens),
                 });
                 door.receive_association(now, peer, asked, &security, facts, lent.random)
             }
@@ -1223,16 +1240,20 @@ impl<
     }
 
     /// The protection the present members require of every transmitter;
-    /// without a network, none.
+    /// without a run, none.
     pub fn bss_protection(&self) -> ApBssProtection {
-        let Life::Given(network, _) = &self.life else {
+        let run = match &self.life {
+            Life::Given(_, security) => security.air(),
+            Life::Bare => None,
+        };
+        let Some(air) = run else {
             return ApBssProtection::default();
         };
         let mut members = Members::NOBODY;
         for place in self.places.iter() {
             members.count(place);
         }
-        members.protection(network.channel.get().width())
+        members.protection(air.channel.get().width())
     }
 
     /// What may be done for `client` now.
@@ -1320,7 +1341,14 @@ impl<
             members.count(place);
         }
         exchanges.settle(now);
-        let asked = members.protection(network.channel.get().width());
+        let Some(air) = security.settle(now) else {
+            // A run that did not come up is told of, and an idle one owes nothing.
+            return match security.step(MayStart::No) {
+                Some(RunStep::Notify(notice)) => Owed::Act(Act::Notify(notice)),
+                Some(RunStep::Start(_)) | None => Owed::Nothing,
+            };
+        };
+        let asked = members.protection(air.channel.get().width());
         let may_start = if courier.may_start() {
             MayStart::Yes
         } else {
@@ -1328,7 +1356,7 @@ impl<
         };
         match security.step(may_start) {
             Some(RunStep::Start(key)) => {
-                return Owed::command(courier.start(network.facts(config, offered), key));
+                return Owed::command(courier.start(network.facts(config, offered, air), key));
             }
             Some(RunStep::Notify(notice)) => return Owed::Act(Act::Notify(notice)),
             None => {}
@@ -1352,14 +1380,14 @@ impl<
             return Owed::Nothing;
         }
         let facts = ResponseFacts {
-            channel: network.channel,
+            channel: air.channel,
             security: offered.link_protection(),
             elements: offered.advertisement(),
             protection: asked,
         };
         let mut desk = Desk {
             config,
-            rate: network.rate,
+            rate: air.channel.rate(),
             now,
             courier,
         };
@@ -1477,6 +1505,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
         &self,
         config: &ApConfig<K>,
         security: ApSecurityPolicy,
+        air: Air,
     ) -> BssFacts<K> {
         BssFacts {
             bss: BssData {
@@ -1485,18 +1514,18 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
                 protection: BssProtection::UNPROTECTED,
                 widest: Widest::Channel,
                 color: BssColor::ZERO,
-                own: unicast(self.rate),
+                own: unicast(air.channel.rate()),
             },
             rule: AccessPointReceive {
                 filter: Rules::<K>::BSS,
             },
-            group_rate: self.rate,
+            group_rate: air.channel.rate(),
             window: config.policy.values().group_window,
             says: BssSays {
                 advertisement: config.advertisement,
                 ssid: self.ssid,
-                channel: self.channel,
-                interval: self.beacon_interval,
+                channel: air.channel,
+                interval: air.interval,
                 dtim: self.dtim_period,
                 security: security.advertisement(),
                 answers: config.policy.values().answer,

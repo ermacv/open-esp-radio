@@ -10,10 +10,10 @@ mod associated_peer {
     };
 
     use super::super::{StaAssociatedPeer, StaAssociatedPeerError};
-    use oer_protocols_ieee80211_contracts_lower_mac::{ActiveChannel, Channel, ChannelWidth};
     use oer_protocols_ieee80211_contracts_lower_mac::{
         Band, Ieee80211Capabilities, LowerMacCapabilities,
     };
+    use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Channel, ChannelWidth};
     use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PeerFormat, PhyMode};
     use oer_protocols_ieee80211_testing_model::MODEL_CAPABILITIES;
 
@@ -29,11 +29,15 @@ mod associated_peer {
     }
 
     /// `channel`, as the port of two bands sends on it.
-    fn on(channel: Channel) -> ActiveChannel<TwoBands> {
-        ActiveChannel::of(&oer_protocols_radio_regulatory::TEST_DOMAIN, channel).unwrap()
+    fn on(channel: Channel) -> BssChannel<TwoBands> {
+        oer_protocols_ieee80211_testing_model::channels::bss_channel(
+            &oer_protocols_radio_regulatory::TEST_DOMAIN,
+            channel,
+        )
+        .unwrap()
     }
 
-    fn channel_6() -> ActiveChannel<TwoBands> {
+    fn channel_6() -> BssChannel<TwoBands> {
         on(Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap())
     }
 

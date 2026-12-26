@@ -7,6 +7,7 @@ use core::num::NonZeroU64;
 use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 use oer_protocols_radio_contracts_installation::PoolPath;
 
 use crate::coordinator::{
@@ -559,7 +560,8 @@ impl<C: InstanceChannel> Working<C> {
         let (slot, from) = match self.coordinator.schedule() {
             Some(schedule) => {
                 let slot = crate::slot(&schedule, earliest, policy.guard);
-                // As far from the next beacon as from the last.
+                // As far from the next beacon as from the last: the policy was checked against the
+                // interval, so there is room.
                 let taken = length
                     .saturating_add(policy.guard)
                     .saturating_add(policy.guard);
@@ -677,19 +679,18 @@ impl<C: InstanceChannel> Working<C> {
     pub(super) fn access_point<Path: PoolPath>(
         &mut self,
         fact: AccessPointFact<C>,
+        beacon_interval: BeaconInterval,
         leases: &mut Leases<'_, C, Path>,
         owed: &mut Owed<C>,
     ) {
         match fact {
-            AccessPointFact::Running {
-                channel,
-                next_tbtt,
-                beacon_interval,
-            } => self.coordinator.access_point_running(ApSchedule {
-                channel,
-                next_tbtt,
-                beacon_interval,
-            }),
+            AccessPointFact::Running { next_tbtt } => {
+                self.coordinator.access_point_running(ApSchedule {
+                    channel: self.home,
+                    next_tbtt,
+                    beacon_interval,
+                })
+            }
             AccessPointFact::Switches { target, at } => {
                 if self.coordinator.schedule().is_some() {
                     self.pair = Pair::Moves { target, at };

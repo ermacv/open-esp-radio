@@ -6,15 +6,16 @@ use super::*;
 use crate::join::test_support::{BSSID, LOCAL, answer_authentication, association_response};
 use core::mem::MaybeUninit;
 use oer_portable_crypto_software_aes::SoftwareAes128;
-use oer_protocols_ieee80211_contracts_lower_mac::ArbiterPool;
 use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
+use oer_protocols_ieee80211_contracts_lower_mac::{ArbiterPool, BssChannel};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelWidth, LowerMacCapabilities, RateSupport, RxMeta,
 };
 use oer_protocols_ieee80211_core_arbiter::{
-    AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterPolicy, MoveDone, MoveOrder,
+    AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterPolicy,
+    CheckedArbiterPolicy, MoveDone, MoveOrder,
 };
 use oer_protocols_ieee80211_core_datapath::engine::GivenFrame;
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -29,6 +30,7 @@ use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_p
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use std::boxed::Box;
 use std::vec::Vec;
@@ -276,15 +278,19 @@ impl oer_portable_crypto_contracts_engine::block::Aes128Engine for CountingBlock
 }
 
 /// The channels of the world's instance: it has an access point beside the station.
-type Ours = ActiveChannel<Caps>;
+type Ours = BssChannel<Caps>;
 
 fn channel(number: u8) -> Ours {
     active(Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap())
 }
 
-/// `channel`, where the radio may begin to transmit.
-fn active<K: Ieee80211Capabilities>(channel: Channel) -> ActiveChannel<K> {
-    ActiveChannel::of(&oer_protocols_radio_regulatory::TEST_DOMAIN, channel).unwrap()
+/// `channel` of an instance with an access point.
+fn active<K: Ieee80211Capabilities>(channel: Channel) -> BssChannel<K> {
+    oer_protocols_ieee80211_testing_model::channels::bss_channel(
+        &oer_protocols_radio_regulatory::TEST_DOMAIN,
+        channel,
+    )
+    .unwrap()
 }
 
 fn at(millis: u32) -> Instant {
@@ -674,10 +680,11 @@ impl<'id> World<'id> {
             StaCommandCredits<'id, TestConfigurationPath<'id>>,
         ),
     ) -> World<'id, G> {
+        const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
         World::over(
             mint,
             skipped_absences,
-            policy,
+            policy.beside(BEACONS).unwrap(),
             [channel(1), channel(6)],
             build,
         )
@@ -689,7 +696,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     fn over(
         mint: Mint<'id, TestPools>,
         skipped_absences: u8,
-        policy: ArbiterPolicy,
+        policy: CheckedArbiterPolicy<C>,
         channels: [C; 2],
         build: impl FnOnce(
             StaConfig<C>,
@@ -703,7 +710,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
         let (authority, ()) = mint.into_pools();
         let (arbiter, places) = Arbiter::place(
             Box::leak(Box::new(MaybeUninit::uninit())),
-            policy.checked().unwrap(),
+            policy,
             authority,
         );
         arbiter.begins(on);
@@ -2145,14 +2152,9 @@ fn inappropriate_commands_return_without_changing_the_running_operation() {
 fn beside_an_access_point_the_scan_goes_in_absences_after_its_tbtts() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
-        world.arbiter.access_point(AccessPointFact::Running {
-            channel: channel(1),
-            next_tbtt: at(50),
-            beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
-                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
-            )
-            .unwrap(),
-        });
+        world
+            .arbiter
+            .access_point(AccessPointFact::Running { next_tbtt: at(50) });
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
         // Channel 1 is the access point's: the station scans it at once.
@@ -2196,14 +2198,9 @@ fn beside_an_access_point_the_scan_goes_in_absences_after_its_tbtts() {
 fn a_scan_ends_with_a_partial_result_after_skipped_absences() {
     installed(|mint| {
         let mut world = World::new(mint, 2);
-        world.arbiter.access_point(AccessPointFact::Running {
-            channel: channel(1),
-            next_tbtt: at(50),
-            beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
-                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
-            )
-            .unwrap(),
-        });
+        world
+            .arbiter
+            .access_point(AccessPointFact::Running { next_tbtt: at(50) });
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
         world.advance();
@@ -2212,14 +2209,9 @@ fn a_scan_ends_with_a_partial_result_after_skipped_absences() {
         // runs again before the station asks anew: twice in a row.
         for _ in 0..2 {
             world.arbiter.access_point(AccessPointFact::Stopped);
-            world.arbiter.access_point(AccessPointFact::Running {
-                channel: channel(1),
-                next_tbtt: at(50),
-                beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
-                    oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
-                )
-                .unwrap(),
-            });
+            world
+                .arbiter
+                .access_point(AccessPointFact::Running { next_tbtt: at(50) });
             world.run(at(20));
         }
         assert!(world.take().contains(&Seen::Notify(StaNotice::Disconnected(
@@ -2232,14 +2224,9 @@ fn a_scan_ends_with_a_partial_result_after_skipped_absences() {
 
 /// The access point beside the station runs on channel 1.
 fn access_point_on_1(world: &mut World<'_>) {
-    world.arbiter.access_point(AccessPointFact::Running {
-        channel: channel(1),
-        next_tbtt: at(50),
-        beacon_interval: oer_protocols_ieee80211_wire::tsf::BeaconInterval::new(
-            oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100),
-        )
-        .unwrap(),
-    });
+    world
+        .arbiter
+        .access_point(AccessPointFact::Running { next_tbtt: at(50) });
 }
 
 /// Advance until the world saw what `seen` matches; the instant then.
@@ -4018,7 +4005,11 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                         )
                         .ok(),
                     4 => context
-                        .encode_probe(Asks::Everybody(channel(1)), GOING.1, TxPurpose::Probe)
+                        .encode_probe(
+                            Asks::Everybody(channel(1).active().unwrap()),
+                            GOING.1,
+                            TxPurpose::Probe,
+                        )
                         .ok(),
                     _ => context
                         .encode_management(
@@ -4916,7 +4907,7 @@ impl Ieee80211Capabilities for WideCaps {
     };
 }
 
-fn wide(number: u8, width: ChannelWidth) -> ActiveChannel<WideCaps> {
+fn wide(number: u8, width: ChannelWidth) -> BssChannel<WideCaps> {
     active(Channel::ghz2_4(number, width).unwrap())
 }
 

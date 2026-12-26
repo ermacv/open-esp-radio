@@ -82,7 +82,7 @@ impl Ieee80211Capabilities for Caps {
 }
 
 /// The channels of an instance with both roles.
-pub(super) type Ours = ActiveChannel<Caps>;
+pub(super) type Ours = BssChannel<Caps>;
 
 type TestArbiter<'id> = Arbiter<'id, Ours>;
 
@@ -96,7 +96,11 @@ fn wide(number: u8, width: ChannelWidth) -> Ours {
 
 /// `channel` of an instance with both roles.
 pub(super) fn on(channel: Channel) -> Ours {
-    ActiveChannel::of(&oer_protocols_radio_regulatory::TEST_DOMAIN, channel).unwrap()
+    oer_protocols_ieee80211_testing_model::channels::bss_channel(
+        &oer_protocols_radio_regulatory::TEST_DOMAIN,
+        channel,
+    )
+    .unwrap()
 }
 
 fn at(millis: u32) -> Instant {
@@ -138,17 +142,15 @@ fn with<'id>(
     AbsencePlace<'id>,
 ) {
     let room = Box::leak(Box::new(MaybeUninit::uninit()));
-    let (arbiter, places) = Arbiter::place(room, policy.checked().unwrap(), mint.into_pools());
+    let (arbiter, places) =
+        Arbiter::place(room, policy.beside(BEACONS).unwrap(), mint.into_pools());
     arbiter.begins(channel(1));
     (arbiter, places.lease, places.absence)
 }
 
 fn runs(arbiter: &mut TestArbiter<'_>, on: u8) {
-    arbiter.access_point(AccessPointFact::Running {
-        channel: channel(on),
-        next_tbtt: at(50),
-        beacon_interval: BEACONS,
-    });
+    assert_eq!(arbiter.channel(), Some(channel(on)));
+    arbiter.access_point(AccessPointFact::Running { next_tbtt: at(50) });
 }
 
 /// Every action at `now`.
@@ -1284,19 +1286,19 @@ fn a_closing_gate_has_time_for_the_longest_exchange() {
 
 #[test]
 fn a_policy_whose_absence_has_no_room_is_refused() {
-    assert!(ArbiterPolicy::DEFAULT.checked().is_ok());
+    assert!(ArbiterPolicy::DEFAULT.alone::<Caps>().is_ok());
     // Twice 3 ms, 5 ms of listening and the lead.
     let least = ArbiterPolicy {
         absence: ms(12),
         ..POLICY
     };
-    assert!(least.checked().is_ok());
+    assert!(least.alone::<Caps>().is_ok());
     let short = ArbiterPolicy {
         absence: Duration::from_micros(11_999),
         ..POLICY
     };
     assert_eq!(
-        short.checked().err(),
+        short.alone::<Caps>().err(),
         Some(ArbiterPolicyError::AbsenceTooShort { needed: ms(12) })
     );
     let endless = ArbiterPolicy {
@@ -1304,7 +1306,7 @@ fn a_policy_whose_absence_has_no_room_is_refused() {
         ..POLICY
     };
     assert_eq!(
-        endless.checked().err(),
+        endless.alone::<Caps>().err(),
         Some(ArbiterPolicyError::AbsenceBudgetOverflow)
     );
     let inverted = ArbiterPolicy {
@@ -1316,9 +1318,28 @@ fn a_policy_whose_absence_has_no_room_is_refused() {
         ..POLICY
     };
     assert_eq!(
-        inverted.checked().err(),
+        inverted.alone::<Caps>().err(),
         Some(ArbiterPolicyError::FollowIntervalOrder)
     );
+}
+
+/// The longest absence fits between two beacons of ours, a guard from each, or no arbiter is made.
+#[test]
+fn an_absence_over_our_own_beacon_is_refused() {
+    let beside = |units, policy: ArbiterPolicy| {
+        let beacons = BeaconInterval::new(TimeUnits::new(units)).unwrap();
+        policy.beside::<Caps>(beacons).err()
+    };
+    // 30 ms and twice 2 ms, in units of 1 024 us.
+    let needed = ms(34);
+    let over = Some(ArbiterPolicyError::AbsenceOverBeacons { needed });
+    assert_eq!(beside(33, ArbiterPolicy::DEFAULT), over);
+    assert_eq!(beside(34, ArbiterPolicy::DEFAULT), None);
+    let exact = ArbiterPolicy {
+        absence: Duration::from_micros(34 * 1_024 - 4_000),
+        ..ArbiterPolicy::DEFAULT
+    };
+    assert_eq!(beside(34, exact), None);
 }
 
 #[test]

@@ -4,7 +4,7 @@
 //! station's BSS (the upstream) decides it: the access point beside the
 //! station follows the upstream. Wherever the station is it may be too: the
 //! channels of an instance with both are
-//! [`ActiveChannel`](oer_protocols_ieee80211_contracts_lower_mac::ActiveChannel)s.
+//! [`BssChannel`](oer_protocols_ieee80211_contracts_lower_mac::BssChannel)s.
 //! The [`ChannelCoordinator`] decides each move and the port's owner carries
 //! it out: the coordinator takes the station's and the access point's facts
 //! as values and answers with [`CoordinatorAction`]s; it has no clock,

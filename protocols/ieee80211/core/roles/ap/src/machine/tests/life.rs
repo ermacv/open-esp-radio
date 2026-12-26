@@ -6,7 +6,6 @@ use FrameEnd::{Delivered, NotAcknowledged};
 use oer_protocols_ieee80211_core_security_rsn::{
     authenticator::RsnApHandshake, frames::parse_gtk_key_data,
 };
-use oer_protocols_ieee80211_wire::ap::profile::ApChannelError;
 
 /// Its link did not take the frame.
 const NO_LINK: FrameEnd = FrameEnd::NotSent(Unsent::NoLink);
@@ -16,42 +15,27 @@ fn a_network_is_given_before_it_starts_and_not_changed_while_it_serves() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
     assert_eq!(
-        bench.ap.start(&mut bench.random),
+        bench.ap.start(channel(6), INTERVAL, &mut bench.random),
         Err(ApStartRefused::NoNetwork)
     );
     assert_eq!(bench.ap.stop(), Err(ApNotServing));
-    // A network on a channel the advertisement cannot be sent on is refused,
-    // and the last one is gone.
-    bench.ap.set_profile(&profile(wpa2(), 2)).unwrap();
-    let refused = bench
-        .ap
-        .set_profile(&ApProfile {
-            channel: channel(14),
-            ..profile(wpa2(), 1)
-        })
-        .unwrap_err();
-    assert_eq!(
-        refused,
-        ApProfileError::Channel(ApChannelError::InvalidPrimaryChannel)
-    );
-    assert_eq!(
-        bench.ap.start(&mut bench.random),
-        Err(ApStartRefused::NoNetwork)
-    );
     bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
     // Without a group key nothing starts, and the next draw may.
     assert_eq!(
-        bench.ap.start(&mut Random::Spent),
+        bench.ap.start(channel(6), INTERVAL, &mut Random::Spent),
         Err(ApStartRefused::NoRandom)
     );
     assert_eq!(bench.steps(), "");
-    bench.ap.start(&mut bench.random).unwrap();
+    bench
+        .ap
+        .start(channel(6), INTERVAL, &mut bench.random)
+        .unwrap();
     assert_eq!(
-        bench.ap.start(&mut bench.random),
+        bench.ap.start(channel(6), INTERVAL, &mut bench.random),
         Err(ApStartRefused::Serving)
     );
     let refused = bench.ap.set_profile(&profile(wpa2(), 1)).unwrap_err();
-    assert_eq!(refused, ApProfileError::Serving);
+    assert_eq!(refused, ApServes);
 }
 
 #[test]
@@ -63,7 +47,10 @@ fn nobody_is_heard_before_the_engine_has_the_group_key() {
     let request = client.authentication();
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
     bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
-    bench.ap.start(&mut bench.random).unwrap();
+    bench
+        .ap
+        .start(channel(6), INTERVAL, &mut bench.random)
+        .unwrap();
     assert_eq!(bench.steps(), "bss starts");
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
     assert_eq!(bench.ap.stranger(client.individual()), dropped);
@@ -88,7 +75,10 @@ fn a_start_tells_the_engine_of_the_network() {
         let mut slot = MaybeUninit::uninit();
         let mut bench = Bench::idle(&mut slot);
         bench.ap.set_profile(&profile(security, 1)).unwrap();
-        bench.ap.start(&mut bench.random).unwrap();
+        bench
+            .ap
+            .start(channel(6), INTERVAL, &mut bench.random)
+            .unwrap();
         assert_eq!(bench.steps(), "bss starts");
         let (facts, keys) = bench.starting.as_ref().unwrap();
         // The lowest basic rate of the advertisement.
@@ -128,7 +118,10 @@ fn a_refused_start_is_told_and_another_may_follow() {
         (NotStarted::Stopped, "not started Stopped"),
         (NotStarted::Runs, "not started Runs"),
     ] {
-        bench.ap.start(&mut bench.random).unwrap();
+        bench
+            .ap
+            .start(channel(6), INTERVAL, &mut bench.random)
+            .unwrap();
         assert_eq!(bench.steps(), "bss starts");
         assert_eq!(bench.started(Err(starts)), told);
     }
@@ -330,7 +323,8 @@ fn a_network_without_its_group_key_builds_no_message3_and_the_client_leaves() {
     let Life::Given(_, security) = &mut bench.ap.life else {
         panic!("the network is given")
     };
-    *security = Security::Open(Run::Keyed(run::NoKeys, run::Keyed::Serving));
+    let air = security.air().unwrap();
+    *security = Security::Open(Run::Keyed(run::NoKeys, run::Keyed::Serving, air));
     assert_eq!(bench.steps(), "");
     let mut windows = Vec::new();
     for _ in 0..3 {
@@ -509,7 +503,10 @@ fn a_silent_client_is_asked_after_and_leaves_only_when_it_was_not_heard() {
 fn run(bench: &mut Bench<'_>) -> Vec<String> {
     let mut client = Client::new(1);
     let mut steps = Vec::new();
-    bench.ap.start(&mut bench.random).unwrap();
+    bench
+        .ap
+        .start(channel(6), INTERVAL, &mut bench.random)
+        .unwrap();
     steps.push(bench.steps());
     steps.push(bench.started(Ok(())));
     bench.admit(&mut client, 0);
@@ -558,13 +555,19 @@ fn a_stop_during_the_start_waits_for_it() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
     bench.ap.set_profile(&profile(wpa2(), CLIENTS)).unwrap();
-    bench.ap.start(&mut bench.random).unwrap();
+    bench
+        .ap
+        .start(channel(6), INTERVAL, &mut bench.random)
+        .unwrap();
     // Not asked yet: nothing to take down.
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "stopped");
     // A start that came to nothing leaves nothing either.
     for (starts, then) in [(Ok(()), "bss stops"), (Err(NotStarted::Stopped), "stopped")] {
-        bench.ap.start(&mut bench.random).unwrap();
+        bench
+            .ap
+            .start(channel(6), INTERVAL, &mut bench.random)
+            .unwrap();
         assert_eq!(bench.steps(), "bss starts");
         bench.ap.stop().unwrap();
         assert_eq!(bench.steps(), "");
@@ -596,7 +599,7 @@ fn an_idle_access_point_gives_its_permits_back() {
     assert_eq!(permits.clients.len(), CLIENTS);
     assert!(bench.ap.give().is_none());
     assert_eq!(
-        bench.ap.start(&mut bench.random),
+        bench.ap.start(channel(6), INTERVAL, &mut bench.random),
         Err(ApStartRefused::NoPermits)
     );
 }
@@ -616,12 +619,15 @@ fn a_start_waits_for_the_words_of_the_last_run() {
     bench.ap.finish();
     assert_eq!(bench.steps(), "");
     assert_eq!(
-        bench.ap.start(&mut bench.random),
+        bench.ap.start(channel(6), INTERVAL, &mut bench.random),
         Err(ApStartRefused::Serving)
     );
     assert_eq!(bench.words_end(), "bss stops");
     assert_eq!(bench.stopped(), "stopped");
-    bench.ap.start(&mut bench.random).unwrap();
+    bench
+        .ap
+        .start(channel(6), INTERVAL, &mut bench.random)
+        .unwrap();
     assert_eq!(bench.steps(), "bss starts");
 }
 
@@ -868,17 +874,8 @@ fn a_switch_is_told_one_at_a_time_and_a_stop_waits_for_its_word() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
     bench.ap.set_profile(&profile(wpa2(), 1)).unwrap();
-    assert_eq!(
-        bench.ap.switch(channel(1), mode, at(9)),
-        Err(ApSwitchRefused::NotServing)
-    );
+    assert_eq!(bench.ap.switch(channel(1), mode, at(9)), Err(ApNotServing));
     bench.start();
-    assert_eq!(
-        bench.ap.switch(channel(14), mode, at(9)),
-        Err(ApSwitchRefused::Channel(
-            ApChannelError::InvalidPrimaryChannel
-        ))
-    );
     bench.ap.switch(channel(1), mode, at(9)).unwrap();
     assert_eq!(bench.steps(), "switch to 1");
     assert_eq!(bench.switch.unwrap().at, at(9));

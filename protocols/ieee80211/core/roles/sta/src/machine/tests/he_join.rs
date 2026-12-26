@@ -839,7 +839,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let he20 = Some((scanned, PhyMode::HE));
     type Row = (
         StaPhyRequest<WideCaps>,
-        [Option<(ActiveChannel<WideCaps>, PhyMode)>; 5],
+        [Option<(BssChannel<WideCaps>, PhyMode)>; 5],
     );
     let rows: [Row; 8] = [
         (

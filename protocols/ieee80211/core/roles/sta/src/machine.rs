@@ -5511,7 +5511,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 None => return wait,
             };
             let source = self.config.address;
-            let Some(rate) = before_link(join.channel) else {
+            let Some(rate) = before_link(join.channel.channel()) else {
                 return leave(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
             };
             let order = management_order((rate, self.lasts(now)), FrameProtection::Unprotected);
@@ -5638,7 +5638,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             {
                 let bssid = join.access_point.bssid;
                 let source = self.config.address;
-                let Some(rate) = before_link(join.channel) else {
+                let Some(rate) = before_link(join.channel.channel()) else {
                     return (
                         leave_unkeyed(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate)),
                         ActionProgress::Transition,
@@ -5692,7 +5692,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let listen_interval = self.config.listen_interval.interval();
                         let access_point = &join.access_point;
                         let rsn = &join.rsn;
-                        let Some(rate) = before_link(join.channel) else {
+                        let Some(rate) = before_link(join.channel.channel()) else {
                             let reason = StaDisconnectReason::TransmitRefused(TxRefusal::NoRate);
                             return (leave_unkeyed(reason), ActionProgress::Transition);
                         };
@@ -5934,7 +5934,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let ssid = &self.profile.ssid;
         let (to, order) = match asks {
             Asks::Everybody(channel) => {
-                let rate = before_link(channel).ok_or(NotGiven::NoRate)?;
+                let rate = before_link(channel.channel()).ok_or(NotGiven::NoRate)?;
                 let order = FrameOrder {
                     class: FrameClass::Probe,
                     sealed: FrameProtection::Unprotected,
@@ -6001,8 +6001,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 }
 
 /// The rate of a frame to a network that the station has no link to yet: its band's lowest.
-fn before_link<C: InstanceChannel>(channel: C) -> Option<LegacyRate> {
-    management_rate(channel.channel().band(), None)
+fn before_link(channel: Channel) -> Option<LegacyRate> {
+    management_rate(channel.band(), None)
 }
 
 /// What a frame of the station's has for its Sequence Number: the engine numbers it.

@@ -16,8 +16,9 @@ oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
 
 [dev-dependencies]
-oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-protocols-radio-regulatory = { path = "../../../radio/regulatory", features = ["test-support"] }
+oer-protocols-ieee80211-testing-model = { path = "../../testing/model" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-tools-test-ui-cases = { path = "../../../../tools/test/ui-cases" }
 
 [lints]
