@@ -94,9 +94,13 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
         _bus: &ModemBusOpen<'a>,
     ) -> Result<BasebandOpen<'a>, BasebandClosed> {
         use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
-        let syscon = &self.peripherals.modem_syscon_clock_reset;
+        let syscon = &self.peripherals.modem_syscon_clocks;
         let gates = syscon.read_clk_conf1();
-        let reset = syscon.read_modem_rst_conf().rst_wifibb();
+        let reset = self
+            .peripherals
+            .modem_syscon_resets
+            .read_modem_rst_conf()
+            .rst_wifibb();
         let gated = [
             gates.clk_wifibb_22m_en(),
             gates.clk_wifibb_40m_en(),
@@ -142,17 +146,14 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
             && conf.modem_apb_clk_en()
             && !conf.modem_rst_en();
         let modem = open.then(|| ModemWords {
-            syscon_clk_conf: parts.modem_syscon_clock_reset.read_clk_conf().record_word(),
-            syscon_clk_conf1: parts
-                .modem_syscon_clock_reset
-                .read_clk_conf1()
-                .record_word(),
+            syscon_clk_conf: parts.modem_syscon_clocks.read_clk_conf().record_word(),
+            syscon_clk_conf1: parts.modem_syscon_clocks.read_clk_conf1().record_word(),
             syscon_clk_conf_power_st: parts
-                .modem_syscon_clock_reset
+                .modem_syscon_clocks
                 .read_clk_conf_power_st()
                 .record_word(),
             syscon_modem_rst_conf: parts
-                .modem_syscon_clock_reset
+                .modem_syscon_resets
                 .read_modem_rst_conf()
                 .record_word(),
             syscon_wifi_bb_cfg: parts.modem_syscon_radio.read_wifi_bb_cfg().record_word(),

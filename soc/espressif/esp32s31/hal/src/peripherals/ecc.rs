@@ -4,8 +4,8 @@
 //! parts performs no hardware writes.
 
 pub use oer_ip_espressif_ecc_block::{
-    Calculation, Done, Ecc, Memory, ModBase, Number, Polled, Polling, Raising, ResetLine, Right,
-    SecurityMode, VerificationResult, WorkMode,
+    Calculation, Done, Ecc, Memory, ModBase, Number, Polled, Polling, Raising, Right, SecurityMode,
+    VerificationResult, WorkMode,
     registers::{Engine, Status},
     split,
 };

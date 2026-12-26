@@ -52,7 +52,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// write order.
     #[doc(hidden)]
     pub fn enable_modem_clock_device(&mut self, device: ModemClockDevice) {
-        let syscon = &mut self.peripherals.modem_syscon_clock_reset;
+        let syscon = &mut self.peripherals.modem_syscon_clocks;
         match device {
             ModemClockDevice::ModemAdcCommonFe => set_common_frontend(syscon, ClockGate::Enabled),
             ModemClockDevice::ModemPrivateFe => set_private_frontend(syscon, ClockGate::Enabled),
@@ -60,7 +60,10 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
                 open_pll_source_gate(&mut self.peripherals.hp_sys_clkrst_radio);
             }
             ModemClockDevice::WifiBaseband => {
-                enable_wifi_baseband(&mut BasebandClock(syscon));
+                enable_wifi_baseband(&mut BasebandClock {
+                    clocks: syscon,
+                    resets: &mut self.peripherals.modem_syscon_resets,
+                });
             }
             gated => set_gated_device(syscon, gated, ClockGate::Enabled),
         }
@@ -72,7 +75,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
     /// clocks): a set-up has its take-down.
     #[doc(hidden)]
     pub fn disable_modem_clock_device(&mut self, device: ModemClockDevice) {
-        let syscon = &mut self.peripherals.modem_syscon_clock_reset;
+        let syscon = &mut self.peripherals.modem_syscon_clocks;
         match device {
             ModemClockDevice::ModemAdcCommonFe => set_common_frontend(syscon, ClockGate::Disabled),
             ModemClockDevice::ModemPrivateFe => set_private_frontend(syscon, ClockGate::Disabled),
@@ -80,7 +83,10 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
                 close_pll_source_gate(&mut self.peripherals.hp_sys_clkrst_radio);
             }
             ModemClockDevice::WifiBaseband => {
-                disable_wifi_baseband(&mut BasebandClock(syscon));
+                disable_wifi_baseband(&mut BasebandClock {
+                    clocks: syscon,
+                    resets: &mut self.peripherals.modem_syscon_resets,
+                });
             }
             gated => set_gated_device(syscon, gated, ClockGate::Disabled),
         }
@@ -89,7 +95,7 @@ impl<P: crate::radio::phy::registers::RadioPlacement> RadioPhyRegisters<P> {
 
 /// The common front end's gates: APB and 80 MHz, in the vendor's order.
 fn set_common_frontend<P: Placement>(
-    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     gate: ClockGate,
 ) {
     super::ops::set_modem_frontend_apb_clock(syscon, gate);
@@ -99,7 +105,7 @@ fn set_common_frontend<P: Placement>(
 /// The private front end's gates: 160 MHz, DAC, PWDET and ADC, in the
 /// vendor's order.
 fn set_private_frontend<P: Placement>(
-    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     gate: ClockGate,
 ) {
     super::ops::set_modem_frontend_160m_clock(syscon, gate);
@@ -111,7 +117,7 @@ fn set_private_frontend<P: Placement>(
 /// The devices that are gates alone, written with `gate`: each field is one
 /// `ClockGate` the vendor sets on enable and clears on disable.
 fn set_gated_device<P: Placement>(
-    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
+    syscon: &mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
     device: ModemClockDevice,
     gate: ClockGate,
 ) {
@@ -176,15 +182,16 @@ trait BasebandClockPort {
     fn reset(&mut self, reset: Reset);
     fn clock(&mut self, gate: ClockGate);
 }
-struct BasebandClock<'a, P: oer_portable_machine_mmio::Placement>(
-    &'a mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClockReset<P>,
-);
+struct BasebandClock<'a, P: oer_portable_machine_mmio::Placement> {
+    clocks: &'a mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconClocks<P>,
+    resets: &'a mut oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResets<P>,
+}
 impl<P: Placement> BasebandClockPort for BasebandClock<'_, P> {
     fn reset(&mut self, reset: Reset) {
-        super::ops::set_wifi_baseband_reset(self.0, reset);
+        super::ops::set_wifi_baseband_reset(self.resets, reset);
     }
     fn clock(&mut self, gate: ClockGate) {
-        super::ops::set_modem_wifi_baseband_clocks(self.0, gate);
+        super::ops::set_modem_wifi_baseband_clocks(self.clocks, gate);
     }
 }
 // SOURCE: ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK. Reset precedes the enabling gate

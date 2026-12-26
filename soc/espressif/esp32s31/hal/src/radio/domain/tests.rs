@@ -231,3 +231,17 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
     right.returned();
     let _parts = radio.into_parts();
 }
+
+/// The MAC's reset is held by its own line of the modem's reset word: what the unit's
+/// code asks for before it pulses it.
+#[test]
+fn the_macs_reset_is_its_own_line() {
+    use oer_ip_espressif_wifi_mac_block::registers::resets;
+    use oer_portable_machine_mmio::{At, ResetBy};
+    use oer_soc_espressif_esp32s31_pac::{
+        instances::{ModemSyscon, WifiMac},
+        modem_syscon::ModemSysconResetsWifiMac,
+    };
+    fn held<L, P: ResetBy<resets::Mac, L>>() {}
+    held::<ModemSysconResetsWifiMac<'_, At<ModemSyscon>>, At<WifiMac>>();
+}

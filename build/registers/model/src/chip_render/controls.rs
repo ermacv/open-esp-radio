@@ -11,7 +11,9 @@
 //!
 //! A `lent` part gives them to no one but the instances: a view for each,
 //! with its links' setters through `&self`, all of them made at once from
-//! the part's one borrow (`lend`).
+//! the part's one borrow (`lend`). The view of a unit's instance is the line of
+//! that instance's reset, and of no other's
+//! (`oer_portable_machine_mmio::Resets`).
 
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
@@ -38,6 +40,8 @@ struct Control<'m> {
     /// The instance the link is of and the setter's name without it; none
     /// for a control several instances share.
     of: Option<(&'m str, String)>,
+    /// The link's role; that of a control several instances share is no one's.
+    role: &'m str,
     what: String,
     kind: ControlKind,
     field: &'m str,
@@ -71,6 +75,7 @@ pub(super) fn render(
     }
     // The views of a lent part, by instance.
     let mut views: BTreeMap<&str, String> = BTreeMap::new();
+    let mut lines = Vec::new();
     for control in controls(model) {
         // A control outside the owner's instance is another owner's.
         let Some(offset) = control
@@ -125,7 +130,7 @@ pub(super) fn render(
         };
         if owner.part.lent {
             // A field of several instances is no role's: the owner writes it.
-            if let Some((instance, method)) = &control.of {
+            if let Some((instance, method)) = control.of {
                 let _ = writeln!(
                     views.entry(instance).or_default(),
                     "/// {verb} the {} (`{}`): one read-modify-write; every other bit keeps\n\
@@ -139,6 +144,32 @@ pub(super) fn render(
                     field.mask(),
                     field.positioned_of(parameter),
                 );
+                if let (ControlKind::Reset, Some(placed)) = (control.kind, model.unit_of(instance))
+                {
+                    let value = field.write_type(Some(&template.module()));
+                    let named = |name: &str| {
+                        field.values.as_ref().is_some_and(|values| {
+                            values.variants.iter().any(|(variant, ..)| variant == name)
+                        })
+                    };
+                    if !(named("Asserted") && named("Released")) {
+                        return Err(Error::new(
+                            control.field,
+                            "the reset of a unit's instance names its values ASSERTED and RELEASED",
+                        ));
+                    }
+                    lines.push(ResetLine {
+                        instance,
+                        role: format!(
+                            "{}::resets::{}",
+                            placed.module(),
+                            names::camel(control.role)
+                        ),
+                        method,
+                        value,
+                        sources: control.sources.join(", "),
+                    });
+                }
             }
             continue;
         }
@@ -158,8 +189,46 @@ pub(super) fn render(
     }
     if owner.part.lent {
         render_views(body, output, owner, &views)?;
+        for line in &lines {
+            render_reset_line(output, owner, line);
+        }
     }
     Ok(())
+}
+
+/// The reset of a unit's instance in a lent word.
+struct ResetLine<'m> {
+    instance: &'m str,
+    /// The role's type in the unit.
+    role: String,
+    /// The view's setter, and the type of its value.
+    method: String,
+    value: String,
+    sources: String,
+}
+
+/// The instance's view as the line that holds it in the reset of a role of its unit, and
+/// that line as the instance's one.
+fn render_reset_line(output: &mut String, owner: &Owner<'_>, line: &ResetLine<'_>) {
+    let view = format!("{}{}", owner.name(), names::camel(line.instance));
+    let ResetLine {
+        instance,
+        role,
+        method,
+        value,
+        sources,
+    } = line;
+    let _ = writeln!(
+        output,
+        "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::ResetLine<{role}> for {view}<'_, P> {{\n\
+         #[inline]\nfn assert(&self) {{\nself.{method}({value}::Asserted);\n}}\n\
+         #[inline]\nfn release(&self) {{\nself.{method}({value}::Released);\n}}\n}}\n\n\
+         /// The reset of `{instance}`.\n///\n/// SOURCE: {sources}.\n\
+         impl oer_portable_machine_mmio::Resets<{role}> for super::instances::{} {{\n\
+         type Line<'a> = {view}<'a, oer_portable_machine_mmio::At<super::instances::{}>>;\n}}\n",
+        names::camel(instance),
+        names::camel(&owner.part.instance),
+    );
 }
 
 /// The views of a lent part: a type for each instance with its setters, the
@@ -239,6 +308,7 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
                 link.instance.as_str(),
                 format!("set_{}_{}", names::snake(&link.role), suffix(link.kind)),
             )),
+            role: &link.role,
             method: format!(
                 "set_{}_{}_{}",
                 names::snake(&link.instance),
@@ -271,6 +341,7 @@ fn controls(model: &ChipModel) -> Vec<Control<'_>> {
         };
         controls.push(Control {
             of: None,
+            role: "",
             method: format!("set_{}_{}", names::snake(&shared.name), suffix(link.kind)),
             what: format!(
                 "shared {} `{}` of {}",

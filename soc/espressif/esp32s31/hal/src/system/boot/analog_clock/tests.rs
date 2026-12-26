@@ -3,7 +3,7 @@
 use super::AnalogMasterClock;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate, instances, modem_lpcon::ModemLpconChipClocks,
-    modem_syscon::ModemSysconClockReset, modem_syscon::clk_conf::ClkI2cMstSel160m,
+    modem_syscon::ModemSysconClocks, modem_syscon::clk_conf::ClkI2cMstSel160m,
 };
 use std::{vec, vec::Vec};
 
@@ -14,7 +14,7 @@ fn words(size: usize, fill: u32) -> Vec<u32> {
 /// The gate's and the select's fields as the hardware has them.
 fn fields(lpcon: &mut [u32], syscon: &mut [u32]) -> (ClockGate, ClkI2cMstSel160m) {
     let gate = ModemLpconChipClocks::host(lpcon).expect("memory holds the word");
-    let select = ModemSysconClockReset::host(syscon).expect("memory holds the word");
+    let select = ModemSysconClocks::host(syscon).expect("memory holds the word");
     (
         gate.read_clk_conf().clk_i2c_mst_en(),
         select.read_clk_conf().clk_i2c_mst_sel_160m(),
@@ -34,7 +34,7 @@ fn on_opens_the_gate_and_selects_the_source_and_its_end_writes_both_back() {
     {
         let mut clock = AnalogMasterClock::new(
             ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word"),
-            ModemSysconClockReset::host(&mut syscon).expect("memory holds the word"),
+            ModemSysconClocks::host(&mut syscon).expect("memory holds the word"),
         );
         let on = clock.on();
         assert_eq!(
@@ -56,7 +56,7 @@ fn the_end_writes_the_known_values_whatever_it_found() {
     {
         let mut clock = AnalogMasterClock::new(
             ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word"),
-            ModemSysconClockReset::host(&mut syscon).expect("memory holds the word"),
+            ModemSysconClocks::host(&mut syscon).expect("memory holds the word"),
         );
         let _on = clock.on();
     }
@@ -122,7 +122,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
             ),
             AnalogMasterClock::new(
                 ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word"),
-                ModemSysconClockReset::host(&mut syscon).expect("memory holds the word"),
+                ModemSysconClocks::host(&mut syscon).expect("memory holds the word"),
             ),
         );
         let mut on = bus.on();

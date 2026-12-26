@@ -38,13 +38,36 @@
 //! fn movable<T: Send>() {}
 //! movable::<EccClock<'static>>();
 //! ```
+//!
+//! ECC's own code pulses its reset where that ends a calculation. It takes the line of
+//! ECC's instance ([`EccClock::reset_line`]):
+//!
+//! ```
+//! # use oer_ip_espressif_ecc_block::registers::resets;
+//! # use oer_portable_machine_mmio::{At, ResetBy};
+//! # use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::EccLine;
+//! # use oer_soc_espressif_esp32s31_pac::instances::{Ecc, HpSysClkrst};
+//! fn held<L, P: ResetBy<resets::Block, L>>() {}
+//! held::<EccLine<'static, At<HpSysClkrst>>, At<Ecc>>();
+//! ```
+//!
+//! and AES's is refused:
+//!
+//! ```compile_fail,E0271
+//! # use oer_ip_espressif_ecc_block::registers::resets;
+//! # use oer_portable_machine_mmio::{At, ResetBy};
+//! # use oer_soc_espressif_esp32s31_pac::{hp_sys_clkrst::CryptoClockAes, instances::{Ecc, HpSysClkrst}};
+//! fn held<L, P: ResetBy<resets::Block, L>>() {}
+//! held::<CryptoClockAes<'static, At<HpSysClkrst>>, At<Ecc>>();
+//! ```
 
 use oer_portable_machine_mmio::{At, Placement};
+/// The line of ECC's gate and reset, lent with [`EccClock`].
+pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::CryptoClockEcc as EccLine;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{
-        CryptoClock, CryptoClockAes, CryptoClockEcc, Reference240 as Reference240Word,
-        crypto_ctrl0, ref_240m_ctrl0,
+        CryptoClock, CryptoClockAes, Reference240 as Reference240Word, crypto_ctrl0, ref_240m_ctrl0,
     },
     instances,
 };
@@ -229,11 +252,16 @@ impl<P: Placement> AesClock<'_, P> {
 
 /// ECC's gate and reset, on the crypto clocks that are on.
 pub struct EccClock<'a, P: Placement = At<instances::HpSysClkrst>> {
-    view: CryptoClockEcc<'a, P>,
+    view: EccLine<'a, P>,
     source: &'a CryptoSource<P>,
 }
 
-impl<P: Placement> EccClock<'_, P> {
+impl<'a, P: Placement> EccClock<'a, P> {
+    /// The line that holds ECC in its reset, for the block's own code.
+    pub const fn reset_line(&self) -> &EccLine<'a, P> {
+        &self.view
+    }
+
     /// What the block runs on: its calculations' times stand on it.
     pub const fn source(&self) -> &CryptoSource<P> {
         self.source
