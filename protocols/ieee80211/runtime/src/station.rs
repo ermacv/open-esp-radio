@@ -83,7 +83,7 @@ pub fn take_commands<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, (N, R, E, C, D)>,
 ) -> Rest
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -142,7 +142,7 @@ pub fn give_ends<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, (N, R, E, C, D)>,
 ) -> Given
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,

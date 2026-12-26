@@ -760,7 +760,7 @@ macro_rules! step {
             const FRAMES: usize,
         >(
             $engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-            $turn: &mut Turn<'_, P, N, R, E, C, D>,
+            $turn: &mut Turn<'_, P, (N, R, E, C, D)>,
             $($arg: $Arg,)*
         ) -> $Back
         where
@@ -1371,7 +1371,7 @@ pub trait AccessPointCommanded<
     >(
         &mut self,
         command: BssCommand<T::Bss, P::Block, P::Caps, CLIENTS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, (N, R, E, C, D)>,
     ) -> Rest;
 
     /// Take `command` of a client.
@@ -1384,7 +1384,7 @@ pub trait AccessPointCommanded<
     >(
         &mut self,
         command: ClientCommand<T::Client, CLIENTS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, (N, R, E, C, D)>,
     ) -> Rest;
 
     /// Take the question to a client.
@@ -1397,7 +1397,7 @@ pub trait AccessPointCommanded<
     >(
         &mut self,
         command: QueryCommand<T::Query, CLIENTS>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, (N, R, E, C, D)>,
     ) -> Rest;
 
     /// Do what follows the frames that ended, what a frame waits for that a key goes before, and
@@ -1410,7 +1410,7 @@ pub trait AccessPointCommanded<
         D: BackoffSource,
     >(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, (N, R, E, C, D)>,
     ) -> Rest;
 
     /// The next command of a client that ended. A pump asks behind each section, until there is
@@ -1437,7 +1437,7 @@ macro_rules! commanded {
         >(
             &mut self,
             command: BssCommand<<$T as AccessPointTickets>::Bss, P::Block, P::Caps, CLIENTS>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, (N, R, E, C, D)>,
         ) -> Rest {
             take_bss::<
                 P,
@@ -1470,7 +1470,7 @@ macro_rules! commanded {
         >(
             &mut self,
             command: ClientCommand<<$T as AccessPointTickets>::Client, CLIENTS>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, (N, R, E, C, D)>,
         ) -> Rest {
             take_client::<
                 P,
@@ -1503,7 +1503,7 @@ macro_rules! commanded {
         >(
             &mut self,
             command: QueryCommand<<$T as AccessPointTickets>::Query, CLIENTS>,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, (N, R, E, C, D)>,
         ) -> Rest {
             take_query::<
                 P,
@@ -1535,7 +1535,7 @@ macro_rules! commanded {
             D: BackoffSource,
         >(
             &mut self,
-            turn: &mut Turn<'_, P, N, R, E, C, D>,
+            turn: &mut Turn<'_, P, (N, R, E, C, D)>,
         ) -> Rest {
             follow::<
                 P,

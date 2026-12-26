@@ -183,7 +183,7 @@ pub fn take_commands<
         CLIENTS,
     >,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, (N, R, E, C, D)>,
 ) -> Rest
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -276,7 +276,7 @@ pub fn give_ends<
         CLIENTS,
     >,
     owed: Rest,
-    turn: &mut Turn<'_, P, N, R, E, C, D>,
+    turn: &mut Turn<'_, P, (N, R, E, C, D)>,
 ) -> Given
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,

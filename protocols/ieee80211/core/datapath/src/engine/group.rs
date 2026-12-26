@@ -571,7 +571,7 @@ impl<'id, P: LinkCommands<'id> + ReceivePort<'id>> EmptyGroupTxKey<'_, 'id, P> {
         self,
         (key_id, key): (GroupKeyId, &Ccmp128Key),
         step: CcmpPacketNumberStep,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, (N, R, E, C, D)>,
     ) -> Rest {
         let Self { place, last, link } = self;
         let new = || {

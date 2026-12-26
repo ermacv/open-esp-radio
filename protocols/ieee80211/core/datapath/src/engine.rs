@@ -87,9 +87,9 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ClosingGate, ControlCommands,
-    FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs, Ieee80211Capabilities,
-    InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyStays, KeyWritten,
-    LiveRunning, NoBuffer, NotLaid, OpenGate, PLACES, PortRate, RadioLayout,
+    DataPlanePort, FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs,
+    Ieee80211Capabilities, InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole,
+    KeyStays, KeyWritten, LiveRunning, NoBuffer, NotLaid, OpenGate, PLACES, PortRate, RadioLayout,
     Receives as ReceivesOf, RetryPlan, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, ShutGate,
     Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender, UnitHandle,
     VifRole,
@@ -216,18 +216,61 @@ pub enum Readers {
     Both,
 }
 
-/// What one section is lent: the port, the network's end, the rate policy,
-/// the events' sink, the controller's end, the source of the backoff draws
-/// and the section's one instant.
-pub struct Turn<'t, P, N, R, E, C, D> {
+/// Who stands about the engine beside the port: the network's end, the rate policy, the events'
+/// sink, the controller's end and the source of the backoff draws. The five go together
+/// everywhere, so they are one parameter.
+pub trait Surrounding {
+    type Network;
+    type Rates;
+    type Events;
+    type Told;
+    type Draws;
+}
+
+impl<N, R, E, C, D> Surrounding for (N, R, E, C, D) {
+    type Network = N;
+    type Rates = R;
+    type Events = E;
+    type Told = C;
+    type Draws = D;
+}
+
+/// A [`Surrounding`] of an engine of `PEERS` peers on the port `P`, whose frames have at most
+/// `MSDU` octets: what each of the five does.
+pub trait Surrounds<'id, P: DataPlanePort<'id>, const PEERS: usize, const MSDU: usize>:
+    Surrounding<
+        Network: Network<P::Room, P::Lent, PEERS, MSDU>,
+        Rates: Rates<'id, P::Caps>,
+        Events: EventSink<DataEvent>,
+        Told: Told<'id, P::Lent, P::Meta, PEERS>,
+        Draws: BackoffSource,
+    >
+{
+}
+
+impl<'id, P: DataPlanePort<'id>, X, const PEERS: usize, const MSDU: usize>
+    Surrounds<'id, P, PEERS, MSDU> for X
+where
+    X: Surrounding<
+            Network: Network<P::Room, P::Lent, PEERS, MSDU>,
+            Rates: Rates<'id, P::Caps>,
+            Events: EventSink<DataEvent>,
+            Told: Told<'id, P::Lent, P::Meta, PEERS>,
+            Draws: BackoffSource,
+        >,
+{
+}
+
+/// What one section is lent: the port, those about the engine and the section's one instant.
+pub struct Turn<'t, P, X: Surrounding> {
     pub port: &'t mut P,
-    pub network: &'t mut N,
-    pub rates: &'t mut R,
-    pub events: &'t mut E,
-    pub told: &'t mut C,
+    pub network: &'t mut X::Network,
+    pub rates: &'t mut X::Rates,
+    pub events: &'t mut X::Events,
+    pub told: &'t mut X::Told,
     /// The source each chain's start draws its backoff of
     /// ([`BackoffSource`]).
-    pub draws: &'t mut D,
+    pub draws: &'t mut X::Draws,
     pub now: Instant,
 }
 
@@ -1095,45 +1138,24 @@ where
     }
 
     /// The network has MSDUs.
-    pub fn offered<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn offered<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         self.intake(turn)
     }
 
     /// The round that a section owed ([`Rest::Round`]): the places' waits, then the intake.
-    pub fn round<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn round<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let places = self.advance_places(turn);
         places.and(self.intake(turn))
     }
 
     /// The port's transmit fact: each chain's end, then
     /// the places' waits, then the intake.
-    pub fn transmitted<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn transmitted<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         self.settled(turn);
         let places = self.advance_places(turn);
@@ -1141,15 +1163,9 @@ where
     }
 
     /// The ring has units: one receive round.
-    pub fn received<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn received<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let rest = self.receive_round(turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
@@ -1157,15 +1173,9 @@ where
     }
 
     /// The network has room again: one receive round, which offers it what waits first.
-    pub fn returned<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn returned<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let rest = self.receive_round(turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
@@ -1174,16 +1184,7 @@ where
 
     /// [`Self::deadline`] came: a receive round, and the intake, which ends the frames whose time is
     /// over.
-    pub fn due<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn due<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let rest = self.receive_round(turn).rest;
         // A wait the round ended (the air quiet for a key) advances.
         let places = self.advance_places(turn);
@@ -1212,10 +1213,7 @@ where
     /// data, and then it is nobody's and its frame is lost.
     ///
     /// Longest run: an answer a buffer out, `LENT` at most.
-    fn answers<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E: EventSink<DataEvent>, C, D>(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
+    fn answers<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         while let Some(answer) = turn.network.answer() {
             let (peer, priorities, room, said) = answer.into_parts();
             let Said::Written { payload, more } = said else {
@@ -1246,10 +1244,7 @@ where
 
     /// Take what the network raised. A bit for a peer
     /// without a link is dropped, as every bit is while the data is stopped.
-    fn raises<N: Network<P::Room, P::Lent, PEERS, MSDU>, R, E, C, D>(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
+    fn raises<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         for raised in turn.network.raised().each() {
             let (peer, asked) = (raised.peer(), raised.tid());
             if self.parts.link_of(peer).is_none() {
@@ -1372,15 +1367,9 @@ where
     }
 
     /// One receive round over the port.
-    fn receive_round<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn receive_round<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rounded {
         let sleeper = self.parts.sleeper();
         let rounded = self.receive.round(
@@ -1403,16 +1392,7 @@ where
     }
 
     /// End the group's link: as [`Reach::unlink`] a peer's.
-    fn unlink_group<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E: EventSink<DataEvent>,
-        C,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
+    fn unlink_group<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         let group = names::group();
         if self.parts.link_of(group).is_none() {
             return;
@@ -1446,16 +1426,7 @@ where
     }
 
     /// What a link's change lets go: a receive round, what waits for the air, the intake.
-    fn goes_on<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    fn goes_on<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let received = self.receive_round(turn).rest;
         let places = self.advance_places(turn);
         received.and(places).and(self.intake(turn))
@@ -1469,16 +1440,7 @@ where
     /// What lands meanwhile is not waited for ([`Backlog`]).
     ///
     /// Longest run: the port's `RING` units and one round's staging places more.
-    fn read_out<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    fn read_out<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut backlog = Backlog::of(P::RING);
         loop {
             let round = self.receive_round(turn);
@@ -1491,15 +1453,9 @@ where
 
     /// The places' waits: the gate's closing polled, the key that waits
     /// written ([`Self::write_waiting`]).
-    fn advance_places<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn advance_places<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         // Whoever waits for the gate asks it ([`Self::gate_now`]).
         let _: GateNow<'_, 'id> = self.poll_gate(turn.port, turn.now);
@@ -1520,15 +1476,9 @@ where
     /// Each key's write that waits, once its peer's air is quiet; `None` when nothing was written.
     /// A frame of a key that is gone may land later: the port says so of it. A removal is followed by a round,
     /// whose rest is the answer.
-    fn write_waiting<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn write_waiting<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Option<Rest> {
         // Stopped data writes no key: the radio's stop ends the run's.
         if self.data != Data::Flowing {
@@ -1576,19 +1526,11 @@ where
     /// Longest run: `LENT` + budget lays, the budget's grants, a publication a hardware
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
     /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
-    fn intake<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut budget = self.budget;
         let rest = loop {
-            let frames = const { N::GROUP_FRAMES as u16 + 1 };
+            let frames =
+                const { <X::Network as Sends<P::Room, PEERS, MSDU>>::GROUP_FRAMES as u16 + 1 };
             if self.data == Data::Flowing {
                 self.parts.beat(turn.port, &self.queues, frames, turn.now);
             }
@@ -1656,18 +1598,12 @@ where
     /// publication still takes, then the next. The first grant takes the queue's bits.
     ///
     /// At most `LENT` buffers are out at once, those of links that ended among them.
-    fn grants<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn grants<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
         budget: &mut u8,
     ) -> Granting {
-        const { Holds::<N, P::Room, PEERS, MSDU, LENT>::PROVEN }
+        const { Holds::<X::Network, P::Room, PEERS, MSDU, LENT>::PROVEN }
         // The gate's closing stops the intake.
         if self.gate.is() == GateIs::Closing {
             return Granting::Nothing;
@@ -1726,9 +1662,9 @@ where
 
     /// Publish each access category's lists whose hardware queue is free:
     /// what it did.
-    fn publish<N, R: Rates<'id, P::Caps>, E: EventSink<DataEvent>, C, D: BackoffSource>(
+    fn publish<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Publishing {
         self.parts.end_window(turn.port, &self.queues);
         let mut going = self.going_now(turn.port);
@@ -1787,16 +1723,7 @@ where
     }
 
     /// Settle every chain the port ended.
-    fn settled<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) {
+    fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         // A chain a hardware queue at most.
         for _ in WmmAccessCategory::ALL {
             let mut rates = Planned(&mut *turn.rates);
@@ -1844,16 +1771,10 @@ where
 {
     /// End `peer`'s link: the network is told, what is lent for it is nobody's, what the
     /// port holds of it and no chain carries is withdrawn, and its entry is free.
-    fn unlink<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E: EventSink<DataEvent>,
-        C,
-        D: BackoffSource,
-    >(
+    fn unlink<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         peer: PeerOf<I, COUNT>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) {
         let named = peer.peer();
         let sleeper = self.0.parts.sleeper();
@@ -1869,18 +1790,12 @@ where
 
     /// Link the free `peer` as `link` says: a copy into the plane once an
     /// association.
-    fn link<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         peer: PeerOf<I, COUNT>,
         link: NewLink,
         carrying: Carrying,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let kept = Kept {
             carriage: Carriage::new(carrying, turn.now),
@@ -1898,16 +1813,7 @@ where
     }
 
     /// A key leaves, or its link did: its write, a receive round, what waits, the intake.
-    fn changed<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    fn changed<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let radio = &mut *self.0;
         let received = match radio.write_waiting(turn) {
             Some(rest) => rest,
@@ -1919,11 +1825,11 @@ where
 
     /// End `peer`'s receive agreements: what they retain goes back
     /// undelivered, counted for `reason`. Its caller opens a receive round after it.
-    fn end_agreements<N, R, E, C, D>(
+    fn end_agreements<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         peer: PeerOf<I, COUNT>,
         reason: RxRefusal,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part_mut();
@@ -1934,16 +1840,10 @@ where
     /// `peer`'s key is about to be replaced: its receive agreements retain
     /// nothing any more, and what they did goes to the network in its order,
     /// under that key's numbers.
-    fn give_up_holes<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R,
-        E,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D,
-    >(
+    fn give_up_holes<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         peer: PeerOf<I, COUNT>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) {
         let Engine { receive, parts, .. } = &mut *self.0;
         let all = parts.retained();
@@ -1964,10 +1864,10 @@ where
     /// and a key that waited does not come. A station's
     /// group keys, which its link brought, are removed; an access point's are
     /// its network's, and outlive a client's link.
-    fn end_keys<N, R, E, C, D>(
+    fn end_keys<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         peer: PeerOf<I, COUNT>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) {
         let part = self.part_mut();
         let home = part.next_key(peer, None);
@@ -2010,16 +1910,10 @@ where
     }
 
     /// The hold of `peer`'s named TID ends: its intake goes on.
-    fn unhold<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn unhold<X: Surrounds<'id, P, PEERS, MSDU>>(
         mut self,
         peer: PeerOf<I, COUNT>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         if let Some(kept) = self.kept_mut(peer) {
             kept.hold = Hold::Nothing;
@@ -2407,16 +2301,9 @@ where
     /// the run, begins an open gate's closing, which ends as
     /// the gate says it is shut ([`Engine::gate_now`]), or makes a retune's request under the shut
     /// gate.
-    pub fn gate<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-        O,
-    >(
+    pub fn gate<X: Surrounds<'id, P, PEERS, MSDU>, O>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
         act: impl FnOnce(GateNow<'_, 'id>, &mut P) -> O,
     ) -> (O, Rest) {
         let engine = &mut *self.0.0;
@@ -2455,16 +2342,7 @@ where
     /// the ring. A link made anew finds no
     /// key of this one: whoever has the last network's group key, which is
     /// each of its clients, is not heard on the next.
-    pub fn unlink<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn unlink<X: Surrounds<'id, P, PEERS, MSDU>>(self, turn: &mut Turn<'_, P, X>) -> Rest {
         let Self { mut engine, peer } = self;
         engine.end_agreements(peer, RxRefusal::NoLink, turn);
         engine.unlink(peer, turn);
@@ -2477,15 +2355,9 @@ where
     /// refused at the head, and the head's bound stays armed) and the
     /// intake. The handle borrows the engine, so the peer is linked while
     /// the handle lives.
-    fn change<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn change<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
         change: impl FnOnce(&mut Linked<Kept>),
     ) -> Rest {
         let sleeper = self.engine.0.parts.sleeper();
@@ -2501,30 +2373,15 @@ where
     /// A client that is held holds back no group: it has no keys yet and hears none. So the hold
     /// of the last sleeper lets the group's frames go at once. That is right for keys, and wrong
     /// for a radio that is away, whose access point rests as a whole and not client by client.
-    pub fn hold<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn hold<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let now = turn.now;
         self.change(turn, |linked| linked.kept.carriage.hold(now))
     }
 
     /// Let it go again.
-    pub fn release<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn release<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let now = turn.now;
         self.change(turn, |linked| linked.carries(now))
@@ -2537,16 +2394,10 @@ where
 
     /// The TID's transmit agreement ended: what was sent under it and not acknowledged is not sent
     /// again ([`DataPlane::agreement_ended`]).
-    pub fn tx_agreement_ended<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn tx_agreement_ended<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         tid: WmmUserPriority,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let queue = self.peer.queue(tid);
         let plane = &mut self.engine.part_mut().plane;
@@ -2630,16 +2481,10 @@ where
     ///
     /// The link has no TID's space: its peer did not negotiate QoS. Nothing
     /// changed.
-    pub fn name<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn name<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         tid: WmmUserPriority,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Result<Rest, NoSpace> {
         let Self { mut engine, peer } = self;
         engine.name_tid(peer, tid)?;
@@ -2676,16 +2521,7 @@ where
 
     /// The controller releases the name before its number was named: the
     /// TID's intake goes on.
-    pub fn release<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn release<X: Surrounds<'id, P, PEERS, MSDU>>(self, turn: &mut Turn<'_, P, X>) -> Rest {
         self.engine.unhold(self.peer, turn)
     }
 }
@@ -2725,16 +2561,7 @@ where
     /// The controller releases the name (the exchange that carried the
     /// number was refused or failed): the TID's intake goes on, its first
     /// data MPDU carrying the number.
-    pub fn release<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn release<X: Surrounds<'id, P, PEERS, MSDU>>(self, turn: &mut Turn<'_, P, X>) -> Rest {
         self.engine.unhold(self.peer, turn)
     }
 
@@ -2742,16 +2569,10 @@ where
     /// `size`. Its head is the number named: the ADDBA Request's
     /// Starting Sequence Number, which the peer counts from (IEEE Std
     /// 802.11-2020, 10.25.2). The name's hold ends.
-    pub fn tx_agreement<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn tx_agreement<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         size: BlockAckWindow,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self {
             mut engine,
@@ -2828,16 +2649,7 @@ where
     /// which comes next, ends them, and the places rest behind it ([`StoppedData::rest`]). An
     /// interface that stops while the radio goes on stops whole, by its controller's command
     /// ([`StationCommand::Stop`], [`BssCommand::Stop`]).
-    pub fn stop<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn stop<X: Surrounds<'id, P, PEERS, MSDU>>(self, turn: &mut Turn<'_, P, X>) -> Rest {
         let Self(engine) = self;
         for peer in engine.parts.links_now().each().map(Peer::of_index) {
             turn.network.left(peer);
@@ -2924,17 +2736,11 @@ where
     /// Link the access point: the plane takes the link's data state and its
     /// numbers. While the gate is open its data
     /// goes from this call on, or waits, as `carrying` says.
-    pub fn link<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         link: StationLink<P::Caps>,
         carrying: Carrying,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
         let StationLink { bss, link } = link;
@@ -2966,17 +2772,11 @@ where
 {
     /// Link the client; its data goes from this call on, or waits, as
     /// `carrying` says.
-    pub fn link<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         link: NewLink,
         carrying: Carrying,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
         engine.link(peer, link, carrying, turn)
@@ -3071,16 +2871,10 @@ where
     /// installation that it is of an earlier key.
     ///
     /// The place of an earlier key that was not asked for ([`Engine::key_room`]) comes back.
-    pub fn install<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn install<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         key: KeyRoom,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> (Rest, Option<EmptyKeyRoom>) {
         let Self { mut engine, peer } = self;
         // Written at once when the peer's air is quiet.
@@ -3125,16 +2919,7 @@ where
     /// ([`KeyPlace::Empty`]). Protected data finds
     /// no key from then on and is refused, sent or received, also a frame that came
     /// under this one and is read later.
-    pub fn remove<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        mut self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn remove<X: Surrounds<'id, P, PEERS, MSDU>>(mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         // What the agreements retain was received under the key.
         self.engine
             .end_agreements(self.peer, RxRefusal::EarlierKey, turn);
@@ -3158,16 +2943,10 @@ where
     /// The place of an earlier key that was not asked for ([`Engine::key_room`]) comes back.
     ///
     /// Longest run: that of the ring's reading.
-    pub fn renew<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn renew<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         key: KeyRoom,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> (Rest, Option<EmptyKeyRoom>) {
         let Self { mut engine, peer } = self;
         // No unit is judged by the numbers of a key it did not come under: all
@@ -3181,16 +2960,10 @@ where
     }
 
     /// The installed key leaves, for `next` when there is one.
-    fn leaves<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    fn leaves<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         next: Option<KeyRoom>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self { mut engine, peer } = self;
         let home = engine.part_mut().next_key(peer, next);
@@ -3622,16 +3395,10 @@ where
 {
     /// Link the group. Its data goes from this call on, a protected group's once its key is
     /// installed ([`LinkedGroup::key`]).
-    pub fn link<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
+    pub fn link<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         link: NewGroupLink<'id, P::Caps>,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
+        turn: &mut Turn<'_, P, X>,
     ) -> Rest {
         let Self(mut engine, _) = self;
         engine.part_mut().link(link);
@@ -3662,16 +3429,7 @@ where
 {
     /// End the link: what waits for the group is the network's to end, and its key leaves with
     /// it.
-    pub fn unlink<
-        N: Network<P::Room, P::Lent, PEERS, MSDU>,
-        R: Rates<'id, P::Caps>,
-        E: EventSink<DataEvent>,
-        C: Told<'id, P::Lent, P::Meta, PEERS>,
-        D: BackoffSource,
-    >(
-        self,
-        turn: &mut Turn<'_, P, N, R, E, C, D>,
-    ) -> Rest {
+    pub fn unlink<X: Surrounds<'id, P, PEERS, MSDU>>(self, turn: &mut Turn<'_, P, X>) -> Rest {
         let Self(engine, _) = self;
         engine.0.unlink_group(turn);
         engine.0.goes_on(turn)
