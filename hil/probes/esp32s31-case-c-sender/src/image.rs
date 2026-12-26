@@ -138,7 +138,7 @@ pub type RadioAlarmProgram = oer_soc_espressif_esp32s31_composition::level_alarm
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
         start: Occupied<'static, RadioStart>,
-        future<'a>: SessionRun<'a>,
+        future: SessionRun,
         output: Occupied<'static, RadioStart>,
     } = session_future;
 }
@@ -668,20 +668,20 @@ static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUni
 static RELEASE: Place<OfRelease, oer_portable_memory_hand_over::exchange::Exchange<Release, ()>> =
     Place::new(oer_portable_memory_hand_over::exchange::Exchange::new());
 
-type SessionRun<'a> = impl core::future::Future<Output = Occupied<'static, RadioStart>>;
+type SessionRun = impl core::future::Future<Output = Occupied<'static, RadioStart>>;
 
 /// The radio level's one task: the worker that drives the radio, each step
 /// as the host asks for it, under its timer's driver, its polls counted.
 /// Ended before its bring-up by a restart, it gives its start back whole.
 #[define_opaque(SessionRun)]
-fn session_future<'a>(
-    start: oer_soc_espressif_family_platform_executor::Given<'a, Occupied<'static, RadioStart>>,
+fn session_future(
+    start: Occupied<'static, RadioStart>,
     _own: oer_soc_espressif_family_platform_executor::OwnLevel,
-) -> SessionRun<'a> {
+) -> SessionRun {
     async move {
         // Out of its place, which stays empty until the end fills it again. Kept whole between the
         // waits: taken apart here, it would cross this poll's frame.
-        let (mut start, place) = start.take().vacate();
+        let (mut start, place) = start.vacate();
         let clock = start.clock;
         let timer = TaskTimer::new(clock);
         // Made in this future's own state, once: each poll counted. Its

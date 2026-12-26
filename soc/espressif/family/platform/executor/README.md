@@ -44,7 +44,7 @@ image links one.
 `level_task!`, whose host is the vector of a `Task` entry of the image's
 table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
 `LevelPlace`, whose operations name who may call each) is one static: the
-stage (`Empty`, `Started`, `Running`, `Ended`), the start's slot, the storage of
+stage (`Empty`, `Started` with the start, `Running`, `Ended`), the storage of
 the future, the slot of the line's pend and the one-slot hand-over of the end, which carries
 the output.
 
@@ -55,8 +55,8 @@ the output.
   `Resting` (the bind's and a retirement's) and `Ended`.
 - `LevelLine::start` takes `Resting`, writes the start and enables and
   pends the line.
-- The entry makes the future in place, at its first poll, around the start's
-  handle ([below](#a-start-in-its-place)) and polls it under
+- The entry makes the future in place, at its first poll, from the start
+  ([below](#a-start-in-its-place)), and polls it under
   its poll boundary (`level_entry`) with the level waker: the binding's one
   vtable, whose level kind takes an even word for a slot's address (a task's
   word is odd) and pends its line.
@@ -94,28 +94,21 @@ A start and an output are two machine words at most, and a larger one does not c
 `placement::Occupied`, which its other side empties and fills again at its end. So a restart
 carries a word each way.
 
-A level's task's start stays in the slot its owner wrote
-it to. The future is made around `Given`, a one-word handle to that slot, and its
-body takes the start itself:
+The entry takes the start out of the place's stage and makes the future of it, which empties the
+start's place at its first poll:
 
 ```rust
-async fn host_task(start: Given<'_, Host>) {
-    let mut host = start.take();
-    serve(host.console, &mut host.owner).await
+async fn host_task(start: Occupied<'static, Host>) -> Occupied<'static, Host> {
+    let (mut host, place) = start.vacate();
+    serve(host.console, &mut host.owner).await;
+    Occupied::fill(place, host)
 }
 ```
 
-So a new future holds its handle and its state, and there is no start of hundreds
-of octets for the compiler to lay out anew in a frame of the future's size. That a
-future is written straight into its place is still the compiler's choice, not the
-language's promise: the image's report names a frame above the move limit.
-
 A body that keeps a large start whole, as above, lays it once, where it lives between
-the waits. Taken apart at the `take`, it crosses the frame of every poll.
-
-The handle's lifetime is its future's (`LevelHost::Future<'a>`): a body that would keep it in an output or a static does not
-compile (`tests/chip-ui/start_handle.rs`). So the slot is free once the future is
-dropped. A handle dropped untaken drops the start.
+the waits. Taken apart as it is taken out, it crosses the frame of every poll. That a
+future is written straight into its place is the compiler's choice, not the
+language's promise: the image's report names a frame above the move limit.
 
 ## Radio interrupt levels
 

@@ -48,11 +48,9 @@ mod executor;
 #[cfg(any(feature = "chip", test))]
 mod fault;
 #[cfg(any(feature = "chip", test))]
-mod given;
+mod turn;
 #[cfg(any(feature = "chip", test))]
 pub use fault::Fault;
-#[cfg(any(feature = "chip", test))]
-pub use given::Given;
 #[cfg(feature = "chip")]
 mod hart_binding;
 #[cfg(any(feature = "chip", test))]
