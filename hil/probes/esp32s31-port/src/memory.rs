@@ -36,8 +36,8 @@ use oer_protocols_ieee80211_wire::{
     phy::{HtMcs, SpatialStreams},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    HalRing, MacSeen, PortEnds, Receive,
-    link::StopNeeded,
+    MacSeen, OwnRing, PortEnds, Receive, RingRest,
+    link::PortLink,
     server::TaskServer,
     staged::Staging,
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
@@ -131,7 +131,7 @@ impl Home for Lent {
 }
 
 pub(crate) type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
-type Served = HalRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
+type Served = OwnRing<PortBuffers, PLACE, RING, Chip>;
 /// The ring is served by the port's own task: the simpler of the two servers. What a level of its
 /// own buys is measured by the probe of the data path.
 type Server = TaskServer<Served, LONG_OCTETS>;
@@ -156,6 +156,8 @@ impl<'e> PortTypes for Types<'e> {
     type Clock = crate::LevelClock;
     type Mac = Chip;
     type Line = Closed<'e, crate::image::WifiIrq, 0>;
+    type Notify = crate::image::RadioNotify;
+    type Platform = crate::radio::Sources;
 }
 
 /// What an access point asks to receive: its BSS and the Probe Requests that it answers.
@@ -223,7 +225,7 @@ static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
 type OfBook = Next<OfPlaces>;
 static BOOK: Place<OfBook, MaybeUninit<TxBook>> = Place::new(MaybeUninit::uninit());
 type OfRest = Next<OfBook>;
-static REST: Place<OfRest, MaybeUninit<Rest>> = Place::new(MaybeUninit::uninit());
+static REST: Place<OfRest, MaybeUninit<RingParts>> = Place::new(MaybeUninit::uninit());
 type OfPowers = Next<OfRest>;
 static POWERS: Place<OfPowers, MaybeUninit<TxPowerTable>> = Place::new(MaybeUninit::uninit());
 
@@ -242,6 +244,14 @@ type OfGroupKey = Next<OfBss>;
 #[cfg(any(feature = "access-point", feature = "both"))]
 type OfBssKey = Next<Next<OfBss>>;
 type OfNet = Next<Next<Next<OfBss>>>;
+type OfPortGround = Next<OfNet>;
+/// Where the port lies: its type names an installation too.
+static PORT: Place<OfPortGround, Ground<PORT_OCTETS>> = Place::new(zeroed());
+pub(crate) const PORT_OCTETS: usize = size_of::<ProbePort<'static, 'static, 'static>>();
+type OfAirGround = Next<OfPortGround>;
+/// Where what each queue carries lies.
+static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
+pub(crate) const AIR_OCTETS: usize = size_of::<Air<'static>>();
 /// The network that the engine serves.
 static NET: Place<OfNet, MaybeUninit<Net>> = Place::new(MaybeUninit::uninit());
 /// The place in which a pairwise key crosses to the engine.
@@ -267,19 +277,21 @@ pub(crate) struct Words {
     pub(crate) group: EmptyGroupRoom,
 }
 
-/// What a run takes and its halt gives back, in its place until the run takes it.
-pub(crate) struct Rest {
-    pub(crate) ring: RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>,
-    /// The ring's place while it runs.
-    pub(crate) place: &'static mut MaybeUninit<Ring>,
-    pub(crate) at: <RxParts as ReceiveSide>::Resting,
-}
+/// The ring's parts while it is not published.
+type RingParts = RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
+
+/// The ring at rest.
+pub(crate) type RingAtRest = RingRest<PortBuffers, PLACE, RING, Chip>;
+/// Its server at rest.
+pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 
 /// What the port is built over, taken at the program's start, so that nothing behind it can miss a place.
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
-    pub(crate) session: StopNeeded,
-    pub(crate) rest: Occupied<'static, Rest>,
+    pub(crate) link: PortLink<crate::image::RadioNotify>,
+    /// The ring at rest, and its server.
+    pub(crate) ring: RingAtRest,
+    pub(crate) at: ServerAtRest,
     pub(crate) rx: RxParts,
     pub(crate) book: &'static mut TxBook,
     /// The transmit descriptors, which become the installation on the port's task over the arena.
@@ -287,13 +299,16 @@ pub(crate) struct Memory {
     pub(crate) arena: Arena<PortBuffers, PLACE>,
     pub(crate) powers: &'static mut MaybeUninit<TxPowerTable>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
+    pub(crate) port: &'static mut Ground<PORT_OCTETS>,
+    pub(crate) air: &'static mut Ground<AIR_OCTETS>,
     pub(crate) net: &'static mut MaybeUninit<Net>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
 }
 
 impl Memory {
-    /// Every place of the port's, with the walker's registers and what the MAC's handler latches.
+    /// Every place of the port's, with the walker's registers, what the MAC's handler latches, the
+    /// session's link and the settles' counter.
     ///
     /// # Errors
     /// The arena has fewer buffers than the ring, or the queue fewer cells than long places: by
@@ -302,7 +317,8 @@ impl Memory {
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
         seen: MacSeen,
-        session: StopNeeded,
+        link: PortLink<crate::image::RadioNotify>,
+        cycles: CycleCounter,
     ) -> Result<Self, Name<32>> {
         let (ring, rights) = rights.next();
         let (stages, rights) = rights.next();
@@ -320,7 +336,9 @@ impl Memory {
         let (_bss, rights) = rights.next();
         let (_group, rights) = rights.next();
         let (_bss_key, rights) = rights.next();
-        let (net, _left) = rights.next();
+        let (net, rights) = rights.next();
+        let (port, rights) = rights.next();
+        let (air, _left) = rights.next();
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
@@ -348,24 +366,25 @@ impl Memory {
         }
         Ok(Self {
             seen,
-            session,
-            rest: Occupied::fill(
-                REST.take(rest),
-                Rest {
-                    ring: RxRingParts {
+            link,
+            ring: RingRest {
+                parts: Occupied::fill(
+                    REST.take(rest),
+                    RxRingParts {
                         table: RxTable::new(RX_TABLE.share(rx_table)),
                         walker,
                         arena,
                         ring: handles,
                     },
-                    place: RING_PLACE.take(ring),
-                    at: Ends {
-                        down: down_tx,
-                        spares: &SPARES,
-                        places: places_rx,
-                    },
-                },
-            ),
+                ),
+                place: RING_PLACE.take(ring),
+                cycles,
+            },
+            at: Ends {
+                down: down_tx,
+                spares: &SPARES,
+                places: places_rx,
+            },
             rx: RxSide::new::<BUFFERS>(
                 arena,
                 STAGES.take(stages),
@@ -383,6 +402,8 @@ impl Memory {
             arena,
             powers: POWERS.take(powers),
             ground: GROUND.take(ground),
+            port: PORT.take(port),
+            air: AIR.take(air),
             net: NET.take(net),
             key: KEY.take(key),
             words,

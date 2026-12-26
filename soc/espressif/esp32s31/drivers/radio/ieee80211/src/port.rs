@@ -1,10 +1,13 @@
 //! The port's receive side over whoever serves its ring ([`RingServer`]).
 
+use core::future::poll_fn;
+use core::task::{Context, Poll};
+
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 
 use crate::{
     KeeperRing, PortEnds,
-    server::{Ended, RingServer},
+    server::{Ended, Ending, RingServer},
 };
 
 /// The port's receive side: the ring's server and the port's ends of the queues. It stays in its
@@ -66,16 +69,44 @@ where
     }
 
     /// The stop, behind the handler's closed line: the ring's
-    /// service ended, then what it had sent down brought home unread. Refuses nothing, and leaves
-    /// nothing for its caller to remember.
-    pub async fn stop(
+    /// service ended, then what it had sent down brought home unread. Refuses nothing. A service
+    /// whose end is waited for is polled to it ([`Self::poll_ended`]).
+    pub fn stop(
+        &mut self,
+        serving: V::Serving,
+        hart: &V::Hart,
+    ) -> Ending<Ended<V::Resting, V::Ring>, V::Stops> {
+        let stopping = self.server.stop(serving, hart);
+        if let Ending::Ended(_) = &stopping {
+            self.ends.bring_home();
+        }
+        stopping
+    }
+
+    /// The end of a service whose stop is under way, and what it had sent down brought home.
+    pub fn poll_ended(
+        &mut self,
+        stops: &V::Stops,
+        hart: &V::Hart,
+        cx: &mut Context<'_>,
+    ) -> Poll<Ended<V::Resting, V::Ring>> {
+        let ended = self.server.poll_ended(stops, hart, cx);
+        if ended.is_ready() {
+            self.ends.bring_home();
+        }
+        ended
+    }
+
+    /// [`Self::stop`] to its end, for a composition that has nothing else to do meanwhile.
+    pub async fn stopped(
         &mut self,
         serving: V::Serving,
         hart: &V::Hart,
     ) -> Ended<V::Resting, V::Ring> {
-        let ended = self.server.stop(serving, hart).await;
-        self.ends.bring_home();
-        ended
+        match self.stop(serving, hart) {
+            Ending::Ended(ended) => ended,
+            Ending::Waits(stops) => poll_fn(|cx| self.poll_ended(&stops, hart, cx)).await,
+        }
     }
 }
 

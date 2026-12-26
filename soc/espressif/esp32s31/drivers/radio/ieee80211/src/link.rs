@@ -23,7 +23,9 @@
 //! asks for the MAC, since what lies there then is an ended run's; the session
 //! raises it only between the MAC's lending and its halt.
 
-use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
+use core::task::{Context, Poll};
+
+use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
@@ -146,6 +148,81 @@ impl<N: QueueNotify, M: MacPlacement> Link<N, M> {
 pub type Ask<Q, A, N> = Asking<'static, Q, A, AtomicWaker, N>;
 /// The session's end of question `Q`, answered `A`.
 pub type Answers<Q, A, N> = Answering<'static, Q, A, AtomicWaker, N>;
+
+/// A question of the port's in its place, where the port's one state says whether it is asked.
+pub(crate) struct Question<Q: 'static, A: 'static, N: 'static> {
+    end: End<Q, A, N>,
+}
+
+/// The asking end, as [`Question`] has it.
+enum End<Q: 'static, A: 'static, N: 'static> {
+    /// Nothing is asked.
+    Free(Ask<Q, A, N>),
+    /// The answer is waited for.
+    Asked(Asked<'static, Q, A, AtomicWaker, N>),
+    /// A call of this place has it. A poll gives the end away through `&mut self`, and puts it back
+    /// before it returns.
+    Taken,
+}
+
+impl<Q, A, N: QueueNotify> Question<Q, A, N> {
+    const fn of(ask: Ask<Q, A, N>) -> Self {
+        Self {
+            end: End::Free(ask),
+        }
+    }
+
+    /// Ask it. Nothing of it is in work: its one asker waits for each answer before the next.
+    pub(crate) fn ask(&mut self, question: Q) {
+        self.end = match core::mem::replace(&mut self.end, End::Taken) {
+            End::Free(end) => End::Asked(end.ask(question)),
+            // Not a case.
+            other => other,
+        };
+    }
+
+    /// Its answer, once it is there: the port's task is pended for it.
+    pub(crate) fn poll(&mut self, cx: &mut Context<'_>) -> Poll<A> {
+        let (end, answer) = match core::mem::replace(&mut self.end, End::Taken) {
+            End::Asked(asked) => match asked.poll(cx) {
+                Ok((answer, end)) => (End::Free(end), Poll::Ready(answer)),
+                Err(asked) => (End::Asked(asked), Poll::Pending),
+            },
+            // Not a case.
+            other => (other, Poll::Pending),
+        };
+        self.end = end;
+        answer
+    }
+}
+
+/// The port's four questions, each in its place.
+pub(crate) struct Questions<N: 'static, M: MacPlacement + 'static> {
+    pub(crate) mac: Question<NeedsMac, Lent<M>, N>,
+    pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
+    pub(crate) reset: Question<HaltedMac<M>, Reset<M>, N>,
+    pub(crate) home: Question<Home<M>, (), N>,
+}
+
+impl<N: QueueNotify, M: MacPlacement> PortLink<N, M> {
+    /// The questions in their places, and the session's word that a stop is needed.
+    pub(crate) const fn questions(self) -> (Questions<N, M>, StopNeeded) {
+        let Self {
+            mac,
+            channel,
+            reset,
+            home,
+            stop,
+        } = self;
+        let questions = Questions {
+            mac: Question::of(mac),
+            channel: Question::of(channel),
+            reset: Question::of(reset),
+            home: Question::of(home),
+        };
+        (questions, stop)
+    }
+}
 
 /// The port's ends of the link.
 #[must_use = "the port asks the session through them alone"]

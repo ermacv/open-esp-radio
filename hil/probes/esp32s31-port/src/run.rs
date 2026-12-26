@@ -1,43 +1,49 @@
 //! The engine over the port on the radio's level, for the program's life: both built once where
-//! they stay, started and stopped as the host asks, the port by the pair's stand-in, and driven by
-//! the runtime's pump in between.
+//! they stay, started and stopped as the host asks by the contract's life, and driven by the
+//! runtime's pump all the while.
 
-use core::{future::poll_fn, mem::MaybeUninit, pin::pin, task::Poll};
+use core::{
+    future::{pending, poll_fn},
+    mem::MaybeUninit,
+    pin::pin,
+    task::{Context, Poll, Waker},
+};
 
 use oer_hil_services_wifi_port::{
     self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, LinesTaken, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays, Renew,
-    Renewed, Sent, Settled, Stopped, Taken,
+    Leave, Left, Level, LinesTaken, Pace, Probed, RateSet, Received, Refusal, Relayed, Relays,
+    Renew, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_machine_riscv::OnHart;
-use oer_portable_memory_placement::{Ground, Occupied};
+use oer_portable_memory_placement::Ground;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, PhyRate, PortPools, PortRates as _, StopFrom, Stopped as RadioStopped, TransmitGate,
+    Install, LiveRunning, PhyRate, PortPools, PortRates as _, RadioPort, RegulatedChannel, Running,
+    StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight, Stopped as RadioStopped,
+    SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     EmptyKeyRoom, FrameEnd, Peer, Rest as Owed, RxRefusals,
 };
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
+use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
 use oer_protocols_radio_contracts_installation::Mint;
+use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    HalRing, KeeperOutcome, MacSeen,
+    KeeperOutcome, MacSeen,
     life::Rights,
-    link::StopNeeded,
-    wifi::{Begun, TxSide},
+    link::PortLink,
+    wifi::{Cold, TxSide, radio::RestParts},
 };
 use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::{
-        dma::{receive::RxRing, transmit::TxInstallation},
-        init::query_tx_power_table,
-    },
+    radio::ieee80211::{dma::transmit::TxInstallation, init::query_tx_power_table},
     system::{cycles::CycleCounter, owner::MacPowerInterruptRegisters},
 };
 use oer_soc_espressif_family_interrupt_table::Line;
@@ -46,9 +52,10 @@ use crate::ends::{Ends, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
-    Air, ENGINE_OCTETS, LONG_OCTETS, Memory, PLACE, ProbePort, RING, Rest, RxParts, TxParts, Words,
+    Air, Caps, ENGINE_OCTETS, Memory, PORT_OCTETS, ProbePort, RingAtRest, RxParts, ServerAtRest,
+    TxParts, Words,
 };
-use crate::radio::{Cold, Identity, Questions, RadioTimer, TaskTimer, Work, begin};
+use crate::radio::{self, Identity, RadioTimer, TaskTimer, Work};
 use crate::role::{self, Engine, Layout, On};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
@@ -70,7 +77,6 @@ pub(crate) struct Around {
     pub(crate) cycles: CycleCounter,
     /// The clock of the timer that `serve` waits on, by which the port says when a TSF was zero.
     pub(crate) clock: crate::LevelClock,
-    pub(crate) questions: Questions<RadioNotify, ()>,
     pub(crate) work: Work<Command, Answer, RadioNotify>,
 }
 
@@ -84,35 +90,39 @@ pub(crate) async fn serve<'id>(
 ) -> ! {
     let Memory {
         seen,
-        session,
-        rest,
+        link,
+        ring,
+        at,
         rx,
         book,
         table,
         arena,
         powers,
         ground,
+        port,
+        air,
         net,
         key,
         words,
     } = memory;
     let mut installation = MaybeUninit::uninit();
     let installation = TxInstallation::claim(&mut installation, arena, table);
-    let mut air = MaybeUninit::uninit();
     let tx = TxSide {
         book,
         installation,
-        air: Air::build(&mut air),
+        air: Air::build(air.lay()),
     };
     pin!(over(
         mint,
         (tx, rx),
-        (seen, session),
+        (seen, link),
         (around, lines, hart),
         Start {
-            rest,
+            ring,
+            at,
             powers,
             ground,
+            port,
             net,
             key,
             words,
@@ -124,9 +134,11 @@ pub(crate) async fn serve<'id>(
 
 /// The memory of a start, and the engine's.
 struct Start {
-    rest: Occupied<'static, Rest>,
+    ring: RingAtRest,
+    at: ServerAtRest,
     powers: &'static mut MaybeUninit<TxPowerTable>,
     ground: &'static mut Ground<ENGINE_OCTETS>,
+    port: &'static mut Ground<PORT_OCTETS>,
     net: &'static mut MaybeUninit<Net>,
     key: EmptyKeyRoom,
     words: Words,
@@ -136,7 +148,7 @@ struct Start {
 async fn over<'id>(
     mint: Mint<'id, PortPools<Layout>>,
     sides: (TxParts<'_, 'id>, RxParts),
-    told: (MacSeen, StopNeeded),
+    told: (MacSeen, PortLink<RadioNotify>),
     (around, lines, hart): (&mut Around, &mut Lines, &OnHart<0>),
     start: Start,
     waits: &TaskTimer,
@@ -144,74 +156,128 @@ async fn over<'id>(
     let Install {
         key,
         stopped,
-        right: _right,
+        right,
         data,
         gate,
     } = mint.into_pools();
     let Start {
-        rest,
+        ring,
+        at,
         powers,
         ground,
+        port: of_port,
         net,
         key: key_room,
         words,
     } = start;
-    let mut port = MaybeUninit::uninit();
+    let Around {
+        wifi_line,
+        power_irq,
+        identity,
+        cycles,
+        clock,
+        work,
+    } = around;
+    // Nobody of this image opens the power bank.
+    power_irq.mask_all_power_interrupts();
+    let (tx, rx) = sides;
+    // What each cold start takes, and the powers of the PHY's calibration.
+    let (Ok(radio::Cold { mut sources, mac }), Some(channel)) =
+        (radio::Cold::of(*identity), channel())
+    else {
+        // The factory's addresses are stations', and the domain permits the channel.
+        failed(work).await
+    };
+    let powers = &*powers.write(query_tx_power_table(&mut sources));
     let mut port = ProbePort::build(
-        &mut port,
+        of_port.lay(),
         Rights::new(key),
-        sides,
+        (
+            tx,
+            rx,
+            RestParts {
+                ring,
+                at,
+                line: wifi_line.closed(hart),
+            },
+        ),
+        (
+            Cold {
+                platform: sources,
+                mac,
+                ready_within: radio::READY_WITHIN,
+            },
+            powers,
+        ),
         told,
-        (around.cycles, around.clock, ()),
-        crate::channel::CHANNEL.into(),
+        (*cycles, *clock, ()),
+        channel.channel(),
     );
     pin!(engine_over(
         &mut port,
-        (data, gate, stopped),
+        (data, gate, stopped, right),
         (ground, (net, key_room), words),
-        (around, lines, hart),
-        (rest, powers),
+        (work, lines, (*identity, *cycles)),
+        channel,
         waits
     ))
     .await
 }
 
+/// The channel of both boards, as the domain permits it.
+fn channel() -> Option<SupportedChannel<Caps>> {
+    let domain = RegulatoryDomain::of(Country::new(*b"DE").ok()?)?;
+    let permitted = domain
+        .permit(RegulatedChannel::from(Channel::from(
+            crate::channel::CHANNEL,
+        )))
+        .ok()?;
+    SupportedChannel::new(permitted)
+}
+
 /// The engine in its room over the `port` that stays in its place.
-async fn engine_over<'e, 'id>(
-    port: &mut ProbePort<'e, '_, 'id>,
-    (data, gate, stopped): (role::Rights<'id>, TransmitGate<'id>, RadioStopped<'id>),
+async fn engine_over<'id>(
+    port: &mut ProbePort<'_, '_, 'id>,
+    (data, gate, stopped, right): (
+        role::Rights<'id>,
+        TransmitGate<'id>,
+        RadioStopped<'id>,
+        StopRight<'id>,
+    ),
     (ground, rooms, words): (
         &'static mut Ground<ENGINE_OCTETS>,
         (&'static mut MaybeUninit<Net>, EmptyKeyRoom),
         Words,
     ),
-    (around, lines, hart): (&'e mut Around, &mut Lines, &'e OnHart<0>),
-    start: (
-        Occupied<'static, Rest>,
-        &'static mut MaybeUninit<TxPowerTable>,
+    (work, lines, (identity, cycles)): (
+        &mut Work<Command, Answer, RadioNotify>,
+        &mut Lines,
+        (Identity, CycleCounter),
     ),
+    channel: SupportedChannel<Caps>,
     waits: &TaskTimer,
 ) -> ! {
     let ofdm = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M));
     let ht = HT.and_then(|rate| port.rate(PhyRate::Ht(rate)));
     let (Some(ofdm), Some(ht)) = (ofdm, ht) else {
         // The channel carries both.
-        failed(&mut around.work).await
+        failed(work).await
     };
-    let Some(mut engine) = role::place(ground.lay(), &around.identity, data, gate) else {
+    let Some(mut engine) = role::place(ground.lay(), &identity, data, gate) else {
         // The factory's addresses are two stations'.
-        failed(&mut around.work).await
+        failed(work).await
     };
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(around.identity, [ofdm, ht], rooms, words),
-        identity: around.identity,
+        ends: Ends::new(identity, [ofdm, ht], rooms, words),
+        identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
         lines,
     };
-    pin!(live(&mut radio, stopped, (around, hart), start, waits)).await
+    let timer = RadioTimer::new(waits, cycles);
+    pin!(live(&mut radio, (stopped, right), work, channel, &timer)).await
 }
 
 /// The port and the engine, each in its place, and what is lent to a section.
@@ -228,36 +294,14 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
 }
 
 /// The radio's life: its starts, its stops, and the host's commands in between.
-async fn live<'r, 'e, 'id>(
-    radio: &mut Radio<'_, 'r, 'e, '_, 'id>,
-    mut stopped: RadioStopped<'id>,
-    (around, hart): (&'e mut Around, &'e OnHart<0>),
-    (mut rest, powers): (
-        Occupied<'static, Rest>,
-        &'static mut MaybeUninit<TxPowerTable>,
-    ),
-    waits: &TaskTimer,
+async fn live<'id>(
+    radio: &mut Radio<'_, '_, '_, '_, 'id>,
+    (mut stopped, mut right): (RadioStopped<'id>, StopRight<'id>),
+    mut commands: &mut Work<Command, Answer, RadioNotify>,
+    channel: SupportedChannel<Caps>,
+    timer: &RadioTimer<'_>,
 ) -> ! {
-    let Around {
-        wifi_line,
-        power_irq,
-        identity,
-        cycles,
-        clock: _,
-        questions,
-        work: commands,
-    } = around;
-    let (identity, cycles) = (*identity, *cycles);
-    let timer = RadioTimer::new(waits, cycles);
-    let mut line = wifi_line.closed(hart);
-    // Nobody of this image opens the power bank.
-    power_irq.mask_all_power_interrupts();
-    let mut commands = commands;
-    // The cold start's inputs, and the powers of them, which hold for the program's life.
-    let Ok(mut cold) = Cold::of(identity) else {
-        failed(commands).await
-    };
-    let powers = &*powers.write(query_tx_power_table(&mut cold.sources));
+    let identity = radio.identity;
     loop {
         // At rest: a start is awaited.
         let reply = loop {
@@ -267,45 +311,35 @@ async fn live<'r, 'e, 'id>(
                 other => commands = reply.answer(refused(&other, Refusal::NotUp)),
             }
         };
-        let starting = radio.port.begin(stopped);
-        let (prepared, waits) = match questions
-            .prepared(&mut rest.ring.walker, &mut cold, &timer, |_mac| {})
-            .await
-        {
-            Ok((prepared, waits)) => (prepared, waits),
-            Err((phase, index)) => {
-                let commands = reply.answer(Answer::BroughtUp(BroughtUp::Failed { phase, index }));
-                failed(commands).await
+        let began = timer.now();
+        let (running, live) = match radio.comes_up(stopped, channel, timer).await {
+            Ok(run) => run,
+            Err(StartFailed {
+                stopped: again,
+                cause,
+            }) => {
+                stopped = again;
+                commands = reply.answer(Answer::BroughtUp(BroughtUp::Failed(match cause {
+                    StartFailure::Radio => Level::Radio,
+                    StartFailure::Mac => Level::Mac,
+                    StartFailure::Channel => Level::Channel,
+                })));
+                continue;
             }
         };
-        let (Rest { ring, place, at }, rest_place) = rest.vacate();
-        let (mac, ring, walker) =
-            begin::<_, PLACE, RING, LONG_OCTETS, _>(prepared, |open| open, place, ring);
-        radio.ends.rates.begins(ends());
-        let (running, live) = radio.port.start(
-            starting,
-            Begun {
-                mac,
-                ring: (HalRing::new(ring, cycles), walker),
-                at,
-                line,
-                powers,
-                channel: crate::channel::CHANNEL.into(),
-            },
-        );
+        let took = timer.now().saturating_duration_since(began);
         radio.flows(&live, timer.now());
         commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
             station: identity.station,
             access_point: identity.ap,
-            port_octets: count(size_of::<ProbePort<'_, '_, '_>>()),
+            port_octets: count(PORT_OCTETS),
             engine_octets: count(ENGINE_OCTETS),
-            lent_micros: waits.lent,
-            channel_micros: waits.channel,
+            start_micros: took.record_micros(),
         }));
 
         // It runs, until a stop is asked.
         let reply = loop {
-            if let Passed::Command = radio.pass(&timer, commands.arrived()).await {
+            if let Passed::Command = radio.pass(timer, commands.arrived()).await {
                 let (command, reply) = commands.next().await;
                 let answer = match command {
                     Command::Stop(_) => break reply,
@@ -327,18 +361,18 @@ async fn live<'r, 'e, 'id>(
                         })
                     }
                     Command::HearGroup(asked) => {
-                        Answer::GroupHeard(match radio.probe(Some(asked.key), &timer).await {
+                        Answer::GroupHeard(match radio.probe(Some(asked.key), timer).await {
                             Ok(Some(_)) => GroupHeard::Installed,
                             Ok(None) => GroupHeard::Hung,
                             Err(refusal) => GroupHeard::Refused(refusal),
                         })
                     }
                     Command::SendGroup(asked) => {
-                        Answer::GroupSent(radio.send_group(asked, &timer).await)
+                        Answer::GroupSent(radio.send_group(asked, timer).await)
                     }
-                    Command::Probe(asked) => Answer::Probed(radio.probes(asked, &timer).await),
-                    Command::Leave(leave) => Answer::Left(radio.leave(leave, &timer).await),
-                    Command::Send(asked) => Answer::Sent(radio.send(&asked, &timer).await),
+                    Command::Probe(asked) => Answer::Probed(radio.probes(asked, timer).await),
+                    Command::Leave(leave) => Answer::Left(radio.leave(leave, timer).await),
+                    Command::Send(asked) => Answer::Sent(radio.send(&asked, timer).await),
                     Command::SetRate(asked) => {
                         radio.ends.rates.at = asked.rate;
                         Answer::RateSet(RateSet::Set)
@@ -347,9 +381,9 @@ async fn live<'r, 'e, 'id>(
                         Ok(()) => Relays::Relays,
                         Err(refusal) => Relays::Refused(refusal),
                     }),
-                    Command::EndRelay(_) => Answer::Relayed(radio.end_relay(&timer).await),
+                    Command::EndRelay(_) => Answer::Relayed(radio.end_relay(timer).await),
                     Command::End(asked) => {
-                        radio.receives(asked.behind, &timer).await;
+                        radio.receives(asked.behind, timer).await;
                         Answer::Ending(Ending::Ends)
                     }
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
@@ -360,33 +394,15 @@ async fn live<'r, 'e, 'id>(
         };
 
         radio.stops(timer.now());
-        let stopping = radio.port.stop(StopFrom::Running(running));
-        let Some(halted) = radio.port.halt().await else {
-            // Not a case: the radio was up.
-            failed(reply.answer(Answer::Stopped(Stopped::Refused(Refusal::StepFailed)))).await
-        };
-        let mac = questions.reset.call(halted.mac).await;
-        let (ring, place) = RxRing::release(halted.ring.into_ring(), &mac);
-        stopped = radio.port.at_reset(stopping, &mac);
-        // The parts are in their place before the next wait.
-        line = halted.line;
-        rest = Occupied::fill(
-            rest_place,
-            Rest {
-                ring,
-                place,
-                at: halted.at,
-            },
-        );
-        questions
-            .home
-            .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
-            .await;
+        stopped = radio.goes_down(running, &mut right, timer).await;
         radio.rests(&stopped, timer.now());
+        let last = radio.port.last_run();
+        let services = last.record.entries;
+        let anomaly = !matches!(last.outcome, KeeperOutcome::Stopped);
         commands = reply.answer(Answer::Stopped(Stopped::Stopped {
-            home: radio.port.units_home().is_some(),
-            services: halted.record.entries,
-            anomaly: !matches!(halted.outcome, KeeperOutcome::Stopped),
+            home: radio.is_home().await,
+            services,
+            anomaly,
         }));
     }
 }
@@ -451,7 +467,56 @@ enum Passed {
     Turned,
 }
 
+/// The waker of the task that awaits this.
+async fn waker() -> Waker {
+    poll_fn(|cx| Poll::Ready(cx.waker().clone())).await
+}
+
 impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
+    /// A start of the port to its end, the pump's passes in between.
+    async fn comes_up(
+        &mut self,
+        stopped: RadioStopped<'id>,
+        channel: SupportedChannel<Caps>,
+        timer: &RadioTimer<'_>,
+    ) -> Result<(Running<'id>, LiveRunning<'id>), StartFailed<'id>> {
+        let waker = waker().await;
+        let mut cx = Context::from_waker(&waker);
+        self.ends.rates.begins(ends());
+        let mut starting = self.port.start(stopped, channel, timer.now());
+        loop {
+            starting = match self.port.poll_start(starting, &mut cx, timer.now())? {
+                StartPoll::Running(running, live) => return Ok((running, live)),
+                StartPoll::Pending(starting) => starting,
+            };
+            let _turned = self.pass(timer, pending()).await;
+        }
+    }
+
+    /// A stop of the port to its end, the pump's passes in between.
+    async fn goes_down(
+        &mut self,
+        running: Running<'id>,
+        right: &mut StopRight<'id>,
+        timer: &RadioTimer<'_>,
+    ) -> RadioStopped<'id> {
+        let waker = waker().await;
+        let mut cx = Context::from_waker(&waker);
+        let mut stopping = self.port.stop(right, StopFrom::Running(running));
+        loop {
+            stopping = match self.port.poll_stop(stopping, &mut cx, timer.now()) {
+                StopPoll::Stopped(stopped) => return stopped,
+                StopPoll::Pending(stopping) => stopping,
+            };
+            let _turned = self.pass(timer, pending()).await;
+        }
+    }
+
+    /// Whether every unit and every buffer of the port is home.
+    async fn is_home(&mut self) -> bool {
+        poll_fn(|cx| Poll::Ready(self.port.poll_units_home(cx).is_ready())).await
+    }
+
     /// One pass of the pump, let go when `asked` ends first.
     async fn pass(&mut self, timer: &RadioTimer<'_>, asked: impl Future<Output = ()>) -> Passed {
         let came = {
@@ -495,11 +560,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// The radio runs: the data flows, the gate open.
-    fn flows(
-        &mut self,
-        live: &oer_protocols_ieee80211_contracts_lower_mac::LiveRunning<'id>,
-        now: Instant,
-    ) {
+    fn flows(&mut self, live: &LiveRunning<'id>, now: Instant) {
         role::flows(self.engine, live);
         if let Some(owed) = role::opens(self.on(now), live) {
             self.owed = owed;
@@ -770,7 +831,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         };
         self.ends.net.received = Received::default();
         while whole(&self.ends.net.received) < frames {
-            let _turned = self.pass(timer, core::future::pending()).await;
+            let _turned = self.pass(timer, pending()).await;
         }
     }
 

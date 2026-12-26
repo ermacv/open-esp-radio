@@ -502,8 +502,8 @@ pub trait PortWake<'id>: PortBase<'id> {
 
     /// The earliest instant at which the facts are polled though nothing woke, for what the
     /// port waits for by the clock. Polled at or after it, the port says a fact or names a later
-    /// instant, or none. No poll of the facts moves it nearer: its caller sleeps to the one it
-    /// read.
+    /// instant, or none; of a start under way the start's own poll does. No poll of the facts moves
+    /// it nearer: its caller sleeps to the one it read.
     fn deadline(&self) -> Option<Instant>;
 }
 

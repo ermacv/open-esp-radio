@@ -86,6 +86,17 @@ oer_protocols_host_link_wire::messages! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct BringUp {}
 
+/// A level of a start, in the order they come up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Level {
+    /// The radio: the PHY and what is under it.
+    Radio,
+    /// The MAC.
+    Mac,
+    /// The first channel.
+    Channel,
+}
+
 /// What a start came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum BroughtUp {
@@ -99,18 +110,11 @@ pub enum BroughtUp {
         port_octets: u32,
         /// The octets of the engine's room.
         engine_octets: u32,
-        /// From the question for the MAC to the MAC, in microseconds.
-        lent_micros: u32,
-        /// From the question for the channel to its answer, in microseconds.
-        channel_micros: u32,
+        /// From the port's start to its confirmation, in microseconds.
+        start_micros: u32,
     },
-    /// It failed at this step of the pair's start: the next boot tries again.
-    Failed {
-        /// The step.
-        phase: u32,
-        /// Where in it.
-        index: u32,
-    },
+    /// It failed at this level, and the radio is stopped: it may be asked again.
+    Failed(Level),
     /// It was not tried.
     Refused(Refusal),
 }

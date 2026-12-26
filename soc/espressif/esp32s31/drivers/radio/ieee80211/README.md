@@ -36,11 +36,13 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   still down, unread. It refuses nothing.
 - **The port** (`wifi::Port`) is one type over the parts below for the installation's life, and what
   the engine is given: the contract's `DataPlanePort`, `PortRates` and `TxPort`, for both roles, and
-  its task's `PortWake`. It is built in the place where it stays (`build`). Its one state is the run: the MAC, the line of its handler open, the ring served. Whoever
-  starts the radio builds that and gives it whole (`start`), and has its parts back at the halt
-  (`halt`); the MAC at its block's reset, shown to it (`at_reset`), ends what the run left. The
-  contract's `RadioPort`, whose starts and stops are polled, is not implemented: the tests have one
-  of their own, over which the conformance suite runs. A stopped radio answers every call: a write
+  its task's `PortWake`. It is built in the place where it stays (`build`). Its one state is the radio's
+  life, from the ring's parts at rest to the run: the MAC, the line of its handler open, the ring
+  served. It starts, moves and stops the radio itself by the contract's `RadioPort` (`wifi::radio`,
+  whose table names each position and what it waits for): the session's answers and the end of the
+  ring's service pend its task, and the next look at a starting MAC's ready edge is its deadline.
+  Behind every end it holds what it held before its first start, and the next start writes what
+  that one wrote. A run opens with no receive rule: what an interface receives is its rule's. A stopped radio answers every call: a write
   into its MAC is none.
   A frame that the MAC opened is said to be an earlier key's from the removal of a key of its kind until
   a round, 31 ms behind it, reads the queue down to empty.
@@ -134,4 +136,5 @@ pend of the port's task, a datum, of which the keeper's future makes its raise
 for its `LevelLine`, `OwnLevel` and `LevelRaise`; the composition writes no
 adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The
-HAL's ring implements `KeeperRing` (`HalRing`).
+HAL's ring implements `KeeperRing` (`HalRing`); a port publishes and releases it itself as
+`PublishedRing` (`OwnRing`, at rest `RingRest`).

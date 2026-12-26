@@ -25,7 +25,7 @@ pub enum BusyFor {
 /// The MAC's activity over `rest`.
 #[derive(Debug)]
 pub struct MacActivityModel<A> {
-    busy: BusyFor,
+    busy: Cell<BusyFor>,
     requested: Cell<Option<RunInstant>>,
     /// The answers of the words the model does not own.
     pub rest: A,
@@ -35,10 +35,15 @@ impl<A> MacActivityModel<A> {
     /// A MAC busy for `busy` after each request.
     pub const fn new(busy: BusyFor, rest: A) -> Self {
         Self {
-            busy,
+            busy: Cell::new(busy),
             requested: Cell::new(None),
             rest,
         }
+    }
+
+    /// Busy for `busy` from here on, after a request too that stands.
+    pub fn stay(&self, busy: BusyFor) {
+        self.busy.set(busy);
     }
 
     fn is_control(region: oer_portable_machine_model::Region, at: u32) -> bool {
@@ -46,12 +51,14 @@ impl<A> MacActivityModel<A> {
     }
 
     fn is_busy(&self, now: RunInstant) -> bool {
-        self.requested.get().is_some_and(|at| match self.busy {
-            BusyFor::Ever => true,
-            BusyFor::Time(span) => now
-                .checked_duration_since(at)
-                .is_some_and(|passed| passed.as_micros() < span.as_micros()),
-        })
+        self.requested
+            .get()
+            .is_some_and(|at| match self.busy.get() {
+                BusyFor::Ever => true,
+                BusyFor::Time(span) => now
+                    .checked_duration_since(at)
+                    .is_some_and(|passed| passed.as_micros() < span.as_micros()),
+            })
     }
 }
 

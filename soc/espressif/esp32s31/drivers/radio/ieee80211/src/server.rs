@@ -8,7 +8,10 @@
 //! A level of its own is for a port whose longest run is longer than the ring lasts; one task has
 //! neither the second entry nor the raises between the two.
 
+use core::convert::Infallible;
 use core::future::Future;
+use core::pin::pin;
+use core::task::{Context, Poll};
 
 use oer_portable_memory_hand_over::{LatchRaise, LatchTake};
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
@@ -32,6 +35,8 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
     type Resting;
     /// The server at work, held by the port until its stop.
     type Serving;
+    /// Its stop under way, where its end is waited for; [`Infallible`] where it ends at once.
+    type Stops;
 
     /// Serve the published `ring`, its walker enabled: the acceptance point. Refuses nothing.
     fn start(
@@ -54,7 +59,23 @@ pub trait RingServer<const L: usize, const DOWN: usize, const PLACES: usize> {
         &mut self,
         serving: Self::Serving,
         hart: &Self::Hart,
-    ) -> impl Future<Output = Ended<Self::Resting, Self::Ring>>;
+    ) -> Ending<Ended<Self::Resting, Self::Ring>, Self::Stops>;
+    /// Whether the service whose stop is under way has ended. The port's task is woken as it does.
+    fn poll_ended(
+        &mut self,
+        stops: &Self::Stops,
+        hart: &Self::Hart,
+        cx: &mut Context<'_>,
+    ) -> Poll<Ended<Self::Resting, Self::Ring>>;
+}
+
+/// What a stop of a service came to at once.
+#[must_use = "a service that stops is polled to its end"]
+pub enum Ending<E, S> {
+    /// It ended.
+    Ended(E),
+    /// Its end is waited for.
+    Waits(S),
 }
 
 /// What a server's stop gives back.
@@ -180,6 +201,9 @@ impl<K: LevelTaskLine> LevelServer<K> {
     }
 }
 
+/// The keeper's stop, ordered and not ended.
+pub struct KeeperStops(());
+
 /// The keeper at work: what it indicated since its start.
 pub struct KeeperServes {
     indicated: Indication,
@@ -198,6 +222,7 @@ where
     type Hart = K::Hart;
     type Resting = AtRest<K, R::Spares, P, L, LONGEST, DOWN, PLACES>;
     type Serving = KeeperServes;
+    type Stops = KeeperStops;
 
     fn start(
         &mut self,
@@ -250,12 +275,29 @@ where
         }
     }
 
-    /// The stop ordered and the keeper's line pended, its end awaited and its line retired; what it
-    /// indicated and nobody asked for goes with it, since its outcome says it.
-    async fn stop(&mut self, _serving: KeeperServes, hart: &K::Hart) -> Ended<Self::Resting, R> {
+    /// The stop ordered and the keeper's line pended.
+    fn stop(
+        &mut self,
+        _serving: KeeperServes,
+        hart: &K::Hart,
+    ) -> Ending<Ended<Self::Resting, R>, KeeperStops> {
         self.orders.raise(Order::Stop.set());
         self.line.pend(hart);
-        let (ended, end) = self.line.ended().await;
+        Ending::Waits(KeeperStops(()))
+    }
+
+    /// The keeper's end, its line retired; what it
+    /// indicated and nobody asked for goes with it, since its outcome says it.
+    fn poll_ended(
+        &mut self,
+        _stops: &KeeperStops,
+        hart: &K::Hart,
+        cx: &mut Context<'_>,
+    ) -> Poll<Ended<Self::Resting, R>> {
+        // The end lies in the line's place until it is taken: a wait let go has taken nothing.
+        let Poll::Ready((ended, end)) = pin!(self.line.ended()).poll(cx) else {
+            return Poll::Pending;
+        };
         let resting = self.line.retire(ended, hart);
         self.indication.take();
         let KeeperEnd {
@@ -268,7 +310,7 @@ where
             record,
             outcome,
         } = end;
-        Ended {
+        Poll::Ready(Ended {
             at: AtRest {
                 resting,
                 keeper: KeeperParts {
@@ -282,7 +324,7 @@ where
             edge,
             record,
             outcome,
-        }
+        })
     }
 }
 
@@ -339,6 +381,7 @@ impl<
     /// Where the spares rest, and the server's ends of the two queues.
     type Resting = Ends<'static, 'static, R::Spares, L, LONGEST, DOWN, PLACES>;
     type Serving = TaskServes<R, L, LONGEST, DOWN, PLACES>;
+    type Stops = Infallible;
 
     /// Nothing is served yet: the port makes a round after its start.
     fn start(
@@ -385,11 +428,11 @@ impl<
         }
     }
 
-    async fn stop(
+    fn stop(
         &mut self,
         serving: TaskServes<R, L, LONGEST, DOWN, PLACES>,
         (): &(),
-    ) -> Ended<Self::Resting, R> {
+    ) -> Ending<Ended<Self::Resting, R>, Infallible> {
         let TaskServes {
             mut ring,
             walker,
@@ -398,7 +441,7 @@ impl<
             last,
         } = serving;
         let edge = ring.stop(walker);
-        Ended {
+        Ending::Ended(Ended {
             at: ends,
             ring,
             edge,
@@ -407,6 +450,15 @@ impl<
                 Last::Stopped(_) => KeeperOutcome::Stopped,
                 Last::Anomaly(anomaly) => KeeperOutcome::AfterAnomaly(anomaly),
             },
-        }
+        })
+    }
+
+    fn poll_ended(
+        &mut self,
+        stops: &Infallible,
+        (): &(),
+        _: &mut Context<'_>,
+    ) -> Poll<Ended<Self::Resting, R>> {
+        match *stops {}
     }
 }
