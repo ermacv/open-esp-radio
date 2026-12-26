@@ -547,6 +547,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   cited>. <what is not known, and so why it stays>`, under the same terms:
   the order stays until a stand run shows another, and a change of it is
   a departure with the owner's word (`git grep -n "VENDOR_ORDER:"`).
+  Where our code departs from a standard by decision, the site says so as
+  `// DEPARTURE: <the document and its clause, and what it asks>. <what we
+  do>. <why>`, and names the owner's word where the document says "shall" or
+  "MUST". A departure without its mark is debt to remove; the marks are the
+  list (`git grep -n "DEPARTURE:"`).
 - **A departure has its pair.** Our code is compared with the
   vendor's by running both over the same device models
   ([tools/vendor/run/README.md](tools/vendor/run/README.md)). A

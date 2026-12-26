@@ -12,11 +12,11 @@
 //! piece of the stream. A FIN beside a SYN is not told: nobody acknowledges
 //! it, and its peer sends it again.
 //!
-//! The URG bit and the urgent pointer are not told, and never written: a
-//! departure from RFC 9293, 3.8.5 (MUST-30 to MUST-33), which has the
-//! application signalled. The same clause tells applications not to use the
-//! mechanism (SHLD-13), as middleboxes and stacks disagree about it. Its
-//! octets are read as the stream's others.
+//! DEPARTURE: RFC 9293, 3.8.5 (MUST-30 to MUST-33), has the application
+//! signalled of urgent data. The URG bit and the urgent pointer are not told
+//! here, and never written; the octets are read as the stream's others. The
+//! same clause tells applications not to use the mechanism (SHLD-13), as
+//! middleboxes and stacks disagree about it. The owner's word, 2026-12-22.
 
 use oer_portable_values_bounded::Length;
 use oer_portable_values_wire::{Error, Reader, Writer, octet_code};
@@ -138,9 +138,11 @@ pub enum TcpError {
     /// The Data Offset is below that header or past the octets given.
     Offset,
     /// An option of a length it cannot have, or one that runs past the
-    /// header. A departure from what RFC 9293, 3.1 (MUST-7) suggests, a reset
-    /// of the connection: the segment is refused whole and nothing else
-    /// happens, as one bad header proves nothing of who sent it.
+    /// header.
+    ///
+    /// DEPARTURE: RFC 9293, 3.1 (MUST-7), suggests a reset of the connection. The
+    /// segment is refused whole and nothing else happens, as one bad header
+    /// proves nothing of who sent it. The owner's word, 2026-12-22.
     Option,
 }
 

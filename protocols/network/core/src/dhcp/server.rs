@@ -53,8 +53,8 @@ pub enum Link {
     #[default]
     OthersMayServe,
     /// This server alone: such a client keeps its address when it is free
-    /// here, and hears a NAK otherwise. A departure from RFC 2131, 4.3.2
-    /// (see `LeaseTable::without_record`).
+    /// here, and hears a NAK otherwise: `LeaseTable::without_record` says
+    /// where this parts from RFC 2131, 4.3.2.
     WeAloneServe,
 }
 
@@ -1138,7 +1138,8 @@ impl LeaseTable {
     /// peaceful coexistence of non-communicating DHCP servers on the same
     /// wire."
     ///
-    /// DEPARTURE from that MUST under [`Link::WeAloneServe`]: its reason is
+    /// DEPARTURE: RFC 2131, 4.3.2, has the server silent, by that MUST. Under
+    /// [`Link::WeAloneServe`] it answers (the owner's word, 2026-12-22): the reason is
     /// other servers, and the composition says that there are none. Silence
     /// then has a cost: the client goes on with its address until its lease
     /// ends (3.7), and this table, empty since the reboot, may give the same

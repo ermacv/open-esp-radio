@@ -532,9 +532,10 @@ enum After {
 /// How long a stranger's handshake is waited for: the first SYN,ACK and five
 /// repeats, as Linux 6.12 has it (`TCP_SYNACK_RETRIES`).
 ///
-/// A departure from RFC 9293, 3.8.3 (MUST-23), which has a SYN repeated for
-/// three minutes: the peer repeats its own, so a handshake given up here costs
-/// it nothing, and the record serves another.
+/// DEPARTURE: RFC 9293, 3.8.3 (MUST-23), has a SYN repeated for three minutes.
+/// The answer to one is given up after 63 seconds: the peer repeats its own, so
+/// that costs it nothing, and the record serves another. The owner's word,
+/// 2026-12-22.
 const HANDSHAKE: Duration = Duration::from_secs(63);
 
 /// Why a connection was not opened. Nothing moved.
@@ -775,10 +776,11 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
 
     /// `pair` rests. A full table gives its oldest away.
     ///
-    /// A departure from RFC 9293, 3.6.1 (MUST-13), which has every pair wait
-    /// two MSL, and in how long that is: the composition says it, where 3.4.2
-    /// says four minutes and lets experience choose. The memory is bounded,
-    /// and an active open here never takes a pair a connection had lately.
+    /// DEPARTURE: RFC 9293, 3.6.1 (MUST-13), has every pair wait two MSL. Here a
+    /// full table gives its oldest away, and the composition says how long the
+    /// wait is, where 3.4.2 says four minutes and lets experience choose. The
+    /// memory is bounded, and an active open here never takes a pair a
+    /// connection had lately. The owner's word, 2026-12-22.
     fn rest(&mut self, now: Instant, pair: Pair, resting: Resting) -> Result<(), Told> {
         if self.waits.is_full() && !self.waits.is_empty() {
             take_out(&mut *self.waits, 0);
@@ -796,9 +798,9 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// 3.10.7.4. What takes numbers is answered, and a FIN begins the wait
     /// again. An acknowledgement alone is not: it asks for nothing.
     ///
-    /// A RST does not end the wait: a departure from 3.10.7.4, as RFC 1337, 3
-    /// (F1) recommends. An old one would let a new connection of the pair
-    /// meet old segments.
+    /// DEPARTURE: RFC 9293, 3.10.7.4, ends the wait by a RST. It goes on here, as
+    /// RFC 1337, 3 (F1) recommends: an old one would let a new connection of the
+    /// pair meet old segments.
     fn waited(
         &mut self,
         now: Instant,
