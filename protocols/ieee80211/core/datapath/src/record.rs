@@ -18,6 +18,7 @@ use crate::queues::{QueueId, QueueSet, TxList};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, TxTypes};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregateOutcome, AggregatePpdu, BlockAckReport, ChainKey, DataPlanePort,
     Delivery, FrameSet, HardwareIs, Ieee80211Capabilities, PairwiseAt, PhyRate, PortBase,
@@ -77,14 +78,20 @@ where
 /// The port an engine of `PEERS` peers runs on: the data plane's port and its transmit
 /// side ([`EngineTx`]). The radio's life is not in it.
 pub trait EnginePort<'id, const PEERS: usize, const BYTES: usize, const FRAMES: usize>:
-    DataPlanePort<'id> + PortRates<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>
+    DataPlanePort<'id>
+    + PortRates<'id>
+    + EngineTx<'id, PEERS, BYTES, FRAMES>
+    + TxTypes<Ack: AckSnr, BlockAck: BlockAckSnr>
 {
 }
 
 impl<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>
     EnginePort<'id, PEERS, BYTES, FRAMES> for P
 where
-    P: DataPlanePort<'id> + PortRates<'id> + EngineTx<'id, PEERS, BYTES, FRAMES>,
+    P: DataPlanePort<'id>
+        + PortRates<'id>
+        + EngineTx<'id, PEERS, BYTES, FRAMES>
+        + TxTypes<Ack: AckSnr, BlockAck: BlockAckSnr>,
 {
 }
 

@@ -12,7 +12,6 @@ use super::transmit::{
 use super::{Duration, Failure, Timer, service, wait_micros};
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
-use oer_ip_espressif_wifi_mac_block::MacAckSnr;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_values_bounded::Length;
@@ -29,8 +28,8 @@ use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent}
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::numbers::{KeyNumbers, KeySerial};
 use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, DataLink, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
-    PlanRates, PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
+    AggregateRates, BssData, DataPlane, Form, HtLimits, NewLink, Order, PeerLink, PlanRates,
+    PlaneRoom, PpduPlan, Publishing, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::NextWindow;
@@ -46,6 +45,7 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::ResponseSnr;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Room};
@@ -177,8 +177,8 @@ impl<'id, K: SettleCounter> PortBase<'id> for Transmit<'_, '_, '_, '_, '_, 'id, 
 impl<K: SettleCounter> TxTypes for Transmit<'_, '_, '_, '_, '_, '_, K> {
     type Room = Room<TxBuffer, BUFFERS>;
     type Block = Block<TxBuffer, BUFFERS>;
-    type Ack = MacAckSnr;
-    type BlockAck = MacAckSnr;
+    type Ack = ResponseSnr;
+    type BlockAck = ResponseSnr;
     type Denial = NoDenial;
 }
 
@@ -375,7 +375,8 @@ impl EventSink<DataEvent> for Told {
 /// The stream's link from `to`'s transmitter to its BSSID; its TID and
 /// that TID's window.
 struct Linked {
-    link: DataLink<Caps>,
+    bss: BssData<Caps>,
+    peer: PeerLink,
     tid: WmmUserPriority,
     start: SequenceNumber,
     window: Option<TxWindow>,
@@ -426,35 +427,33 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
     header
         .zip(WmmUserPriority::new(request.category.tid()))
         .map(|(header, tid)| Linked {
-            link: DataLink {
-                bss: BssData {
-                    edca: EDCA,
-                    protection: BssProtection {
-                        he_txop_rts_threshold: match request.bss.threshold {
-                            service::RtsThreshold::Off => None,
-                            // One unit: the plane estimates no duration, and
-                            // any threshold protects every HE PPDU.
-                            service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
-                        },
-                        ..BssProtection::UNPROTECTED
+            bss: BssData {
+                edca: EDCA,
+                protection: BssProtection {
+                    he_txop_rts_threshold: match request.bss.threshold {
+                        service::RtsThreshold::Off => None,
+                        // One unit: the plane estimates no duration, and
+                        // any threshold protects every HE PPDU.
+                        service::RtsThreshold::Every => HeTxopDurationRtsThreshold::new(1),
                     },
-                    color,
-                    // The probe writes nothing of the engine's own.
-                    own: unicast(LegacyRate::Ofdm6M),
+                    ..BssProtection::UNPROTECTED
                 },
-                peer: PeerLink {
-                    header,
-                    retry: window.map(|_| AggregateRetry {
-                        attempts: ATTEMPTS.get(),
-                    }),
-                    ht: window.map(|_| HtLimits {
-                        spacing,
-                        max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
-                    }),
-                    windows: [None; 8],
-                    management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
-                    sleeps: Duration::ZERO,
-                },
+                color,
+                // The probe writes nothing of the engine's own.
+                own: unicast(LegacyRate::Ofdm6M),
+            },
+            peer: PeerLink {
+                header,
+                retry: window.map(|_| AggregateRetry {
+                    attempts: ATTEMPTS.get(),
+                }),
+                ht: window.map(|_| HtLimits {
+                    spacing,
+                    max_length: oer_protocols_ieee80211_wire::ampdu::PsduOctets::new(65_535),
+                }),
+                windows: [None; 8],
+                management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
+                sleeps: Duration::ZERO,
             },
             tid,
             start,
@@ -576,7 +575,8 @@ impl<'id> Sender<'_, 'id> {
         streamed: &mut Streamed,
     ) -> Result<(), Failure> {
         let Linked {
-            link,
+            bss,
+            peer,
             tid,
             start,
             window,
@@ -624,14 +624,14 @@ impl<'id> Sender<'_, 'id> {
         };
         let mut peers = PlaneRoom::EMPTY;
         let mut laying = Source {
-            plane: DataPlane::new(&mut peers, link.bss),
+            plane: DataPlane::new(&mut peers, bss),
             frame,
             queue,
             key,
             cycles: intake,
         };
         let made = NewLink {
-            data: link.peer,
+            data: peer,
             first: start,
         };
         laying.plane.link(queue.peer(), made, ());

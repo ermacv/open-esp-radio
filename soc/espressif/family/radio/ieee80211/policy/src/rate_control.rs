@@ -13,7 +13,6 @@
 
 use core::cmp::Ordering;
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use core::num::{NonZeroU16, NonZeroU32};
 
 use crate::rate_record::{
@@ -1521,8 +1520,7 @@ pub const fn sounding_report(
 ///     const CAPS: LowerMacCapabilities = caps(Band::Ghz2_4.set().union(Band::Ghz5.set()));
 /// }
 /// fn link(peer: &RatePeer, port: &RateSupport, metric: LinkMetric) {
-///     let mut slot = core::mem::MaybeUninit::uninit();
-///     let _controller = EspressifRateControl::<DualBand>::place(&mut slot, (), peer, port, metric);
+///     let _controller = <EspressifRateControl<DualBand> as RateControl>::new((), peer, port, metric);
 /// }
 /// # core::hint::black_box(link as fn(&RatePeer, &RateSupport, LinkMetric));
 /// ```
@@ -1557,8 +1555,7 @@ pub const fn sounding_report(
 ///     const CAPS: LowerMacCapabilities = caps(Band::Ghz2_4.set());
 /// }
 /// fn link(peer: &RatePeer, port: &RateSupport, metric: LinkMetric) {
-///     let mut slot = core::mem::MaybeUninit::uninit();
-///     let _controller = EspressifRateControl::<SingleBand>::place(&mut slot, (), peer, port, metric);
+///     let _controller = <EspressifRateControl<SingleBand> as RateControl>::new((), peer, port, metric);
 /// }
 /// # core::hint::black_box(link as fn(&RatePeer, &RateSupport, LinkMetric));
 /// ```
@@ -1683,8 +1680,10 @@ impl RateDecode {
     }
 }
 
-impl<K: Ieee80211Capabilities> EspressifRateControl<K> {
-    fn new(peer: &RatePeer, port: &RateSupport, link_metric: LinkMetric) -> Self {
+impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K> {
+    type Config = ();
+
+    fn new((): (), peer: &RatePeer, port: &RateSupport, link_metric: LinkMetric) -> Self {
         let () = Port::<K>::CHECKED;
         let he = peer.format.he();
         let phy = match &peer.format {
@@ -1738,20 +1737,6 @@ impl<K: Ieee80211Capabilities> EspressifRateControl<K> {
             },
             port: PhantomData,
         }
-    }
-}
-
-impl<K: Ieee80211Capabilities> RateControl for EspressifRateControl<K> {
-    type Config = ();
-
-    fn place<'c>(
-        slot: &'c mut MaybeUninit<Self>,
-        (): (),
-        peer: &RatePeer,
-        port: &RateSupport,
-        link_metric: LinkMetric,
-    ) -> &'c mut Self {
-        slot.write(Self::new(peer, port, link_metric))
     }
 
     /// The current record's rate, and down the vendor's retry ladder

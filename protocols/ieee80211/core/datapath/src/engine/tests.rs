@@ -7,21 +7,28 @@ use crate::AggregateRetry;
 use crate::heard::{Class, Heard, Shares, UnitDesk, UnitTicket};
 use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
-use crate::plane::{AggregateRates, HtLimits};
+use crate::plane::ClientLink;
+use crate::plane::HtLimits;
 use crate::plane::{IntakeRefusal, PeerLink};
 use crate::record::Frame;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
+use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduRate, ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage,
-    SupportedEdca,
+    ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, PortRates, TxPort, VifRole};
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Snr, Width};
+use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, RetryPlan, TxTypes};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{
+    BlockAckTally, MpduOutcome, NegotiatedLegacyRates, RatePeer, SoundingReport,
+};
 use oer_protocols_ieee80211_testing_model::Programmed;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use oer_protocols_ieee80211_testing_model::{AccessPointModel, Part};
@@ -38,6 +45,7 @@ use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
@@ -58,6 +66,7 @@ mod group;
 mod lists;
 mod moves;
 mod one_stops;
+mod rates;
 mod receive;
 mod renewal;
 mod search;
@@ -100,10 +109,11 @@ pub(super) const POLICY: ReceivePolicy = ReceivePolicy {
 };
 
 /// An interface of `bss` whose peers may each have every bank.
-pub(super) fn interface(bss: BssData<ModelCaps>) -> InterfacePolicy<ModelCaps> {
+pub(super) fn interface(bss: BssData<ModelCaps>) -> InterfacePolicy<ModelCaps, ()> {
     InterfacePolicy {
         bss,
         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+        rates: (),
     }
 }
 
@@ -130,6 +140,7 @@ pub(super) type StationEngineOn<'r, 'id, const LENT: usize, const P: usize, cons
         'r,
         'id,
         ModelPort<'id, StationModel, P, Frame, TxList<1>>,
+        Fixed,
         LENT,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -147,6 +158,7 @@ pub(super) type ApEngine<'r, 'id, const CLIENTS: usize, const PEERS: usize, cons
         'r,
         'id,
         ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>,
+        Fixed,
         PEERS,
         CLIENTS,
         LENT,
@@ -538,45 +550,153 @@ pub(super) fn once<R>(rate: R) -> RetryPlan<R> {
     })
 }
 
-/// The rate policy of the tests: one rate a kind; it counts what it
-/// learned.
-pub(super) struct Fixed<'id> {
-    pub plan: RetryPlan<PortRate<'id, ModelCaps>>,
-    pub aggregate: AggregateRates<'id, ModelCaps>,
-    pub lessons: usize,
-    /// The peer and TID of each plan it was asked for.
-    pub asked: Vec<(u8, WmmUserPriority)>,
+/// The rate of a single in the tests.
+pub(super) const SINGLE: PhyRate = PhyRate::Legacy(LegacyRate::Ofdm24M);
+
+/// What the tests' controller makes of the width that it is asked at.
+#[derive(Clone, Copy)]
+pub(super) enum Heeds {
+    /// Its HT rates are as wide.
+    Width,
+    /// Nothing: a controller that errs.
+    Nothing,
 }
 
-impl<'id> Rates<'id, ModelCaps> for Fixed<'id> {
-    fn single<const PEERS: usize>(
-        &mut self,
-        plan: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
-        self.asked
-            .push((plan.queue.peer().to_u8(), plan.queue.tid()));
-        self.plan
+impl Heeds {
+    fn at(self, rate: PhyRate, width: Width) -> PhyRate {
+        match (self, rate) {
+            (Self::Width, PhyRate::Ht(ht)) => {
+                let bandwidth = match width {
+                    Width::Mhz20 => PpduBandwidth::Mhz20,
+                    Width::Mhz40 => PpduBandwidth::Mhz40,
+                };
+                PhyRate::Ht(HtRate::new(ht.mcs(), bandwidth, HtGuardInterval::Normal).unwrap())
+            }
+            _ => rate,
+        }
+    }
+}
+
+/// The rate controller of the tests: one plan and one rate of an aggregate; it counts what it
+/// learned.
+pub(super) struct Fixed {
+    pub plan: RetryPlan<PhyRate>,
+    pub aggregate: PhyRate,
+    pub heeds: Heeds,
+    pub lessons: usize,
+    /// What it was made with.
+    pub made: (RatePeer, LinkMetric),
+}
+
+impl RateControl for Fixed {
+    type Config = ();
+
+    fn new((): (), peer: &RatePeer, _: &RateSupport, metric: LinkMetric) -> Self {
+        Self {
+            plan: once(SINGLE),
+            aggregate: ht(),
+            heeds: Heeds::Width,
+            lessons: 0,
+            made: (*peer, metric),
+        }
     }
 
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        plan: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, ModelCaps>> {
-        self.asked
-            .push((plan.queue.peer().to_u8(), plan.queue.tid()));
-        Some(AggregateRates {
-            rate: self.aggregate.rate,
-        })
+    fn alone(&self, width: Width) -> RetryPlan<PhyRate> {
+        self.plan.map(|rate| self.heeds.at(*rate, width))
     }
 
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        _lesson: RateLesson<A, B, D>,
-        _now: Instant,
-    ) {
+    fn aggregate(&self, width: Width) -> PhyRate {
+        self.heeds.at(self.aggregate, width)
+    }
+
+    fn report(&self) -> SoundingReport {
+        SoundingReport::Ofdm6M
+    }
+
+    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {
         self.lessons += 1;
     }
+
+    fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {
+        self.lessons += 1;
+    }
+}
+
+/// The rate controllers of an engine's links.
+pub(super) trait Controllers {
+    /// `tell` of the controller of each link, with its peer's place on its interface.
+    fn each(&mut self, tell: &mut impl FnMut(u8, &mut Fixed));
+}
+
+impl<
+    'id,
+    P: ReceivePort<'id> + TxTypes,
+    I: Commanding,
+    const COUNT: usize,
+    const GROUPS: usize,
+    const AGREEMENTS: usize,
+    const STAGING: usize,
+    const WINDOW: usize,
+> Controllers for super::Part<'_, 'id, P, I, Fixed, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+{
+    fn each(&mut self, tell: &mut impl FnMut(u8, &mut Fixed)) {
+        for peer in self.plane.links() {
+            if let Some(linked) = self.plane.linked_mut(peer) {
+                tell(peer.index().get() as u8, &mut linked.kept.rates);
+            }
+        }
+    }
+}
+
+impl<
+    'id,
+    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    S: Controllers,
+    const PEERS: usize,
+    const LENT: usize,
+    const MSDU: usize,
+    const BYTES: usize,
+    const FRAMES: usize,
+    const STAGING: usize,
+> Controllers for Engine<'_, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>
+{
+    fn each(&mut self, tell: &mut impl FnMut(u8, &mut Fixed)) {
+        self.parts.each(tell);
+    }
+}
+
+impl<A: Controllers, L> Controllers for (Occupied<'_, A>, L) {
+    fn each(&mut self, tell: &mut impl FnMut(u8, &mut Fixed)) {
+        self.0.each(tell);
+    }
+}
+
+impl<A: Controllers, G, L> Controllers for (Occupied<'_, A>, G, L) {
+    fn each(&mut self, tell: &mut impl FnMut(u8, &mut Fixed)) {
+        self.0.each(tell);
+    }
+}
+
+/// The station's first, then the access point's.
+impl<A: Controllers, B: Controllers, G, L, M> Controllers
+    for (Occupied<'_, A>, Occupied<'_, B>, G, L, M)
+{
+    fn each(&mut self, tell: &mut impl FnMut(u8, &mut Fixed)) {
+        self.0.each(tell);
+        self.1.each(tell);
+    }
+}
+
+/// How many ends the controllers of the present links learned from.
+pub(super) fn lessons(engine: &mut impl Controllers) -> usize {
+    let mut lessons = 0;
+    engine.each(&mut |_, rates| lessons += rates.lessons);
+    lessons
+}
+
+/// Every link's singles go by `plan`.
+pub(super) fn plans(engine: &mut impl Controllers, plan: RetryPlan<PhyRate>) {
+    engine.each(&mut |_, rates| rates.plan = plan);
 }
 
 /// What the engine reported, kept by value.
@@ -830,17 +950,19 @@ pub(super) fn ht() -> PhyRate {
     )
 }
 
-/// The rates the tests send at, from the port.
-pub(super) fn fixed<'id, L: Queues, const P: usize>(
-    port: &ModelPort<'id, L, P, Frame, L::Queue>,
-) -> Fixed<'id> {
-    let single = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
-    let aggregate: AmpduRate<'id, ModelCaps> = port.ampdu_rate(port.rate(ht()).unwrap()).unwrap();
-    Fixed {
-        plan: once(single),
-        aggregate: AggregateRates { rate: aggregate },
-        lessons: 0,
-        asked: Vec::new(),
+/// 6 and 24 Mb/s.
+fn legacy_rates() -> NegotiatedLegacyRates {
+    NegotiatedLegacyRates::from_rate_elements(&[12, 48], &[]).unwrap()
+}
+
+/// What a link's controller is made of: a peer of the format of [`ht`].
+pub(super) fn link_rates() -> LinkRates {
+    LinkRates {
+        peer: RatePeer {
+            legacy_rates: legacy_rates(),
+            format: PeerFormat::NonHt,
+        },
+        metric: LinkMetric::new(Dbm::new(-50), Dbm::new(-95)),
     }
 }
 
@@ -877,6 +999,7 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
             },
             first: SequenceNumber::ZERO,
         },
+        rates: link_rates(),
     }
 }
 
@@ -900,9 +1023,9 @@ pub(super) fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
 const CLIENT_NAP: Duration = Duration::from_millis(1_024);
 
 /// An access point's open link to `client`.
-pub(super) fn client_link(client: [u8; 6]) -> NewLink {
-    NewLink {
-        data: PeerLink {
+pub(super) fn client_link(client: [u8; 6]) -> ClientLink {
+    ClientLink {
+        link: PeerLink {
             header: DataHeaderTemplate::to_client(
                 IndividualAddress::new(Eui48::new(client)).unwrap(),
                 IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
@@ -915,7 +1038,7 @@ pub(super) fn client_link(client: [u8; 6]) -> NewLink {
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
             sleeps: CLIENT_NAP,
         },
-        first: SequenceNumber::ZERO,
+        rates: link_rates(),
     }
 }
 
@@ -923,7 +1046,6 @@ pub(super) fn client_link(client: [u8; 6]) -> NewLink {
 pub(super) struct Around<'id, L: Queues, const P: usize = MODEL_PLACES> {
     pub port: ModelPort<'id, L, P, Frame, L::Queue>,
     pub net: Net<L::Grant>,
-    pub rates: Fixed<'id>,
     pub seen: Seen,
     pub told: Controller,
     /// The radio's run, while it runs.
@@ -933,7 +1055,7 @@ pub(super) struct Around<'id, L: Queues, const P: usize = MODEL_PLACES> {
 }
 
 /// A section's turn over the port `P` and the tests' ends.
-type TurnOver<'t, 'id, P, G> = Turn<'t, P, (Net<G>, Fixed<'id>, Seen, Controller, FixedDraws)>;
+type TurnOver<'t, 'id, P, G> = Turn<'t, P, (Net<G>, Seen, Controller, FixedDraws)>;
 
 impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
     /// The proof that the radio runs.
@@ -946,7 +1068,6 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
         live: oer_protocols_ieee80211_contracts_lower_mac::Running<'id>,
         net: Net<L::Grant>,
     ) -> Self {
-        let rates = fixed(&port);
         // A chain stays on the air until the test answers it.
         for category in WmmAccessCategory::ALL {
             port.set_air(category, Air::Hold);
@@ -954,7 +1075,6 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
         Self {
             port,
             net,
-            rates,
             seen: Seen::default(),
             draws: FixedDraws,
             live: Some(live),
@@ -983,7 +1103,6 @@ impl<'id, L: Queues, const P: usize> Around<'id, L, P> {
         Turn {
             port: &mut self.port,
             network: &mut self.net,
-            rates: &mut self.rates,
             events: &mut self.seen,
             told: &mut self.told,
             draws: &mut self.draws,
@@ -999,6 +1118,7 @@ pub(super) type StationPart<'r, 'id, const P: usize = MODEL_PLACES, const W: usi
         'id,
         ModelPort<'id, StationModel, P, Frame, TxList<1>>,
         StationRole,
+        Fixed,
         1,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -1012,6 +1132,7 @@ pub(super) type ApPart<'r, 'id, const CLIENTS: usize, const PEERS: usize> = supe
     'id,
     ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>,
     AccessPointRole,
+    Fixed,
     CLIENTS,
     0,
     MODEL_AGREEMENTS,
@@ -2104,7 +2225,7 @@ fn a_station_without_an_agreement_sends_one_mpdu_at_a_time_and_delivers_in_order
             let _ = engine.transmitted(&mut around.turn());
         }
         assert_eq!(around.net.home(), [1, 2, 3]);
-        assert_eq!(around.rates.lessons, 3);
+        assert_eq!(lessons(engine), 3);
         assert!(
             around
                 .port
@@ -2646,7 +2767,7 @@ fn an_access_points_msdu_is_laid_and_its_memory_comes_home_at_once() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty(), "it went");
-        assert_eq!(around.rates.lessons, 1);
+        assert_eq!(lessons(engine), 1);
         assert!(
             !around
                 .seen
@@ -2700,10 +2821,13 @@ fn a_single_whose_rts_nobody_answers_is_given_up_at_its_plans_end() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        around.rates.plan = RetryPlan::new(RetryStage {
-            transmissions: NonZeroU8::new(3).unwrap(),
-            ..*around.rates.plan.first()
-        });
+        plans(
+            engine,
+            RetryPlan::new(RetryStage {
+                transmissions: NonZeroU8::new(3).unwrap(),
+                ..*once(SINGLE).first()
+            }),
+        );
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
@@ -2730,7 +2854,7 @@ fn a_frame_that_loses_its_slot_spends_an_attempt_unsent() {
         running::<AccessPointModel<2>, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
             let (engine, mut around) = access_point(run, &mut slot, 4);
-            lists::transmissions(&mut around, 3);
+            lists::transmissions(engine, 3);
             around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
             around.port.set_air(BEST_EFFORT, Air::Hold);
             let _ = engine.offered(&mut around.turn());
@@ -2760,7 +2884,7 @@ fn a_denied_air_moves_no_contention_window() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        lists::transmissions(&mut around, 8);
+        lists::transmissions(engine, 8);
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         around.port.set_air(BEST_EFFORT, Air::Hold);
         let _ = engine.offered(&mut around.turn());
@@ -2822,12 +2946,15 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let rate = around.rates.plan.first().rate;
-        around.rates.plan = RetryPlan::new(RetryStage {
-            rate,
-            transmissions: NonZeroU8::new(3).unwrap(),
-            protection: Protection::None,
-        });
+        let rate = SINGLE;
+        plans(
+            engine,
+            RetryPlan::new(RetryStage {
+                rate,
+                transmissions: NonZeroU8::new(3).unwrap(),
+                protection: Protection::None,
+            }),
+        );
         around.port.set_air(BEST_EFFORT, Air::Hold);
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
@@ -2841,7 +2968,7 @@ fn an_access_points_head_whose_plan_shrank_is_withdrawn_at_its_retry_limit() {
         assert_eq!(engine.gate.is(), GateIs::Shut, "the gate's closing ended");
         assert_eq!(laid(&around).len(), 1, "kept after two");
         // The plan is one transmission now; the gate opens.
-        around.rates.plan = once(rate);
+        plans(engine, once(rate));
         let _ = open_gate!(ap_flowing(&mut *engine), around);
         assert_eq!(around.port.published().len(), 2, "nothing went again");
         assert!(laid(&around).is_empty());
@@ -2856,19 +2983,19 @@ fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let fast = around.rates.plan.first().rate;
-        let slow = around
-            .port
-            .rate(PhyRate::Legacy(LegacyRate::Ofdm6M))
-            .unwrap();
-        around.rates.plan = once(fast)
-            .then(RetryStage {
-                rate: slow,
-                transmissions: NonZeroU8::MIN,
-                protection: Protection::None,
-            })
-            .ok()
-            .unwrap();
+        let fast = SINGLE;
+        let slow = PhyRate::Legacy(LegacyRate::Ofdm6M);
+        plans(
+            engine,
+            once(fast)
+                .then(RetryStage {
+                    rate: slow,
+                    transmissions: NonZeroU8::MIN,
+                    protection: Protection::None,
+                })
+                .ok()
+                .unwrap(),
+        );
         around.port.set_air(BEST_EFFORT, Air::Hold);
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
@@ -2880,7 +3007,7 @@ fn an_access_points_second_transmission_takes_its_plan_s_second_stage() {
             .iter()
             .map(|publication| publication.rate)
             .collect();
-        assert_eq!(rates, [fast.get(), slow.get()]);
+        assert_eq!(rates, [fast, slow]);
         // The second stage spent the plan: its miss drops the frame.
         let _ = engine.transmitted(&mut around.turn());
         assert!(laid(&around).is_empty());
@@ -2896,12 +3023,15 @@ fn an_access_points_expired_head_is_withdrawn_at_its_publication() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        let rate = around.rates.plan.first().rate;
-        around.rates.plan = RetryPlan::new(RetryStage {
-            rate,
-            transmissions: NonZeroU8::new(3).unwrap(),
-            protection: Protection::None,
-        });
+        let rate = SINGLE;
+        plans(
+            engine,
+            RetryPlan::new(RetryStage {
+                rate,
+                transmissions: NonZeroU8::new(3).unwrap(),
+                protection: Protection::None,
+            }),
+        );
         around.port.set_air(BEST_EFFORT, Air::Hold);
         around.net.offer(7, WmmUserPriority::UP0, CLIENT_B);
         let _ = engine.offered(&mut around.turn());
@@ -3198,7 +3328,7 @@ fn a_single_the_queue_does_not_let_go_stays_on_its_queue_and_the_port_raises_its
         assert_eq!(around.net.home(), [1], "its memory came home once laid");
         let _ = engine.transmitted(&mut around.turn());
         assert_eq!(around.port.chains_on(BEST_EFFORT), 1, "the chain stays");
-        assert_eq!(around.rates.lessons, 0, "nothing is learned");
+        assert_eq!(lessons(engine), 0, "nothing is learned");
         assert!(around.seen.0.is_empty(), "nothing is lost");
         let mut cx = core::task::Context::from_waker(core::task::Waker::noop());
         assert_eq!(
@@ -3241,6 +3371,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         'static,
         ModelPort<'static, StationModel, MODEL_PLACES, Frame, TxList<1>>,
         StationRole,
+        Fixed,
         1,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -3252,6 +3383,7 @@ fn the_sizes_of_the_values_built_into_a_variant() {
         'static,
         ModelPort<'static, AccessPointModel<2>, MODEL_PLACES, Frame, TxList<2>>,
         AccessPointRole,
+        Fixed,
         2,
         MODEL_GROUPS,
         MODEL_AGREEMENTS,
@@ -3263,13 +3395,14 @@ fn the_sizes_of_the_values_built_into_a_variant() {
          DataPlane {}, station {}, access point {}, a BSS's facts {}",
         size_of::<StationLink<ModelCaps>>(),
         size_of::<NewLink>(),
-        size_of::<DataPlane<'static, ModelCaps, Kept, StationRole, 1>>(),
+        size_of::<DataPlane<'static, ModelCaps, Kept<Fixed>, StationRole, 1>>(),
         size_of::<Station>(),
         size_of::<Ap>(),
         size_of::<super::BssFacts<ModelCaps>>(),
     );
     assert!(
-        size_of::<DataPlane<'static, ModelCaps, Kept, StationRole, 1>>() <= size_of::<Station>()
+        size_of::<DataPlane<'static, ModelCaps, Kept<Fixed>, StationRole, 1>>()
+            <= size_of::<Station>()
     );
 }
 
@@ -3409,7 +3542,7 @@ fn a_single_that_ends_while_the_gate_closes_gives_its_queue_back() {
         around.port.set_air(BEST_EFFORT, Air::Ack);
         let _ = engine.transmitted(&mut around.turn());
         let _ = engine.round(&mut around.turn());
-        assert_eq!(around.rates.lessons, 1);
+        assert_eq!(lessons(engine), 1);
         assert_eq!(engine.gate.is(), GateIs::Shut, "the gate's closing ended");
         assert!(!opened(&around));
         assert_eq!(

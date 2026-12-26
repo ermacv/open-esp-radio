@@ -14,6 +14,7 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
@@ -276,6 +277,10 @@ pub enum Agreed {
 }
 
 /// What the engine is told of the station's link, in the place in which it crosses.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it lies in one place, which is as large as a link is, and is read there"
+)]
 pub enum LinkFacts<K> {
     /// The link to the access point, which the station associated with.
     Made(DataLink<K>),
@@ -723,6 +728,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -737,7 +743,7 @@ impl<
         'r,
         'id,
         P,
-        StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
+        StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>,
         PEERS,
         LENT,
         MSDU,
@@ -746,7 +752,7 @@ impl<
         STAGING,
     >
 where
-    StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>:
+    StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>:
         Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -761,6 +767,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const LENT: usize,
@@ -778,6 +785,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         PEERS,
         CLIENTS,
         LENT,
@@ -808,15 +816,16 @@ fn part<
     'id: 'r,
     P: ReceivePort<'id>,
     S,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 >(
     parts: &'s mut S,
-) -> &'s mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
+) -> &'s mut Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
 where
-    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+    S: Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
 {
     parts.part_mut()
 }
@@ -830,6 +839,7 @@ fn take<
     S,
     T,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -846,7 +856,7 @@ fn take<
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -941,6 +951,7 @@ fn told<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -957,7 +968,7 @@ fn told<
 ) -> (Done, Rest)
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -974,6 +985,7 @@ where
                     data: link.peer,
                     first: SequenceNumber::ZERO,
                 },
+                rates: link.rates,
             };
             (Done::Done, free.link(link, Carrying::Held, turn))
         }
@@ -992,6 +1004,7 @@ fn receives<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1009,7 +1022,7 @@ fn receives<
 ) -> Done
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1034,6 +1047,7 @@ fn installs<
     S,
     T,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1050,7 +1064,7 @@ fn installs<
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1100,6 +1114,7 @@ fn follow<
     S,
     T,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1115,7 +1130,7 @@ fn follow<
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1150,6 +1165,7 @@ fn follow_frame<
     S,
     T,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1165,7 +1181,7 @@ fn follow_frame<
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1244,6 +1260,7 @@ fn unlink<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1259,7 +1276,7 @@ fn unlink<
 ) -> Rest
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1279,6 +1296,7 @@ fn release<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     X: Surrounds<'id, P, PEERS, MSDU>,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1294,7 +1312,7 @@ fn release<
 ) -> (Done, Rest)
 where
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-        + Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+        + Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     P::Ack: Copy,
     P::BlockAck: Copy,
     P::Denial: Copy,
@@ -1315,12 +1333,13 @@ pub(super) fn station_ends<
     P: ReceivePort<'id>,
     T,
     B,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 >(
-    station: &mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>,
+    station: &mut Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>,
     lane: &mut StationLane<T, B, P::Caps>,
     end: &mut impl FnMut(StationEnd<T, (), P::Caps>),
 ) {
@@ -1376,6 +1395,7 @@ fn give<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S,
     T,
+    Pace: RateControl,
     const PEERS: usize,
     const LENT: usize,
     const GROUPS: usize,
@@ -1390,7 +1410,7 @@ fn give<
     port: &mut P,
 ) -> Option<StationEnd<T, P::Block, P::Caps>>
 where
-    S: Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+    S: Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
         + HasLane<T, P::Block, P::Caps>,
 {
     let station = part(&mut engine.parts);
@@ -1485,11 +1505,12 @@ impl<
     'r,
     'id: 'r,
     P,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
+> Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>
 where
     P: ReceivePort<'id>,
 {

@@ -4,9 +4,12 @@
 
 use core::future::{Future, poll_fn};
 use core::mem::MaybeUninit;
-use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
+use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Wake;
@@ -20,18 +23,15 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
-    PortPools, PortRate, PortRates, Protection, RadioPort, RegulatedChannel, RetryPlan, RetryStage,
-    RxMeta, RxMetadata, Signal, StartPoll, Station as StationRole, StationReceive,
-    SupportedChannel, TxPort as _,
+    PortPools, RadioPort, RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll,
+    Station as StationRole, StationReceive, SupportedChannel, TxPort as _,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, NewLink, Part,
-    PeerPlace, Rates, ReceivePolicy, ReceiveRule, Rest, StationLink, Told, Turn,
+    PeerPlace, ReceivePolicy, ReceiveRule, Rest, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
-use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
-};
+use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -68,6 +68,7 @@ type Engine<'r, 'id> = EngineOfStation<
     'r,
     'id,
     Model<'id>,
+    OneRate,
     LENT,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -82,6 +83,7 @@ type Station<'r, 'id> = Part<
     'id,
     Model<'id>,
     StationRole,
+    OneRate,
     1,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -175,35 +177,6 @@ impl<C: CopyPlace> NetworkWake for Wakes<'_, '_, C> {
     }
 }
 
-/// Everything goes at one rate and by itself.
-struct OneRate<'id>(PortRate<'id, ModelCaps>);
-
-impl<'id> Rates<'id, ModelCaps> for OneRate<'id> {
-    fn single<const PEERS: usize>(
-        &mut self,
-        _: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
-        RetryPlan::new(RetryStage {
-            rate: self.0,
-            transmissions: NonZeroU8::MIN,
-            protection: Protection::None,
-        })
-    }
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        _: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, ModelCaps>> {
-        None
-    }
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _: oer_protocols_ieee80211_core_datapath::engine::Peer<PEERS>,
-        _: RateLesson<A, B, D>,
-        _: Instant,
-    ) {
-    }
-}
-
 struct NoDraw;
 
 impl BackoffSource for NoDraw {
@@ -253,16 +226,14 @@ impl Woken {
 }
 
 /// What a section is lent here.
-type Section<'t, 'p, 'id, C> =
-    Turn<'t, Model<'id>, (Radio<'p, C>, OneRate<'id>, (), Controller, NoDraw)>;
+type Section<'t, 'p, 'id, C> = Turn<'t, Model<'id>, (Radio<'p, C>, (), Controller, NoDraw)>;
 
 /// What a section is lent, of `$radio` over `$port`.
 macro_rules! turn {
-    ($radio:expr, $port:expr, $rates:expr) => {
+    ($radio:expr, $port:expr) => {
         Section {
             port: &mut $port,
             network: &mut *$radio,
-            rates: &mut $rates,
             events: &mut (),
             told: &mut Controller(UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>())),
             draws: &mut NoDraw,
@@ -273,41 +244,41 @@ macro_rules! turn {
 
 /// The station has its access point's link.
 macro_rules! links {
-    ($engine:expr, $radio:expr, $port:expr, $rates:expr) => {{
+    ($engine:expr, $radio:expr, $port:expr) => {{
         let Some(mut data) = $engine.interface::<Station<'_, '_>>() else {
             panic!("the data flows");
         };
         let PeerPlace::Free(place) = data.access_point() else {
             panic!("no link is there");
         };
-        let mut turn = turn!($radio, $port, $rates);
+        let mut turn = turn!($radio, $port);
         let _ = place.link(link(PeerQos::NonQos), Carrying::Carrying, &mut turn);
     }};
 }
 
 /// The access point's link ends.
 macro_rules! unlinks {
-    ($engine:expr, $radio:expr, $port:expr, $rates:expr) => {{
+    ($engine:expr, $radio:expr, $port:expr) => {{
         let Some(mut data) = $engine.interface::<Station<'_, '_>>() else {
             panic!("the data flows");
         };
         let PeerPlace::Linked(place) = data.access_point() else {
             panic!("the link is there");
         };
-        let _ = place.unlink(&mut turn!($radio, $port, $rates));
+        let _ = place.unlink(&mut turn!($radio, $port));
     }};
 }
 
 /// The radio's level works until nothing is left, and hears of what comes by `$cx`.
 macro_rules! pass {
-    ($engine:expr, $radio:expr, $port:expr, $rates:expr, $cx:expr) => {{
+    ($engine:expr, $radio:expr, $port:expr, $cx:expr) => {{
         let mut owed = Rest::Event;
         loop {
             let came = Came::poll(&mut $port, &mut Wakes(&mut *$radio), $cx, NOW);
             if came.is_empty() && owed == Rest::Event {
                 break;
             }
-            let mut turn = turn!($radio, $port, $rates);
+            let mut turn = turn!($radio, $port);
             owed = data::turn(&mut $engine, owed, came, &mut turn);
         }
     }};
@@ -317,6 +288,10 @@ macro_rules! pass {
 fn link(qos: PeerQos) -> StationLink<ModelCaps> {
     StationLink {
         bss: BssData::unknown(),
+        rates: LinkRates {
+            peer: OneRate::peer().unwrap(),
+            metric: LinkMetric::new(Dbm::new(-40), Dbm::new(-95)),
+        },
         link: NewLink {
             data: PeerLink {
                 header: DataHeaderTemplate::to_access_point(
@@ -410,7 +385,7 @@ fn datagram(data: &[u8]) -> Vec<u8> {
 /// `$act` over a station's engine whose data flows, over the model of a radio with an open gate and
 /// no link yet, and the two ends of its network's lanes.
 macro_rules! on_radio {
-    (|$engine:ident, $radio:ident, $port:ident, $model:ident, $rates:ident| $act:block) => {{
+    (|$engine:ident, $radio:ident, $port:ident, $model:ident| $act:block) => {{
         let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
             .permit(RegulatedChannel::from(channel()))
             .unwrap();
@@ -425,8 +400,6 @@ macro_rules! on_radio {
                 else {
                     panic!("the model starts at once");
                 };
-                let mut $rates =
-                    OneRate($model.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap());
                 let mut slot = MaybeUninit::uninit();
                 let mut $engine = Engine::place(
                     &mut slot,
@@ -442,6 +415,7 @@ macro_rules! on_radio {
                         InterfacePolicy {
                             bss: BssData::unknown(),
                             agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                            rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                         },
                     ),
                     install.data,
@@ -467,7 +441,7 @@ macro_rules! on_radio {
                     panic!("the data rests");
                 };
                 let ((), _) = rested.flows(&running).interface::<Station<'_, '_>>().gate(
-                    &mut turn!($radio, $model, $rates),
+                    &mut turn!($radio, $model),
                     |gate, port| {
                         let GateNow::Shut(shut) = gate else {
                             panic!("the gate is shut");
@@ -528,7 +502,7 @@ enum Meanwhile {
 fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
     const COUNT: u8 = 12;
     with_local_network(|right| {
-        on_radio!(|engine, radio, port, model, rates| {
+        on_radio!(|engine, radio, port, model| {
             let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
             clock.advance_to(NOW);
             let free = model.buffers_free().get();
@@ -622,20 +596,20 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                             // The network waits, its request raised, until its station has an
                             // access point.
                             linked = true;
-                            links!(engine, radio, model, rates);
+                            links!(engine, radio, model);
                             radio_woken.0.store(true, Ordering::SeqCst);
                         }
                         continue;
                     }
                     let mut cx = Context::from_waker(&radio_waker);
-                    pass!(engine, radio, model, rates, &mut cx);
+                    pass!(engine, radio, model, &mut cx);
                     if model.buffers_free().get() < free && again > 0 {
                         again -= 1;
                         match meanwhile {
                             Meanwhile::Nothing => {}
                             Meanwhile::Relinked => {
-                                unlinks!(engine, radio, model, rates);
-                                links!(engine, radio, model, rates);
+                                unlinks!(engine, radio, model);
+                                links!(engine, radio, model);
                                 radio_woken.0.store(true, Ordering::SeqCst);
                             }
                             Meanwhile::Stopped => break,
@@ -683,7 +657,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                     let mut recall = pin!(service.recall());
                     assert!(recall.as_mut().poll(&mut cx).is_pending());
                     assert!(radio_woken.take(), "the radio hears of its buffers");
-                    pass!(engine, radio, model, rates, &mut cx);
+                    pass!(engine, radio, model, &mut cx);
                     let Poll::Ready(home) = recall.as_mut().poll(&mut cx) else {
                         panic!("the radio gave the places back");
                     };
@@ -759,32 +733,32 @@ fn take(
 /// own.
 #[test]
 fn a_buffer_of_a_link_that_ended_gets_no_frame() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let free = model.buffers_free().get();
         let mut cx = Context::from_waker(Waker::noop());
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert!(look(port).is_ready());
         for ended in [false, true] {
             assert!(matches!(
                 port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT),
                 Way::Raised(_)
             ));
-            pass!(engine, radio, model, rates, &mut cx);
+            pass!(engine, radio, model, &mut cx);
             assert_eq!(model.buffers_free().get(), free - 1, "one is lent");
             if ended {
-                unlinks!(engine, radio, model, rates);
-                links!(engine, radio, model, rates);
+                unlinks!(engine, radio, model);
+                links!(engine, radio, model);
                 // The network reads both changes with the buffer still in its port.
                 for _ in 0..2 {
                     assert!(look(port).is_ready());
-                    pass!(engine, radio, model, rates, &mut cx);
+                    pass!(engine, radio, model, &mut cx);
                 }
                 assert_eq!(port.link().state, LinkState::Up);
             }
             let lent = port.lend(write);
             assert_eq!(lent, if ended { Lent::None } else { Lent::One });
             port.flush();
-            pass!(engine, radio, model, rates, &mut cx);
+            pass!(engine, radio, model, &mut cx);
             assert_eq!(model.buffers_free().get(), free);
             assert_eq!(model.published().len(), 1);
         }
@@ -796,15 +770,15 @@ fn a_buffer_of_a_link_that_ended_gets_no_frame() {
 /// link's that the network knows, and comes back.
 #[test]
 fn a_buffer_for_a_link_that_the_network_has_not_read_comes_back() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let free = model.buffers_free().get();
         let mut cx = Context::from_waker(Waker::noop());
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert!(look(port).is_ready());
         let _way = port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         assert!(look(port).is_ready(), "the buffer is the port's");
-        unlinks!(engine, radio, model, rates);
+        unlinks!(engine, radio, model);
         let lent = port.lend(|asked, slot| match write(asked, slot) {
             FrameAnswer::Written { frame, .. } => FrameAnswer::Written {
                 frame,
@@ -814,21 +788,21 @@ fn a_buffer_for_a_link_that_the_network_has_not_read_comes_back() {
         });
         assert_eq!(lent, Lent::One);
         port.flush();
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert_eq!(model.buffers_free().get(), free - 1, "one for the new link");
         for _ in 0..2 {
             assert_eq!(port.lend(write), Lent::None);
-            pass!(engine, radio, model, rates, &mut cx);
+            pass!(engine, radio, model, &mut cx);
         }
         assert_eq!(model.buffers_free().get(), free);
         assert!(model.published().is_empty(), "nothing goes over either");
         // What waits is raised for the link that is there now.
         assert!(look(port).is_ready());
         let _way = port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         assert_eq!(port.lend(write), Lent::One);
         port.flush();
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         assert_eq!(model.published().len(), 1);
     });
 }
@@ -837,19 +811,19 @@ fn a_buffer_for_a_link_that_the_network_has_not_read_comes_back() {
 /// and the radio hears of the cell all the same.
 #[test]
 fn a_freed_cell_wakes_a_radio_whose_unit_waits() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let (woken, waker) = Woken::new();
         let mut cx = Context::from_waker(&waker);
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         for number in 1..=3_u8 {
             let unit = from_the_air(number.into(), 0x0806, &[vec![number; 40]]);
             model.land(&unit, RxMeta::unavailable(channel()));
         }
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         let first = take(port).unwrap();
         assert!(matches!(first, (1, Holding::Lendable, Taken::Kept(_))));
         assert!(woken.take());
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         let rest = [take(port).unwrap(), take(port).unwrap()];
         assert_eq!([rest[0].0, rest[1].0], [2, 3]);
         assert!(take(port).is_none());
@@ -863,18 +837,18 @@ fn a_freed_cell_wakes_a_radio_whose_unit_waits() {
 /// and before none that came later.
 #[test]
 fn a_buffer_keeps_its_place_among_the_units() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let mut cx = Context::from_waker(Waker::noop());
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert!(look(port).is_ready());
         for (number, first) in [(1, "the unit"), (2, "the buffer")] {
             let unit = from_the_air(number, 0x0806, &[vec![1; 40]]);
             if first == "the unit" {
                 model.land(&unit, RxMeta::unavailable(channel()));
-                pass!(engine, radio, model, rates, &mut cx);
+                pass!(engine, radio, model, &mut cx);
             }
             let _way = port.raise(Eui48::BROADCAST, Priority::BEST_EFFORT);
-            pass!(engine, radio, model, rates, &mut cx);
+            pass!(engine, radio, model, &mut cx);
             if first == "the unit" {
                 assert_eq!(port.lend(write), Lent::None);
                 assert!(look(port).is_ready(), "a unit is there");
@@ -882,14 +856,14 @@ fn a_buffer_keeps_its_place_among_the_units() {
                 assert_eq!(port.lend(write), Lent::One);
             } else {
                 model.land(&unit, RxMeta::unavailable(channel()));
-                pass!(engine, radio, model, rates, &mut cx);
+                pass!(engine, radio, model, &mut cx);
                 assert!(take(port).is_some());
                 assert!(look(port).is_ready(), "a buffer is there");
                 assert_eq!(port.lend(write), Lent::One);
             }
             assert!(look(port).is_pending());
             port.flush();
-            pass!(engine, radio, model, rates, &mut cx);
+            pass!(engine, radio, model, &mut cx);
         }
         assert_eq!(model.published().len(), 2);
     });
@@ -899,18 +873,18 @@ fn a_buffer_keeps_its_place_among_the_units() {
 /// the last.
 #[test]
 fn a_unit_of_several_goes_home_behind_its_last() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let mut cx = Context::from_waker(Waker::noop());
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         let unit = from_the_air(1, 0x0806, &[vec![1; 40], vec![2; 41], vec![3; 42]]);
         model.land(&unit, RxMeta::unavailable(channel()));
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         for number in 1..=3 {
             assert_eq!(model.places_held(), 1);
             let shown = take(port).unwrap();
             assert!(matches!(shown, (_, Holding::Copied(_), Taken::Read)));
             assert_eq!(shown.0, number);
-            pass!(engine, radio, model, rates, &mut cx);
+            pass!(engine, radio, model, &mut cx);
         }
         assert_eq!(model.places_held(), 0);
         assert!(take(port).is_none());
@@ -955,9 +929,9 @@ macro_rules! lands_joined {
 /// that is too long for it is dropped and counted, and its place stays.
 #[test]
 fn a_unit_that_cannot_be_lent_is_copied_in_its_order() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let mut cx = Context::from_waker(Waker::noop());
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert!(look(port).is_ready());
         assert_eq!(
             give(port, &[1, 2, 3]),
@@ -969,7 +943,7 @@ fn a_unit_that_cannot_be_lent_is_copied_in_its_order() {
         let lent = from_the_air(3, 0x0806, &[vec![11; 40]]);
         model.land(&lent, RxMeta::unavailable(channel()));
         lands_joined!(model, 4, vec![12; 60]);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         let (first, octets) = copied(port);
         assert_eq!(octets, [10; 50]);
         assert!(matches!(take(port), Some((11, Holding::Lendable, _))));
@@ -987,18 +961,18 @@ fn a_unit_that_cannot_be_lent_is_copied_in_its_order() {
 /// other: both come home, and it is ready at once from then on.
 #[test]
 fn a_stopped_network_gets_its_places_back() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let mut cx = Context::from_waker(Waker::noop());
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert_eq!(give(port, &[1, 2]), [1, 2]);
         lands_joined!(model, 1, vec![9; 50]);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         let mut home = Vec::new();
         let ended = port.poll_home(&mut cx, |place: Place| home.push(place.0));
         assert!(ended.is_pending());
         assert_eq!(home.len(), 1, "the one that was written");
         assert_eq!(give(port, &[3]), [], "the radio gets none any more");
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         let ended = port.poll_home(&mut cx, |place: Place| home.push(place.0));
         assert!(ended.is_ready());
         home.sort_unstable();
@@ -1014,13 +988,13 @@ fn a_stopped_network_gets_its_places_back() {
 /// waits for nothing.
 #[test]
 fn a_radio_that_is_taken_down_gives_the_places_back() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let (woken, waker) = Woken::new();
         let mut cx = Context::from_waker(&waker);
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert!(look(port).is_ready());
         assert_eq!(give(port, &[1, 2]), [1, 2]);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         woken.take();
         assert!(radio.poll_end_copies(&mut cx).is_pending());
         assert!(
@@ -1051,29 +1025,29 @@ fn a_radio_that_is_taken_down_gives_the_places_back() {
 /// itself; a place that comes wakes the radio only for what waits.
 #[test]
 fn a_place_that_comes_wakes_a_radio_whose_unit_found_none() {
-    on_radio!(|engine, radio, port, model, rates| {
+    on_radio!(|engine, radio, port, model| {
         let (woken, waker) = Woken::new();
         let mut cx = Context::from_waker(&waker);
-        links!(engine, radio, model, rates);
+        links!(engine, radio, model);
         assert!(look(port).is_ready());
         for number in 1..=3_u8 {
             let unit = from_the_air(number.into(), 0x0806, &[vec![number; 40]]);
             model.land(&unit, RxMeta::unavailable(channel()));
         }
         // Two are lent, and the third waits for a cell or a place.
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         woken.take();
         assert_eq!(give(port, &[1]), [1]);
         assert!(woken.take());
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         assert!(take(port).is_some() && take(port).is_some());
         assert_eq!(copied(port).1, [3; 40]);
         // Nothing was asked in vain since: another place wakes nobody.
         woken.take();
         assert_eq!(give(port, &[2, 3]), [2, 3]);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         lands_joined!(model, 4, vec![4; 40]);
-        pass!(engine, radio, model, rates, &mut cx);
+        pass!(engine, radio, model, &mut cx);
         assert_eq!(copied(port).1, [4; 40]);
     });
 }

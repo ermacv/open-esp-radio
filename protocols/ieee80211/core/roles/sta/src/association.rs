@@ -328,8 +328,7 @@ impl StaAssociatedPeer {
     /// association without HE reads none.
     ///
     /// Of its non-HT rates the station keeps those that its port sends on `channel`. So a
-    /// linked access point always has a rate (`Rates::single` of the data
-    /// engine answers a plan and no refusal).
+    /// linked access point always has a rate, whatever its rate controller answers.
     ///
     /// # Errors
     ///

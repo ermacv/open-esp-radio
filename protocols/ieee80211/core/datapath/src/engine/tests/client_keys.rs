@@ -31,15 +31,15 @@ macro_rules! key {
 pub(super) use {key, linked};
 
 /// A link of `client`, whose data and management are protected.
-fn protected_link(client: [u8; 6]) -> NewLink {
+fn protected_link(client: [u8; 6]) -> ClientLink {
     let mut link = client_link(client);
-    link.data.header = DataHeaderTemplate::to_client(
+    link.link.header = DataHeaderTemplate::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
         access_point_address(),
         PeerQos::Qos,
         LinkProtection::Ccmp,
     );
-    link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
+    link.link.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
     link
 }
 
@@ -353,7 +353,7 @@ fn a_protecting_clients_action_is_answered_when_it_was_verified() {
 #[test]
 fn a_poll_ends_with_the_key_its_msdu_went_under() {
     on_keyed_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         around.port.land(&uplink(0x1148, CLIENT_A), meta());
         let _ = engine.received(&mut around.turn());
         around.net.offer(1, UP0, CLIENT_A);
@@ -381,7 +381,7 @@ fn a_poll_ends_with_the_key_its_msdu_went_under() {
 #[test]
 fn a_number_a_sleeper_may_have_seen_is_not_drawn_again() {
     on_keyed_clients(|engine, mut around| {
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         around.net.offer(1, UP0, CLIENT_A);
         let _ = engine.offered(&mut around.turn());
         around.port.land(&uplink(0x1148, CLIENT_A), meta());

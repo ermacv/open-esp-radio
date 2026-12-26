@@ -48,6 +48,7 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
     MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Snr, SnrSample};
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_memory_dma::arena::Brand;
@@ -162,18 +163,48 @@ const fn once(rate: PhyRate) -> AirTaken {
     }
 }
 
+/// The signal-to-noise ratio of a response, as the MAC measured it: the evidence that a frame was
+/// answered. The rate control reads it in dB.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResponseSnr(MacAckSnr);
+
+impl ResponseSnr {
+    /// What the MAC's code lacks of the ratio in dB. SOURCE(esp32s31): complete
+    /// `libpp[trc.o]::rcUpdateTxDone`, which adds the byte `wDevCtrl[0x2e]`, initialized to this,
+    /// and narrows the sum to a signed octet before `rcUpdateAckSnr`.
+    const CODE_OFFSET: u8 = 0x60;
+
+    /// The ratio in dB.
+    const fn sample(self) -> SnrSample {
+        let db = self.0.bits().wrapping_add(Self::CODE_OFFSET);
+        SnrSample::Measured(Snr::new(db.cast_signed()))
+    }
+}
+
+impl AckSnr for ResponseSnr {
+    fn snr_sample(&self) -> SnrSample {
+        self.sample()
+    }
+}
+
+impl BlockAckSnr for ResponseSnr {
+    fn snr_sample(&self) -> SnrSample {
+        self.sample()
+    }
+}
+
 /// A chain of this device as it went, with its publication at a rate of the
 /// capabilities `Caps`. Its evidence of a response is the response's
 /// signal-to-noise ratio, which the rate control reads; the rest of the
 /// completion is read here.
 pub type TxSent<'id, Caps> =
-    Sent<SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>, MacAckSnr, MacAckSnr, NoDenial>;
+    Sent<SinglePpdu<'id, Caps>, AggregatePpdu<'id, Caps>, ResponseSnr, ResponseSnr, NoDenial>;
 
 /// How a single of this device ended.
-type TxSingleOutcome = SingleOutcome<MacAckSnr, NoDenial>;
+type TxSingleOutcome = SingleOutcome<ResponseSnr, NoDenial>;
 
 /// How an aggregate of this device ended.
-type TxAggregateOutcome = AggregateOutcome<MacAckSnr, NoDenial>;
+type TxAggregateOutcome = AggregateOutcome<ResponseSnr, NoDenial>;
 
 /// The BlockAck's window: its starting sequence number and its bitmap.
 fn report(block_ack: MacTxBlockAck) -> BlockAckReport {
@@ -185,12 +216,12 @@ fn report(block_ack: MacTxBlockAck) -> BlockAckReport {
 }
 
 /// The BlockAck that answered a single, if one came.
-fn answered(completion: &MacTxBlockAckCompletion) -> Option<SingleResponse<MacAckSnr>> {
+fn answered(completion: &MacTxBlockAckCompletion) -> Option<SingleResponse<ResponseSnr>> {
     completion
         .block_ack
         .map(|block_ack| SingleResponse::BlockAck {
             report: report(block_ack),
-            ack: completion.tx.ack_snr(),
+            ack: ResponseSnr(completion.tx.ack_snr()),
         })
 }
 
@@ -581,8 +612,8 @@ where
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    type Ack = MacAckSnr;
-    type BlockAck = MacAckSnr;
+    type Ack = ResponseSnr;
+    type BlockAck = ResponseSnr;
     type Denial = NoDenial;
     type Memory = TxRoom<B, PLACE, BYTES>;
     type Laid = TxLaid<BYTES>;
@@ -1070,7 +1101,7 @@ fn read(tx: &MacTxCompletionObservation) -> Read {
 /// it solicited, if one came.
 fn outcome(
     is: EndIs,
-    response: Option<SingleResponse<MacAckSnr>>,
+    response: Option<SingleResponse<ResponseSnr>>,
     rate: PhyRate,
 ) -> TxSingleOutcome {
     TxOutcome::Ended(match is {
@@ -1103,7 +1134,7 @@ fn aggregate_outcome(
             Some(block_ack) => AggregateEnd::Delivered {
                 air: once(rate),
                 report: report(block_ack),
-                ack: completion.tx.ack_snr(),
+                ack: ResponseSnr(completion.tx.ack_snr()),
             },
             None => AggregateEnd::AckTimeout(once(rate)),
         },
@@ -1142,7 +1173,7 @@ where
                             ),
                             TxResponse::Ack => {
                                 let tx = mac.take_tx_completion(completed);
-                                (tx, Some(SingleResponse::Ack(tx.ack_snr())))
+                                (tx, Some(SingleResponse::Ack(ResponseSnr(tx.ack_snr()))))
                             }
                             TxResponse::BlockAck => {
                                 let completion = mac.take_block_ack_completion(completed);

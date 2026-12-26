@@ -12,6 +12,7 @@
 //! so each command has come to what it comes to.
 
 use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, Retired, RoomsHome, TxTypes};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 
 use super::access_point::{AccessPointEnd, AccessPointTickets, EmptyBssRoom, bss_ends};
 use super::keys::EmptyKeyRoom;
@@ -128,11 +129,12 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> GivesBack for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+> GivesBack for StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     type End = StationEnd<T, (), P::Caps>;
     type Room = EmptyKeyRoom;
@@ -148,12 +150,14 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> GivesBack for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+> GivesBack
+    for AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     type End = AccessPointEnd<T, P::Caps, CLIENTS>;
     type Room = AccessPointRoom<P::Caps>;
@@ -172,6 +176,7 @@ impl<
     P: ReceivePort<'id> + TxTypes,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -184,6 +189,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,

@@ -4,11 +4,15 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Width};
+use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
+
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, KeyRoom, Keyed, PeerKey};
 use super::radio::{Air, Leaves, Radio, Stay, Stays};
+use super::rates::{Minted, width_now};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
@@ -17,10 +21,9 @@ use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
-    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PlanRates, Query, QueueId,
+    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
-    Starting, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_own,
-    withdraw_queue,
+    Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_own, withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
@@ -29,7 +32,8 @@ use crate::own::{
     Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
 };
 use crate::plane::{
-    Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, transmissions,
+    Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, RateLesson,
+    Starting,
 };
 use crate::queues::{CONTENDERS, QueueSet, TxList, TxQueues};
 use crate::record::{
@@ -64,6 +68,7 @@ pub struct Part<
     'id,
     P: ReceivePort<'id>,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -73,8 +78,10 @@ pub struct Part<
     /// Its own address, which changes while the radio is stopped alone, all the
     /// installation's together ([`Parts::addresses`]).
     pub(super) own: IndividualAddress,
+    /// What the rate controller of each peer is made with.
+    pub(super) rates: Pace::Config,
     /// The data plane: the BSS and each peer, with all that its link is.
-    pub(super) plane: DataPlane<'r, P::Caps, Kept, I, COUNT>,
+    pub(super) plane: DataPlane<'r, P::Caps, Kept<Pace>, I, COUNT>,
     /// The peers' pairwise key places, each with the write that waits for its
     /// peer's air.
     pub(super) keys: [Occupied<'r, PeerKey<'id, I>>; COUNT],
@@ -117,14 +124,15 @@ pub struct PartRoom<
     'id,
     P: ReceivePort<'id>,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 > {
-    part: MaybeUninit<Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
-    peers: PlaneRoom<Kept, COUNT>,
+    part: MaybeUninit<Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+    peers: PlaneRoom<Kept<Pace>, COUNT>,
     keys: [MaybeUninit<PeerKey<'id, I>>; COUNT],
     groups: [MaybeUninit<GroupPlace<'id, I, GroupKey>>; GROUPS],
     agreements: AgreementsRoom<'id, I, P::Caps, P::Held, COUNT, AGREEMENTS, STAGING, WINDOW>,
@@ -135,14 +143,15 @@ impl<
     'id,
     P: ReceivePort<'id>,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Roomed for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+> Roomed for Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
-    type Room = PartRoom<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>;
+    type Room = PartRoom<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>;
     const EMPTY: Self::Room = PartRoom {
         part: MaybeUninit::uninit(),
         peers: PlaneRoom::EMPTY,
@@ -188,12 +197,13 @@ impl<
     'id: 'r,
     P: ReceivePort<'id>,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+> Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     /// The part of its interface's `rights`, at rest, at `own`, its tables made in `room`.
     // Of its own, so that the frames of an engine's making do not add up in one.
@@ -201,13 +211,14 @@ impl<
     pub(super) fn new(
         room: &'r mut RoomOf<Self>,
         own: IndividualAddress,
-        interface: InterfacePolicy<P::Caps>,
+        interface: PolicyOf<P::Caps, Pace>,
         rights: InterfaceRights<'id, I, COUNT, GROUPS, AGREEMENTS>,
         gap: Duration,
     ) -> Occupied<'r, Self> {
         let InterfacePolicy {
             bss,
             agreements: share,
+            rates,
         } = interface;
         let InterfaceRights {
             pairwise,
@@ -227,6 +238,7 @@ impl<
             part,
             Self {
                 own,
+                rates,
                 plane: DataPlane::new(peers, bss),
                 keys: PairwiseSlot::onto(pairwise, keys.each_mut(), |place, slot| {
                     Occupied::fill(place, PeerKey::new(slot))
@@ -282,13 +294,14 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 > HasClientLane<'r, T, P::Block, P::Caps, CLIENTS>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+    for AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     fn lane(&mut self) -> &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS> {
         &mut self.2
@@ -301,6 +314,7 @@ impl<
     P: ReceivePort<'id> + TxTypes,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -313,6 +327,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -353,6 +368,12 @@ pub enum LastPlace {
 /// A part, as a view of it is typed: how it names its peers.
 pub trait Interface {
     type Peer: Copy;
+}
+
+/// What the chains' starts of a pass ask for beside their rates.
+pub struct Turns<'a, D> {
+    pub now: Instant,
+    pub draws: &'a mut D,
 }
 
 /// The parts of a radio that have the part `M`.
@@ -515,31 +536,28 @@ pub trait Parts<
     /// Publish the frames at the head of `queue`, or withdraw a head that is not to go any
     /// more ([`DataPlane::attempt`]). What it does of a poll's answer the client's state
     /// follows.
-    fn attempt<R, E, D>(
+    fn attempt<E, D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
         queue: QueueId<PEERS>,
         form: Form,
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         events: &mut E,
     ) -> Attempt
     where
-        R: PlanRates<'id, P::Caps, PEERS>,
         E: EventSink<DataEvent>,
         D: BackoffSource;
 
     /// Settle the first chain the port ended, by the BSS and the link of the part its queue
     /// is of ([`DataPlane::completed`]).
-    fn completed<R, E>(
+    fn completed<E>(
         &mut self,
         port: &mut P,
         now: Instant,
-        rates: &mut R,
         events: &mut E,
     ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, PEERS>>
     where
-        R: PlanRates<'id, P::Caps, PEERS>,
         E: EventSink<DataEvent>;
 
     /// Write `peer`'s key that waits, once its air is quiet: what was written last. `None` when
@@ -634,16 +652,15 @@ pub trait Parts<
     /// Publish what the interfaces wrote themselves, behind the open gate. Of an access point
     /// nothing goes before the group's frames behind a DTIM beacon. `more` says whether data waits
     /// for a client.
-    fn publish_own<R, D>(
+    fn publish_own<D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         turn: OwnTurn,
         more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
-        R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource;
 
     /// How what the interface of `role` wrote settles.
@@ -915,17 +932,16 @@ macro_rules! of_one_part {
             );
         }
 
-        fn attempt<R, E, D>(
+        fn attempt<E, D>(
             &mut self,
             port: &mut P,
             gate: &OpenGate<'_, 'id>,
             queue: QueueId<$peers>,
             form: Form,
-            starting: &mut Starting<'_, R, D>,
+            starting: &mut Turns<'_, D>,
             events: &mut E,
         ) -> Attempt
         where
-            R: PlanRates<'id, P::Caps, $peers>,
             E: EventSink<DataEvent>,
             D: BackoffSource,
         {
@@ -937,12 +953,19 @@ macro_rules! of_one_part {
                     let key = own.index().entry(&part.keys).installed();
                     let order = Order { form, key };
                     let mut given = part.goes_behind(port, queue);
+                    let Some(mut rates) = part.minted(own, port) else {
+                        return Attempt::Waits;
+                    };
                     let did = part.plane.attempt(
                         port,
                         gate,
                         queue,
                         (order, given.as_mut()),
-                        starting,
+                        &mut Starting {
+                            now: starting.now,
+                            rates: &mut rates,
+                            draws: &mut *starting.draws,
+                        },
                         events,
                     );
                     if let Some(given) = given {
@@ -971,17 +994,16 @@ macro_rules! of_one_part {
             )
         }
 
-        fn completed<R, E>(
+        fn completed<E>(
             &mut self,
             port: &mut P,
             now: Instant,
-            rates: &mut R,
             events: &mut E,
         ) -> Option<Settled<P::Ack, P::BlockAck, P::Denial, $peers>>
         where
-            R: PlanRates<'id, P::Caps, $peers>,
             E: EventSink<DataEvent>,
         {
+            let width = width_now(port);
             let parts = &*self;
             let settled = settle_one(
                 port,
@@ -1005,7 +1027,7 @@ macro_rules! of_one_part {
                     $at!(
                         parts,
                         plan.queue.peer(),
-                        |_part, _own| transmissions(rates, plan),
+                        |part, own| part.transmissions(own, width),
                         // It goes on the air once.
                         |_ap, _group| 1
                     )
@@ -1031,6 +1053,9 @@ macro_rules! of_one_part {
                     part.plane
                         .settled(own.queue(queue.tid()), &ended, port, events);
                     part.own_came(ended.given);
+                    if let Some(lesson) = ended.lesson {
+                        part.learns(own, lesson, now);
+                    }
                     // What answered a poll was delivered or given up.
                     if ended.kept == 0 || ended.delivered != 0 {
                         part.answered(own, queue.tid());
@@ -1167,6 +1192,7 @@ fn radio_is_of<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const GROUPS: usize,
@@ -1176,7 +1202,7 @@ fn radio_is_of<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    access_point: &mut Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     of_the_group: &mut GroupPeer<'id, P, GROUPS>,
     lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     (leaves, stay): (Option<&Leaves>, Stay),
@@ -1200,6 +1226,7 @@ fn beat_of<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const GROUPS: usize,
@@ -1209,7 +1236,7 @@ fn beat_of<
     const BYTES: usize,
     const FRAMES: usize,
 >(
-    access_point: &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    access_point: &mut Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     of_the_group: &mut GroupPeer<'id, P, GROUPS>,
     lane: &mut AccessPointLane<'r, T, P::Block, P::Caps, CLIENTS>,
     port: &mut P,
@@ -1221,23 +1248,24 @@ fn beat_of<
     else {
         return;
     };
-    let waits = |part: &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
-                 port: &P| {
-        let mut waiting = ApWaiting::NONE;
-        for client in Client::<CLIENTS>::every() {
-            let data = more_than(queues, port, client.peer(), 0);
-            if part.sleeps(client)
-                && either(part.reply_waits(client), data) == BufferedTraffic::Buffered
-            {
-                waiting.mark(client.index().widen());
+    let waits =
+        |part: &Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+         port: &P| {
+            let mut waiting = ApWaiting::NONE;
+            for client in Client::<CLIENTS>::every() {
+                let data = more_than(queues, port, client.peer(), 0);
+                if part.sleeps(client)
+                    && either(part.reply_waits(client), data) == BufferedTraffic::Buffered
+                {
+                    waiting.mark(client.index().widen());
+                }
             }
-        }
-        waiting
-    };
+            waiting
+        };
     let group = QueueId::new(names::group(), GROUP_TID);
     let announces = &*of_the_group;
     let announced =
-        |part: &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+        |part: &Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
          port: &P| {
             announces.traffic(part.sleeper(), more_than(queues, port, group.peer(), 0))
         };
@@ -1254,13 +1282,14 @@ pub type StationParts<
     'r,
     'id,
     P,
+    Pace,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = (
-    Occupied<'r, Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
 );
 
@@ -1271,6 +1300,7 @@ pub type AccessPointParts<
     'r,
     'id,
     P,
+    Pace,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
@@ -1278,7 +1308,7 @@ pub type AccessPointParts<
     const WINDOW: usize = RX_BLOCK_ACK_WINDOW,
     T = (),
 > = (
-    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
+    Occupied<'r, Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     Occupied<
         'r,
@@ -1291,6 +1321,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, 1, BYTES, FRAMES>,
     T,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
@@ -1298,7 +1329,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
 > Parts<'id, P, 1, BYTES, FRAMES, STAGING>
-    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+    for StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1355,16 +1386,15 @@ where
         self.0.write_own(port, now);
     }
 
-    fn publish_own<R, D>(
+    fn publish_own<D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         turn: OwnTurn,
         more: &impl Fn(&P, Peer<1>) -> BufferedTraffic,
     ) -> Publishing
     where
-        R: PlanRates<'id, P::Caps, 1>,
         D: BackoffSource,
     {
         self.0.publish_own(port, gate, starting, (turn, None), more)
@@ -1458,6 +1488,7 @@ impl<
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const GROUPS: usize,
@@ -1467,7 +1498,7 @@ impl<
     const BYTES: usize,
     const FRAMES: usize,
 > Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+    for AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 where
     P::Ack: Copy,
     P::BlockAck: Copy,
@@ -1529,16 +1560,15 @@ where
         self.0.write_own(port, now);
     }
 
-    fn publish_own<R, D>(
+    fn publish_own<D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         turn: OwnTurn,
         more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
-        R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
         // The group's frames go first, but for a beacon.
@@ -1660,6 +1690,7 @@ pub type Both<
     'r,
     'id,
     P,
+    Pace,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -1670,8 +1701,11 @@ pub type Both<
     T = (),
     A = (),
 > = (
-    Occupied<'r, Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>>,
-    Occupied<'r, Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
+    Occupied<
+        'r,
+        Part<'r, 'id, P, Station, Pace, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>,
+    >,
+    Occupied<'r, Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>,
     Occupied<'r, GroupPeer<'id, P, GROUPS>>,
     StationLane<T, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     Occupied<
@@ -1688,6 +1722,7 @@ impl<
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const PEERS: usize,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
@@ -1703,6 +1738,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -1788,16 +1824,15 @@ where
         self.1.write_own(port, now);
     }
 
-    fn publish_own<R, D>(
+    fn publish_own<D>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         turn: OwnTurn,
         more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
-        R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
         if turn == OwnTurn::Beacon {
@@ -1974,12 +2009,13 @@ impl<
     'id: 'r,
     P: ReceivePort<'id>,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Interface for Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+> Interface for Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
     type Peer = PeerOf<I, COUNT>;
 }
@@ -1989,21 +2025,24 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+> Has<Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
+    for AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
-    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
+    fn part(
+        &self,
+    ) -> &Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &self.0
     }
 
     fn part_mut(
         &mut self,
-    ) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
+    ) -> &mut Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &mut self.0
     }
 }
@@ -2013,13 +2052,14 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 > Has<GroupPeer<'id, P, GROUPS>>
-    for AccessPointParts<'r, 'id, P, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+    for AccessPointParts<'r, 'id, P, Pace, CLIENTS, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     fn part(&self) -> &GroupPeer<'id, P, GROUPS> {
         &self.1
@@ -2036,6 +2076,7 @@ impl<
     P: ReceivePort<'id> + TxTypes,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -2048,6 +2089,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -2073,12 +2115,13 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
 > HasLane<T, P::Block, P::Caps>
-    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+    for StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
     fn lane(&mut self) -> &mut StationLane<T, P::Block, P::Caps> {
         &mut self.1
@@ -2091,6 +2134,7 @@ impl<
     P: ReceivePort<'id> + TxTypes,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -2103,6 +2147,7 @@ impl<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -2124,20 +2169,21 @@ impl<
     'id: 'r,
     P: ReceivePort<'id> + TxTypes,
     T,
+    Pace: RateControl,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
-    for StationParts<'r, 'id, P, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
+> Has<Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>>
+    for StationParts<'r, 'id, P, Pace, GROUPS, AGREEMENTS, STAGING, WINDOW, T>
 {
-    fn part(&self) -> &Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
+    fn part(&self) -> &Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         &self.0
     }
 
     fn part_mut(
         &mut self,
-    ) -> &mut Part<'r, 'id, P, Station, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
+    ) -> &mut Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         &mut self.0
     }
 }
@@ -2148,6 +2194,7 @@ impl<
     P: ReceivePort<'id> + TxTypes,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -2155,11 +2202,12 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>>
+> Has<Part<'r, 'id, P, Station, Pace, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>>
     for Both<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -2173,13 +2221,14 @@ impl<
 {
     fn part(
         &self,
-    ) -> &Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW> {
+    ) -> &Part<'r, 'id, P, Station, Pace, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>
+    {
         &self.0
     }
 
     fn part_mut(
         &mut self,
-    ) -> &mut Part<'r, 'id, P, Station, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>
+    ) -> &mut Part<'r, 'id, P, Station, Pace, 1, STATION_GROUPS, STATION_AGREEMENTS, STAGING, WINDOW>
     {
         &mut self.0
     }
@@ -2191,6 +2240,7 @@ impl<
     P: ReceivePort<'id> + TxTypes,
     T,
     A: AccessPointTickets,
+    Pace: RateControl,
     const CLIENTS: usize,
     const STATION_GROUPS: usize,
     const STATION_AGREEMENTS: usize,
@@ -2198,11 +2248,12 @@ impl<
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Has<Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
+> Has<Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>>
     for Both<
         'r,
         'id,
         P,
+        Pace,
         CLIENTS,
         STATION_GROUPS,
         STATION_AGREEMENTS,
@@ -2214,13 +2265,15 @@ impl<
         A,
     >
 {
-    fn part(&self) -> &Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
+    fn part(
+        &self,
+    ) -> &Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &self.1
     }
 
     fn part_mut(
         &mut self,
-    ) -> &mut Part<'r, 'id, P, AccessPoint, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
+    ) -> &mut Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW> {
         &mut self.1
     }
 }
@@ -2230,17 +2283,54 @@ impl<
     'id: 'r,
     P: ReceivePort<'id>,
     I: Commanding,
+    Pace: RateControl,
     const COUNT: usize,
     const GROUPS: usize,
     const AGREEMENTS: usize,
     const STAGING: usize,
     const WINDOW: usize,
-> Part<'r, 'id, P, I, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+> Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
+    /// The rates of `peer`'s next publication; `None` without a link.
+    fn minted(&self, peer: PeerOf<I, COUNT>, port: &P) -> Option<Minted<'id, P::Caps>>
+    where
+        P: PortRates<'id>,
+    {
+        let kept = &self.plane.linked(peer)?.kept;
+        Minted::of(port, &kept.rates, kept.slowest)
+    }
+
+    /// How often a frame of `peer`'s goes alone, by its controller's plan `width` wide.
+    fn transmissions(&self, peer: PeerOf<I, COUNT>, width: Width) -> u16 {
+        self.plane
+            .linked(peer)
+            .map_or(0, |linked| linked.kept.rates.alone(width).transmissions())
+    }
+
+    /// What an end of `peer`'s data teaches its controller.
+    fn learns<A: AckSnr, B: BlockAckSnr, D>(
+        &mut self,
+        peer: PeerOf<I, COUNT>,
+        lesson: RateLesson<A, B, D>,
+        now: Instant,
+    ) {
+        let Some(linked) = self.plane.linked_mut(peer) else {
+            return;
+        };
+        let rates = &mut linked.kept.rates;
+        match lesson {
+            RateLesson::Single(outcome) => rates.alone_settled(now, &outcome),
+            RateLesson::Aggregate { tally, outcome } => {
+                rates.aggregate_settled(now, tally, &outcome);
+            }
+        }
+    }
+
     /// Who sends to the interface.
     pub(super) fn links(
         &mut self,
-    ) -> Links<'_, 'r, 'id, I, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW> {
+    ) -> Links<'_, 'r, 'id, I, Pace, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
+    {
         let Self {
             own,
             plane,
@@ -2412,7 +2502,8 @@ impl<
     /// Whether the data of `peer`, a client, goes, and it sleeps: what waits for it is told in the
     /// TIM.
     pub(super) fn sleeps(&self, peer: PeerOf<I, COUNT>) -> bool {
-        let goes = |kept: &Kept| kept.carriage == Carriage::Carrying && kept.sleep != Sleep::Awake;
+        let goes =
+            |kept: &Kept<Pace>| kept.carriage == Carriage::Carrying && kept.sleep != Sleep::Awake;
         self.plane
             .linked(peer)
             .is_some_and(|linked| goes(&linked.kept))
@@ -3063,17 +3154,16 @@ impl<
     /// Publish what the interface wrote itself, one frame at most, when its hardware queue is free
     /// and `turn` is the frame's; none of the category `but`. `more` says whether data waits for a
     /// peer.
-    fn publish_own<R, D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    fn publish_own<D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,
-        starting: &mut Starting<'_, R, D>,
+        starting: &mut Turns<'_, D>,
         (turn, but): (OwnTurn, Option<WmmAccessCategory>),
         more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) -> Publishing
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-        R: PlanRates<'id, P::Caps, PEERS>,
         D: BackoffSource,
     {
         self.look(port, starting.now);

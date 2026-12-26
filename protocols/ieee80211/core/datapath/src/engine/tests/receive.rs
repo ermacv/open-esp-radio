@@ -3845,7 +3845,7 @@ fn a_client_without_qos_is_declined() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         unlink(engine, &mut around);
         let mut plain = client_link(CLIENT_A);
-        plain.data.header = DataHeaderTemplate::to_client(
+        plain.link.header = DataHeaderTemplate::to_client(
             IndividualAddress::new(Eui48::new(CLIENT_A)).unwrap(),
             access_point_address(),
             PeerQos::NonQos,
@@ -3904,7 +3904,7 @@ fn unlink<'id>(
 fn relink<'id>(
     engine: &mut ApEngine<'_, 'id, 2, 3, 8>,
     around: &mut Around<'id, AccessPointModel<2>>,
-    link: NewLink,
+    link: ClientLink,
 ) {
     let mut flowing = ap_flowing(engine);
     let PeerPlace::Free(free) = flowing.client(Client::new(0).unwrap()) else {

@@ -5,24 +5,27 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Waker};
+use oer_protocols_ieee80211_contracts_lower_mac::PhyRate;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, Channel, ChannelWidth, ManagementTxPlan, PortPools, PortRate,
-    RegulatedChannel, RetryPlan, RxMetadata, Signal, SupportedChannel, TxPort,
+    BackoffDraw, BackoffSource, Channel, ChannelWidth, ManagementTxPlan, PortPools,
+    RegulatedChannel, RxMetadata, Signal, SupportedChannel, TxPort,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd, FrameGoes,
-    FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, Rates, ReceivePolicy, Rest, Room,
+    FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, ReceivePolicy, Rest, Room,
     STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn, Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
-use oer_protocols_ieee80211_core_datapath::plane::{AggregateRates, BssData, PpduPlan, RateLesson};
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, BankShare};
@@ -37,7 +40,6 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindo
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_radio_contracts_installation::Mint;
 
@@ -47,6 +49,7 @@ type StationEngine<'r, 'id, 'lane> = EngineOfStation<
     'r,
     'id,
     Port<'id>,
+    OneRate,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -87,28 +90,6 @@ impl Sends<ModelRoom, 1, MSDU> for Nobody {
     }
 }
 
-impl<'id> Rates<'id, ModelCaps> for Nobody {
-    fn single<const PEERS: usize>(
-        &mut self,
-        _: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
-        panic!("no data goes");
-    }
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        _: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, ModelCaps>> {
-        None
-    }
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _: Peer<PEERS>,
-        _: RateLesson<A, B, D>,
-        _: Instant,
-    ) {
-    }
-}
-
 /// One ticket is enough for who reads a unit as it comes.
 type Desk = UnitDesk<(), 1>;
 
@@ -137,7 +118,7 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
 }
 
 /// What a section is lent beside the port: nobody but a controller.
-type Section<'t, 'id> = Turn<'t, Port<'id>, (Nobody, Nobody, (), Unread, Nobody)>;
+type Section<'t, 'id> = Turn<'t, Port<'id>, (Nobody, (), Unread, Nobody)>;
 
 impl BackoffSource for Nobody {
     fn draw(&mut self) -> BackoffDraw {
@@ -197,6 +178,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         InterfacePolicy {
                             bss: BssData::unknown(),
                             agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                            rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                         },
                     ),
                     install.data,
@@ -231,7 +213,6 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                 let mut turn = Section {
                     port: &mut port,
                     network: &mut Nobody,
-                    rates: &mut Nobody,
                     events: &mut (),
                     told: &mut Unread { desk: desk() },
                     draws: &mut Nobody,

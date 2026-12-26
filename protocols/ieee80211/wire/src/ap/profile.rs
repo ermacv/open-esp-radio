@@ -45,13 +45,6 @@ impl LegacyRates {
     pub const fn extended(&self) -> &[u8; 4] {
         &self.extended
     }
-
-    pub fn supports(&self, rate_500kbps: u8) -> bool {
-        self.supported
-            .iter()
-            .chain(self.extended.iter())
-            .any(|encoded| SupportedRate::from_bytes([*encoded]).rate() == rate_500kbps)
-    }
 }
 
 /// The channel of a BSS an [`Advertisement`] can be sent on: the proof that

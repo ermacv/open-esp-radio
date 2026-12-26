@@ -59,7 +59,7 @@ use oer_soc_espressif_family_platform_runtime::{Name, name};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, Chain};
 
-use crate::ends::Net;
+use crate::ends::{Net, Steady};
 use crate::image::OfPort;
 use crate::role::{Engine, Layout, PEERS};
 
@@ -253,8 +253,8 @@ type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
 static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
 pub(crate) const AIR_OCTETS: usize = size_of::<Air<'static>>();
-/// The network that the engine serves.
-static NET: Place<OfNet, MaybeUninit<Net>> = Place::new(MaybeUninit::uninit());
+/// The network that the engine serves, and what its links' rates go by.
+static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::uninit());
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
 
@@ -301,7 +301,7 @@ pub(crate) struct Memory {
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) port: &'static mut Ground<PORT_OCTETS>,
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
-    pub(crate) net: &'static mut MaybeUninit<Net>,
+    pub(crate) net: &'static mut MaybeUninit<(Net, Steady)>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
 }

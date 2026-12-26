@@ -8,7 +8,6 @@
 //! integrator's policy: the Espressif controller of
 //! `oer-soc-espressif-family-radio-ieee80211-policy::rate_control` adapts as the vendor does.
 
-use core::mem::MaybeUninit;
 use core::num::NonZeroU16;
 
 use oer_portable_time_values::Instant;
@@ -145,21 +144,22 @@ pub enum SoundingReport {
 ///     control.aggregate_ended(now, tally, snr);
 /// }
 /// ```
-pub trait RateControl: Sized {
+pub trait RateControl: Sized + 'static {
     /// What the integrator configures every peer's controller with.
     type Config: Copy;
 
-    /// The controller of `peer`, made in its place, over a port that sends `port`,
-    /// whose signal over the noise floor
+    /// The controller of `peer`, over a port that sends `port`, whose signal over the noise floor
     /// was `link_metric` in the frame that made the link (the station's Association
     /// Response, or the access point's Association Request).
-    fn place<'c>(
-        slot: &'c mut MaybeUninit<Self>,
+    ///
+    /// It is a value: who holds the link has it as a part of that, and there is no place for it
+    /// before the link is there.
+    fn new(
         config: Self::Config,
         peer: &RatePeer,
         port: &RateSupport,
         link_metric: LinkMetric,
-    ) -> &'c mut Self;
+    ) -> Self;
 
     /// The plan of a data MPDU sent alone, `width` wide at the most.
     fn alone(&self, width: Width) -> RetryPlan<PhyRate>;
@@ -227,6 +227,55 @@ const fn measured(sample: SnrSample) -> Option<Snr> {
         SnrSample::Measured(snr) => Some(snr),
         SnrSample::Unmeasured => None,
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+use oer_protocols_ieee80211_contracts_lower_mac::{Protection, RetryStage};
+
+/// The controller of a test that has no question about rates: everything goes at the rate it was
+/// made with, once.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, Debug)]
+pub struct OneRate(PhyRate);
+
+#[cfg(any(test, feature = "test-support"))]
+impl OneRate {
+    /// A peer without HT, of the rates 6 and 24 Mb/s: always one.
+    pub fn peer() -> Option<RatePeer> {
+        Some(RatePeer {
+            legacy_rates: NegotiatedLegacyRates::from_rate_elements(&[12, 48], &[])?,
+            format: PeerFormat::NonHt,
+        })
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl RateControl for OneRate {
+    type Config = PhyRate;
+
+    fn new(rate: PhyRate, _: &RatePeer, _: &RateSupport, _: LinkMetric) -> Self {
+        Self(rate)
+    }
+
+    fn alone(&self, _: Width) -> RetryPlan<PhyRate> {
+        RetryPlan::new(RetryStage {
+            rate: self.0,
+            transmissions: core::num::NonZeroU8::MIN,
+            protection: Protection::None,
+        })
+    }
+
+    fn aggregate(&self, _: Width) -> PhyRate {
+        self.0
+    }
+
+    fn report(&self) -> SoundingReport {
+        SoundingReport::Ofdm6M
+    }
+
+    fn alone_ended(&mut self, _: Instant, _: NonZeroU16, _: MpduOutcome, _: Option<Snr>) {}
+
+    fn aggregate_ended(&mut self, _: Instant, _: BlockAckTally, _: Option<Snr>) {}
 }
 
 #[cfg(test)]

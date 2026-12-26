@@ -1,4 +1,5 @@
 #![no_std]
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_core_datapath::engine::{Client, EngineOfBoth};
 use oer_protocols_ieee80211_core_datapath::queues::{TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -10,6 +11,7 @@ use oer_protocols_ieee80211_testing_model::{
 pub type Both<'r, 'id> = EngineOfBoth<
     'r, 'id,
     ModelPort<'id, StationAccessPointModel<2>, MODEL_PLACES, Frame, TxList<4>>,
+    OneRate,
     4,
     2,
     8,

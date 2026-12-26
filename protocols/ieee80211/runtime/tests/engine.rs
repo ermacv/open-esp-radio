@@ -4,9 +4,12 @@
 
 use core::cell::Cell;
 use core::mem::MaybeUninit;
-use core::num::NonZeroU8;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
+use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use std::collections::VecDeque;
 
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
@@ -22,14 +25,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::life::Released;
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow, InterfaceProtection, PhyRate,
-    PortPools, PortRate, PortRates, Protection, RegulatedChannel, Retired, RetryPlan, RetryStage,
-    RetuneCause, RoomsHome, Running, RxMeta, RxMetadata, Signal, Station, StationReceive, Stopped,
-    SupportedChannel,
+    PortPools, RegulatedChannel, Retired, RetuneCause, RoomsHome, Running, RxMeta, RxMetadata,
+    Signal, Station, StationReceive, Stopped, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, CopyPermit, EngineData, EngineGate, EngineOfStation, FragmentContext,
-    InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, Rates, ReceivePolicy, ReceiveRule,
-    Rest, Room, RoomOf, StationLink, Told, Turn,
+    InterfacePolicy, LendPermit, NewLink, Part, Peer, PeerPlace, ReceivePolicy, ReceiveRule, Rest,
+    Room, RoomOf, StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::heard::{
@@ -37,9 +39,7 @@ use oer_protocols_ieee80211_core_datapath::heard::{
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
-use oer_protocols_ieee80211_core_datapath::plane::{
-    AggregateRates, BssData, PeerLink, PpduPlan, RateLesson,
-};
+use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{
@@ -76,6 +76,7 @@ type StationEngine<'r, 'id> = EngineOfStation<
     'r,
     'id,
     Port<'id>,
+    OneRate,
     8,
     MODEL_GROUPS,
     MODEL_AGREEMENTS,
@@ -85,8 +86,18 @@ type StationEngine<'r, 'id> = EngineOfStation<
     MODEL_PLACES,
     WINDOW,
 >;
-type StationPart<'r, 'id> =
-    Part<'r, 'id, Port<'id>, Station, 1, MODEL_GROUPS, MODEL_AGREEMENTS, MODEL_PLACES, WINDOW>;
+type StationPart<'r, 'id> = Part<
+    'r,
+    'id,
+    Port<'id>,
+    Station,
+    OneRate,
+    1,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MODEL_PLACES,
+    WINDOW,
+>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -207,35 +218,6 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
     }
 }
 
-/// One rate for every single; nothing aggregates.
-struct OneRate<'id>(PortRate<'id, ModelCaps>);
-
-impl<'id> Rates<'id, ModelCaps> for OneRate<'id> {
-    fn single<const PEERS: usize>(
-        &mut self,
-        _plan: PpduPlan<PEERS>,
-    ) -> RetryPlan<PortRate<'id, ModelCaps>> {
-        RetryPlan::new(RetryStage {
-            rate: self.0,
-            transmissions: NonZeroU8::MIN,
-            protection: Protection::None,
-        })
-    }
-    fn aggregate<const PEERS: usize>(
-        &mut self,
-        _plan: PpduPlan<PEERS>,
-    ) -> Option<AggregateRates<'id, ModelCaps>> {
-        None
-    }
-    fn learn<A: Copy, B: Copy, D: Copy, const PEERS: usize>(
-        &mut self,
-        _peer: Peer<PEERS>,
-        _lesson: RateLesson<A, B, D>,
-        _now: Instant,
-    ) {
-    }
-}
-
 struct NoDraw;
 
 impl BackoffSource for NoDraw {
@@ -301,7 +283,6 @@ enum Heard {
 struct Radio<'e, 'id> {
     engine: Occupied<'e, StationEngine<'e, 'id>>,
     net: Net,
-    rates: OneRate<'id>,
     events: Events,
     told: Controller,
     now: Instant,
@@ -313,7 +294,7 @@ struct Radio<'e, 'id> {
 }
 
 /// What a section is lent here.
-type Section<'t, 'id> = Turn<'t, Port<'id>, (Net, OneRate<'id>, Events, Controller, NoDraw)>;
+type Section<'t, 'id> = Turn<'t, Port<'id>, (Net, Events, Controller, NoDraw)>;
 
 /// A section's turn of `$radio` over `$port`.
 macro_rules! lent {
@@ -321,7 +302,6 @@ macro_rules! lent {
         &mut Section {
             port: $port,
             network: &mut $radio.net,
-            rates: &mut $radio.rates,
             events: &mut $radio.events,
             told: &mut $radio.told,
             draws: &mut NoDraw,
@@ -445,6 +425,10 @@ impl<'id> Radio<'_, 'id> {
             Some(address(OWN))
         );
         let link = StationLink {
+            rates: LinkRates {
+                peer: OneRate::peer().unwrap(),
+                metric: LinkMetric::new(Dbm::new(-40), Dbm::new(-95)),
+            },
             bss: BssData::unknown(),
             link: NewLink {
                 data: PeerLink {
@@ -552,7 +536,6 @@ fn running_on(
             for category in WmmAccessCategory::ALL {
                 port.set_air(category, Air::Hold);
             }
-            let rate = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
             let policy = ReceivePolicy {
                 late: LATE,
                 first: Duration::from_millis(60),
@@ -562,6 +545,7 @@ fn running_on(
             let interface = InterfacePolicy {
                 bss: BssData::unknown(),
                 agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
             };
             let engine = StationEngine::place(
                 ground.lay(),
@@ -581,7 +565,6 @@ fn running_on(
                     copy_room: 8,
                     ..Net::default()
                 },
-                rates: OneRate(rate),
                 events: Events::default(),
                 told: Controller::default(),
                 now: Instant::from_micros(1),
@@ -1187,7 +1170,6 @@ fn on_the_lane(
             for category in WmmAccessCategory::ALL {
                 port.set_air(category, Air::Ack);
             }
-            let rate = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M)).unwrap();
             let engine = StationEngine::place(
                 ground.lay(),
                 8,
@@ -1202,6 +1184,7 @@ fn on_the_lane(
                     InterfacePolicy {
                         bss: BssData::unknown(),
                         agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                        rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                     },
                 ),
                 install.data,
@@ -1214,7 +1197,6 @@ fn on_the_lane(
             let radio = Radio {
                 engine,
                 net: Net::default(),
-                rates: OneRate(rate),
                 events: Events::default(),
                 told: Controller::default(),
                 now: Instant::from_micros(1),

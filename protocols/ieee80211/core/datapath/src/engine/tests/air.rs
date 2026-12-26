@@ -160,7 +160,7 @@ fn a_client_whose_frames_miss_holds_nobody() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::uninit();
         let (engine, mut around) = access_point(run, &mut slot, 4);
-        super::lists::transmissions(&mut around, 3);
+        super::lists::transmissions(engine, 3);
         offer(engine, &mut around, CLIENT_A, UP0, 1..3);
         offer(engine, &mut around, CLIENT_B, UP0, 100..101);
         assert_eq!(laid(&around), [1, 2], "one publication is laid ahead, A's");

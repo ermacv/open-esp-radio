@@ -30,6 +30,7 @@ pub(super) type BothEngine<
     'r,
     'id,
     ModelPort<'id, Layout, P, Frame, TxList<PEERS>>,
+    Fixed,
     PEERS,
     2,
     LENT,
@@ -107,9 +108,9 @@ macro_rules! has_stopped {
 pub(super) use {flowing, has_stopped, linked, stop_one};
 
 /// Our access point's open link to `client`.
-fn own_client(client: [u8; 6]) -> NewLink {
+fn own_client(client: [u8; 6]) -> ClientLink {
     let mut link = client_link(client);
-    link.data.header = DataHeaderTemplate::to_client(
+    link.link.header = DataHeaderTemplate::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
         IndividualAddress::new(Eui48::new(OWN)).unwrap(),
         PeerQos::Qos,
@@ -611,12 +612,9 @@ fn the_stop_of_one_interfaces_data_leaves_the_others() {
             assert_eq!(tags(&around), [12]);
             assert_eq!(refused(engine), ended);
 
-            let lessons = around.rates.lessons;
+            let before = lessons(engine);
             ends(engine, &mut around, Air::Ack);
-            assert_eq!(
-                around.rates.lessons, lessons,
-                "an ended link's teaches nothing"
-            );
+            assert_eq!(lessons(engine), before, "an ended link's teaches nothing");
             for _ in 0..3 {
                 ends(engine, &mut around, Air::Ack);
             }
@@ -855,7 +853,7 @@ fn each_interface_contends_and_settles_by_its_own_set() {
             ..BssData::unknown()
         };
         let (engine, mut around, ..) = both_of(run, &mut slot, own_set);
-        super::lists::transmissions(&mut around, 8);
+        super::lists::transmissions(engine, 8);
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..2);
         offer(engine, &mut around, CLIENT_A, 101..102);
         // The station's misses, and goes again after the client's.
@@ -908,6 +906,7 @@ fn an_interfaces_peers_share_its_own_banks() {
             InterfacePolicy {
                 bss,
                 agreements: BankShare::new(1),
+                rates: (),
             },
         );
         let engine = held(BothEngine::place(

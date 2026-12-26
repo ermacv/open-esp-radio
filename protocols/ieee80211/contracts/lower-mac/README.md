@@ -189,7 +189,7 @@ other. A fact is a level: a poll takes nothing of it, it stands until the call t
 what it says, and none stands that no call can take. "The port needs a stop" falls as the stop
 is asked. The rates the port sends and aggregates at, checked once and branded by the
 installation, are `PortRates`' (`rate` gives a `PortRate`, `ampdu_rate` an
-`AmpduRate`): a rate policy is made of them, and the data engine asks for none.
+`AmpduRate`): the data engine mints by it what a peer's rate controller answers.
 
 ## The transmit side
 

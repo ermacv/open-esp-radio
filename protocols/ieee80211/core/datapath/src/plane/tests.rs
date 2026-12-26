@@ -10,6 +10,7 @@ use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleEnd, SingleResponse, Station,
     SupportedEdca, TxEstimate, TxOutcome, TxPort, TxResponse,
@@ -19,7 +20,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RetryStage, TransmitGate,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpPacketNumberStep;
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::BlockAckTally;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
+use oer_protocols_ieee80211_testing_model::ModelResponse;
 use oer_protocols_ieee80211_testing_model::{
     Air, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelCaps, Went,
 };
@@ -27,6 +31,7 @@ use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN};
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::{FrameControlFields, sequence_control},
@@ -95,6 +100,13 @@ fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
             management: oer_protocols_ieee80211_wire::frame::FrameProtection::Unprotected,
             sleeps: Duration::ZERO,
         },
+        rates: LinkRates {
+            peer: RatePeer {
+                legacy_rates: NegotiatedLegacyRates::from_rate_elements(&[12], &[]).unwrap(),
+                format: PeerFormat::NonHt,
+            },
+            metric: LinkMetric::new(Dbm::new(-50), Dbm::new(-95)),
+        },
     }
 }
 
@@ -150,7 +162,7 @@ impl<'id> PlanRates<'id, ModelCaps, 1> for Both<'id> {
 struct Outcome {
     tid: WmmUserPriority,
     cost: TxEstimate,
-    lesson: Option<RateLesson<(), (), ()>>,
+    lesson: Option<RateLesson<ModelResponse, ModelResponse, ()>>,
     bar: Option<(WmmUserPriority, SequenceNumber)>,
     /// An aggregate's acknowledged, dropped and retried frames, as its
     /// settlement told them.

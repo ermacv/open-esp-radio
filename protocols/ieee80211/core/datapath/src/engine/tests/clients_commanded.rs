@@ -4,7 +4,6 @@
 
 use super::sleep::{Beside, Two, polls, says};
 use super::*;
-use crate::plane::PeerLink;
 use core::num::NonZeroU8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPointReceive, ManagementTxPlan, ReceiveRule as Receives, SupportedFilter,
@@ -219,14 +218,14 @@ pub(super) fn keys() -> BssKeys {
 
 /// The link of `client`, protected.
 pub(super) fn protected(client: [u8; 6]) -> ClientRoom {
-    let mut link: PeerLink = client_link(client).data;
-    link.header = DataHeaderTemplate::to_client(
+    let mut link = client_link(client);
+    link.link.header = DataHeaderTemplate::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
         access_point_address(),
         PeerQos::Qos,
         LinkProtection::Ccmp,
     );
-    link.management = SEALED;
+    link.link.management = SEALED;
     Occupied::fill(leaked(), link)
 }
 

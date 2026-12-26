@@ -21,9 +21,9 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::TxPort as _;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, PhyRate, PortPools, PortRates as _, RadioPort, Released, Retired, RetuneFailed,
-    RetuneFailure, RetunePoll, Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll,
-    StopRight, Stopped as RadioStopped, SupportedChannel, TransmitGate,
+    Install, PortPools, RadioPort, Released, Retired, RetuneFailed, RetuneFailure, RetunePoll,
+    Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight,
+    Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Arrival, EngineGate, FrameEnd, Leaves, Peer, Rest as Owed, RxRefusals,
@@ -31,9 +31,6 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
-use oer_protocols_ieee80211_wire::phy::{
-    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
-};
 use oer_protocols_radio_contracts_installation::branded;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     KeeperOutcome,
@@ -56,11 +53,6 @@ use crate::role::{self, Engine, Layout, On};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
 const BOUND: Duration = Duration::from_secs(5);
-/// [`service::Rate::HtMcs7`].
-const HT: Option<HtRate> = match HtMcs::new(7) {
-    Some(mcs) => HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal),
-    None => None,
-};
 /// The time that a Probe Request leaves to its answer, above the answer's own.
 const BETWEEN_PROBES: Duration = Duration::from_millis(10);
 
@@ -227,20 +219,14 @@ async fn engine_over<'id, 'w>(
         lines,
         waits,
     } = over;
-    let ofdm = port.rate(PhyRate::Legacy(LegacyRate::Ofdm24M));
-    let ht = HT.and_then(|rate| port.rate(PhyRate::Ht(rate)));
-    let (Some(ofdm), Some(ht)) = (ofdm, ht) else {
-        // The channel carries both.
-        failed(work).await
-    };
-    let Some(mut engine) = role::place(ground.lay(), identity, data, gate) else {
+    let Some(mut engine) = role::place(ground.lay(), (identity, beside.rates), data, gate) else {
         // The factory's addresses are two stations'.
         failed(work).await
     };
     let mut radio = Radio {
         port,
         engine: &mut engine,
-        ends: Ends::new(*identity, [ofdm, ht], beside),
+        ends: Ends::new(*identity, beside),
         identity: *identity,
         owed: Owed::Event,
         refusals: RxRefusals::default(),
@@ -258,7 +244,7 @@ async fn engine_over<'id, 'w>(
 struct Radio<'a, 'r, 'e, 'p, 'id> {
     port: &'a mut ProbePort<'e, 'p, 'id>,
     engine: &'a mut Engine<'r, 'e, 'p, 'id>,
-    ends: Ends<'id>,
+    ends: Ends,
     identity: Identity,
     /// Whether the engine's intake owes a round.
     owed: Owed,
@@ -362,7 +348,7 @@ async fn live<'id, 'w>(
                         Answer::Moved(moved)
                     }
                     Command::SetRate(asked) => {
-                        radio.ends.rates.at = asked.rate;
+                        radio.ends.rates.at.set(asked.rate);
                         Answer::RateSet(RateSet::Set)
                     }
                     Command::Relay(asked) => Answer::Relays(match radio.relay(asked.over) {
@@ -733,7 +719,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Send the frames of `asked` to the group and wait until none is left. Nobody acknowledges
-    /// them, and the rate policy learns of none.
+    /// them, and no rate controller learns of one.
     async fn send_group(&mut self, asked: service::SendGroup, timer: &RadioTimer<'_>) -> GroupSent {
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
             return GroupSent::Refused(Refusal::Frames);
@@ -787,12 +773,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             let peer = role::numbered(at)?;
             self.ends.net.address(peer).ok_or(Refusal::NotLinked)?;
         }
-        self.ends.rates.settled = Settled::default();
+        self.ends.rates.settled.set(Settled::default());
         self.ends.losses.0 = 0;
-        self.ends.rates.attempts = match over {
+        self.ends.rates.attempts.set(match over {
             Queues::One => NonZeroU8::MIN,
             Queues::Two => const { NonZeroU8::new(service::ATTEMPTS).unwrap() },
-        };
+        });
         self.ends.net.relay(over);
         Ok(())
     }
@@ -812,12 +798,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 now.laid.get() == 0 && now.lent.get() == 0
             });
             if idle && let Some(of) = self.ends.net.relayed() {
-                self.ends.rates.attempts = NonZeroU8::MIN;
+                self.ends.rates.attempts.set(NonZeroU8::MIN);
                 return Relayed::Ended {
                     of,
                     settled: Settled {
                         lost: self.ends.losses.0,
-                        ..self.ends.rates.settled
+                        ..self.ends.rates.settled.get()
                     },
                 };
             }
@@ -879,7 +865,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             return Err(Refusal::NotLinked);
         }
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
-        self.ends.rates.settled = Settled::default();
+        self.ends.rates.settled.set(Settled::default());
         self.ends.losses.0 = 0;
         let mut offers = Offers::Due {
             number: asked.first,
@@ -895,7 +881,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             let passed = self.pass(timer, timer.wait_until(next)).await;
             let settled = Settled {
                 lost: self.ends.losses.0,
-                ..self.ends.rates.settled
+                ..self.ends.rates.settled.get()
             };
             if self.ends.net.received.needs_stop {
                 return Ok(Settling::NeedsStop(settled));
