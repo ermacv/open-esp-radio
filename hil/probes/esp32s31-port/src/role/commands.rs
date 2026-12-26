@@ -7,9 +7,11 @@ macro_rules! commands {
         use oer_portable_values_bounded::Index;
         use oer_protocols_ieee80211_contracts_lower_mac::InterfaceProtection;
         use oer_protocols_ieee80211_core_datapath::engine::{
-            KeyPlace, Peer, PeerPlace, ReceiveRule, Rest,
+            KeyPlace, NamePlace, Peer, PeerPlace, ReceiveRule, Rest,
         };
+        use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
         use oer_protocols_ieee80211_wire::security::Spp;
+        use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
         use super::{On, PEERS, individual, keys_home, new_key, protection};
 
@@ -95,6 +97,60 @@ macro_rules! commands {
             let mut turn = on.ends.turn(on.port, on.now);
             let (written, _) = installed.renew(new_key(room, address, renew.key), &mut turn);
             Ok(written)
+        }
+
+        /// Name the TID of the frames to peer `at`, for the number of the next: they wait until the
+        /// name's hold ends.
+        pub(crate) fn names(on: On<'_, '_, '_, '_, '_>, at: u8) -> Result<Rest, Refusal> {
+            let name = named(at)?;
+            let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+            let PeerPlace::Linked(mut linked) = peer(&mut data, name) else {
+                return Err(Refusal::NotLinked);
+            };
+            let NamePlace::Unnamed(unnamed) = linked.naming() else {
+                return Err(Refusal::StepFailed);
+            };
+            let mut turn = on.ends.turn(on.port, on.now);
+            unnamed
+                .name(crate::ends::PRIORITY, &mut turn)
+                .map_err(|_| Refusal::StepFailed)
+        }
+
+        /// The number of the next frame to peer `at`, once none of the last ones is out.
+        pub(crate) fn next(
+            on: On<'_, '_, '_, '_, '_>,
+            at: u8,
+        ) -> Result<Option<SequenceNumber>, Refusal> {
+            let name = named(at)?;
+            let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+            let PeerPlace::Linked(mut linked) = peer(&mut data, name) else {
+                return Err(Refusal::NotLinked);
+            };
+            Ok(match linked.naming() {
+                NamePlace::Named(named) => Some(named.number()),
+                NamePlace::Unnamed(_) | NamePlace::Draining(_) => None,
+            })
+        }
+
+        /// The name's hold ends: with an agreement of `window`, or without one.
+        pub(crate) fn unnames(
+            on: On<'_, '_, '_, '_, '_>,
+            at: u8,
+            window: Option<BlockAckWindow>,
+        ) -> Result<Rest, Refusal> {
+            let name = named(at)?;
+            let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+            let PeerPlace::Linked(mut linked) = peer(&mut data, name) else {
+                return Err(Refusal::NotLinked);
+            };
+            let NamePlace::Named(named) = linked.naming() else {
+                return Err(Refusal::StepFailed);
+            };
+            let mut turn = on.ends.turn(on.port, on.now);
+            Ok(match window {
+                Some(window) => named.tx_agreement(window, &mut turn),
+                None => named.release(&mut turn),
+            })
         }
 
         /// End the link of peer `at`, and with the interface's last one its receive rule.

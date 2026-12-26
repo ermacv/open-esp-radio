@@ -10,10 +10,10 @@ use core::{
 };
 
 use oer_hil_services_wifi_port::{
-    self as service, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join, Joined,
-    Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet, Received,
-    Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped, Taken,
-    TakenBack,
+    self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join,
+    Joined, Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet,
+    Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped,
+    Taken, TakenBack,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::exchange::Reply;
@@ -45,7 +45,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ends::{Beside, Ends, Net, PRIORITY};
+use crate::ends::{Beside, Ends, Granted, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{Air, Caps, ENGINE_OCTETS, Memory, PORT_OCTETS, ProbeParts, ProbePort};
@@ -324,6 +324,7 @@ async fn live<'id, 'w>(
                             Err(refusal) => Renewed::Refused(refusal),
                         })
                     }
+                    Command::Agree(asked) => Answer::Agreed(radio.agree(asked.at, timer).await),
                     Command::StartBss(asked) => {
                         Answer::BssStarted(match radio.start_bss(asked, timer.now()) {
                             Ok(()) => BssStarted::Started,
@@ -756,6 +757,66 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// Ask peer `at` for an agreement, and begin it as the peer grants it.
+    async fn agree(&mut self, at: u8, timer: &RadioTimer<'_>) -> Agreed {
+        match self.agrees(at, timer).await {
+            Ok(agreed) => agreed,
+            Err(refusal) => Agreed::Refused(refusal),
+        }
+    }
+
+    async fn agrees(&mut self, at: u8, timer: &RadioTimer<'_>) -> Result<Agreed, Refusal> {
+        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
+        let own = role::own(&self.identity, at);
+        let peer = self
+            .ends
+            .net
+            .address(role::numbered(at)?)
+            .ok_or(Refusal::NotLinked)?;
+        let before = ends();
+        let owed = role::names(self.on(timer.now()), at)?;
+        self.owed = self.owed.and(owed);
+        let first = loop {
+            if let Some(first) = role::next(self.on(timer.now()), at)? {
+                break first;
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return Ok(Agreed::Hung);
+            }
+        };
+        self.ends.told.granted = Granted::Waits;
+        let owed = role::asks(self.on(timer.now()), at, (own, peer), first)?;
+        self.owed = self.owed.and(owed);
+        let mut went = false;
+        let granted = loop {
+            let (owed, end) = role::asked(self.on(timer.now()));
+            self.owed = self.owed.and(owed);
+            went |= end.is_some();
+            // The answer may come before the end of the request is told.
+            let granted = self.ends.told.granted;
+            if went && !matches!(granted, Granted::Waits) {
+                break granted;
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                break Granted::Waits;
+            }
+        };
+        let window = match granted {
+            Granted::Window(window) => Some(window),
+            Granted::None | Granted::Waits => None,
+        };
+        let owed = role::unnames(self.on(timer.now()), at, window)?;
+        self.owed = self.owed.and(owed);
+        self.ends.rates.apart(ends().wrapping_sub(before));
+        Ok(match granted {
+            Granted::Window(window) => Agreed::Agreed {
+                window: window.get(),
+            },
+            Granted::None => Agreed::Declined,
+            Granted::Waits => Agreed::Hung,
+        })
+    }
+
     /// Put another key in the place of a peer's.
     fn renew(&mut self, renew: Renew, now: Instant) -> Result<(), Refusal> {
         let owed = role::renew(self.on(now), renew)?;
@@ -964,7 +1025,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             if self.ends.net.received.needs_stop {
                 return Ok(Settling::NeedsStop(settled));
             }
-            if settled.by_interrupt.saturating_add(settled.otherwise) >= chains {
+            if ended(&settled) >= chains {
                 return Ok(Settling::Settled(settled));
             }
             if let Passed::Command = passed
@@ -1066,6 +1127,16 @@ async fn failed(mut commands: &mut Work<Command, Answer, RadioNotify>) -> ! {
     }
 }
 
+/// The frames that `settled` is of: a frame a chain, and of aggregates those that nobody waits for
+/// any more.
+const fn ended(settled: &Settled) -> u16 {
+    if settled.aggregates == 0 {
+        settled.by_interrupt.saturating_add(settled.otherwise)
+    } else {
+        settled.acknowledged.saturating_add(settled.lost)
+    }
+}
+
 /// Two counts as one.
 const fn sum(one: &Settled, other: &Settled) -> Settled {
     Settled {
@@ -1076,6 +1147,12 @@ const fn sum(one: &Settled, other: &Settled) -> Settled {
         collided: one.collided.saturating_add(other.collided),
         withdrawn: one.withdrawn.saturating_add(other.withdrawn),
         lost: one.lost.saturating_add(other.lost),
+        aggregates: one.aggregates.saturating_add(other.aggregates),
+        longest: if one.longest > other.longest {
+            one.longest
+        } else {
+            other.longest
+        },
     }
 }
 
@@ -1084,6 +1161,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
     match command {
         Command::BringUp(_) => Answer::BroughtUp(BroughtUp::Refused(refusal)),
         Command::Join(_) => Answer::Joined(Joined::Refused(refusal)),
+        Command::Agree(_) => Answer::Agreed(Agreed::Refused(refusal)),
         Command::Renew(_) => Answer::Renewed(Renewed::Refused(refusal)),
         Command::StartBss(_) => Answer::BssStarted(BssStarted::Refused(refusal)),
         Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),

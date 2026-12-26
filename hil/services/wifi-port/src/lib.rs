@@ -58,6 +58,8 @@ oer_protocols_host_link_wire::messages! {
     topic GroupSent = "port/group-sent";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
+    endpoint Agree = "port/agree" => Agreed;
+    topic Agreed = "port/agreed";
     endpoint Renew = "port/renew" => Renewed;
     topic Renewed = "port/renewed";
     endpoint Leave = "port/leave" => Left;
@@ -233,6 +235,31 @@ pub enum Probed {
     Refused(Refusal),
 }
 
+/// Begin an agreement on blocks of frames with peer `at`, whose link has QoS: the board asks for it
+/// by an ADDBA Request, and its frames of best effort go in aggregates once the peer has granted it.
+/// An access point's BSS has to run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Agree {
+    /// The peer's number.
+    pub at: u8,
+}
+
+/// What became of an [`Agree`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Agreed {
+    /// The agreement runs, with a window of so many frames.
+    Agreed {
+        /// The frames.
+        window: u16,
+    },
+    /// The peer answered that it takes none.
+    Declined,
+    /// The request or its answer did not come within the bound.
+    Hung,
+    /// Nothing was asked.
+    Refused(Refusal),
+}
+
 /// Put another key in the place of peer `at`'s.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Renew {
@@ -330,7 +357,8 @@ pub struct Send {
     pub pace: Pace,
 }
 
-/// How the chains of one [`Send`] settled, a frame each.
+/// How the chains of one [`Send`] settled: a frame each, but for those that are counted as
+/// aggregates.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Settled {
     /// The handler had counted the chain's end.
@@ -347,6 +375,11 @@ pub struct Settled {
     pub withdrawn: u16,
     /// The frames that the engine told as lost, the unanswered among them.
     pub lost: u16,
+    /// The chains that were aggregates. Their frames that a BlockAck named are among the
+    /// acknowledged.
+    pub aggregates: u16,
+    /// The most frames that one of them had.
+    pub longest: u16,
 }
 
 /// What became of a [`Send`].
@@ -807,6 +840,7 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Agree(Agree) => command agree,
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,
         MoveUnder(MoveUnder) => command move_under,

@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay, Ending, FromPeer,
-    GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move,
-    MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received,
-    Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send,
-    SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken,
-    Traffic, Way as Ends,
+    Agree, Agreed, AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay,
+    Ending, FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines,
+    LinesTaken, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate,
+    RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed,
+    Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take,
+    Taken, Traffic, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -28,7 +28,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 15] = [
+const CASES: [Case; 16] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -68,6 +68,10 @@ const CASES: [Case; 15] = [
     Case {
         name: "two-queues",
         run: two_queues,
+    },
+    Case {
+        name: "aggregates",
+        run: aggregates,
     },
     Case {
         name: "move-on-a-busy-channel",
@@ -784,6 +788,84 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     one_way(cx, ((other, 0), (AP, 1)), 0, "beside-the-renewals")?;
     one_way(cx, ((station, 0), (AP, 0)), first, "after-the-renewals")
+}
+
+/// A station and its access point agree on blocks of frames in both ways and send at HT MCS 7, sealed;
+/// then again behind a new key at both, under the same agreements.
+fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peer = start(cx, station)?.station;
+    // An access point's controller gives a frame to a BSS that runs. The BSS's protection is the
+    // interface's: under an open one a sealed client opened none of its frames.
+    start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+    for (role, peer) in [(AP, peer), (station, ap)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Sealed(Key::First),
+            traffic: Traffic::Qos,
+        };
+        join(cx, role, link)?;
+    }
+    for role in [station, AP] {
+        let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+        check(
+            matches!(agreed, Agreed::Agreed { window } if window > 1),
+            format!("aggregates: {role} asked: {agreed:?}"),
+        )?;
+        let rate = Rate::HtMcs7;
+        let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+        check(set == RateSet::Set, format!("aggregates: {role}: {set:?}"))?;
+    }
+    for (first, name) in [(0, "first-key"), (FRAMES, "second-key")] {
+        if first > 0 {
+            for role in [AP, station] {
+                renew(cx, role, 0, Key::Second)?;
+            }
+        }
+        for (from, to) in [(station, AP), (AP, station)] {
+            aggregated(cx, (from, to), first, &format!("aggregates-{name}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// [`FRAMES`] frames of `from` to `to`, numbered from `first`, some of them in aggregates: each that a
+/// BlockAck named came whole and in its order.
+fn aggregated(
+    cx: &mut Cx<'_>,
+    (from, to): (&str, &str),
+    first: u16,
+    name: &str,
+) -> Result<(), Failure> {
+    take(cx, to)?;
+    let send = Send {
+        to: 0,
+        first,
+        frames: FRAMES,
+        pace: Pace::AtOnce,
+    };
+    let sent = cx.device(from)?.call(send, STEP)?;
+    let received = take(cx, to)?;
+    keep(cx, from, &format!("{name}/sent-to-{to}"), &sent);
+    keep(cx, to, &format!("{name}/received-from-{from}"), &received);
+    let settled = settled(from, sent)?;
+    let [of, others @ ..] = received.from;
+    check(
+        settled.otherwise == 0
+            && settled.aggregates > 0
+            && settled.longest > 1
+            && (settled.acknowledged..=FRAMES).contains(&of.whole)
+            && settled.acknowledged >= const { FRAMES / 2 }
+            && settled.acknowledged.saturating_add(settled.lost) >= FRAMES
+            && (of.mismatched, of.behind) == (0, 0)
+            && others.iter().all(|of| *of == FromPeer::default())
+            && (received.earlier_key, received.refused) == (0, 0)
+            && !received.needs_stop,
+        format!("{name}: {from} sent {settled:?}, {to} received {received:?}"),
+    )
 }
 
 /// `from`'s sealed link to an open board ends with a chain on the air: nothing of the sealed frames

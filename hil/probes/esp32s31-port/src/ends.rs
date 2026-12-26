@@ -32,6 +32,12 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::{
     BlockAckTally, MpduOutcome, RateControl, RatePeer, SoundingReport,
 };
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_wire::block_ack::{
+    BlockAckAction,
+    frame::{BlockAckWindow, BufferSize},
+    parse_block_ack_action,
+};
+use oer_protocols_ieee80211_wire::status::StatusCode;
 use oer_protocols_ieee80211_wire::{
     data::MsduParts,
     element::{Element, ElementId},
@@ -127,6 +133,7 @@ impl Ends {
                 key,
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
+                granted: Granted::Waits,
             },
             words,
             // Two stations of one image draw apart.
@@ -681,7 +688,7 @@ impl RateControl for Steadily {
         })
     }
 
-    /// No link of the probe has aggregates.
+    /// Of a link with an agreement ([`service::Agree`]).
     fn aggregate(&self, _: Width) -> PhyRate {
         PhyRate::Ht(HT)
     }
@@ -697,10 +704,14 @@ impl RateControl for Steadily {
     fn aggregate_settled<B: BlockAckSnr, D>(
         &mut self,
         _: Instant,
-        _: BlockAckTally,
+        tally: BlockAckTally,
         _: &AggregateOutcome<B, D>,
     ) {
-        self.0.settles(|settled| &mut settled.unanswered);
+        self.0.settles(|settled| &mut settled.aggregates);
+        let mut settled = self.0.settled.get();
+        settled.acknowledged = settled.acknowledged.saturating_add(tally.acknowledged());
+        settled.longest = settled.longest.max(tally.attempted().get());
+        self.0.settled.set(settled);
     }
 }
 
@@ -801,6 +812,19 @@ pub(crate) struct Controller {
     pub(crate) probe_responses: u16,
     /// Its beacons.
     pub(crate) beacons: service::Beacons,
+    /// A peer's answer to the last ADDBA Request.
+    pub(crate) granted: Granted,
+}
+
+/// What a peer answered to an ADDBA Request.
+#[derive(Clone, Copy)]
+pub(crate) enum Granted {
+    /// Nothing since it was asked.
+    Waits,
+    /// An agreement of this window.
+    Window(BlockAckWindow),
+    /// None.
+    None,
 }
 
 /// The tickets of what it is lent, the product's numbers. It stands on the engine's task and reads a
@@ -813,6 +837,28 @@ fn desk() -> Desk {
 }
 
 impl Controller {
+    /// Keep the answer of a peer to an ADDBA Request.
+    fn answered<M>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
+        let action = match (of, &frame.head) {
+            (FrameOf::Peer(_), RxHead::Frame(header))
+                if header.control.is_management_frame()
+                    && header.control.management_subtype() == ManagementSubtype::Action =>
+            {
+                frame.bytes.get(MANAGEMENT_HEADER_LEN..)
+            }
+            _ => None,
+        };
+        if let Some(BlockAckAction::AddbaResponse {
+            status, parameters, ..
+        }) = action.and_then(parse_block_ack_action)
+        {
+            self.granted = match (status, parameters.buffer_size()) {
+                (StatusCode::SUCCESS, BufferSize::Window(window)) => Granted::Window(window),
+                _ => Granted::None,
+            };
+        }
+    }
+
     /// Count what the station's interface hears of the scenario's network.
     fn hears<M: SignalMetadata>(&mut self, of: FrameOf<PEERS>, frame: &Heard<'_, M>) {
         let RxHead::Frame(header) = frame.head else {
@@ -855,6 +901,7 @@ impl<'id, L: AsRef<[u8]>, M: SignalMetadata> Told<'id, L, M, PEERS> for Controll
     }
     fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 4>, PEERS>) {
         self.hears(unit.of(), &unit.frame());
+        self.answered(unit.of(), &unit.frame());
         self.desk.back(unit.read());
     }
     fn stranger(&mut self, _: IndividualAddress) {}

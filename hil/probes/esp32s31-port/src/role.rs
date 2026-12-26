@@ -27,18 +27,21 @@ pub(crate) use both::*;
 #[cfg(not(any(feature = "access-point", feature = "both")))]
 pub(crate) use station::*;
 
-use oer_hil_services_wifi_port::{Key, Protection, Traffic};
+use oer_hil_services_wifi_port::{Key, Protection, Refusal, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Running, Stopped};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    LinkMetric, ManagementTxPlan, Running, Stopped, TxPort as _, TxTypes,
+};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::{
+    AggregateRetry,
     engine::{
-        EmptyKeyRoom, EngineData, InterfacePolicy, KeyRoom, NewKey, Peer, PeerPlace, ReceivePolicy,
-        Rest,
+        EmptyKeyRoom, EngineData, FrameClass, FrameGoes, FrameOrder, GivenFrame, InterfacePolicy,
+        KeyRoom, NewKey, Peer, PeerPlace, ReceivePolicy, Rest,
     },
-    plane::{BssData, LinkRates, PeerLink},
+    plane::{BssData, HtLimits, LinkRates, PeerLink},
 };
 use oer_protocols_ieee80211_core_upper_mac::{
     block_ack::BankShare,
@@ -46,13 +49,23 @@ use oer_protocols_ieee80211_core_upper_mac::{
     rate_control::{NegotiatedLegacyRates, RatePeer},
 };
 use oer_protocols_ieee80211_wire::{
+    ampdu::PsduOctets,
+    block_ack::frame::{
+        ADDBA_ACTION_BODY_LEN, AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
+    },
     data::{DataHeaderTemplate, PeerQos},
-    frame::FrameProtection,
+    frame::{FrameControlFields, FrameProtection, ManagementSubtype},
+    ht::MinimumMpduStartSpacing,
+    management::{DialogToken, MANAGEMENT_HEADER_LEN},
+    phy::LegacyRate,
     power::Dbm,
     security::LinkProtection,
+    sequence::SequenceNumber,
 };
 
-use crate::ends::{Ends, Steady};
+use core::num::NonZeroU8;
+
+use crate::ends::{Ends, PRIORITY, Steady};
 use crate::memory::{Caps, MPDU, ProbePort};
 
 /// The clients that an access point has places for: the most that a network of ours serves, so that the
@@ -93,6 +106,9 @@ fn policy(steady: &'static Steady) -> InterfacePolicy<Caps, &'static Steady> {
     }
 }
 
+/// A block of the port's transmit side.
+type Block = <ProbePort<'static, 'static, 'static> as TxTypes>::Block;
+
 /// The place of a peer in the flowing data of the interface `M`.
 type PlaceOf<'a, 'r, 'e, 'p, 'id, M> = PeerPlace<'a, Engine<'r, 'e, 'p, 'id>, M>;
 
@@ -102,6 +118,19 @@ pub(crate) struct On<'a, 'r, 'e, 'p, 'id> {
     pub(crate) ends: &'a mut Ends,
     pub(crate) port: &'a mut ProbePort<'e, 'p, 'id>,
     pub(crate) now: Instant,
+}
+
+#[cfg(feature = "both")]
+impl<'r, 'e, 'p, 'id> On<'_, 'r, 'e, 'p, 'id> {
+    /// The same, lent on.
+    fn again(&mut self) -> On<'_, 'r, 'e, 'p, 'id> {
+        On {
+            engine: self.engine,
+            ends: self.ends,
+            port: self.port,
+            now: self.now,
+        }
+    }
 }
 
 /// The radio runs: the data flows, whatever interfaces the board has.
@@ -173,12 +202,18 @@ fn link_rates() -> Option<LinkRates> {
     })
 }
 
-/// A link without QoS, so without aggregates.
+/// A link. Its frames go in aggregates under an agreement alone, which a link without QoS never has:
+/// the peer takes them back to back, as many octets as an HT one can.
 fn new_link(header: DataHeaderTemplate) -> PeerLink {
     PeerLink {
         header,
-        retry: None,
-        ht: None,
+        retry: Some(AggregateRetry {
+            attempts: oer_hil_services_wifi_port::ATTEMPTS,
+        }),
+        ht: Some(HtLimits {
+            spacing: MinimumMpduStartSpacing::NoRestriction,
+            max_length: PsduOctets::new(65_535),
+        }),
         windows: [None; 8],
         management: FrameProtection::Unprotected,
         sleeps: Duration::ZERO,
@@ -199,4 +234,60 @@ const fn qos(asked: Traffic) -> PeerQos {
         Traffic::Plain => PeerQos::NonQos,
         Traffic::Qos => PeerQos::Qos,
     }
+}
+
+/// How long an ADDBA Request may wait for the air.
+const ASKS: Duration = Duration::from_millis(100);
+
+/// The ADDBA Request of `own` to `peer` in the network `bssid`: an agreement of [`WINDOW`] frames of
+/// best effort, whose first one is `first`.
+fn addba(
+    port: &mut ProbePort<'_, '_, '_>,
+    (own, peer, bssid): ([u8; 6], [u8; 6], [u8; 6]),
+    first: SequenceNumber,
+    now: Instant,
+) -> Result<GivenFrame<Block>, Refusal> {
+    const ACTION: FrameControlFields =
+        match FrameControlFields::management(ManagementSubtype::Action) {
+            Some(control) => control,
+            None => panic!("an Action is a management frame"),
+        };
+    const ASKED: BlockAckWindow = {
+        let window = BlockAckWindow::constant::<16>();
+        if window.get() as usize != WINDOW {
+            panic!("the window asked for is the one that a board of ours grants");
+        }
+        window
+    };
+    let order = FrameOrder {
+        class: FrameClass::Management,
+        sealed: FrameProtection::Unprotected,
+        plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, const { NonZeroU8::new(4).unwrap() }),
+        until: now.checked_add(ASKS).ok_or(Refusal::StepFailed)?,
+        goes: FrameGoes::Home,
+    };
+    let body = encode_addba_request(
+        DialogToken::new(1),
+        PRIORITY.tid(),
+        ASKED,
+        BlockAckTimeout::from_bytes([0; 2]),
+        AmsduSupport::NotSupported,
+        first,
+    );
+    let block = port.lend_block().map_err(|_| Refusal::StepFailed)?;
+    let encoded = GivenFrame::encode(block, order, |octets| {
+        let frame =
+            octets.first_chunk_mut::<{ MANAGEMENT_HEADER_LEN + ADDBA_ACTION_BODY_LEN }>()?;
+        // The Duration and the Sequence Control are the MAC's and the port's.
+        let parts = ACTION.to_bytes().into_iter().chain([0; 2]);
+        let parts = parts.chain(peer).chain(own).chain(bssid);
+        for (place, octet) in frame.iter_mut().zip(parts.chain([0; 2]).chain(body)) {
+            *place = octet;
+        }
+        Some(frame)
+    });
+    encoded.map_err(|block| {
+        port.block_unused(block);
+        Refusal::StepFailed
+    })
 }

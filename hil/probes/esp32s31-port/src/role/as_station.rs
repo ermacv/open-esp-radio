@@ -28,7 +28,6 @@ use oer_protocols_ieee80211_wire::{
     management::ProbeRequest,
     phy::LegacyRate,
     security::LinkProtection,
-    sequence::SequenceNumber,
 };
 
 use super::{Engine, PlaceOf, WINDOW, link_rates, new_link};
@@ -173,7 +172,23 @@ pub(crate) fn probe(
     ))
 }
 
-/// What the Probe Request came to, once it ended, and what is left to do.
+/// Give the engine the ADDBA Request of the station at `own` to its access point, whose first frame is
+/// `first`.
+pub(crate) fn asks(
+    on: On<'_, '_, '_, '_, '_>,
+    _at: u8,
+    (own, peer): ([u8; 6], [u8; 6]),
+    first: SequenceNumber,
+) -> Result<Rest, Refusal> {
+    let frame = super::addba(on.port, (own, peer, peer), first, on.now)?;
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
+    Ok(on.engine.command(
+        StationCommand::Frame(ticket, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
+/// What the Probe Request or the ADDBA Request came to, once it ended, and what is left to do.
 pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     let owed = on.engine.follows(&mut on.ends.turn(on.port, on.now));
     let Some(StationEnd::Frame(_, end, block, rooms)) = on.engine.ended(on.port) else {
