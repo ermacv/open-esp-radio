@@ -268,7 +268,7 @@ fn recovers_vendor_ap_he20_peer_state() {
     assert!(state.bss_color_enabled());
     assert!(!state.partial_bss_color());
     assert_eq!(state.operation.basic_mcs_nss(), 0xfffc);
-    assert_eq!(state.rts_threshold(), None);
+    assert_eq!(state.rts_threshold(), TxopRtsSaid::Unchanged);
     assert!(state.extended_range_single_user_disabled());
     assert!(!state.extended_range_single_user_permitted());
     assert!(
@@ -677,11 +677,11 @@ fn an_operation_s_color_is_enabled_by_its_clear_disabled_bit_and_rts_disabled_at
         operation: fields.with_rts_threshold(threshold).unwrap(),
         max_co_hosted_bssid_indicator: None,
     };
-    assert_eq!(state(0).rts_threshold(), None);
-    assert_eq!(state(0x03ff).rts_threshold(), None);
+    assert_eq!(state(0).rts_threshold(), TxopRtsSaid::Unchanged);
+    assert_eq!(state(0x03ff).rts_threshold(), TxopRtsSaid::Off);
     assert_eq!(
         state(100).rts_threshold(),
-        HeTxopDurationRtsThreshold::new(100)
+        TxopRtsSaid::At(HeTxopDurationRtsThreshold::new(100).unwrap())
     );
     assert!(state(0).extended_range_single_user_permitted());
     let disabled = HePeerState {

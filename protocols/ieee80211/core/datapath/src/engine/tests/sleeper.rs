@@ -3,7 +3,7 @@
 
 use super::both::{BothEngine, Layout, OWN, both, ends, flowing, linked, went};
 use super::*;
-use oer_protocols_ieee80211_core_upper_mac::protection::BssProtection;
+use oer_protocols_ieee80211_core_upper_mac::protection::{BssProtection, TxopRtsThreshold};
 use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
@@ -182,7 +182,9 @@ fn a_peer_that_answers_no_rts_does_not_keep_the_others_out() {
         );
         // Every exchange lasts longer than 32 us, so each begins with an RTS.
         engine.parts.0.plane.protects(BssProtection {
-            he_txop_rts_threshold: HeTxopDurationRtsThreshold::new(1),
+            he_txop_rts_threshold: TxopRtsThreshold::At(
+                HeTxopDurationRtsThreshold::new(1).unwrap(),
+            ),
             ..BssProtection::UNPROTECTED
         });
         offer(engine, &mut around, ACCESS_POINT_ADDRESS, 1..3);

@@ -4,7 +4,7 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Width};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Channel};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
@@ -1004,7 +1004,7 @@ macro_rules! of_one_part {
         where
             E: EventSink<DataEvent>,
         {
-            let width = width_on(port.channel());
+            let channel = port.channel();
             let parts = &*self;
             let settled = settle_one(
                 port,
@@ -1028,7 +1028,7 @@ macro_rules! of_one_part {
                     $at!(
                         parts,
                         plan.queue.peer(),
-                        |part, own| part.transmissions(own, width),
+                        |part, own| part.transmissions(own, channel),
                         // It goes on the air once.
                         |_ap, _group| 1
                     )
@@ -2292,8 +2292,10 @@ impl<
     const WINDOW: usize,
 > Part<'r, 'id, P, I, Pace, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
 {
-    /// How often a frame of `peer`'s goes alone, by its controller's plan `width` wide.
-    fn transmissions(&self, peer: PeerOf<I, COUNT>, width: Width) -> u16 {
+    /// How often a frame of `peer`'s goes alone, by its controller's plan as wide as it goes on
+    /// `channel`.
+    fn transmissions(&self, peer: PeerOf<I, COUNT>, channel: Channel) -> u16 {
+        let width = width_on(channel, self.plane.bss().widest);
         self.plane
             .linked(peer)
             .map_or(0, |linked| linked.kept.rates.alone(width).transmissions())

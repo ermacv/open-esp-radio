@@ -3,7 +3,10 @@
 
 use super::*;
 use crate::association::{NotNegotiated, StaHePower, StaPhyRequest};
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
+use oer_protocols_ieee80211_core_upper_mac::protection::{TxopRtsThreshold, Widest};
+use oer_protocols_ieee80211_wire::he::TxopRtsSaid;
 use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
 
 /// An HT Capabilities element of an HT20 access point on channel 6.
@@ -1076,5 +1079,195 @@ fn an_he_request_carries_the_power_of_its_channel() {
                 .windows(4)
                 .any(|window| window == [33, 2, (-11_i8) as u8, 20])
         );
+    });
+}
+
+/// [`HE_OPERATION`] with the TXOP Duration RTS Threshold `field`.
+fn he_operation(field: u16) -> [u8; 9] {
+    let mut operation = HE_OPERATION;
+    let [low, high] = (u16::from_le_bytes([operation[3], operation[4]]) | field << 4).to_le_bytes();
+    (operation[3], operation[4]) = (low, high);
+    operation
+}
+
+/// The rules of the air that the link's holder was told last.
+fn rules(world: &World<'_>) -> BssData<Caps> {
+    world.link.as_ref().expect("the link is there").data.bss
+}
+
+/// How often the holder was told of other rules since it was asked last.
+fn told(world: &mut World<'_>) -> usize {
+    let told = core::mem::take(&mut world.link_actions);
+    told.iter().filter(|seen| **seen == LinkSeen::Rules).count()
+}
+
+/// The threshold of time is the last that the access point named: 0 in a beacon, or no HE Operation
+/// element, leaves the one there is, and leaves none where there was none; 1023 ends it (IEEE Std
+/// 802.11-2024, 26.2.1).
+#[test]
+fn the_threshold_of_time_follows_the_beacons_that_name_one() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    let at_units = |units| {
+        TxopRtsThreshold::At(
+            oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold::new(units).unwrap(),
+        )
+    };
+    let off = TxopRtsThreshold::Off;
+    // The Association Response's field; the beacons' in their order, or none; what holds behind
+    // each.
+    type Row<'a> = (u16, &'a [(Option<u16>, TxopRtsThreshold)]);
+    let rows: [Row<'_>; 5] = [
+        (64, &[(Some(0), at_units(64)), (None, at_units(64))]),
+        (64, &[(Some(1023), off), (Some(0), off)]),
+        (0, &[(Some(0), off), (None, off)]),
+        (1023, &[(Some(0), off), (Some(32), at_units(32))]),
+        (64, &[(Some(32), at_units(32)), (Some(0), at_units(32))]),
+    ];
+    for (associated, beacons) in rows {
+        installed(|mint| {
+            let scanned = access_point_beacon(PhyFormat::He);
+            let (mut world, _) = associating(mint, prefer(), &scanned);
+            world.receive(
+                at(31),
+                &response(&[&HE_CAPABILITY, &he_operation(associated)]),
+            );
+            world.run(at(31));
+            assert!(world.station.is_connected());
+            let of = |world: &World<'_>| rules(world).protection.he_txop_rts_threshold;
+            assert_eq!(of(&world), off.after(TxopRtsSaid::from_field(associated)));
+            told(&mut world);
+            for (turn, (said, holds)) in beacons.iter().enumerate() {
+                let was = of(&world);
+                let mut frame = access_point_beacon(PhyFormat::Ht);
+                if let Some(field) = said {
+                    frame = with_element(&frame, &he_operation(*field));
+                }
+                world.receive(at(40 + turn as u32), &frame);
+                world.run(at(40 + turn as u32));
+                assert_eq!(of(&world), *holds, "{associated} and then {beacons:?}");
+                let changes = usize::from(was != *holds);
+                assert_eq!(told(&mut world), changes, "it is told a change and no more");
+            }
+        });
+    }
+}
+
+/// A station that associated as an HT one goes by no threshold of time, whatever the beacons say.
+#[test]
+fn an_ht_station_takes_no_threshold_of_time() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    installed(|mint| {
+        let ht = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        let (mut world, _) = associating(mint, ht, &access_point_beacon(PhyFormat::Ht));
+        world.receive(at(31), &response(&[]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let frame = with_element(&access_point_beacon(PhyFormat::Ht), &he_operation(64));
+        world.receive(at(40), &frame);
+        world.run(at(40));
+        let threshold = rules(&world).protection.he_txop_rts_threshold;
+        assert_eq!(threshold, TxopRtsThreshold::Off);
+    });
+}
+
+/// The width and the protection of HT are those of the last HT Operation element, and the protection
+/// of ERP is each beacon's own: one without an ERP element asks for none (IEEE Std 802.11-2024,
+/// 11.15.4.2 and Table 10-26). The network's color and the rest stay.
+#[test]
+fn the_width_and_the_protection_follow_every_beacon() {
+    use oer_protocols_ieee80211_wire::ht::{
+        HtLocalCapabilities, ht_capability_ie, ht_operation_ie,
+    };
+    use oer_protocols_ieee80211_wire::protection::{
+        ErpProtection, HtOperationProtection, HtProtectionMode as Mode,
+    };
+    let channel = |width| Channel::ghz2_4(6, width).unwrap();
+    let operation = |width, mode| {
+        let protection = HtOperationProtection {
+            mode,
+            non_greenfield_present: false,
+        };
+        ht_operation_ie(channel(width), protection)
+    };
+    // The supported channel widths' bit.
+    let info = oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x02, 0x00]);
+    let capability = ht_capability_ie(
+        HtLocalCapabilities::new(info, 0, 0xff, 1),
+        channel(ChannelWidth::Mhz40Above),
+    );
+    let (wide, narrow) = (ChannelWidth::Mhz40Above, ChannelWidth::Mhz20);
+    let asks = [42, 1, 0x03];
+    installed(|mint| {
+        let mut scanned = with_element(&beacon(), &capability);
+        scanned = with_element(&scanned, &operation(wide, Mode::None));
+        let ht40 = request(PHY_NON_HT_AND_HT, Width::Mhz40);
+        let mut world = World::new(mint, 3);
+        world.station.config.association = &ELEMENTS;
+        let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
+            .permit(
+                oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel::from(channel(wide)),
+            )
+            .unwrap();
+        let on = SupportedChannel::new(permitted).unwrap();
+        world.station.config.wide_channels.push(on).unwrap();
+        world.station.profile.as_mut().expect("the profile").phy = ht40;
+        join(&mut world, 0, 1, &scanned);
+        world.receive(
+            at(31),
+            &with_element(&open_association_response(), &capability),
+        );
+        world.run(at(31));
+        assert_eq!(connected_phy(&world), Some(PhyMode::ht(Width::Mhz40)));
+        let joined = rules(&world);
+        assert_eq!(joined.widest, Widest::Channel);
+        told(&mut world);
+        let none = ErpProtection::NONE;
+        let erp = ErpProtection::from_information(Some(0x03));
+        let below = ChannelWidth::Mhz40Below;
+        for (turn, (elements, widest, ht, erp)) in [
+            // The network narrows, and its members ask for more.
+            (
+                Some((narrow, Mode::NonHtMixed)),
+                Widest::Mhz20,
+                Mode::NonHtMixed,
+                erp,
+            ),
+            // No HT Operation element: those of the last one stay, and ERP's go.
+            (None, Widest::Mhz20, Mode::NonHtMixed, none),
+            // It is wide again.
+            (
+                Some((wide, Mode::TwentyMhz)),
+                Widest::Channel,
+                Mode::TwentyMhz,
+                none,
+            ),
+            // Its second channel is not the one that the station stands on.
+            (Some((below, Mode::None)), Widest::Mhz20, Mode::None, none),
+            (Some((wide, Mode::None)), Widest::Channel, Mode::None, none),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut frame = beacon().to_vec();
+            if let Some((width, mode)) = elements {
+                frame = with_element(&frame, &operation(width, mode));
+            }
+            if erp != none {
+                frame = with_element(&frame, &asks);
+            }
+            let now = at(40 + turn as u32);
+            world.receive(now, &frame);
+            world.run(now);
+            let mut expected = joined;
+            expected.widest = widest;
+            expected.protection.ht = ht;
+            expected.protection.erp = erp;
+            assert_eq!(rules(&world), expected, "beacon {turn}");
+            assert_eq!(told(&mut world), 1, "beacon {turn}");
+            // The same again tells nothing.
+            world.receive(now, &frame);
+            world.run(now);
+            assert_eq!(told(&mut world), 0);
+        }
     });
 }

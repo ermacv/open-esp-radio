@@ -851,10 +851,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the PMKSA an association resumes, absent when it resumes none",
     ),
     (
-        "protocols/ieee80211/wire/src/station_beacon.rs::StaBeaconProtection.he_txop_rts_threshold",
-        "correct: a beacon's HE TXOP RTS threshold, absent when it names none",
-    ),
-    (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
         "correct: the declared work that ended with this frame, absent when none did",
     ),

@@ -240,7 +240,7 @@ Module map:
   | `Link`, with what the engine knows of the link | it associated, before any key; the link is held, and protected as its network is |
   | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it |
   | `Is` | it goes to another channel, and is back: the engine writes the Nulls, and the link's data rests between them |
-  | `Link`, with an EDCA set alone | the access point's beacons announce another set |
+  | `Link`, with the network's rules of the air alone (`LinkFacts::Follows`) | the access point's beacons announce others |
   | `Unlink` | it left. A protected Deauthentication ends the link itself, however it ends |
   | `Stop` | it left, and nothing more is to go: the interface has no rule, no link and no key |
 
@@ -252,6 +252,13 @@ Module map:
   limit past the interface's, fails the association,
   `StaDisconnectReason::UnsupportedEdca`, and in a beacon leaves the set in
   force).
+  **Each beacon of the network rules what goes behind it.** The network's rules of the air are one value
+  (`BssData`): the EDCA set, the protection, the width and the color. ERP protection is each beacon's
+  own, and a beacon without the element asks for none. The width and HT Protection are the last HT
+  Operation element's: PPDUs go at 20 MHz while it names no second channel, another than the station's, or
+  lets nobody send on both (IEEE Std 802.11-2024, 11.15.4.2). The threshold of time by which an RTS goes is
+  the last HE Operation element's: 0 changes nothing and 1023 ends the rule (26.2.1); a station that
+  associated without HE has none. The color, the basic rates and the short preamble stay the association's.
   Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
   arenas), the numbers of every frame and the MAC's transmit queues

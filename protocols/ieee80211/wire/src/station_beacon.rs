@@ -14,6 +14,9 @@ use oer_protocols_ieee802_wire::Eui48;
 const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
 const FIXED_BEACON_LENGTH: usize = 36;
 
+use crate::channel::ChannelWidth;
+use crate::he::TxopRtsSaid;
+use crate::ht::HtOperationInfo;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -54,7 +57,7 @@ pub struct StaBeaconObservation {
     pub interval: crate::tsf::TimeUnits,
     pub capability_information: crate::management::CapabilityInformation,
     pub tim: Option<StaTimObservation>,
-    pub protection: StaBeaconProtection,
+    pub operation: StaBeaconOperation,
     /// The EDCA parameters of the beacon's WMM Parameter element, if it
     /// carries one that parses.
     pub edca: Option<crate::extensions::wmm::WmmParameterSet>,
@@ -66,23 +69,50 @@ pub struct StaBeaconObservation {
     >,
 }
 
-/// HT and HE protection fields advertised by one beacon; its ERP elements
-/// are [`StaBeaconFrame::erp`]'s, for the station to fold.
-///
-/// An absent HT Operation element carries no requirement. The HE TXOP
-/// Duration RTS Threshold is `None` when the HE Operation element is absent
-/// or encodes the disabled values zero or 1023.
+/// What a beacon's HT Operation element says of the BSS's operation. What a station goes by is the
+/// last element that it received (IEEE Std 802.11-2024, 11.15.4.2), so a beacon without one
+/// changes nothing.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct StaBeaconProtection {
-    pub ht: HtProtectionMode,
-    pub he_txop_rts_threshold: Option<crate::he::HeTxopDurationRtsThreshold>,
+pub enum HtOperationSaid {
+    /// The beacon has no such element.
+    #[default]
+    Nothing,
+    /// The BSS is so wide, 40 MHz where it names its second channel and lets its stations send on
+    /// both, and asks for this protection.
+    Operates {
+        width: ChannelWidth,
+        protection: HtProtectionMode,
+    },
 }
 
-impl StaBeaconProtection {
-    /// A beacon without any HT or HE protection requirement.
-    pub const UNPROTECTED: Self = Self {
-        ht: HtProtectionMode::None,
-        he_txop_rts_threshold: None,
+impl HtOperationSaid {
+    /// Of the element's first two octets of information, behind its primary channel.
+    const fn of(operation: u8, protection: u8) -> Self {
+        let info = HtOperationInfo::from_bytes([operation]);
+        Self::Operates {
+            width: match (info.width40(), info.secondary()) {
+                (true, 1) => ChannelWidth::Mhz40Above,
+                (true, 3) => ChannelWidth::Mhz40Below,
+                _ => ChannelWidth::Mhz20,
+            },
+            protection: HtProtectionMode::from_field(protection),
+        }
+    }
+}
+
+/// How the BSS of one beacon operates, by its HT and HE Operation elements; its ERP elements
+/// are [`StaBeaconFrame::erp`]'s, for the station to fold.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct StaBeaconOperation {
+    pub ht: HtOperationSaid,
+    pub he_txop_rts: TxopRtsSaid,
+}
+
+impl StaBeaconOperation {
+    /// A beacon with neither element.
+    pub const SILENT: Self = Self {
+        ht: HtOperationSaid::Nothing,
+        he_txop_rts: TxopRtsSaid::Unchanged,
     };
 }
 
@@ -160,7 +190,7 @@ pub fn parse_sta_beacon(
     }
 
     let mut tim = None;
-    let mut protection = StaBeaconProtection::default();
+    let mut operation = StaBeaconOperation::default();
     let mut edca = None;
     let mut remaining = elements;
     while !remaining.is_empty() {
@@ -226,15 +256,15 @@ pub fn parse_sta_beacon(
             });
         }
         match (id, body) {
-            (ElementId::HT_OPERATION, [_, _, information, ..]) if body.len() == 22 => {
-                protection.ht = HtProtectionMode::from_field(*information);
+            (ElementId::HT_OPERATION, [_, first, second, ..]) if body.len() == 22 => {
+                operation.ht = HtOperationSaid::of(*first, *second);
             }
             // HE Operation Parameters: TXOP Duration RTS Threshold in bits
             // 13:4 of its first two octets.
             (ElementId::EXTENSION, [extension, low, high, ..])
                 if ElementIdExtension::new(*extension) == ElementIdExtension::HE_OPERATION =>
             {
-                protection.he_txop_rts_threshold = crate::he::HeTxopDurationRtsThreshold::new(
+                operation.he_txop_rts = TxopRtsSaid::from_field(
                     crate::he::HeOperationFields::from_bytes([*low, *high, 0, 0, 0, 0])
                         .rts_threshold(),
                 );
@@ -251,7 +281,7 @@ pub fn parse_sta_beacon(
             interval,
             capability_information: crate::management::CapabilityInformation::from_bytes([c0, c1]),
             tim,
-            protection,
+            operation,
             edca,
             channel_switch,
         },

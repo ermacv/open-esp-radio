@@ -1,4 +1,4 @@
-use oer_protocols_ieee80211_wire::he::HeTxopDurationRtsThreshold;
+use oer_protocols_ieee80211_wire::he::{HeTxopDurationRtsThreshold, TxopRtsSaid};
 use oer_protocols_ieee80211_wire::phy::{
     FecCoding, HeGiLtf, HeMcs, HeRate, HtMcs, HtRate, SpatialStreams,
 };
@@ -299,7 +299,8 @@ fn the_length_threshold_protects_a_long_psdu_to_one_receiver() {
 
 /// `bss` with the network's threshold of `units`.
 fn with_threshold(bss: BssProtection, units: u16) -> ProtectionPolicy {
-    let he_txop_rts_threshold = HeTxopDurationRtsThreshold::new(units);
+    let said = TxopRtsSaid::from_field(units);
+    let he_txop_rts_threshold = TxopRtsThreshold::Off.after(said);
     let bss = BssProtection {
         he_txop_rts_threshold,
         ..bss
@@ -468,5 +469,23 @@ fn a_ppdu_is_answered_at_a_basic_rate_up_to_its_reference() {
     ] {
         let policy = policy(ErpProtection::NONE, HtProtectionMode::None, basic(rates));
         assert_eq!(policy.answer_rate(rate), answered, "{rate:?}");
+    }
+}
+
+/// 0 leaves the threshold as it was, 1023 ends it, and any other takes its place, whatever it was
+/// (IEEE Std 802.11-2024, 26.2.1).
+#[test]
+fn an_element_changes_the_threshold_by_its_code() {
+    let at = |units| TxopRtsThreshold::At(HeTxopDurationRtsThreshold::new(units).unwrap());
+    let off = TxopRtsThreshold::Off;
+    for (was, field, is) in [
+        (off, 0, off),
+        (at(64), 0, at(64)),
+        (off, 1023, off),
+        (at(64), 1023, off),
+        (off, 1, at(1)),
+        (at(64), 1022, at(1022)),
+    ] {
+        assert_eq!(was.after(TxopRtsSaid::from_field(field)), is);
     }
 }

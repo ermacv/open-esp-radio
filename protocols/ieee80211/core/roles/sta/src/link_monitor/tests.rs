@@ -1,8 +1,6 @@
 use super::*;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::{
-    protection::ErpProtection, station_beacon::StaBeaconProtection,
-};
+use oer_protocols_ieee80211_wire::{protection::ErpProtection, station_beacon::StaBeaconOperation};
 
 const BEACON: StaBeacon = StaBeacon {
     observation: StaBeaconObservation {
@@ -11,7 +9,7 @@ const BEACON: StaBeacon = StaBeacon {
         capability_information:
             oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0; 2]),
         tim: None,
-        protection: StaBeaconProtection::UNPROTECTED,
+        operation: StaBeaconOperation::SILENT,
         edca: None,
         channel_switch: None,
     },

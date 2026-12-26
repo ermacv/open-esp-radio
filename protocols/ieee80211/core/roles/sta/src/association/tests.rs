@@ -1,6 +1,6 @@
 mod associated_peer {
     use oer_protocols_ieee802_wire::Eui48;
-    use oer_protocols_ieee80211_core_upper_mac::protection::BasicRates;
+    use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, TxopRtsThreshold};
 
     use oer_protocols_ieee80211_wire::{
         ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
@@ -291,8 +291,7 @@ mod associated_peer {
             protection.basic_rates,
             BasicRates::from_rate_elements(&[0x82, 0x84, 0x8b, 0x96], &[])
         );
-        assert_eq!(protection.he_txop_rts_threshold, None);
-        // No HE Capabilities element: no padding to read.
+        assert_eq!(protection.he_txop_rts_threshold, TxopRtsThreshold::Off);
     }
 }
 

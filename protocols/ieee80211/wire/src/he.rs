@@ -791,10 +791,9 @@ impl HePeerState {
         self.operation.partial_bss_color()
     }
 
-    /// The HE Operation's TXOP Duration RTS Threshold; `None` for 0 and
-    /// 1023, which disable it.
-    pub const fn rts_threshold(self) -> Option<HeTxopDurationRtsThreshold> {
-        HeTxopDurationRtsThreshold::new(self.operation.rts_threshold())
+    /// What the HE Operation says of the TXOP Duration RTS Threshold.
+    pub const fn rts_threshold(self) -> TxopRtsSaid {
+        TxopRtsSaid::from_field(self.operation.rts_threshold())
     }
 
     /// Raw HE Operation `ER-SU-Disable` bit.
@@ -839,6 +838,30 @@ pub struct HeLocalCapabilities {
 /// numbers as Linux `include/linux/ieee80211-he.h` cites them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HeChannelWidthSet(ChannelWidthSetField);
+
+/// What an HE Operation element says of the TXOP Duration RTS Threshold (IEEE Std 802.11-2024,
+/// 26.2.1).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TxopRtsSaid {
+    /// 0, or no element: what the station goes by stays.
+    #[default]
+    Unchanged,
+    /// 1023: the rule is off.
+    Off,
+    /// The rule holds with this.
+    At(HeTxopDurationRtsThreshold),
+}
+
+impl TxopRtsSaid {
+    /// Of the field's ten bits.
+    pub const fn from_field(field: u16) -> Self {
+        match (field, HeTxopDurationRtsThreshold::new(field)) {
+            (_, Some(threshold)) => Self::At(threshold),
+            (0, None) => Self::Unchanged,
+            (_, None) => Self::Off,
+        }
+    }
+}
 
 /// Finite HE TXOP Duration RTS Threshold in the element's native 32-µs
 /// units (IEEE Std 802.11ax-2021, 9.4.2.249, HE Operation Parameters).

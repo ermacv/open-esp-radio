@@ -3,7 +3,7 @@ use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::TxResponse;
 use oer_protocols_ieee80211_wire::{
     ampdu::PsduOctets,
-    he::HeTxopDurationRtsThreshold,
+    he::{HeTxopDurationRtsThreshold, TxopRtsSaid},
     phy::{LegacyRate, PhyRate},
     protection::{ErpProtection, HtProtectionMode},
     rates::{RateSelection, SupportedRate, of_rate_elements},
@@ -64,6 +64,28 @@ impl BasicRates {
     }
 }
 
+/// The network's threshold of time by which an RTS goes: dot11TXOPDurationRTSThreshold.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TxopRtsThreshold {
+    /// The rule is off, as it is until a network's element switches it on.
+    #[default]
+    Off,
+    /// A TXOP as long as this, or longer, begins with an RTS.
+    At(HeTxopDurationRtsThreshold),
+}
+
+impl TxopRtsThreshold {
+    /// What it is once the access point `said` this (IEEE Std 802.11-2024, 26.2.1).
+    #[must_use]
+    pub const fn after(self, said: TxopRtsSaid) -> Self {
+        match said {
+            TxopRtsSaid::Unchanged => self,
+            TxopRtsSaid::Off => Self::Off,
+            TxopRtsSaid::At(threshold) => Self::At(threshold),
+        }
+    }
+}
+
 /// Protection facts advertised by the BSS that one PPDU belongs to.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BssProtection {
@@ -72,7 +94,7 @@ pub struct BssProtection {
     /// HT protection mode advertised by the BSS.
     pub ht: HtProtectionMode,
     /// HE Operation TXOP Duration RTS Threshold of the BSS.
-    pub he_txop_rts_threshold: Option<HeTxopDurationRtsThreshold>,
+    pub he_txop_rts_threshold: TxopRtsThreshold,
     /// Advertised BSS basic rate set.
     pub basic_rates: BasicRates,
     /// Capability Information Short Preamble.
@@ -84,7 +106,7 @@ impl BssProtection {
     pub const UNPROTECTED: Self = Self {
         erp: ErpProtection::NONE,
         ht: HtProtectionMode::None,
-        he_txop_rts_threshold: None,
+        he_txop_rts_threshold: TxopRtsThreshold::Off,
         basic_rates: BasicRates::EMPTY,
         short_preamble: false,
     };

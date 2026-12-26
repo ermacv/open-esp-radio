@@ -90,6 +90,7 @@ use oer_protocols_ieee80211_core_arbiter::{
     AbsenceAnswer, AbsencePlace, Answer, ChannelRequest, Lease, LeaseId, LeasePlace, LeaveReason,
     Purpose, Refusal, StationNotice, StationPlaceReturns, StationPlaces, UpstreamFact,
 };
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_security_rsn::{
     DEFAULT_EAPOL_FRAME_CAPACITY, OwnedEapolFrame, Pmk, RsnInterface,
     frames::{RsnSigned, RsnUnwritten},
@@ -105,9 +106,12 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
+use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -128,12 +132,14 @@ use {
             AssociationCapabilities, AssociationRequest, OpenAuthenticationRequest, SelectedRsn,
             StaManagementFrame, StaManagementSubtype,
         },
-        station_beacon::parse_sta_beacon,
+        station_beacon::{HtOperationSaid, StaBeaconFrame, parse_sta_beacon},
         station_power_save::StaPowerManagement,
     },
 };
 
-use crate::association::{NotNegotiated, StaAssociatedPeer, StaHePower, StaPhyRequest, negotiate};
+use crate::association::{
+    NotNegotiated, StaAssociatedPeer, StaHePower, StaPhyRequest, erp_protection, negotiate,
+};
 use crate::receive::{Management, Received, observe_scan};
 // The machine's tests build receive metadata through `use super::*`.
 use oer_portable_time_values::{Duration, Instant};
@@ -713,8 +719,8 @@ enum LinkCustody<K> {
         data: DataGoes,
         /// What it was last told of each TID's transmit agreement.
         agreements: [Told; 8],
-        /// The EDCA set that it was last told.
-        edca: SupportedEdca<K>,
+        /// The network's rules of the air that it was last told.
+        bss: BssData<K>,
     },
     /// It ends, and its keys with it.
     Ending,
@@ -1019,7 +1025,7 @@ impl<T: StaTypes, K> State<T, K> {
                 .confirmation
                 .is_none()
                 .then_some(UpstreamFact::Connected(new.channel)),
-            edca: new.edca,
+            bss: bss_data(&new.peer, (new.edca, new.rate)),
             exchange: Owing::Clear,
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
@@ -1289,10 +1295,9 @@ struct Connected<T: StaTypes, K> {
     peer: Peer<T::RxMeta>,
     /// The upstream fact the arbiter has yet to hear.
     report: Option<UpstreamFact<K>>,
-    /// The EDCA set in force: the association's, or the last its beacons
-    /// announced that the interface contends with. The engine is
-    /// told each change ([`StationCommand::Link`]).
-    edca: SupportedEdca<K>,
+    /// The network's rules of the air: the association's, and what its beacons announced since.
+    /// The engine is told each change ([`StationCommand::Link`]).
+    bss: BssData<K>,
     /// The primary lease to exchange after the port moved.
     exchange: Owing,
     /// What the access point knows of the station's power state.
@@ -1440,6 +1445,63 @@ fn data_link_up<T: StaTypes, K, A>(connected: &Connected<T, K>, absence: Option<
     connected.confirmation.is_none() && absence.is_none() && !connected.power.asleep()
 }
 
+/// The network's rules of the air as the association of `peer` found them, with the EDCA set in
+/// force and the rate of the station's own frames.
+fn bss_data<M: SignalMetadata, K>(
+    peer: &Peer<M>,
+    (edca, rate): (SupportedEdca<K>, LegacyRate),
+) -> BssData<K> {
+    let associated = &peer.associated;
+    BssData {
+        // The access point's contention, the standard's MSDU lifetimes.
+        edca,
+        protection: associated.protection,
+        // The join chose the channel by the width that the access point named then.
+        widest: Widest::Channel,
+        color: associated
+            .format
+            .he()
+            .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
+                he.association.color().transmit_color()
+            }),
+        own: unicast(rate),
+    }
+}
+
+/// The rules of the air behind a beacon of the network on `channel`, which were `rules` before it.
+///
+/// - **ERP protection** is this beacon's: without an ERP element the network asks for none
+///   (IEEE Std 802.11-2024, Table 10-26).
+/// - **HT Protection and the width** are those of the last HT Operation element: a beacon without
+///   one leaves them (11.15.4.2). Where the element names no second channel, or not the one that
+///   the station stands on, or lets nobody send at 40 MHz, PPDUs go at 20.
+/// - **The threshold of time** is the last HE Operation element's that said one (26.2.1), and holds
+///   for a station that associated as an HE one, `format` says.
+fn ruled<K: Ieee80211Capabilities>(
+    rules: BssData<K>,
+    beacon: &StaBeaconFrame<'_>,
+    channel: SupportedChannel<K>,
+    format: &PeerFormat,
+) -> BssData<K> {
+    let said = beacon.observation.operation;
+    let mut next = rules;
+    next.protection.erp = erp_protection(beacon.erp);
+    if let HtOperationSaid::Operates { width, protection } = said.ht {
+        let stands = channel.channel().width();
+        next.protection.ht = protection;
+        next.widest = if stands == ChannelWidth::Mhz20 || stands == width {
+            Widest::Channel
+        } else {
+            Widest::Mhz20
+        };
+    }
+    if format.he().is_some() {
+        let threshold = rules.protection.he_txop_rts_threshold;
+        next.protection.he_txop_rts_threshold = threshold.after(said.he_txop_rts);
+    }
+    next
+}
+
 /// The data plane's state of a link, all known at the association: its
 /// header template, what its rate controller is made of, the EDCA set in force, the rate of the station's own frames, the retry of the transmit
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
@@ -1453,18 +1515,7 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
 ) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
     let associated = &peer.associated;
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
-        bss: oer_protocols_ieee80211_core_datapath::plane::BssData {
-            // The access point's contention, the standard's MSDU lifetimes.
-            edca,
-            protection: associated.protection,
-            color: associated
-                .format
-                .he()
-                .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
-                    he.association.color().transmit_color()
-                }),
-            own: unicast(rate),
-        },
+        bss: bss_data(peer, (edca, rate)),
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             header,
             retry: tx.map(StaTxBlockAck::retry_members),
@@ -2377,8 +2428,8 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
     }
 
     /// The next word that the engine is owed of the link: that it is made, once the station
-    /// associated; that its data goes, on an open network, where no message says so; another EDCA
-    /// set; and its end, once the station left. Each waits for the ticket of its kind.
+    /// associated; that its data goes, on an open network, where no message says so; other rules of the
+    /// air; and its end, once the station left. Each waits for the ticket of its kind.
     fn owe_link(&mut self) -> Option<Command<T, K>> {
         let (used, connected) = match &self.state {
             State::Connected(connected) => (true, Some(connected)),
@@ -2388,12 +2439,12 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
         };
         match &mut self.link {
             LinkCustody::Made(link) => {
-                let edca = link.bss.edca;
+                let bss = link.bss;
                 let command = self.courier.link(LinkFacts::Made(*link))?;
                 self.link = LinkCustody::Lent {
                     data: DataGoes::NotYet,
                     agreements: [Told::Nothing; 8],
-                    edca,
+                    bss,
                 };
                 Some(command)
             }
@@ -2402,7 +2453,7 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                 self.link = LinkCustody::Ending;
                 Some(command)
             }
-            LinkCustody::Lent { data, edca, .. } => {
+            LinkCustody::Lent { data, bss, .. } => {
                 let connected = connected?;
                 // Message 4 lets the data of a protected link go as it is delivered.
                 if *data == DataGoes::NotYet && connected.rsn.is_none() {
@@ -2410,13 +2461,12 @@ impl<'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks> Station<'r
                     *data = DataGoes::Goes;
                     return Some(command);
                 }
-                if *edca == connected.edca {
+                if *bss == connected.bss {
                     return None;
                 }
-                // What the engine starts from now on contends by the set that the access point
-                // announced.
-                let command = self.courier.link(LinkFacts::Contends(connected.edca))?;
-                *edca = connected.edca;
+                // What the engine starts from now on goes by what the access point announced.
+                let command = self.courier.link(LinkFacts::Follows(connected.bss))?;
+                *bss = connected.bss;
                 Some(command)
             }
             LinkCustody::None | LinkCustody::Ending => None,
@@ -4303,8 +4353,10 @@ impl<'s, 'r, 'id, T: StaTypes, K: Ieee80211Capabilities, C: StaCallbacks>
                 && let Some(supported) = SupportedEdca::received(edca)
             {
                 connected.peer.associated.edca = edca;
-                connected.edca = supported;
+                connected.bss.edca = supported;
             }
+            let format = &connected.peer.associated.format;
+            connected.bss = ruled(connected.bss, &beacon, connected.channel, format);
             if connected.power.beacon(beacon.observation.tim) == PowerSaveDecision::SendActive
                 && connected.transmission != Transmission::Waking
             {

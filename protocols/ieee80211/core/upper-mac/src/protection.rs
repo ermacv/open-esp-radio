@@ -31,7 +31,10 @@ use oer_protocols_ieee80211_wire::{
 };
 
 mod bss;
-pub use bss::{BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxPsdu, TxReceiver};
+pub use bss::{
+    BasicRates, BssProtection, ProtectedPpdu, RtsLengthThreshold, TxPsdu, TxReceiver,
+    TxopRtsThreshold,
+};
 
 /// The local dot11RTSThreshold: off, or the PSDU length above which a PPDU to an individual
 /// receiver is protected (IEEE Std 802.11-2024, 10.3.5).
@@ -173,22 +176,24 @@ impl ProtectionPolicy {
             }
             // The network's threshold of time stands in the place of the length's (IEEE Std
             // 802.11-2024, 10.3.5).
-            (TxReceiver::Individual, None) => match (self.rts_threshold, ppdu.psdu) {
-                (RtsThreshold::Off, _) => Ahead::Settled(without_rts),
-                (RtsThreshold::At(threshold), TxPsdu::Mpdu(psdu)) => {
-                    Ahead::Settled(if threshold.exceeded_by(psdu) {
-                        Protection::RtsCts { rate }
-                    } else {
-                        without_rts
-                    })
+            (TxReceiver::Individual, TxopRtsThreshold::Off) => {
+                match (self.rts_threshold, ppdu.psdu) {
+                    (RtsThreshold::Off, _) => Ahead::Settled(without_rts),
+                    (RtsThreshold::At(threshold), TxPsdu::Mpdu(psdu)) => {
+                        Ahead::Settled(if threshold.exceeded_by(psdu) {
+                            Protection::RtsCts { rate }
+                        } else {
+                            without_rts
+                        })
+                    }
+                    (RtsThreshold::At(threshold), TxPsdu::Ampdu) => Ahead::ByLength {
+                        threshold,
+                        rate,
+                        shorter: without_rts,
+                    },
                 }
-                (RtsThreshold::At(threshold), TxPsdu::Ampdu) => Ahead::ByLength {
-                    threshold,
-                    rate,
-                    shorter: without_rts,
-                },
-            },
-            (TxReceiver::Individual, Some(threshold)) => Ahead::ByTxop {
+            }
+            (TxReceiver::Individual, TxopRtsThreshold::At(threshold)) => Ahead::ByTxop {
                 threshold: threshold.span(),
                 answered: self.answer_rate(ppdu.rate),
                 rate,

@@ -553,7 +553,8 @@ enum LinkSeen {
     Hold,
     Release,
     Agreement(u8, Agreed),
-    Edca,
+    /// The network's rules of the air.
+    Rules,
     Return,
     Ask(u8),
 }
@@ -998,10 +999,11 @@ impl<'id, const G: usize> World<'id, G> {
                 };
                 assert!(self.link.replace(link).is_none(), "one link at a time");
             }
-            LinkFacts::Contends(edca) => {
-                self.link_actions.push(LinkSeen::Edca);
+            LinkFacts::Follows(bss) => {
+                let edca = bss.edca;
+                self.link_actions.push(LinkSeen::Rules);
                 self.seen.push(Seen::Edca(edca.get().wmm()));
-                self.link.as_mut().unwrap().data.bss.edca = edca;
+                self.link.as_mut().unwrap().data.bss = bss;
             }
         }
     }

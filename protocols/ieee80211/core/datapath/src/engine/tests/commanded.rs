@@ -862,7 +862,7 @@ fn a_link_lives_by_its_commands() {
 fn a_command_of_a_stopped_station_says_so() {
     on_open(|engine, mut around| {
         let _ = stop_data!(engine, &mut around.turn());
-        let facts = LinkFacts::Contends(BssData::<ModelCaps>::unknown().edca);
+        let facts = LinkFacts::Follows(BssData::<ModelCaps>::unknown());
         for command in [
             StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts)),
             StationCommand::Release(tickets().release),
