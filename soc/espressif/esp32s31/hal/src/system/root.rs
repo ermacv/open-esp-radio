@@ -422,7 +422,7 @@ impl Root {
             hp_mem_apm_filter: _,
             // The random number generator's set-up: the bootstrap started its noise
             // source and its health tests, which `entropy` reads.
-            trng_init: _,
+            trng_init,
             lp_periclkrst_rng_init,
             // The system timer's clock, which the bootstrap opened: the runtime's time
             // counts by it.
@@ -537,7 +537,7 @@ impl Root {
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
                 efuse: EfuseRegisters::new(efuse),
-                entropy: EntropyRegisters::new(entropy, lp_periclkrst_rng_init),
+                entropy: EntropyRegisters::new(entropy, lp_periclkrst_rng_init, trng_init),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 core_voltage: CoreVoltageParts::new(core_voltage),
                 reset_cause: ResetCauseRegisters::new(reset_cause),

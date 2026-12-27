@@ -16,6 +16,9 @@ static WRITER: Place<First, Writer> = Place::new(Writer::new());
 static LANE: Place<Next<First>, LanePlace<16>> =
     Place::new(LanePlace::new(Logs::FromTheStart(Level::Info)));
 
+/// MEASURE
+static ROWS: Place<Next<Next<First>>, [[u32; 8]; 40]> = Place::new([[0; 8]; 40]);
+
 image_keys! {
     /// What the link answers by itself: the program serves nothing of its own.
     KEYS = []
@@ -43,9 +46,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
-    let boot = boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
+    let mut entropy = Entropy::new(chip.entropy, chip.cycles);
+    let boot = boot_identity(&mut entropy)?;
     let (writer, rights) = chip.rights.next();
-    let (lane, _rights) = rights.next();
+    let (lane, rights) = rights.next();
+    let (rows, _rights) = rights.next();
+    let rows = ROWS.take(rows);
+    entropy.measure(rows);
     let (mut lane, said) = LANE.take(lane).split(text!("work"), time.clock);
     let mut lanes = Lanes::new([said]);
     let (_clocks, shares) = chip.clocks.running();
@@ -70,6 +77,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         work = async {
             let since = timer.now();
             well.said();
+            for [a, b, c, d, e, f, g, h] in rows.iter().copied() {
+                log!(lane, Info, "M {} {} {} {}", a, b, c, d);
+                log!(lane, Info, "N {} {} {} {}", e, f, g, h);
+                if let Some(next) = timer.now().checked_add(Duration::from_millis(100)) {
+                    timer.wait_until(next).await;
+                }
+            }
             loop {
                 let ran = timer.now().checked_duration_since(since);
                 let seconds = ran.map_or(0, Duration::whole_secs);

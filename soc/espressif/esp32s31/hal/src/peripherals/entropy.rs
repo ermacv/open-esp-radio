@@ -10,6 +10,7 @@ use oer_soc_espressif_esp32s31_pac::{
     instances, lp_peri_clkrst::LpPericlkrstRngInit, ownership::EntropyPeripherals, trng::Trng,
 };
 
+pub mod measure;
 #[cfg(test)]
 mod tests;
 
@@ -26,15 +27,22 @@ pub type RngClockPlacement = At<instances::LpPericlkrst>;
 pub struct EntropyRegisters<P: Placement = TrngPlacement, Q: Placement = RngClockPlacement> {
     trng: Trng<P>,
     clock: LpPericlkrstRngInit<Q>,
+    /// MEASURE
+    init: Option<oer_soc_espressif_esp32s31_pac::trng::TrngInit<P>>,
 }
 
 impl EntropyRegisters {
     /// Own the root's entropy partition and the generator's clock word of
     /// its SoC partition.
-    pub(crate) fn new(peripherals: EntropyPeripherals, clock: LpPericlkrstRngInit) -> Self {
+    pub(crate) fn new(
+        peripherals: EntropyPeripherals,
+        clock: LpPericlkrstRngInit,
+        init: oer_soc_espressif_esp32s31_pac::trng::TrngInit,
+    ) -> Self {
         Self {
             trng: peripherals.trng,
             clock,
+            init: Some(init),
         }
     }
 }
@@ -206,6 +214,7 @@ impl<'a, 'b>
         Ok(Self {
             trng: oer_soc_espressif_esp32s31_pac::trng::trng_host(trng)?.1,
             clock: LpPericlkrstRngInit::host(clock)?,
+            init: None,
         })
     }
 }
