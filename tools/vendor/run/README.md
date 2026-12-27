@@ -239,10 +239,10 @@ where a pair is refused or the tool could not run.
 
 | Pair | Vendor | Ours | Stated differences |
 | --- | --- | --- | --- |
-| `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | a DAC outside the table ends the read with a fault, where the vendor reads past its table |
+| `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | a DAC outside the table ends the read with a fault, where the vendor reads past its table; that of a tracking pass stands before the pass and not at its end |
 | `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd`, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples |
 | `dis-hw-set-freq` | the library's `phy_dis_hw_set_freq_new` | `disable_hardware_frequency` | the MAC's microsecond counter is not read |
-| `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureDevice::power_on_for_registration` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's |
+| `tsens-read-init` | the library's `phy_tsens_read_init` | `TemperatureDevice::power_on_for_registration` | `phy_set_tsens_power` is ESP-IDF's override, from its source; the override's range write is the reading's; in a registration it stands before it |
 | `txdc-pwdet` | `phy_txdc_cal_pwdet_init`, every call it makes answered | `TxDcPwdetFields` within, the SAR's mode between | the two fields not read at the entry; the exit writes 0x64 and 0x50 in place of the read ones |
 | `ampdu-delimiters` | the ROM's `ppProcTxSecFrame`, the count of an HT subframe's empty delimiters | the port's `TxFree::link_aggregate` | the minimum is what the aggregate's rate sends in the spacing; the count is rounded up |
 | `he-ampdu-length` | the ROM's `rx11AXRate2AMPDULimit`, its table for a TXOP of zero, the thirty entries | `PhyRate::max_psdu_within` of the rate's `max_txtime` | the PPDU lasts up to the PHY's 5.484 ms, not 3.5 ms |
@@ -289,6 +289,13 @@ with it step by step, as the pair compares its own runs, time included:
   side's. So nothing in a paired call is let through but what its pair states:
   the procedure between the edges of a frame, which the pair's own runs answer,
   is compared here.
+- **An operation that ours makes before the compared part** is stated by its pair as well
+  (`pairs::Before`): the vendor's function whose run it is, in which it is the last call of the
+  pair's function, and the decision. At that call ours is to make nothing; the pair's
+  expectation over the call's steps is held against all that ours made between what the comparison runs
+  first and the compared part, step by step. The vendor's state at its end is taken as it would be with the call
+  made there: a word or an analog register that the call wrote and another step wrote as well holds what
+  that step wrote last.
 - An expectation over a whole run has that call's steps alone. Where a pair's
   start states a value the run has of its own, the pair says how the steps show
   it (`Expected::Start`); one that needs its case (`Expected::Case`) does
@@ -411,7 +418,7 @@ only where the tool could not run.
 | `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
 | `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake_with_hal`, after `register_state` and our close | as `registration` |
 | `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth | as `registration` |
-| `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part (the owner's own operation; the vendor's read at its end, `phy_tsens_temp_read`, has nothing of ours beside it and parts) | as `registration` |
+| `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part, which the pair `tsens-temp-read` holds there | as `registration` |
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration`, `--detector` too |
 | `tx-dc` | `phy_txdc_cal_init(&phy_param + 0xa8, 0xf, 0, 0)`, after the registration | `tx_dc`, Wi-Fi's graph, a place before its calibration | as `registration` |
 | `track-rfpll`, `track-wifi-i2c`, `track-tx-power`, `track-calibration` | `phy_rfpll_cap_track_new`, `phy_tx_i2c_track`, `phy_wifi_track_tx_power_new`, `phy_cal_param_track`, each with the arguments `phy_param_track_tot` gives it, after the registration | `rfpll`, `tracking::i2c::track`, `tx_power`, `calibration`, each decided by the vendor's thresholds at the state's temperature | as `registration` |

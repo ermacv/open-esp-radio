@@ -90,6 +90,15 @@ pub const PAIR: Pair<Case> = Pair {
     expected: super::Expected::Call(expected),
 };
 
+/// **Ours reads the temperature before a tracking pass and not at its end**: the pass is decided on a
+/// fresh measurement, where the vendor's decides on the one that the pass before left (the owner's
+/// word, 2026-12-14; `target_port/pass.rs`). Elsewhere, in a registration, a close and a pass's
+/// calibration, it stands where the vendor's does.
+pub const BEFORE_A_PASS: super::Before = super::Before {
+    run: "phy_param_track_tot",
+    place: "before the pass",
+};
+
 /// The models of `case`: every analog register reads `case.dac` until
 /// written (the DAC field is the register's low bits), the sensor reads
 /// `case.code`.
