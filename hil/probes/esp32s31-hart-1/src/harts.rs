@@ -8,8 +8,9 @@ use core::{
     task::{Context, Poll},
 };
 use oer_hil_services_hart_1::{
-    Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Harts, Lies, Miss, Missed,
-    Other, ReadBy, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Whole, Wrote,
+    Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Half, Harts, Lies, Miss,
+    Missed, Other, ReadBy, Ring, RingBoth, Rung, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy,
+    Walked, Whole, Wrote,
 };
 use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
@@ -27,7 +28,7 @@ use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
 use crate::{
     clock::{self, Seen},
     copies::{self, Controller},
-    misses, stray, waits, whole,
+    doors, misses, stray, waits, whole,
 };
 
 /// How an end of an exchange waits: by its task's waker, each wake of which is counted.
@@ -91,10 +92,32 @@ pub enum Job {
     Ask(u32),
     /// It opens a line without a row, whose source stands.
     Stray,
+    /// Its part of a run at the doors between the harts.
+    Door(Part),
     /// It traps at the instant.
     Trap(Instant),
     /// It keeps its hart for good.
     Hang,
+}
+
+/// Hart 1's part at the doors.
+#[derive(Clone, Copy)]
+pub enum Part {
+    /// It says what it reads of its own words.
+    Look,
+    /// It stands as asked and is rung.
+    Stand(Ring),
+    /// It rings hart 0.
+    Give(Ring),
+    /// Both ring.
+    Both(RingBoth),
+}
+
+/// How that went.
+pub enum Came {
+    Through,
+    Rung(Rung),
+    Half(Half),
 }
 
 /// What hart 1 does beside hart 0, for as long as that one does its own.
@@ -149,6 +172,7 @@ impl AtOnce {
 pub enum Did {
     Asked(Run),
     Strayed(Strayed),
+    Came(Came),
     Ended,
 }
 
@@ -296,6 +320,20 @@ pub async fn work(
             }
             (Ask::This(Job::Stray), reply) => {
                 reply.answer(Did::Strayed(stray::on_hart1(on)));
+            }
+            (Ask::This(Job::Door(part)), reply) => {
+                reply.answer(Did::Came(match part {
+                    Part::Look => {
+                        doors::look(on);
+                        Came::Through
+                    }
+                    Part::Stand(asked) => {
+                        doors::stand(asked, on);
+                        Came::Through
+                    }
+                    Part::Give(asked) => Came::Rung(doors::give::<1, 0>(asked, on)),
+                    Part::Both(asked) => Came::Half(doors::both::<1, 0>(asked, on)),
+                }));
             }
             (Ask::This(Job::Trap(at)), _reply) => trap(&timer, at),
             (Ask::This(Job::Hang), _reply) => keep(&timer),
@@ -703,6 +741,32 @@ impl Askings {
             return Err(Late);
         };
         Ok((strayed, Self { down, job, beside }))
+    }
+
+    /// Have hart 1 do its `part` at the doors while this hart does `mine`, which keeps it.
+    ///
+    /// # Errors
+    /// Hart 1 did not end before `deadline`.
+    pub async fn door<R>(
+        self,
+        part: Part,
+        mine: impl FnOnce() -> R,
+        timer: &impl Timer,
+        deadline: Instant,
+    ) -> Result<(R, Came, Self), Late> {
+        let Self { down, job, beside } = self;
+        let theirs = job.ask(Ask::This(Job::Door(part)));
+        let mine = mine();
+        let (did, job) = within(theirs, timer, deadline).await?;
+        let Did::Came(came) = did else {
+            return Err(Late);
+        };
+        Ok((mine, came, Self { down, job, beside }))
+    }
+
+    /// Have hart 1 stand as `asked`, and ask it nothing any more.
+    pub fn stand(self, asked: Ring) {
+        let _in_work = self.job.ask(Ask::This(Job::Door(Part::Stand(asked))));
     }
 
     /// Have every task of hart 1's run end.

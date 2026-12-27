@@ -2088,6 +2088,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",

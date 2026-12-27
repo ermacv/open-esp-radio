@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 
 oer_protocols_host_link_wire::messages! {
     endpoint Cross = "hart-1/cross" => Crossed;
+    endpoint Window = "hart-1/window" => Windowed;
+    endpoint Ring = "hart-1/ring" => Rung;
+    endpoint RingBoth = "hart-1/ring-both" => RungBoth;
+    endpoint Hold = "hart-1/hold" => Holding;
     endpoint Miss = "hart-1/miss" => Missed;
     endpoint Clock = "hart-1/clock" => Clocked;
     endpoint Walk = "hart-1/walk" => Walked;
@@ -25,6 +29,10 @@ oer_protocols_host_link_wire::messages! {
     endpoint Lock = "hart-1/lock" => Locking;
     endpoint Hang = "hart-1/hang" => Hanging;
     topic Crossed = "hart-1/crossed";
+    topic Windowed = "hart-1/windowed";
+    topic Rung = "hart-1/rung";
+    topic RungBoth = "hart-1/rung-both";
+    topic Holding = "hart-1/holding";
     topic Missed = "hart-1/missed";
     topic Clocked = "hart-1/clocked";
     topic Walked = "hart-1/walked";
@@ -63,6 +71,191 @@ pub struct Crossed {
     /// All of them.
     pub took_micros: u32,
 }
+
+/// Hart 0 reads and writes the words by which it reaches hart 1, and hart 1 reads its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Window;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Windowed {
+    /// As the start left them, after a 1 was stored to hart 1's `msip`, and after a 0 was.
+    pub before: Look,
+    pub raised: Look,
+    pub lowered: Look,
+    /// The core-local timer's count as hart 1 read it, between two reads of hart 0: the least
+    /// that it lies after the first, and the most that it lies after the last.
+    pub after_first: i32,
+    pub after_last: i32,
+}
+
+/// What both harts read of the doors' words at one time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Look {
+    /// Hart 1 read its part.
+    pub answered: bool,
+    /// `msip` of hart 0, of hart 1 through the window, and of hart 1 as it reads it itself.
+    pub own: u32,
+    pub other: u32,
+    pub theirs: u32,
+    /// The four bytes of line 3, hart 1's as it reads them and hart 0's.
+    pub line: u32,
+    pub own_line: u32,
+    /// The lines of hart 1 that read otherwise through the window than on hart 1.
+    pub unlike: u32,
+}
+
+/// A door by which one hart enters the other.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Door {
+    /// The hart's software interrupt, line 3.
+    Msip,
+    /// The pending byte of a line, in the hart's interrupt controller.
+    Pend,
+    /// A word of the chip, whose source is routed to the hart.
+    FromCpu,
+}
+
+/// How the hart stands that is rung.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum State {
+    /// In `wfi`, as an executor waits.
+    Rests,
+    /// In a task.
+    Computes,
+    /// In a handler below the door's.
+    Below,
+    /// In the door's own handler: it is rung twice a round.
+    Inside,
+    /// With its interrupts masked.
+    Masked,
+}
+
+/// One hart rings the other `rounds` times, each after the end of the one before.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Ring {
+    pub target: Which,
+    pub door: Door,
+    pub state: State,
+    pub rounds: u32,
+}
+
+/// Cycles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Span {
+    pub least: u32,
+    pub mean: u32,
+    pub most: u32,
+}
+
+impl Span {
+    /// Nothing was timed.
+    pub const NONE: Self = Self {
+        least: 0,
+        mean: 0,
+        most: 0,
+    };
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rung {
+    pub rings: u32,
+    /// The door's entries on the hart that was rung.
+    pub entries: u32,
+    /// The rings that no entry took within a millisecond.
+    pub silent: u32,
+    /// Those taken by a hart that could not have.
+    pub early: u32,
+    /// Those of a masked hart whose line did not pend.
+    pub unseen: u32,
+    /// The lines of both harts that were not as before.
+    pub differing: u32,
+    /// The other hart did not come to a round.
+    pub stopped: bool,
+    /// What the store takes its hart, and the read of the same word behind it.
+    pub store: Span,
+    pub read: Span,
+    /// From before the store to the handler's first instruction; for [`State::Inside`] from the
+    /// first handler's leave, and for [`State::Masked`] from before the mask was lifted.
+    pub entered: Span,
+}
+
+/// Each hart rings the other `rounds` times at once, once or twice in a row, and pends a line of
+/// its own between.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RingBoth {
+    pub door: Door,
+    pub rounds: u32,
+    pub seed: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct RungBoth {
+    pub hart0: Half,
+    pub hart1: Half,
+}
+
+/// What a hart gave and got.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Half {
+    pub rings: u32,
+    /// The rounds whose last ring the other hart did not take within a millisecond.
+    pub lost: u32,
+    /// Of those the ones that a second ring brought.
+    pub found: u32,
+    /// The pends of the hart's own line, and that line's entries.
+    pub pends: u32,
+    pub beside: u32,
+    /// The lines of both harts that were not as before.
+    pub differing: u32,
+    /// The entries of its door.
+    pub entries: u32,
+    /// The longest wait for a ring to be taken, in cycles.
+    pub slowest: u32,
+    /// The waits of a ring by their length: below [`WAITED`] cycles, below twice that, and so on
+    /// by twos; the last holds the rest.
+    pub waits: [u32; 8],
+    /// The same of the hart's own pends.
+    pub own_waits: [u32; 8],
+    /// The rings that waited longer than [`LONG`] cycles, those whose line pended then, by its
+    /// controller, and the entries that the other hart had made of its own line meanwhile.
+    pub long: u32,
+    pub pending: u32,
+    pub moved: u32,
+}
+
+/// How a hart is held.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Held {
+    /// It stands, with its clock on.
+    Stalled,
+    /// Its reset held, its clock off.
+    Parked,
+}
+
+/// The first bound of [`Half::waits`].
+pub const WAITED: u32 = 256;
+/// A long wait of a ring.
+pub const LONG: u32 = 3_000;
+
+/// Hart 1 is held, hart 0 rings it, and the program ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Hold {
+    pub way: Held,
+    pub door: Door,
+}
+
+/// It is told to: the program ends a moment later, by one of these words or by the store's fault.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Holding;
+
+/// The store passed, and the hart took the ring once it ran again.
+pub const RUNG_LATER: &str = "held-rung-later";
+/// The store passed, and the hart did not.
+pub const RUNG_NEVER: &str = "held-rung-never";
+/// The store passed, on a hart that does not run again.
+pub const RUNG_PASSED: &str = "held-store-passed";
+/// The hart could not be held.
+pub const NOT_HELD: &str = "held-not";
 
 /// How the data cache picks among the buses that wait for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -465,6 +658,10 @@ oer_protocols_host_link_device::service! {
     /// The requests of the hart-1 service.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Cross(Cross) => command cross,
+        Window(Window) => command window,
+        Ring(Ring) => command ring,
+        RingBoth(RingBoth) => command ring_both,
+        Hold(Hold) => command hold,
         Miss(Miss) => command miss,
         Clock(Clock) => command clock,
         Walk(Walk) => command walk,

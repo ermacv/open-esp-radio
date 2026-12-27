@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_hart_extensions::{
-    CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, Ran, Record, Request,
-    RunCase, S0_MARK, S1_MARK, S2_MARK,
+    CALLEE_A0, Case as Instruction, End, LBU_WORD, MSTATUS_MIE, RA_MARK, REGISTERS, Ran,
+    ReadRegister, Record, Request, RunCase, S0_MARK, S1_MARK, S2_MARK, Which,
 };
 use oer_protocols_host_link_wire::Service as _;
 
@@ -43,7 +43,11 @@ macro_rules! cases {
                 run($name, $instruction, cx)
             }
         )*
-        const CASES: &[Case] = &[$(Case { name: $name, run: $function },)*];
+        const CASES: &[Case] = &[
+            $(Case { name: $name, run: $function },)*
+            Case { name: "registers-hart-0", run: |cx| registers(cx, Which::Hart0) },
+            Case { name: "registers-hart-1", run: |cx| registers(cx, Which::Hart1) },
+        ];
     };
 }
 
@@ -67,6 +71,68 @@ cases! {
 
 fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
+}
+
+/// What a read of a register showed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Register {
+    There(u32),
+    Absent,
+    /// Neither: another exception, or an interrupt.
+    Unknown,
+}
+
+fn seen(record: &Record) -> Register {
+    match record.end {
+        End::Returned if record.interrupts == 0 => Register::There(record.value),
+        End::Trapped { cause, .. }
+            if cause & INTERRUPT == 0 && cause & CODE == ILLEGAL_INSTRUCTION =>
+        {
+            Register::Absent
+        }
+        End::Returned | End::Trapped { .. } => Register::Unknown,
+    }
+}
+
+/// Why the reads of hart `hart` say nothing of the others; none where the known ones are right.
+fn unsound(hart: Which, registers: &[(&str, Register)]) -> Option<String> {
+    let number = match hart {
+        Which::Hart0 => 0,
+        Which::Hart1 => 1,
+    };
+    let right = |(name, seen): &(&str, Register)| match (*name, seen) {
+        ("misa", seen) => matches!(seen, Register::There(isa) if *isa != 0),
+        ("mhartid", seen) => *seen == Register::There(number),
+        ("absent", seen) => *seen == Register::Absent,
+        (_, seen) => *seen != Register::Unknown,
+    };
+    let wrong: Vec<_> = registers.iter().filter(|read| !right(read)).collect();
+    (!wrong.is_empty() || registers.len() != REGISTERS.len()).then(|| format!("{wrong:?}"))
+}
+
+/// Read every register once on `hart`.
+fn registers(cx: &mut Cx<'_>, hart: Which) -> Result<(), Failure> {
+    let mut read = Vec::new();
+    for ((name, _), at) in REGISTERS.iter().zip(0_u8..) {
+        match cx.call(ReadRegister { hart, at }, ANSWER)? {
+            Ran::Done(record) => read.push((*name, seen(&record))),
+            Ran::Refused(refusal) => {
+                return Err(Failure::Incomplete(format!("{name}: refused {refusal:?}")));
+            }
+        }
+    }
+    let told: serde_json::Map<_, _> = read
+        .iter()
+        .map(|(name, seen)| {
+            let seen = match seen {
+                Register::There(value) => format!("{value:#010x}"),
+                other => format!("{other:?}").to_lowercase(),
+            };
+            ((*name).to_owned(), seen.into())
+        })
+        .collect();
+    cx.measure(format!("registers-{hart:?}").to_lowercase(), told.into());
+    unsound(hart, &read).map_or(Ok(()), |why| Err(Failure::Fail(why)))
 }
 
 /// A case's verdict.

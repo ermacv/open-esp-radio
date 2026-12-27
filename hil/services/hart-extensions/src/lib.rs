@@ -29,6 +29,7 @@ pub const MSTATUS_MIE: u32 = 1 << 3;
 
 oer_protocols_host_link_wire::messages! {
     endpoint RunCase = "hart-extensions/run-case" => Ran;
+    endpoint ReadRegister = "hart-extensions/read-register" => Ran;
     topic Ran = "hart-extensions/ran";
 }
 
@@ -85,6 +86,121 @@ pub enum Case {
     MtvtLowBits,
 }
 
+/// A hart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Which {
+    Hart0,
+    Hart1,
+}
+
+/// Read register `at` of [`REGISTERS`] on `hart`, once. The answer's value is what was read; a
+/// register that the hart has not ends in an illegal instruction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadRegister {
+    pub hart: Which,
+    pub at: u8,
+}
+
+/// The registers that are read, each a name and its number, given to macro `$with`: two that
+/// the hart has and one number that neither the privileged ISA nor the ESP32-P4's manual gives
+/// a register, then those of the P4's manual (TRM v1.0, 2.5.1) and of the privileged ISA that
+/// nothing of ours uses. The probe makes an instruction of each, the host its report.
+#[macro_export]
+macro_rules! registers {
+    ($with:ident) => {
+        $with! {
+            "misa" 0x301;
+            "mhartid" 0xf14;
+            "absent" 0x8ff;
+            "ldpc0" 0xbe0;
+            "ldpc1" 0xbe1;
+            "ldtval0" 0xbe8;
+            "ldtval1" 0xbe9;
+            "stpc0" 0xbf0;
+            "stpc1" 0xbf1;
+            "stpc2" 0xbf2;
+            "sttval0" 0xbf8;
+            "sttval1" 0xbf9;
+            "sttval2" 0xbfa;
+            "mexstatus" 0x7e1;
+            "pmpcfg0" 0x3a0;
+            "pmpcfg1" 0x3a1;
+            "pmpcfg2" 0x3a2;
+            "pmpcfg3" 0x3a3;
+            "pmpcfg4" 0x3a4;
+            "pmpcfg5" 0x3a5;
+            "pmpcfg6" 0x3a6;
+            "pmpcfg7" 0x3a7;
+            "pmpaddr0" 0x3b0;
+            "pmpaddr1" 0x3b1;
+            "pmpaddr2" 0x3b2;
+            "pmpaddr3" 0x3b3;
+            "pmpaddr4" 0x3b4;
+            "pmpaddr5" 0x3b5;
+            "pmpaddr6" 0x3b6;
+            "pmpaddr7" 0x3b7;
+            "pmpaddr8" 0x3b8;
+            "pmpaddr9" 0x3b9;
+            "pmpaddr10" 0x3ba;
+            "pmpaddr11" 0x3bb;
+            "pmpaddr12" 0x3bc;
+            "pmpaddr13" 0x3bd;
+            "pmpaddr14" 0x3be;
+            "pmpaddr15" 0x3bf;
+            "pmpaddr16" 0x3c0;
+            "pmpaddr17" 0x3c1;
+            "pmpaddr18" 0x3c2;
+            "pmpaddr19" 0x3c3;
+            "pmpaddr20" 0x3c4;
+            "pmpaddr21" 0x3c5;
+            "pmpaddr22" 0x3c6;
+            "pmpaddr23" 0x3c7;
+            "pmpaddr24" 0x3c8;
+            "pmpaddr25" 0x3c9;
+            "pmpaddr26" 0x3ca;
+            "pmpaddr27" 0x3cb;
+            "pmpaddr28" 0x3cc;
+            "pmpaddr29" 0x3cd;
+            "pmpaddr30" 0x3ce;
+            "pmpaddr31" 0x3cf;
+            "mcountinhibit" 0x320;
+            "mhpmevent8" 0x328;
+            "mhpmevent9" 0x329;
+            "mhpmevent13" 0x32d;
+            "mhpmcounter8" 0xb08;
+            "mhpmcounter9" 0xb09;
+            "mhpmcounter13" 0xb0d;
+            "mhpmcounter8h" 0xb88;
+            "mhpmcounter9h" 0xb89;
+            "mhpmcounter13h" 0xb8d;
+            "mnxti" 0x345;
+            "mscratchcsw" 0x348;
+            "mscratchcswl" 0x349;
+            "jvt" 0x017;
+            "mie" 0x304;
+            "mip" 0x344;
+            "medeleg" 0x302;
+            "mideleg" 0x303;
+            "mcounteren" 0x306;
+            "ustatus" 0x000;
+            "utvec" 0x005;
+            "uscratch" 0x040;
+            "sstatus" 0x100;
+            "stvec" 0x105;
+            "sscratch" 0x140;
+            "satp" 0x180;
+        }
+    };
+}
+
+macro_rules! table {
+    ($($name:literal $csr:literal;)*) => {
+        /// The registers, in their order.
+        pub const REGISTERS: &[(&str, u16)] = &[$(($name, $csr)),*];
+    };
+}
+registers!(table);
+
 /// A case's answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Ran {
@@ -99,6 +215,8 @@ pub enum Refusal {
     /// answered an earlier one: it is held in a case, and no later case
     /// runs until the image starts again.
     Unanswered,
+    /// [`REGISTERS`] has no such place.
+    NoRegister,
 }
 
 /// What one case left.
@@ -128,6 +246,7 @@ oer_protocols_host_link_device::service! {
     /// The hart extensions' requests: each is a command hart 1 runs.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         RunCase(RunCase) => command run_case,
+        ReadRegister(ReadRegister) => command read_register,
     }
 }
 

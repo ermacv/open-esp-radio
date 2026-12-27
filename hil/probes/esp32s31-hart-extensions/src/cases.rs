@@ -28,11 +28,14 @@
 //! 28 `mepc`, 32 `mtval`, 36 interrupts taken, 40 the case's recovery
 //! point.
 //!
-//! Only hart 1 runs the cases: `EXT_AREA` and the CSRs are its own.
+//! Hart 1 runs the cases, and either hart reads a register ([`read`]), one at a time:
+//! `EXT_AREA` is one, and hart 0 reads only while hart 1 has nothing to do.
 
 use oer_hil_services_hart_extensions::{
-    CALLEE_A0, Case, End, LBU_WORD, MSTATUS_MIE, RA_MARK, Record, S0_MARK, S1_MARK, S2_MARK,
+    CALLEE_A0, Case, End, LBU_WORD, MSTATUS_MIE, RA_MARK, REGISTERS, Record, S0_MARK, S1_MARK,
+    S2_MARK,
 };
+use oer_portable_values_bounded::Index;
 
 core::arch::global_asm!(
     r#"
@@ -220,6 +223,12 @@ ext_restore:
     sw t1, 4(t6)
     sw t2, 8(t6)
     END ext_case_mtvt_low
+
+    // One of the registers' reads: the one that `ext_registers` finds at `a1`.
+    .global ext_case_register
+    CASE ext_case_register
+    call ext_registers
+    END ext_case_register
 
     .global ext_case_zba
     CASE ext_case_zba
@@ -411,6 +420,31 @@ ext_record:
     vector_alignment = const oer_soc_espressif_family_platform_runtime::stacks::VECTOR_TABLE_ALIGNMENT_BYTES,
 );
 
+/// The reads of the registers, one instruction and its return each, found by counting `a1`
+/// down: an address computed to jump by is one that the image's stack analysis cannot place.
+macro_rules! reads {
+    ($($name:literal $csr:literal;)*) => {
+        core::arch::global_asm!(
+            ".pushsection .text.ext_registers, \"ax\", @progbits",
+            ".balign 4",
+            ".global ext_registers",
+            ".type ext_registers, @function",
+            "ext_registers:",
+            $(
+                "bnez a1, 1f",
+                concat!("csrr a0, ", stringify!($csr)),
+                "ret",
+                "1: addi a1, a1, -1",
+            )*
+            // Past the table: its index has no such value.
+            "ret",
+            ".size ext_registers, . - ext_registers",
+            ".popsection",
+        );
+    };
+}
+oer_hil_services_hart_extensions::registers!(reads);
+
 /// `mstatus.MIE` and `mstatus.MPIE` (privileged ISA, `mstatus`).
 const MIE: u32 = MSTATUS_MIE;
 const MPIE: u32 = 1 << 7;
@@ -423,6 +457,7 @@ const VECTOR_WORDS: usize = oer_soc_espressif_family_platform_runtime::stacks::V
 unsafe extern "C" {
     fn ext_case_misa(out: *mut [u32; 4]) -> u64;
     fn ext_case_mtvt_low(out: *mut [u32; 4]) -> u64;
+    fn ext_case_register(out: *mut [u32; 4], at: usize) -> u64;
     fn ext_case_zba(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbb(out: *mut [u32; 4]) -> u64;
     fn ext_case_zbs(out: *mut [u32; 4]) -> u64;
@@ -508,6 +543,24 @@ pub trait Line {
     fn lower(&self);
 }
 
+/// Read register `at` of the service's table on the running hart, with `MIE` clear. The area
+/// that the cases keep is one for both harts, so the other runs none meanwhile.
+pub fn read(at: Index<{ REGISTERS.len() }>) -> Record {
+    let mut words = [0_u32; 4];
+    let mut record = [0_u32; 4];
+    // SAFETY: the masking pair is defined above; between them the code touches no lock and
+    // makes no call that waits.
+    unsafe { ext_mask() };
+    // SAFETY: `MIE` is clear, `words` is four words of this frame's, and the index lies in the
+    // table that made the reads.
+    let result = unsafe { ext_case_register(&raw mut words, at.get()) };
+    // SAFETY: `record` is this frame's own four words.
+    unsafe { ext_record(&raw mut record) };
+    // SAFETY: nothing was raised; `MIE` returns as `ext_mask` found it.
+    unsafe { ext_unmask() };
+    recorded(result, words, record)
+}
+
 /// Runs `case` with `MIE` clear; the two masked cases with `line` raised
 /// for their length, lowered before `MIE` returns.
 pub fn run(case: Case, line: &impl Line) -> Record {
@@ -533,6 +586,11 @@ pub fn run(case: Case, line: &impl Line) -> Record {
     if case == Case::PushMasked {
         words[0] = u32::from(still_raised);
     }
+    recorded(result, words, record)
+}
+
+/// The record of a call's `result`, its `words` and what the handler kept.
+fn recorded(result: u64, words: [u32; 4], record: [u32; 4]) -> Record {
     let [cause, pc, value, interrupts] = record;
     let [v0, v1, v2, v3, t0, t1, t2, t3] = result.to_le_bytes();
     let trapped = u32::from_le_bytes([t0, t1, t2, t3]) != 0;

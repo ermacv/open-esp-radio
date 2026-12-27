@@ -60,6 +60,11 @@ cm.push may re-enable interrupts even when global interrupts are disabled"
 lowered before `MIE` returns, so its table entry's handler is never
 entered.
 
+`hart-extensions/read-register` reads one register of the service's table (`registers!`) by one
+`csrr`, on either hart: hart 1 as it runs a case, hart 0 by itself while hart 1 has none. A
+register that the hart has not ends in an illegal instruction. The table begins with two that
+are there and a number that is no register's.
+
 The probe executes no Zcmt table jump (`cm.jt`, `cm.jalt`): the image
 pipeline refuses an image that holds one.
 
