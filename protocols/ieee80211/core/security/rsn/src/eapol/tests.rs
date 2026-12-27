@@ -67,12 +67,35 @@ fn a_damaged_owned_frame_returns_the_parser_error_instead_of_panicking() {
     assert_eq!(owned.as_bytes().len(), packet.len());
 }
 
+/// The second message has an RSN element, whatever its Secure bit says, and the fourth has the bit
+/// and no such element.
+#[test]
+fn the_second_message_is_told_from_the_fourth_by_its_rsn_element() {
+    use EapolKeyMessage::{PairwiseMessage2, PairwiseMessage4};
+    let answer = KeyInformation::EMPTY.with_pairwise(true).with_mic(true);
+    let rsn = [48, 2, 1, 0];
+    let other = [221, 4, 0, 0x50, 0xf2, 2];
+    let both = [&other[..], &rsn].concat();
+    for (secure, key_data, message) in [
+        (false, &rsn[..], PairwiseMessage2),
+        (false, &[], PairwiseMessage2),
+        (true, &rsn, PairwiseMessage2),
+        (true, &both, PairwiseMessage2),
+        (true, &[], PairwiseMessage4),
+        (true, &other, PairwiseMessage4),
+    ] {
+        let information = answer.with_secure(secure);
+        let of = EapolKeyMessage::of(information, key_data);
+        assert_eq!(of, message, "{secure} {key_data:?}");
+    }
+}
+
 /// Error, Request and SMK Message each make a frame no handshake message.
 #[test]
 fn an_error_a_request_and_an_smk_message_are_no_handshake_message() {
     let message1 = KeyInformation::EMPTY.with_pairwise(true).with_ack(true);
     assert_eq!(
-        EapolKeyMessage::of(message1),
+        EapolKeyMessage::of(message1, &[]),
         EapolKeyMessage::PairwiseMessage1
     );
     for information in [
@@ -80,7 +103,10 @@ fn an_error_a_request_and_an_smk_message_are_no_handshake_message() {
         message1.with_request(true),
         message1.with_smk_message(true),
     ] {
-        assert_eq!(EapolKeyMessage::of(information), EapolKeyMessage::Other);
+        assert_eq!(
+            EapolKeyMessage::of(information, &[]),
+            EapolKeyMessage::Other
+        );
     }
 }
 

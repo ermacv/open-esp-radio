@@ -1956,6 +1956,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
                 ApReceived::Taken
             }
             // A refused request leaves its client as it is.
+            //
+            // DEPARTURE: IEEE Std 802.11-2024, 11.3.5.5, k) and n) end the association and the keys of a
+            // client without management frame protection whose reassociation is refused. The request
+            // is open and in anybody's name: one forged frame would end such a client's link, and a
+            // client that lost it asks again. The owner's word, 2026-12-24.
             Err(refusal) => self.say(address, Say::AssociationRefused(asked, refusal)),
         }
     }
