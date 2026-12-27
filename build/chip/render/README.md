@@ -84,5 +84,3 @@ it.
 - `lp_fast_source`: the chip's `lp-fast-source` as a typed constant for
   `oer-soc-espressif-esp32s31-bootstrap`, in the HAL port's named source
   type; the encodings remain the register model's.
-- `interrupt_table`: the image's interrupt table template with the chip's
-  `[interrupt-layout]`.

@@ -142,14 +142,14 @@ static RADIO: Place<First, MaybeUninit<crate::radio::Radio>> = Place::new(MaybeU
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_task: 2; keeper: 3; radio_irq: 4; }
+    contexts { app: 1; radio_executor: 2; keeper: 3; radio: 4; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
-    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
+    radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => RadioLevel, line 17, context radio_executor, hart 0, Task;
+    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio, hart 0, Hardware;
     // Four words, no state: the handler's ends of its two hand-overs (the latch
     // of causes, the queue of the first fatal word) and the pends of the keeper and
     // of this task.
-    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
+    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
     keeper: KeeperTask = oer_soc_espressif_family_interrupt_table::TaskPart => crate::receive::KeeperLevel, line 20, context keeper, hart 0, Task;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     app_alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
