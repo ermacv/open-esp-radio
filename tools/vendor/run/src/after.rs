@@ -437,8 +437,8 @@ impl Family {
     /// measurement, an operation of its own that the pass's owner makes
     /// before the pass, so that only `pass` is compared with
     /// `phy_param_track_tot`. The vendor reads the temperature at that
-    /// function's end, where ours has nothing: the pair of
-    /// `phy_tsens_temp_read` departs there.
+    /// function's end: the pair of `phy_tsens_temp_read` says that ours stands
+    /// here, and is held here.
     fn before(
         self,
         counter: &Counting<'_, Devices>,
@@ -690,6 +690,7 @@ pub fn compare(
     let registration::Setup { span, detector } = setup;
     let (ours_log, memories) = registration::journal(detector);
     let mut begins = 0;
+    let mut registered = 0;
     let mut ends = 0;
     let mut ours_start = State::default();
     let mut ours_end = State::default();
@@ -702,18 +703,23 @@ pub fn compare(
             &ours_log,
             memories,
             SensorPower::ForRegistration,
+            || registration::settle_the_sensor(&counter),
             |hardware| match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
-                Some(Ok(tuned)) => match family.before(&counter, hardware, &mut state) {
-                    Err(failed) => Some(Err(failed)),
-                    Ok(measured) => {
-                        begins = ours_log.entries().len();
-                        ours_start = registration::state(&ours_log);
-                        let ended = family.ours(&counter, hardware, &mut state, tuned, measured);
-                        ends = ours_log.entries().len();
-                        ours_end = registration::state(&ours_log);
-                        ended
+                Some(Ok(tuned)) => {
+                    registered = ours_log.entries().len();
+                    match family.before(&counter, hardware, &mut state) {
+                        Err(failed) => Some(Err(failed)),
+                        Ok(measured) => {
+                            begins = ours_log.entries().len();
+                            ours_start = registration::state(&ours_log);
+                            let ended =
+                                family.ours(&counter, hardware, &mut state, tuned, measured);
+                            ends = ours_log.entries().len();
+                            ours_end = registration::state(&ours_log);
+                            ended
+                        }
                     }
-                },
+                }
                 Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
                 None => Some(Err(format!(
                     "our registration did not end within {POLLS} polls"
@@ -762,18 +768,25 @@ pub fn compare(
         .split_at_checked(vendor_begins)
         .unwrap_or((&[], &[]));
     let (ours_view, vendor_view) = (planes::view(ours_entries), planes::view(vendor_entries));
+    let vendor_paired = crate::pairs::extents(vendor_entries, &standing, family.function());
+    let vendor_end = crate::standing::reordered(
+        registration::state(&vendor_log),
+        &crate::pairs::numbered_steps(vendor_entries),
+        &vendor_paired,
+    );
     Compared {
         ours,
+        ours_before: crate::pairs::steps(ours_before.get(registered..).unwrap_or_default()),
         ours_state: (ours_start, ours_end),
         vendor,
-        vendor_state: (vendor_start, registration::state(&vendor_log)),
+        vendor_state: (vendor_start, vendor_end),
         procedures: family
             .parent()
             .map(|_| procedures::split(ours_entries, vendor_entries)),
         vendor_calls: crate::blocks::calls(vendor_entries),
         ours_bus: crate::pairs::Bus::of(ours_entries),
         vendor_bus: crate::pairs::Bus::of(vendor_entries),
-        vendor_paired: crate::pairs::extents(vendor_entries, &standing),
+        vendor_paired,
         marks: crate::blocks::marks(ours_entries, vendor_entries, &registration::OVERRIDES),
         // The edges each registration marked are before the entry's.
         spans: span.map(|_| {

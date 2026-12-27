@@ -391,6 +391,9 @@ impl Parted {
 /// ours is what the pair expects there, and where not, the first step.
 fn stood(out: &mut String, standing: &Standing) {
     for one in &standing.stood {
+        let place = one.place.map_or_else(String::new, |before| {
+            format!(", which ours makes {}", before.place)
+        });
         let calls: Vec<String> = one
             .calls
             .iter()
@@ -404,7 +407,7 @@ fn stood(out: &mut String, standing: &Standing) {
             })
             .collect();
         out.push_str(&format!(
-            "  pair     {}: ours {} (ours {} steps, vendor {})\n",
+            "  pair     {}{place}: ours {} (ours {} steps, vendor {})\n",
             calls.join(", "),
             if one.departs.is_none() {
                 "as expected"
@@ -866,12 +869,25 @@ pub fn registration<'n>(
     let unused_declaration = declared.report(out);
     // Each pair's call is compared with what the pair expects; where ours is
     // that, it leaves the views.
-    let standing = Standing::of(
+    let mut standing = Standing::of(
         (ours_view, &compared.ours_bus),
         (vendor_view, &compared.vendor_bus),
         &compared.vendor_calls,
         &compared.vendor_paired,
     );
+    // And each whose operation ours makes before the compared part, with what ours made there.
+    standing.stood.extend(Standing::made_before(
+        &compared.ours_before,
+        &compared.vendor_paired,
+        |call| {
+            compared
+                .vendor_view
+                .iter()
+                .filter(|viewed| call.holds(viewed.at))
+                .filter_map(|viewed| compared.vendor_bus.step(viewed))
+                .collect()
+        },
+    ));
     stood(out, &standing);
     let (ours_view, vendor_view) = (standing.ours.as_slice(), standing.vendor.as_slice());
     // The first parting is printed; the verdict is the blocks'.

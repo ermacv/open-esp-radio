@@ -119,19 +119,20 @@ pub enum SensorPower {
 
 /// [`with_hardware`], with the temperature sensor powered on the same
 /// journal first, as the sensor's owner powers it before the PHY's
-/// operation, its reader beside the registers, and switched off after
-/// `run`. The caller marks the part of the journal it compares inside
+/// operation (its hold `settle`, on the run's clock), its reader beside the registers, and
+/// switched off after `run`. The caller marks the part of the journal it compares inside
 /// `run`: the power-on lies before it, the switch-off after.
 pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
     power: SensorPower,
+    settle: impl FnOnce(),
     run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
 ) -> Result<R, HostTooSmall> {
     lend(log, memories, |hardware, sensor, sar| {
         let mut powered = match power {
-            SensorPower::ForRegistration => sensor.power_on_for_registration(sar, || {}),
-            SensorPower::Plain => sensor.power_on(sar, || {}),
+            SensorPower::ForRegistration => sensor.power_on_for_registration(sar, settle),
+            SensorPower::Plain => sensor.power_on(sar, settle),
         };
         run(&mut SensedHardware::new(hardware, powered.reader()))
     })
