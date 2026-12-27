@@ -603,6 +603,37 @@ fn verified_protected_data_is_delivered_after_its_ccmp_header() {
     });
 }
 
+/// A frame whose CCMP header says no extended IV, or is cut short, has no packet number: it is
+/// refused though the port vouches for its MIC, and moves nothing that the next frame is held
+/// against.
+#[test]
+fn a_verified_frame_without_a_whole_ccmp_header_is_refused() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 8, 2, HOUR);
+        let _ = install_key(&mut *engine, &mut around, 1);
+        let mut legacy = ciphered(&data(1, IPV4, 1), 9);
+        legacy[27] &= !0x20;
+        around.port.land(&legacy, verified());
+        around
+            .port
+            .land(&ciphered(&data(2, IPV4, 2), 9)[..31], verified());
+        around
+            .port
+            .land(&ciphered(&data(3, IPV4, 3), 1), verified());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(
+            refusals(&mut *engine),
+            RxRefusals {
+                undecapsulable: 2,
+                ..RxRefusals::default()
+            }
+        );
+        assert_eq!(around.net.lent.len(), 1);
+        assert_eq!(lent_frames(&around, 0), [ethernet(IPV4, 3)]);
+    });
+}
+
 /// On a protected link, unprotected data is refused but for EAPOL, which
 /// the controller reads; protected data with the port's evidence goes to
 /// the network.

@@ -1758,7 +1758,7 @@ pub enum MacTxProgram {
 
 impl MacTxProgram {
     /// The control frame's part.
-    const fn control(&self) -> &MacTxControlFrame {
+    pub const fn control(&self) -> &MacTxControlFrame {
         match self {
             Self::Legacy(program) => &program.parameters.control,
             Self::Ht(program) => &program.parameters.control,
