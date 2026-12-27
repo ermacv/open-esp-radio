@@ -78,7 +78,7 @@ impl BootProfile for S31 {
     const ENTROPY: oer_soc_espressif_family_boot::drivers::entropy::Profile<
         oer_portable_values_bounded::bits::U32<5>,
         oer_portable_values_bounded::bits::U32<9>,
-    > = super::ENTROPY;
+    > = oer_soc_espressif_esp32s31_hal::peripherals::entropy::PROFILE;
 
     fn claim(rights: Rights<Program>) -> Root {
         Root::take(rights)

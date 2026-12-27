@@ -26,9 +26,5 @@ oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-tabl
 oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor" }
 oer-soc-espressif-family-platform-runtime = { path = "../../family/platform/runtime" }
 
-[build-dependencies]
-oer-build-chip-facts = { path = "../../../../build/chip/facts" }
-oer-build-chip-render = { path = "../../../../build/chip/render" }
-
 [lints]
 workspace = true

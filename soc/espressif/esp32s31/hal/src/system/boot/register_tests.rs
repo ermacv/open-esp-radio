@@ -15,8 +15,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
     use oer_portable_machine_mmio::Block;
     use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
     use oer_soc_espressif_esp32s31_pac::{
-        dictionaries::Reset, hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, lp_apm::LpApmFilter,
-        lp_peri_clkrst::LpPericlkrstRngInit,
+        dictionaries::Reset, lp_peri_clkrst::LpPericlkrstRngInit,
     };
     use oer_soc_espressif_family_boot::drivers::entropy;
 
@@ -24,16 +23,10 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
 
     for fill in [0, u32::MAX] {
         let mut log = JournalLog::new(AsWritten);
-        let lp_apm = log.block(regions::lp_apm::REGION, fill);
-        let hp_apm = log.block(regions::hp_apm::REGION, fill);
-        let hp_mem_apm = log.block(regions::hp_mem_apm::REGION, fill);
         let trng = log.block(regions::trng::REGION, fill);
         let rng_clock = log.block(regions::lp_periclkrst::REGION, fill);
         {
-            let mut soc = super::Soc::parts(
-                LpApmFilter::new(Block::hooked(&log, lp_apm).expect("the memory holds it")),
-                HpApmFilter::new(Block::hooked(&log, hp_apm).expect("the memory holds it")),
-                HpMemApmFilter::new(Block::hooked(&log, hp_mem_apm).expect("the memory holds it")),
+            let mut generator = crate::peripherals::entropy::Generator::new(
                 oer_soc_espressif_esp32s31_pac::trng::trng_divide(
                     Block::hooked(&log, trng).expect("the memory holds it"),
                 )
@@ -43,7 +36,7 @@ fn the_entropy_start_asserts_then_releases_the_generator_s_reset() {
                 ),
             );
             entropy::start(
-                &mut soc,
+                &mut generator,
                 &entropy::Profile {
                     noise_source: U32::constant::<1>(),
                     noise_position: U32::constant::<2>(),

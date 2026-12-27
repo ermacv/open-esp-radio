@@ -54,9 +54,8 @@ impl link::Program for SaysWell {
 /// the generator, never zero, which the link keeps for itself.
 ///
 /// # Errors
-/// `boot-identity`: the generator's health test failed, and its flag stays set until
-/// the next boot resets it, so that nothing is asked twice. The program ends by it: boots
-/// that cannot be told apart give a host wrong answers.
+/// `boot-identity`: the generator's health test failed. The program ends by it: boots
+/// that cannot be told apart give a host wrong answers, and the next boot asks anew.
 pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
     let mut word = || entropy.random().map_err(|_| name!("boot-identity"; 32));
     Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))

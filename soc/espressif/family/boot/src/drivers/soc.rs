@@ -9,14 +9,21 @@ pub enum SocFailure {
     Deadline(WaitFailure),
 }
 
+/// The words the SoC's initialization reaches: the harts', the filters' and the generator,
+/// which is a device of its own.
+pub trait Registers: cores::Registers + access_control::Registers {
+    type Generator: entropy::Registers;
+    fn generator(&mut self) -> &mut Self::Generator;
+}
+
 /// Preserve containment → filters → TRNG and the single initial deadline check.
 pub fn initialize<R, C>(
     registers: &mut R,
-    profile: &entropy::Profile<R::Noise, R::Cutoff>,
+    profile: &entropy::ProfileOf<R::Generator>,
     deadline: &BootDeadline<'_, C>,
 ) -> Result<(), SocFailure>
 where
-    R: cores::Registers + access_control::Registers + entropy::Registers,
+    R: Registers,
     C: Clock<Boot> + ?Sized,
 {
     if deadline.remaining() == Duration::ZERO {
@@ -26,6 +33,6 @@ where
     }
     cores::contain(registers);
     access_control::open(registers);
-    entropy::start(registers, profile);
+    entropy::start(registers.generator(), profile);
     Ok(())
 }

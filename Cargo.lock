@@ -4075,8 +4075,6 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-interrupt-table"
 version = "0.1.0"
 dependencies = [
- "oer-build-chip-facts",
- "oer-build-chip-render",
  "oer-portable-machine-riscv",
  "oer-protocols-network-runtime",
  "oer-soc-espressif-esp32s31-composition",

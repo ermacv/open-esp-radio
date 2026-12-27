@@ -28,12 +28,12 @@ use crate::bench::{Bench, Crypto};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; sampler: 6; }
+    contexts { app: 1; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     ecc: EccDone = Done<EccPlacement> => crate::bench::interrupt, line 43, context app, hart 0, Hardware;
-    sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context sampler, hart 0, Hardware;
+    sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context profile, hart 0, Hardware;
 }
 
 oer_soc_espressif_family_platform_runtime::placed_static! {

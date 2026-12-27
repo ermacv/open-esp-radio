@@ -213,6 +213,38 @@ fn an_ht_aggregate_holds_its_count_its_octets_and_its_minimum() {
     );
 }
 
+/// The frame ahead of the data is the one that was asked, at its own rate and that rate's power,
+/// whatever the data's format is, sent alone and as an aggregate.
+#[test]
+fn what_goes_ahead_is_what_was_asked_at_its_own_rate_in_every_format() {
+    let ht = PhyRate::Ht(ht_rate(7, PpduBandwidth::Mhz20, HtGuardInterval::Short));
+    let he = PhyRate::He(he(7, HeGiLtf::Ltf2xGi800Ns, Fec::Bcc, Dcm::NotUsed));
+    for (rate, sent, at) in [
+        (LegacyRate::Ofdm6M, MacLegacyRate::Ofdm6M, 11),
+        (
+            LegacyRate::Cck11M(DsssPreamble::Short),
+            MacLegacyRate::Cck11M(MacDsssPreamble::Short),
+            7,
+        ),
+    ] {
+        for (protection, ahead) in [
+            (Protection::RtsCts { rate }, MacTxProtection::RtsCts),
+            (Protection::CtsToSelf { rate }, MacTxProtection::CtsToSelf),
+        ] {
+            let expected = exchange(ahead, sent, at);
+            for program in [
+                single_at(PhyRate::Legacy(LegacyRate::Ofdm24M), protection),
+                single_at(ht, protection),
+                single_at(he, protection),
+                aggregate_at(ht, protection),
+                aggregate_at(he, protection),
+            ] {
+                assert_eq!(*program.control(), expected, "{program:?}");
+            }
+        }
+    }
+}
+
 /// A non-HT single and an HT one: the format's length, and the response a
 /// non-HT PPDU's words name.
 #[test]

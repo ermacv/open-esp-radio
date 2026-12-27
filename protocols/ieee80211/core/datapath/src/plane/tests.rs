@@ -4,7 +4,7 @@ use super::*;
 use crate::cost::transmission_air;
 use crate::engine::MSDU;
 use crate::events::DataLoss;
-use crate::model::{FixedDraws, Installed, StationPort, installed, installed_on};
+use crate::model::{Installed, StationPort, installed, installed_on};
 use crate::network::Grant;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
@@ -13,8 +13,8 @@ use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::InterfaceProtection;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleResponse, Station, SupportedEdca,
-    TxEstimate, TxOutcome, TxPort, TxResponse,
+    AggregateEnd, BackoffDraw, BackoffSource, ChainLength, EdcaParameterSet, FrameSet,
+    SingleResponse, Station, SupportedEdca, TxEstimate, TxOutcome, TxPort, TxResponse,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{
     GateNow, OnChannel, PairwiseAt, PhyRate, PortRate, PortRates, Protection, RetryPlan,
@@ -42,6 +42,7 @@ use oer_protocols_ieee80211_wire::{
     frame::{FrameControlFields, sequence_control},
     phy::{HtMcs, HtRate, LegacyRate, PpduBandwidth},
 };
+use std::collections::VecDeque;
 use std::vec::Vec;
 
 const STATION: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -277,7 +278,20 @@ struct World<'id> {
     costs: Vec<TxEstimate>,
     /// The test answered the chain on the air.
     answered: bool,
+    /// What each start's backoff is drawn from.
+    draws: Draws,
     micros: u64,
+}
+
+/// The draws a test names, in order, and every bit set behind them: such a backoff is its window's
+/// whole CW.
+#[derive(Default)]
+struct Draws(VecDeque<u32>);
+
+impl BackoffSource for Draws {
+    fn draw(&mut self) -> BackoffDraw {
+        BackoffDraw(self.0.pop_front().unwrap_or(u32::MAX))
+    }
 }
 
 impl<'id> World<'id> {
@@ -317,6 +331,7 @@ impl<'id> World<'id> {
             left: Vec::new(),
             costs: Vec::new(),
             answered: false,
+            draws: Draws::default(),
             micros: 1,
         }
     }
@@ -443,7 +458,7 @@ impl<'id> World<'id> {
                 Starting {
                     now,
                     rates: &mut how,
-                    draws: &mut FixedDraws,
+                    draws: &mut self.draws,
                 },
                 &mut told,
             )
@@ -527,6 +542,7 @@ macro_rules! cases {
 }
 
 cases! {
+    each_start_has_a_draw_of_its_own => draws_apart,
     a_failed_start_widens_its_categorys_window_and_a_delivery_takes_it_back_to_ecw_min => window_moves,
     a_set_changed_while_a_chain_is_on_the_air_governs_the_next_start => edca_while_on_air,
     a_set_change_moves_each_window_inside_its_bounds_before_the_next_start => edca_holds_the_window,
@@ -713,6 +729,33 @@ fn window_moves(model: Installed<'_>) {
     world.taken(1, BE);
     world.publish();
     assert_eq!(last_backoff(&world), 15, "back to ECWmin");
+}
+
+/// A single, its retry, another single and an aggregate each take the next draw, and one alone: two
+/// stations that drew once for all their frames would collide at each of them.
+fn draws_apart(model: Installed<'_>) {
+    let mut world = World::new(model, link());
+    world.plan = times(world.single, 8);
+    world.draws.0 = [9, 5, 12, 3, 7].into();
+    world.taken(0, BE);
+    world.publish();
+    world.answer(Air::NoAck);
+    world.settle();
+    world.publish();
+    world.answer(Air::Ack);
+    world.settle();
+    world.taken(1, BE);
+    world.publish();
+    world.answer(Air::Ack);
+    world.settle();
+    world.agree(BE, 64);
+    world.taken(2, BE);
+    world.taken(3, BE);
+    let (went, _) = world.publish();
+    assert_eq!(went, Went::Aggregate);
+    let backoffs = world.port.published().iter().map(|went| went.backoff.get());
+    assert_eq!(backoffs.collect::<Vec<_>>(), [9, 5, 12, 3]);
+    assert_eq!(world.draws.0, [7], "one draw a start");
 }
 
 fn edca_while_on_air(model: Installed<'_>) {
