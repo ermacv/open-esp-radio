@@ -9,7 +9,7 @@ const RFC4493_KEY: [u8; 16] = [
 ];
 
 fn tag_of(key: &[u8; 16], pieces: &[&[u8]]) -> Block {
-    tag(Engine::new(key), pieces.iter().copied()).unwrap()
+    tag(&mut Engine::new(key), pieces.iter().copied()).unwrap()
 }
 
 #[test]
@@ -60,8 +60,13 @@ fn verification_compares_the_truncated_tag() {
     let message = b"a deauthentication body";
     let full = tag_of(&RFC4493_KEY, &[message]);
     let mut first: [u8; 8] = full[..8].try_into().unwrap();
-    let verify =
-        |expected: &[u8; 8]| verify(Engine::new(&RFC4493_KEY), [message.as_slice()], expected);
+    let verify = |expected: &[u8; 8]| {
+        verify(
+            &mut Engine::new(&RFC4493_KEY),
+            [message.as_slice()],
+            expected,
+        )
+    };
     assert_eq!(verify(&first), Ok(()));
     first[0] ^= 0x80;
     assert_eq!(verify(&first), Err(CmacVerifyError::InvalidTag));
@@ -71,13 +76,13 @@ fn verification_compares_the_truncated_tag() {
 fn a_refused_block_ends_the_computation_with_the_stop() {
     // `L` is refused.
     assert_eq!(
-        tag(Engine::refusing_from(&RFC4493_KEY, 0), []),
+        tag(&mut Engine::refusing_from(&RFC4493_KEY, 0), []),
         Err(REFUSAL)
     );
     // `L`, then the first full block once more arrives.
     assert_eq!(
         tag(
-            Engine::refusing_from(&RFC4493_KEY, 1),
+            &mut Engine::refusing_from(&RFC4493_KEY, 1),
             [[1; 16].as_slice(), &[2]]
         ),
         Err(REFUSAL)
@@ -85,7 +90,7 @@ fn a_refused_block_ends_the_computation_with_the_stop() {
     // `L`, then the last block.
     assert_eq!(
         verify(
-            Engine::refusing_from(&RFC4493_KEY, 1),
+            &mut Engine::refusing_from(&RFC4493_KEY, 1),
             [[3; 5].as_slice()],
             &[0; 8]
         ),
@@ -136,7 +141,8 @@ fn finishing_erases_every_secret_block_in_its_place() {
             0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93,
             0x17, 0x2a,
         ];
-        let mut mac = Cmac::new(Engine::new(&RFC4493_KEY)).unwrap();
+        let mut engine = Engine::new(&RFC4493_KEY);
+        let mut mac = Cmac::new(&mut engine).unwrap();
         mac.update(&message[..length]).unwrap();
         assert_ne!(mac.l, [0; 16]);
         assert_eq!(mac.finish(), Ok(expected));
@@ -144,7 +150,8 @@ fn finishing_erases_every_secret_block_in_its_place() {
         assert_eq!(mac.state, [0; 16]);
         assert_eq!(mac.pending, [0; 16]);
     }
-    let mut mac = Cmac::new(Engine::refusing_from(&RFC4493_KEY, 1)).unwrap();
+    let mut engine = Engine::refusing_from(&RFC4493_KEY, 1);
+    let mut mac = Cmac::new(&mut engine).unwrap();
     mac.update(&[1; 7]).unwrap();
     assert_eq!(mac.finish(), Err(REFUSAL));
     assert_eq!(mac.l, [0; 16]);

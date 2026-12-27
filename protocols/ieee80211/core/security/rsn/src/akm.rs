@@ -84,10 +84,11 @@ impl AkmKeys for Akm {
                 digest.zeroize();
                 Ok(mic)
             }
-            Self::PskSha256 | Self::Sae => {
-                let keyed = engine.load(kck.aes_key())?;
-                oer_portable_crypto_modes::cmac::tag(keyed, message)
-            }
+            Self::PskSha256 | Self::Sae => engine
+                .with_key(kck.aes_key(), |keyed| {
+                    oer_portable_crypto_modes::cmac::tag(keyed, message)
+                })
+                .flatten(),
         }
     }
 
@@ -107,21 +108,19 @@ impl AkmKeys for Akm {
                 mac.verify_truncated_left(mic)
                     .map_err(|_| crate::MicFailure::Mismatch)
             }
-            Self::PskSha256 | Self::Sae => {
-                let keyed = engine
-                    .load(kck.aes_key())
-                    .map_err(crate::MicFailure::Engine)?;
-                oer_portable_crypto_modes::cmac::verify(keyed, message, mic).map_err(|error| {
-                    match error {
-                        oer_portable_crypto_modes::cmac::CmacVerifyError::InvalidTag => {
-                            crate::MicFailure::Mismatch
-                        }
-                        oer_portable_crypto_modes::cmac::CmacVerifyError::Engine(stop) => {
-                            crate::MicFailure::Engine(stop)
-                        }
-                    }
+            Self::PskSha256 | Self::Sae => engine
+                .with_key(kck.aes_key(), |keyed| {
+                    oer_portable_crypto_modes::cmac::verify(keyed, message, mic)
                 })
-            }
+                .map_err(crate::MicFailure::Engine)?
+                .map_err(|error| match error {
+                    oer_portable_crypto_modes::cmac::CmacVerifyError::InvalidTag => {
+                        crate::MicFailure::Mismatch
+                    }
+                    oer_portable_crypto_modes::cmac::CmacVerifyError::Engine(stop) => {
+                        crate::MicFailure::Engine(stop)
+                    }
+                }),
         }
     }
 }

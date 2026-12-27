@@ -15,8 +15,11 @@ pub(crate) fn seal<E: Aes128Engine>(
     aad: &Aad,
     body: &mut [u8],
 ) -> Result<[u8; MIC_LEN], CcmError<E::Stop>> {
-    let mut keyed = engine.load(key).map_err(CcmError::Engine)?;
-    oer_portable_crypto_modes::ccm::seal(&mut keyed, nonce, aad.as_bytes(), body)
+    engine
+        .with_key(key, |keyed| {
+            oer_portable_crypto_modes::ccm::seal(keyed, nonce, aad.as_bytes(), body)
+        })
+        .map_err(CcmError::Engine)?
 }
 
 pub(crate) fn open<E: Aes128Engine>(
@@ -27,6 +30,9 @@ pub(crate) fn open<E: Aes128Engine>(
     body: &mut [u8],
     mic: [u8; MIC_LEN],
 ) -> Result<(), CcmError<E::Stop>> {
-    let mut keyed = engine.load(key).map_err(CcmError::Engine)?;
-    oer_portable_crypto_modes::ccm::open(&mut keyed, nonce, aad.as_bytes(), body, &mic)
+    engine
+        .with_key(key, |keyed| {
+            oer_portable_crypto_modes::ccm::open(keyed, nonce, aad.as_bytes(), body, &mic)
+        })
+        .map_err(CcmError::Engine)?
 }

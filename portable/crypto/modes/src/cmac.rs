@@ -32,7 +32,7 @@ pub enum CmacVerifyError<S> {
 /// The full 128-bit tag of the message whose pieces `message` gives, over
 /// `engine`, which holds the key.
 pub fn tag<'m, E: BlockEngine>(
-    engine: E,
+    engine: &mut E,
     message: impl IntoIterator<Item = &'m [u8]>,
 ) -> Result<Block, E::Stop> {
     let mut mac = Cmac::new(engine)?;
@@ -45,7 +45,7 @@ pub fn tag<'m, E: BlockEngine>(
 /// Compare the first `T` bytes of the message's tag with `expected` in
 /// constant time: it verifies, or the refusal.
 pub fn verify<'m, E: BlockEngine, const T: usize>(
-    engine: E,
+    engine: &mut E,
     message: impl IntoIterator<Item = &'m [u8]>,
     expected: &[u8; T],
 ) -> Result<(), CmacVerifyError<E::Stop>> {
@@ -67,9 +67,9 @@ pub fn verify<'m, E: BlockEngine, const T: usize>(
 /// One AES-CMAC computation over the keyed engine `E`. `L`, the chaining
 /// value and the held-back block are erased when it is dropped.
 #[derive(zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
-struct Cmac<E: BlockEngine> {
+struct Cmac<'e, E: BlockEngine> {
     #[zeroize(skip)]
-    engine: E,
+    engine: &'e mut E,
     /// `L = E(K, 0^128)`, from which both subkeys follow.
     l: Block,
     /// The CBC chaining value of the blocks already processed.
@@ -81,9 +81,9 @@ struct Cmac<E: BlockEngine> {
     filled: usize,
 }
 
-impl<E: BlockEngine> Cmac<E> {
+impl<'e, E: BlockEngine> Cmac<'e, E> {
     /// Start a computation over `engine`, which holds the key.
-    fn new(mut engine: E) -> Result<Self, E::Stop> {
+    fn new(engine: &'e mut E) -> Result<Self, E::Stop> {
         let mut l = [0; BLOCK];
         engine.encrypt(&mut l)?;
         Ok(Self {
