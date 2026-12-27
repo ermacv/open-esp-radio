@@ -174,7 +174,8 @@ HAL's ring implements `KeeperRing` (`HalRing`); a port publishes and releases it
 Every publication, a frame's alone and an aggregate's, carries its caller's exchange of protection:
 none, a CTS-to-self or an RTS with its CTS, with the legacy rate of that control frame. The upper MAC
 and the family's policy choose them; the driver gives the calibrated power of the rate. The MAC makes
-the RTS or the CTS and its Duration from the queue's request and the programmed PPDU.
+the RTS or the CTS and its Duration from the queue's request and the programmed PPDU. A management
+frame sent by its plan (`ManagementTxPlan`) keeps the plan's rate and has no protection.
 
 A CTS timeout means that the data was not sent. Whether it goes again is the caller's plan, a
 management frame's of a fixed rate within the budget it was given. A CTS
