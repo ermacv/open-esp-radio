@@ -102,7 +102,7 @@ impl TrapRegisters {
 use crate::fault_record::Head;
 use crate::fault_record::{Class, Domain, View};
 use crate::starts::Start;
-use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
+use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 
 /// Numeric reason in the CPU-exception namespace.
 const CPU_EXCEPTION: u32 = 1;
@@ -262,7 +262,7 @@ pub(crate) fn report_exception(
             Error,
             "start {} had an access refused that was made at {}: the hart was told of it only at mepc",
             view.start,
-            Hex(failed)
+            Code::At(failed)
         ))?;
     }
     say(&early_line!(
@@ -271,9 +271,9 @@ pub(crate) fn report_exception(
         view.start,
         view.hart,
         Hex(mcause),
-        Hex(mepc),
+        Code::At(mepc),
         Hex(mtval),
-        Hex(ra),
+        Code::Return(ra),
         Hex(mscratch)
     ))
 }

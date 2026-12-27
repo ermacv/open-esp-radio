@@ -29,6 +29,7 @@ fn show(lines: &[Heard]) -> Vec<String> {
     let held = Held {
         texts: &[table(BOOTSTRAP, &bootstrap), table(PROGRAM, &program)],
         looked: "a/texts.json",
+        functions: &[],
     };
     lines.iter().map(|heard| heard.words(&held).1).collect()
 }

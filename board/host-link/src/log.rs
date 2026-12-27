@@ -2,11 +2,15 @@
 //! of the image that said it. Without that table a line is the number of its text and its values,
 //! with whose it is and where a table was looked for, and never the text of another image.
 
+use std::fmt::Write;
+
 use oer_protocols_host_link_line::{Bare, NoTexts, Texts, Unreadable, Value, texts_of};
 use oer_protocols_host_link_wire::{
     Arrival, BodyError, Hello, Image, Lane, LaneSaid, Level, Lost, Sent, Speaker, Speaking, Stamp,
     Text,
 };
+
+use crate::functions::{Functions, holder};
 
 /// What is known of the program whose lines are read.
 #[derive(Default)]
@@ -104,6 +108,9 @@ pub(crate) enum Whose {
 pub struct Held<'t, 'a> {
     pub texts: &'t [Texts<'a>],
     pub looked: &'t str,
+    /// The functions of the images at hand, by which an address of code in a line is named; none
+    /// where no ELF is.
+    pub functions: &'t [Functions],
 }
 
 /// Whose word a line is.
@@ -248,6 +255,7 @@ impl Heard {
                 values.push(match value {
                     Value::Unsigned(number) => SaidValue::Number(number),
                     Value::Hex(word) => SaidValue::Number(word.into()),
+                    Value::Code(code) => SaidValue::Number(code.address().into()),
                     Value::Octets(octets) => SaidValue::Octets(octets.to_vec()),
                     Value::Signed(_)
                     | Value::Flag(_)
@@ -326,7 +334,15 @@ impl Heard {
         let broken = |error| broken((text, values), &at, &lane, error);
         match self.texts(held) {
             Ok(texts) => match texts.show(text, values) {
-                Ok(shown) => format!("{at} {lane} {:<5} {shown}", level(shown.description.level)),
+                Ok(shown) => {
+                    let mut line = format!("{at} {lane} {:<5} ", level(shown.description.level));
+                    // A `String` refuses nothing.
+                    let _whole = shown.write_with(&mut line, &mut |code, line| {
+                        holder(held.functions, code)
+                            .map_or(Ok(()), |holder| write!(line, " ({holder})"))
+                    });
+                    line
+                }
                 Err(error) => broken(error),
             },
             Err(_) => match Bare::new(values) {

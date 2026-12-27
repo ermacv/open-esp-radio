@@ -8,7 +8,7 @@ use oer_portable_values_wire::Reader;
 use oer_protocols_host_link_wire::{Image, Level, Speaking, Table, Text};
 
 use crate::path::PathField;
-use crate::value::{HalfField, KindsField, ValueKind, WideField, WordField, kinds_octets};
+use crate::value::{Code, HalfField, KindsField, ValueKind, WideField, WordField, kinds_octets};
 
 /// The description of one line.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -112,7 +112,7 @@ impl<'a> Texts<'a> {
             description,
             values,
         };
-        shown.write(&mut Nowhere).map(|()| shown)
+        shown.write(&mut Nowhere, &mut nothing).map(|()| shown)
     }
 }
 
@@ -122,6 +122,15 @@ pub struct Shown<'l> {
     texts: &'l Texts<'l>,
     pub description: &'l Description<'l>,
     values: &'l [u8],
+}
+
+/// What is written behind an address of code, by whoever has more than the address.
+trait Behind<W>: FnMut(Code, &mut W) -> fmt::Result {}
+impl<W, F: FnMut(Code, &mut W) -> fmt::Result> Behind<W> for F {}
+
+/// Nothing: the address is all there is.
+const fn nothing<W>(_: Code, _: &mut W) -> fmt::Result {
+    Ok(())
 }
 
 struct Nowhere;
@@ -134,7 +143,7 @@ impl Write for Nowhere {
 
 impl fmt::Display for Shown<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write(formatter).map_err(|_| fmt::Error)
+        self.write(formatter, &mut nothing).map_err(|_| fmt::Error)
     }
 }
 
@@ -145,6 +154,7 @@ pub enum Value<'l> {
     Signed(i64),
     Flag(bool),
     Hex(u32),
+    Code(Code),
     Ipv4([u8; 4]),
     Text(Text),
     /// An error's path, which is only shown.
@@ -170,14 +180,27 @@ impl<'l> Shown<'l> {
         Ok(())
     }
 
-    fn write(&self, to: &mut impl Write) -> Result<(), Unreadable> {
+    /// The line, and behind each address of code what `behind` writes of it.
+    ///
+    /// # Errors
+    ///
+    /// Where it goes refuses it.
+    pub fn write_with<W: Write>(
+        &self,
+        to: &mut W,
+        behind: &mut impl FnMut(Code, &mut W) -> fmt::Result,
+    ) -> fmt::Result {
+        self.write(to, behind).map_err(|_| fmt::Error)
+    }
+
+    fn write<W: Write>(&self, to: &mut W, behind: &mut impl Behind<W>) -> Result<(), Unreadable> {
         let mut values = Values::of(self.values, Named::By(self.texts))?;
         let mut format = self.description.format;
         while let Some(kind) = values.kinds.next()? {
-            let (before, behind) = format.split_once("{}").ok_or(Unreadable::Format)?;
+            let (before, rest) = format.split_once("{}").ok_or(Unreadable::Format)?;
             plain(to, before)?;
-            values.write(kind, to)?;
-            format = behind;
+            values.write(kind, to, behind)?;
+            format = rest;
         }
         plain(to, format)?;
         values.end()
@@ -197,15 +220,15 @@ impl<'l> Bare<'l> {
     /// They are not the kinds and the values that they say.
     pub fn new(values: &'l [u8]) -> Result<Self, Unreadable> {
         let bare = Self(values);
-        bare.write(&mut Nowhere).map(|()| bare)
+        bare.write(&mut Nowhere, &mut nothing).map(|()| bare)
     }
 
-    fn write(&self, to: &mut impl Write) -> Result<(), Unreadable> {
+    fn write<W: Write>(&self, to: &mut W, behind: &mut impl Behind<W>) -> Result<(), Unreadable> {
         let mut values = Values::of(self.0, Named::Nowhere)?;
         let mut before = "";
         while let Some(kind) = values.kinds.next()? {
             put(to, format_args!("{before}"))?;
-            values.write(kind, to)?;
+            values.write(kind, to, behind)?;
             before = " ";
         }
         values.end()
@@ -214,7 +237,7 @@ impl<'l> Bare<'l> {
 
 impl fmt::Display for Bare<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.write(formatter).map_err(|_| fmt::Error)
+        self.write(formatter, &mut nothing).map_err(|_| fmt::Error)
     }
 }
 
@@ -320,6 +343,15 @@ impl<'l> Values<'l> {
                 _ => return Err(Unreadable::Values),
             },
             ValueKind::Hex => Value::Hex(word(from)?),
+            ValueKind::Code => {
+                let which = octet(from)?;
+                let address = word(from)?;
+                Value::Code(match which {
+                    0 => Code::At(address),
+                    1 => Code::Return(address),
+                    _ => return Err(Unreadable::Values),
+                })
+            }
             ValueKind::Ipv4 => Value::Ipv4(read(from)?),
             ValueKind::Text => Value::Text(Text::read(from).map_err(|_| Unreadable::Values)?),
             ValueKind::Path => Value::Path,
@@ -331,12 +363,21 @@ impl<'l> Values<'l> {
         })
     }
 
-    fn write(&mut self, kind: ValueKind, to: &mut impl Write) -> Result<(), Unreadable> {
+    fn write<W: Write>(
+        &mut self,
+        kind: ValueKind,
+        to: &mut W,
+        behind: &mut impl Behind<W>,
+    ) -> Result<(), Unreadable> {
         match self.read(kind)? {
             Value::Unsigned(number) => put(to, format_args!("{number}")),
             Value::Signed(number) => put(to, format_args!("{number}")),
             Value::Flag(flag) => put(to, format_args!("{flag}")),
             Value::Hex(word) => put(to, format_args!("{word:#x}")),
+            Value::Code(code) => {
+                put(to, format_args!("{:#x}", code.address()))?;
+                behind(code, to).map_err(|_| Unreadable::Values)
+            }
             Value::Ipv4([a, b, c, d]) => put(to, format_args!("{a}.{b}.{c}.{d}")),
             Value::Text(text) => self.word(text, to),
             Value::Path => self.path(to),

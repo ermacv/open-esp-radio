@@ -18,6 +18,7 @@ fn show(lines: &[Heard]) -> Vec<String> {
             entries: &entries,
         }],
         looked: "a/texts.json",
+        functions: &[],
     };
     lines.iter().map(|heard| heard.show(&held)).collect()
 }

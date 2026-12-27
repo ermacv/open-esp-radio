@@ -18,6 +18,7 @@ number of a word: an error's variant, a lane's name, a value of a closed set.
 | `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` | its own | decimal |
 | `bool` | 1 | `true`, `false` |
 | `Hex` | 4 | `0x` and its digits |
+| `Code`, an address of code | 5: which (0 an instruction's, 1 where a call returns to), the address | as `Hex`, and where the reader has the ELF with its function |
 | `Ipv4` | 4 | with its dots |
 | `Text`, a word of a closed set | 1 to 3 | the word |
 | an error that says its path (`DiagnosticPath`) | below | `Failed(Late) numbers=7` |
@@ -44,8 +45,11 @@ neither.
 | 1 | `u8` | 6 | `i16` | 11 | a text |
 | 2 | `u16` | 7 | `i32` | 12 | an error's path |
 | 3 | `u32` | 8 | `bool` | 13 | octets behind the octet that counts them |
-| 4 | `u64` | 9 | `Hex` | | |
+| 4 | `u64` | 9 | `Hex` | 14 | `Code` |
 | 5 | `i8` | 10 | `Ipv4` | | |
+
+Zero ends them, so half an octet has 15: one is free, 15. A reader that is older than the image
+does not know a newer kind, and shows such a line as one that does not read.
 
 ### An error's path
 
@@ -59,6 +63,9 @@ variant to the innermost, and the numbers, four octets each.
 has, and none if it is not at hand, however alike another is; the line is then its numbers.
 `Texts::show` reads a line whole before it gives anything to write: values that are not those of
 the description are a defect, and are never half a line.
+
+`Shown::write_with` writes the same line and lets the reader add behind each address of code what it
+knows of it.
 
 `Bare` shows a line without a table: its values, and a text as its number.
 

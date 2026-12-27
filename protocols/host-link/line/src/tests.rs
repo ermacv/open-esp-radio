@@ -1,6 +1,7 @@
 //! Lines as a program makes them and as the host shows them, by a table that names what the
 //! octets are.
 
+use core::fmt::Write;
 use std::string::{String, ToString};
 use std::vec::Vec;
 
@@ -367,4 +368,39 @@ fn the_macros_make_the_line_and_a_number_for_each_text() {
     let first = crate::line!(Info, "alike");
     let second = crate::line!(Info, "alike");
     assert_ne!(first.text(), second.text());
+}
+
+/// An address of code says whether a call returns to it; whoever knows more of it writes that behind
+/// it, and of no other value.
+#[test]
+fn an_address_of_code_is_shown_with_what_its_reader_knows() {
+    let values = (
+        &Code::At(0x4200_0044),
+        (&Code::Return(0x4200_0040), (&Hex(5), ())),
+    );
+    let line = Line::new(text(1), values);
+    assert_eq!(
+        line.values(),
+        [
+            0xee, 0x09, 0, 0x44, 0, 0, 0x42, 1, 0x40, 0, 0, 0x42, 5, 0, 0, 0
+        ]
+    );
+    let format = "mepc={} ra={} mcause={}";
+    let plain = "mepc=0x42000044 ra=0x42000040 mcause=0x5";
+    assert_eq!(shown(format, values).as_deref(), Ok(plain));
+    let entries = [(text(1), description(format))];
+    let texts = Texts {
+        name: NAME,
+        entries: &entries,
+    };
+    let mut known = String::new();
+    let told = texts.show(text(1), line.values()).expect("it reads");
+    told.write_with(&mut known, &mut |code, to| write!(to, " ({code:?})"))
+        .expect("a text takes it");
+    assert_eq!(
+        known,
+        "mepc=0x42000044 (At(1107296324)) ra=0x42000040 (Return(1107296320)) mcause=0x5"
+    );
+    // A word before the address that is neither.
+    assert_eq!(show("{}", &[0x0e, 2, 0, 0, 0, 0]), Err(Unreadable::Values));
 }

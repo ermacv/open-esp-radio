@@ -62,7 +62,7 @@ pub(crate) struct Dut<'a> {
     reconnect: Reconnect,
     /// The functions of the images the board runs, which name an
     /// examination's addresses.
-    images: &'a [crate::examine::Image],
+    images: &'a [oer_board_host_link::Functions],
     /// What the numbers of the image's log stand for.
     texts: Option<&'a oer_build_image_bundle::texts::Texts>,
     /// What the device was found in after a boot that said no Hello, not
@@ -144,12 +144,12 @@ impl<'a> Dut<'a> {
     }
 
     /// The functions of its image's ELF files.
-    pub(crate) const fn images(&self) -> &'a [crate::examine::Image] {
+    pub(crate) const fn images(&self) -> &'a [oer_board_host_link::Functions] {
         self.images
     }
 
     /// The device, whose addresses of code are named by `images`.
-    pub(crate) fn with_images(self, images: &'a [crate::examine::Image]) -> Self {
+    pub(crate) fn with_images(self, images: &'a [oer_board_host_link::Functions]) -> Self {
         Self { images, ..self }
     }
 
@@ -189,6 +189,7 @@ impl<'a> Dut<'a> {
         let held = Held {
             texts: &texts,
             looked: "the texts.json of the image built for this run",
+            functions: self.images,
         };
         // Which program runs the runner tells by itself.
         let lines = lines.iter().filter(|heard| !heard.is_a_hello());

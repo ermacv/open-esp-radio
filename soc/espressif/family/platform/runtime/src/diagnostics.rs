@@ -1,7 +1,7 @@
 //! What a program's start says of itself and of how the start before it ended: each a line of
 //! its own, whose values are numbers and, of a record, what it kept as text. Its text is the
 //! program's that says it.
-use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
+use oer_protocols_host_link_line::{Code, EarlyLine, Hex, Octets, early_line};
 use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 
 use crate::panic::{FILE_BYTES, MESSAGE_BYTES, PanicRecord};
@@ -48,7 +48,7 @@ fn panicked(early: &mut impl EarlyLog, record: &PanicRecord) -> Written {
         return said;
     }
     // Zero: the record has no place that was interrupted.
-    let interrupted = Hex(record.interrupted_pc.unwrap_or(0));
+    let interrupted = Code::At(record.interrupted_pc.unwrap_or(0));
     early.line(&early_line!(
         Error,
         "that panic was in an interrupt of {}",

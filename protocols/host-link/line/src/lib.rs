@@ -20,7 +20,9 @@ pub use place::{__holes, __place};
 #[doc(hidden)]
 pub use section::{__line, __line_octets, __word, __word_octets};
 pub use section::{Broken, Descriptions, SECTION};
-pub use value::{EarlyValue, EarlyValues, Hex, Ipv4, LineValue, LineValues, Octets, ValueKind};
+pub use value::{
+    Code, EarlyValue, EarlyValues, Hex, Ipv4, LineValue, LineValues, Octets, ValueKind,
+};
 
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_host_link_wire::Text;

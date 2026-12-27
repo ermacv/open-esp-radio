@@ -1420,12 +1420,14 @@ name = "oer-board-host-link"
 version = "0.1.0"
 dependencies = [
  "mio",
+ "oer-analysis-elf",
  "oer-board-identity",
  "oer-os-clock",
  "oer-os-process",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "postcard",

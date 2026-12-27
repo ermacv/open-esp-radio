@@ -345,10 +345,10 @@ fn link_with_an_unasked_message() -> oer_board_host_link::Link {
 }
 
 /// The functions a test names an examination's addresses by.
-fn images() -> Vec<crate::examine::Image> {
-    vec![crate::examine::Image {
+fn images() -> Vec<oer_board_host_link::Functions> {
+    vec![oer_board_host_link::Functions {
         label: "runtime",
-        functions: vec![crate::examine::Function {
+        functions: vec![oer_board_host_link::Function {
             start: oer_portable_values_address_space::Address::of_field(
                 "examined pc",
                 crate::fakes::EXAMINED_PC - 4,

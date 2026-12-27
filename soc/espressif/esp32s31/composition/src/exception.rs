@@ -13,7 +13,7 @@
 //! of the record ([`report_beside`]), which clears both only when every line was taken.
 
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
+use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::EarlyLog;
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -82,7 +82,7 @@ fn report(
         Error,
         "start {} trapped at {} with mtvec={} mtvt={}",
         start,
-        Hex(mepc),
+        Code::At(mepc),
         Hex(observed.mtvec),
         Hex(observed.mtvt)
     ))?;

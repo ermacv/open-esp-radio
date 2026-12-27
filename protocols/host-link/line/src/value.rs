@@ -29,6 +29,8 @@ pub enum ValueKind {
     /// Octets of text behind the octet that counts them: what a record of the last start said.
     /// No lane takes it, since a lane's entry lies in 48 octets.
     Octets,
+    /// An address of code: [`Code`].
+    Code,
 }
 
 impl ValueKind {
@@ -48,6 +50,7 @@ impl ValueKind {
             Self::Text => U8::constant::<11>(),
             Self::Path => U8::constant::<12>(),
             Self::Octets => U8::constant::<13>(),
+            Self::Code => U8::constant::<14>(),
         }
     }
 
@@ -66,6 +69,7 @@ impl ValueKind {
             11 => Self::Text,
             12 => Self::Path,
             13 => Self::Octets,
+            14 => Self::Code,
             _ => return None,
         })
     }
@@ -103,8 +107,8 @@ pub trait EarlyValue: Copy + sealed::Sealed {
     fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>);
 }
 
-/// A value that every line takes: the numbers, `bool`, [`Hex`], [`Ipv4`], a [`Text`], and an
-/// error that says its path, which ends its line.
+/// A value that every line takes: the numbers, `bool`, [`Hex`], [`Code`], [`Ipv4`], a [`Text`], and
+/// an error that says its path, which ends its line.
 ///
 /// It is `Copy`, so no type is one that erases itself at its end: a secret is not. A `usize` is
 /// none: its octets are the machine's, and a length has a type.
@@ -176,6 +180,39 @@ impl EarlyValue for Hex {
     const OCTETS: usize = size_of::<u32>();
     fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
         self.0.put(line);
+    }
+}
+
+/// An address of code, which whoever has the image's ELF shows with the function that holds it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Code {
+    /// Of an instruction.
+    At(u32),
+    /// Where a call returns to: behind the call, so perhaps behind its function too.
+    Return(u32),
+}
+
+impl Code {
+    /// The address, whichever it is.
+    pub const fn address(self) -> u32 {
+        match self {
+            Self::At(address) | Self::Return(address) => address,
+        }
+    }
+}
+
+impl sealed::Sealed for Code {}
+impl LineValue for Code {}
+impl EarlyValue for Code {
+    const KIND: ValueKind = ValueKind::Code;
+    const OCTETS: usize = 1 + size_of::<u32>();
+    fn put<const ROOM: usize>(&self, line: &mut Line<ROOM>) {
+        let which: u8 = match self {
+            Self::At(_) => 0,
+            Self::Return(_) => 1,
+        };
+        which.put(line);
+        self.address().put(line);
     }
 }
 

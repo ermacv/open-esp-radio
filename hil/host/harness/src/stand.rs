@@ -75,7 +75,7 @@ pub(crate) struct SessionDevice {
     board_id: String,
     /// The functions of the images written, which name an examination's
     /// addresses.
-    images: Vec<crate::examine::Image>,
+    images: Vec<oer_board_host_link::Functions>,
     /// What the numbers of the image's log stand for.
     texts: Option<oer_build_image_bundle::texts::Texts>,
     /// The chip the image is for.
@@ -140,7 +140,7 @@ impl SessionDevice {
     }
 
     /// The functions of the images written to the board.
-    pub(crate) fn images(&self) -> &[crate::examine::Image] {
+    pub(crate) fn images(&self) -> &[oer_board_host_link::Functions] {
         &self.images
     }
 
@@ -195,12 +195,12 @@ fn elfs(bundle: &ImageBundle, run: &Path, role: &str) -> Vec<(&'static str, Path
 /// The functions of the image's ELF files `elfs`: an
 /// examination names its addresses by them. A file that cannot be read
 /// leaves its image out, said on standard error; it decides nothing.
-fn images(elfs: &[(&'static str, PathBuf)]) -> Vec<crate::examine::Image> {
+fn images(elfs: &[(&'static str, PathBuf)]) -> Vec<oer_board_host_link::Functions> {
     elfs.iter()
         .filter_map(|(label, path)| {
             match std::fs::read(path)
                 .map_err(|error| error.to_string())
-                .and_then(|bytes| crate::examine::Image::of_elf(label, &bytes))
+                .and_then(|bytes| oer_board_host_link::Functions::of_elf(label, &bytes))
             {
                 Ok(image) => Some(image),
                 Err(error) => {

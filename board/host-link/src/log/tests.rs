@@ -32,6 +32,7 @@ fn read(name: Table, sent: &[(u16, Sent<'_>)]) -> Vec<String> {
             entries: &entries,
         }],
         looked: "a/texts.json",
+        functions: &[],
     };
     let (mut console, mut naming) = (Console::default(), Naming::default());
     let mut lines = Vec::new();
@@ -165,6 +166,7 @@ fn the_end_of_the_start_before_is_a_line_with_its_text_in_it() {
             entries: &entries,
         }],
         looked: "a/texts.json",
+        functions: &[],
     };
     // Octets, a `u16`, octets.
     let values = [&[0x2d, 0x0d][..], b"\x04a.rs", &[42, 0], b"\x05boom\n"].concat();
@@ -201,4 +203,59 @@ fn the_end_of_the_start_before_is_a_line_with_its_text_in_it() {
             ],
         })
     );
+}
+
+/// An address of code is shown with its function by the images at hand; the words that a verdict
+/// reads stay the line's own.
+#[test]
+fn an_address_of_code_in_a_line_is_named_by_the_functions_at_hand() {
+    let line = Description {
+        level: Level::Error,
+        file: "src/trap.rs",
+        line: 1,
+        format: "mepc={} mtval={}",
+    };
+    let entries = [(text(9), Entry::Line(line))];
+    let functions = [Functions {
+        label: "runtime",
+        functions: vec![crate::Function {
+            start: oer_portable_values_address_space::Address::new(0x4200_0040),
+            size: 0x40,
+            name: "app::wait".to_owned(),
+        }],
+    }];
+    let mut held = Held {
+        texts: &[Texts {
+            name: NAME,
+            entries: &entries,
+        }],
+        looked: "a/texts.json",
+        functions: &functions,
+    };
+    // An address of code and a `Hex`, both within the function.
+    let values = [&[0x9e, 0][..], &[0, 0x44, 0, 0, 0x42], &[0x44, 0, 0, 0x42]].concat();
+    let heard = Heard {
+        whose: Whose::Image(Image {
+            speaker: Speaker::Program,
+            table: NAME,
+        }),
+        what: What::Line {
+            lane: Named {
+                lane: Lane(0),
+                name: None,
+            },
+            at: Stamp(5),
+            text: text(9),
+            values,
+        },
+    };
+    let shown = heard.show(&held);
+    assert!(
+        shown.ends_with("mepc=0x42000044 (runtime app::wait+0x4) mtval=0x42000044"),
+        "{shown}"
+    );
+    let words = "mepc=0x42000044 mtval=0x42000044";
+    assert_eq!(heard.words(&held), (Voice::Line, words.to_owned()));
+    held.functions = &[];
+    assert!(heard.show(&held).ends_with(words));
 }
