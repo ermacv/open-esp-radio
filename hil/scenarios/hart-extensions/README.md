@@ -24,6 +24,7 @@ case. An interrupt ends only `control-take` as expected.
 | `zifencei-fence.i` | executed |
 | `control-take` | ended by an interrupt, one taken |
 | `zcmp-push-masked` | returned, `MIE` still 0 after the push, no interrupt, the line still raised |
+| `registers-hart-0`, `registers-hart-1` | `misa` and `mhartid` read, the number that is no register's ends in an illegal instruction, and no read ends otherwise; what each register read, or that it is absent, is the record |
 | `mtvt-low-bits` | returned, no interrupt, and `mtvt` after its restore equal to the address before; the value read back is a record (`reported`), the fact of which of its low bits `mtvt` keeps |
 
 A failed case refutes the chip facts' claim for its extension, or, for

@@ -51,6 +51,6 @@ fn a_record_comes_back_as_it_was_sent() {
 }
 
 #[test]
-fn the_service_has_one_endpoint_and_its_answer() {
-    assert_eq!(Request::KEYS.len(), 2);
+fn the_service_has_two_endpoints_and_one_answer_each() {
+    assert_eq!(Request::KEYS.len(), 4);
 }

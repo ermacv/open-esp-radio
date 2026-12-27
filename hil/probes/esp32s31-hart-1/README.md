@@ -21,6 +21,13 @@ their wakers:
   answer of the one before. It answers with the wakes that found a waiting task, by the hart
   they reached, the longest question of each hart, and the answers that were not their
   question's. No question has a timer of its own, which would hide a wake that is lost.
+- **`hart-1/window`**, **`ring`**, **`ring-both`** and **`hold`** ring a hart by the doors
+  between them (`src/doors.rs`): its `msip` on line 3, the pending byte of an edge line in its
+  interrupt controller, and a `FROM_CPU` word. Each hart has five lines of the probe's own, bound
+  at the start and open in a run alone; their rows name sources of blocks that nothing switches
+  on, and the table begins at line 3. The harts keep themselves for the run and meet by words in
+  the SRAM. The time is the core-local timer's count, which both read. `hold` stalls hart 1 or
+  holds it in its reset, rings it, and ends the program by a word that says how it went.
 - **`hart-1/miss`** has hart 1 poll a word of the PSRAM, by a load and a branch, while hart 0 reads one word of each
   of 2 048 lines in turn, 128 KiB, and takes the cycles of every read, its end awaited by a
   fence. The data cache's arbitration is the image's or the one that holds a bus until its fetch ends, by the request; the

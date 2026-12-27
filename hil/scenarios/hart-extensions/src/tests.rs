@@ -186,7 +186,8 @@ fn every_case_has_its_own_name_and_every_instruction_its_case() {
             assert_ne!(case.name, other.name);
         }
     }
-    assert_eq!(CASES.len(), ALL.len());
+    // The two beside them read the registers, one a hart.
+    assert_eq!(CASES.len(), ALL.len() + 2);
 }
 
 #[test]
@@ -207,4 +208,50 @@ fn mtvt_s_low_bits_are_reported_only_with_the_address_written_back() {
         ),
         Verdict::Unexpected
     );
+}
+
+#[test]
+fn the_registers_are_told_apart_only_beside_the_ones_that_are_known() {
+    let of = |end, value| Record {
+        value,
+        words: [0; 4],
+        end,
+        interrupts: 0,
+    };
+    let illegal = End::Trapped {
+        cause: 0x3000_0002,
+        pc: 0,
+        value: 0,
+    };
+    let fault = End::Trapped {
+        cause: 5,
+        pc: 0,
+        value: 0,
+    };
+    assert_eq!(seen(&of(End::Returned, 7)), Register::There(7));
+    assert_eq!(seen(&of(illegal, 0)), Register::Absent);
+    assert_eq!(seen(&of(fault, 0)), Register::Unknown);
+    let mut read: Vec<_> = REGISTERS
+        .iter()
+        .map(|(name, _)| {
+            let seen = match *name {
+                "misa" => Register::There(0x4000_1105),
+                "mhartid" => Register::There(1),
+                _ => Register::Absent,
+            };
+            (*name, seen)
+        })
+        .collect();
+    assert_eq!(unsound(Which::Hart1, &read), None);
+    assert!(unsound(Which::Hart0, &read).is_some(), "another hart's");
+    assert!(
+        unsound(Which::Hart1, &read[1..]).is_some(),
+        "one is missing"
+    );
+    let last = read.len() - 1;
+    read[last].1 = Register::Unknown;
+    assert!(unsound(Which::Hart1, &read).is_some(), "neither");
+    read[last].1 = Register::There(0);
+    read[2].1 = Register::There(0);
+    assert!(unsound(Which::Hart1, &read).is_some(), "no read traps");
 }

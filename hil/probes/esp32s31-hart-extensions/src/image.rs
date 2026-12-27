@@ -6,7 +6,9 @@
 
 use core::convert::Infallible;
 
-use oer_hil_services_hart_extensions::{self as service, Case, Ran, Record, Refusal, Request};
+use oer_hil_services_hart_extensions::{
+    self as service, Case, REGISTERS, Ran, ReadRegister, Record, Refusal, Request, Which,
+};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
@@ -15,6 +17,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
@@ -61,18 +64,33 @@ fn main(chip: Chip) -> ! {
     fault.record_and_reset()
 }
 
+/// What hart 1 is asked.
+enum Asks {
+    Case(Case),
+    Read(Register),
+}
+
+/// A register of the service's table.
+type Register = Index<{ REGISTERS.len() }>;
+
+/// What the host orders.
+enum Order {
+    Case(Case),
+    Read(Which, Register),
+}
+
 /// The bound of hart 1's answer: 100 waits of 1 ms, far above a case's
 /// microseconds.
 const ANSWER_WAITS: u32 = 100;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The boot hart's cases to hart 1 and their records.
-    static CASES: Place<Next<start::First>, Exchange<Case, Record>> = Place::new(Exchange::new()), in critical_data "hart_exchange";
+    static CASES: Place<Next<start::First>, Exchange<Asks, Record>> = Place::new(Exchange::new()), in critical_data "hart_exchange";
 }
 
 /// The host's cases, on their way to the future that asks hart 1, and what became of
 /// them on their way back: all of it on the boot hart.
-static ORDERS: Place<Next<Next<start::First>>, WakingSpscQueue<Case, 1>> =
+static ORDERS: Place<Next<Next<start::First>>, WakingSpscQueue<Order, 1>> =
     Place::new(WakingSpscQueue::new());
 static ENDS: Place<Next<Next<Next<start::First>>>, WakingSpscQueue<Ran, 1>> =
     Place::new(WakingSpscQueue::new());
@@ -82,7 +100,7 @@ static ENDS: Place<Next<Next<Next<start::First>>>, WakingSpscQueue<Ran, 1>> =
 struct Hart1Parts {
     line: FromCpu2,
     pended: Line<PendedToken>,
-    cases: Answering<'static, Case, Record>,
+    cases: Answering<'static, Asks, Record>,
 }
 
 /// Bring the probe up and run it for good.
@@ -160,10 +178,13 @@ fn second(hart: &mut OnHart1<'_, Second>, parts: Hart1Parts) -> Hart1Parts {
 }
 
 /// Run every case that is asked for.
-fn answer(mut cases: Answering<'static, Case, Record>, pend: &Pend) -> ! {
+fn answer(mut cases: Answering<'static, Asks, Record>, pend: &Pend) -> ! {
     loop {
         if let Some((case, reply)) = cases.try_next() {
-            reply.answer(crate::cases::run(case, pend));
+            reply.answer(match case {
+                Asks::Case(case) => crate::cases::run(case, pend),
+                Asks::Read(register) => crate::cases::read(register),
+            });
         }
     }
 }
@@ -214,13 +235,27 @@ impl service::Observer for Observing {}
 
 /// The host's end of its cases.
 struct Ordering {
-    order: WakingSpscSender<'static, Case, 1>,
+    order: WakingSpscSender<'static, Order, 1>,
     end: WakingSpscReceiver<'static, Ran, 1>,
 }
 
 impl service::Commander for Ordering {
     async fn run_case(&mut self, request: service::RunCase) -> Ran {
-        self.order.ready().await.send(request.case);
+        self.order.ready().await.send(Order::Case(request.case));
+        self.ended().await
+    }
+
+    async fn read_register(&mut self, ReadRegister { hart, at }: ReadRegister) -> Ran {
+        let Ok(register) = Register::new(usize::from(at)) else {
+            return Ran::Refused(Refusal::NoRegister);
+        };
+        self.order.ready().await.send(Order::Read(hart, register));
+        self.ended().await
+    }
+}
+
+impl Ordering {
+    async fn ended(&mut self) -> Ran {
         loop {
             if let Some(ran) = self.end.try_receive() {
                 return ran;
@@ -232,19 +267,27 @@ impl service::Commander for Ordering {
 
 /// The boot hart's side of the cases: it asks hart 1 what the host orders.
 struct Owner<'t> {
-    ordered: WakingSpscReceiver<'static, Case, 1>,
+    ordered: WakingSpscReceiver<'static, Order, 1>,
     ran: WakingSpscSender<'static, Ran, 1>,
     timer: Timer<'t>,
 }
 
 impl Owner<'_> {
-    async fn run(mut self, mut asking: Asking<'static, Case, Record>) -> ! {
+    async fn run(mut self, mut asking: Asking<'static, Asks, Record>) -> ! {
         loop {
             self.ordered.ready().await;
-            let Some(case) = self.ordered.try_receive() else {
-                continue;
+            let asks = match self.ordered.try_receive() {
+                None => continue,
+                // Hart 1 has nothing to do: the end that asks it is here.
+                Some(Order::Read(Which::Hart0, register)) => {
+                    let record = crate::cases::read(register);
+                    self.ran.ready().await.send(Ran::Done(record));
+                    continue;
+                }
+                Some(Order::Read(Which::Hart1, register)) => Asks::Read(register),
+                Some(Order::Case(case)) => Asks::Case(case),
             };
-            asking = match self.answered(asking.ask(case)).await {
+            asking = match self.answered(asking.ask(asks)).await {
                 Ok((record, asking)) => {
                     self.ran.ready().await.send(Ran::Done(record));
                     asking
@@ -260,8 +303,8 @@ impl Owner<'_> {
     /// Hart 1's record, or its case still in work after the bound.
     async fn answered(
         &self,
-        mut asked: Asked<'static, Case, Record>,
-    ) -> Result<(Record, Asking<'static, Case, Record>), Asked<'static, Case, Record>> {
+        mut asked: Asked<'static, Asks, Record>,
+    ) -> Result<(Record, Asking<'static, Asks, Record>), Asked<'static, Asks, Record>> {
         for _ in 0..ANSWER_WAITS {
             asked = match asked.try_answered() {
                 Ok(given) => return Ok(given),
@@ -277,8 +320,8 @@ impl Owner<'_> {
     /// let go, and the case that waits is run.
     async fn held(
         &mut self,
-        mut asked: Asked<'static, Case, Record>,
-    ) -> Asking<'static, Case, Record> {
+        mut asked: Asked<'static, Asks, Record>,
+    ) -> Asking<'static, Asks, Record> {
         loop {
             self.ordered.ready().await;
             asked = match asked.try_answered() {

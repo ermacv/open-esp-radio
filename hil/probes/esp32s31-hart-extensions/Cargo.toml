@@ -19,6 +19,7 @@ oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" 
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
+oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
@@ -47,7 +48,7 @@ source = "hil/probes/esp32s31-hart-extensions/src/cases.rs"
 reason = "The window around a case: the probe's trap entry and the routines that install it, undo it, and mask and unmask the hart. They save registers in static areas."
 
 [[package.metadata.open-radio.stack-reviews]]
-symbols = ["ext_case_misa", "ext_case_mtvt_low", "ext_case_zba", "ext_case_zbb", "ext_case_zbs", "ext_case_zcb_mul", "ext_case_zcb_lbu", "ext_case_push", "ext_case_popret", "ext_case_popretz", "ext_case_mva01s", "ext_case_mvsa01", "ext_case_fence_i", "ext_case_control", "ext_case_push_masked", "ext_popret_callee", "ext_popretz_callee"]
+symbols = ["ext_case_misa", "ext_case_mtvt_low", "ext_case_zba", "ext_case_zbb", "ext_case_zbs", "ext_case_zcb_mul", "ext_case_zcb_lbu", "ext_case_push", "ext_case_popret", "ext_case_popretz", "ext_case_mva01s", "ext_case_mvsa01", "ext_case_fence_i", "ext_case_control", "ext_case_push_masked", "ext_popret_callee", "ext_popretz_callee", "ext_case_register", "ext_registers"]
 source = "hil/probes/esp32s31-hart-extensions/src/cases.rs"
 reason = "One instruction each under the probe's own trap entry, written as assembly so that the compiler neither chooses nor moves it."
 

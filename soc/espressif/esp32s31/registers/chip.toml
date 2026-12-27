@@ -25,6 +25,7 @@ types = [
     "types/btdm.toml",
     "types/cache.toml",
     "types/clic.toml",
+    "types/clint.toml",
     "types/cnnt-sys.toml",
     "types/coex.toml",
     "types/cpll.toml",
@@ -136,6 +137,31 @@ clocks = [
   { role = "core0", field = "HP_SYS_CLKRST.HPCORE0_CTRL0.REG_CORE_CLIC_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L161"] },
   { role = "core1", field = "HP_SYS_CLKRST.HPCORE1_CTRL0.REG_CORE_CLIC_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L189"] },
 ]
+
+# Each hart reaches the other's controller and core-local block 0x10000 above its own.
+[[instances]]
+name = "CLIC_OTHER"
+type = "CLIC"
+base = 0x10810000
+extent = { size = 0x10c0, partial = true, sources = ["ESP_IDF_4D59230D_S31_CLIC"] }
+sources = ["ESP_IDF_4D59230D_S31_CLIC", "ESP32P4_TRM_V1_0_OTHER_CORE", "HW_S31_DOORS_BETWEEN_HARTS_20261227", "HW_S31_DOORS_OF_A_HELD_HART_20261227"]
+hart-local = { sources = ["ESP_IDF_4D59230D_S31_CLIC", "ESP32P4_TRM_V1_0_OTHER_CORE"] }
+
+[[instances]]
+name = "CLINT"
+type = "CLINT"
+base = 0x10000000
+extent = { size = 0xc000, sources = ["ESP_PACS_3685D195_S31_CLINT"] }
+sources = ["ESP_PACS_3685D195_S31_CLINT", "HW_S31_CLINT_TIMER_WORDS_20261212"]
+hart-local = { sources = ["ESP_PACS_3685D195_S31_CLINT", "ESP32P4_TRM_V1_0_OTHER_CORE"] }
+
+[[instances]]
+name = "CLINT_OTHER"
+type = "CLINT"
+base = 0x10010000
+extent = { size = 0xc000, sources = ["ESP_PACS_3685D195_S31_CLINT"] }
+sources = ["ESP_PACS_3685D195_S31_CLINT", "ESP_HAL_0056408D_CLINT_IPC", "HW_S31_CLINT_TIMER_WORDS_20261212"]
+hart-local = { sources = ["ESP_PACS_3685D195_S31_CLINT", "ESP32P4_TRM_V1_0_OTHER_CORE"] }
 
 [[instances]]
 name = "FE"

@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
-    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Hang, Harts,
-    Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other, Ran, ReadBy,
-    Request, Runs, SILENT, Spoil, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
-    Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Work, Wrong, Wrote,
+    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Door, Hang,
+    Harts, Held, Hold, Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other,
+    RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring, RingBoth, Rung, RungBoth,
+    Runs, SILENT, Span, Spoil, State, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
+    Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work, Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
 use oer_protocols_host_link_wire::Service as _;
@@ -88,6 +89,26 @@ const CASES: &[Case] = &[
         run: wakes_cross,
     },
     Case {
+        name: "the-doors-words",
+        run: the_doors_words,
+    },
+    Case {
+        name: "a-door-by-the-pending-byte",
+        run: |cx| a_door(cx, Door::Pend),
+    },
+    Case {
+        name: "a-door-by-msip",
+        run: |cx| a_door(cx, Door::Msip),
+    },
+    Case {
+        name: "a-door-by-from-cpu",
+        run: |cx| a_door(cx, Door::FromCpu),
+    },
+    Case {
+        name: "both-harts-ring",
+        run: both_harts_ring,
+    },
+    Case {
         name: "misses-beside-a-polling-hart",
         run: misses_beside_a_polling_hart,
     },
@@ -138,6 +159,11 @@ const CASES: &[Case] = &[
     Case {
         name: "a-hart-that-hangs",
         run: a_hart_that_hangs,
+    },
+    // Last: each may end the program by a fault.
+    Case {
+        name: "a-held-hart-is-rung",
+        run: a_held_hart_is_rung,
     },
 ];
 
@@ -196,6 +222,186 @@ fn wakes_cross(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }),
     );
     doubt(&all).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+/// The rings of a hart in one state, and the rounds of each hart when both ring.
+const RINGS: u32 = 1_000;
+const BOTH_ROUNDS: u32 = 100_000;
+const BOTH_RUNS: u32 = 3;
+const DOORS: [Door; 3] = [Door::Msip, Door::Pend, Door::FromCpu];
+const STATES: [State; 5] = [
+    State::Rests,
+    State::Computes,
+    State::Below,
+    State::Inside,
+    State::Masked,
+];
+
+/// The pending bit of a line's four bytes.
+const PENDS: u32 = 1;
+
+/// Why the words of the doors are not as the P4's manual has them; none where they are.
+fn other_words(told: &Windowed) -> Option<String> {
+    let Windowed {
+        before,
+        raised,
+        lowered,
+        after_first,
+        after_last,
+    } = told;
+    if ![before, raised, lowered].iter().all(|look| look.answered) {
+        return Some(String::from("hart 1 did not read its words"));
+    }
+    if [before, raised, lowered].iter().any(|look| look.unlike > 0) {
+        return Some(format!(
+            "the window does not show hart 1's lines: {told:x?}"
+        ));
+    }
+    if [raised.own, raised.other, raised.theirs, raised.line & PENDS] != [before.own, 1, 1, PENDS]
+        || raised.own_line != before.own_line
+    {
+        return Some(format!(
+            "a 1 did not raise line 3 of hart 1 alone: {raised:x?}"
+        ));
+    }
+    if [lowered.other, lowered.theirs, lowered.line & PENDS] != [0, 0, 0] {
+        return Some(format!("a 0 did not lower it: {lowered:x?}"));
+    }
+    (*after_first < 0 || *after_last > 0)
+        .then(|| format!("the harts read two counts: {after_first} and {after_last}"))
+}
+
+fn the_doors_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let told = cx.call(Window, ANSWER)?;
+    cx.measure("words", serde_json::json!(format!("{told:x?}")));
+    other_words(&told).map_or(Ok(()), |why| Err(Failure::Fail(why)))
+}
+
+/// Why the rings do not show that each was one entry, at its time; none where they do.
+fn a_wrong_ring(asked: Ring, rung: &Rung) -> Option<String> {
+    let twice = if matches!(asked.state, State::Inside) {
+        2
+    } else {
+        1
+    };
+    let due = asked.rounds.saturating_mul(twice);
+    (rung.rings != due
+        || rung.entries != due
+        || [rung.silent, rung.early, rung.unseen, rung.differing] != [0; 4]
+        || rung.stopped)
+        .then(|| format!("{asked:?}: {rung:?}"))
+}
+
+fn a_door(cx: &mut Cx<'_>, door: Door) -> Result<(), Failure> {
+    let mut wrong = Vec::new();
+    for target in [Which::Hart1, Which::Hart0] {
+        for state in STATES {
+            let asked = Ring {
+                target,
+                door,
+                state,
+                rounds: RINGS,
+            };
+            let rung = cx.call(asked, ANSWER)?;
+            let span = |span: Span| [span.least, span.mean, span.most];
+            cx.measure(
+                format!("{door:?}/{target:?}/{state:?}").to_lowercase(),
+                serde_json::json!({
+                    "rings": rung.rings,
+                    "entries": rung.entries,
+                    "silent": rung.silent,
+                    "early": rung.early,
+                    "unseen": rung.unseen,
+                    "differing": rung.differing,
+                    "stopped": rung.stopped,
+                    "store_cycles": span(rung.store),
+                    "read_cycles": span(rung.read),
+                    "entered_cycles": span(rung.entered),
+                }),
+            );
+            wrong.extend(a_wrong_ring(asked, &rung));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(wrong.join("; ")))
+    }
+}
+
+/// Why a run of both harts lost a wake, or moved a line; none where it did not.
+fn a_lost_ring(door: Door, both: &RungBoth) -> Option<String> {
+    [both.hart0, both.hart1]
+        .iter()
+        .any(|half| {
+            half.lost > 0
+                || half.differing > 0
+                || half.pends != BOTH_ROUNDS
+                || half.beside != half.pends
+        })
+        .then(|| format!("{door:?}: {both:?}"))
+}
+
+fn both_harts_ring(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut wrong = Vec::new();
+    for run in 0..BOTH_RUNS {
+        for door in DOORS {
+            let asked = RingBoth {
+                door,
+                rounds: BOTH_ROUNDS,
+                seed: 0x9e37_79b9_u32.wrapping_mul(run.wrapping_add(1)),
+            };
+            let both = cx.call(asked, ANSWER)?;
+            cx.measure(
+                format!("both/{door:?}/{run}").to_lowercase(),
+                serde_json::json!(format!("{both:?}")),
+            );
+            wrong.extend(a_lost_ring(door, &both));
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(wrong.join("; ")))
+    }
+}
+
+/// Whether the program ended as one that rang a held hart does: by its own word, or by a fault
+/// of hart 0. Which it is is a record.
+fn an_end_of_a_held_ring(end: &End) -> bool {
+    match end {
+        End::Program { reason } => [RUNG_LATER, RUNG_NEVER, RUNG_PASSED].contains(&reason.as_str()),
+        End::Exception { .. } => true,
+        _ => false,
+    }
+}
+
+fn a_held_hart_is_rung(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut wrong = Vec::new();
+    for way in [Held::Stalled, Held::Parked] {
+        for door in DOORS {
+            cx.call(Hold { way, door }, ANSWER)?;
+            cx.leaves_its_boot(BOTH_STAGES.end().saturating_add(ANSWER))?;
+            cx.follow_restart()?;
+            let told = cx.call(GetBootStatus, ANSWER)?;
+            cx.measure(
+                format!("held/{way:?}/{door:?}").to_lowercase(),
+                serde_json::json!({
+                    "cause": told.raw_reset_reason,
+                    "stood": format!("{:x?}", told.stood),
+                    "end": format!("{:x?}", told.end),
+                }),
+            );
+            if !an_end_of_a_held_ring(&told.end) {
+                wrong.push(format!("{way:?} by {door:?}: {:?}", told.end));
+            }
+        }
+    }
+    if wrong.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(wrong.join("; ")))
+    }
 }
 
 /// The longest read of a run; none where the run says nothing of time.
@@ -842,6 +1048,7 @@ fn a_hart_that_hangs(cx: &mut Cx<'_>) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_hil_services_hart_1::{Half, Look};
     use oer_protocols_hil_protocol::{ExceptionFault, TrapState};
 
     const RUN: Crossed = Crossed {
@@ -1249,5 +1456,161 @@ mod tests {
             ..seen.hart1
         };
         assert!(unseen(&Wrote { hart1: two, ..seen }).is_some());
+    }
+
+    const ASKED: Ring = Ring {
+        target: Which::Hart1,
+        door: Door::Pend,
+        state: State::Rests,
+        rounds: 10,
+    };
+    const RUNG: Rung = Rung {
+        rings: 10,
+        entries: 10,
+        silent: 0,
+        early: 0,
+        unseen: 0,
+        differing: 0,
+        stopped: false,
+        store: Span::NONE,
+        read: Span::NONE,
+        entered: Span::NONE,
+    };
+
+    #[test]
+    fn a_ring_is_one_entry_and_moves_no_other_line() {
+        assert_eq!(a_wrong_ring(ASKED, &RUNG), None);
+        for rung in [
+            Rung { entries: 9, ..RUNG },
+            Rung {
+                entries: 11,
+                ..RUNG
+            },
+            Rung { silent: 1, ..RUNG },
+            Rung { early: 1, ..RUNG },
+            Rung { unseen: 1, ..RUNG },
+            Rung {
+                differing: 1,
+                ..RUNG
+            },
+            Rung {
+                stopped: true,
+                ..RUNG
+            },
+        ] {
+            assert!(a_wrong_ring(ASKED, &rung).is_some(), "{rung:?}");
+        }
+        // Rung twice a round, the hart enters twice.
+        let inside = Ring {
+            state: State::Inside,
+            ..ASKED
+        };
+        assert!(a_wrong_ring(inside, &RUNG).is_some());
+        let twice = Rung {
+            rings: 20,
+            entries: 20,
+            ..RUNG
+        };
+        assert_eq!(a_wrong_ring(inside, &twice), None);
+    }
+
+    #[test]
+    fn a_run_of_both_harts_loses_no_ring_and_no_pend_of_its_own() {
+        const HALF: Half = Half {
+            rings: 150_000,
+            lost: 0,
+            found: 0,
+            pends: BOTH_ROUNDS,
+            beside: BOTH_ROUNDS,
+            differing: 0,
+            entries: 140_000,
+            slowest: 900,
+            waits: [0; 8],
+            own_waits: [0; 8],
+            long: 0,
+            pending: 0,
+            moved: 0,
+        };
+        let of = |hart1| a_lost_ring(Door::Msip, &RungBoth { hart0: HALF, hart1 });
+        assert_eq!(of(HALF), None);
+        for half in [
+            Half { lost: 1, ..HALF },
+            Half {
+                beside: BOTH_ROUNDS - 1,
+                ..HALF
+            },
+            Half {
+                differing: 1,
+                ..HALF
+            },
+        ] {
+            assert!(of(half).is_some(), "{half:?}");
+        }
+    }
+
+    #[test]
+    fn the_words_are_the_manuals_where_a_store_moves_the_other_hart_alone() {
+        const CLOSED: u32 = 0x3f01_0000;
+        const BEFORE: Look = Look {
+            answered: true,
+            own: 0,
+            other: 0,
+            theirs: 0,
+            line: CLOSED,
+            own_line: CLOSED,
+            unlike: 0,
+        };
+        const RAISED: Look = Look {
+            other: 1,
+            theirs: 1,
+            line: CLOSED | PENDS,
+            ..BEFORE
+        };
+        const TOLD: Windowed = Windowed {
+            before: BEFORE,
+            raised: RAISED,
+            lowered: BEFORE,
+            after_first: 40,
+            after_last: -40,
+        };
+        assert_eq!(other_words(&TOLD), None);
+        for told in [
+            Windowed {
+                raised: Look { own: 1, ..RAISED },
+                ..TOLD
+            },
+            Windowed {
+                raised: BEFORE,
+                ..TOLD
+            },
+            Windowed {
+                lowered: RAISED,
+                ..TOLD
+            },
+            Windowed {
+                before: Look {
+                    unlike: 1,
+                    ..BEFORE
+                },
+                ..TOLD
+            },
+            Windowed {
+                before: Look {
+                    answered: false,
+                    ..BEFORE
+                },
+                ..TOLD
+            },
+            Windowed {
+                after_first: -1,
+                ..TOLD
+            },
+            Windowed {
+                after_last: 1,
+                ..TOLD
+            },
+        ] {
+            assert!(other_words(&told).is_some(), "{told:?}");
+        }
     }
 }
