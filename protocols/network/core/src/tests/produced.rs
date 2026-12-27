@@ -9,7 +9,6 @@ use std::vec::Vec;
 
 use super::*;
 use crate::{Declined, Ends, Payload, TagState, WorkId};
-use oer_protocols_network_contracts_ethernet::Held;
 
 /// The data a producer writes for `work`: its place, then a count.
 fn pattern(length: usize) -> Vec<u8> {
@@ -185,8 +184,7 @@ fn a_produced_frame_is_written_in_the_slot_and_its_checksum_verifies() {
     });
 }
 
-/// A producer's header and its filler, written as one pass with no read of
-/// the filler, go out as written, under a checksum that verifies.
+/// A producer's header and its filler, go out as written, under a checksum that verifies.
 #[test]
 fn a_header_and_filler_go_out_whole_under_a_checksum_that_verifies() {
     world!(|stack| {
@@ -197,7 +195,7 @@ fn a_header_and_filler_go_out_whole_under_a_checksum_that_verifies() {
             let header: Vec<u8> = pattern(length.min(28));
             let fill = |_, _, data: &mut Payload<'_>| {
                 data.put(&header).map_err(|_| Declined::Unwritable)?;
-                data.repeat(0x5a, data.remaining())
+                data.put(&vec![0x5a; data.remaining()])
                     .map_err(|_| Declined::Unwritable)
             };
             assert_eq!(produce_next(stack, at(1), fill).unwrap(), Some((work, 11)));
@@ -228,7 +226,7 @@ fn a_header_and_filler_go_out_whole_under_a_checksum_that_verifies() {
 /// The load's datagram: a header of 28 octets, filler behind it.
 fn header_and_filler(_: WorkId, _: u32, data: &mut Payload<'_>) -> Result<(), Declined> {
     data.put(&[0xa1; 28]).map_err(|_| Declined::Unwritable)?;
-    data.repeat(0x5a, data.remaining())
+    data.put(&vec![0x5a; data.remaining()])
         .map_err(|_| Declined::Unwritable)
 }
 
@@ -249,83 +247,28 @@ fn datagram_of(frame: &[u8]) -> (Vec<u8>, bool) {
     (datagram.to_vec(), verifies)
 }
 
-/// The filler a buffer holds from its last frame is kept, not written again:
-/// the next frame of the same length goes whole under a checksum that
-/// verifies, and the buffer holds the run again. What the buffer holds is
-/// what goes: an octet changed there behind the port's back goes out as it
-/// is, which the checksum, summed for the run, then fails.
+/// What a buffer's last frame left there goes in no other: a longer frame and a shorter one behind
+/// it are each whole, under a checksum that verifies.
 #[test]
-fn a_filler_run_the_buffer_holds_is_kept_and_not_written_again() {
+fn a_produced_frame_is_whole_in_a_buffer_that_holds_another() {
     world!(|stack| {
         knows_peer(stack);
         stack.port_mut().faults.inject(PortFault::KeepsBuffer);
         let socket = stack.open_local(6000, best_effort()).unwrap();
-        let run = Held {
-            at: 42 + 28,
-            length: 72,
-            octet: 0x5a,
-        };
-        let first_work = stack.declare(at(1), &socket, peer(), 100, 12).unwrap();
-        assert_eq!(
-            produce_next(stack, at(1), header_and_filler).unwrap(),
-            Some((first_work, 12))
-        );
-        let (first, verifies) = datagram_of(&stack.port_mut().sent.pop().unwrap());
-        assert!(verifies);
-        assert_eq!(stack.port().buffer.as_ref().unwrap().1, Some(run));
-        let second_work = stack.declare(at(1), &socket, peer(), 100, 13).unwrap();
-        assert_eq!(
-            produce_next(stack, at(1), header_and_filler).unwrap(),
-            Some((second_work, 13))
-        );
-        let (second, verifies) = datagram_of(&stack.port_mut().sent.pop().unwrap());
-        assert!(verifies, "the kept run goes as written");
-        assert_eq!(second, first);
-        assert_eq!(stack.port().buffer.as_ref().unwrap().1, Some(run));
-        // The buffer changed behind the port's back, which still says it
-        // holds the run: the run is not written again.
-        stack.port_mut().buffer.as_mut().unwrap().0[100] = 0;
-        let third_work = stack.declare(at(1), &socket, peer(), 100, 14).unwrap();
-        assert_eq!(
-            produce_next(stack, at(1), header_and_filler).unwrap(),
-            Some((third_work, 14))
-        );
-        let (third, verifies) = datagram_of(&stack.port_mut().sent.pop().unwrap());
-        assert_eq!(third[100 - 34], 0, "the octet goes as the buffer held it");
-        assert!(!verifies);
-    });
-}
-
-/// A longer frame writes what the run did not cover; any other frame in the
-/// buffer leaves it holding no run.
-#[test]
-fn a_longer_frame_writes_past_the_run_and_another_frame_ends_it() {
-    world!(|stack| {
-        knows_peer(stack);
-        stack.port_mut().faults.inject(PortFault::KeepsBuffer);
-        let local = stack.open_local(6000, best_effort()).unwrap();
-        let channel = stack.open(5000, best_effort()).unwrap();
-        let short = stack.declare(at(1), &local, peer(), 40, 15).unwrap();
-        assert_eq!(
-            produce_next(stack, at(1), header_and_filler).unwrap(),
-            Some((short, 15))
-        );
-        drop(stack.port_mut().sent.pop());
-        let long = stack.declare(at(1), &local, peer(), 300, 16).unwrap();
-        assert_eq!(
-            produce_next(stack, at(1), header_and_filler).unwrap(),
-            Some((long, 16))
-        );
-        let (long_datagram, verifies) = datagram_of(&stack.port_mut().sent.pop().unwrap());
-        assert!(verifies);
-        assert!(long_datagram[8 + 28..].iter().all(|octet| *octet == 0x5a));
-        let block = filled(stack.pool(), b"other");
-        let _sent = stack.send(at(1), &channel, peer(), block).unwrap();
-        let demand = stack.poll_demand(at(1)).unwrap();
-        stack
-            .transmit(at(1), demand.grant(), unproduced, |_| true, &())
-            .unwrap();
-        assert_eq!(stack.port().buffer.as_ref().unwrap().1, None);
+        for (tag, length) in [(15, 100), (16, 300), (17, 40)] {
+            stack.declare(at(1), &socket, peer(), length, tag).unwrap();
+            // The octets before it are none of this frame's.
+            if let Some(buffer) = &mut stack.port_mut().buffer {
+                buffer.fill(0xee);
+            }
+            produce_next(stack, at(1), header_and_filler).unwrap();
+            let (datagram, verifies) = datagram_of(&stack.port_mut().sent.pop().unwrap());
+            assert!(verifies, "{length} octets");
+            assert_eq!(datagram.len(), 8 + length);
+            let (header, filler) = datagram[8..].split_at(28);
+            assert_eq!(header, [0xa1; 28]);
+            assert!(filler.iter().all(|octet| *octet == 0x5a));
+        }
     });
 }
 

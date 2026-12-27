@@ -72,7 +72,7 @@ impl FramePort for Links {
             priorities: Priorities::NONE.with(priority),
         };
         let mut buffer = vec![0; BUFFER];
-        match write(asked, &mut Slot::new(&mut buffer, None)) {
+        match write(asked, &mut Slot::new(&mut buffer)) {
             Answer::Unused => self.unused += 1,
             Answer::Written { frame, more } => {
                 buffer.truncate(frame.octets());

@@ -95,7 +95,7 @@ fn a_declared_work_alone_keeps_the_core_from_idle() {
                 at(0),
                 demand.grant(),
                 |_, _, data: &mut crate::Payload<'_>| {
-                    data.repeat(0, 10).map_err(|_| crate::Declined::Unwritable)
+                    data.put(&[0; 10]).map_err(|_| crate::Declined::Unwritable)
                 },
                 |_| true,
                 &(),

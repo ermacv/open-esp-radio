@@ -51,7 +51,7 @@ use crate::tcp::{
     ListenOptions, ListenRefused, ListenerId, NoBlock, NotEnded, Pair, Progress, Read, Stored,
     Trouble, WindowBlocks, WriteRefused,
 };
-use oer_protocols_network_contracts_ethernet::{Held, Slot};
+use oer_protocols_network_contracts_ethernet::Slot;
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
 const TIME_TO_LIVE: u8 = 64;
@@ -275,16 +275,12 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
     /// called for no other. A producer that leaves part of its data
     /// unwritten declines ([`Declined::Unwritable`]): no octet an earlier use
     /// of the slot left goes out.
-    ///
-    /// A produced frame keeps the run of one octet its producer repeats where
-    /// the slot holds it from the buffer's last frame, and leaves the slot
-    /// holding that run; every other frame leaves it holding none.
     pub(crate) fn write(
         &self,
         room: &mut Slot<'_>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
     ) -> Result<(), FillFailed> {
-        let (slot, kept) = room.open();
+        let slot = room.octets();
         match self {
             // Control frames are rare beside data: their writes stay apart
             // from data's own path.
@@ -328,28 +324,13 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
             } => {
                 let (head, rest, sum) = headers.open(slot)?;
                 let data = rest.get_mut(..*length).ok_or(FillFailed::SlotTooShort)?;
-                // The data starts behind the headers: what the slot holds,
-                // in the data's places.
-                let kept = kept.and_then(|run| {
-                    Some(Held {
-                        at: run.at.checked_sub(HEADERS)?,
-                        ..run
-                    })
-                });
-                // One pass over the data at most: each octet is summed as it
-                // is written, and a run the slot holds is not written again.
-                let mut payload = Payload::new(data, sum, kept);
+                // One pass over the data: each octet is summed as it is written.
+                let mut payload = Payload::new(data, sum);
                 produce(*work, *tag, &mut payload).map_err(FillFailed::Declined)?;
-                let (sum, left) = payload
+                let sum = payload
                     .finish()
                     .ok_or(FillFailed::Declined(Declined::Unwritable))?;
                 UdpHeaders::close(head, sum);
-                room.hold(left.and_then(|run| {
-                    Some(Held {
-                        at: run.at.checked_add(HEADERS)?,
-                        ..run
-                    })
-                }));
                 Ok(())
             }
         }

@@ -126,9 +126,7 @@ impl FramePort for Port {
             return Lent::None;
         }
         let mut buffer = vec![0; 1514];
-        if let Answer::Written { frame, more } =
-            write(Asked::ANY, &mut Slot::new(&mut buffer, None))
-        {
+        if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
             self.went.borrow_mut().push(buffer);
             self.raised = more == More::Yes;
