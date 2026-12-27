@@ -42,10 +42,9 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_network_contracts_ethernet::{
     Answer as FrameAnswer, Asked, CopyPlace, FramePort as _, FrameSource as _, Holding, Keep, Lent,
@@ -295,11 +294,10 @@ fn link(qos: PeerQos) -> StationLink<ModelCaps> {
         },
         link: NewLink {
             data: PeerLink {
-                header: DataHeaderTemplate::to_access_point(
+                ends: DataLinkEnds::to_access_point(
                     OwnAddress::new(address(OWN)),
                     Bssid::new(address(ACCESS_POINT)).unwrap(),
                     qos,
-                    LinkProtection::Open,
                 ),
                 retry: None,
                 ht: None,

@@ -558,6 +558,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     protection: Option<InterfaceProtection>,
     /// Each receive rule that was set, with its protection.
     rules: Vec<(&'static str, InterfaceProtection)>,
+    /// The rule that stood as each link was made.
+    ruled_at_link: Vec<(&'static str, InterfaceProtection)>,
     /// What the station told the link's holder, in order.
     link_actions: Vec<LinkSeen>,
     /// The packet numbers the link drew for the station's protected frames.
@@ -804,6 +806,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             awaits_opening: None,
             protection: None,
             rules: Vec::new(),
+            ruled_at_link: Vec::new(),
             link_actions: Vec::new(),
             packet_numbers: Vec::new(),
             curve: CurveEngine::Runs(crate::join::sae::peer::Curve::default()),
@@ -919,6 +922,8 @@ trait DataEngine {
     fn stands(&mut self, on: Channel, now: Instant);
     /// Take one of the station's commands: all but those of its receive rule and its HE state.
     fn command(&mut self, now: Instant, command: StationCommand<(), Block, Caps>);
+    /// The station sets its interface's rule, which the world confirms.
+    fn receives(&mut self, rule: &StationReceive<Caps>, protection: InterfaceProtection);
     fn told(&mut self) -> Option<EngineTold>;
 }
 
@@ -1127,6 +1132,9 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     fn linked(&mut self, facts: LinkFacts<Caps>) {
         match facts {
             LinkFacts::Made(data) => {
+                // Without the interface's rule no data of the link would go.
+                let rule = self.rules.last().expect("the rule is set before the link");
+                self.ruled_at_link.push(*rule);
                 self.link_actions.push(LinkSeen::HandOver);
                 // The set the link's chains contend by, from its making on.
                 self.seen.push(Seen::Edca(data.bss.edca.get().wmm()));
@@ -1343,9 +1351,12 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                                 self.frames.push(frame.mpdu().to_vec());
                                 engine.command(now, StationCommand::Frame(ticket, frame));
                             }
-                            command @ (StationCommand::Receive(..)
-                            | StationCommand::He(..)
-                            | StationCommand::Stop(_)) => {
+                            StationCommand::Receive(ticket, rule, protection) => {
+                                engine.receives(&rule, protection);
+                                let set = StationCommand::Receive(ticket, rule, protection);
+                                self.commanded(now, set);
+                            }
+                            command @ (StationCommand::He(..) | StationCommand::Stop(_)) => {
                                 self.commanded(now, command);
                             }
                             command => engine.command(now, command),

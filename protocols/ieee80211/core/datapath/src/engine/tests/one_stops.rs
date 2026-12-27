@@ -44,11 +44,10 @@ fn begins<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout
             };
             let sealed = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
             let mut link = station_link(2, HOUR);
-            link.link.data.header = DataHeaderTemplate::to_access_point(
+            link.link.data.ends = DataLinkEnds::to_access_point(
                 OwnAddress::new(station_address()),
                 Bssid::new(access_point_address()).unwrap(),
                 PeerQos::Qos,
-                LinkProtection::Ccmp,
             );
             let facts = LinkFacts::Made(DataLink {
                 bss: link.bss,

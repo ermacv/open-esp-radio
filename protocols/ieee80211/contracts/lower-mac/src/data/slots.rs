@@ -23,6 +23,7 @@ use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::qos::Tid;
+use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::{
     Agreement, AgreementAt, AgreementSlot, ControlCommands, GatePort, GroupAt, GroupSlot,
@@ -332,13 +333,25 @@ impl<'id, I: InterfaceRole, L> GroupPlace<'id, I, L> {
 pub enum RuleIs {
     /// Off: the hardware holds neither the interface's address nor a rule.
     Off,
-    /// Set.
-    Set,
+    /// Set, with this protection of the interface's links.
+    Set(InterfaceProtection),
+}
+
+impl RuleIs {
+    /// How the data of the interface's links is protected: the one place that says it. Without a rule
+    /// it is that of a link under CCMP that has no key, so that nothing goes and nothing that came open
+    /// is taken: no rule is no open network.
+    pub const fn protection(self) -> LinkProtection {
+        match self {
+            Self::Set(InterfaceProtection::Open) => LinkProtection::Open,
+            Self::Off | Self::Set(InterfaceProtection::Ccmp128(_)) => LinkProtection::Ccmp,
+        }
+    }
 }
 
 enum RuleState<'id, I> {
     Off(ReceiveOff<'id, I>),
-    Set(Receiving<'id, I>),
+    Set(Receiving<'id, I>, InterfaceProtection),
 }
 
 /// The place of the interface `I`'s receive rule: off, or set.
@@ -376,7 +389,7 @@ impl<'id, I> RulePlace<'id, I> {
     pub const fn is(&self) -> RuleIs {
         match self.state {
             RuleState::Off(_) => RuleIs::Off,
-            RuleState::Set(_) => RuleIs::Set,
+            RuleState::Set(_, protection) => RuleIs::Set(protection),
         }
     }
 
@@ -384,7 +397,7 @@ impl<'id, I> RulePlace<'id, I> {
     pub const fn now(&mut self) -> RuleNow<'_, 'id, I> {
         match self.state {
             RuleState::Off(_) => RuleNow::Off(RuleOff { place: self }),
-            RuleState::Set(_) => RuleNow::Set(RuleSet { place: self }),
+            RuleState::Set(..) => RuleNow::Set(RuleSet { place: self }),
         }
     }
 
@@ -403,7 +416,7 @@ impl<'id, I> RulePlace<'id, I> {
     pub fn into_off(self) -> Result<ReceiveOff<'id, I>, Self> {
         match self.state {
             RuleState::Off(off) => Ok(off),
-            set @ RuleState::Set(_) => Err(Self { state: set }),
+            set @ RuleState::Set(..) => Err(Self { state: set }),
         }
     }
 }
@@ -427,7 +440,7 @@ impl<'p, 'id, I: InterfaceRole> RuleOff<'p, 'id, I> {
             rule,
             protection,
         );
-        place.state = RuleState::Set(receiving());
+        place.state = RuleState::Set(receiving(), protection);
         RuleSet { place }
     }
 }
@@ -442,6 +455,7 @@ impl<'p, 'id, I: InterfaceRole> RuleSet<'p, 'id, I> {
     ) {
         // RIGHTS: a set view is made of a set place only, whose one right this is.
         port.change_receive(Sealed::new(), &receiving::<I>(), rule, protection);
+        self.place.state = RuleState::Set(receiving(), protection);
     }
 
     /// End the rule: the address, the rule and the protection leave the hardware.

@@ -30,14 +30,14 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LegacyPortRate,
-    LinkCommands, NewGroup, NotLaid, OpenGate, ReceivePort, RetryPlan, RetryStage, Stopped,
+    LinkCommands, NewGroup, NotLaid, OpenGate, ReceivePort, RetryPlan, RetryStage, RuleIs, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
-use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds};
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -64,7 +64,6 @@ pub(super) const GROUP_TID: WmmUserPriority = WmmUserPriority::UP0;
 pub struct NewGroupLink {
     /// The access point's own address.
     pub access_point: IndividualAddress,
-    pub protection: LinkProtection,
     /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
     /// 802.11-2020, 10.6.5.3).
     pub rate: LegacyRate,
@@ -223,15 +222,11 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
 
     /// Link the group as `link` says.
     pub(super) fn link(&mut self, link: NewGroupLink) {
-        let NewGroupLink {
-            access_point,
-            protection,
-            rate,
-        } = link;
+        let NewGroupLink { access_point, rate } = link;
         self.generation = self.generation.next();
         let link = NewLink {
             data: PeerLink {
-                header: DataHeaderTemplate::to_group(access_point, protection),
+                ends: DataLinkEnds::to_group(access_point),
                 retry: None,
                 ht: None,
                 windows: [None; 8],
@@ -270,16 +265,18 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         withdraw_waiting(port, queue, events, |_| {});
     }
 
-    /// What of the group's data goes, `sleeper` saying whether a client whose data goes
-    /// sleeps.
-    pub(super) fn goes(&self, sleeper: Sleeper) -> Goes {
+    /// What of the group's data goes under the interface's `rule`, `sleeper` saying whether a client
+    /// whose data goes sleeps.
+    pub(super) fn goes(&self, rule: RuleIs, sleeper: Sleeper) -> Goes {
         let Some(linked) = self.linked() else {
             return Goes::Nothing;
         };
-        if linked.link.header.protection() == LinkProtection::Ccmp
-            && self.key_is() != GroupKeyIs::Installed
-        {
-            return Goes::Nothing;
+        match (rule, rule.protection()) {
+            (RuleIs::Off, _) => return Goes::Nothing,
+            (RuleIs::Set(_), LinkProtection::Ccmp) if self.key_is() != GroupKeyIs::Installed => {
+                return Goes::Nothing;
+            }
+            (RuleIs::Set(_), LinkProtection::Ccmp | LinkProtection::Open) => {}
         }
         match (linked.kept.window, sleeper) {
             (Window::Open { left: 1.. }, _) => Goes::First,
@@ -290,11 +287,16 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
 
     /// What of the group's frames has not gone, for a beacon that is written; `waits` says whether any
     /// waits.
-    pub(super) fn traffic(&self, sleeper: Sleeper, waits: BufferedTraffic) -> GroupTraffic {
+    pub(super) fn traffic(
+        &self,
+        rule: RuleIs,
+        sleeper: Sleeper,
+        waits: BufferedTraffic,
+    ) -> GroupTraffic {
         if self.window() == WindowIs::Open {
             return GroupTraffic::Going;
         }
-        match (self.goes(sleeper), waits) {
+        match (self.goes(rule, sleeper), waits) {
             (Goes::Ahead, BufferedTraffic::Buffered) => GroupTraffic::Waits,
             _ => GroupTraffic::Nothing,
         }
@@ -381,11 +383,12 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         port: &P,
         rivals: &QueueSet<PEERS>,
         queue: QueueId<PEERS>,
+        rule: RuleIs,
     ) -> Option<FrontLength>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        self.linked()?.may_lend(port, rivals, queue).ok()
+        self.linked()?.may_lend(port, rivals, queue, rule).ok()
     }
 
     /// Lay the frame the network wrote in `room`. It has room for a packet number, which it is
@@ -407,7 +410,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         own: &mut SequenceCounter,
         room: P::Room,
         payload: Length<MSDU>,
-        now: Instant,
+        (rule, now): (RuleIs, Instant),
     ) -> Result<(), NotLaid<IntakeRefusal>>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
@@ -423,7 +426,14 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
                 Some(_) => Err(IntakeRefusal::NotToAGroup),
                 None => Ok(None),
             };
-        linked.lay::<AccessPoint, _, MSDU, _, _, _>(port, own, room, payload, now, (place, number))
+        linked.lay::<AccessPoint, _, MSDU, _, _, _>(
+            port,
+            own,
+            room,
+            payload,
+            now,
+            (place, rule, number),
+        )
     }
 
     /// Publish the group's oldest frame, `more` saying whether another waits: it draws its
@@ -438,7 +448,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
         air: Air<'_, P::Caps>,
-        (queue, more): (QueueId<PEERS>, BufferedTraffic),
+        (queue, rule, more): (QueueId<PEERS>, RuleIs, BufferedTraffic),
         starting: &mut Turns<'_, D>,
         events: &mut E,
     ) -> Attempt
@@ -458,7 +468,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
             Window::Open { left: 2.. } => more,
             Window::Open { .. } | Window::Shut => BufferedTraffic::Clear,
         };
-        let drawn = match linked.link.header.protection() {
+        let drawn = match rule.protection() {
             LinkProtection::Open => None,
             LinkProtection::Ccmp => {
                 let Some(key) = keys.iter_mut().find_map(GroupPlace::live_mut) else {
@@ -474,9 +484,9 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
                 Some(drawn)
             }
         };
-        let rewritten = linked.rewrite_head(queue, port, events, |header, record, mpdu| {
+        let rewritten = linked.rewrite_head(queue, port, events, |ends, record, mpdu| {
             if let Some(Drawn { ccmp, under }) = drawn {
-                header.renumber(mpdu, ccmp);
+                ends.renumber(mpdu, ccmp);
                 record.number = PacketNumberOf::Key(under);
             }
             if let Some(field) = mpdu.first_chunk_mut::<2>() {
@@ -488,6 +498,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         }
         let order = Order {
             form: Form::Alone(more),
+            rule,
             key: drawn.map(|drawn| drawn.under),
         };
         let did = port.on_channel(|port, on| {

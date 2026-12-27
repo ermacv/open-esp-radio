@@ -62,11 +62,10 @@ use oer_protocols_ieee80211_testing_model::{
     ModelCaps, ModelLent, ModelPort, ModelRoom, Programmed, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::Mint;
 
@@ -433,11 +432,10 @@ impl<'id> Radio<'_, 'id> {
             bss: BssData::unknown(),
             link: NewLink {
                 data: PeerLink {
-                    header: DataHeaderTemplate::to_access_point(
+                    ends: DataLinkEnds::to_access_point(
                         OwnAddress::new(address(OWN)),
                         Bssid::new(address(PEER)).unwrap(),
                         PeerQos::NonQos,
-                        LinkProtection::Open,
                     ),
                     retry: None,
                     ht: None,

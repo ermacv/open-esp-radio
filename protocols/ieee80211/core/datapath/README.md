@@ -301,6 +301,13 @@ sent itself is left out, the others of its unit go on (10.2.8).
 controller says: a protected network's is there before its keys, held, and
 only EAPOL and management frames go through it.
 
+**A link does not say how its data is protected**: its interface's receive rule does
+(`RuleIs::Set`), once, for every link and for the group. Each data frame's header is made of the
+link's ends and of that rule as the frame is laid, and a controller has no place to say another
+word. An interface without a rule is no open one: its peers and its group are lent no buffer, and a
+frame laid all the same is refused, `NoKey`, as a protected link's without its key. So a controller
+sets the rule before its first link.
+
 **A link's end takes its keys down** (`LinkedPeer::unlink`): the group's at
 once, the pairwise one once nothing written under it is on the air, its
 frames refused from the asking on. A link made anew finds the places empty or
@@ -655,7 +662,7 @@ The plane keeps two things apart:
 | | What it holds | Whose |
 |---|---|---|
 | `BssData` | the supported EDCA set the chains contend by (its access categories close admission and name each MSDU's lifetime), the BSS's protection facts, how wide its PPDUs may be, its color; beside it each category's contention window | the interface's, once: a station's from its association (`DataPlane::join`) and from what the beacons change (`DataPlane::follow`), and until then the standard's default set; an access point's from its engine's making |
-| `PeerLink` | the header template, the aggregate retry, the HT limits, whether management frames are protected, each TID's `TxWindow` | each linked peer's |
+| `PeerLink` | the link's two ends and its QoS (`DataLinkEnds`), the aggregate retry, the HT limits, whether management frames are protected, each TID's `TxWindow` | each linked peer's |
 
 `DataPlane::link` takes a peer's `PeerLink` into its place, a new generation
 of the link that every record laid under it carries. A record says of a sealed frame, too, where
@@ -706,7 +713,7 @@ once.
   frames of the queue that wait and that are being written are fewer than its next
   publication takes (the port's subframes under an operational agreement on an HT link,
   one without), and the frame's sequence number lies inside the window. The engine adds:
-  the peer's data goes, a protected one's key is installed, the TID is not named, fewer
+  the interface has its rule, the peer's data goes, a protected one's key is installed, the TID is not named, fewer
   than `LENT` buffers are out, and the turn's budget. The frames a settlement kept count,
   and the hardware queue may be sending, so that the next chain is laid during this one's
   air and published in the turn of its settlement.
@@ -735,7 +742,7 @@ point of fifteen places costs what one of four does.
 **The air of a category is shared by those that ask for it** (`TxQueues`). A queue asks
 while its data may go and something is still to go: something waits for it at the network and
 it may be granted a buffer, or a frame of it is being written or waits in the port. A held
-client asks for nothing, nor a named TID with an empty list, a protected link without its key,
+client asks for nothing, nor a named TID with an empty list, a protected link without its key, any link of an interface without a rule,
 or a queue whose last frame is on the air. Each attempt that ended is charged to its queue and
 to its peer in that category, and who had less goes first.
 
@@ -904,7 +911,7 @@ from then on it has one end, which brings the ticket back.
 | `Rest` | nothing of the station's goes on its channel: the link's data, the controller's frames, what the engine writes | at once |
 | `Release` | the link's data goes: now, or as the access point shows that it has our Message 4; or a `Rest` is over, and nothing else (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
 | `Unlink` | ends the link | once none of its keys is installed or being written |
-| `Receive` | sets the interface's receive rule, and what is done with its protected frames | at once |
+| `Receive` | sets the interface's receive rule, and how its data is protected, both ways | at once |
 | `He` | sets the interface's HE state | at once |
 | `Is` | the station leaves, or is back: the engine writes the Null that says so, and the link's data rests from the first word to the second, whatever becomes of either Null | the Null's |
 | `Stop` | lets a frame given before go, by its time at the latest; then ends the rule and the link, and withdraws what the engine owed | behind every other end, once the interface has no rule, no link, no key and nothing in the port or on the air |

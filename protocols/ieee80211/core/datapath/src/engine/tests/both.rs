@@ -110,11 +110,10 @@ pub(super) use {flowing, has_stopped, linked, stop_one};
 /// Our access point's open link to `client`.
 fn own_client(client: [u8; 6]) -> ClientLink {
     let mut link = client_link(client);
-    link.link.header = DataHeaderTemplate::to_client(
+    link.link.ends = DataLinkEnds::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
         IndividualAddress::new(Eui48::new(OWN)).unwrap(),
         PeerQos::Qos,
-        LinkProtection::Open,
     );
     link
 }
@@ -197,6 +196,7 @@ pub(super) fn start_station<'id, const LENT: usize, const P: usize, const W: usi
     around: &mut Around<'id, Layout, P>,
 ) {
     let mut station = flowing!(engine, station);
+    rule_is!(station, station, InterfaceProtection::Open, around);
     let PeerPlace::Free(free) = station.access_point() else {
         panic!("the access point is free");
     };
@@ -210,6 +210,7 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
     around: &mut Around<'id, Layout, P>,
 ) {
     let mut ap = flowing!(engine, access_point);
+    rule_is!(ap, access_point, InterfaceProtection::Open, around);
     for (client, address) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = ap.client(Client::new(client).unwrap()) else {
             panic!("the client is free");
@@ -634,15 +635,15 @@ fn a_stopping_interfaces_key_leaves_behind_its_chain_beside_the_others_data() {
         });
         {
             let mut data = flowing!(engine, station);
+            rule_is!(data, station, CCMP, around);
             let PeerPlace::Free(free) = data.access_point() else {
                 panic!("the access point is free");
             };
             let mut link = station_link(2, HOUR);
-            link.link.data.header = DataHeaderTemplate::to_access_point(
+            link.link.data.ends = DataLinkEnds::to_access_point(
                 OwnAddress::new(station_address()),
                 Bssid::new(access_point_address()).unwrap(),
                 PeerQos::Qos,
-                LinkProtection::Ccmp,
             );
             let _ = free.link(link, Carrying::Carrying, &mut around.turn());
         }
@@ -1193,7 +1194,6 @@ pub(super) fn group_before_a_sleeper<'id>(
 ) {
     let link = NewGroupLink {
         access_point: IndividualAddress::new(Eui48::new(OWN)).unwrap(),
-        protection: LinkProtection::Open,
         rate: LegacyRate::Ofdm6M,
     };
     {
@@ -1349,8 +1349,6 @@ fn each_interfaces_rule_is_set_at_its_own_address() {
             )
         };
         let sealed = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
-        assert_eq!(receive(&around), (None, None));
-        assert_eq!(protection(&around), (None, None));
         macro_rules! rule {
             ($of:ident, $is:ident) => {
                 match flowing!(engine, $of).rule() {
@@ -1359,6 +1357,11 @@ fn each_interfaces_rule_is_set_at_its_own_address() {
                 }
             };
         }
+        // What they were linked by ends.
+        rule!(station, Set).end(&mut around.port);
+        rule!(access_point, Set).end(&mut around.port);
+        assert_eq!(receive(&around), (None, None));
+        assert_eq!(protection(&around), (None, None));
         rule!(station, Off).set(&StationReceive::OtherBssManagement, Open, &mut around.port);
         assert_eq!(receive(&around), (own(STATION), None));
         let members = SupportedFilter::new(Rules::BSS_MEMBER).unwrap();

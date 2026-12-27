@@ -356,7 +356,7 @@ fn replay(queue: BeaconQueue, bounds: Bounds, path: &[Move]) -> Visit<Move, Fact
             around.port.set_air(category, Air::Hold);
         }
         around.port.set_air_of(TxContender::Beacon, Air::Hold);
-        super::group::link(engine, &mut around, LinkProtection::Open);
+        super::group::link(engine, &mut around, InterfaceProtection::Open);
         start(engine, &mut around, PERIOD as u8);
         let mut world = World {
             engine,

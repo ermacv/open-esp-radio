@@ -19,11 +19,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, AggregateWent, AmpduRate, BackoffDraw, BackoffSource,
     BlockAckReport, ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention,
     EdcaParameterSet, FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities,
-    InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel, OpenGate, PairwiseAt,
-    PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish, Published, QueueNow,
-    RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage, Seal, Sent, SentOf,
-    Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent, StartPoll, Station,
-    SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes, Waiting,
+    InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
+    OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, Ppdu, Protection, Publish,
+    Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan, RetryStage,
+    RuleIs, Seal, Sent, SentOf, Settlement, SingleEnd, SinglePpdu, SingleResponse, SingleWent,
+    StartPoll, Station, SupportedChannel, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
+    Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -38,7 +39,7 @@ use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelPort, 
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::data::{
-    DataHeaderTemplate, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, PeerQos,
+    DataLinkEnds, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, PeerQos,
 };
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::frame::{FrameControlFields, FrameProtection, sequence_control};
@@ -47,7 +48,6 @@ use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
@@ -65,9 +65,12 @@ const BEST_EFFORT: WmmAccessCategory = WmmAccessCategory::BestEffort;
 const QUEUE: TxList<1> = QueueId::of_tid(BE).list();
 /// The same, as the plane names it.
 const OF_PEER: QueueOf<Station, 1> = QueueOf::of_tid(BE);
+/// The rule of the interface, whose data goes open.
+const RULE: RuleIs = RuleIs::Set(InterfaceProtection::Open);
 /// What goes of a peer whose link is open.
 const OPEN: Order = Order {
     form: Form::Fits,
+    rule: RULE,
     key: None,
 };
 /// The place of the peer's key, which it has none of.
@@ -528,7 +531,7 @@ impl Bench<'_, '_, '_> {
     fn lay(&mut self, tag: u8, now: Instant) {
         let front = self
             .plane
-            .may_lend(&self.tx, &QueueSet::ALL, OF_PEER)
+            .may_lend(&self.tx, &QueueSet::ALL, OF_PEER, RULE)
             .unwrap();
         let mut room = self.tx.lend(QUEUE, front).unwrap();
         assert_eq!(self.tx.rooms_out().get(), 1);
@@ -541,7 +544,7 @@ impl Bench<'_, '_, '_> {
             room,
             payload,
             now,
-            (PLACE, || None),
+            (PLACE, RULE, || None),
         );
         assert_eq!(laid, Ok(()));
         assert_eq!(self.tx.rooms_out().get(), 0);
@@ -607,11 +610,10 @@ fn link() -> (BssData<ModelCaps>, NewLink) {
     let individual = |address| IndividualAddress::new(address).unwrap();
     let link = NewLink {
         data: PeerLink {
-            header: DataHeaderTemplate::to_access_point(
+            ends: DataLinkEnds::to_access_point(
                 OwnAddress::new(individual(STATION)),
                 Bssid::new(individual(ACCESS_POINT)).unwrap(),
                 PeerQos::Qos,
-                LinkProtection::Open,
             ),
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(HtLimits {

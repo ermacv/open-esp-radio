@@ -13,7 +13,7 @@ macro_rules! commands {
         use oer_protocols_ieee80211_wire::security::Spp;
         use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-        use super::{On, PEERS, individual, keys_home, new_key, protection};
+        use super::{On, PEERS, individual, keys_home, new_key};
 
         fn flowing<'a, 'r, 'e, 'p, 'id>(
             engine: &'a mut Engine<'r, 'e, 'p, 'id>,
@@ -56,8 +56,8 @@ macro_rules! commands {
                 return Err(Refusal::Linked);
             };
             let mut turn = on.ends.turn(on.port, on.now);
-            let header = (protection(join.protection), super::qos(join.traffic));
-            let owed = link(free, (own, other), header, &mut turn).ok_or(Refusal::Address)?;
+            let qos = super::qos(join.traffic);
+            let owed = link(free, (own, other), qos, &mut turn).ok_or(Refusal::Address)?;
             let Protection::Sealed(octets) = join.protection else {
                 return Ok(owed);
             };

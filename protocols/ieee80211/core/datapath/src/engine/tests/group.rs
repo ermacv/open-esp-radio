@@ -30,11 +30,11 @@ macro_rules! group {
 pub(super) fn link<'id>(
     engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
-    protection: LinkProtection,
+    protection: InterfaceProtection,
 ) {
+    rule_is!(ap_flowing(&mut *engine), access_point, protection, around);
     let link = NewGroupLink {
         access_point: access_point_address(),
-        protection,
         rate: LegacyRate::Ofdm6M,
     };
     group!(engine, Free, |free| {
@@ -50,7 +50,7 @@ pub(super) fn on_group(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Besid
         let (engine, mut around) = access_point(run, &mut slot, 16);
         around.port.set_air(VOICE, Air::Hold);
         super::lists::transmissions(engine, 8);
-        link(engine, &mut around, LinkProtection::Open);
+        link(engine, &mut around, InterfaceProtection::Open);
         act(engine, around);
     });
 }
@@ -99,7 +99,10 @@ pub(super) fn window(frames: u8) -> GroupWindow {
 
 pub(super) fn traffic<'id>(engine: &mut Two<'_, 'id>, around: &Beside<'id>) -> GroupTraffic {
     let waits = more_than(&engine.queues, &around.port, names::group(), 0);
-    engine.parts.1.traffic(engine.parts.0.sleeper(), waits)
+    engine
+        .parts
+        .1
+        .traffic(engine.parts.0.rule.is(), engine.parts.0.sleeper(), waits)
 }
 
 /// Each MSDU that went and whether it said that more follows.
@@ -423,12 +426,26 @@ fn numbers(around: &Beside<'_>) -> Vec<(u8, u8)> {
     frames.map(|frame| (frame[24], frame[27] >> 6)).collect()
 }
 
+/// Both clients have their keys: their links are protected as the group's is.
+pub(super) fn clients_keyed<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+    for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
+        let mut data = ap_flowing(&mut *engine);
+        let PeerPlace::Linked(mut linked) = data.client(Client::new(peer).unwrap()) else {
+            panic!("the client is linked");
+        };
+        let KeyPlace::Empty(empty) = linked.key() else {
+            panic!("it has no key");
+        };
+        let _ = empty.install(super::client_keys::key_for(client, 9), &mut around.turn());
+    }
+}
+
 fn on_protected(act: impl for<'e, 'id> FnOnce(&'e mut Two<'e, 'id>, Beside<'id>)) {
     on_group(|engine, mut around| {
         group!(engine, Linked, |group| {
             let _ = group.unlink(&mut around.turn());
         });
-        link(engine, &mut around, LinkProtection::Ccmp);
+        link(engine, &mut around, CCMP);
         act(engine, around);
     });
 }
@@ -518,7 +535,7 @@ fn the_groups_link_ends_with_the_data() {
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<Two<'_, '_>>>::uninit();
         let (engine, mut around, mut right) = access_point_with_radio(run, &mut slot, 16);
-        link(engine, &mut around, LinkProtection::Ccmp);
+        link(engine, &mut around, CCMP);
         install(engine, &mut around, 1);
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (ALL, UP0), 21..24);
@@ -547,11 +564,41 @@ fn the_groups_link_ends_with_the_data() {
         let mut all = data.flows(around.live());
         let mut flowing = all.interface();
         let _ = open_gate!(flowing, around);
-        link(engine, &mut around, LinkProtection::Ccmp);
+        link(engine, &mut around, CCMP);
         install(engine, &mut around, 1);
         offer(engine, &mut around, (ALL, UP0), 31..32);
         let last = numbers(&around).pop();
         assert_eq!(last, Some((1, 1)), "nobody sleeps, and its numbers begin");
+    });
+}
+
+/// An interface whose receive rule is not set sends none of its data, neither to a client nor to
+/// the group: nobody said how it is protected. With the rule it goes.
+#[test]
+fn data_before_the_rule_does_not_go() {
+    on_group(|engine, mut around| {
+        let mut data = ap_flowing(&mut *engine);
+        let ReceiveRule::Set(set) = data.rule() else {
+            panic!("the rule is set");
+        };
+        set.end(&mut around.port);
+        offer(engine, &mut around, (CLIENT_A, UP0), 11..12);
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        assert!(went(&around).is_empty());
+        assert!(laid(&around).is_empty());
+        assert_eq!(around.net.offered(), [11, 21], "they wait");
+        rule_is!(
+            ap_flowing(&mut *engine),
+            access_point,
+            InterfaceProtection::Open,
+            around
+        );
+        let _ = engine.offered(&mut around.turn());
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        let mut both = ids(&around);
+        both.sort_unstable();
+        assert_eq!(both, [11, 21]);
     });
 }
 
@@ -560,6 +607,7 @@ fn the_groups_link_ends_with_the_data() {
 #[test]
 fn a_group_whose_key_left_keeps_nobody_back() {
     on_protected(|engine, mut around| {
+        clients_keyed(engine, &mut around);
         install(engine, &mut around, 1);
         sleeps(engine, &mut around, CLIENT_A);
         offer(engine, &mut around, (ALL, UP0), 21..23);

@@ -109,7 +109,7 @@ where
         if until <= now || self.radio.is_over(on) {
             return Err((Unsent::Over, block));
         }
-        let to = peer.and_then(|peer| Some((peer, self.plane.link_of(peer)?.header.peer_qos())));
+        let to = peer.and_then(|peer| Some((peer, self.plane.link_of(peer)?.ends.peer_qos())));
         let Some(lane) = class.lane(to.map(|(peer, qos)| (Self::place_of(peer), qos))) else {
             return Err((Unsent::NoLink, block));
         };
@@ -198,7 +198,7 @@ where
     /// The controller asks `peer` for an agreement: the TID is lent nothing from now on.
     pub(super) fn ask(&mut self, peer: PeerOf<I, COUNT>, ask: AgreementAsk) {
         self.asked = match self.plane.linked_mut(peer) {
-            Some(linked) if linked.link.header.peer_qos() == PeerQos::Qos => {
+            Some(linked) if linked.link.ends.peer_qos() == PeerQos::Qos => {
                 linked.kept.hold = Hold::Draining(ask.tid);
                 Asked::Rests(peer, ask)
             }

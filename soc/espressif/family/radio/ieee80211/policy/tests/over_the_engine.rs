@@ -39,12 +39,11 @@ use oer_protocols_ieee80211_testing_model::{
     ModelLent, ModelPort, ModelRoom, StationModel,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::ht_peer_capabilities;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
-use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_contracts_installation::Mint;
 use oer_soc_espressif_family_radio_ieee80211_policy::rate_control::EspressifRateControl;
@@ -302,11 +301,10 @@ fn linked(body: impl for<'r, 'id> FnOnce(World<'r, 'id>)) {
                 bss: BssData::unknown(),
                 link: NewLink {
                     data: PeerLink {
-                        header: DataHeaderTemplate::to_access_point(
+                        ends: DataLinkEnds::to_access_point(
                             OwnAddress::new(address(OWN)),
                             Bssid::new(address(PEER)).unwrap(),
                             PeerQos::Qos,
-                            LinkProtection::Open,
                         ),
                         retry: None,
                         ht: None,

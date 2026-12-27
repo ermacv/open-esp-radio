@@ -27,7 +27,7 @@ pub(crate) use both::*;
 #[cfg(not(any(feature = "access-point", feature = "both")))]
 pub(crate) use station::*;
 
-use oer_hil_services_wifi_port::{Key, Protection, Refusal, Traffic};
+use oer_hil_services_wifi_port::{Key, Refusal, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -53,13 +53,12 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::{
         ADDBA_ACTION_BODY_LEN, AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
     },
-    data::{DataHeaderTemplate, PeerQos},
+    data::{DataHeaderTemplate, DataLinkEnds, PeerQos},
     frame::{FrameControlFields, FrameProtection, ManagementSubtype},
     ht::MinimumMpduStartSpacing,
     management::{DialogToken, MANAGEMENT_HEADER_LEN},
     phy::LegacyRate,
     power::Dbm,
-    security::LinkProtection,
     sequence::SequenceNumber,
 };
 
@@ -204,9 +203,9 @@ fn link_rates() -> Option<LinkRates> {
 
 /// A link. Its frames go in aggregates under an agreement alone, which a link without QoS never has:
 /// the peer takes them back to back, as many octets as an HT one can.
-fn new_link(header: DataHeaderTemplate) -> PeerLink {
+fn new_link(ends: DataLinkEnds) -> PeerLink {
     PeerLink {
-        header,
+        ends,
         retry: Some(AggregateRetry {
             attempts: oer_hil_services_wifi_port::ATTEMPTS,
         }),
@@ -217,14 +216,6 @@ fn new_link(header: DataHeaderTemplate) -> PeerLink {
         windows: [None; 8],
         management: FrameProtection::Unprotected,
         sleeps: Duration::ZERO,
-    }
-}
-
-/// How the link's data frames go.
-const fn protection(asked: Protection) -> LinkProtection {
-    match asked {
-        Protection::Open => LinkProtection::Open,
-        Protection::Sealed(_) => LinkProtection::Ccmp,
     }
 }
 

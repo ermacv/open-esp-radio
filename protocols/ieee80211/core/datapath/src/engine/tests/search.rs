@@ -948,6 +948,11 @@ impl<'w, 'id> World<'w, 'id> {
                     self.problems.push(refused);
                     return None;
                 };
+                // A controller gives the interface its rule before the link.
+                if let ReceiveRule::Off(off) = flowing.rule() {
+                    let rule = super::rules::station();
+                    off.set(&rule, InterfaceProtection::Open, turn.port);
+                }
                 let PeerPlace::Free(free) = flowing.access_point() else {
                     self.problems.push(refused);
                     return None;

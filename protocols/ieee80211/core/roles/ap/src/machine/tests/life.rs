@@ -139,7 +139,7 @@ fn a_lost_association_response_goes_again_and_message1_follows_its_acknowledgeme
     assert_eq!(bench.ended(NotAcknowledged), "");
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link ended, 0: link made Ccmp, 0: association 0"
+        "0: link ended, 0: link made, 0: association 0"
     );
     assert_eq!(bench.ended(Delivered), "0: m1 #1");
 }
@@ -394,7 +394,7 @@ fn a_member_whose_time_has_passed_is_not_in_another_s_response() {
     bench.ended(Delivered);
     assert_eq!(
         bench.hear(&request),
-        "0: link made Open, 0: association 0, then its data"
+        "0: link made, 0: association 0, then its data"
     );
     assert_ne!(erp(&bench.frame), 0);
     bench.ended(NotAcknowledged);
@@ -615,7 +615,7 @@ fn a_start_waits_for_the_words_of_the_last_run() {
     bench.hear(&client.authentication());
     bench.ended(Delivered);
     bench.holds_words();
-    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    assert_eq!(bench.hear(&client.association()), "0: link made");
     bench.ap.finish();
     assert_eq!(bench.steps(), "");
     assert_eq!(
@@ -641,11 +641,11 @@ fn nothing_of_a_client_goes_before_its_links_making_ended() {
     bench.hear(&client.authentication());
     bench.ended(Delivered);
     bench.holds_words();
-    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    assert_eq!(bench.hear(&client.association()), "0: link made");
     // Asked again it is another link, and that waits too.
     assert_eq!(bench.hear(&client.association()), "");
     assert_eq!(bench.words_end(), "0: link ended");
-    assert_eq!(bench.words_end(), "0: link made Ccmp");
+    assert_eq!(bench.words_end(), "0: link made");
     assert_eq!(bench.words_end(), "0: association 0");
     assert_eq!(bench.ended(Delivered), "0: m1 #1");
     client.learn(&bench.frame);
@@ -713,7 +713,7 @@ fn a_frame_that_does_not_fit_its_block_ends_as_one_that_did_not_go() {
     bench.start();
     let mut client = Client::new(1);
     assert_eq!(bench.hear(&client.authentication()), "");
-    assert_eq!(bench.hear(&client.association()), "0: link made Ccmp");
+    assert_eq!(bench.hear(&client.association()), "0: link made");
     assert_eq!(bench.state(0), "associating");
     bench.ap.stop().unwrap();
     assert_eq!(bench.steps(), "0: link ended, 0: left Stopped, bss stops");
@@ -728,7 +728,7 @@ fn a_finished_run_owes_the_port_nothing_and_keeps_no_secret() {
     // A new handshake is under way, its Message 1 on the air.
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link ended, 0: link made Ccmp, 0: association 0"
+        "0: link ended, 0: link made, 0: association 0"
     );
     assert_eq!(bench.ended(Delivered), "0: m1 #1");
     bench.ap.finish();
@@ -774,7 +774,7 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
     client.rsn.clear();
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link made Open, 0: association 0, then its data"
+        "0: link made, 0: association 0, then its data"
     );
     // It listens to every tenth beacon of 100 time units.
     assert_eq!(

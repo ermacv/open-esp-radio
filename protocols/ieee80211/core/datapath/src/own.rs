@@ -342,7 +342,7 @@ impl<X> Linked<X> {
                 panic!("the longest frame that the engine writes fits a buffer");
             }
         }
-        let header = self.link.header;
+        let ends = self.link.ends;
         let mut block = port.lend_block().map_err(|_| NotWritten::NoBuffer)?;
         let sealed = match owed {
             Owed::Reply(..) | Owed::Ask(..) | Owed::Query(_) => self.link.management,
@@ -362,15 +362,15 @@ impl<X> Linked<X> {
         let mut action = |body: &[u8], own: &mut SequenceCounter| {
             let sequence = own.take();
             let bssid = match I::ROLE {
-                VifRole::Station => header.receiver(),
-                VifRole::AccessPoint => header.transmitter(),
+                VifRole::Station => ends.receiver(),
+                VifRole::AccessPoint => ends.transmitter(),
             };
             let head = ManagementHeader {
                 frame_control: ACTION.with_protected(sealed == FrameProtection::Protected),
                 // The hardware writes it.
                 duration: DurationId::from_bytes([0, 0]),
-                receiver: header.receiver(),
-                transmitter: header.transmitter(),
+                receiver: ends.receiver(),
+                transmitter: ends.transmitter(),
                 bssid,
                 sequence_control: sequence.sequence_control(),
             }
@@ -392,11 +392,11 @@ impl<X> Linked<X> {
             Owed::Null(power) => {
                 let sequence = own.take();
                 let (null, length) = StaNullFrame {
-                    station_address: header.transmitter(),
-                    bssid: header.receiver(),
+                    station_address: ends.transmitter(),
+                    bssid: ends.receiver(),
                     sequence_number: sequence,
                     power_management: *power,
-                    qos: header.peer_qos(),
+                    qos: ends.peer_qos(),
                 }
                 .to_bytes();
                 (sequence, write(block.octets(), &[length.prefix(&null)]))
@@ -404,21 +404,17 @@ impl<X> Linked<X> {
             Owed::Empty => {
                 let sequence = own.take();
                 let (null, length) = ApNullFrame {
-                    client: header.receiver(),
-                    bssid: header.transmitter(),
+                    client: ends.receiver(),
+                    bssid: ends.transmitter(),
                     sequence_number: sequence,
-                    qos: header.peer_qos(),
+                    qos: ends.peer_qos(),
                 }
                 .to_bytes();
                 (sequence, write(block.octets(), &[length.prefix(&null)]))
             }
             Owed::Request(tid, head) => {
-                let request = encode_block_ack_request(
-                    header.receiver(),
-                    header.transmitter(),
-                    tid.tid(),
-                    *head,
-                );
+                let request =
+                    encode_block_ack_request(ends.receiver(), ends.transmitter(), tid.tid(), *head);
                 (*head, write(block.octets(), &[&request]))
             }
         };
