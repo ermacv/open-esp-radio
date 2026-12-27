@@ -101,6 +101,9 @@ macro_rules! passes {
                 for frame in went.iter().flat_map(|publication| &publication.frames) {
                     acted = true;
                     let Some(on) = self.on() else { continue };
+                    if self.air.goes(self.now, on, frame) {
+                        continue;
+                    }
                     if frame.get(10..16) == Some(&ACCESS_POINT[..]) {
                         self.air.answered(frame);
                         continue;
@@ -176,6 +179,12 @@ macro_rules! passes {
             fn clients_say(&mut self, frames: &[Vec<u8>]) {
                 for frame in frames {
                     self.lands(frame);
+                }
+            }
+
+            fn hears(&mut self, on: Channel, frame: &[u8]) {
+                if self.on() == Some(on) {
+                    self.port.hear(frame, on);
                 }
             }
 

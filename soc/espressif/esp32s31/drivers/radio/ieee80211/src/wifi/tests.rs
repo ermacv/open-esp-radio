@@ -23,7 +23,7 @@ use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::transmit::QueueIs;
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
-use oer_portable_machine_model::Direction;
+use oer_portable_machine_model::{Direction, Region};
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
 use oer_portable_memory_placement::OfOneTest;
@@ -34,14 +34,16 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChannelWidth, Contention, Delivery, Elsewhere, Exchange as _, FrameRoom as _,
     Ieee80211Capabilities, InterfaceProtection, Joins, LowerMacCapabilities, MpduOctets, PortKey,
-    PortPools, Ppdu, RadioPort, RegulatedChannel, RemainingLifetime, RetuneCause, RetuneFailure,
-    RetunePoll, Round, RuleNow, RulePlace, Running, Seal, Sent, SignalMetadata, SingleEnd,
-    SingleResponse, StartFailed, StartFailure, StartPoll, Starting, StationReceive, StopFrom,
-    StopPoll, StopRight, Stopped, SupportedChannel, TsfIs, TsfNow, TsfPlace, TxOutcome, UnitOffset,
-    life::left_as_it_stands,
+    PortPools, Ppdu, RadioPort, ReceiveRule, RegulatedChannel, RemainingLifetime, RetuneCause,
+    RetuneFailure, RetunePoll, Round, RuleNow, RulePlace, Running, Seal, Sent, SignalMetadata,
+    SingleEnd, SingleResponse, StartFailed, StartFailure, StartPoll, Starting, StationReceive,
+    StopFrom, StopPoll, StopRight, Stopped, SupportedChannel, SupportedFilter, TsfIs, TsfNow,
+    TsfPlace, TxOutcome, UnitOffset, life::left_as_it_stands,
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
-use oer_protocols_ieee80211_testing_model::{AccessPointModel, StationModel};
+use oer_protocols_ieee80211_testing_model::{
+    AccessPointModel, StationAccessPointModel, StationModel,
+};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
@@ -62,6 +64,7 @@ use session::{Log, Mac, Model, OfNow, Session};
 
 pub(crate) mod asks;
 mod session;
+mod whose;
 use crate::received::HEADER;
 use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
@@ -659,6 +662,16 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         self.session.keeps.set(true);
     }
 
+    /// The words that hold something.
+    fn words(&self) -> Vec<((Region, u32), u32)> {
+        let memories = self.session.log().memories();
+        let words = memories.into_iter().flat_map(|(region, words)| {
+            let at = (0..).step_by(4).zip(words);
+            at.map(move |(offset, word)| ((region, offset), word))
+        });
+        words.filter(|(_, word)| *word != 0).collect()
+    }
+
     /// The MAC raises `seen`: its handler enters while its line is open.
     fn rises(&self, seen: MacInterruptSeen) {
         let open = matches!(self.lines.borrow().last(), Some((LineStore::Opened, _)));
@@ -749,14 +762,22 @@ enum Wrong {
 type Writes = Vec<(u32, u32)>;
 
 /// The words that hold something, by their memory and offset.
-type Words = std::collections::BTreeMap<(&'static str, usize), u32>;
+type Words = std::collections::BTreeMap<(&'static str, u32), u32>;
+
+/// `words` with their memories by name, which have an order.
+fn named(words: Vec<((Region, u32), u32)>) -> Words {
+    let named = words.into_iter();
+    named
+        .map(|((region, offset), word)| ((region.name(), offset), word))
+        .collect()
+}
 
 impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L> {
     type Port = TestPort<'p, 'id, H, L>;
     type Record = Writes;
     type State = Words;
-    type Programmed = ();
-    type InterfaceState = ();
+    type Programmed = (&'static str, u32, u32);
+    type InterfaceState = Words;
 
     fn port(&mut self) -> &mut Self::Port {
         self.air();
@@ -923,17 +944,21 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             .collect()
     }
     fn state(&self) -> Words {
-        let memories = self.session.log().memories();
-        let words = memories.into_iter().flat_map(|(region, words)| {
-            let at = words.into_iter().enumerate();
-            at.map(move |(at, word)| ((region.name(), at * 4), word))
-        });
-        words.filter(|(_, word)| *word != 0).collect()
+        named(self.words())
     }
-    fn interface_record<I: InterfaceRole>(&self) -> Vec<()> {
-        Vec::new()
+    fn interface_record<I: InterfaceRole>(&self) -> Vec<Self::Programmed> {
+        let accesses = self.session.log().accesses();
+        accesses
+            .into_iter()
+            .filter(|access| access.direction == Direction::Write)
+            .map(|access| (access.region, access.offset.get(), access.value))
+            .filter(|(region, offset, _)| whose::bits(I::ROLE, *region, *offset as usize) != 0)
+            .map(|(region, offset, value)| (region.name(), offset, value))
+            .collect()
     }
-    fn interface_state<I: InterfaceRole>(&self) {}
+    fn interface_state<I: InterfaceRole>(&self) -> Words {
+        whose::state(I::ROLE, self.words(), &self.session.log().accesses())
+    }
     fn shut_gate_use(&self) -> suite::GateUse {
         // The port keeps no gate of its own.
         suite::GateUse::WhileShut
@@ -1048,7 +1073,33 @@ fn scan() -> Option<StationReceive<Caps>> {
 }
 
 fn address() -> IndividualAddress {
-    IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1])).unwrap()
+    station(1)
+}
+
+fn station(last: u8) -> IndividualAddress {
+    IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, last])).unwrap()
+}
+
+/// The rule of a member of the BSS at another address.
+fn bss() -> StationReceive<Caps> {
+    StationReceive::Bss {
+        bssid: station(9),
+        filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER).unwrap(),
+    }
+}
+
+/// A station of one network and the access point of another.
+fn two() -> suite::TwoInterfaces<Caps> {
+    suite::TwoInterfaces {
+        station: station(1),
+        station_rule: bss(),
+        // The address that the port gives its access point.
+        access_point: station(2),
+        access_point_rule: oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive {
+            filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER).unwrap(),
+        },
+        client: station(3),
+    }
 }
 
 /// The running port as the seat of the suite's transmit cases, whose air is theirs.
@@ -1145,6 +1196,11 @@ cases! {
         |stand, rights| {
             suite::a_start_a_move_and_a_stop_ask_before_they_go_on(&mut stand, rights);
         };
+    the_receive_rule_is_a_right: StationModel, "wifi_test_rule_right",
+        |stand, rights| suite::the_receive_rule_is_a_right(
+            &mut stand, rights, address(), bss(), StationReceive::OtherBssManagement);
+    one_stops_while_the_other_runs: StationAccessPointModel<2>, "wifi_test_two",
+        |stand, rights| suite::one_stops_while_the_other_runs(&mut stand, rights, two());
     what_rises_asks_whoever_polled_last_to_run: StationModel, "wifi_test_asks",
         |stand, rights| suite::what_rises_asks_whoever_polled_last_to_run(&mut stand, rights);
     a_deadline_ends_as_it_comes: StationModel, "wifi_test_deadline",

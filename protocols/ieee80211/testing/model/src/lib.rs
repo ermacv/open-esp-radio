@@ -1438,6 +1438,17 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
         self.land_as(bytes, meta, Lies::InABuffer);
     }
 
+    /// Land `bytes` as they came over the air on `on`: a protected MPDU is verified when a key of its address
+    /// and key ID is installed now, and proves nothing without one.
+    pub fn hear(&mut self, bytes: &[u8], on: Channel) {
+        let mut meta = RxMeta::unavailable(on);
+        if self.decrypts(bytes).is_some() {
+            meta.crypto =
+                RxEvidence::HardwareObserved(RxCryptoStatus::DecryptedAndIntegrityVerified);
+        }
+        self.land(bytes, meta);
+    }
+
     /// [`Self::land`], of an MPDU over several buffers, which the port joins and cannot lend.
     pub fn land_joined(&mut self, bytes: &[u8], meta: RxMeta) {
         self.land_as(bytes, meta, Lies::Joined);

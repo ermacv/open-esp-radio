@@ -34,6 +34,15 @@ fn bssid(mac: &mut Registers<'_>, bank: Index<4>, low: u32, high: u16) {
     });
 }
 
+/// No BSSID in `bank`, whose match is off.
+fn no_bssid(mac: &mut Registers<'_>, bank: Index<4>) {
+    let bssids = &mut mac.bssid_policy;
+    bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3: 0 });
+    bssids.modify_bssid_high(bank, |w| {
+        w.set_bssid_high(0);
+    });
+}
+
 /// `ic_set_rx_policy(0, mode, admitted, admitted)`, `mode_two` for mode 2.
 fn station_context(mac: &mut Registers<'_>, mode_two: bool, admitted: bool) {
     mac.rx_filter.modify_policy(STATION, |w| {
@@ -190,13 +199,10 @@ fn a_station_s_policy_is_its_bssid_its_context_and_its_unicast_check() {
 }
 
 #[test]
-fn a_station_s_link_ends_promiscuous_reception_first() {
+fn a_station_s_link_is_the_first_mode_of_its_policy() {
     same(
         |mac| mac.receive_as_station(MacBssid::new(BSSID)),
-        |mac| {
-            mac.close_promiscuous_receive();
-            policy_six(mac, false);
-        },
+        |mac| policy_six(mac, false),
     );
 }
 
@@ -223,7 +229,8 @@ fn an_access_point_s_policy_is_its_address_twice_and_its_context() {
     );
 }
 
-/// Neither end touches the other's context or an address's octets.
+/// Neither end touches the other's context or an address's octets, and each leaves its interface no
+/// BSSID behind its closed match.
 #[test]
 fn each_interface_s_end_is_its_own() {
     same(
@@ -231,11 +238,15 @@ fn each_interface_s_end_is_its_own() {
         |mac| {
             station_context(mac, false, false);
             unicast_check(mac, false);
+            no_bssid(mac, STATION);
         },
     );
     same(
         |mac| mac.set_receive_policy(ReceivePolicy::AccessPointDisabled),
-        |mac| access_point_context(mac, false),
+        |mac| {
+            access_point_context(mac, false);
+            no_bssid(mac, ACCESS_POINT);
+        },
     );
 }
 

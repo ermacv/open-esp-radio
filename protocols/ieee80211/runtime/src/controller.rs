@@ -13,6 +13,10 @@
 //! 6. one command of the application's;
 //! 7. what the controller owes then, until nothing is left.
 //!
+//! **A turn is bounded by the lanes' tickets.** A command takes its own with it, and none comes back but by the reads
+//! of the first two steps: so a turn gives a lane as many commands at the most as it has tickets. What it tells the
+//! application is an end a permission, a word a role, and what became of each client.
+//!
 //! An end that comes behind the first step waits for the next turn. Frames come from the air, and anybody
 //! sends them: with their bound every turn comes to the deadlines and to the application.
 
