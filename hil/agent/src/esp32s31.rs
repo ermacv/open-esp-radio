@@ -168,6 +168,7 @@ fn exception(trap: &PreviousException, observed: Option<&exception::Observed>) -
             mtvec: observed.mtvec,
             mtvt: observed.mtvt,
             pending: observed.pending,
+            access: observed.access,
         }),
     }
 }

@@ -28,6 +28,8 @@ pub struct Observed {
     pub mtvt: u32,
     /// The sources pending on this hart, one bit each.
     pub pending: [u32; SOURCE_WORDS],
+    /// MEASURE 760/2.
+    pub access: [u32; 11],
 }
 
 pub use words::Words;
@@ -49,6 +51,7 @@ mod words {
         pub(super) mtvec: u32,
         pub(super) mtvt: u32,
         pub(super) pending: [u32; SOURCE_WORDS],
+        pub(super) access: [u32; 11],
     }
 }
 
@@ -60,6 +63,7 @@ impl From<Observed> for Words {
             mtvec: observed.mtvec,
             mtvt: observed.mtvt,
             pending: observed.pending,
+            access: observed.access,
         }
     }
 }
@@ -73,6 +77,7 @@ impl Observed {
             mtvec: words.mtvec,
             mtvt: words.mtvt,
             pending: words.pending,
+            access: words.access,
         })
     }
 
@@ -89,6 +94,7 @@ impl Observed {
                 .map_or([0; SOURCE_WORDS], |hart| {
                     pending(|source| is_pending(hart, source))
                 }),
+            access: oer_portable_machine_riscv::read_access_errors(),
         }
     }
 
@@ -100,6 +106,7 @@ impl Observed {
             mtvec: 0,
             mtvt: 0,
             pending: pending(|source| is_pending(Hart::H0, source)),
+            access: [0; 11],
         }
     }
 }

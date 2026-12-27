@@ -47,6 +47,10 @@ const GONE: Duration = Duration::from_secs(20);
 
 const CASES: &[Case] = &[
     Case {
+        name: "refused",
+        run: refused,
+    },
+    Case {
         name: "each-end-is-told",
         run,
     },
@@ -511,6 +515,7 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
         | Way::Restart
         | Way::RestartWithoutConsole
         | Way::AtTheFirstLine(_)
+        | Way::Refused { .. }
         | Way::Unmapped(_) => Duration::ZERO..=AT_ONCE,
     };
     (!expected.contains(&after))
@@ -828,4 +833,29 @@ mod tests {
         assert_eq!(fault(clic | LOAD_ACCESS_FAULT, 0), Told::Another);
         assert_eq!(fault(clic | 7, address), Told::Another);
     }
+}
+
+/// MEASURE 760/2.
+fn refused(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for (store, at, times) in [
+        (true, 0x2700_05a8, 1),
+        (true, 0x2700_05a8, 3),
+        (false, 0x2700_05a8, 1),
+        (false, 0x2700_05a8, 2),
+        (true, 0x53ff_f5a8, 1),
+        (false, 0x53ff_f5a8, 1),
+        (true, 0x2700_05a8, 1),
+    ] {
+        cx.call(SayWell, ANSWER)?;
+        cx.call(End(Way::Refused { store, at, times }), ANSWER)?;
+        cx.leaves_its_boot(GONE)?;
+        cx.follow_restart()?;
+        let boot = cx.boot()?;
+        eprintln!("M760 store={store} at={at:#x} times={times}: {boot:x?}");
+        cx.measure(
+            "refused",
+            serde_json::json!({ "store": store, "at": at, "times": times, "told": format!("{boot:x?}") }),
+        );
+    }
+    Ok(())
 }

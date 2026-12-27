@@ -413,6 +413,11 @@ async fn end(
             program_fault(cores, name!(REASON; 32))
         }
         Way::Restart | Way::RestartWithoutConsole => restart_chip(cores),
+        Way::Refused { store, at, times } => {
+            const REASON: &str = LOAD_ANSWERED;
+            crate::unmapped::refused(store, at, times);
+            program_fault(cores, name!(REASON; 32))
+        }
         Way::Unmapped(window) => {
             const REASON: &str = LOAD_ANSWERED;
             crate::unmapped::load(window);

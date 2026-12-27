@@ -154,6 +154,8 @@ pub struct TrapObservation {
     pub mtvt: u32,
     /// The sources pending on the trapping hart, one bit each.
     pub pending: [u32; TRAP_SOURCE_WORDS],
+    /// MEASURE 760/2.
+    pub access: [u32; 11],
 }
 
 /// Words of a source bit set: 32 sources each.

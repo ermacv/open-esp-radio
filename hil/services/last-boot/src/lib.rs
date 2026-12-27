@@ -50,6 +50,8 @@ pub enum Way {
     /// After a load from a page that nothing maps, in this window: by the fault
     /// [`LOAD_ANSWERED`] if the load gives a word, else as the load ends it.
     Unmapped(Window),
+    /// MEASURE 760/2: so many accesses, each a word on, at an address.
+    Refused { store: bool, at: u32, times: u8 },
 }
 
 /// How a program fails at its first line, before it took its chip over.

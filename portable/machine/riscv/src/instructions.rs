@@ -44,6 +44,17 @@ fn read<const CSR: u16>() -> usize {
             | number::MEPC
             | number::MCAUSE
             | number::MTVAL
+            | 0x7e1
+            | 0xbe0
+            | 0xbe1
+            | 0xbe8
+            | 0xbe9
+            | 0xbf0
+            | 0xbf1
+            | 0xbf2
+            | 0xbf8
+            | 0xbf9
+            | 0xbfa
             | crate::clic::MTVT
             | crate::clic::MINTSTATUS => {}
             _ => panic!("a register read here has no side effect"),
@@ -313,6 +324,24 @@ pub fn read_mepc() -> usize {
 #[inline(always)]
 pub fn read_mtval() -> usize {
     read::<{ number::MTVAL }>()
+}
+
+/// MEASURE 760/2: mexstatus, ldpc0/1, ldtval0/1, stpc0..2, sttval0..2.
+#[inline(always)]
+pub fn read_access_errors() -> [u32; 11] {
+    [
+        read::<0x7e1>() as u32,
+        read::<0xbe0>() as u32,
+        read::<0xbe1>() as u32,
+        read::<0xbe8>() as u32,
+        read::<0xbe9>() as u32,
+        read::<0xbf0>() as u32,
+        read::<0xbf1>() as u32,
+        read::<0xbf2>() as u32,
+        read::<0xbf8>() as u32,
+        read::<0xbf9>() as u32,
+        read::<0xbfa>() as u32,
+    ]
 }
 
 /// Read this hart's `mscratch` without accessing memory.

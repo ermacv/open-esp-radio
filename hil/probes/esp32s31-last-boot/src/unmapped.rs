@@ -28,3 +28,32 @@ pub fn load(window: Window) {
     let word = unsafe { pointer.read_volatile() };
     core::hint::black_box(word);
 }
+
+/// MEASURE 760/2.
+#[inline(never)]
+pub fn refused(store: bool, at: u32, times: u8) {
+    let pointer = core::ptr::with_exposed_provenance_mut::<u32>(at as usize);
+    // SAFETY: a measurement of an address without a device, which the host names.
+    unsafe {
+        match (store, times) {
+            (true, 1) => pointer.write_volatile(0),
+            (true, _) => {
+                pointer.write_volatile(0);
+                pointer.wrapping_add(1).write_volatile(0);
+                pointer.wrapping_add(2).write_volatile(0);
+            }
+            (false, 1) => {
+                core::hint::black_box(pointer.read_volatile());
+            }
+            (false, _) => {
+                let one = pointer.read_volatile();
+                let two = pointer.wrapping_add(1).read_volatile();
+                core::hint::black_box((one, two));
+            }
+        }
+    }
+    // Time for a late answer of the bus.
+    for turn in 0..10_000_u32 {
+        core::hint::black_box(turn);
+    }
+}
