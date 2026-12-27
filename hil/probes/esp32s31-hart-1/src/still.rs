@@ -256,6 +256,7 @@ pub struct Load {
     line: usize,
     round: u32,
     reads: bool,
+    pass: u32,
     stretch: u32,
     checked: Checked,
 }
@@ -267,6 +268,7 @@ impl Load {
             line: 0,
             round: 1,
             reads: false,
+            pass: 0,
             stretch: 0,
             checked: Checked {
                 rounds: 0,
@@ -305,11 +307,15 @@ impl Load {
         self.line += 1;
         if self.line == LINES {
             self.line = 0;
+            // Written once, read seven times.
             if self.reads {
                 self.checked.rounds += 1;
+            }
+            self.pass = (self.pass + 1) % 8;
+            self.reads = self.pass != 0;
+            if self.pass == 0 {
                 self.round = self.round.wrapping_add(1);
             }
-            self.reads = !self.reads;
         }
         if self.line % 16 == 0 {
             let began = cycle32();
@@ -382,12 +388,18 @@ impl Looks {
         if point.is_none() || out != 0 {
             return true;
         }
-        let mut bits = 0;
+        let (mut bits, mut late) = (0, 0);
         for (index, word) in P[DATA..DATA + 32].iter().enumerate() {
-            bits |= word.load(Relaxed) ^ data(self.block * 32 + index as u32);
+            let wrong = word.load(Relaxed) ^ data(self.block * 32 + index as u32);
+            bits |= wrong;
+            if index >= 16 {
+                late |= wrong;
+            }
         }
         said.wrong_bits |= bits;
         said.wrong += u32::from(bits != 0);
+        // Wrong in the second transaction.
+        said.stays += u32::from(late != 0);
         if bits != 0 && said.moves == 0 {
             // When it began and ended, how often it came back, in which blocks, and the first.
             let [span, runs, first, blocks, place, second] = &mut said.trail;
@@ -498,6 +510,15 @@ pub fn run(what: Do, predictor: bool, looks: u32, code: u8) -> Stilled {
             for _ in 0..looks {
                 run.still(Some(point.into()));
             }
+        }
+        Do::From { home: from, point } => {
+            run.home = from.into();
+            run.still(Some(from.into()));
+            for _ in 0..looks {
+                run.still(Some(point.into()));
+            }
+            run.home = home;
+            run.still(Some(home));
         }
         Do::Follow { from } => {
             run.moves(from.into());

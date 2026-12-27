@@ -617,19 +617,21 @@ fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    for round in 0..4 {
+    for home in 10..=20 {
         for point in 0..31 {
-            let what = Do::Look { point };
-            asked_still(
-                cx,
-                &format!("again-{round}-{point}"),
-                Walk {
-                    other: both,
-                    reads,
-                    what,
-                    predictor: false,
-                },
-            )?;
+            let what = Do::From { home, point };
+            let asked = Walk {
+                other: both,
+                reads: 300,
+                what,
+                predictor: false,
+            };
+            let run = cx.call(asked, ANSWER)?;
+            println!("PAIR {home} {point} {run:?}");
+            cx.measure(
+                format!("pair-{home}-{point}"),
+                serde_json::to_value(run).unwrap_or_default(),
+            );
         }
     }
     Ok(())

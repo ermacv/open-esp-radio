@@ -357,6 +357,7 @@ pub struct Walk {
 pub enum Do {
     Nothing,
     Look { point: u8 },
+    From { home: u8, point: u8 },
     Follow { from: u8 },
 }
 
