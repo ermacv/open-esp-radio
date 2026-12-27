@@ -41,10 +41,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle, ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::ccmp::{CcmpKeyId, GroupKeyId};
-use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
+use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
+use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::Spp;
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 pub mod transmit;
 
@@ -464,29 +463,26 @@ fn home_slot<I: InterfaceRole>(place: Key<'_, I>) -> PairwiseSlot<'_, I> {
     }
 }
 
-/// Two Key IDs of group keys.
-const FIRST_KEY_ID: GroupKeyId = GroupKeyId::new(1).expect("a group key's Key ID");
-const SECOND_KEY_ID: GroupKeyId = GroupKeyId::new(2).expect("a group key's Key ID");
-
-/// Install a group key of `byte` under the first Key ID in the empty `place`.
+/// Install a group key of `byte` under the Key ID 1 in the empty `place`.
 fn install_group<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
     byte: u8,
 ) {
-    install_group_under(port, place, FIRST_KEY_ID, byte);
+    install_group_under(port, place, 1, byte);
 }
 
 /// Install a group key of `byte` under `key_id` in the empty `place`.
 fn install_group_under<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut GroupPlace<'id, I>,
-    key_id: GroupKeyId,
+    key_id: u8,
     byte: u8,
 ) {
     let key = &key_of(byte);
     let new = NewGroup {
-        key_id,
+        key_id: oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(key_id)
+            .expect("a group key's Key ID"),
         key,
         live: || (),
     };
@@ -594,13 +590,7 @@ fn agree<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     place: &mut AgreementPlace<'id, I>,
     peer: IndividualAddress,
 ) {
-    agree_on(
-        port,
-        place,
-        peer,
-        Tid::constant::<0>(),
-        SequenceNumber::ZERO,
-    );
+    agree_on(port, place, peer, 0, 0);
 }
 
 /// Add a receive agreement with `peer` on `tid`, its window from `start`, in `place`'s free slot.
@@ -608,14 +598,15 @@ fn agree_on<'id, P: LinkCommands<'id>, I: InterfaceRole>(
     port: &mut P,
     place: &mut AgreementPlace<'id, I>,
     peer: IndividualAddress,
-    tid: Tid,
-    start: SequenceNumber,
+    tid: u8,
+    start: u16,
 ) {
+    let tid = oer_protocols_ieee80211_wire::qos::Tid::new(tid).expect("a TID of a data frame");
     let agreement = oer_protocols_ieee80211_contracts_lower_mac::SupportedBlockAck::new(
         peer,
         oer_protocols_ieee80211_contracts_lower_mac::SupportedTid::new(tid)
             .expect("the port acknowledges the TID"),
-        start,
+        oer_protocols_ieee80211_wire::sequence::SequenceNumber::ZERO.wrapping_add(start),
         oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin::<16>::WHOLE,
     );
     let written = place.write(port, |()| Some((agreement, ())), |()| AgreementNext::Stays);
@@ -1998,7 +1989,7 @@ pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usiz
     differ(
         harness,
         "the group key under",
-        &[(FIRST_KEY_ID, 1), (SECOND_KEY_ID, 1), (FIRST_KEY_ID, 2)],
+        &[(1, 1), (2, 1), (1, 2)],
         |harness, &(key_id, byte), written| match written {
             Written::In => install_group_under(harness.port(), &mut group, key_id, byte),
             Written::Out => remove_group(harness.port(), &mut group),
@@ -2006,15 +1997,14 @@ pub fn the_hardware_holds_what_it_is_given<'id, H, const G: usize, const A: usiz
     );
     let mut agreements = Vec::from(agreements);
     let mut agreement = AgreementPlace::new(agreements.remove(0), ());
-    let tid = Tid::constant::<0>();
     differ(
         harness,
         "the agreement of",
         &[
-            (one(2), tid, SequenceNumber::ZERO),
-            (one(3), tid, SequenceNumber::ZERO),
-            (one(2), Tid::constant::<5>(), SequenceNumber::ZERO),
-            (one(2), tid, SequenceNumber::ZERO.wrapping_add(7)),
+            (one(2), 0, 0),
+            (one(3), 0, 0),
+            (one(2), 5, 0),
+            (one(2), 0, 7),
         ],
         |harness, &(peer, tid, start), written| match written {
             Written::In => agree_on(harness.port(), &mut agreement, peer, tid, start),

@@ -482,12 +482,21 @@ connection, and none is remembered for the next.
 | a peer that does not answer our open | three minutes (MUST-23): `TimedOut`, or `Unreachable` if the way said so |
 | a peer that does not end its own | 63 seconds: the record is forgotten |
 | a peer that acknowledges nothing | `user_timeout`: `TimedOut`, or `Unreachable` if the way said so. At the third repeat of a segment `Delivery` says `Delayed` |
+| a peer that is silent while nothing of ours waits | for ever, or as `keep_alive` says: `TimedOut` |
 | a peer that answers and keeps its window closed | `closed_window`: for ever (MUST-37), or `Stalled` |
 | a neighbor that never answers | an opening ends `Unreachable`. An open connection asks again until its own time is over |
 | a link that is down, an address that is gone | as a silent peer. Another address ends its connections at once: `AddressLost` (MUST-45) |
 
 A connection keeps its next hop's neighbor entry for its life, and asks for it
 only while something waits to go.
+
+### Whether a peer that says nothing lives
+
+A connection that asks for it (`KeepAlive::Asks`) asks its peer once nothing was heard for a time
+and nothing of ours waits (RFC 9293, 3.8.4, MUST-26): one segment without text, of a number that the
+peer has (SHLD-12). A peer that lives acknowledges it, one that forgot the connection resets it, and
+one that is gone is silent. The questions are two at least (MUST-29), and count whether they could
+go or not. While something of ours waits, the user timeout bounds the silence instead.
 
 ### What the composition says
 
@@ -500,6 +509,7 @@ says of it.
 | `TcpTerms`: the rest of a pair | four minutes (3.4.2, 3.6.1); Linux 60 s |
 | `ConnectionOptions::user_timeout` | 100 s at least (SHLD-11) |
 | `ConnectionOptions::closed_window` | for ever (MUST-37) |
+| `ConnectionOptions::keep_alive` | off (MUST-25), and two hours at least before the first question (MUST-28); Linux asks again each 75 s, 9 times |
 | `ConnectionOptions::coalesce` | on (SHLD-7), and off by choice (MUST-17) |
 | `PLACES`, `WAITS`, `ANSWERS`, `LISTENERS` | connections, pairs at rest, answers to strangers and ports listened on at once |
 | `WindowBlocks`: `connect`, `accept`, `ListenOptions::window` | the blocks of this connection's window, up to `CELLS` |
@@ -511,7 +521,7 @@ What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
 retransmission timeout, three segments for the first window, 500 ms between two
 challenges.
 
-A connection's place takes about 530 octets, a handle for each of its blocks and 16 for
+A connection's place takes about 580 octets, a handle for each of its blocks and 16 for
 each of its `SEGMENTS`;
 a pair at rest takes 32, and a handshake about 150.
 

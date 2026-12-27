@@ -193,6 +193,13 @@ enum Awaits {
     Window { since: Instant, asked: Asked },
 }
 
+/// Whether our half has something that the peer did not take yet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Waits {
+    ForNothing,
+    ForPeer,
+}
+
 /// Whether a probe of a closed window has had its answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Asked {
@@ -309,6 +316,14 @@ impl Sending {
 
     pub(crate) const fn repeats(&self) -> u8 {
         self.repeats
+    }
+
+    /// Whether nothing of our half waits for the peer.
+    pub(crate) const fn waits(&self) -> Waits {
+        match self.awaits {
+            Awaits::Nothing => Waits::ForNothing,
+            Awaits::Answer(_) | Awaits::Window { .. } => Waits::ForPeer,
+        }
     }
 
     pub(crate) const fn fin(&self) -> Fin {

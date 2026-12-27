@@ -138,11 +138,11 @@ pub use machine::{
 pub use owner::{Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{
-    Accepted, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,
-    ConnectionStorage, Connections, Connects, Delivery, Dropped, End, Ending, Holds, ListenOptions,
-    ListenRefused, ListenerId, NoConnections, NoTcp, NotEnded, Opened, Progress, Read,
-    ReceivedText, Secret, Stored, StreamLength, Streams, TcpTerms, TcpTermsRefused, WindowBlocks,
-    WriteRefusal, WriteRefused, claim_with_tcp,
+    Accepted, Asking, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,
+    ConnectionStorage, Connections, Connects, Delivery, Dropped, End, Ending, Holds, KeepAlive,
+    ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, NotEnded, Opened, Progress,
+    Read, ReceivedText, Secret, Stored, StreamLength, Streams, TcpTerms, TcpTermsRefused,
+    WindowBlocks, WriteRefusal, WriteRefused, claim_with_tcp,
 };
 
 #[cfg(test)]

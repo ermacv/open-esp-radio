@@ -1269,6 +1269,12 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
+impl HeMacCapabilities {
+    /// Trigger Frame MAC Padding Duration code of 16 us.
+    pub const TRIGGER_FRAME_MAC_PADDING_16_US: oer_portable_values_bounded::bits::U8<2> =
+        oer_portable_values_bounded::bits::U8::constant::<2>();
+}
+
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3 (HE PHY Capabilities
     /// Information field), bit positions as Linux
@@ -1340,6 +1346,12 @@ oer_portable_values_wire::bitfield! {
         pub nominal_padding, with_nominal_padding: (u8) = 78..80;
         pub mu_ppdu_more_than_one_ru_maximum_ltf, with_mu_ppdu_more_than_one_ru_maximum_ltf: bool = 80..81;
     }
+}
+
+impl HePhyCapabilities {
+    /// Nominal Packet Padding code of 16 us for every constellation.
+    pub const NOMINAL_PADDING_16_US: oer_portable_values_bounded::bits::U8<2> =
+        oer_portable_values_bounded::bits::U8::constant::<2>();
 }
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.249 (HE Operation element).

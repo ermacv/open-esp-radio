@@ -32,6 +32,12 @@ impl SequenceNumber {
         Self(self.0.wrapping_add(span.0))
     }
 
+    /// The number before this one, on the circle.
+    #[must_use]
+    pub const fn before(self) -> Self {
+        Self(self.0.wrapping_sub(1))
+    }
+
     /// Where `other` lies from here.
     #[must_use]
     pub const fn to(self, other: Self) -> Way {

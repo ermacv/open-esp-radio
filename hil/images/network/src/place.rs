@@ -6,7 +6,7 @@ use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
     BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
-    Group, Interface, Mtu, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
+    Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
 };
 use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
@@ -79,6 +79,7 @@ const LISTEN: Listen = Listen {
         coalesce: Coalesce::Never,
         user_timeout: Duration::from_secs(60),
         closed_window: ClosedWindow::Forever,
+        keep_alive: KeepAlive::Never,
     },
 };
 
