@@ -72,7 +72,7 @@ pub struct RuntimeResources {
     pub(super) system_timer: SystemTimerParts,
     pub(super) timg0_alarm: Timg0AlarmParts,
     pub(super) timg1_alarm: Timg1AlarmParts,
-    pub(super) timg1_timer1: crate::peripherals::timg1_alarm::Timg1Timer1Parts,
+    pub(super) counters: crate::peripherals::bus_monitor::Counters,
     pub(super) cache_counters: CacheCounters,
     pub(super) software_interrupts: SoftwareInterrupts,
     pub(super) interrupt_matrix: crate::system::platform::interrupt_controller::MatrixParts,
@@ -161,8 +161,8 @@ pub struct Hardware {
     pub system_timer: SystemTimerParts,
     pub timg0_alarm: Timg0AlarmParts,
     pub timg1_alarm: Timg1AlarmParts,
-    /// TIMG1 T1: hart 1's PC sampler in a HIL image.
-    pub timg1_timer1: crate::peripherals::timg1_alarm::Timg1Timer1Parts,
+    /// Where each hart is while it runs: a HIL image's sampler sees hart 1 by it.
+    pub counters: crate::peripherals::bus_monitor::Counters,
     /// The L1 cache's access counters and geometry; no product owner
     /// uses them.
     pub cache_counters: CacheCounters,
@@ -231,7 +231,7 @@ impl Port for RuntimePort {
             system_timer,
             timg0_alarm,
             timg1_alarm,
-            timg1_timer1,
+            counters,
             cache_counters,
             software_interrupts,
             interrupt_matrix,
@@ -265,7 +265,7 @@ impl Port for RuntimePort {
                 system_timer,
                 timg0_alarm,
                 timg1_alarm,
-                timg1_timer1,
+                counters,
                 cache_counters,
                 software_interrupts,
                 pend_lines,

@@ -201,6 +201,11 @@ id = "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:502-551,1170-1219. Per-HP-hart record enable at +0x44/+0xcc (R/W bits 0 record enable, 1 debug-record enable); sampled PC at +0x48/+0xd0 and SP at +0x4c/+0xd4 (32-bit RO), reset zero. The per-hart stride is 0x88. These are register semantics, not evidence of running-peer sampling or bus drain."
 
 [[sources]]
+id = "HW_S31_RUNNING_COUNTER_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the scenario profile-shares over its probe, 2026-12-27, one run of three cases, no radio. Hart 1 turned for good with its interrupts masked, 35 ms of each 50 in one function and 15 in another, and hart 0 read CORE_1_RCD_PDEBUGPC once in 251 us, in the handler of a timer. In the case hart-1 3994 reads of 3994 lay in the two functions, 69.8 and 30.2 per cent of them, and across the loops' instructions; in the two cases beside it the same within a point. So the word follows a hart that runs, and a read by the other hart is no hindrance that the turns show. Not run: hart 1 at rest or in the code of a trap, a read of the reader's own word. The run's files are in the evidence of tasks/746 (hart-1-by-its-counter)."
+
+[[sources]]
 id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:13-16,109-112,585-676 and hart 1's from 681 on. Per hart, at a stride of 0x88: CORE_n_MONTR_ENA at +0x00, whose bit 12 (TRACE_LOCKUP_ENA, R/W, reset 0) has the hart's lock-up recorded; TRACE_LOCKUP_CAUSE_0, TVAL_0, IADDR_0 and PRIV_0 at +0x68 to +0x74, the latest exception, and _1 at +0x78 to +0x84, the one before it, all RO: the cause 12 bits, the privilege 2. components/esp_hal_debug_assist/esp32s31/include/hal/assist_debug_ll.h: assist_debug_ll_lockup_monitor_enable writes the bit, assist_debug_ll_enable_bus_clock the gate HP_SYS_CLKRST.BUSMON_CTRL0, a bit a hart; components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:75-87 (bootloader_enable_cpu_reset_info) does both and starts the recorders for each hart at every start."
 

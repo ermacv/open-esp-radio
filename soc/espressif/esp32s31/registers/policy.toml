@@ -266,11 +266,6 @@ name = "Timg1InterruptEvents"
 instance = "TIMG1"
 division = "InterruptEvents"
 
-[[partitions.parts]]
-name = "Timg1Timer1"
-instance = "TIMG1"
-division = "Timer1"
-
 [[partitions]]
 name = "SystemTimerPeripherals"
 member = "system_timer"
@@ -1520,6 +1515,14 @@ registers = ["CORE_%s_MONTR_ENA", "CORE_%s_RCD_EN", "CORE_%s_TRACE_LOCKUP_CAUSE_
 sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
 
 [[partitions.parts]]
+name = "BusMonitorCounters"
+instance = "BUS_MONITOR"
+registers = ["CORE_%s_RCD_PDEBUGPC"]
+read-only = true
+description = "Each hart's program counter as its recorder shows it, for a reader on another hart."
+sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "HW_S31_RUNNING_COUNTER_20261227"]
+
+[[partitions.parts]]
 name = "HpSysClkrstBusMonitor"
 instance = "HP_SYS_CLKRST"
 registers = ["BUSMON_CTRL0"]
@@ -2109,8 +2112,8 @@ reason = "No owner yet: the bootstrap reaches only its boot part's words."
 
 [[unclaimed]]
 instance = "BUS_MONITOR"
-registers = ["CORE_%s_RCD_PDEBUGPC", "CORE_%s_RCD_PDEBUGSP"]
-reason = "The ROM takes the recorded counters at each start and has the recorders go on, so its words are read in their place; nothing samples a running hart by them."
+registers = ["CORE_%s_RCD_PDEBUGSP"]
+reason = "A running hart's stack pointer: a sample of the hart has no use for it, and of the start before the ROM keeps the program counter alone."
 
 [[fixed-register-images]]
 name = "clear_bluetooth_modem_lp_timer_state_0030"

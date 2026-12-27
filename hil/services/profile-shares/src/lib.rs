@@ -1,9 +1,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 //! The service of the profile's own check: the image spends known
-//! shares of its hart's time in two functions, one of them at an interrupt's
-//! level, and waits for the rest. What a profile of it has to say is known
-//! before it runs.
+//! shares of hart 0's time in two functions, one of them at an interrupt's
+//! level, and waits for the rest, and all of hart 1's time in two others. What
+//! a profile of it has to say is known before it runs.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ pub const TURN_MICROS: u32 = 50_000;
 pub const THREAD_MICROS: u32 = 30_000;
 /// Of a turn in `handler_spins`, called by an interrupt's handler.
 pub const HANDLER_MICROS: u32 = 10_000;
+/// Of a turn of hart 1, which turns for good, in `long_spins`; the rest is `short_spins`'.
+pub const LONG_MICROS: u32 = 35_000;
 
 oer_protocols_host_link_wire::messages! {
     endpoint Spin = "profile-shares/spin" => Spun;

@@ -1,5 +1,10 @@
-//! A sampler of the program counter on a TIMG1 timer, for an image that takes
-//! it: T0 for hart 0, T1 for hart 1.
+//! A sampler of the program counter on TIMG1 T0, for an image that takes it.
+//!
+//! A tick interrupts hart 0 and tells where. Of hart 1, in an image that runs
+//! it, it tells the program counter alone, which the bus monitor shows
+//! ([`Hart1Counter`](crate::secondary::Hart1Counter)): that hart is not
+//! disturbed, and its code with interrupts masked is seen as any other. What
+//! level it is at and who called stays unknown.
 //!
 //! The image binds the timer's interrupt above every level it wants to see. A
 //! session runs from [`Sampler::start`] until the tick after
@@ -90,18 +95,20 @@ pub trait Alarm {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TargetRefused;
 
-/// Where a tick interrupted the hart: three words.
+/// Where a tick found the harts: four words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Sample {
     pc: u32,
     /// Zero for none: no code lies there.
     caller: u32,
+    /// As the caller's.
+    beside: u32,
     /// The tick above the level's octet.
     mark: u32,
 }
 
 /// How many samples wait as the task is woken for them.
-pub const BATCH: usize = 32;
+pub const BATCH: usize = 30;
 
 /// The number of a tick in its session. A session ends with the last.
 type TickNumber = U32<24>;
@@ -112,6 +119,10 @@ impl Sample {
             pc: at.pc,
             caller: match at.caller {
                 Some(caller) => caller,
+                None => 0,
+            },
+            beside: match at.beside {
+                Some(beside) => beside,
                 None => 0,
             },
             mark: tick.place::<8>(at.level.byte() as u32),
@@ -139,6 +150,15 @@ impl Sample {
         }
     }
 
+    /// Where hart 1 was; none in an image that has the sampler look at hart 0 alone.
+    pub const fn beside(self) -> Option<u32> {
+        if self.beside == 0 {
+            None
+        } else {
+            Some(self.beside)
+        }
+    }
+
     /// The interrupted code's level.
     pub const fn level(self) -> HartLevel {
         let [level, ..] = self.mark.to_le_bytes();
@@ -146,12 +166,14 @@ impl Sample {
     }
 }
 
-/// What a tick interrupted.
+/// What a tick interrupted, and what it saw beside it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Interrupted {
     pub pc: u32,
     pub caller: Option<u32>,
     pub level: HartLevel,
+    /// Hart 1's program counter, if the tick looks at it.
+    pub beside: Option<u32>,
 }
 
 /// Why a session ended.
@@ -485,138 +507,41 @@ impl<A: Alarm, const N: usize> Sampler<'_, A, N> {
 }
 
 #[cfg(target_arch = "riscv32")]
-pub use chip::{Due, Opened, SamplerTimer, Signal, Storage, Timer, Timer0, Timer1};
+pub use chip::{Due, Harts, Opened, Signal, Storage, Timer};
 
 #[cfg(target_arch = "riscv32")]
 mod chip {
     use super::{Alarm, Handler, Idle, Interrupted, Queues, Sampler, TargetRefused, Tells};
-    use crate::Esp32s31;
+    use crate::{Esp32s31, secondary::Hart1Counter};
     use oer_portable_machine_riscv::OnHart;
     use oer_portable_memory_placement::ClaimCell;
     use oer_portable_time_values::Duration;
     use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::{
-        Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram, Timg1Timer1Interrupt,
-        Timg1Timer1Parts, Timg1Timer1Program,
+        Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram,
     };
     use oer_soc_espressif_family_interrupt_table::{
-        Controller, Entry, InterruptSource, InterruptSources, Leaves, LineByte, Router, Table,
-        signal::{FromHandler, IrqSignal, SignalExecutor},
+        Controller, Entry, InterruptSource, Leaves, LineByte, Router, Table,
+        signal::{FromHandler, IrqSignal},
     };
     use oer_soc_espressif_family_platform_executor::Executor;
     use static_cell::ConstStaticCell;
 
-    /// The timer a sampler ticks on: its parts, program and interrupt part.
-    pub trait SamplerTimer: 'static {
-        type Parts;
-        type Program: 'static;
-        type Interrupt: InterruptSources + Send + 'static;
-        /// The executor of the hart that it samples, on which the task that takes the samples
-        /// runs.
-        type Executor: SignalExecutor;
-        /// The program and interrupt parts, the timer stopped and a stale
-        /// event discarded.
-        fn quiet(parts: Self::Parts) -> (Self::Program, Self::Interrupt);
-        fn arm_after(program: &mut Self::Program, target: Duration) -> Result<(), TargetRefused>;
-        fn alarm_at(program: &mut Self::Program, target: Duration) -> Result<(), TargetRefused>;
-        fn disarm(program: &mut Self::Program);
-        /// Acknowledge the handler's event; whether it was pending.
-        fn acknowledge(interrupt: &mut Self::Interrupt) -> bool;
+    /// TIMG1 T0's program part, its line open.
+    pub struct Timer {
+        program: Timg1AlarmProgram,
     }
 
-    /// TIMG1 T0: hart 0's sampler.
-    pub enum Timer0 {}
-
-    impl SamplerTimer for Timer0 {
-        type Parts = Timg1AlarmParts;
-        type Program = Timg1AlarmProgram;
-        type Interrupt = Timg1AlarmInterrupt;
-        type Executor = Executor<Esp32s31, 0>;
-        fn quiet(parts: Timg1AlarmParts) -> (Timg1AlarmProgram, Timg1AlarmInterrupt) {
-            let Timg1AlarmParts {
-                mut program,
-                mut interrupt,
-            } = parts;
-            program.disarm();
-            let _stale = interrupt.acknowledge();
-            (program, interrupt)
-        }
-        fn arm_after(
-            program: &mut Timg1AlarmProgram,
-            target: Duration,
-        ) -> Result<(), TargetRefused> {
-            program.arm_after(target).map_err(|_| TargetRefused)
-        }
-        fn alarm_at(
-            program: &mut Timg1AlarmProgram,
-            target: Duration,
-        ) -> Result<(), TargetRefused> {
-            program.alarm_at(target).map_err(|_| TargetRefused)
-        }
-        fn disarm(program: &mut Timg1AlarmProgram) {
-            program.disarm();
-        }
-        fn acknowledge(interrupt: &mut Timg1AlarmInterrupt) -> bool {
-            interrupt.acknowledge().pending
-        }
-    }
-
-    /// TIMG1 T1: hart 1's sampler. Its enable lane is T0's program
-    /// owner's to open ([`Timg1AlarmProgram::open_timer1`]).
-    pub enum Timer1 {}
-
-    impl SamplerTimer for Timer1 {
-        type Parts = Timg1Timer1Parts;
-        type Program = Timg1Timer1Program;
-        type Interrupt = Timg1Timer1Interrupt;
-        type Executor = Executor<Esp32s31, 1>;
-        fn quiet(parts: Timg1Timer1Parts) -> (Timg1Timer1Program, Timg1Timer1Interrupt) {
-            let Timg1Timer1Parts {
-                mut program,
-                mut interrupt,
-            } = parts;
-            program.disarm();
-            interrupt.acknowledge();
-            (program, interrupt)
-        }
-        fn arm_after(
-            program: &mut Timg1Timer1Program,
-            target: Duration,
-        ) -> Result<(), TargetRefused> {
-            program.arm_after(target).map_err(|_| TargetRefused)
-        }
-        fn alarm_at(
-            program: &mut Timg1Timer1Program,
-            target: Duration,
-        ) -> Result<(), TargetRefused> {
-            program.alarm_at(target).map_err(|_| TargetRefused)
-        }
-        fn disarm(program: &mut Timg1Timer1Program) {
-            program.disarm();
-        }
-        fn acknowledge(interrupt: &mut Timg1Timer1Interrupt) -> bool {
-            // T1's line asserts only for its pending alarm: the entry is
-            // the observation.
-            interrupt.acknowledge();
-            true
-        }
-    }
-
-    /// The timer's program part, its line open.
-    pub struct Timer<T: SamplerTimer = Timer0> {
-        program: T::Program,
-    }
-
-    impl<T: SamplerTimer> Alarm for Timer<T> {
+    impl Alarm for Timer {
         fn start(&mut self, target: Duration) -> Result<(), TargetRefused> {
-            T::arm_after(&mut self.program, target)
+            self.program.arm_after(target).map_err(|_| TargetRefused)
         }
 
         fn alarm_at(&mut self, target: Duration) -> Result<(), TargetRefused> {
-            T::alarm_at(&mut self.program, target)
+            self.program.alarm_at(target).map_err(|_| TargetRefused)
         }
 
         fn disarm(&mut self) {
-            T::disarm(&mut self.program);
+            self.program.disarm();
         }
 
         fn masked<R>(body: impl FnOnce() -> R) -> R {
@@ -633,70 +558,83 @@ mod chip {
         }
     }
 
-    /// The signal of a sampler on `T`, which its handler raises.
-    pub type Signal<T> = IrqSignal<<T as SamplerTimer>::Executor, Due>;
+    /// The signal of the sampler, which its handler raises for a task of hart 0.
+    pub type Signal = IrqSignal<Executor<Esp32s31, 0>, Due>;
 
     /// What [`Storage::init`] gives: the sampler, the right to its first
     /// session, and the signal that tells its task to look.
-    pub type Opened<T, const N: usize> = (
-        Sampler<'static, Timer<T>, N>,
-        Idle<Timer<T>>,
-        &'static Signal<T>,
-    );
+    pub type Opened<const N: usize> = (Sampler<'static, Timer, N>, Idle<Timer>, &'static Signal);
 
-    type ChipHandler<T, const N: usize> = Handler<'static, Timer<T>, N>;
-
-    /// The sampler's storage, for `N` samples of three words: place it once in
-    /// the image's critical data, as the handler reaches it. `T` is the timer
-    /// it ticks on.
-    pub struct Storage<const N: usize, T: SamplerTimer = Timer0> {
-        queues: ConstStaticCell<Queues<Timer<T>, N>>,
-        handler: ClaimCell<ChipHandler<T, N>>,
-        signal: Signal<T>,
+    /// The harts that a tick looks at.
+    pub enum Harts {
+        /// Hart 0, which the tick interrupts.
+        Own,
+        /// Hart 1 beside it, by its counter.
+        Both(Hart1Counter),
     }
 
-    impl<const N: usize, T: SamplerTimer> Storage<N, T> {
+    /// What the interrupt works on.
+    struct Ticks<const N: usize> {
+        handler: Handler<'static, Timer, N>,
+        harts: Harts,
+    }
+
+    /// The sampler's storage, for `N` samples of four words: place it once in
+    /// the image's critical data, as the handler reaches it.
+    pub struct Storage<const N: usize> {
+        queues: ConstStaticCell<Queues<Timer, N>>,
+        ticks: ClaimCell<Ticks<N>>,
+        signal: Signal,
+    }
+
+    impl<const N: usize> Storage<N> {
         /// Its handler is the entry `I`, and the executor's wake entry is `W`.
         pub const fn new<I, W>() -> Self
         where
-            I: Entry<Part = T::Interrupt>,
+            I: Entry<Part = Timg1AlarmInterrupt>,
             W: Entry,
             W::Part: InterruptSource,
         {
             Self {
                 queues: ConstStaticCell::new(Queues::new()),
-                handler: ClaimCell::new(),
+                ticks: ClaimCell::new(),
                 signal: IrqSignal::new::<FromHandler<I>, W>(),
             }
         }
 
-        /// Stop the timer, discard a stale event and bind the handler on
-        /// `router`'s hart, its line open for the program's life. `None` when the
-        /// storage was initialized before.
-        pub fn init<I, const H: u8, C: Controller, Tb: Table>(
+        /// Stop the timer, discard a stale event and bind the handler on hart 0's
+        /// `router`, its line open for the program's life. Its ticks look at `harts`. `None`
+        /// when the storage was initialized before.
+        pub fn init<I, C: Controller, Tb: Table>(
             &'static self,
-            parts: T::Parts,
-            hart: &OnHart<H>,
-            router: &Router<C, H, Tb>,
+            parts: Timg1AlarmParts,
+            harts: Harts,
+            hart: &OnHart<0>,
+            router: &Router<C, 0, Tb>,
             token: I,
-        ) -> Option<Opened<T, N>>
+        ) -> Option<Opened<N>>
         where
-            C::Byte: LineByte<H>,
-            I: Entry<Part = T::Interrupt, Table = Tb, Byte = C::Byte>,
+            C::Byte: LineByte<0>,
+            I: Entry<Part = Timg1AlarmInterrupt, Table = Tb, Byte = C::Byte>,
         {
-            let (program, interrupt) = T::quiet(parts);
+            let Timg1AlarmParts {
+                mut program,
+                mut interrupt,
+            } = parts;
+            program.disarm();
+            let _stale = interrupt.acknowledge();
             let queues = self.queues.try_take()?;
             router.bind(token, interrupt).open_for_good(hart);
             // The timer stands still: no tick comes before a session.
             let (sampler, idle, handler) = queues.split(Timer { program });
-            if self.handler.install(handler).is_err() {
+            if self.ticks.install(Ticks { handler, harts }).is_err() {
                 return None;
             }
             Some((sampler, idle, &self.signal))
         }
 
         /// The interrupt: the image's table entry calls it with its part.
-        pub fn interrupt(&'static self, part: &mut T::Interrupt) -> Leaves {
+        pub fn interrupt(&'static self, part: &mut Timg1AlarmInterrupt) -> Leaves {
             // SOURCE: RISC-V CLIC specification 3f8ee744, "mcause" (`mpil`
             // in bits 23:16), and the staged entry (`vectors.s`), which
             // restores `mepc` and `mcause` only on exit: with no level
@@ -712,11 +650,16 @@ mod chip {
                 level: oer_portable_machine_riscv::clic::mpil(
                     oer_portable_machine_riscv::read_mcause(),
                 ),
+                beside: None,
             };
-            if T::acknowledge(part) {
+            if part.acknowledge().pending {
                 // Before the handler is installed no session runs.
-                self.handler.visit(|handler| {
-                    if handler.tick(at) == Tells::Waits {
+                self.ticks.visit(|Ticks { handler, harts }| {
+                    let beside = match harts {
+                        Harts::Own => None,
+                        Harts::Both(counter) => Some(counter.now()),
+                    };
+                    if handler.tick(Interrupted { beside, ..at }) == Tells::Waits {
                         self.signal.raise(Due::Waits.set());
                     }
                 });

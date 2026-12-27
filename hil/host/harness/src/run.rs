@@ -339,7 +339,7 @@ fn run_cases(
             for ((dut, role), boot) in duts.iter_mut().zip(roles).zip(&began) {
                 if let Some(report) = dut.end_profile(boot) {
                     let text = match report {
-                        Ok(table) => table.to_string(),
+                        Ok(profiled) => profiled.to_string(),
                         Err(why) => format!("no table: {why}\n"),
                     };
                     let _ = writeln!(

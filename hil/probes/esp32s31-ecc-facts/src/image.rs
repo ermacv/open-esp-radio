@@ -12,7 +12,7 @@ use oer_portable_memory_placement::{Place, pinned};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::crypto::EccRight;
-use oer_soc_espressif_esp32s31_composition::sampler::{Storage, Timer0};
+use oer_soc_espressif_esp32s31_composition::sampler::{Harts, Storage};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
@@ -51,7 +51,7 @@ fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
 const SAMPLES: usize = 341;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
-    static SAMPLER: Storage<SAMPLES, Timer0> = Storage::new::<SampleToken, WakeToken>(), in critical_data "sampler";
+    static SAMPLER: Storage<SAMPLES> = Storage::new::<SampleToken, WakeToken>(), in critical_data "sampler";
 }
 
 /// The sampler's handler.
@@ -108,7 +108,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         own.timer(),
     );
     let sampler = SAMPLER
-        .init(chip.timg1_alarm, &hart.on_hart(), hart.router(), sample)
+        .init(
+            chip.timg1_alarm,
+            Harts::Own,
+            &hart.on_hart(),
+            hart.router(),
+            sample,
+        )
         .ok_or(name!("sampler"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
     let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
@@ -209,7 +215,7 @@ struct Host<'t> {
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
-    observing: (oer_hil_agent::profile::Serving<Timer0, SAMPLES>, Observing),
+    observing: (oer_hil_agent::profile::Serving<SAMPLES>, Observing),
     commanding: (NoCommand, Owner<'t>),
 }
 

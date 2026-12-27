@@ -5,8 +5,9 @@
 //! program counter, and the two exceptions of its lock-up.
 //!
 //! **The counters** are the ROM's to take: at each start it reads what the recorders had, keeps
-//! it in its memory for the bootstrap and has them go on. So this block switches them on and
-//! reads none.
+//! it in its memory for the bootstrap and has them go on. So this block switches them on, and
+//! what a start before had is not its to read. While a hart runs its recorder shows where:
+//! [`Counters`], by which one hart sees the other.
 //!
 //! **A lock-up** is an exception inside the handler of another. The hart stands on the later
 //! one, and the block keeps both. A reset of the harts' system leaves the record and so does
@@ -21,13 +22,18 @@
 //! The block's gate is the clocks' keeper's (`BusMonitorClock` of `ip/hp-sys-clkrst`).
 //!
 //! SOURCE: the register evidence `ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP`,
-//! `ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD` and `HW_S31_LOCKUP_RECORD_20261224`.
+//! `ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD`, `HW_S31_LOCKUP_RECORD_20261224` and
+//! `HW_S31_RUNNING_COUNTER_20261227`.
 
 #[cfg(test)]
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{Hart, bus_monitor::BusMonitorHarts, instances};
+use oer_soc_espressif_esp32s31_pac::{
+    Hart,
+    bus_monitor::{BusMonitorCounters, BusMonitorHarts},
+    instances,
+};
 
 #[cfg(test)]
 mod tests;
@@ -112,5 +118,24 @@ impl<P: Placement> BusMonitor<P> {
         self.words.modify_rcd_en(hart.index(), |word| {
             word.set_rcd_pdebugen().set_rcd_recorden();
         });
+    }
+}
+
+/// Where each hart is while it runs, as its recorder shows it.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct Counters<P: Placement = At<instances::BusMonitor>> {
+    words: BusMonitorCounters<P>,
+}
+
+impl<P: Placement> Counters<P> {
+    /// The device over its part.
+    pub const fn new(words: BusMonitorCounters<P>) -> Self {
+        Self { words }
+    }
+
+    /// The program counter of `hart`, once it is recorded ([`BusMonitor::record`]). A read
+    /// disturbs nothing of it.
+    pub fn of(&self, hart: Hart) -> u32 {
+        self.words.read_rcd_pdebugpc(hart.index()).rcd_pdebugpc()
     }
 }

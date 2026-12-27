@@ -1,5 +1,5 @@
 //! The profile's own check on the stand, over the probe
-//! `esp32s31-profile-shares`: the image spends known shares of its hart's
+//! `esp32s31-profile-shares`: the image spends known shares of each hart's
 //! time in two functions, and the profile has to say them.
 //!
 //! The bound is from before the run: of 4 000 samples a share of 60 per cent has
@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Permille, Scenario, Table, check};
 use oer_hil_services_profile_shares::{
-    HANDLER_MICROS, Request, Spin, Spun, THREAD_MICROS, TURN_MICROS,
+    HANDLER_MICROS, LONG_MICROS, Request, Spin, Spun, THREAD_MICROS, TURN_MICROS,
 };
 use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
@@ -35,10 +35,14 @@ const SCENARIO: Scenario = Scenario::new(
 )
 .profiled(PERIOD);
 
-const CASES: [Case; 2] = [
+const CASES: [Case; 3] = [
     Case {
         name: "known-shares",
         run: known_shares,
+    },
+    Case {
+        name: "hart-1",
+        run: hart_1,
     },
     Case {
         name: "cost",
@@ -52,7 +56,7 @@ fn main() -> oer_hil_host_harness::Main {
 
 /// The share of the function whose name ends with `name`, at one level alone,
 /// and that level.
-fn share(table: &Table, name: &str) -> Result<(u8, Permille), Failure> {
+fn share(table: &Table, name: &str) -> Result<(Option<u8>, Permille), Failure> {
     let shares = table
         .shares()
         .map_err(|missed| Failure::Fail(missed.to_string()))?;
@@ -86,7 +90,7 @@ const fn known(micros: u32) -> u32 {
 /// neither's.
 fn known_shares(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.call(Spin { turns: TURNS }, ANSWER)?;
-    let table = cx.profile()?;
+    let table = cx.profile()?.hart0;
     let (thread, thread_share) = share(&table, "::thread_spins")?;
     let (handler, handler_share) = share(&table, "::handler_spins")?;
     cx.measure(
@@ -97,18 +101,39 @@ fn known_shares(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "levels": [thread, handler],
         }),
     );
-    for (name, share, micros) in [
-        ("thread_spins", thread_share, THREAD_MICROS),
-        ("handler_spins", handler_share, HANDLER_MICROS),
-    ] {
-        check(
-            share.0.abs_diff(known(micros)) <= BOUND,
-            format!("{name}: {share} per cent of {}", Permille(known(micros))),
-        )?;
-    }
+    near("thread_spins", thread_share, THREAD_MICROS)?;
+    near("handler_spins", handler_share, HANDLER_MICROS)?;
     check(
-        thread == 0 && handler > 0,
-        format!("the levels are {thread} and {handler}"),
+        thread == Some(0) && handler > Some(0),
+        format!("the levels are {thread:?} and {handler:?}"),
+    )
+}
+
+/// `share` of the function `name` is within the bound of its `micros` a turn.
+fn near(name: &str, share: Permille, micros: u32) -> Result<(), Failure> {
+    let known = Permille(known(micros));
+    check(
+        share.0.abs_diff(known.0) <= BOUND,
+        format!("{name}: {share} per cent of {known}"),
+    )
+}
+
+/// The same of hart 1, which the sampler sees from hart 0: its two functions have all of its
+/// time, and it is not interrupted.
+fn hart_1(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    cx.call(Spin { turns: TURNS }, ANSWER)?;
+    let table = cx
+        .profile()?
+        .hart1
+        .ok_or_else(|| Failure::Fail("the ticks tell nothing of hart 1".to_owned()))?;
+    let (_, long) = share(&table, "::long_spins")?;
+    let (_, short) = share(&table, "::short_spins")?;
+    cx.measure("shares", json!({ "long": long.0, "short": short.0 }));
+    near("long_spins", long, LONG_MICROS)?;
+    near(
+        "short_spins",
+        short,
+        TURN_MICROS.saturating_sub(LONG_MICROS),
     )
 }
 
@@ -152,7 +177,10 @@ mod tests {
     }
 
     #[test]
-    fn the_known_shares_are_60_and_20_per_cent() {
-        assert_eq!((known(THREAD_MICROS), known(HANDLER_MICROS)), (600, 200));
+    fn the_known_shares_are_60_20_and_70_per_cent() {
+        assert_eq!(
+            [THREAD_MICROS, HANDLER_MICROS, LONG_MICROS].map(known),
+            [600, 200, 700]
+        );
     }
 }

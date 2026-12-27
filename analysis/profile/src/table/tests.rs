@@ -29,7 +29,7 @@ fn sample(level: u8, pc: u32, caller: u32) -> Sample {
     Sample {
         pc: Address::new(pc),
         caller: (caller != 0).then(|| Address::new(caller)),
-        level,
+        level: Some(level),
     }
 }
 
@@ -56,7 +56,7 @@ fn a_row_is_a_function_at_a_level_with_what_was_inlined_and_who_called() {
     ];
     let table = Table::of(account(10, 0), &samples, &Four).unwrap();
     let row = |level, function: Option<&str>, samples, own| Row {
-        level,
+        level: Some(level),
         function: function.map(str::to_owned),
         samples,
         own,

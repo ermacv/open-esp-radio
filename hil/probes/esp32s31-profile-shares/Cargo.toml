@@ -37,6 +37,7 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run profile-shares`'s.
 console = "hil"
 instrumentation = ["profile"]
+harts = ["boot", 1]
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a

@@ -20,7 +20,8 @@ pub struct Table {
 /// One function at one level.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Row {
-    pub level: u8,
+    /// `None` where the sampler does not know it.
+    pub level: Option<u8>,
     /// The function the linker placed; `None` for addresses of no known code.
     pub function: Option<String>,
     /// The samples in it, with what was inlined into it.
@@ -132,7 +133,7 @@ impl Table {
     ///
     /// [`Code::at`]'s.
     pub fn of<C: Code + ?Sized>(account: Account, samples: &[Sample], code: &C) -> Result<Self> {
-        let mut counts: BTreeMap<(u8, Option<String>), Count> = BTreeMap::new();
+        let mut counts: BTreeMap<(Option<u8>, Option<String>), Count> = BTreeMap::new();
         for sample in samples {
             let site = code.at(sample.pc)?;
             let caller = match (&site, sample.caller) {
@@ -242,8 +243,9 @@ impl fmt::Display for Table {
         for row in &self.rows {
             writeln!(
                 f,
-                "{:5}  {}  {}  {}",
-                row.level,
+                "{:>5}  {}  {}  {}",
+                row.level
+                    .map_or_else(|| "-".to_owned(), |level| level.to_string()),
                 measure(row.samples),
                 measure(row.own),
                 row.function.as_deref().unwrap_or("(no known code)")
