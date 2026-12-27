@@ -1,6 +1,7 @@
 //! A radio's level as an image has it: the data engine and the installation's machine over the model of a
 //! port, a pass at a time ([`radio::pass`], with the station's lane before and behind it).
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Wake;
@@ -12,6 +13,7 @@ use core::task::{Context, Poll, Waker};
 use oer_portable_memory_hand_over::Ticket;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -24,9 +26,9 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Given, Heard, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
-use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
-use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::Waited;
 use oer_protocols_ieee80211_core_installation::keeper::Keeper;
@@ -45,7 +47,9 @@ use oer_protocols_ieee80211_testing_model::{
 };
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
+use crate::both::ACCESS_POINT;
 use crate::network::{Air, OWN};
 use crate::stand::{Act, Level, Pace, PortOn, Radio, RadioSide, Stands, UNITS, WINDOW, port_on};
 
@@ -114,6 +118,102 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
 impl NetworkWake for Nobody {
     fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
         NetworkReady::default()
+    }
+}
+
+/// How many frames a burst of [`Talks`] has, and how far apart two of them are.
+const BURST: u8 = 4;
+const APART: Duration = Duration::from_millis(10);
+
+/// A network that takes nothing, and that has a few bursts of best-effort data for its first peer behind the
+/// link.
+pub struct Talks<const PEERS: usize> {
+    pub now: Instant,
+    /// The bursts that are left.
+    left: u8,
+    linked: Option<(Peer<PEERS>, Instant)>,
+    /// The frames of the last burst that no buffer was lent for.
+    waits: u8,
+    lent: VecDeque<Grant<ModelRoom, PEERS, MSDU>>,
+}
+
+impl<const PEERS: usize> Talks<PEERS> {
+    pub const fn of(bursts: u8) -> Self {
+        Self {
+            now: Instant::EPOCH,
+            left: bursts,
+            linked: None,
+            waits: 0,
+            lent: VecDeque::new(),
+        }
+    }
+
+    /// When its next burst comes.
+    pub fn deadline(&self) -> Option<Instant> {
+        let (_, next) = self.linked.filter(|_| self.left != 0)?;
+        Some(next)
+    }
+}
+
+impl<const PEERS: usize> Receives<ModelLent, PEERS> for Talks<PEERS> {
+    fn round_begins(&mut self) {}
+    fn room(&self, _: Peer<PEERS>) -> Room {
+        Room::new(0, 0)
+    }
+    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, PEERS>) {}
+    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
+}
+
+impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
+    const BUFFERS: usize = usize::MAX;
+
+    fn linked(&mut self, peer: Peer<PEERS>, _: Eui48, _: Duration) {
+        self.linked = Some((peer, self.now.saturating_add(APART)));
+    }
+    fn left(&mut self, _: Peer<PEERS>) {
+        (self.linked, self.waits) = (None, 0);
+    }
+    fn raised(&mut self) -> QueueSet<PEERS> {
+        let mut raised = QueueSet::EMPTY;
+        let Some((peer, next)) = &mut self.linked else {
+            return raised;
+        };
+        if self.left != 0 && *next <= self.now {
+            self.left -= 1;
+            self.waits += BURST;
+            *next = self.now.saturating_add(APART);
+            raised.insert(QueueId::new(*peer, WmmUserPriority::UP0));
+        }
+        raised
+    }
+    fn grant(&mut self, grant: Grant<ModelRoom, PEERS, MSDU>) {
+        self.lent.push_back(grant);
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
+        let mut grant = self.lent.pop_front()?;
+        let Some(left) = self.waits.checked_sub(1) else {
+            return Some(grant.unused());
+        };
+        self.waits = left;
+        let header = [&ACCESS_POINT[..], &OWN, &[0x08, 0x00]].concat();
+        grant.frame()[..header.len()].copy_from_slice(&header);
+        let more = if left == 0 { More::No } else { More::Yes };
+        Some(grant.written(Length::constant::<40>(), more))
+    }
+}
+
+impl<const PEERS: usize> NetworkWake for Talks<PEERS> {
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
+        let due = self.deadline().is_some_and(|next| next <= self.now);
+        let sends = if due || !self.lent.is_empty() {
+            Signal::Raised
+        } else {
+            Signal::Quiet
+        };
+        NetworkReady {
+            sends,
+            ..NetworkReady::default()
+        }
     }
 }
 

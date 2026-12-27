@@ -109,7 +109,7 @@ use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
@@ -129,7 +129,7 @@ use crate::queues::{QueueId, QueueSet, TxList, TxQueues, rank};
 use crate::record::{Attempt, Settled, What, publish_chosen};
 pub use crate::record::{EnginePort, EngineTx, Frame};
 
-pub use crate::network::{Answer, Grant, More, Network, Priorities, Receives, Sends};
+pub use crate::network::{Answer, Grant, More, Network, Receives, Sends};
 
 /// What the engine tells the interface's controller in a section, handed
 /// over at once: the pump's end of the controller.
@@ -658,10 +658,27 @@ struct Kept<Pace> {
     verified: Instant,
     sleep: Sleep,
     query: Query,
+    watch: Watch,
     /// The rates of its data. The controller is the link's: a new one knows nothing of the last.
     rates: Pace,
     /// The slowest rate that both sides have.
     slowest: LegacyRate,
+}
+
+/// Where the watch of a peer's TIDs stands, by which its controller learns that one wants an agreement
+/// or that one is idle.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Watch {
+    /// Its controller watches nothing.
+    Nothing,
+    /// It watches the TIDs `of`. No agreement of theirs was idle for too long before `idle`; a BlockAck
+    /// moves that on, and it is read again as it comes.
+    Out {
+        of: Priorities,
+        idle: Option<Instant>,
+    },
+    /// This is so, and its controller has not read it.
+    Says(Watched),
 }
 
 /// Where the SA Query Request to a client stands, which its controller asked for. It is kept for a
@@ -1899,6 +1916,7 @@ where
             verified: turn.now,
             sleep: Sleep::Awake,
             query: Query::Nothing,
+            watch: Watch::Nothing,
             rates: Pace::new(self.part().rates, &rates, &P::Caps::CAPS.rates, metric),
             slowest: rates.legacy_rates.slowest(),
         };
@@ -4057,10 +4075,10 @@ use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;
 pub use room::{RoomOf, Roomed};
 pub use station::{
-    Agreed, Done, EmptyGroupRoom, EmptyLinkRoom, EmptyRooms, EndWord, FrameClass, FrameEnd,
-    FrameKeys, FrameOrder, GivenFrame, GroupRoom, GroupWord, Keys, LetGo, LinkFacts, LinkRoom,
+    Done, EmptyGroupRoom, EmptyLinkRoom, EmptyRooms, EndWord, FrameClass, FrameEnd, FrameKeys,
+    FrameOrder, GivenFrame, GroupRoom, GroupWord, Keys, LetGo, LinkFacts, LinkRoom,
     STATION_COMMANDS, StationCommand, StationCommanded, StationEnd, StationIs, StationLane,
-    StationTickets, StationWord, Then, TicketOf, Unsent, kind,
+    StationTickets, StationWord, Then, TicketOf, Unsent, Watched, kind,
 };
 
 #[cfg(test)]

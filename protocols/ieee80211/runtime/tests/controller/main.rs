@@ -62,6 +62,7 @@ fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
             late: Duration::ZERO,
             ether: None,
             silence: FOREVER,
+            talks: 0,
         })
     };
     let is = |shown: &Shown| {
@@ -315,6 +316,7 @@ fn holds(script: &[Do], (by, network, pace): (By, Network, Pace), cuts: &[(usize
         late: Duration::ZERO,
         ether: None,
         silence: FOREVER,
+        talks: 0,
     });
     let retired = shown.told.contains(&Told::Retired);
     let is = (retired, shown.linked, shown.on);
@@ -455,6 +457,7 @@ fn a_message1_in_front_of_the_link_is_the_only_one() {
             late,
             ether: None,
             silence: FOREVER,
+            talks: 0,
         });
         assert_eq!(shown.told, [Told::Linked]);
         assert_eq!(shown.said, 1, "{spacing:?} {late:?}");
@@ -475,6 +478,7 @@ fn both_show(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
         late: Duration::ZERO,
         ether: None,
         silence: FOREVER,
+        talks: 0,
     })
 }
 
@@ -585,6 +589,7 @@ fn own_shows(script: &[Do]) -> Shown {
         late: Duration::ZERO,
         ether: None,
         silence: FOREVER,
+        talks: 0,
     };
     let [alone, both] = [own::shows, both::shows].map(|shows| shows(&plan));
     let is = |shown: &Shown| {
@@ -690,6 +695,7 @@ fn every_place_over_both_comes_to_rest() {
                     late: Duration::ZERO,
                     ether: None,
                     silence: FOREVER,
+                    talks: 0,
                 });
                 let is = (shown.linked, shown.serves, shown.on);
                 assert_eq!(
@@ -737,6 +743,7 @@ fn every_move_that_comes_to_nothing_comes_to_rest() {
                         late: Duration::ZERO,
                         ether: None,
                         silence: FOREVER,
+                        talks: 0,
                     });
                     assert!(shown.linked && shown.on, "{by:?} {cuts:?} {:?}", shown.told);
                     shown
@@ -770,6 +777,16 @@ fn meeting(
     (joins, serves): (&[Do], &[Do]),
     trouble: Option<(usize, Trouble)>,
 ) -> (Shown, Shown, usize) {
+    talking(network, (joins, serves), trouble, 0)
+}
+
+/// The same of a station whose network has so many bursts of data.
+fn talking(
+    network: Network,
+    (joins, serves): (&[Do], &[Do]),
+    trouble: Option<(usize, Trouble)>,
+    talks: u8,
+) -> (Shown, Shown, usize) {
     // A network that is stopped is gone for longer than any number of attempts.
     let policy = if serves.contains(&Do::Stop) {
         &ENDLESS
@@ -780,6 +797,7 @@ fn meeting(
         network: Network,
         policy: &'static RetryPolicy,
         script: &'p [Do],
+        talks: u8,
         ether: ether::End,
     ) -> Plan<'p> {
         Plan {
@@ -793,13 +811,45 @@ fn meeting(
             late: Duration::ZERO,
             ether: Some(ether),
             silence: FOREVER,
+            talks,
         }
     }
     ether::meet(
         trouble,
-        async |end| both::lives(&plan(network, policy, joins, end)).await,
-        async |end| own::lives(&plan(network, policy, serves, end)).await,
+        async |end| both::lives(&plan(network, policy, joins, talks, end)).await,
+        async |end| own::lives(&plan(network, policy, serves, 0, end)).await,
     )
+}
+
+/// The station's data has it ask our access point for an agreement, and goes in aggregates behind the answer: on an
+/// open link, and on one whose data is sealed and whose agreements are asked for under its key.
+#[test]
+fn our_station_sends_aggregates_to_our_access_point() {
+    for network in NETWORKS {
+        let (station, own, _) = talking(network, (JOINS, SERVES), None, 3);
+        assert_eq!(station.told, [Told::Linked, Told::Disconnected]);
+        assert!(station.aggregates > 0, "{network:?} {own:?}");
+    }
+}
+
+/// Whatever frame of the negotiation the air loses, tells twice or late, the station's data goes, and in aggregates
+/// in the end; nobody waits for the other for good.
+#[test]
+fn a_frame_in_trouble_keeps_no_station_from_its_aggregates() {
+    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 20);
+    let (undisturbed, _, frames) = shows(None);
+    let mut fewer = 0;
+    // Behind the join: the first data, the request and its answer.
+    for which in 6..frames.min(16) {
+        for trouble in [Trouble::Lost, Trouble::Twice, Trouble::Late(ms(130))] {
+            let (station, own, _) = shows(Some((which, trouble)));
+            let why = std::format!("{which} {trouble:?} {station:?} {own:?}");
+            assert_eq!(station.told, [Told::Linked, Told::Disconnected], "{why}");
+            assert!(station.aggregates > 0, "{why}");
+            fewer += usize::from(station.aggregates < undisturbed.aggregates);
+        }
+    }
+    assert!(fewer > 0, "one of them was of the negotiation");
 }
 
 const NETWORKS: [Network; 3] = [Network::Open, Network::Wpa2, Network::Wpa3];
@@ -938,6 +988,7 @@ fn our_network_gives_way_to_a_station_that_lost_its_own() {
         late: Duration::ZERO,
         ether: None,
         silence: ms(3_000),
+        talks: 0,
     };
     // Each time the policy's half minute behind the loss, and behind a search that found nothing.
     let gone = [Do::Both, Do::Network(false), Do::Waits(70_000)];

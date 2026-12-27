@@ -55,6 +55,9 @@ use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{
+    Idleness, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
+};
 use oer_protocols_ieee80211_runtime::controller::{
     Above, Beside, Lanes, StationLanes, UnitLane as Lies, turn,
 };
@@ -62,6 +65,7 @@ use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLa
 use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelMeta};
 use oer_protocols_ieee80211_wire::address::OwnAddress;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
 use oer_protocols_ieee80211_wire::station::{
@@ -98,7 +102,7 @@ impl<'id, 's, B: FrameRoom> StaTypes for Types<'id, 's, B> {
 
 type Alone<'r, 'id, 's, B> = StationAlone<'r, 'id, Types<'id, 's, B>, On>;
 
-pub fn ms(millis: u32) -> Duration {
+pub const fn ms(millis: u32) -> Duration {
     Duration::from_millis(millis)
 }
 
@@ -274,6 +278,9 @@ pub struct Plan<'p> {
     pub ether: Option<End>,
     /// For how long the station's network may be silent before the station asks whether it is there.
     pub silence: Duration,
+    /// How many bursts of data the station's network has behind its link ([`Talks`](crate::engine::Talks)). A station
+    /// with any is one of HT with QoS, and makes agreements.
+    pub talks: u8,
 }
 
 /// Whose the radio's level is.
@@ -312,6 +319,8 @@ pub struct Shown {
     pub opened: Option<usize>,
     /// The access point's network is on the air.
     pub serves: bool,
+    /// How many chains of more than one frame went.
+    pub aggregates: usize,
     /// How many Messages 1 the network said.
     pub said: u8,
     /// The management frames of our own network but for its beacons, by their first octet and the last one of
@@ -508,7 +517,7 @@ impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
         ours: bool,
         network: Network,
     ) {
-        let taken = controller.set_profile(profile(ours, network));
+        let taken = controller.set_profile(profile(ours, network, 0));
         assert!(taken.is_ok(), "the station rests between two attempts");
     }
     fn asks(order: &<Alone<'r, 'id, 's, B> as Roles<'id>>::Order) -> Asks {
@@ -525,6 +534,7 @@ pub fn station_asks<T, B, K>(order: &StationCommand<T, B, K>) -> Asks {
         StationCommand::Link(_, facts) if matches!(**facts, LinkFacts::Made(_)) => Asks::Links,
         StationCommand::Unlink(_) | StationCommand::Stop(_) => Asks::Unlinks,
         StationCommand::Is(_, is, _) => Asks::Is(*is),
+        StationCommand::Watch(..) => Asks::Watches,
         _ => Asks::Another,
     }
 }
@@ -533,6 +543,7 @@ pub fn station_asks<T, B, K>(order: &StationCommand<T, B, K>) -> Asks {
 pub fn station_ends<T, B, K>(ended: &StationEnd<T, B, K>) -> EndOf {
     match ended {
         StationEnd::Is(_, end) => EndOf::Is(*end),
+        StationEnd::Watched(..) => EndOf::Watched,
         _ => EndOf::Another,
     }
 }
@@ -893,6 +904,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                     )
                                     .unwrap(),
                                     plan.silence,
+                                    plan.talks,
                                 ),
                                 resources(places, station.tickets, block),
                                 GroupCapacity::<2>::new(),
@@ -940,7 +952,11 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                             )));
                             application.refused(refused.expect_err("no profile names a network"));
                             application.log = Log::new();
-                            assert!(controller.set_profile(profile(true, plan.network)).is_ok());
+                            assert!(
+                                controller
+                                    .set_profile(profile(true, plan.network, plan.talks))
+                                    .is_ok()
+                            );
                             let mut lanes = StationLanes {
                                 radio: &mut radio_up,
                                 station: &mut station_up,
@@ -966,6 +982,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 opened: stands.opened,
                                 serves: stands.serves,
                                 said: level.air().said,
+                                aggregates: 0,
                                 sent: Vec::new(),
                                 unheard: 0,
                             };
@@ -1012,18 +1029,46 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
     shown
 }
 
+/// The element of a station that receives MCS 0 to 7 and aggregates of 64 KiB.
+const HT: [u8; 28] = {
+    let mut element = [0; 28];
+    (element[0], element[1]) = (45, 26);
+    (element[2], element[3]) = (0x0c, 0x10);
+    (element[4], element[5]) = (3, 0xff);
+    element
+};
+
+/// The agreements of a station whose network talks.
+static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
+    window: BlockAckWindow::constant::<8>(),
+    negotiation_timeout: ms(100),
+    retry: TxBlockAckRetry {
+        attempts: NonZeroU8::new(3).unwrap(),
+        interval: ms(20),
+    },
+    idle: Idleness::After(oer_protocols_ieee80211_wire::tsf::TimeUnits::new(5_000)),
+    member_attempts: NonZeroU8::new(4).unwrap(),
+}) {
+    Ok(policy) => policy,
+    Err(_) => panic!("the values are a policy"),
+};
+
 static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
     ht: HtCapabilityElements {
-        mhz20: [0; 28],
-        mhz40: [0; 28],
+        mhz20: HT,
+        mhz40: HT,
     },
     ht_with_he: [0; 28],
     he: [0; 24],
     he_extended: None,
-    wmm: [0; 9],
+    wmm: [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0],
 };
 
-pub fn configuration<C: InstanceChannel>(channels: [C; 2], silence: Duration) -> StaConfig<C> {
+pub fn configuration<C: InstanceChannel>(
+    channels: [C; 2],
+    silence: Duration,
+    talks: u8,
+) -> StaConfig<C> {
     let channels = channels.map(|channel| ScanChannel {
         channel,
         he_power: StaHePower {
@@ -1048,7 +1093,7 @@ pub fn configuration<C: InstanceChannel>(channels: [C; 2], silence: Duration) ->
         basic_rates: Set::of_each([SupportedRate::Dsss1M]),
         association: &CAPABILITIES,
         listen_interval: StationListenInterval::new(10).unwrap(),
-        tx_block_ack: None,
+        tx_block_ack: (talks != 0).then_some(&AGREEMENTS),
         policy: policy(silence),
     }
 }
@@ -1070,7 +1115,11 @@ pub fn resources<'id, 's, B: FrameRoom, C: InstanceChannel>(
     }
 }
 
-pub fn profile(ours: bool, network: Network) -> StaProfile<ModelCaps> {
+pub fn profile(ours: bool, network: Network, talks: u8) -> StaProfile<ModelCaps> {
+    let format = match talks {
+        0 => PhyFormat::NonHt,
+        _ => PhyFormat::Ht,
+    };
     let ssid = if ours { SSID } else { b"elsewhere" };
     StaProfile {
         ssid: heapless::Vec::from_slice(ssid).unwrap(),
@@ -1084,6 +1133,6 @@ pub fn profile(ours: bool, network: Network) -> StaProfile<ModelCaps> {
                 pmk: Pmk::from_bytes(PMK),
             },
         },
-        phy: StaPhyRequest::new(PhyFormat::NonHt.set(), Width::Mhz20).unwrap(),
+        phy: StaPhyRequest::new(format.set(), Width::Mhz20).unwrap(),
     }
 }

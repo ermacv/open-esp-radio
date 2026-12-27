@@ -46,7 +46,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee802_wire::ethernet::HEADER_LEN as ETHERNET_HEADER_LEN;
 use oer_protocols_ieee80211_contracts_lower_mac::{Exchange, FrameRoom, UnitOffset};
 use oer_protocols_ieee80211_wire::data::MsduParts;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::qos::Priorities;
 
 use crate::engine::{CopyPermit, LendPermit, Peer, Room};
 use crate::lent::LentData;
@@ -158,39 +158,6 @@ pub trait Network<B, L, const PEERS: usize, const MSDU: usize>:
 impl<N, B, L, const PEERS: usize, const MSDU: usize> Network<B, L, PEERS, MSDU> for N where
     N: Receives<L, PEERS> + Sends<B, PEERS, MSDU>
 {
-}
-
-/// A set of user priorities.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Priorities(u8);
-
-impl Priorities {
-    /// None.
-    pub const EMPTY: Self = Self(0);
-
-    /// This set with `priority`.
-    #[must_use]
-    pub const fn with(self, priority: WmmUserPriority) -> Self {
-        Self(self.0 | Self::bit(priority))
-    }
-
-    /// Whether `priority` is of the set.
-    #[must_use]
-    pub const fn has(self, priority: WmmUserPriority) -> bool {
-        self.0 & Self::bit(priority) != 0
-    }
-
-    /// Its members.
-    pub fn each(self) -> impl Iterator<Item = WmmUserPriority> {
-        WmmUserPriority::ALL
-            .into_iter()
-            .filter(move |priority| self.has(*priority))
-    }
-
-    /// Below eight by the priority's making.
-    const fn bit(priority: WmmUserPriority) -> u8 {
-        1_u8.wrapping_shl(priority.value() as u32)
-    }
 }
 
 /// Whether another work waits for the peer and the priorities of a grant.
@@ -436,15 +403,5 @@ mod tests {
         let data = LentData::new(crate::engine::ACCESS_POINT, one(36, 30), unit);
         let (payload, left) = grant.forward(data).expect("it lies there");
         assert_eq!((payload.get(), left.0, grant.buffer.0[0]), (30, [1], 2));
-    }
-
-    #[test]
-    fn a_set_of_priorities_has_what_it_was_made_with() {
-        let set = Priorities::EMPTY
-            .with(WmmUserPriority::UP3)
-            .with(WmmUserPriority::UP0);
-        assert!(set.each().eq([WmmUserPriority::UP0, WmmUserPriority::UP3]));
-        assert!(!set.has(WmmUserPriority::UP7));
-        assert_eq!(Priorities::EMPTY.each().count(), 0);
     }
 }

@@ -81,6 +81,10 @@ pub struct GroupPeer<'id, const GROUPS: usize> {
     last: KeySerial,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one, which is made and read in its place"
+)]
 enum GroupLink {
     Unlinked,
     Linked(LinkedOn),

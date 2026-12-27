@@ -95,6 +95,9 @@ impl ReasonCode {
     /// An element in the 4-way handshake differs from the one in the (Re)Association Request, the Probe
     /// Response or the Beacon frame.
     pub const HANDSHAKE_ELEMENT_MISMATCH: Self = Self(17);
+    /// The sender uses no longer the block ack agreement, or another stream or session, that it had
+    /// (`END_BA`).
+    pub const END_BLOCK_ACK: Self = Self(37);
     /// The sender received frames of a mechanism for which a setup has not been completed: of a block
     /// ack agreement that it does not have (`UNKNOWN_BA`).
     pub const UNKNOWN_BLOCK_ACK: Self = Self(38);

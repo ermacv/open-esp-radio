@@ -23,12 +23,15 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     kind,
 };
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
-use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{
+    Agreed, AgreementAsk, Idleness, TxBlockAckPolicyValues, TxBlockAckRetry,
+};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::eapol::ReplayCounter;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
+use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
@@ -537,6 +540,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     outcomes: std::collections::VecDeque<FrameEnd>,
     /// The agreements the station asked for.
     asks: Vec<AgreementAsk>,
+    /// The TIDs that the engine watches.
+    watch: Option<(TicketOf<kind::Watch, ()>, Priorities)>,
     /// The reason codes of the Deauthentications sent.
     deauthentications: Vec<ReasonCode>,
     /// Each EAPOL frame's Protected bit and whether it went under the key.
@@ -600,6 +605,21 @@ enum LinkSeen {
     Return,
     Ask(u8),
 }
+
+/// The policy of the tests' agreements.
+static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
+    window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
+    negotiation_timeout: Duration::from_millis(100),
+    retry: TxBlockAckRetry {
+        attempts: core::num::NonZeroU8::new(2).unwrap(),
+        interval: Duration::from_millis(10),
+    },
+    idle: Idleness::After(oer_protocols_ieee80211_wire::tsf::TimeUnits::new(5_000)),
+    member_attempts: core::num::NonZeroU8::new(4).unwrap(),
+}) {
+    Ok(policy) => policy,
+    Err(_) => panic!("the values are a policy"),
+};
 
 /// A station with room for `G` group keys and no profile yet.
 fn build_station<'id, const G: usize, C: InstanceChannel<Caps = Caps>>(
@@ -797,6 +817,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             group_keys: Vec::new(),
             outcomes: std::collections::VecDeque::new(),
             asks: Vec::new(),
+            watch: None,
             deauthentications: Vec::new(),
             eapol: Vec::new(),
             frames: Vec::new(),
@@ -1024,8 +1045,17 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     }
 
     /// The station's transmit agreements stand as `tx` has them.
-    fn makes_agreements(&mut self, tx: StaTxBlockAck) {
+    fn makes_agreements(&mut self) {
+        let mut tx = Negotiator::new(&AGREEMENTS);
+        tx.associate(BlockAckAdmission::Admitted);
         self.station.tx_agreements = Some(Occupied::fill(leaked(), tx));
+    }
+
+    /// The TIDs that the engine watches say `what`.
+    fn watched(&mut self, now: Instant, what: Watched) {
+        let (ticket, _) = self.watch.take().expect("the station watches");
+        self.input(now, StaInput::Ended(StationEnd::Watched(ticket, what)));
+        self.run(now);
     }
 
     /// One command of the station's: the world records it, and holds a frame until its end.
@@ -1043,6 +1073,10 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                     .push(LinkSeen::Agreement(tid.value(), agreed));
                 StationEnd::Agreed(ticket)
             }
+            StationCommand::Watch(ticket, of) => {
+                self.watch = Some((ticket, of));
+                return;
+            }
             StationCommand::Link(ticket, room) => {
                 let (facts, room) = room.vacate();
                 self.linked(facts);
@@ -1051,6 +1085,10 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             StationCommand::Unlink(ticket) => {
                 let keyed = self.pairwise.is_some();
                 self.unlink();
+                if let Some((ticket, _)) = self.watch.take() {
+                    let over = StationEnd::Watched(ticket, Watched::Over);
+                    self.input(now, StaInput::Ended(over));
+                }
                 self.opened(now, Done::Stopped);
                 let end = StationEnd::Unlinked(ticket);
                 if keyed && self.switches.has(Switch::HoldUnlinked) {
@@ -5218,9 +5256,8 @@ fn block_ack_agreements_need_both_qos_and_an_ht_format() {
                 BlockAckAdmission::Refused,
             ),
         ] {
-            connected.qos = qos;
             connected.peer.associated.format = format;
-            assert_eq!(super::block_ack_admission(connected), expected);
+            assert_eq!(super::block_ack_admission(qos, &connected.peer), expected);
         }
     });
 }

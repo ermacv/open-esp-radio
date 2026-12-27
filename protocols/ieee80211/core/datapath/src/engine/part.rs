@@ -16,14 +16,14 @@ use super::rates::{Minted, width_on};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
-use super::station::{StationLane, StopPlace};
+use super::station::{StationLane, StopPlace, Watched};
 use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
     LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
-    Silence, Sleep, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_own,
+    Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
     withdraw_queue,
 };
 use super::{NamedBss, Readers};
@@ -54,7 +54,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
-use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 /// One interface of role `I` on the port `P`: `COUNT` peers, each with a pairwise key's place,
@@ -185,8 +185,9 @@ pub struct SaysHow {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Asked<W> {
     Nothing,
-    /// The peer's TID empties: its next number is the agreement's first.
-    Rests(W, AgreementAsk),
+    /// It is to be written. Its TID empties from the moment on at which it may go ([`Part::empties`]):
+    /// the number that is next as it is written is the agreement's first.
+    Waits(W, AgreementAsk),
     /// It was written, and lies in the port.
     Written(W, AgreementAsk),
     /// It came to this, and its controller has not read it.
@@ -673,7 +674,7 @@ pub trait Parts<
     fn own_manner(&self, role: VifRole, record: &Frame) -> Option<Manner>;
 
     /// A chain of an interface's own list ended.
-    fn own_ended(&mut self, ended: OwnEnded);
+    fn own_ended(&mut self, ended: OwnEnded, now: Instant);
 
     /// The peer whose frame from `transmitter` to `receiver` is, and whether its link carries;
     /// `None` for one of no link of ours.
@@ -1063,7 +1064,7 @@ macro_rules! of_one_part {
             let ended = match settled {
                 Settled::Data(ended) => ended,
                 Settled::Own(ended) => {
-                    self.own_ended(ended);
+                    self.own_ended(ended, now);
                     return Some(Settled::Own(ended));
                 }
             };
@@ -1073,7 +1074,7 @@ macro_rules! of_one_part {
                 queue.peer(),
                 |part, own| {
                     part.plane
-                        .settled(own.queue(queue.tid()), &ended, port, events);
+                        .settled(own.queue(queue.tid()), &ended, now, port, events);
                     part.own_came(ended.given);
                     if let Some(lesson) = ended.lesson {
                         part.learns(own, lesson, now);
@@ -1440,8 +1441,8 @@ where
         self.0.kept_back()
     }
 
-    fn own_ended(&mut self, ended: OwnEnded) {
-        self.0.own_ended(ended);
+    fn own_ended(&mut self, ended: OwnEnded, now: Instant) {
+        self.0.own_ended(ended, now);
     }
 
     type Addresses = IndividualAddress;
@@ -1632,8 +1633,8 @@ where
         self.0.kept_back()
     }
 
-    fn own_ended(&mut self, ended: OwnEnded) {
-        self.0.own_ended(ended);
+    fn own_ended(&mut self, ended: OwnEnded, now: Instant) {
+        self.0.own_ended(ended, now);
     }
 
     of_the_group!((access_point, group, _), access_point, group);
@@ -1908,10 +1909,10 @@ where
         self.0.kept_back().saturating_add(self.1.kept_back())
     }
 
-    fn own_ended(&mut self, ended: OwnEnded) {
+    fn own_ended(&mut self, ended: OwnEnded, now: Instant) {
         match ended.role {
-            VifRole::Station => self.0.own_ended(ended),
-            VifRole::AccessPoint => self.1.own_ended(ended),
+            VifRole::Station => self.0.own_ended(ended, now),
+            VifRole::AccessPoint => self.1.own_ended(ended, now),
         }
     }
 
@@ -2413,11 +2414,19 @@ impl<
                 Query::Waits(_, SaysHow { until, .. }) => Some(until),
                 Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
             });
+        let idle =
+            self.plane
+                .links()
+                .filter_map(|peer| match self.plane.linked(peer)?.kept.watch {
+                    Watch::Out { idle, .. } => idle,
+                    Watch::Nothing | Watch::Says(_) => None,
+                });
         [self.agreements.deadline(), self.written.until(), says]
             .into_iter()
             .flatten()
             .chain(given)
             .chain(queries)
+            .chain(idle)
             .min()
     }
 
@@ -2750,10 +2759,77 @@ impl<
         }
     }
 
-    /// Whether `queue`'s intake waits for a number the controller names.
+    /// Whether `queue`'s intake waits for a number the controller names, or for the request that is
+    /// written next.
     fn named(&self, queue: QueueOf<I, COUNT>) -> bool {
         let linked = self.plane.linked(queue.peer());
         linked.is_some_and(|linked| linked.kept.hold.tid() == Some(queue.tid()))
+            || self
+                .empties(queue.peer())
+                .is_some_and(|ask| ask.tid == queue.tid())
+    }
+
+    /// The request to `peer` that may go now, and whose TID empties for it. Before that, as of a client
+    /// that sleeps, the TID's data goes.
+    fn empties(&self, peer: PeerOf<I, COUNT>) -> Option<AgreementAsk> {
+        match self.asked {
+            Asked::Waits(whom, ask)
+                if whom == peer && self.goes(peer) == Goes::All && self.sealed(peer) =>
+            {
+                Some(ask)
+            }
+            Asked::Waits(..) | Asked::Nothing | Asked::Written(..) | Asked::Ended(_) => None,
+        }
+    }
+
+    /// Whether `peer` has anything to say to its controller that watches it, at `now`: an agreement
+    /// that was idle for too long, or a TID without one whose data was laid, while a request may go.
+    ///
+    /// Once a pass: the sets are compared, and the agreements are read only as the first of them may
+    /// have been idle for too long.
+    pub(super) fn watched(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
+        let goes = self.goes(peer) == Goes::All && self.sealed(peer);
+        let Some(linked) = self.plane.linked_mut(peer) else {
+            return;
+        };
+        let Watch::Out { of, idle } = linked.kept.watch else {
+            return;
+        };
+        if idle.is_some_and(|until| until <= now) {
+            let over = linked.idle(of, now);
+            if over != Priorities::EMPTY {
+                linked.kept.watch = Watch::Says(Watched::Idle(over));
+                return;
+            }
+            let idle = linked.idle_until(of);
+            linked.kept.watch = Watch::Out { of, idle };
+        }
+        let wants = linked.wants().both(of);
+        if goes && wants != Priorities::EMPTY {
+            linked.kept.watch = Watch::Says(Watched::Wants(wants));
+        }
+    }
+
+    /// The controller watches the TIDs `of` of `peer`.
+    pub(super) fn watch(&mut self, peer: PeerOf<I, COUNT>, of: Priorities) {
+        if let Some(linked) = self.plane.linked_mut(peer) {
+            let idle = linked.idle_until(of);
+            linked.kept.watch = Watch::Out { of, idle };
+        }
+    }
+
+    /// What the watch of `peer` says, where `data` is so: nothing yet, or its end.
+    pub(super) fn says_watched(&self, peer: PeerOf<I, COUNT>, data: Data) -> Option<Watched> {
+        match (
+            self.plane.linked(peer).map(|linked| linked.kept.watch),
+            data,
+        ) {
+            (Some(Watch::Says(what)), Data::Flowing) => Some(what),
+            (Some(Watch::Out { .. }), Data::Flowing) => None,
+            (Some(_), Data::Stopped | Data::Rested) | (Some(Watch::Nothing) | None, _) => {
+                Some(Watched::Over)
+            }
+        }
     }
 
     /// Whether `queue` is one that buffers are granted for: its TID is not named, the interface has
@@ -2822,9 +2898,7 @@ impl<
             }
             Goes::Nothing | Goes::Next | Goes::Again(_) | Goes::Ahead | Goes::First => return None,
         }
-        if let Asked::Rests(whom, ask) = self.asked
-            && whom == peer
-            && sealed
+        if let Some(ask) = self.empties(peer)
             && emptied(peer.queue(ask.tid))
             && let Some(first) = self.plane.linked(peer)?.numbers.next(ask.tid)
         {
@@ -3006,7 +3080,7 @@ impl<
                 self.query_is(peer, Query::Ended(Fate::Unsent));
             }
         }
-        if let Asked::Rests(peer, _) = self.asked
+        if let Asked::Waits(peer, _) = self.asked
             && self.plane.linked(peer).is_none()
         {
             self.asked = Asked::Ended(Fate::Unsent);
@@ -3081,7 +3155,7 @@ impl<
         for given in self.given.lines_mut() {
             given.rest();
         }
-        if let Asked::Rests(..) = self.asked {
+        if let Asked::Waits(..) = self.asked {
             self.asked = Asked::Ended(Fate::Unsent);
         }
         if let Says::Yet(..) = self.says {
@@ -3295,8 +3369,17 @@ impl<
             .map(|lying| lying.manner)
     }
 
-    /// A chain of an own list of the interface ended.
-    fn own_ended(&mut self, ended: OwnEnded) {
+    /// A chain of an own list of the interface ended, as was read at `now`.
+    fn own_ended(&mut self, ended: OwnEnded, now: Instant) {
+        // A BlockAck is what answers a BlockAckReq.
+        if let Came::Left(id, Fate::Answered) = ended.came
+            && let OwnKind::Request(tid) = id.kind
+            && let Some(link) = self.written.of(id).map(|lying| lying.link)
+            && let Some((peer, _)) = self.plane.of_serial(link)
+            && let Some(linked) = self.plane.linked_mut(peer)
+        {
+            linked.block_ack_came(tid, now);
+        }
         if let TxContender::Category(category) = ended.contender {
             self.plane.contended(category, ended.window);
         }
@@ -3353,9 +3436,9 @@ impl<
                 && let Some(linked) = self.plane.linked_mut(peer)
                 && linked.kept.hold.tid() == Some(ask.tid)
             {
-                // Its TID is emptied still, and gives its number again.
-                linked.kept.hold = Hold::Draining(ask.tid);
-                Asked::Rests(peer, ask)
+                // Nobody heard it. Its TID's data goes until it may go itself, with another number.
+                linked.kept.hold = Hold::Nothing;
+                Asked::Waits(peer, ask)
             } else {
                 Asked::Ended(fate)
             };
@@ -3587,10 +3670,6 @@ impl<
             let Hold::Draining(tid) = linked.kept.hold else {
                 continue;
             };
-            // Whose agreement the controller asked for: the request names it.
-            if matches!(self.asked, Asked::Rests(whom, _) if whom == peer) {
-                continue;
-            }
             // None of its numbers waits in the port or is on the air.
             // What is being written for it takes the next ones.
             let now = port.queue(peer.queue(tid).id().list());

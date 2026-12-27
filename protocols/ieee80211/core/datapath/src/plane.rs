@@ -80,7 +80,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     TxResponse, VifRole, Waiting, WindowExponent,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
-use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
 };
@@ -94,8 +94,9 @@ use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_sequence_number};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId},
     data::{DataHeaderFields, DataHeaderTemplate, DataLinkEnds, PeerQos},
@@ -142,6 +143,33 @@ pub struct TxWindow {
     believed: SequenceNumber,
     /// Whether the recipient's window lags this one.
     request: BlockAckReq,
+}
+
+/// Since when an agreement is idle, and how long it may be.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Idle {
+    /// It does not end so.
+    Never,
+    /// It ends when none of its BlockAcks came for `after` behind `since`.
+    After { after: TimeUnits, since: Instant },
+}
+
+impl Idle {
+    /// That of an agreement which begins at `now`.
+    const fn begins(idle: Idleness, now: Instant) -> Self {
+        match idle {
+            Idleness::Never => Self::Never,
+            Idleness::After(after) => Self::After { after, since: now },
+        }
+    }
+
+    /// When it was idle for as long as it may.
+    const fn until(self) -> Option<Instant> {
+        match self {
+            Self::Never => None,
+            Self::After { after, since } => Some(since.saturating_add(after.span())),
+        }
+    }
 }
 
 /// Whether a transmit window's recipient is owed a BlockAckReq.
@@ -474,6 +502,10 @@ pub struct ClientLink {
 /// Its tag is its own and nought without a link, so that a table of nobody is a clear and no copy
 /// of constant memory, some kilobytes for an access point's clients.
 #[repr(u8)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a table has one for each peer, which is linked and is read in its place"
+)]
 enum Linkage<X> {
     Unlinked,
     Linked(Linked<X>),
@@ -493,6 +525,10 @@ pub(crate) struct Linked<X> {
     /// Of each category, the last number of the chain that the port was given last: it is on the air
     /// or it is not, as the chain's end tells. A category has one chain at a time.
     given: ByCategory<SequenceNumber>,
+    /// The TIDs whose data was laid and that have no agreement.
+    wants: Priorities,
+    /// Of each TID's agreement; without one there is nothing to end.
+    idle: [Idle; 8],
     /// When its data was let go last, after it waited: no frame's lifetime counts from
     /// before ([`Frame::could_go`]).
     pub(crate) let_go: Instant,
@@ -509,6 +545,8 @@ impl<X> Linked<X> {
             generation,
             under: [Under::Runs; 8],
             given: ByCategory::from_fn(|_| first.wrapping_sub(1)),
+            wants: Priorities::EMPTY,
+            idle: [Idle::Never; 8],
             // Nothing of it is laid: each frame's own time is later.
             let_go: Instant::EPOCH,
         }
@@ -648,6 +686,9 @@ impl<X> Linked<X> {
             let drawn = number(&header, &ethernet)?;
             let ccmp = drawn.map(|drawn| drawn.ccmp.encode());
             let sequence = self.numbers.counter(tid, own).take();
+            if tid.select(&self.link.windows).is_none() {
+                self.wants = self.wants.with(tid);
+            }
             let fields = DataHeaderFields {
                 msdu: ethernet.into(),
                 sequence_number: sequence,
@@ -879,6 +920,37 @@ impl<X> Linked<X> {
         if let Some(window) = tid.select_mut(&mut self.link.windows) {
             window.request = next;
         }
+    }
+
+    /// The TIDs whose data was laid and that have no agreement.
+    pub(crate) const fn wants(&self) -> Priorities {
+        self.wants
+    }
+
+    /// A BlockAck of `tid` came at `now`.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (what resets the inactivity timer at the originator).
+    pub(crate) fn block_ack_came(&mut self, tid: WmmUserPriority, now: Instant) {
+        if let Idle::After { since, .. } = tid.select_mut(&mut self.idle) {
+            *since = now;
+        }
+    }
+
+    /// The first moment at which an agreement of the TIDs `of` was idle for as long as it may.
+    pub(crate) fn idle_until(&self, of: Priorities) -> Option<Instant> {
+        let until = |tid: WmmUserPriority| tid.select(&self.idle).until();
+        of.each().filter_map(until).min()
+    }
+
+    /// The TIDs of `of` whose agreements were idle at `now` for as long as they may.
+    pub(crate) fn idle(&self, of: Priorities, now: Instant) -> Priorities {
+        let over = |tid: &WmmUserPriority| {
+            let until = tid.select(&self.idle).until();
+            until.is_some_and(|until| until <= now)
+        };
+        of.each()
+            .filter(over)
+            .fold(Priorities::EMPTY, Priorities::with)
     }
 
     /// The peer answered: a BlockAckReq that it had not is owed again.
@@ -1550,6 +1622,15 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub fn agreement(&mut self, queue: QueueOf<I, COUNT>, window: TxWindow) {
         if let Some(linked) = self.linked_mut(queue.peer()) {
             *queue.tid().select_mut(&mut linked.link.windows) = Some(window);
+            linked.wants = linked.wants.without(queue.tid());
+            *queue.tid().select_mut(&mut linked.idle) = Idle::Never;
+        }
+    }
+
+    /// The agreement of `queue`, which begins at `now`, may be idle for so long.
+    pub(crate) fn idles(&mut self, queue: QueueOf<I, COUNT>, idle: Idleness, now: Instant) {
+        if let Some(linked) = self.linked_mut(queue.peer()) {
+            *queue.tid().select_mut(&mut linked.idle) = Idle::begins(idle, now);
         }
     }
 
@@ -1575,6 +1656,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         if tid.select_mut(&mut linked.link.windows).take().is_none() {
             return;
         }
+        *tid.select_mut(&mut linked.idle) = Idle::Never;
         let list = queue.id::<PEERS>().list();
         if port.queue(list).out.get() != 0 {
             *tid.select_mut(&mut linked.under) = Under::Ended;
@@ -1763,6 +1845,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &mut self,
         queue: QueueOf<I, COUNT>,
         ended: &Ended<A, B, D, PEERS>,
+        now: Instant,
         port: &mut P,
         events: &mut E,
     ) where
@@ -1781,6 +1864,9 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             && let Some(window) = tid.select_mut(&mut linked.link.windows)
         {
             window.newest = window.newest_with(*linked.given.at(queue.category()));
+        }
+        if ended.report.is_some() {
+            linked.block_ack_came(tid, now);
         }
         // The last chain of an agreement that ended is over.
         *tid.select_mut(&mut linked.under) = Under::Runs;
@@ -1910,7 +1996,7 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         let Settled::Data(ended) = ended else {
             return None;
         };
-        self.settled(QueueOf::alone(ended.queue), &ended, port, events);
+        self.settled(QueueOf::alone(ended.queue), &ended, now, port, events);
         Some(ended)
     }
 }

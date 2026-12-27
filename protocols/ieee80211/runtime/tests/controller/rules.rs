@@ -27,6 +27,8 @@ pub enum Asks {
     Links,
     Unlinks,
     Is(StationIs),
+    /// What the engine keeps until there is something to say.
+    Watches,
     Another,
 }
 
@@ -34,6 +36,7 @@ pub enum Asks {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EndOf {
     Is(FrameEnd),
+    Watched,
     Another,
 }
 
@@ -72,6 +75,8 @@ pub struct Rules {
     radio: Radio,
     /// The commands of the roles that did not end.
     out: usize,
+    /// A watch among them did not end: it may wait for as long as its link.
+    watches: bool,
     links: bool,
     sleep: Sleep,
     /// The commands of this turn: the radio's and the roles'.
@@ -101,6 +106,7 @@ impl Rules {
             tickets,
             radio: Radio::Off,
             out: 0,
+            watches: false,
             links: false,
             sleep: Sleep::Awake,
             seen: Seen::default(),
@@ -231,19 +237,24 @@ impl Rules {
                 }
                 self.sleep = Sleep::Says(is);
             }
+            Asks::Watches => self.watches = true,
             Asks::Another => {}
         }
     }
 
     pub fn role_ended(&mut self, came: EndOf) {
         self.out = self.out.checked_sub(1).expect("each end is of a command");
-        if let EndOf::Is(end) = came {
-            self.sleep = match self.sleep {
-                Sleep::Says(StationIs::Away) => Sleep::Told(end),
-                Sleep::Says(StationIs::Home) => Sleep::Awake,
-                // The link went, and the word with it.
-                other => other,
-            };
+        match came {
+            EndOf::Is(end) => {
+                self.sleep = match self.sleep {
+                    Sleep::Says(StationIs::Away) => Sleep::Told(end),
+                    Sleep::Says(StationIs::Home) => Sleep::Awake,
+                    // The link went, and the word with it.
+                    other => other,
+                };
+            }
+            EndOf::Watched => self.watches = false,
+            EndOf::Another => {}
         }
     }
 
@@ -251,7 +262,8 @@ impl Rules {
     pub fn rest(&self, runs: bool) {
         let on = matches!(self.radio, Radio::Runs | Radio::Moves(_));
         assert_eq!(on, runs, "C5 they differ of the radio: {self:?}");
-        assert_eq!(self.out, 0, "C5 a command did not end: {self:?}");
+        let watches = usize::from(self.watches && self.links);
+        assert_eq!(self.out, watches, "C5 a command did not end: {self:?}");
         if self.radio == Radio::Runs {
             assert!(
                 matches!(self.sleep, Sleep::Awake | Sleep::Told(FrameEnd::Delivered)),

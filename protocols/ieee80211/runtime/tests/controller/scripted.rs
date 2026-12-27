@@ -272,6 +272,7 @@ impl Scripted<'_, '_, '_, '_> {
             }
             StationWord::Ask(_) => EndWord::Asked(sent),
             StationWord::Agreement(..) => EndWord::Agreed(),
+            StationWord::Watch(_) => panic!("a station without agreements watches nothing"),
             StationWord::Link(room) => {
                 self.linked = runs;
                 // EAPOL is of a link: an access point repeats a Message 1 that came before it.

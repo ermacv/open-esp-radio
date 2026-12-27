@@ -216,27 +216,16 @@ Module map:
 
 - `machine`: the station, the types of its values (`StaTypes`) and its host slice tests
   beside the real arbiter;
-- `machine::block_ack`: which open Block Ack Action is the access point's to the station, and
-  whether the association admits agreements. Only those of a transmit agreement are the
+- `machine::block_ack`: which open Block Ack Action is the access point's to the station. Only those of a transmit agreement are the
   station's: the data engine takes the others and answers them;
-- `machine::tx_block_ack`: the station's transmit agreements
-  (`StaTxBlockAck`), one `TxBlockAckOriginator` of the eight TIDs, which the station makes in a
-  place of its own. The composition lends the policy, a `&'static StaTxBlockAckPolicy` that is checked where it is
-  made, in `StaConfig::tx_block_ack` (`None` negotiates nothing), and the agreements read it there. Each association
-  starts it afresh and admits agreements only with an HT access point of a
-  QoS BSS. Data of a TID (`Station::tx_traffic`) queues that TID's
-  negotiation; the station asks its engine to negotiate (`StationCommand::Ask`), which writes the
-  ADDBA Request from the TID's next number, and asks again for an unanswered or
-  unsent request after the policy's interval while attempts remain. A
-  refusal, spent attempts or a response outside the request (which owes a
-  DELBA) close the TID for the association. The access point's DELBA as the
-  recipient ends an agreement without an answer; an agreement without a BlockAck
-  (`Station::tx_block_ack`) for the
-  policy's inactivity, or for the Block Ack Timeout that the access point answered with when that is
-  shorter, ends with the station's DELBA (reason 39), and new
-  data negotiates again. The engine is told how every negotiation ended and when an agreement
-  does (`StationCommand::Agreement`), since the TID rests from the ask on. The window and the
-  BlockAckReqs that move it are the engine's;
+- `Negotiator` of `core/upper-mac`: the station's agreements for what it sends, in a place that the
+  station makes it in. The composition lends the policy, a `&'static TxBlockAckPolicy` that is checked
+  where it is made, in `StaConfig::tx_block_ack` (`None` negotiates nothing). Each association begins it
+  afresh, and one admits agreements with an HT access point of a QoS BSS alone. The station carries
+  its words: `StationCommand::Watch` as nothing else is owed, by whose end the engine says that a TID
+  wants an agreement or that one is idle; `StationCommand::Ask`, `StationCommand::Agreement` at every
+  end of a negotiation and of an agreement, and its own DELBA. The window and the BlockAckReqs that
+  move it are the engine's;
 - `machine::courier`: the station's commands to its engine: a ticket of each kind, the block of
   its frames and the places in which its link's facts and its keys cross, each here or on its way
   (`StationPermits`, below);

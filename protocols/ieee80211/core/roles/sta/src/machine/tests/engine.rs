@@ -381,6 +381,7 @@ impl Meeting<'_, '_> {
                 StationEnd::Is(ticket, end) => StationEnd::Is(ticket, end),
                 StationEnd::Asked(..)
                 | StationEnd::Agreed(_)
+                | StationEnd::Watched(..)
                 | StationEnd::Receives(..)
                 | StationEnd::Stopped(_)
                 | StationEnd::Returned(_)
@@ -445,6 +446,7 @@ impl DataEngine for Meeting<'_, '_> {
             StationCommand::Is(ticket, is, how) => StationCommand::Is(ticket, is, how),
             StationCommand::Ask(..)
             | StationCommand::Agreement(..)
+            | StationCommand::Watch(..)
             | StationCommand::Receive(..)
             | StationCommand::He(..)
             | StationCommand::Return(..)

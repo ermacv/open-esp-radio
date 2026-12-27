@@ -25,13 +25,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
-use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
@@ -284,13 +283,16 @@ pub enum LetGo {
     AsShown,
 }
 
-/// What becomes of a TID whose agreement was asked for.
+/// What a peer whose TIDs are watched has to say.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Agreed {
-    /// The peer granted this window.
-    Window(BlockAckWindow),
-    /// There is none, or it ended.
-    Nothing,
+pub enum Watched {
+    /// Data of these was laid and they have no agreement; a request would go now.
+    Wants(Priorities),
+    /// No BlockAck came of the agreements of these for as long as each may be idle. They stand until
+    /// their [`StationCommand::Agreement`].
+    Idle(Priorities),
+    /// The link ended, there was none, or the data does not flow.
+    Over,
 }
 
 /// What the engine is told of the station's link, in the place in which it crosses.
@@ -472,8 +474,8 @@ station_commands! {
         /// The frame came to this and what follows it is done. Here are a block for the next and
         /// the places of its keys.
         Frame (end: FrameEnd, block: B, rooms: EmptyRooms);
-    /// Ask the access point for an agreement. The TID is sent nothing until its
-    /// [`Self::Agreement`].
+    /// Ask the access point for an agreement. The TID is sent nothing from the moment on at which the
+    /// request may go until its [`Self::Agreement`].
     Ask ask (asked: AgreementAsk) ->
         /// The request came to this.
         Asked (end: FrameEnd);
@@ -482,6 +484,10 @@ station_commands! {
     Agreement agreement (tid: WmmUserPriority, agreed: Agreed) ->
         /// It is so.
         Agreed ();
+    /// Watch these TIDs: which wants an agreement, and whose is idle.
+    Watch watch (of: Priorities) ->
+        /// This is so.
+        Watched (what: Watched);
     /// The link is so. One that is made rests until its [`Self::Release`], and its place carries no
     /// link before: a controller that links again waited for the end of [`Self::Unlink`].
     Link link (room: LinkRoom<K>) ->
@@ -536,6 +542,7 @@ pub struct StationLane<T, B, K: 'static> {
     frame: FramePlace<TicketOf<kind::Frame, T>, B>,
     ask: Place<TicketOf<kind::Ask, T>>,
     agreement: Place<TicketOf<kind::Agreement, T>>,
+    watch: Place<TicketOf<kind::Watch, T>>,
     link: Place<(TicketOf<kind::Link, T>, Done, EmptyLinkRoom<K>)>,
     unlink: Place<TicketOf<kind::Unlink, T>>,
     release: Place<(TicketOf<kind::Release, T>, Released)>,
@@ -640,6 +647,7 @@ impl<T, B, K> StationLane<T, B, K> {
         matches!(self.frame, FramePlace::Free)
             && free(&self.ask)
             && free(&self.agreement)
+            && free(&self.watch)
             && free(&self.link)
             && free(&self.unlink)
             && free(&self.release)
@@ -706,6 +714,7 @@ impl<T, B, K: 'static> StationLane<T, B, K> {
             frame: FramePlace::Free,
             ask: Place::Free,
             agreement: Place::Free,
+            watch: Place::Free,
             link: Place::Free,
             unlink: Place::Free,
             release: Place::Free,
@@ -953,8 +962,14 @@ where
         }
         StationCommand::Agreement(ticket, tid, agreed) => {
             let whose = (PeerOf::ACCESS_POINT, tid);
+            let agreed = (agreed, turn.now);
             part(&mut engine.parts).agreed(turn.port, turn.events, whose, agreed);
             engine.parts.lane().agreement = Place::Taken(ticket);
+        }
+        StationCommand::Watch(ticket, of) => {
+            part(&mut engine.parts).watch(PeerOf::ACCESS_POINT, of);
+            engine.parts.lane().watch = Place::Taken(ticket);
+            return Rest::Event;
         }
         StationCommand::Link(ticket, room) => {
             let (done, rest) = told(engine, &room, turn);
@@ -1216,6 +1231,7 @@ where
     P::Denial: Copy,
 {
     let rest = follow_frame(engine, turn);
+    part(&mut engine.parts).watched(PeerOf::ACCESS_POINT, turn.now);
     let lane = engine.parts.lane();
     let ticket = match core::mem::replace(&mut lane.stop, StopPlace::Free) {
         StopPlace::Waits(ticket) if !lane.sends() => ticket,
@@ -1432,7 +1448,7 @@ pub(super) fn station_ends<
     let sent = station.given.at(LINE.widen()).ended();
     let asked = match station.asked {
         Asked::Ended(fate) => fate.into(),
-        Asked::Nothing | Asked::Rests(..) | Asked::Written(..) => STOPPED,
+        Asked::Nothing | Asked::Waits(..) | Asked::Written(..) => STOPPED,
     };
     let said = match station.says {
         Says::Ended(fate) => fate.into(),
@@ -1464,6 +1480,9 @@ pub(super) fn station_ends<
     }
     if let Some(ticket) = lane.agreement.give() {
         end(StationEnd::Agreed(ticket));
+    }
+    if let Some(ticket) = lane.watch.give() {
+        end(StationEnd::Watched(ticket, Watched::Over));
     }
     if let Some(ticket) = lane.unlink.give() {
         end(StationEnd::Unlinked(ticket));
@@ -1511,7 +1530,7 @@ where
     let station = part(&mut engine.parts);
     let asked = match station.asked {
         Asked::Ended(fate) => Some(fate),
-        Asked::Nothing | Asked::Rests(..) | Asked::Written(..) => None,
+        Asked::Nothing | Asked::Waits(..) | Asked::Written(..) => None,
     };
     let said = match station.says {
         Says::Ended(fate) => Some(fate),
@@ -1520,6 +1539,7 @@ where
     let linked = station.plane.linked(PeerOf::ACCESS_POINT);
     let link = linked.map(|linked| linked.kept.carriage.is());
     let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
+    let watched = station.says_watched(PeerOf::ACCESS_POINT, engine.data);
     let lane = engine.parts.lane();
     if let Some((ticket, done, room)) = lane.link.give() {
         return Some(StationEnd::Linked(ticket, done, room));
@@ -1546,6 +1566,11 @@ where
     }
     if let Some(ticket) = lane.agreement.give() {
         return Some(StationEnd::Agreed(ticket));
+    }
+    if let Some(what) = watched
+        && let Some(ticket) = lane.watch.give()
+    {
+        return Some(StationEnd::Watched(ticket, what));
     }
     if let Some(ticket) = lane.back.give() {
         return Some(StationEnd::Returned(ticket));

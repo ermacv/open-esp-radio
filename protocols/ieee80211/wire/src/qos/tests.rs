@@ -1,4 +1,4 @@
-use super::{Tid, WmmAccessCategory, WmmUserPriority};
+use super::{Priorities, Tid, WmmAccessCategory, WmmUserPriority};
 
 #[test]
 fn typed_user_priorities_map_to_the_four_standard_access_categories() {
@@ -49,4 +49,21 @@ fn a_tid_is_four_bits_and_selects_its_own_cell() {
         assert_eq!(priority.tid().get(), priority.value());
         assert_eq!(priority.tid().user_priority(), Some(priority));
     }
+}
+
+#[test]
+fn a_set_of_priorities_has_what_it_was_made_with() {
+    let set = Priorities::EMPTY
+        .with(WmmUserPriority::UP3)
+        .with(WmmUserPriority::UP0);
+    assert!(set.each().eq([WmmUserPriority::UP0, WmmUserPriority::UP3]));
+    assert!(!set.has(WmmUserPriority::UP7));
+    assert_eq!(Priorities::EMPTY.each().count(), 0);
+    let other = set.without(WmmUserPriority::UP0).with(WmmUserPriority::UP7);
+    assert!(
+        other
+            .each()
+            .eq([WmmUserPriority::UP3, WmmUserPriority::UP7])
+    );
+    assert!(set.both(other).each().eq([WmmUserPriority::UP3]));
 }

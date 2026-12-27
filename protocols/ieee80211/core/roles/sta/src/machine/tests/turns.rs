@@ -419,7 +419,7 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         use oer_protocols_ieee80211_wire::block_ack::frame::{
             AmsduSupport, BlockAckTimeout, BlockAckWindow,
         };
-        let whose = (world.station.epochs.current(), WmmUserPriority::UP0);
+        let whose = world.station.epochs.current();
         let ask = AgreementAsk {
             tid: WmmUserPriority::UP0,
             dialog_token: oer_protocols_ieee80211_wire::management::DialogToken::new(1),

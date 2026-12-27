@@ -8,11 +8,12 @@ use core::num::NonZeroU8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, InterfaceProtection, ManagementTxPlan, StationHe, StationReceive,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk, Idleness};
 use oer_protocols_ieee80211_wire::block_ack::frame::{AmsduSupport, BlockAckWindow};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec;
 
 pub(super) const UP0: WmmUserPriority = WmmUserPriority::UP0;
@@ -96,6 +97,7 @@ pub(super) fn ends<'id>(
             }
             StationEnd::Asked(_, end) => End::Asked(end),
             StationEnd::Agreed(_) => End::Agreed,
+            StationEnd::Watched(_, what) => End::Watched(what),
             StationEnd::Linked(_, done, _) => End::Linked(done),
             StationEnd::Unlinked(_) => End::Unlinked,
             StationEnd::Released(_, done) => End::Released(done),
@@ -115,6 +117,7 @@ pub(super) enum End {
     Frame(FrameEnd),
     Asked(FrameEnd),
     Agreed,
+    Watched(Watched),
     Linked(Done),
     Unlinked,
     Released(Done),
@@ -549,7 +552,7 @@ fn a_request_names_the_number_that_the_next_data_has() {
         let granted = StationCommand::Agreement(
             tickets().agreement,
             UP0,
-            Agreed::Window(BlockAckWindow::constant::<8>()),
+            Agreed::Window(BlockAckWindow::constant::<8>(), Idleness::Never),
         );
         let _ = engine.command(granted, &mut around.turn());
         assert_eq!(ends(engine, &mut around).0, [End::Agreed]);
@@ -558,6 +561,139 @@ fn a_request_names_the_number_that_the_next_data_has() {
             2
         );
         assert!(engine.parts.0.number_of(PeerOf::ACCESS_POINT).is_none());
+    });
+}
+
+/// A watch says which of its TIDs wants an agreement as their data is laid and a request may go: not of
+/// one that is not watched, and of a link that rests as it goes on.
+#[test]
+fn a_watch_says_which_tid_wants_an_agreement() {
+    on_open(|engine, mut around| {
+        let watched = Priorities::EMPTY.with(UP0).with(UP6);
+        let watch = StationCommand::Watch(tickets().watch, watched);
+        let _ = engine.command(watch, &mut around.turn());
+        around.net.offer(1, WmmUserPriority::UP5, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        answers(engine, &mut around, WmmAccessCategory::Video, Air::Ack);
+        assert!(ends(engine, &mut around).0.is_empty(), "nobody watches it");
+        around.net.offer(2, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        assert!(ends(engine, &mut around).0.is_empty(), "the link rests");
+        linked(&mut *engine, |peer| {
+            let _ = peer.release(&mut around.turn());
+        });
+        let wants = End::Watched(Watched::Wants(Priorities::EMPTY.with(UP0)));
+        assert_eq!(ends(engine, &mut around).0, [wants]);
+        // It is so until it has one.
+        let watch = StationCommand::Watch(tickets().watch, watched);
+        let _ = engine.command(watch, &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [wants]);
+    });
+}
+
+/// `tid` has an agreement that may be idle for so long, and is watched.
+fn watched_agreement<'id>(
+    engine: &mut Station<'_, 'id>,
+    around: &mut Beside<'id>,
+    tid: WmmUserPriority,
+    after: TimeUnits,
+) {
+    let asks = StationCommand::Ask(tickets().ask, ask(tid));
+    let _ = engine.command(asks, &mut around.turn());
+    answers(engine, around, VOICE, Air::Ack);
+    let window = Agreed::Window(BlockAckWindow::constant::<8>(), Idleness::After(after));
+    let granted = StationCommand::Agreement(tickets().agreement, tid, window);
+    let _ = engine.command(granted, &mut around.turn());
+    let watch = StationCommand::Watch(tickets().watch, Priorities::EMPTY.with(tid));
+    let _ = engine.command(watch, &mut around.turn());
+    assert_eq!(
+        ends(engine, around).0,
+        [End::Agreed, End::Asked(FrameEnd::Delivered)]
+    );
+}
+
+/// An agreement is idle from its beginning or from its last BlockAck on: at its time, which the engine
+/// names while it is watched, the watch says so.
+#[test]
+fn a_watch_says_which_agreement_is_idle() {
+    on_open(|engine, mut around| {
+        watched_agreement(engine, &mut around, UP0, TimeUnits::new(50));
+        let first = engine.deadline().unwrap();
+        around.micros = 20_000;
+        for id in 1..=3 {
+            around.net.offer(id, UP0, DESTINATION);
+        }
+        let _ = engine.offered(&mut around.turn());
+        while !laid(&around).is_empty() {
+            answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        let went = around.port.published().iter();
+        assert!(went.map(|went| went.frames.len()).any(|chain| chain > 1));
+        around.micros = first.as_micros();
+        let _ = engine.due(&mut around.turn());
+        assert!(ends(engine, &mut around).0.is_empty(), "a BlockAck came");
+        let next = engine.deadline().unwrap();
+        assert!(next.as_micros() >= 70_000);
+        around.micros = next.as_micros();
+        let _ = engine.due(&mut around.turn());
+        let idle = Watched::Idle(Priorities::EMPTY.with(UP0));
+        assert_eq!(ends(engine, &mut around).0, [End::Watched(idle)]);
+        assert_eq!(engine.deadline(), None, "it is said");
+    });
+}
+
+/// The BlockAck that answers a BlockAckReq is one of the agreement too.
+#[test]
+fn the_answer_to_a_block_ack_request_holds_an_agreement() {
+    on_open(|engine, mut around| {
+        watched_agreement(engine, &mut around, UP6, TimeUnits::new(u16::MAX));
+        let first = engine.deadline().unwrap();
+        let block = around.port.lend_block().unwrap();
+        let eapol = FrameClass::Eapol(UP6, PeerQos::Qos);
+        let _ = give(engine, &mut around, block, order(eapol, OPEN), 0xee);
+        for _ in 0..2 {
+            answers(engine, &mut around, VOICE, Air::NoAck);
+        }
+        assert_eq!(
+            ends(engine, &mut around).0,
+            [End::Frame(FrameEnd::NotAcknowledged)]
+        );
+        let went = around.port.published().last().unwrap();
+        let request = own(&went.frames[0]).map(|(_, own)| own);
+        assert_eq!(request, Some(Own::Request(6, 1)));
+        around.micros = 20_000;
+        answers(engine, &mut around, VOICE, Air::Ack);
+        around.micros = first.as_micros();
+        let _ = engine.due(&mut around.turn());
+        assert!(ends(engine, &mut around).0.is_empty());
+        assert!(engine.deadline().unwrap() > first);
+    });
+}
+
+/// A watch ends with what it watches: at once without a link or with the data stopped, else with its
+/// link.
+#[test]
+fn a_watch_is_over_with_its_link() {
+    let watch = || StationCommand::Watch(tickets().watch, Priorities::EMPTY.with(UP0));
+    let over = End::Watched(Watched::Over);
+    on_open(|engine, mut around| {
+        let _ = engine.command(watch(), &mut around.turn());
+        assert!(ends(engine, &mut around).0.is_empty());
+        let unlink = StationCommand::Unlink(tickets().unlink);
+        let _ = engine.command(unlink, &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [over, End::Unlinked]);
+        let _ = engine.command(watch(), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [over]);
+    });
+    on_open(|engine, mut around| {
+        let _ = engine.command(watch(), &mut around.turn());
+        let _ = stop_data!(engine, &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [over]);
+        let _ = engine.command(watch(), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [over]);
     });
 }
 
@@ -687,7 +823,7 @@ fn eapol_between_a_request_and_its_answer_is_passed() {
         let granted = StationCommand::Agreement(
             tickets().agreement,
             UP6,
-            Agreed::Window(BlockAckWindow::constant::<8>()),
+            Agreed::Window(BlockAckWindow::constant::<8>(), Idleness::Never),
         );
         let _ = engine.command(granted, &mut around.turn());
         assert_eq!(

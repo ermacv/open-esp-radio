@@ -37,62 +37,68 @@ fn a_request_for_a_receive_agreement_is_not_the_stations_to_answer() {
     });
 }
 
-/// The DELBA the station sends to end its own transmit agreement names it
-/// the originator, with the TID and the timeout's reason.
-#[test]
-fn the_station_s_own_delba_names_it_the_agreement_s_originator() {
-    for tid in WmmUserPriority::ALL {
-        let body = super::super::own_delba(tid);
-        assert_eq!(
-            parse_block_ack_action(&body),
-            Some(BlockAckAction::Delba {
-                tid: tid.tid(),
-                initiator:
-                    oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator,
-                reason: oer_protocols_ieee80211_wire::status::ReasonCode::TIMEOUT,
-            })
-        );
-    }
+/// The access point grants what `ask` asked for.
+fn granted(ask: AgreementAsk) -> std::vec::Vec<u8> {
+    let mut frame = std::vec![0_u8; 24];
+    frame[0] = 0xd0;
+    frame[4..10].copy_from_slice(&LOCAL);
+    frame[10..16].copy_from_slice(&BSSID);
+    frame[16..22].copy_from_slice(&BSSID);
+    let mut body = ask.body(SequenceNumber::ZERO);
+    // The Request's fields behind its token are the Response's behind the status.
+    body[1] = 1;
+    let (head, parameters) = body.split_at(3);
+    frame.extend_from_slice(head);
+    frame.extend_from_slice(&[0, 0]);
+    frame.extend_from_slice(&parameters[..4]);
+    frame
 }
 
-/// The station's agreement as the engine hears it: asked for, and its window once it is
-/// operational.
+/// The connected station gets an agreement of TID 0 at `now`.
+pub(super) fn agrees(world: &mut World<'_>, now: Instant) {
+    world.makes_agreements();
+    world.run(now);
+    world.watched(
+        now,
+        Watched::Wants(Priorities::EMPTY.with(WmmUserPriority::UP0)),
+    );
+    let ask = *world.asks.last().expect("it asks for one");
+    world.receive(now, &granted(ask));
+    world.run(now);
+}
+
+/// Data of a TID without an agreement has the station ask for one, and the engine hears of the window
+/// that the access point granted. Then it watches again.
 #[test]
 fn the_engine_is_asked_for_a_negotiation_and_hears_its_agreement() {
     installed(|mint| {
         let mut world = connected_world(mint);
-        let started = |world: &mut World<'_>, tx| {
-            world.makes_agreements(tx);
-            let State::Connected(connected) = &mut world.station.state else {
-                panic!("the world is connected");
-            };
-            connected.tx_block_ack = crate::machine::TxAgreements::Started;
-            world.link_actions.clear();
-            world.frames.clear();
-            world.run(at(40));
-        };
-        world.switches.on(Switch::HoldTransmissions);
-        started(
-            &mut world,
-            crate::machine::tx_block_ack::tests::negotiating(WmmUserPriority::UP5),
-        );
+        world.makes_agreements();
+        world.link_actions.clear();
+        world.frames.clear();
+        world.run(at(40));
+        let all = WmmUserPriority::ALL
+            .into_iter()
+            .fold(Priorities::EMPTY, Priorities::with);
+        assert_eq!(world.watch.as_ref().map(|(_, of)| *of), Some(all));
+        let up5 = Priorities::EMPTY.with(WmmUserPriority::UP5);
+        world.watched(at(41), Watched::Wants(up5));
         assert_eq!(world.link_actions, [LinkSeen::Ask(5)]);
-        let [ask] = &world.asks[..] else {
-            panic!("one ask");
-        };
-        assert_eq!(ask.tid, WmmUserPriority::UP5);
+        assert_eq!(world.asks[..].len(), 1);
         assert!(
             world.frames.is_empty(),
             "the request is the engine's to write"
         );
-        started(
-            &mut world,
-            crate::machine::tx_block_ack::tests::operational(),
+        assert!(world.watch.is_none(), "it is negotiated");
+        let ask = world.asks[0];
+        world.receive(at(42), &granted(ask));
+        world.run(at(42));
+        let window = Agreed::Window(
+            BlockAckWindow::constant::<32>(),
+            Idleness::After(oer_protocols_ieee80211_wire::tsf::TimeUnits::new(5_000)),
         );
-        assert!(world.link_actions.contains(&LinkSeen::Agreement(
-            0,
-            Agreed::Window(BlockAckWindow::constant::<32>())
-        )));
+        assert_eq!(world.link_actions[1..], [LinkSeen::Agreement(5, window)]);
+        assert_eq!(world.watch.as_ref().map(|(_, of)| *of), Some(all));
     });
 }
 
@@ -106,16 +112,12 @@ fn the_engine_hears_the_end_of_a_negotiation_that_came_to_nothing() {
     ] {
         installed(|mint| {
             let mut world = connected_world(mint);
-            world.makes_agreements(crate::machine::tx_block_ack::tests::negotiating(
-                WmmUserPriority::UP5,
-            ));
-            let State::Connected(connected) = &mut world.station.state else {
-                panic!("the world is connected");
-            };
-            connected.tx_block_ack = crate::machine::TxAgreements::Started;
+            world.makes_agreements();
             world.link_actions.clear();
-            world.outcomes.push_back(end);
             world.run(at(40));
+            world.outcomes.push_back(end);
+            let up5 = Priorities::EMPTY.with(WmmUserPriority::UP5);
+            world.watched(at(40), Watched::Wants(up5));
             let ended = LinkSeen::Agreement(5, Agreed::Nothing);
             if end == FrameEnd::Delivered {
                 assert_eq!(
@@ -125,12 +127,71 @@ fn the_engine_hears_the_end_of_a_negotiation_that_came_to_nothing() {
                 );
                 // Nobody answers.
                 let late = world.station.poll_deadline().unwrap();
+                assert_eq!(late, at(140));
                 world.input(late, StaInput::Tick);
                 world.run(late);
             }
-            assert_eq!(world.link_actions[..2], [LinkSeen::Ask(5), ended]);
+            assert_eq!(world.link_actions, [LinkSeen::Ask(5), ended]);
         });
     }
+}
+
+/// An idle agreement ends, the engine hears it, and the access point is told by one DELBA. A new
+/// watch says what comes next.
+#[test]
+fn an_idle_agreement_ends_with_a_delba() {
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        agrees(&mut world, at(40));
+        world.link_actions.clear();
+        world.frames.clear();
+        world.watched(
+            at(5_040),
+            Watched::Idle(Priorities::EMPTY.with(WmmUserPriority::UP0)),
+        );
+        world.run(at(5_041));
+        assert_eq!(
+            world.link_actions,
+            [LinkSeen::Agreement(0, Agreed::Nothing)]
+        );
+        let [delba] = &world.frames[..] else {
+            panic!("one DELBA");
+        };
+        assert_eq!(
+            parse_block_ack_action(&delba[24..]),
+            Some(BlockAckAction::Delba {
+                tid: Tid::constant::<0>(),
+                initiator:
+                    oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator,
+                reason: oer_protocols_ieee80211_wire::status::ReasonCode::END_BLOCK_ACK,
+            })
+        );
+        assert!(world.watch.is_some());
+    });
+}
+
+/// The end of a link ends its watch, and none is asked for behind it. A link of nothing to agree on is
+/// not watched at all.
+#[test]
+fn a_link_that_ends_is_watched_no_more() {
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        world.run(at(39));
+        assert!(world.watch.is_none(), "no policy, no agreements");
+        world.makes_agreements();
+        world.run(at(40));
+        world.watched(at(41), Watched::Over);
+        assert!(world.watch.is_none(), "the engine has no such link");
+    });
+    installed(|mint| {
+        let mut world = connected_world(mint);
+        world.makes_agreements();
+        world.run(at(40));
+        world.command(at(41), 2, StaCommand::Disconnect).unwrap();
+        world.run(at(41));
+        assert!(!world.station.is_connected());
+        assert!(world.watch.is_none());
+    });
 }
 
 /// An open Action is the access point's to this station by every address and by no Protected bit: one
@@ -176,34 +237,4 @@ fn an_open_action_is_the_link_s_by_each_of_its_fields() {
         other[octet] ^= bits;
         assert!(!taken(&other), "{octet}: {bits:#x}");
     }
-}
-
-/// A BlockAck of the access point's says that the agreement is not idle: its end is counted anew.
-#[test]
-fn a_block_ack_holds_an_agreement() {
-    installed(|mint| {
-        let mut world = connected_world(mint);
-        world.makes_agreements(crate::machine::tx_block_ack::tests::operational());
-        let State::Connected(connected) = &mut world.station.state else {
-            panic!("the world is connected");
-        };
-        connected.tx_block_ack = crate::machine::TxAgreements::Started;
-        world.run(at(40));
-        let idle = world.deadline().expect("the agreement may end");
-        world.station.tx_block_ack(WmmUserPriority::UP0, at(130));
-        world.run(idle);
-        assert!(
-            !world
-                .link_actions
-                .contains(&LinkSeen::Agreement(0, Agreed::Nothing))
-        );
-        let idle = world.deadline().expect("it may end later");
-        assert_eq!(idle, at(130).saturating_add(Duration::from_secs(5)));
-        world.run(idle);
-        assert!(
-            world
-                .link_actions
-                .contains(&LinkSeen::Agreement(0, Agreed::Nothing))
-        );
-    });
 }
