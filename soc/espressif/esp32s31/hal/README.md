@@ -35,7 +35,7 @@ controller; the image reaches them only as the hart's `PendLines` (hart
 0's in `Hardware`, hart 1's from its `LaunchPermit`), which gives the pend
 handle of a line fixed at build (`LinePend`) and nothing else: no clear,
 no index made at run time, no access to the part. Ordinary blocks are `peripherals::<block>`:
-`aes`, `analog_bus`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
+`aes`, `analog_bus`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
 `system_timer`, `timer_group`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the memory map's
@@ -148,17 +148,10 @@ write; neither reaches its group's reset. Group zero's alarm is a level task's t
 profiler's, and a T1 has no owner. Runtime startup also selects XTAL for TIMG1 T0 and opens its clock
 in group one's clock word, after the group's reset pulse, and closes T1's.
 
-`Hardware::cache_counters` owns the L1 cache's access counters of
-instruction buses 0 and 1 and data buses 0 and 1 (the enable/clear word,
-the overflow raw word and its clear strobes, every count, the L1 trace
-enable they count under) and a read-only
-observer of the configured cache and block sizes and the L2 bypass; no
-product owner uses them. Adoption writes nothing. `start` turns the L1
-trace on, stops every bus, clears the selected buses' counts and overflow
-bits, then enables the selection in one write that sets no clear lane;
-`snapshot` reads every count, then the overflow bits; `geometry`
-decodes the one-hot size words and adds the fixed L1 ways. The L2 counters'
-enables are debug-only in the vendor header and stay unclaimed.
+`Hardware::cache_counters` is the L1 cache's access counters, a device of the chip's cache block
+(`esp32s31/ip/cache`, `counters`), each field named by what the stand saw it count. No product owner
+uses them, and adoption writes nothing. The L2 counters' enables are debug-only in the vendor header
+and stay unclaimed.
 
 ## Platform clocks
 
