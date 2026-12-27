@@ -738,6 +738,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             channels,
             wide_channels: &[],
             dwell: Duration::from_millis(10),
+            scan_ends: ScanEnds::BehindTheLast,
             skipped_absences,
             access_point_margin: Decibels::new(6),
             supported_rates: Set::of_each([
@@ -3827,7 +3828,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
             rsn: select_association_rsn(&access_point, world.station.policy().unwrap()).unwrap(),
             access_point,
             erp: observation.erp,
-            channel: world.station.config.channels.channel(),
+            channel: world.station.config.channels.first.channel,
             phy: NegotiatedPhy::NonHt,
             step: JoinStep::Associate(
                 StaAssociationRuntime::new(
@@ -5152,6 +5153,7 @@ mod repeated_message3;
 mod restart;
 mod rights;
 mod sae;
+mod scan_order;
 mod switch;
 mod turns;
 

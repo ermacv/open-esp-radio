@@ -619,8 +619,9 @@ impl<C: InstanceChannel> Copy for ScanChannel<C> {}
 /// }
 /// ```
 pub struct ScanChannels<C: InstanceChannel> {
+    list: &'static [ScanChannel<C>],
+    /// The list's first, which is the proof that it has one.
     first: &'static ScanChannel<C>,
-    behind: &'static [ScanChannel<C>],
 }
 
 impl<C: InstanceChannel> Clone for ScanChannels<C> {
@@ -634,25 +635,30 @@ impl<C: InstanceChannel> Copy for ScanChannels<C> {}
 impl<C: InstanceChannel> ScanChannels<C> {
     /// The channels of `list`; `None` of an empty one.
     pub const fn new(list: &'static [ScanChannel<C>]) -> Option<Self> {
-        match list.split_first() {
-            Some((first, behind)) => Some(Self { first, behind }),
+        match list.first() {
+            Some(first) => Some(Self { list, first }),
             None => None,
         }
     }
 
-    /// The first.
-    const fn channel(self) -> C {
-        self.first.channel
+    fn iter(self) -> core::slice::Iter<'static, ScanChannel<C>> {
+        self.list.iter()
     }
+}
 
-    /// Those behind the first, when there are any.
-    const fn next(self) -> Option<Self> {
-        Self::new(self.behind)
-    }
-
-    fn iter(self) -> impl Iterator<Item = &'static ScanChannel<C>> + Clone {
-        core::iter::once(self.first).chain(self.behind)
-    }
+/// Where the scan of a connect ends. The application's choice: the library has none of its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScanEnds {
+    /// Behind the last channel: the best access point of all is joined.
+    BehindTheLast,
+    /// Behind the first channel where an access point that may be joined was heard at this level or
+    /// above it: the connect takes less time, and a better one on a later channel is not looked for.
+    ///
+    /// One whose level is not known ends nothing. Beside an access point of ours only one on its channel
+    /// does, so that no client of it loses its own for a join that would move it. The scan behind a
+    /// join that came to no link goes to the last channel all the same: it would find the one that
+    /// refused first again.
+    AtACandidate { from: Dbm },
 }
 
 /// What the station connects to and how.
@@ -669,6 +675,8 @@ pub struct StaConfig<C: InstanceChannel> {
     /// How long the scan listens on each channel, from the moment its
     /// receive rules are in place, within the visit's lease.
     pub dwell: Duration,
+    /// Where a connect's scan ends.
+    pub scan_ends: ScanEnds,
     /// The consecutive cancelled leases after which a scan ends with a
     /// partial result.
     pub skipped_absences: u8,
@@ -743,6 +751,7 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     /// sets the port's HE state again before authentication.
     he: bool,
     curve: CurveUse,
+    past: Past,
 }
 
 /// The places of a [`Station`] and its tables, made where they stay
@@ -1152,10 +1161,117 @@ enum State<T: StaTypes, C: InstanceChannel> {
     Finished(FinalNotice),
 }
 
+/// The channel that a scan visits, and what is left behind it.
+struct ScanVisit<C: InstanceChannel> {
+    channel: C,
+    /// What is left of the list behind the channels that were visited in its order.
+    left: &'static [ScanChannel<C>],
+    /// The primary channel that the scan began on, out of the list's order where the last link was
+    /// there: it is visited once.
+    began: Channel,
+}
+
+// Written out: a derive would ask `C` itself to be `Copy`.
+impl<C: InstanceChannel> Clone for ScanVisit<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: InstanceChannel> Copy for ScanVisit<C> {}
+
+impl<C: InstanceChannel> ScanVisit<C> {
+    /// The first of `channels`, and the others behind it in their order.
+    fn first(channels: ScanChannels<C>) -> Self {
+        Self::beginning(channels.first.channel, channels)
+    }
+
+    /// The one of `channels` that the last link was on, and the others behind it in their order;
+    /// their first where no link was, or on none of them.
+    fn from(channels: ScanChannels<C>, linked: LinkedOn) -> Self {
+        let on = channels
+            .iter()
+            .find(|scanned| linked.is_on(scanned.channel.channel()));
+        Self::beginning(on.unwrap_or(channels.first).channel, channels)
+    }
+
+    fn beginning(channel: C, channels: ScanChannels<C>) -> Self {
+        Self {
+            channel,
+            left: channels.list,
+            began: channel.channel().primary(),
+        }
+    }
+
+    /// The next one, when there is any.
+    fn next(self) -> Option<Self> {
+        let mut left = self.left;
+        while let Some((scanned, behind)) = left.split_first() {
+            left = behind;
+            if scanned.channel.channel().primary() != self.began {
+                return Some(Self {
+                    channel: scanned.channel,
+                    left,
+                    ..self
+                });
+            }
+        }
+        None
+    }
+}
+
+/// Where the station's last link was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LinkedOn {
+    /// It had none to this network.
+    Nowhere,
+    On(Channel),
+}
+
+impl LinkedOn {
+    /// Whether it was on `channel`, as wide as either may be.
+    fn is_on(self, channel: Channel) -> bool {
+        match self {
+            Self::Nowhere => false,
+            Self::On(linked) => linked.primary() == channel.primary(),
+        }
+    }
+}
+
+/// What the station keeps of its connects to the network of its profile.
+struct Past {
+    linked: LinkedOn,
+    last_join: LastJoin,
+}
+
+/// What the last join came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum LastJoin {
+    /// A link, or there was no join yet.
+    Linked,
+    /// No link, or none yet.
+    NoLink,
+}
+
+impl Past {
+    /// Of a network that was not joined yet.
+    const NONE: Self = Self {
+        linked: LinkedOn::Nowhere,
+        last_join: LastJoin::Linked,
+    };
+
+    /// A link stands on `channel`.
+    const fn linked(&mut self, channel: Channel) {
+        *self = Self {
+            linked: LinkedOn::On(channel),
+            last_join: LastJoin::Linked,
+        };
+    }
+}
+
 /// A visit of one scan channel.
 struct Scan<C: InstanceChannel> {
-    /// The channel, and those that are visited behind it.
-    visit: ScanChannels<C>,
+    visit: ScanVisit<C>,
     /// Consecutive cancelled leases.
     skipped: u8,
     step: ScanStep,
@@ -1195,6 +1311,19 @@ struct Candidate<C: InstanceChannel> {
     rsn: SelectedRsn,
     channel: C,
     phy: NegotiatedPhy,
+}
+
+impl<C: InstanceChannel> Candidate<C> {
+    /// Its join.
+    fn join<T: StaTypes>(self) -> Change<T, C> {
+        Change::Join(NewJoin {
+            access_point: self.observation.record,
+            erp: self.observation.erp,
+            rsn: self.rsn,
+            channel: self.channel,
+            phy: self.phy,
+        })
+    }
 }
 
 /// A join that begins: the access point and what was decided with it. It has no step
@@ -2156,8 +2285,7 @@ enum Rekey {
 
 /// A connected station's background scan: one visit per channel.
 struct Background<C: InstanceChannel> {
-    /// The channel, and those that are visited behind it.
-    visit: ScanChannels<C>,
+    visit: ScanVisit<C>,
     skipped: u8,
     step: BackgroundStep,
 }
@@ -2559,6 +2687,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     link: LinkCustody::None,
                     he: false,
                     curve: CurveUse::None,
+                    past: Past::NONE,
                 },
             ),
             credits,
@@ -2755,6 +2884,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         if let Some(previous) = self.profile.replace(profile) {
             self.pmksa.forget_context(&previous.ssid);
         }
+        self.past = Past::NONE;
         Ok(())
     }
 
@@ -3118,6 +3248,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 link: &mut self.link,
                 he: &mut self.he,
                 curve: &mut self.curve,
+                past: &mut self.past,
             },
             &mut self.state,
         ))
@@ -3150,6 +3281,7 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     he: &'s mut bool,
     /// Whether an operation outlived its exchange.
     curve: &'s mut CurveUse,
+    past: &'s mut Past,
 }
 
 impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id, T, C> {
@@ -3159,6 +3291,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn change(&mut self, state: &mut State<T, C>, change: Change<T, C>) {
         if !matches!(change, Change::Keep) && state.computes() {
             *self.curve = CurveUse::Abandoned;
+        }
+        if let Change::Join(_) = &change {
+            self.past.last_join = LastJoin::NoLink;
         }
         if let Change::Leave { reason, .. } = &change
             && reason.forgets_the_key()
@@ -3217,7 +3352,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         ConnectStep::ScanListen
                     }
                 },
-                Some(scan.visit.channel().channel()),
+                Some(scan.visit.channel.channel()),
             ),
             State::Join(join) => (
                 match join.step {
@@ -3401,6 +3536,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     State::Connected(connected) => {
                         connected.channel = channel;
                         connected.moves = Moves::Arrived;
+                        self.past.linked(channel.channel());
                     }
                     State::Idle
                     | State::Scan(_)
@@ -3464,7 +3600,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
             }
             // The visit's listening is over: the next channel.
-            State::Scan(scan) => self.visit(scan.visit.next(), 0, scan.access_point),
+            State::Scan(scan) => self.visited(scan.visit, scan.access_point),
             State::Leave(leave) if leave.step == LeaveStep::AwaitEnd => {
                 Change::Report(leave.reason)
             }
@@ -3496,7 +3632,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (State::Idle | State::Report(_), Done::Command(StaCommand::Connect)) => {
                 self.epochs.begin();
                 self.scan.clear();
-                self.visit(Some(self.config.channels), 0, None)
+                let first = ScanVisit::from(self.config.channels, self.past.linked);
+                self.visit(Some(first), 0, None)
             }
             (State::Connected(connected), Done::Command(StaCommand::Disconnect)) => {
                 leave_connected(
@@ -3521,7 +3658,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
                 self.scan.clear();
                 connected.background = Some(Background {
-                    visit: self.config.channels,
+                    visit: ScanVisit::first(self.config.channels),
                     skipped: 0,
                     step: BackgroundStep::NeedAbsence,
                 });
@@ -3837,10 +3974,34 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         self.commands.scan_ends(interrupted);
     }
 
+    /// What follows the visit `visit`, whose listening is over: the join of a candidate that ends the scan, or
+    /// the next channel.
+    fn visited(&mut self, visit: ScanVisit<C>, access_point: Option<C>) -> Change<T, C> {
+        if self.ends_early(access_point)
+            && let Some(best) = self.best(access_point)
+        {
+            return best.join();
+        }
+        self.visit(visit.next(), 0, access_point)
+    }
+
+    /// Whether a candidate that was heard ends the scan ([`ScanEnds::AtACandidate`]).
+    fn ends_early(&self, access_point: Option<C>) -> bool {
+        let ScanEnds::AtACandidate { from } = self.config.scan_ends else {
+            return false;
+        };
+        let beside = access_point.map(|channel| channel.channel().primary());
+        self.past.last_join == LastJoin::Linked
+            && self.decided().filter_map(Result::ok).any(|candidate| {
+                candidate.observation.rssi.is_some_and(|rssi| rssi >= from)
+                    && beside.is_none_or(|beside| beside == candidate.observation.channel)
+            })
+    }
+
     /// The scan's visit of a channel, or its end behind the last.
     fn visit(
         &mut self,
-        visit: Option<ScanChannels<C>>,
+        visit: Option<ScanVisit<C>>,
         skipped: u8,
         access_point: Option<C>,
     ) -> Change<T, C> {
@@ -3855,65 +4016,46 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
     }
 
-    /// The join of the best access point of the network the scan found:
-    /// the strongest, unless one on the channel of the access point beside
-    /// the station is within the margin of it.
-    fn select(&mut self, scan: ScanCoverage, access_point_channel: Option<C>) -> Change<T, C> {
+    /// The network's access points that were heard: those of its SSID and of a security selection that the
+    /// station's policy admits, on a channel that the station scans. Each with the decision taken once
+    /// from its scan record: how it is joined, or why it is no candidate.
+    fn decided(&self) -> impl Iterator<Item = Result<Candidate<C>, NotNegotiated>> {
         let StaProfile {
             ssid, phy: request, ..
         } = self.profile;
         let policy = self.policy();
         let channels = self.config.channels;
         let wide = self.config.wide_channels;
-        // A network's access points: its SSID and a security selection the
-        // station's policy admits, on a channel the station scans.
-        let network = || {
-            (*self.scan).observations().filter_map(move |observation| {
-                if observation.record.ssid_bytes() != ssid {
-                    return None;
-                }
-                let rsn = select_association_rsn(&observation.record, policy).ok()?;
-                let scanned = channels
-                    .iter()
-                    .copied()
-                    .find(|scanned| scanned.channel.channel().primary() == observation.channel)?;
-                Some((observation, rsn, scanned))
-            })
-        };
-        // Its candidates: those that offer a format the request admits, with
-        // the decision taken once from their scan records.
-        let decided = || {
-            network().map(move |(observation, rsn, scanned)| {
-                negotiate(
-                    request,
-                    scanned.he_power,
-                    &observation.record,
-                    wide,
-                    scanned.channel,
-                )
-                .map(|(channel, phy)| Candidate {
-                    observation: *observation,
-                    rsn,
-                    channel,
-                    phy,
-                })
-            })
-        };
-        let candidates = || decided().filter_map(Result::ok);
-        let Some(strongest) = candidates().max_by_key(|candidate| candidate.observation.rssi)
-        else {
-            // Nobody was taken: the most telling of their refusals, if any.
-            let refusals = || decided().filter_map(Result::err);
-            let reason =
-                if refusals().any(|refusal| refusal == NotNegotiated::HeWithoutHtCapabilities) {
-                    StaDisconnectReason::HeWithoutHtCapabilities { scan }
-                } else if refusals().next().is_some() {
-                    StaDisconnectReason::NoAdmittedFormat { scan }
-                } else {
-                    StaDisconnectReason::NotFound { scan }
-                };
-            return leave_unkeyed(reason);
-        };
+        (*self.scan).observations().filter_map(move |observation| {
+            if observation.record.ssid_bytes() != ssid {
+                return None;
+            }
+            let rsn = select_association_rsn(&observation.record, policy).ok()?;
+            let scanned = channels
+                .iter()
+                .copied()
+                .find(|scanned| scanned.channel.channel().primary() == observation.channel)?;
+            let joins = negotiate(
+                request,
+                scanned.he_power,
+                &observation.record,
+                wide,
+                scanned.channel,
+            );
+            Some(joins.map(|(channel, phy)| Candidate {
+                observation: *observation,
+                rsn,
+                channel,
+                phy,
+            }))
+        })
+    }
+
+    /// The best of the candidates: the strongest, unless one on the channel of the access point beside
+    /// the station is within the margin of it.
+    fn best(&self, access_point_channel: Option<C>) -> Option<Candidate<C>> {
+        let candidates = || self.decided().filter_map(Result::ok);
+        let strongest = candidates().max_by_key(|candidate| candidate.observation.rssi)?;
         // Within the margin of the strongest: a known level no more than the
         // margin below it; an unknown level only beside an unknown strongest.
         let margin = self.config.access_point_margin;
@@ -3928,20 +4070,25 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 .filter(|candidate| within_margin(candidate.observation.rssi))
                 .max_by_key(|candidate| candidate.observation.rssi)
         });
-        let Candidate {
-            observation: selected,
-            rsn,
-            channel,
-            phy,
-        } = beside.unwrap_or(strongest);
-        let access_point = selected.record;
-        Change::Join(NewJoin {
-            access_point,
-            erp: selected.erp,
-            rsn,
-            channel,
-            phy,
-        })
+        Some(beside.unwrap_or(strongest))
+    }
+
+    /// The join of the best candidate that the scan found ([`Self::best`]), or why there is none.
+    fn select(&mut self, scan: ScanCoverage, access_point_channel: Option<C>) -> Change<T, C> {
+        if let Some(best) = self.best(access_point_channel) {
+            return best.join();
+        }
+        // Nobody was taken: the most telling of their refusals, if any.
+        let refusals = || self.decided().filter_map(Result::err);
+        let reason = if refusals().any(|refusal| refusal == NotNegotiated::HeWithoutHtCapabilities)
+        {
+            StaDisconnectReason::HeWithoutHtCapabilities { scan }
+        } else if refusals().next().is_some() {
+            StaDisconnectReason::NoAdmittedFormat { scan }
+        } else {
+            StaDisconnectReason::NotFound { scan }
+        };
+        leave_unkeyed(reason)
     }
 
     fn begin_authentication(
@@ -4503,16 +4650,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         }
                         // Its end was told before.
                         Gives::Home => {
-                            let next = scan.visit.next();
-                            let access_point = scan.access_point;
                             return (
-                                self.visit(next, 0, access_point),
+                                self.visited(scan.visit, scan.access_point),
                                 ActionProgress::Transition,
                             );
                         }
                     },
                     ScanStep::NeedLease => {
-                        let channel = scan.visit.channel();
+                        let channel = scan.visit.channel;
                         match self.lease.visit(arbiter, now, (channel, self.config.dwell)) {
                             Asked::Granted(access_point) => {
                                 scan.access_point = access_point;
@@ -4539,7 +4684,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         owed
                     }
                     ScanStep::NeedProbe { until } => {
-                        let probe = scan.visit.channel().active().map(|channel| {
+                        let probe = scan.visit.channel.active().map(|channel| {
                             self.encode_probe(
                                 Asks::Everybody(channel),
                                 None,
@@ -4945,6 +5090,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Standing::Reports = connected.standing {
             connected.standing =
                 Standing::Stands(LinkWatch::begin(now, &self.config.policy.values().link));
+            self.past.linked(connected.channel.channel());
             arbiter.upstream(now, UpstreamFact::Connected(connected.channel));
         }
         // Each source in its own place, in order: an empty one moves no
@@ -5484,12 +5630,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let step = background.step;
             background.step = match step {
                 // The network's own channel: no absence.
-                BackgroundStep::NeedAbsence if background.visit.channel() == home => {
+                BackgroundStep::NeedAbsence if background.visit.channel == home => {
                     owed = self.configure(bss_rules(bssid, Rules::<C::Caps>::WIDENED, protection));
                     behind(&owed, step, BackgroundStep::AwaitWidened)
                 }
                 BackgroundStep::NeedAbsence => {
-                    let listens = (background.visit.channel(), self.config.dwell);
+                    let listens = (background.visit.channel, self.config.dwell);
                     background.step = match self.absence.ask(arbiter, now, listens, self.lease) {
                         Asked::Granted(()) => BackgroundStep::NeedSleep,
                         Asked::Refused(NotThere) => BackgroundStep::AwaitLinkEnd,
@@ -5513,7 +5659,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let until = back.unwrap_or_else(|| now.saturating_add(self.config.dwell));
                     match self.probe(
                         &mut connected.transmission,
-                        (background.visit.channel(), link),
+                        (background.visit.channel, link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -5537,7 +5683,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 {
                     match self.probe(
                         &mut connected.transmission,
-                        (background.visit.channel(), link),
+                        (background.visit.channel, link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
