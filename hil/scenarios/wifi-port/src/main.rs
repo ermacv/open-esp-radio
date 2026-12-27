@@ -181,9 +181,10 @@ const BEACONS_HEARD: u16 = 8;
 const LOADED: Duration = Duration::from_secs(4);
 const LOADED_DUE: u64 = 35;
 /// How much later a beacon may go in the mean than one of an access point that sends nothing, in
-/// microseconds: a frame of voice of some 2.2 ms at 1 Mb/s, an aggregate of at most sixteen frames of
-/// some 0.31 ms each at HT MCS 0, each with its answer. The latest of each row is a measure alone: the
-/// stand's neighbours use the channel too.
+/// microseconds: a frame of voice of some 2.2 ms at 1 Mb/s, an aggregate of the window's sixteen frames
+/// of some 0.31 ms each at HT MCS 0, each with its answer. The probe lends buffers for five of them,
+/// so the second is loose. The latest of each row is a measure alone: the stand's neighbours use the
+/// channel too.
 const LATER_BY_VOICE: u32 = 2_700;
 const LATER_BY_AGGREGATES: u32 = 5_500;
 /// A pause behind a stop, far above the time that the probe's RF stays open with nobody needing it,

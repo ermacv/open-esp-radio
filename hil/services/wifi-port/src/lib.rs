@@ -10,6 +10,8 @@
 //! chain settled after its own end was counted is [`Settled::by_interrupt`], one settled by another
 //! look at the port is [`Settled::otherwise`].
 
+use core::num::NonZeroU64;
+
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -663,8 +665,8 @@ impl Beacons {
         }
         self.heard = self.heard.saturating_add(1);
         // Less than the interval, so it fits.
-        let late =
-            u32::try_from(micros.rem_euclid(const { BEACON_MICROS as u64 })).unwrap_or(u32::MAX);
+        let late = micros % const { NonZeroU64::new(BEACON_MICROS as u64).unwrap() };
+        let late = u32::try_from(late).unwrap_or(u32::MAX);
         self.late = Some(widened(self.late, late));
         self.late_sum = self.late_sum.saturating_add(late);
         // The place of its millisecond, or the last one.
