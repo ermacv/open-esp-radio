@@ -24,9 +24,13 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use super::keys::PeerKey;
 use super::part::BothAddresses;
-use super::{Carriage, Carrying, GroupKey, HeldEapol, Kept, NamedBss, Readers, Retrieval, Sleep};
+use super::{
+    Carriage, Carrying, GroupKey, HeldFor, Kept, NamedBss, Readers, Retrieval, Silence, Sleep,
+};
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
+use oer_protocols_ieee80211_contracts_lower_mac::RxMetadata;
+use oer_protocols_ieee80211_wire::channel::Channel;
 
 /// The linked peers of an interface, as a receive round reads them.
 pub(super) struct Senders<
@@ -62,7 +66,7 @@ impl HeldData {
         match (carriage, I::ROLE, protection) {
             (
                 Carriage::Held {
-                    eapol: HeldEapol::Came(came),
+                    waits: HeldFor::Came(came),
                     ..
                 },
                 VifRole::AccessPoint,
@@ -70,7 +74,7 @@ impl HeldData {
             ) => Self::Kept(came),
             (
                 Carriage::Held {
-                    eapol: HeldEapol::Went,
+                    waits: HeldFor::Went,
                     ..
                 },
                 VifRole::Station,
@@ -412,10 +416,19 @@ where
         })
     }
 
-    /// What a frame says of a client, beside its own way: a station has none.
-    pub(super) fn heard<M>(&mut self, view: &Received<'_, M>, now: Instant) -> Option<Hears> {
+    /// What a frame says of its sender, beside its own way: of a client where it is, and of a station's
+    /// access point that it is on the channel `on`, where the port stands.
+    pub(super) fn heard<M: RxMetadata>(
+        &mut self,
+        view: &Received<'_, M>,
+        on: Channel,
+        now: Instant,
+    ) -> Option<Hears> {
         if I::ROLE == VifRole::Station {
-            return None;
+            let (_, linked) = self.plane.at_mut(view.head.header()?.transmitter)?;
+            // One that came before the move says nothing of the new channel.
+            let here = on.carries(view.meta.common().channel);
+            return (here && linked.is_over(Silence::Unheard, now)).then_some(Hears::Goes);
         }
         let own = self.at.own();
         let header = match view.head {
@@ -478,9 +491,9 @@ where
     }
 }
 
-/// What a frame says of a client beside its own way.
+/// What a frame says of its sender beside its own way.
 pub(super) enum Hears {
-    /// It woke, or polled: something of its may go.
+    /// It woke, or polled, or our access point is where the station went: something may go.
     Goes,
     /// Data or a PS-Poll came from an address that has no link.
     Stranger(IndividualAddress),

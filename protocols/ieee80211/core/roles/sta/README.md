@@ -244,6 +244,7 @@ Module map:
   |---|---|
   | `Link`, with what the engine knows of the link | it associated, before any key; the link is held, and protected as its network is |
   | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it. Behind one that nobody acknowledged, `LetGo::AsShown`: its end says that the access point has the message all the same, and the station is connected |
+  | `Rest`, and `Release` from rest | its network leaves its channel and asked for silence until then; and that time came |
   | `Is` | it goes to another channel, and is back: the engine writes the Nulls, and the link's data rests between them |
   | `Link`, with the network's rules of the air alone (`LinkFacts::Follows`) | the access point's beacons announce others |
   | `Unlink` | it left. A protected Deauthentication ends the link itself, however it ends |
@@ -374,6 +375,15 @@ first one is told to the arbiter (`UpstreamFact::SwitchAnnounced`), which moves 
 that names another primary channel than the station's was sent there: it says that the network went, and not that
 it is here. The target is one of the configuration's channels, at 40 MHz one of its wide ones and else its primary
 at 20 MHz. Where the station may not go it stays and no beacon ends its link: the silence does.
+
+**The station is silent around that move.** Where the announcement asks its stations to stop transmitting nothing of
+theirs may go until the switch (IEEE Std 802.11-2024, 11.8.9). The station tells its engine to rest, and at the time
+that the announcement named, always, that this is over, whatever came of the move: a forged one is as good as it says
+and no longer. Behind the port's move the engine is silent by itself until it hears the access point there (11.8.8.2),
+and so is the station (`Moves::Arrived`). A frame that came before the move is no sign of it. While nothing may go the
+station gives its engine no frame, since one would only end by its time; what it owes, a scan's word or an answer, goes
+behind the silence. The watch over the link sends no probe and counts on, so an access point that is not heard is lost at
+the same time as else.
 
 The interface configuration carries `OwnAddress`; an Open Authentication
 request takes it separately from the peer's `Bssid`. Both wrap the MAC
@@ -655,7 +665,4 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.
-- **The station is not silent around a move of its network.** An announcement may ask that nobody sends until the
-  switch, and none may then (IEEE Std 802.11-2024, 11.8.9). On the new channel nothing should go before the access
-  point is heard there, where it named the longest time that its switch takes (11.8.8.2). The station's data and its own frames go on in both.
 - **A switch is read from beacons alone**, not from the Action frames that announce it too.

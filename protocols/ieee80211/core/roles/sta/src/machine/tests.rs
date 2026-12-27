@@ -385,6 +385,9 @@ enum PortMoves<C> {
 #[derive(Debug, Eq, PartialEq)]
 enum Seen {
     Retune(u8),
+    /// The engine was told to rest, and that this is over.
+    Rests,
+    RestOver,
     Configure(&'static str),
     Transmit {
         subtype: u16,
@@ -1039,6 +1042,14 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 self.releases();
                 StationEnd::Released(ticket, Done::Done)
             }
+            StationCommand::Rest(ticket) => {
+                self.seen.push(Seen::Rests);
+                StationEnd::Rested(ticket, Done::Done)
+            }
+            StationCommand::Release(ticket, LetGo::FromRest) => {
+                self.seen.push(Seen::RestOver);
+                StationEnd::Released(ticket, Done::Done)
+            }
             StationCommand::Release(ticket, LetGo::AsShown) => {
                 self.awaits_opening = Some(ticket);
                 return;
@@ -1556,7 +1567,13 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     }
 
     fn receive(&mut self, now: Instant, frame: &[u8]) {
+        self.receive_on(now, frame, self.port.on.channel());
+    }
+
+    /// The same of a frame that came while the port stood on `on`.
+    fn receive_on(&mut self, now: Instant, frame: &[u8], on: Channel) {
         let mut meta = meta();
+        meta.channel = on;
         if self.rssi != i8::MIN {
             meta.rssi_dbm = RxEvidence::HardwareObserved(
                 oer_protocols_ieee80211_wire::power::Dbm::new(self.rssi),

@@ -14,7 +14,8 @@
 //! - `C6`: the engine names no moment that has passed;
 //! - `C7`: on a held link no frame of the engine's own goes, and the controller's do;
 //! - `C8`: a stop ends by its frame's time and its peer's silence alone, a shut gate or a held link
-//!   notwithstanding: last of all commands, with nothing of the station's in the port.
+//!   notwithstanding: last of all commands, with nothing of the station's in the port;
+//! - `C9`: from the word that it rests to its release or its link's end nothing of the station's goes.
 
 use super::commanded::{ask, give, link_without_qos, order, tickets};
 use super::receive::{protected_action, protecting_over_qos};
@@ -42,6 +43,7 @@ enum Move {
     TimePasses,
     Unlinks,
     Holds,
+    Rests,
     Releases,
     Stops,
 }
@@ -56,6 +58,7 @@ enum Fact {
     NotAcknowledged,
     GivenWentOnAHeldLink,
     OwnWentWithTheRelease,
+    AllWentWithTheRelease,
 }
 
 /// What of the moves a search has.
@@ -69,6 +72,7 @@ struct Shape {
     is_asked: bool,
     shuts: bool,
     holds: bool,
+    rests: bool,
     qos: PeerQos,
 }
 
@@ -115,6 +119,8 @@ enum Asking {
 enum Holding {
     NotYet,
     Held,
+    /// The station is silent.
+    Silent,
     Released,
 }
 
@@ -155,6 +161,7 @@ impl World<'_, '_> {
             is_asked,
             shuts,
             holds,
+            rests,
             qos: _,
         } = self.shape;
         let mut moves = Vec::new();
@@ -203,7 +210,8 @@ impl World<'_, '_> {
             moves.push(Move::Unlinks);
             match self.link {
                 Holding::NotYet if holds => moves.push(Move::Holds),
-                Holding::Held => moves.push(Move::Releases),
+                Holding::NotYet if rests => moves.push(Move::Rests),
+                Holding::Held | Holding::Silent => moves.push(Move::Releases),
                 Holding::NotYet | Holding::Released => {}
             }
         }
@@ -302,6 +310,18 @@ impl World<'_, '_> {
                     let _ = peer.hold(&mut around.turn());
                 });
             }
+            Move::Rests => {
+                self.link = Holding::Silent;
+                self.commands(StationCommand::Rest(tickets().rest));
+            }
+            Move::Releases if self.link == Holding::Silent => {
+                self.link = Holding::Released;
+                let waited = self.frames != 0 && self.ask == Asking::Rests;
+                self.commands(StationCommand::Release(tickets().release, LetGo::FromRest));
+                if waited && self.around.port.published().len() > self.read {
+                    self.reached.push(Fact::AllWentWithTheRelease);
+                }
+            }
             Move::Releases => {
                 self.link = Holding::Released;
                 let around = &mut self.around;
@@ -393,6 +413,9 @@ impl World<'_, '_> {
             .map(|went| went.frames.clone())
             .collect();
         self.read = self.around.port.published().len();
+        if self.link == Holding::Silent && self.linked && !chains.is_empty() {
+            self.problems.push("C9 a silent station sends");
+        }
         for chain in chains {
             if chain.len() > 1 && chain.iter().any(|mpdu| mpdu.ends_with(&[0xee; 3])) {
                 self.problems.push("C4 EAPOL went in an aggregate");
@@ -457,7 +480,7 @@ impl World<'_, '_> {
             self.problems
                 .push("C2 a frame outlives its time and its peer's silence");
         }
-        if self.link == Holding::Held && self.linked {
+        if matches!(self.link, Holding::Held | Holding::Silent) && self.linked {
             // What rests with the link ends behind its release.
             self.apply(Move::Releases);
             self.lets_end();
@@ -564,6 +587,7 @@ fn search_every_order_of_a_stations_frames() {
         is_asked: false,
         shuts: true,
         holds: false,
+        rests: false,
         qos: PeerQos::Qos,
     };
     let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
@@ -582,6 +606,7 @@ fn search_every_order_of_an_agreement_beside_eapol() {
         is_asked: false,
         shuts: false,
         holds: false,
+        rests: false,
         qos: PeerQos::Qos,
     };
     let must = [
@@ -605,6 +630,7 @@ fn search_every_order_of_the_two_writers() {
         is_asked: true,
         shuts: true,
         holds: true,
+        rests: false,
         qos: PeerQos::Qos,
     };
     let must = [
@@ -630,10 +656,44 @@ fn search_every_order_of_eapol_that_waits() {
             is_asked: false,
             shuts: true,
             holds: true,
+            rests: false,
             qos,
         };
         let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
         let replay = |path: &[Move]| replay(shape, path);
         search("EAPOL that waits", 20_000, &must, replay);
+    }
+}
+
+/// A station that is told to rest, before and behind the word: the two writers of its own list, and the
+/// network's data beside a frame of its controller's.
+#[test]
+fn search_every_order_of_a_silence() {
+    let writers = Shape {
+        management: true,
+        eapol: false,
+        asks: true,
+        offers: 0,
+        is_asked: true,
+        shuts: false,
+        holds: false,
+        rests: true,
+        qos: PeerQos::Qos,
+    };
+    let data = Shape {
+        management: false,
+        eapol: true,
+        asks: false,
+        offers: 2,
+        is_asked: false,
+        ..writers
+    };
+    let ends = [Fact::NotSent, Fact::NotAcknowledged];
+    for (shape, must) in [
+        (writers, &[Fact::AllWentWithTheRelease][..]),
+        (data, &[Fact::EapolBehindData]),
+    ] {
+        let must = [&ends[..], must].concat();
+        search("a silence", 20_000, &must, |path| replay(shape, path));
     }
 }

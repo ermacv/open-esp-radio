@@ -375,6 +375,7 @@ impl Meeting<'_, '_> {
                 }
                 StationEnd::Unlinked(ticket) => StationEnd::Unlinked(ticket),
                 StationEnd::Released(ticket, done) => StationEnd::Released(ticket, done),
+                StationEnd::Rested(ticket, done) => StationEnd::Rested(ticket, done),
                 StationEnd::Is(ticket, end) => StationEnd::Is(ticket, end),
                 StationEnd::Asked(..)
                 | StationEnd::Agreed(_)
@@ -437,6 +438,7 @@ impl DataEngine for Meeting<'_, '_> {
             }
             StationCommand::Unlink(ticket) => StationCommand::Unlink(ticket),
             StationCommand::Release(ticket, when) => StationCommand::Release(ticket, when),
+            StationCommand::Rest(ticket) => StationCommand::Rest(ticket),
             StationCommand::Is(ticket, is, how) => StationCommand::Is(ticket, is, how),
             StationCommand::Ask(..)
             | StationCommand::Agreement(..)
