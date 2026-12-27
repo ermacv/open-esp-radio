@@ -101,8 +101,8 @@ pub use banks::{
     RxBlockAckTypes, RxDisposition, RxLane, RxOffer, RxReplyOwed, WindowFits,
 };
 pub use originator::{
-    TX_BLOCK_ACK_MAX_TIDS, TxBlockAckEnded, TxBlockAckOriginator, TxBlockAckOriginatorConfig,
-    TxBlockAckOriginatorResponse, TxBlockAckResponseDisposition, TxBlockAckRetry, TxNotQueued,
+    TX_BLOCK_ACK_MAX_TIDS, TxBlockAckEnded, TxBlockAckOriginator, TxBlockAckOriginatorResponse,
+    TxBlockAckResponseDisposition, TxNotQueued,
 };
 pub use recipient::{
     AddbaResponse, AddbaStatus, AdmittedFrame, Age, AmsduInAmpdu, Arrival, Carried, RxAddbaRequest,
@@ -114,7 +114,8 @@ pub use reorder::{
 };
 pub use session::{
     AddbaRequest, AgreementAsk, MAX_TX_BLOCK_ACK_WINDOW, OperationalTxBlockAck, TxBlockAckAlarm,
-    TxBlockAckAlarmed, TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
+    TxBlockAckAlarmed, TxBlockAckError, TxBlockAckPolicy, TxBlockAckPolicyValues,
+    TxBlockAckResponse, TxBlockAckRetry, TxBlockAckSession,
 };
 
 #[cfg(test)]

@@ -2,8 +2,9 @@
 //! originator ([`TxBlockAckOriginator`]) of the eight TIDs, negotiated when
 //! data of a TID comes and torn down when it stays idle.
 //!
-//! The composition builds [`StaTxBlockAck`] from its policy and hands it to
-//! the station in its configuration; `None` negotiates nothing. The station
+//! The composition lends its checked policy ([`StaTxBlockAckPolicy`]) in the
+//! station's configuration; `None` negotiates nothing. The station makes
+//! [`StaTxBlockAck`] by it in a place of its own, reads the policy where it lies,
 //! starts it afresh at each association, admits agreements only with an HT
 //! access point of a QoS BSS, and owns its timing: the negotiations and the
 //! response deadlines of [`TxBlockAckOriginator`], and the inactivity after
@@ -17,8 +18,8 @@ use super::block_ack::{BlockAckAdmission, SendRoom};
 use super::{Owing, Told};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     TX_BLOCK_ACK_MAX_TIDS, TxBlockAckEnded, TxBlockAckError, TxBlockAckOriginator,
-    TxBlockAckOriginatorConfig, TxBlockAckResponse, TxBlockAckResponseDisposition, TxBlockAckRetry,
-    TxNotQueued,
+    TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckResponse, TxBlockAckResponseDisposition,
+    TxBlockAckRetry, TxNotQueued,
 };
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
@@ -26,9 +27,9 @@ use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 /// Every QoS TID, in the order their negotiations go out.
 const ALL_TIDS: [WmmUserPriority; TX_BLOCK_ACK_MAX_TIDS] = WmmUserPriority::ALL;
 
-/// The composition's policy for the station's transmit agreements.
+/// The values of a [`StaTxBlockAckPolicy`], before their check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaTxBlockAckPolicy {
+pub struct StaTxBlockAckPolicyValues {
     /// The window the ADDBA Request asks for: at most what the port's
     /// aggregates carry, 1 to 64.
     pub window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
@@ -44,7 +45,7 @@ pub struct StaTxBlockAckPolicy {
     pub retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
 }
 
-/// Why a policy builds no originator.
+/// Why values are no policy.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaTxBlockAckPolicyError {
     /// The window or negotiation timeout is outside the agreement's range.
@@ -53,6 +54,46 @@ pub enum StaTxBlockAckPolicyError {
     ZeroInactivity,
     /// A missing aggregate member would never be retried.
     NoMemberRetry,
+}
+
+/// The composition's policy for the station's transmit agreements, checked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StaTxBlockAckPolicy {
+    agreements: TxBlockAckPolicy,
+    inactivity: Duration,
+    retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
+}
+
+impl StaTxBlockAckPolicy {
+    /// The policy of `values`, which may carry no A-MSDU. In a const item values that are none do not
+    /// build.
+    ///
+    /// # Errors
+    ///
+    /// The window or the timeout is outside the agreement's range, the inactivity is zero, or an
+    /// aggregate's missing member would never be retried.
+    pub const fn new(values: StaTxBlockAckPolicyValues) -> Result<Self, StaTxBlockAckPolicyError> {
+        if values.inactivity.is_zero() {
+            return Err(StaTxBlockAckPolicyError::ZeroInactivity);
+        }
+        if values.retry_members.attempts == 0 {
+            return Err(StaTxBlockAckPolicyError::NoMemberRetry);
+        }
+        let agreements = TxBlockAckPolicy::new(TxBlockAckPolicyValues {
+            window: values.window,
+            negotiation_timeout: values.negotiation_timeout,
+            retry: values.retry,
+            amsdu_tids: &[],
+        });
+        match agreements {
+            Ok(agreements) => Ok(Self {
+                agreements,
+                inactivity: values.inactivity,
+                retry_members: values.retry_members,
+            }),
+            Err(why) => Err(StaTxBlockAckPolicyError::Agreement(why)),
+        }
+    }
 }
 
 /// What the station's agreements owe the access point now.
@@ -65,11 +106,9 @@ pub(crate) enum TxBlockAckOwed {
 }
 
 /// The station's transmit Block Ack originator and its per-association state.
-pub struct StaTxBlockAck {
+pub(crate) struct StaTxBlockAck {
+    policy: &'static StaTxBlockAckPolicy,
     originator: TxBlockAckOriginator,
-    retry: TxBlockAckRetry,
-    inactivity: Duration,
-    retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry,
     /// When a BlockAck of each TID last came, or its agreement began.
     answered: [Option<Instant>; TX_BLOCK_ACK_MAX_TIDS],
     /// Whether each TID's ended agreement owes the access point a DELBA.
@@ -88,36 +127,17 @@ pub struct StaTxBlockAck {
 }
 
 impl StaTxBlockAck {
-    /// The originator of `policy`, with no association.
-    ///
-    /// # Errors
-    ///
-    /// The policy's window or timeout is outside the agreement's range, or its
-    /// inactivity is zero.
-    pub fn new(policy: StaTxBlockAckPolicy) -> Result<Self, StaTxBlockAckPolicyError> {
-        if policy.inactivity.is_zero() {
-            return Err(StaTxBlockAckPolicyError::ZeroInactivity);
-        }
-        if policy.retry_members.attempts == 0 {
-            return Err(StaTxBlockAckPolicyError::NoMemberRetry);
-        }
-        let originator = TxBlockAckOriginator::new(TxBlockAckOriginatorConfig {
-            window: policy.window,
-            negotiation_timeout: policy.negotiation_timeout,
-            amsdu_tids: &[],
-        })
-        .map_err(StaTxBlockAckPolicyError::Agreement)?;
-        Ok(Self {
-            originator,
-            retry: policy.retry,
-            inactivity: policy.inactivity,
-            retry_members: policy.retry_members,
+    /// The agreements by `policy`, with no association.
+    pub(crate) fn new(policy: &'static StaTxBlockAckPolicy) -> Self {
+        Self {
+            policy,
+            originator: TxBlockAckOriginator::new(&policy.agreements),
             answered: [None; TX_BLOCK_ACK_MAX_TIDS],
             delba: [Owing::Clear; TX_BLOCK_ACK_MAX_TIDS],
             admitted: BlockAckAdmission::Refused,
             timing: None,
             pending: None,
-        })
+        }
     }
 
     /// A new association: every agreement of the previous one is gone with
@@ -155,7 +175,7 @@ impl StaTxBlockAck {
         if self.admitted == BlockAckAdmission::Refused {
             return false;
         }
-        match self.originator.queue(tid, self.retry) {
+        match self.originator.queue(tid) {
             Ok(()) => {
                 self.pending = self.originator.next_pending_deadline();
                 true
@@ -178,7 +198,7 @@ impl StaTxBlockAck {
     pub(crate) const fn retry_members(
         &self,
     ) -> oer_protocols_ieee80211_core_datapath::AggregateRetry {
-        self.retry_members
+        self.policy.retry_members
     }
 
     /// Whether [`Self::poll`] at `now` may change the agreements or owe the
@@ -330,7 +350,7 @@ impl StaTxBlockAck {
     fn idle_until(&self, tid: WmmUserPriority) -> Option<Instant> {
         let agreement = self.originator.operational(tid)?;
         let last = (*tid.select(&self.answered))?;
-        Some(last.saturating_add(agreement.idles(self.inactivity)))
+        Some(last.saturating_add(agreement.idles(self.policy.inactivity)))
     }
 }
 

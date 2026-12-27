@@ -190,8 +190,8 @@ use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection, SaQueryUnanswered};
 use rights::{AbsenceRight, Asked, Gives, LeaseRight};
-use tx_block_ack::TxBlockAckOwed;
-pub use tx_block_ack::{StaTxBlockAck, StaTxBlockAckPolicy, StaTxBlockAckPolicyError};
+use tx_block_ack::{StaTxBlockAck, TxBlockAckOwed};
+pub use tx_block_ack::{StaTxBlockAckPolicy, StaTxBlockAckPolicyError, StaTxBlockAckPolicyValues};
 
 use crate::join::{
     association::{
@@ -685,9 +685,8 @@ pub struct StaConfig<C: InstanceChannel> {
     /// The nonzero number of beacon intervals advertised in Association.
     /// The composition also uses this value for its power-save policy.
     pub listen_interval: StationListenInterval,
-    /// The station's transmit Block Ack originator, which the composition
-    /// builds from its policy; `None` negotiates no transmit agreement.
-    pub tx_block_ack: Option<StaTxBlockAck>,
+    /// The composition's policy for the station's transmit agreements; `None` negotiates none.
+    pub tx_block_ack: Option<&'static StaTxBlockAckPolicy>,
     /// The application's numbers.
     pub policy: StaPolicy,
 }
@@ -733,6 +732,8 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     commands: Commands<'id, T::ConfigurationPath>,
     scan: ScanTable<'r, SCAN_CAPACITY>,
     pmksa: Occupied<'r, StaPmksaCache>,
+    /// Its transmit agreements; none of a station that negotiates none.
+    tx_agreements: Option<Occupied<'r, StaTxBlockAck>>,
     /// The last connection attempt is the one that owns new frames ([`connection`]).
     epochs: LinkEpochs,
     /// Who holds the connected link.
@@ -752,6 +753,7 @@ pub struct StationRoom<'r, 'id, T: StaTypes, C: InstanceChannel> {
     config: MaybeUninit<StaConfig<C>>,
     scan: ScanRoom<SCAN_CAPACITY>,
     pmksa: MaybeUninit<StaPmksaCache>,
+    tx_agreements: MaybeUninit<StaTxBlockAck>,
 }
 
 impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
@@ -761,6 +763,7 @@ impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
         config: MaybeUninit::uninit(),
         scan: ScanRoom::EMPTY,
         pmksa: MaybeUninit::uninit(),
+        tx_agreements: MaybeUninit::uninit(),
     };
 }
 
@@ -1535,10 +1538,10 @@ fn own_delba(
 /// The station's transmit agreements in `connected`'s association, started
 /// afresh at their first use in it.
 fn tx_agreements<'c, T: StaTypes, C: InstanceChannel>(
-    tx: &'c mut Option<StaTxBlockAck>,
+    tx: Option<&'c mut StaTxBlockAck>,
     connected: &mut Connected<T, C>,
 ) -> Option<&'c mut StaTxBlockAck> {
-    let tx = tx.as_mut()?;
+    let tx = tx?;
     if connected.tx_block_ack == TxAgreements::Unstarted {
         connected.tx_block_ack = TxAgreements::Started;
         tx.associate(block_ack_admission(connected));
@@ -1561,7 +1564,7 @@ fn block_ack_admission<T: StaTypes, C: InstanceChannel>(
 /// Hand a received Block Ack action to the transmit agreements. One of a receive agreement is
 /// none of the station's: the data engine reads those that prove whose they are.
 fn route_block_ack<T: StaTypes, C: InstanceChannel>(
-    tx: &mut Option<StaTxBlockAck>,
+    tx: Option<&mut StaTxBlockAck>,
     connected: &mut Connected<T, C>,
     action: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction,
     now: Instant,
@@ -2532,7 +2535,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             config: config_place,
             scan,
             pmksa,
+            tx_agreements,
         } = room.write(StationRoom::EMPTY);
+        let negotiates = config.tx_block_ack;
         let (commands, credits) = Commands::new();
         (
             Occupied::fill(
@@ -2548,6 +2553,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     commands,
                     scan: ScanTable::new(scan),
                     pmksa: Occupied::fill(pmksa, StaPmksaCache::new()),
+                    tx_agreements: negotiates
+                        .map(|policy| Occupied::fill(tx_agreements, StaTxBlockAck::new(policy))),
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
                     he: false,
@@ -2648,9 +2655,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             return None;
         };
         let tx = self
-            .config
-            .tx_block_ack
-            .as_mut()
+            .tx_agreements
+            .as_deref_mut()
             .filter(|_| connected.tx_block_ack == TxAgreements::Started)?;
         for tid in WmmUserPriority::ALL {
             let told = tid.select_mut(agreements);
@@ -3013,9 +3019,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     .and_then(|management| management.deadline(room));
                 let agreements = agreements_room(connected, &self.absence, &self.courier);
                 let tx_block_ack = self
-                    .config
-                    .tx_block_ack
-                    .as_ref()
+                    .tx_agreements
+                    .as_deref()
                     .filter(|_| connected.tx_block_ack == TxAgreements::Started)
                     .and_then(|tx| tx.deadline(agreements));
                 let renewal = connected
@@ -3072,7 +3077,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// `AggregateSettled` says: the TID's transmit agreement is not idle.
     pub fn tx_block_ack(&mut self, tid: WmmUserPriority, now: Instant) {
         if let State::Connected(connected) = &mut self.state
-            && let Some(tx) = tx_agreements(&mut self.config.tx_block_ack, connected)
+            && let Some(tx) = tx_agreements(self.tx_agreements.as_deref_mut(), connected)
         {
             tx.answered(tid, now);
         }
@@ -3084,7 +3089,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         let State::Connected(connected) = &mut self.state else {
             return StaTraffic::Recorded;
         };
-        if tx_agreements(&mut self.config.tx_block_ack, connected).is_some_and(|tx| tx.traffic(tid))
+        if tx_agreements(self.tx_agreements.as_deref_mut(), connected)
+            .is_some_and(|tx| tx.traffic(tid))
         {
             StaTraffic::Input
         } else {
@@ -3098,7 +3104,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         let profile = self.profile.as_ref()?;
         Some((
             TransitionContext {
-                config: &mut self.config,
+                config: &self.config,
                 profile,
                 keys: &mut self.keys,
                 courier: &mut self.courier,
@@ -3107,6 +3113,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 commands: &mut self.commands,
                 scan: &mut self.scan,
                 pmksa: &mut self.pmksa,
+                tx_agreements: self.tx_agreements.as_deref_mut(),
                 epochs: &mut self.epochs,
                 link: &mut self.link,
                 he: &mut self.he,
@@ -3122,7 +3129,7 @@ type Transition<'s, 'r, 'id, T, C> = (TransitionContext<'s, 'r, 'id, T, C>, &'s 
 
 /// Disjoint resource loans used while the resident phase is mutably borrowed.
 struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
-    config: &'s mut StaConfig<C>,
+    config: &'s StaConfig<C>,
     /// The network that its Connect was admitted with: only an idle station takes another.
     profile: &'s StaProfile<C::Caps>,
     keys: &'s mut Keys,
@@ -3134,6 +3141,8 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     commands: &'s mut Commands<'id, T::ConfigurationPath>,
     scan: &'s mut ScanTable<'r, SCAN_CAPACITY>,
     pmksa: &'s mut StaPmksaCache,
+    /// Its transmit agreements; none of a station that negotiates none.
+    tx_agreements: Option<&'s mut StaTxBlockAck>,
     epochs: &'s mut LinkEpochs,
     /// Who holds the connected link.
     link: &'s mut LinkCustody<C::Caps>,
@@ -3260,7 +3269,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 Some(Ended::Asked((epoch, tid), end)) => {
                     if Some(epoch) == connection(state, self.epochs)
                         && end != FrameEnd::Delivered
-                        && let Some(tx) = self.config.tx_block_ack.as_mut()
+                        && let Some(tx) = self.tx_agreements.as_deref_mut()
                     {
                         tx.request_failed(tid, now);
                     }
@@ -4318,7 +4327,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         None
                     }
                     Some(ManagementEvent::BlockAck(action)) => {
-                        route_block_ack(&mut self.config.tx_block_ack, connected, action, now);
+                        route_block_ack(self.tx_agreements.as_deref_mut(), connected, action, now);
                         None
                     }
                     None => {
@@ -4348,7 +4357,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 if let Some(action) =
                     block_ack::unprotected_action(management, self.config.address, connected.bssid)
                 {
-                    route_block_ack(&mut self.config.tx_block_ack, connected, action, now);
+                    route_block_ack(self.tx_agreements.as_deref_mut(), connected, action, now);
                 }
                 peer_disconnect(frame, self.config.address, connected.bssid)
             }
@@ -5164,7 +5173,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let room = agreements_room(connected, self.absence, self.courier);
-        let tx = tx_agreements(&mut self.config.tx_block_ack, connected)?;
+        let tx = tx_agreements(self.tx_agreements.as_deref_mut(), connected)?;
         if !tx.may_owe(now) {
             return None;
         }
@@ -5195,13 +5204,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         ) {
             Ok(transmit) => {
                 connected.transmission = Transmission::Busy;
-                if let Some(tx) = self.config.tx_block_ack.as_mut() {
+                if let Some(tx) = self.tx_agreements.as_deref_mut() {
                     tx.delba_sent(tid);
                 }
                 Some(Ok(Owed::Command(transmit)))
             }
             Err(NotGiven::NotMade) => {
-                if let Some(tx) = self.config.tx_block_ack.as_mut() {
+                if let Some(tx) = self.tx_agreements.as_deref_mut() {
                     tx.delba_sent(tid);
                 }
                 None
@@ -5968,7 +5977,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             bssid,
             qos,
         );
-        let tx = self.config.tx_block_ack.as_ref();
+        let tx = self.tx_agreements.as_deref();
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk.duplicate(),
             AssociationKey::Open => {

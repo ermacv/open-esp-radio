@@ -61,17 +61,27 @@ fn the_networks_rule_is_set_before_the_first_link() {
 /// none from a station that makes no agreements.
 #[test]
 fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
+    use crate::machine::tx_block_ack::tests::POLICY;
     use oer_protocols_ieee80211_core_datapath::AggregateRetry;
-    for (agreements, retry) in [
+    const CAPACITY: GroupCapacity<2> = GroupCapacity::new();
+    for (policy, retry) in [
         (None, None),
-        (
-            Some(crate::machine::tx_block_ack::tests::unassociated()),
-            Some(AggregateRetry { attempts: 4 }),
-        ),
+        (Some(&POLICY), Some(AggregateRetry { attempts: 4 })),
     ] {
         installed(|mint| {
-            let mut world = World::new(mint, 3);
-            world.station.config.tx_block_ack = agreements;
+            let world = World::with_builder::<2>(mint, 3, |mut config, resources| {
+                config.tx_block_ack = policy;
+                let (mut station, credits) = Station::build(
+                    std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit())),
+                    config,
+                    resources,
+                    CAPACITY,
+                );
+                station
+                    .set_profile(test_profile(StaSecurity::Open))
+                    .unwrap();
+                (station, credits)
+            });
             let world = connect_open_world(world);
             let link = world.link.as_ref().expect("the holder keeps the link");
             assert_eq!(link.data.peer.retry, retry);
