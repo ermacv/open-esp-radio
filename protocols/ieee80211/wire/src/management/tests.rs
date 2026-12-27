@@ -147,3 +147,12 @@ fn an_association_id_is_1_to_2007_and_its_field_has_both_markers() {
         AssociationId::new(1)
     );
 }
+
+/// The identifiers' places begin at zero, and no two identifiers share one.
+#[test]
+fn an_identifier_has_its_place_among_the_identifiers() {
+    for value in 1..=AssociationId::MAX {
+        let place = AssociationId::new(value).unwrap().index();
+        assert_eq!(place.get() + 1, usize::from(value));
+    }
+}

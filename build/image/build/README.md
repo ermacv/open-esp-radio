@@ -404,7 +404,9 @@ and compiles no arming code (the runtime's build script reads
 image loses the watch: an overflow of hart 0's stack runs below the SRAM's
 start and one of hart 1's into the top of hart 0's stack, unreported; the
 guard table's line for each hart says so. There is no shared
-guard-size constant and no maximum. A stack with a proven bound takes
+guard-size constant and no maximum. An image that names `oer-hil-agent` among its
+dependencies has its stacks painted by its start (`OPEN_RADIO_STACK_PAINT`), for a stand run to
+read how deep they went; no other pays for it. A stack with a proven bound takes
 `align16(ceil(bound * (100 + margin) / 100)) + guard`; the margin is the
 stack policy's `stack_margin_percent` (10) unless the image sets
 `stack-margin-percent` under `[package.metadata.open-radio]` (a whole

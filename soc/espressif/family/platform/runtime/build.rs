@@ -13,7 +13,9 @@
 //! sets from `[package.metadata.open-radio] isr-stack-guard`; absent, as in
 //! host tests, the key's default, placed), and `stack_guard` unless it
 //! declines its task stacks' (`OPEN_RADIO_STACK_GUARD`, from
-//! `stack-guard`): only then is a guard's arming compiled.
+//! `stack-guard`): only then is a guard's arming compiled. And `stack_paint`
+//! unless the pipeline says that the image's stacks are `plain`
+//! (`OPEN_RADIO_STACK_PAINT`): only then does the start paint them and is their depth asked.
 
 use std::path::{Path, PathBuf};
 
@@ -24,11 +26,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP");
     println!("cargo::rustc-check-cfg=cfg(chip_vectors)");
-    for (variable, cfg) in [
-        ("OPEN_RADIO_ISR_STACK_GUARD", "isr_stack_guard"),
-        ("OPEN_RADIO_STACK_GUARD", "stack_guard"),
+    for (variable, cfg, words) in [
+        (
+            "OPEN_RADIO_ISR_STACK_GUARD",
+            "isr_stack_guard",
+            ["placed", "declined"],
+        ),
+        (
+            "OPEN_RADIO_STACK_GUARD",
+            "stack_guard",
+            ["placed", "declined"],
+        ),
+        (
+            "OPEN_RADIO_STACK_PAINT",
+            "stack_paint",
+            ["painted", "plain"],
+        ),
     ] {
-        guard(variable, cfg)?;
+        choice(variable, cfg, words)?;
     }
     let Some(id) = std::env::var_os("DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP") else {
         return Ok(());
@@ -101,6 +116,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "vectors.s",
             oer_build_chip_render::vectors::assembly(&vectors),
         ),
+        (
+            "stack-paint.s",
+            oer_build_chip_render::vectors::stack_paint(&vectors),
+        ),
     ] {
         std::fs::write(out.join(name), text)?;
     }
@@ -108,19 +127,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Set `cfg` unless `variable` declines the guard it names: absent or
-/// `placed` sets it, `declined` does not.
-fn guard(variable: &str, cfg: &str) -> Result<(), Box<dyn std::error::Error>> {
+/// Set `cfg` unless `variable` declines it: absent or the first of its two words sets it, the
+/// second does not.
+fn choice(
+    variable: &str,
+    cfg: &str,
+    [yes, no]: [&str; 2],
+) -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo::rustc-check-cfg=cfg({cfg})");
     println!("cargo:rerun-if-env-changed={variable}");
     match std::env::var(variable).as_deref() {
-        Err(std::env::VarError::NotPresent) | Ok("placed") => {
-            println!("cargo::rustc-cfg={cfg}");
-        }
-        Ok("declined") => {}
-        Ok(other) => {
-            return Err(format!("{variable} is \"placed\" or \"declined\", not {other:?}").into());
-        }
+        Err(std::env::VarError::NotPresent) => println!("cargo::rustc-cfg={cfg}"),
+        Ok(word) if word == yes => println!("cargo::rustc-cfg={cfg}"),
+        Ok(word) if word == no => {}
+        Ok(other) => return Err(format!("{variable} is {yes:?} or {no:?}, not {other:?}").into()),
         Err(std::env::VarError::NotUnicode(value)) => {
             return Err(format!("{variable} {value:?} is not UTF-8").into());
         }

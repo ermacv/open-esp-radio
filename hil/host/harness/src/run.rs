@@ -47,6 +47,32 @@ pub enum Verdict {
 }
 
 impl Verdict {
+    /// This verdict of a case whose stacks came to `judged`, each reason as `of` names its device:
+    /// a stack past its bound fails it, and what was not compared is no pass.
+    fn with_stacks(self, judged: &crate::stacks::Judged, of: impl Fn(&str) -> String) -> Self {
+        let say = |reasons: &[String]| {
+            reasons
+                .iter()
+                .map(|reason| of(reason))
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        match self {
+            Self::Fail(own) if !judged.deeper.is_empty() => {
+                Self::Fail(format!("{own}; {}", say(&judged.deeper)))
+            }
+            Self::Incomplete(own) if !judged.deeper.is_empty() => {
+                Self::Fail(format!("{}; {own}", say(&judged.deeper)))
+            }
+            Self::Pass if !judged.deeper.is_empty() => Self::Fail(say(&judged.deeper)),
+            Self::Pass if !judged.uncompared.is_empty() => Self::Incomplete(format!(
+                "the stacks were not compared: {}",
+                say(&judged.uncompared)
+            )),
+            own => own,
+        }
+    }
+
     /// The process exit code of a scenario whose worst outcome is this.
     pub fn exit_code(&self) -> u8 {
         match self {
@@ -332,6 +358,24 @@ fn run_cases(
             }
             verdict
         };
+        let mut verdict = verdict;
+        for (index, (dut, role)) in duts.iter_mut().zip(roles).enumerate() {
+            // A request without an answer leaves the case without a pass already.
+            if let (Some(None), Some(boot)) = (unconfirmed.get(index), boots.get(index)) {
+                crate::dut::Device::ask_stacks(dut, boot);
+            }
+            let Some(judged) = dut.take_judged() else {
+                continue;
+            };
+            verdict = verdict.with_stacks(&judged, |reason| {
+                device_reason(roles, role, reason.to_owned())
+            });
+            measurements.push(Measurement {
+                case: case.name,
+                name: format!("{}/stacks", role.name),
+                value: judged.told.into(),
+            });
+        }
         for (dut, role) in duts.iter_mut().zip(roles) {
             // What a device was found in after a boot that said no Hello:
             // beside the case's failure in the run's result.

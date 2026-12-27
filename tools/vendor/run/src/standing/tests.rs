@@ -46,6 +46,7 @@ const PAIRS: [(Address<Image>, pairs::Standing); 2] = [
         pairs::Standing {
             name: "without-nine",
             expected: without_nine,
+            before: None,
         },
     ),
     (
@@ -53,6 +54,7 @@ const PAIRS: [(Address<Image>, pairs::Standing); 2] = [
         pairs::Standing {
             name: "other",
             expected: without_nine,
+            before: None,
         },
     ),
 ];
@@ -62,7 +64,7 @@ fn standing(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> Standing {
         (&planes::view(ours), &Bus::of(ours)),
         (&planes::view(vendor), &Bus::of(vendor)),
         &[],
-        &pairs::extents(vendor, &PAIRS),
+        &pairs::extents(vendor, &PAIRS, "run"),
     )
 }
 
@@ -177,4 +179,93 @@ fn a_parting_outside_the_calls_is_the_planes() {
     assert_eq!(around.departures(), 0);
     assert_eq!(left(&around.ours), [1, 6, 7]);
     assert_eq!(left(&around.vendor), [1, 6, 8]);
+}
+
+/// The run whose calls of [`FUNCTION`] have their last one's operation before the part.
+const AHEAD: pairs::Before = pairs::Before {
+    run: "moved",
+    place: "before the part",
+};
+
+/// The vendor's record of a run that calls [`FUNCTION`] twice, and the calls.
+fn moved(run: &str) -> (Vec<Entry<Mark>>, Vec<Extent>) {
+    let [(function, pair), _] = PAIRS;
+    let vendor = [
+        call(FUNCTION, &[write(2)]),
+        vec![write(5)],
+        call(FUNCTION, &[write(3), write(9)]),
+    ]
+    .concat();
+    let pair = pairs::Standing {
+        before: Some(&AHEAD),
+        ..pair
+    };
+    let extents = pairs::extents(&vendor, &[(function, pair)], run);
+    (vendor, extents)
+}
+
+/// The last call alone, and in that run alone.
+#[test]
+fn only_the_last_call_of_the_pair_s_run_stands_before_it() {
+    let marked = |run| -> Vec<bool> {
+        moved(run)
+            .1
+            .iter()
+            .map(|call| call.before.is_some())
+            .collect()
+    };
+    assert_eq!(marked("moved"), [false, true]);
+    assert_eq!(marked("another"), [false, false]);
+}
+
+/// Ours makes nothing at the call, and before the part what the pair expects of it: another
+/// value, a step more or nothing at all departs.
+#[test]
+fn an_operation_before_the_part_is_held_there_and_missed_at_the_call() {
+    let (vendor, extents) = moved("moved");
+    let at_the_call = |ours: &[Entry<Mark>]| {
+        Standing::of(
+            (&planes::view(ours), &Bus::of(ours)),
+            (&planes::view(&vendor), &Bus::of(&vendor)),
+            &[],
+            &extents,
+        )
+        .departures()
+    };
+    assert_eq!(at_the_call(&[write(2), write(5)]), 0);
+    assert_eq!(at_the_call(&[write(2), write(5), write(3)]), 1);
+    let ahead = |ours: &[Entry<Mark>]| {
+        let steps = pairs::numbered_steps(&vendor);
+        Standing::made_before(&pairs::steps(ours), &extents, |call| {
+            steps
+                .iter()
+                .filter(|(at, _)| call.holds(*at))
+                .map(|(_, step)| *step)
+                .collect()
+        })
+        .expect("a call stands before the part")
+        .departs
+        .map(|departs| departs.at)
+    };
+    assert_eq!(ahead(&[write(3)]), None);
+    assert_eq!(ahead(&[write(7)]), Some(0));
+    assert_eq!(ahead(&[write(3), write(9)]), Some(1));
+    assert_eq!(ahead(&[]), Some(0));
+}
+
+/// A word that both the moved call and another step wrote ends as the other left it, but for the
+/// bits that it does not hold as written; a word that the call alone wrote stays.
+#[test]
+fn the_vendor_s_end_is_that_of_the_steps_in_our_order() {
+    let (vendor, extents) = moved("moved");
+    let at_end = |word| State {
+        memories: vec![(regions::lp_tsens::REGION, vec![word, 0x44])],
+        analog: Vec::new(),
+    };
+    let steps = pairs::numbered_steps(&vendor);
+    // Written 9 last, held as 9: ends with the 5 between the calls.
+    assert_eq!(reordered(at_end(9), &steps, &extents), at_end(5));
+    // Its bit 3 is not held: written 9, held 1.
+    assert_eq!(reordered(at_end(1), &steps, &extents), at_end(5));
+    assert_eq!(reordered(at_end(9), &[], &extents), at_end(9));
 }

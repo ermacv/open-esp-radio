@@ -42,13 +42,7 @@ fn feature_table<'a>(
     metadata: &'a Value,
     package: &str,
 ) -> Result<&'a serde_json::Map<String, Value>> {
-    metadata
-        .get("packages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|candidate| candidate.get("name").and_then(Value::as_str) == Some(package))
-        .ok_or_else(|| format!("the workspace has no package {package}"))?
+    entry(metadata, package)?
         .get("features")
         .and_then(Value::as_object)
         .ok_or_else(|| format!("the metadata of {package} has no feature table").into())
@@ -103,6 +97,32 @@ pub(crate) fn package_features(
     Ok(feature_table(metadata, package)?.keys().cloned().collect())
 }
 
+/// Whether `package` names `dependency` among its own, for whatever target.
+///
+/// # Errors
+///
+/// The workspace has no such package.
+pub(crate) fn depends_on(metadata: &Value, package: &str, dependency: &str) -> Result<bool> {
+    Ok(entry(metadata, package)?
+        .get("dependencies")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|named| named.get("kind").is_none_or(Value::is_null))
+        .any(|named| named.get("name").and_then(Value::as_str) == Some(dependency)))
+}
+
+/// `package`'s entry in `metadata`.
+fn entry<'a>(metadata: &'a Value, package: &str) -> Result<&'a Value> {
+    metadata
+        .get("packages")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|entry| entry.get("name").and_then(Value::as_str) == Some(package))
+        .ok_or_else(|| format!("the workspace has no package {package}").into())
+}
+
 /// What `package` declares under `key` in `metadata`; `None` when it
 /// declares nothing.
 pub(crate) fn declared<'a>(
@@ -110,14 +130,7 @@ pub(crate) fn declared<'a>(
     package: &str,
     key: &str,
 ) -> Result<Option<&'a Value>> {
-    let entry = metadata
-        .get("packages")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|entry| entry.get("name").and_then(Value::as_str) == Some(package))
-        .ok_or_else(|| format!("the workspace has no package {package}"))?;
-    Ok(entry
+    Ok(entry(metadata, package)?
         .get("metadata")
         .and_then(|metadata| metadata.get("open-radio"))
         .and_then(|open_radio| open_radio.get(key))

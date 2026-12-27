@@ -53,17 +53,7 @@
     .global _runtime_stack_bootstrap
     .type _runtime_stack_bootstrap, @function
 _runtime_stack_bootstrap:
-    RUNTIME_BOOT_TASK_BOTTOM t0
-    addi t0, t0, 256
-    RUNTIME_BOOT_TASK_TOP t1
-    addi t1, t1, -256
-    li t2, 0xa55aa55a
-1:
-    bgeu t0, t1, 2f
-    sw t2, 0(t0)
-    addi t0, t0, 4
-    j 1b
-2:
+    RUNTIME_STACKS_PAINT
     RUNTIME_BOOT_TASK_TOP sp
     RUNTIME_BOOT_IRQ_TOP t0
     csrw mscratch, t0

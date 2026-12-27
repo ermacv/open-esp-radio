@@ -19,8 +19,8 @@
 
 use oer_ip_espressif_wifi_mac_block::{
     Mac, MacTxAbortOutcome, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
-    MacTxCompletionObservation, MacTxDetachStuck, MacTxEnds, MacTxProgram, MacTxQueueAborted,
-    MacTxQueueIndex, MacTxTimedOut,
+    MacTxCompletionObservation, MacTxEnds, MacTxProgram, MacTxQueueAborted, MacTxQueueIndex,
+    MacTxTimedOut,
 };
 use oer_portable_values_bounded::Index;
 
@@ -118,17 +118,6 @@ impl<'m, M: MacPlacement> MacTransmit<'m, M> {
         completed: MacTxCompleted,
     ) -> MacTxBlockAckCompletion {
         self.mac.take_mac_block_ack_completion(completed)
-    }
-
-    /// Detach `queue` after its completion was taken.
-    /// [`Mac::detach_completed_mac_tx`](oer_ip_espressif_wifi_mac_block::Mac::detach_completed_mac_tx).
-    ///
-    /// # Errors
-    ///
-    /// [`MacTxDetachStuck`]: ENABLE or VALID still set after the disable,
-    /// which the hardware must not do; the queue keeps its chain.
-    pub fn detach_completed_tx(&mut self, queue: MacTxQueueIndex) -> Result<(), MacTxDetachStuck> {
-        self.mac.detach_completed_mac_tx::<DmaWindow>(queue)
     }
 
     /// Take a queue read collided off the contention, its chain the software's again.

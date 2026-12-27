@@ -968,6 +968,37 @@ mod tests {
         );
     }
 
+    /// Each hart's two stacks are filled whole, from the bottom to the top.
+    #[test]
+    fn the_paint_fills_every_stack_of_every_hart() {
+        let vectors = Vectors::of(&tracked("esp32s31")).expect("vectors");
+        let paint = vectors::stack_paint(&vectors);
+        let named = |register: &str| -> Vec<&str> {
+            paint
+                .lines()
+                .filter_map(|line| line.trim().strip_prefix(register))
+                .collect()
+        };
+        assert_eq!(
+            named("la t0, "),
+            [
+                "__runtime_isr_stack_hart0_bottom",
+                "__runtime_stack_hart0_bottom",
+                "__runtime_isr_stack_hart1_bottom",
+                "__runtime_stack_hart1_bottom",
+            ]
+        );
+        assert_eq!(
+            named("la t1, "),
+            [
+                "__runtime_isr_stack_hart0_top",
+                "__runtime_stack_hart0_top",
+                "__runtime_isr_stack_hart1_top",
+                "__runtime_stack_hart1_top",
+            ]
+        );
+    }
+
     #[test]
     fn nothing_of_a_hart_the_image_does_not_run_is_generated() {
         let chip = Vectors::of(&tracked("esp32s31")).unwrap();

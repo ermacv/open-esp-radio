@@ -65,6 +65,22 @@ fn no_response_within_1024_ms_times_out() {
     assert_eq!(query.step(at(1_024_000), &NUMBERS), SaQueryStep::Unanswered);
 }
 
+/// A time in which nothing could go is none of the procedure's: both its times are later by as much, and
+/// its Requests are the same.
+#[test]
+fn a_delay_moves_both_times_and_nothing_else() {
+    let mut query = begin(0, 100);
+    assert_eq!(
+        query.step(at(200_000), &NUMBERS),
+        SaQueryStep::Request(transaction([101, 0]))
+    );
+    let later = query.delayed(Duration::from_secs(3));
+    assert_eq!(later.next_deadline(), at(3_400_000));
+    assert_eq!(later.timeout(), at(4_024_000));
+    assert_eq!(later.transaction(), query.transaction());
+    assert_eq!(later.matches(transaction([100, 0])), SaQueryMatch::Answered);
+}
+
 /// With a longer timeout the retry after the last Request ends it.
 #[test]
 fn the_retry_after_the_last_request_ends_the_procedure() {

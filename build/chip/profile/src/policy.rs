@@ -94,6 +94,10 @@ pub struct StackPolicy {
     /// (`[package.metadata.open-radio] stack-guard`).
     #[serde(skip)]
     pub stack_guard: StackGuard,
+    /// Whether the image's start paints its stacks; not in the policy file: an image that the
+    /// HIL asks how deep they went does.
+    #[serde(skip)]
+    pub stack_paint: StackPaint,
 }
 
 /// Whether an image places a kind of stack's guards.
@@ -127,6 +131,29 @@ pub const ISR_STACK_GUARD_ENV: &str = "OPEN_RADIO_ISR_STACK_GUARD";
 /// The variable that carries an image's choice of the task stacks'
 /// [`StackGuard`] to the runtime's build script.
 pub const STACK_GUARD_ENV: &str = "OPEN_RADIO_STACK_GUARD";
+
+/// Whether an image's start paints its stacks, so that how deep each went can be read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StackPaint {
+    /// Every word of every stack, before the first is used.
+    Painted,
+    /// None: the start writes nothing for it.
+    #[default]
+    Plain,
+}
+
+impl StackPaint {
+    /// The value the runtime's build script reads ([`STACK_PAINT_ENV`]).
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Painted => "painted",
+            Self::Plain => "plain",
+        }
+    }
+}
+
+/// The variable that carries an image's [`StackPaint`] to the runtime's build script.
+pub const STACK_PAINT_ENV: &str = "OPEN_RADIO_STACK_PAINT";
 
 /// The variable that carries the harts an image runs, one bit a hart, to
 /// the runtime's build script: it generates line entries, vector tables and
@@ -726,6 +753,13 @@ impl StackPolicy {
         self
     }
 
+    /// This policy with the image's stacks painted by its start, or not.
+    #[must_use]
+    pub const fn with_image_paint(mut self, paint: StackPaint) -> Self {
+        self.stack_paint = paint;
+        self
+    }
+
     /// The guard below hart `hart`'s interrupt stack in this image: the
     /// policy's, or zero where the image declines it.
     ///
@@ -786,6 +820,10 @@ impl StackPolicy {
             variables.push((
                 STACK_GUARD_ENV.to_owned(),
                 self.stack_guard.name().to_owned(),
+            ));
+            variables.push((
+                STACK_PAINT_ENV.to_owned(),
+                self.stack_paint.name().to_owned(),
             ));
             variables.push((USED_HARTS_ENV.to_owned(), self.used_harts().to_string()));
         }
@@ -1264,6 +1302,17 @@ mod tests {
             stack_guard_bytes: [(0, 1024), (1, 1024)].into_iter().collect(),
             isr_stack_guard: StackGuard::Placed,
             stack_guard: StackGuard::Placed,
+            stack_paint: StackPaint::Plain,
+        }
+    }
+    #[test]
+    fn an_image_s_paint_reaches_the_runtime_s_build() {
+        for (paint, says) in [
+            (StackPaint::Painted, "painted"),
+            (StackPaint::Plain, "plain"),
+        ] {
+            let environment = policy().with_image_paint(paint).runtime_environment();
+            assert!(environment.contains(&(STACK_PAINT_ENV.into(), says.into())));
         }
     }
     #[test]

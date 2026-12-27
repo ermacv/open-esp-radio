@@ -124,8 +124,9 @@ range for the stack is then exactly the linked size.
 `strict-placement.toml` retains first-pass bounds, selected sizes and their
 sources, together with the final ELF/input fingerprint. `interrupt-stack.txt`
 reports final bounds, margins, guards, allocations and size sources per hart.
-The checks read actual storage from the ELF. No stand run compares the depth a
-painted stack reached with its bound.
+The checks read actual storage from the ELF. A stand run compares the depth that each
+stack of the program reached with its bound, and fails where it went deeper
+([harness](../../../hil/host/harness/README.md)).
 
 The runtime's `runtime.x` places the stacks from the fact
 geometry. It contains all N IRQ/task ranges and their assertions; a zero

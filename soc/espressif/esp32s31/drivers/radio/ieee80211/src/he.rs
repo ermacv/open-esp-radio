@@ -1,8 +1,7 @@
 //! What the MAC is told of the HE BSS that the station joins: the contract's three states over the
 //! block's three operations, the vendor's in his order.
 //!
-//! Not whole yet: a peer asks for one padding, and the MAC has one for each constellation; and an
-//! association that ends leaves its identifier in the MAC, as the vendor does, until the block's
+//! Not whole yet: an association that ends leaves its identifier in the MAC, as the vendor does, until the block's
 //! reset or the next one's.
 
 use oer_ip_espressif_wifi_mac_block::registers::{
@@ -11,13 +10,13 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 };
 use oer_ip_espressif_wifi_mac_block::{
     MacAssociationId, MacHeAssociation, MacHeBssColor, MacHeDefaultPacketExtension,
-    MacHePacketPadding, MacHePeerConfig, MacMinimumMpduStartSpacing,
+    MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BssColorScope, BssColorUse, HeAssociation, HeBssColor, StationHe,
 };
-use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding};
+use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding, HePacketPaddings};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{mac::WifiMacHal, registers::MacPlacement};
 
 /// Write the HE state `he` of the station's interface.
@@ -29,9 +28,7 @@ pub fn set<M: MacPlacement>(mac: &mut WifiMacHal<'_, M>, he: StationHe) {
             mac.connect_he_bss(color, enabled, partial);
         }
         StationHe::He(association) => {
-            if let Some(association) = associated(&association) {
-                mac.install_he_association(association);
-            }
+            mac.install_he_association(associated(&association));
         }
     }
 }
@@ -51,19 +48,30 @@ const fn colored(color: HeBssColor) -> (MacHeBssColor, BssColorEnable, PartialBs
     )
 }
 
-/// The association in the MAC's words. `None` is not a case: the contract's identifier is none of
-/// zero.
-fn associated(association: &HeAssociation) -> Option<MacHeAssociation> {
+const fn padded(asked: HePacketPaddings) -> MacHePacketPaddings {
+    const fn one(padding: HePacketPadding) -> MacHePacketPadding {
+        match padding {
+            HePacketPadding::None => MacHePacketPadding::None,
+            HePacketPadding::Us8 => MacHePacketPadding::Us8,
+            HePacketPadding::Us16 => MacHePacketPadding::Us16,
+        }
+    }
+    MacHePacketPaddings {
+        bpsk: one(asked.bpsk),
+        qpsk: one(asked.qpsk),
+        qam16: one(asked.qam16),
+        qam64: one(asked.qam64),
+        qam256: one(asked.qam256),
+    }
+}
+
+/// The association in the MAC's words.
+fn associated(association: &HeAssociation) -> MacHeAssociation {
     let (bss_color, bss_color_enabled, partial_bss_color) = colored(association.color());
-    let identifier = U32::field::<0>(u32::from(association.association_id().value()));
     let spacing = U32::field::<0>(u32::from(association.minimum_mpdu_start_spacing() as u8));
-    Some(MacHeAssociation {
+    MacHeAssociation {
         peer: MacHePeerConfig {
-            packet_padding: match association.packet_padding() {
-                HePacketPadding::None => MacHePacketPadding::None,
-                HePacketPadding::Us8 => MacHePacketPadding::Us8,
-                HePacketPadding::Us16 => MacHePacketPadding::Us16,
-            },
+            packet_padding: padded(association.packet_padding()),
             default_packet_extension: match association.default_packet_extension() {
                 DefaultPeDuration::Us0 => MacHeDefaultPacketExtension::None,
                 DefaultPeDuration::Us4 => MacHeDefaultPacketExtension::Us4,
@@ -88,9 +96,9 @@ fn associated(association: &HeAssociation) -> Option<MacHeAssociation> {
                 AutoAckAllowErsu::Allowed
             },
         },
-        association_id: MacAssociationId::new(identifier)?,
+        association_id: MacAssociationId::at(association.association_id().index()),
         minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(spacing),
-    })
+    }
 }
 
 #[cfg(test)]

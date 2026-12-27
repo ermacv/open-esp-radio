@@ -2,7 +2,7 @@ use std::vec::Vec;
 
 use embassy_futures::block_on;
 use embassy_futures::select::select;
-use oer_protocols_hil_protocol::{BootEvidence, End, ResetReason, Stood};
+use oer_protocols_hil_protocol::{BootEvidence, End, HartStacks, ResetReason, StackDepths, Stood};
 use oer_protocols_host_link_device::lanes::Lanes;
 use oer_protocols_host_link_device::link::{Identity, Program, Transport, Writer, run};
 use oer_protocols_host_link_device::service::NoRequests;
@@ -27,6 +27,12 @@ impl Boot for ThisBoot {
             stood: [Stood::Held; 2],
             end: End::Restart,
             starts: self.0,
+        }
+    }
+
+    fn stack_depths(&mut self, GetStackDepths: GetStackDepths) -> StackDepths {
+        StackDepths {
+            harts: [HartStacks::default(); 2],
         }
     }
 }
@@ -65,6 +71,7 @@ impl Transport for Host {
 #[test]
 fn an_image_serves_the_evidence_beside_its_services() {
     assert!(KEYS.contains(GetBootStatus::KEY) && KEYS.contains(BootEvidence::KEY));
+    assert!(KEYS.contains(GetStackDepths::KEY) && KEYS.contains(StackDepths::KEY));
     let mut place = [0; PLACE];
     let head = Head {
         start: 1,

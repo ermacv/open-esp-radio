@@ -84,6 +84,7 @@ fn time_is_the_same_by_what_it_asks_and_other_steps_exactly() {
 const SAME: Standing = Standing {
     name: "same",
     expected: <[Step]>::to_vec,
+    before: None,
 };
 
 #[test]
@@ -97,7 +98,7 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         Entry::Mark(Mark::PairedBegan(function)),
         Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
     ];
-    let extents = extents(&entries, &[(function, SAME)]);
+    let extents = extents(&entries, &[(function, SAME)], "run");
     // A call the record does not see return runs to its end.
     let bounds: Vec<_> = extents
         .iter()
@@ -111,7 +112,7 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
         .collect();
     assert_eq!(inside, [false, false, true, false, false]);
     // A function no pair of the run holds is no call of theirs.
-    assert!(super::extents(&entries, &[]).is_empty());
+    assert!(super::extents(&entries, &[], "run").is_empty());
 }
 
 /// Every pair of the PHY's stands in a whole run; one whose expectation
@@ -123,6 +124,7 @@ fn a_pair_stands_in_a_whole_run_where_its_expectation_needs_no_case() {
             pair,
             Paired::AmpduDelimiters
                 | Paired::HeAmpduLength
+                | Paired::HePacketPadding
                 | Paired::HeRtsThreshold
                 | Paired::SystimerTarget
                 | Paired::RateEvaluated

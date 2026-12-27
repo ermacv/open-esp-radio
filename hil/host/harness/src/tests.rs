@@ -77,7 +77,7 @@ const IMAGE: u32 = 0x5eed_0001;
 const SERVED: [Key; 2] = sorted_keys([Ask::KEY, Told::KEY]);
 
 /// The Hello of the built image, which serves the test service.
-fn hello() -> Hello {
+pub(crate) fn hello() -> Hello {
     Hello {
         image: IMAGE,
         keys: KeysSaid {
@@ -102,52 +102,60 @@ pub(crate) fn serve(mut device: Device) {
 /// `Ask(NOTE)` a line of text.
 fn answer(mut device: Device) {
     while let Some(request) = device.request() {
-        if let Some(GetImageKeys { first }) = request.decode() {
-            let keys = SERVED
-                .iter()
-                .copied()
-                .skip(usize::from(first))
-                .take(1)
-                .collect();
-            device.send(
-                request.request_id,
-                &ImageKeyPage {
-                    first,
-                    total: SERVED.len() as u16,
-                    keys,
-                },
-            );
-        } else if let Some(GetBootStatus) = request.decode() {
-            device.send(
-                request.request_id,
-                &BootEvidence {
-                    reset_reason: ResetReason::Software,
-                    raw_reset_reason: 12,
-                    raw_reset_reason_hart1: 0,
-                    stood: [oer_protocols_hil_protocol::Stood::Held; 2],
-                    end: End::Unrecorded,
-                    starts: 1,
-                },
-            );
-        } else if let Some(Ask(value)) = request.decode() {
-            match value {
-                0 => device.refuse(request.request_id, RejectReason::Busy),
-                1 => device.unanswered(),
-                2 => device.reboot(device.boot_id + 1, hello()),
-                _ => {
-                    match value {
-                        UNASKED => device.unasked(),
-                        GAP => device.sequence += 2,
-                        TORN => device.write(&[0, 0x05, 1, 2, 0]),
-                        NOTE => device.write(b"\nwritten before the reset\n"),
-                        _ => {}
-                    }
-                    device.send(request.request_id, &Told(value + 1));
+        answer_one(&mut device, &request);
+    }
+}
+
+/// One request of [`answer`].
+pub(crate) fn answer_one(
+    device: &mut Device,
+    request: &oer_board_host_link::test_support::Request,
+) {
+    if let Some(GetImageKeys { first }) = request.decode() {
+        let keys = SERVED
+            .iter()
+            .copied()
+            .skip(usize::from(first))
+            .take(1)
+            .collect();
+        device.send(
+            request.request_id,
+            &ImageKeyPage {
+                first,
+                total: SERVED.len() as u16,
+                keys,
+            },
+        );
+    } else if let Some(GetBootStatus) = request.decode() {
+        device.send(
+            request.request_id,
+            &BootEvidence {
+                reset_reason: ResetReason::Software,
+                raw_reset_reason: 12,
+                raw_reset_reason_hart1: 0,
+                stood: [oer_protocols_hil_protocol::Stood::Held; 2],
+                end: End::Unrecorded,
+                starts: 1,
+            },
+        );
+    } else if let Some(Ask(value)) = request.decode() {
+        match value {
+            0 => device.refuse(request.request_id, RejectReason::Busy),
+            1 => device.unanswered(),
+            2 => device.reboot(device.boot_id + 1, hello()),
+            _ => {
+                match value {
+                    UNASKED => device.unasked(),
+                    GAP => device.sequence += 2,
+                    TORN => device.write(&[0, 0x05, 1, 2, 0]),
+                    NOTE => device.write(b"\nwritten before the reset\n"),
+                    _ => {}
                 }
+                device.send(request.request_id, &Told(value + 1));
             }
-        } else {
-            device.unanswered();
         }
+    } else {
+        device.unanswered();
     }
 }
 

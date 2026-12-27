@@ -36,6 +36,7 @@ pub mod bt_tx_pwctrl;
 pub mod chain_taken_back;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
+pub mod he_packet_padding;
 pub mod he_rts_threshold;
 pub mod key_end;
 mod key_installed;
@@ -179,6 +180,15 @@ pub fn steps(entries: &[Entry<Mark>]) -> Vec<Step> {
     planes::view(entries)
         .iter()
         .filter_map(|viewed| bus.step(viewed))
+        .collect()
+}
+
+/// [`steps`], each with the entry of the record it is.
+pub fn numbered_steps(entries: &[Entry<Mark>]) -> Vec<(EntryIndex, Step)> {
+    let bus = Bus::of(entries);
+    planes::view(entries)
+        .iter()
+        .filter_map(|viewed| bus.step(viewed).map(|step| (viewed.at, step)))
         .collect()
 }
 
@@ -545,8 +555,21 @@ impl<C: Copy> Pair<C> {
             } => Some(Standing {
                 name: self.name,
                 expected,
+                before: None,
             }),
             Expected::Case(_) => None,
+        }
+    }
+
+    /// The pair as it stands in a whole run, where one of its calls has its counterpart of ours
+    /// before the run's compared part.
+    const fn standing_before(&self, before: &'static Before) -> Option<Standing> {
+        match self.standing() {
+            Some(standing) => Some(Standing {
+                before: Some(before),
+                ..standing
+            }),
+            None => None,
         }
     }
 
@@ -716,6 +739,8 @@ pub enum Paired {
     /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
     /// longest ours makes.
     HeAmpduLength,
+    /// `hal_he_set_packet_padding_us`, the packet padding of the five constellations, against ours.
+    HePacketPadding,
     /// `ic_get_he_rts_threshold_bytes`, the longest PSDU without an RTS by a network's threshold
     /// of time, against ours.
     HeRtsThreshold,
@@ -759,7 +784,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -768,6 +793,7 @@ impl Paired {
         Self::BtTxPwctrl,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
+        Self::HePacketPadding,
         Self::HeRtsThreshold,
         Self::MacQuiet,
         Self::ChainTakenBack,
@@ -799,6 +825,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
+            Self::HePacketPadding => he_packet_padding::PAIR.name,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
             Self::ChainTakenBack => chain_taken_back::WAITS.name,
@@ -831,6 +858,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
+            Self::HePacketPadding => he_packet_padding::PAIR.vendor,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
             Self::ChainTakenBack => chain_taken_back::WAITS.vendor,
@@ -855,14 +883,17 @@ impl Paired {
     /// The pair as it stands in a whole run, where its expectation does.
     pub const fn standing(self) -> Option<Standing> {
         match self {
-            Self::TsensTempRead => tsens::PAIR.standing(),
+            Self::TsensTempRead => tsens::PAIR.standing_before(&tsens::BEFORE_A_PASS),
             Self::OpenI2cXpd => open_i2c::PAIR.standing(),
             Self::DisHwSetFreq => dis_hw_set_freq::PAIR.standing(),
-            Self::TsensReadInit => tsens_init::PAIR.standing(),
+            Self::TsensReadInit => {
+                tsens_init::PAIR.standing_before(&tsens_init::BEFORE_A_REGISTRATION)
+            }
             Self::TxdcPwdet => txdc_pwdet::PAIR.standing(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
+            Self::HePacketPadding => he_packet_padding::PAIR.standing(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
             Self::ChainTakenBack => chain_taken_back::WAITS.standing(),
@@ -895,6 +926,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
+            Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
             Self::ChainTakenBack => chain_taken_back::WAITS.differences.len(),
@@ -927,6 +959,7 @@ impl Paired {
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
+            Self::HePacketPadding => he_packet_padding::PAIR.start,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
             Self::ChainTakenBack => chain_taken_back::WAITS.start,
@@ -987,6 +1020,11 @@ impl Paired {
             Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::HePacketPadding => {
+                report(&he_packet_padding::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::HeRtsThreshold => {
                 report(&he_rts_threshold::PAIR, image, functions, hold, |case| {
                     format!("{case:?}")
@@ -1128,6 +1166,21 @@ fn report<C: Copy>(
 pub struct Standing {
     pub name: &'static str,
     pub expected: fn(&[Step]) -> Vec<Step>,
+    /// The run in which ours makes the operation before the compared part; none for a pair whose
+    /// operation stands in ours where it stands in the vendor's.
+    pub before: Option<&'static Before>,
+}
+
+/// An operation of a pair's that ours makes at another place of a whole run, by decision: not where
+/// the vendor calls its function, but before the part that is compared. There the pair's
+/// expectation is held against what ours made before that part, and at the vendor's call ours is
+/// to make nothing.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Before {
+    /// The vendor's function whose run it is: the last call of the pair's function there.
+    pub run: &'static str,
+    /// Where ours makes it, as a report names it.
+    pub place: &'static str,
 }
 
 /// The pairs that stand in a whole run over `image`, each by the first
@@ -1147,6 +1200,8 @@ pub struct Extent {
     pub begins: EntryIndex,
     pub ends: EntryIndex,
     pub pair: Standing,
+    /// Whether ours makes it before the compared part.
+    pub before: Option<&'static Before>,
 }
 
 impl Extent {
@@ -1159,12 +1214,24 @@ impl Extent {
 /// Each call of a function of `standing` that `entries` marks: from its
 /// [`Mark::PairedBegan`] to its [`Mark::PairedEnded`]. A call whose return
 /// the record does not hold runs to the record's end.
-pub fn extents(entries: &[Entry<Mark>], standing: &[(Address<Space>, Standing)]) -> Vec<Extent> {
+///
+/// `run` is the vendor's function that the record is of: a pair whose operation stands before that
+/// run's compared part in ours has its last call there marked so.
+pub fn extents(
+    entries: &[Entry<Mark>],
+    standing: &[(Address<Space>, Standing)],
+    run: &str,
+) -> Vec<Extent> {
     let mut out: Vec<Extent> = Vec::new();
     let mut open: Option<(EntryIndex, Standing)> = None;
     let mut close = |open: &mut Option<(EntryIndex, Standing)>, ends| {
         if let Some((begins, pair)) = open.take() {
-            out.push(Extent { begins, ends, pair });
+            out.push(Extent {
+                begins,
+                ends,
+                pair,
+                before: None,
+            });
         }
     };
     for (at, entry) in entries.iter().enumerate() {
@@ -1180,6 +1247,14 @@ pub fn extents(entries: &[Entry<Mark>], standing: &[(Address<Space>, Standing)])
         }
     }
     close(&mut open, EntryIndex::new(entries.len()));
+    for (_, pair) in standing {
+        let Some(before) = pair.before.filter(|before| before.run == run) else {
+            continue;
+        };
+        if let Some(call) = out.iter_mut().rfind(|call| call.pair.name == pair.name) {
+            call.before = Some(before);
+        }
+    }
     out
 }
 

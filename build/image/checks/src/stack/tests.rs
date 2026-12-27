@@ -785,6 +785,10 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
                 "placed".to_owned()
             ),
             (
+                oer_build_chip_profile::policy::STACK_PAINT_ENV.to_owned(),
+                "plain".to_owned()
+            ),
+            (
                 oer_build_chip_profile::policy::USED_HARTS_ENV.to_owned(),
                 "1".to_owned()
             ),

@@ -251,6 +251,8 @@ pub struct StaAssociatedPeer {
     /// scan heard, else the standard defaults of a QoS BSS, or the DCF's
     /// in a BSS without WMM.
     pub edca: oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet,
+    /// How far its beacons are apart, as the scan found them; the last of them says it anew.
+    pub beacons: oer_protocols_ieee80211_wire::tsf::TimeUnits,
 }
 
 /// Why the associated peer could not be derived.
@@ -388,6 +390,7 @@ impl StaAssociatedPeer {
         let sent = |rate| C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel());
         Ok(Self {
             format,
+            beacons: access_point.beacon_interval,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     access_point.supported_rates_bytes(),

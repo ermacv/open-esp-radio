@@ -592,7 +592,6 @@ impl<'id> Sender<'_, 'id> {
             match self.air.anomaly().map(|record| record.observed) {
                 None => 1,
                 Some(TxAnomaly::Completion(_)) => 2,
-                Some(TxAnomaly::DetachStuck) => 3,
                 Some(TxAnomaly::NoEnd) => 5,
             },
         )

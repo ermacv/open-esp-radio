@@ -23,15 +23,15 @@
 //!   key the publication names ([`entries`]) and the profile's priorities. The MAC seals a
 //!   frame whose header's Protected bit is set, by the entry the queue names: an open chain
 //!   names entry 0, which nothing of it goes under;
-//! - an end ([`Device::ended`]): the queue's completion, taken with the
-//!   BlockAck its publication solicits; with none, the queue's timeout edge,
-//!   on which the vendor's abort disables the queue;
-//! - a settlement ([`Ended::settle`]): the detach of a completed queue.
+//! - an end ([`Device::ended`]) and its settlement ([`Ended::settle`]): the queue's completion,
+//!   taken with the BlockAck its publication solicits. The MAC has let the chain go with it and
+//!   cleared the queue's ENABLE and VALID itself, so the queue is free with no write more, as at the
+//!   vendor (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`). With no completion, the queue's
+//!   timeout edge or its collision, on which the queue is disabled, as the vendor's abort does.
 //!
-//! A completion the hardware must not give, and a detach that leaves the
-//! queue enabled, raise one indication ([`TxIndication`]); the queue's
-//! chain stays where it is, and gives nothing, until the MAC's reset ends
-//! it ([`TxAir::ended_by_reset`]).
+//! A completion the hardware must not give raises one indication
+//! ([`TxIndication`]); the queue's chain stays where it is, and gives
+//! nothing, until the MAC's reset ends it ([`TxAir::ended_by_reset`]).
 //!
 //! The publications are the contract's ([`SinglePpdu`], [`AggregatePpdu`])
 //! at rates of the port's capabilities: each goes in its rate's format, an
@@ -139,8 +139,6 @@ pub enum TxAnomaly {
     /// A completion whose status the model does not name (3, above 5), or
     /// whose detail ends in no handler of the vendor: the observation.
     Completion(MacTxCompletionObservation),
-    /// The detach of a completed queue left ENABLE or VALID set.
-    DetachStuck,
     /// A chain on the air had no end within the longest exchange there is.
     NoEnd,
 }
@@ -1316,10 +1314,6 @@ where
                     view.held_until_reset(chain, aborted(ppdu), TxAnomaly::Completion(tx));
                     return None;
                 };
-                if mac.detach_completed_tx(queue).is_err() {
-                    view.held_until_reset(chain, sent, TxAnomaly::DetachStuck);
-                    return None;
-                }
                 view.becomes(Air::Free);
                 Some(Settled { chain, sent })
             }

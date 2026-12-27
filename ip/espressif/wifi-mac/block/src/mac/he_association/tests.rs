@@ -6,7 +6,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{
     MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
-    MacHePeerConfig, MacMinimumMpduStartSpacing,
+    MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
 use crate::mac::MacHeBssColor;
 use crate::mac::tests::{Registers, same, same_answered};
@@ -22,7 +22,7 @@ const SPACING: U32<3> = U32::constant::<5>();
 fn association() -> MacHeAssociation {
     MacHeAssociation {
         peer: MacHePeerConfig {
-            packet_padding: MacHePacketPadding::Us16,
+            packet_padding: MacHePacketPaddings::all(MacHePacketPadding::Us16),
             default_packet_extension: MacHeDefaultPacketExtension::Us16,
             bss_color: MacHeBssColor::from_bits(COLOR),
             bss_color_enabled: BssColorEnable::Enabled,
@@ -30,7 +30,7 @@ fn association() -> MacHeAssociation {
             max_co_hosted_bssid_indicator: None,
             extended_range_single_user: AutoAckAllowErsu::Allowed,
         },
-        association_id: MacAssociationId::new(ASSOCIATION).expect("not zero"),
+        association_id: MacAssociationId::at(Index::<2007>::constant::<0x122>()),
         minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(SPACING),
     }
 }
@@ -313,6 +313,40 @@ fn a_removal_ends_the_bssid_s_match_and_the_color() {
     );
 }
 
+/// Each constellation has its own, the lowest first.
+#[test]
+fn each_constellation_s_padding_goes_into_its_field() {
+    same(
+        |mac| {
+            mac.set_he_packet_padding(MacHePacketPaddings {
+                bpsk: MacHePacketPadding::None,
+                qpsk: MacHePacketPadding::Us8,
+                qam16: MacHePacketPadding::Us16,
+                qam64: MacHePacketPadding::Us8,
+                qam256: MacHePacketPadding::None,
+            });
+        },
+        |mac| {
+            let init = &mut mac.he_init_suffix;
+            init.modify_he_packet_padding(|w| {
+                w.set_bpsk_duration(U32::ZERO);
+            });
+            init.modify_he_packet_padding(|w| {
+                w.set_qpsk_duration(U32::constant::<8>());
+            });
+            init.modify_he_packet_padding(|w| {
+                w.set_qam16_duration(U32::constant::<16>());
+            });
+            init.modify_he_packet_padding(|w| {
+                w.set_qam64_duration(U32::constant::<8>());
+            });
+            init.modify_he_packet_padding(|w| {
+                w.set_qam256_duration(U32::ZERO);
+            });
+        },
+    );
+}
+
 /// The one counts steps of four microseconds, the other microseconds.
 #[test]
 fn a_duration_is_its_register_s_count() {
@@ -335,7 +369,10 @@ fn a_duration_is_its_register_s_count() {
     }
 }
 
+/// The identifiers begin at one, and the last of them is the field's largest at the most.
 #[test]
-fn no_association_has_the_identifier_zero() {
-    assert_eq!(MacAssociationId::new(U32::ZERO), None);
+fn an_identifier_is_its_place_and_one() {
+    let first = MacAssociationId::at(Index::<2047>::FIRST);
+    let last = MacAssociationId::at(Index::<2047>::constant::<2046>());
+    assert_eq!((first.0.get(), last.0.get()), (1, 0x7ff));
 }

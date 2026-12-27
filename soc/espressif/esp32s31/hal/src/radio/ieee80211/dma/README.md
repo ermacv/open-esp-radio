@@ -56,8 +56,8 @@ The HAL's `OpenMac::publish_ring` and `ResetMac::release_ring` lend it the MAC.
 The HAL gives a transmit queue its atoms on `MacTransmit`, and no chain:
 `start_chain_tx` (the program and the installation's first descriptor, then the
 queue published), `tx_ends` (what ended on the four queues, each of the MAC's two
-words read once), `take_tx_completion`, `detach_completed_tx` after a taken
-completion (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`) and `abort_tx_queue`
+words read once), `take_tx_completion`, behind which the MAC has let the
+chain go (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`), and `abort_tx_queue`
 (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`). The right to
 the queues lies in the open MAC, which lends them (`OpenMac::transmit`); a MAC
 at its reset lends them for the retirement of what the reset ended

@@ -15,12 +15,12 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use std::vec;
 
-const UP0: WmmUserPriority = WmmUserPriority::UP0;
+pub(super) const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP6: WmmUserPriority = WmmUserPriority::UP6;
-const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
+pub(super) const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 
-type Station<'r, 'id> = StationEngine<'r, 'id, 8>;
-type Beside<'id> = Around<'id, StationModel>;
+pub(super) type Station<'r, 'id> = StationEngine<'r, 'id, 8>;
+pub(super) type Beside<'id> = Around<'id, StationModel>;
 
 /// Of a frame that waits long.
 const LONG: Duration = Duration::from_secs(1);
@@ -80,7 +80,7 @@ pub(super) fn tickets() -> StationTickets<()> {
 }
 
 /// What the commands came to, in their order, and the block that came home.
-fn ends<'id>(
+pub(super) fn ends<'id>(
     engine: &mut Station<'_, 'id>,
     around: &mut Beside<'id>,
 ) -> (Vec<End>, Option<ModelBlock>) {
@@ -99,6 +99,7 @@ fn ends<'id>(
             StationEnd::Linked(_, done, _) => End::Linked(done),
             StationEnd::Unlinked(_) => End::Unlinked,
             StationEnd::Released(_, done) => End::Released(done),
+            StationEnd::Rested(_, done) => End::Rested(done),
             StationEnd::Receives(_, done) => End::Receives(done),
             StationEnd::He(_, done) => End::He(done),
             StationEnd::Is(_, end) => End::Is(end),
@@ -109,20 +110,21 @@ fn ends<'id>(
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum End {
+pub(super) enum End {
     Frame(FrameEnd),
     Asked(FrameEnd),
     Agreed,
     Linked(Done),
     Unlinked,
     Released(Done),
+    Rested(Done),
     Receives(Done),
     He(Done),
     Is(FrameEnd),
     Stopped,
 }
 
-fn answers<'id>(
+pub(super) fn answers<'id>(
     engine: &mut Station<'_, 'id>,
     around: &mut Beside<'id>,
     category: WmmAccessCategory,
@@ -140,7 +142,7 @@ fn numbered(mpdu: &[u8]) -> (u16, u8) {
 }
 
 /// Every frame that went.
-fn sent(around: &Beside<'_>) -> Vec<Vec<u8>> {
+pub(super) fn sent(around: &Beside<'_>) -> Vec<Vec<u8>> {
     let chains = around.port.published().iter();
     chains.flat_map(|went| went.frames.clone()).collect()
 }
@@ -866,6 +868,7 @@ fn a_command_of_a_stopped_station_says_so() {
         for command in [
             StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts)),
             StationCommand::Release(tickets().release, LetGo::Now),
+            StationCommand::Rest(tickets().rest),
             StationCommand::Receive(
                 tickets().receive,
                 StationReceive::OtherBssManagement,
@@ -882,6 +885,7 @@ fn a_command_of_a_stopped_station_says_so() {
             [
                 End::Linked(Done::Stopped),
                 End::Released(Done::Stopped),
+                End::Rested(Done::Stopped),
                 End::Receives(Done::Stopped),
                 End::He(Done::Stopped),
                 End::Unlinked,
@@ -998,7 +1002,7 @@ fn installed(engine: &Station<'_, '_>) -> (bool, usize) {
     (station.keys[0].is() == KeyIs::Installed, groups.count())
 }
 
-const EAPOL: FrameClass = FrameClass::Eapol(UP6, PeerQos::Qos);
+pub(super) const EAPOL: FrameClass = FrameClass::Eapol(UP6, PeerQos::Qos);
 
 /// EAPOL without QoS does not go over a link with QoS: it was written for another, and its peer is
 /// sent QoS Data alone. Nor does EAPOL go without a link.

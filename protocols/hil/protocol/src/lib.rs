@@ -19,11 +19,31 @@ use serde::{Deserialize, Serialize};
 oer_protocols_host_link_wire::messages! {
     endpoint GetBootStatus = "base/boot/get" => BootEvidence;
     topic BootEvidence = "base/boot";
+    endpoint GetStackDepths = "base/stacks/get" => StackDepths;
+    topic StackDepths = "base/stacks";
 }
 
 /// Query the current boot without changing any radio state.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct GetBootStatus;
+
+/// Ask how deep the image's stacks were written since its start.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct GetStackDepths;
+
+/// How deep each hart's stacks were written since the start, by the hart's number: at least so
+/// much of them was used. A hart that the image does not run has zeros.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct StackDepths {
+    pub harts: [HartStacks; 2],
+}
+
+/// The octets of one hart's two stacks, from the top down to the deepest word written.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HartStacks {
+    pub task: u32,
+    pub interrupt: u32,
+}
 
 #[cfg(test)]
 extern crate std;

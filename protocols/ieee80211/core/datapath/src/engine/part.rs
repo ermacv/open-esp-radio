@@ -11,7 +11,7 @@ use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
 use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, KeyRoom, Keyed, PeerKey};
-use super::radio::{Air, Leaves, Radio, Stay, Stays};
+use super::radio::{Air, FrameGoes, Leaves, LiesFor, Radio, Stay, Stays};
 use super::rates::{Minted, width_on};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
@@ -22,8 +22,9 @@ use super::{
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
     LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, QueueId,
-    RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Sleep,
-    Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_own, withdraw_queue,
+    RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
+    Silence, Sleep, Told, VifRole, WmmUserPriority, either, here, more_than, withdraw_own,
+    withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
@@ -1375,11 +1376,8 @@ where
         self.1.keep(room)
     }
 
-    fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, _now: Instant) -> Option<Instant> {
-        self.0.radio = Radio {
-            air: air_of_the_station(leaves),
-            stay,
-        };
+    fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant> {
+        self.0.station_is(leaves, stay, now);
         None
     }
 
@@ -1813,10 +1811,7 @@ where
 
     fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant> {
         let (station, access_point, group, _, lane) = self;
-        station.radio = Radio {
-            air: air_of_the_station(leaves),
-            stay,
-        };
+        station.station_is(leaves, stay, now);
         radio_is_of(access_point, group, lane, (leaves, stay), now)
     }
 
@@ -2584,6 +2579,40 @@ impl<
         })
     }
 
+    /// Whether the station is silent on its BSS's channel ([`HeldFor::Silence`]). An access point never
+    /// is so by a link.
+    fn is_silent(&self) -> bool {
+        I::ROLE == VifRole::Station
+            && self
+                .plane
+                .links()
+                .filter_map(|peer| self.plane.linked(peer))
+                .any(|linked| linked.kept.carriage.is_silent())
+    }
+
+    /// Whether a frame that goes so waits, over a port that runs on the channel `on`. Of a station that
+    /// is silent one goes on another channel alone, for which the radio left.
+    fn stays(&self, goes: LiesFor, on: Channel) -> bool {
+        let elsewhere =
+            self.radio.air == Air::Away && matches!(goes, LiesFor::Order(FrameGoes::On(_)));
+        !self.radio.lets(goes, on) || (self.is_silent() && !elsewhere)
+    }
+
+    /// The radio is where it left for by `leaves`, on its `stay`, at `now`. A station that moved for good
+    /// is silent there until it hears its access point: nothing should go to one whose presence is not
+    /// known (IEEE Std 802.11-2024, 11.8.8.2).
+    fn station_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) {
+        self.radio = Radio {
+            air: air_of_the_station(leaves),
+            stay,
+        };
+        if let Some(Leaves::Home | Leaves::Bss(_)) = leaves
+            && let Some(linked) = self.plane.linked_mut(PeerOf::of_index(Index::residue(0)))
+        {
+            linked.kept.carriage.is_silenced(Silence::Unheard, now);
+        }
+    }
+
     /// Since when `peer`'s data waits.
     fn waits_since(&self, peer: PeerOf<I, COUNT>) -> Option<Instant> {
         let kept = &self.plane.linked(peer)?.kept;
@@ -3036,7 +3065,7 @@ impl<
     /// peer is being written.
     fn gives<const PEERS: usize>(&self) -> QueueSet<PEERS> {
         let mut gives = QueueSet::EMPTY;
-        if self.radio.air != Air::Here {
+        if self.radio.air != Air::Here || self.is_silent() {
             return gives;
         }
         for lane in self.given.lines().iter().filter_map(Line::waits) {
@@ -3169,7 +3198,7 @@ impl<
                 .lines()
                 .filter(|line| here(line))
                 .filter_map(Line::lies);
-            lines.any(|lying| !self.radio.lets(lying.manner.goes, on))
+            lines.any(|lying| self.stays(lying.manner.goes, on))
         };
         let waits = |contender: &TxContender| {
             let turn_is = match (contender, turn) {

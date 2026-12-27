@@ -118,12 +118,8 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
         .collect();
     let chip = chip_of(package, &chips)?;
     let profile = oer_build_chip_profile::Profile::load(&oer_os_files::Host, root, chip)?;
-    let analysis = analysis(
-        root,
-        package,
-        &profile,
-        &crate::manifest::workspace_metadata(parent, root)?,
-    )?;
+    let metadata = crate::manifest::workspace_metadata(parent, root)?;
+    let analysis = analysis(root, package, &profile, &metadata)?;
     // The stacks of the harts the probe declares, as an image's: the build
     // script and the image linker size them alike.
     let policy = oer_build_chip_profile::policy::StackPolicy::load(
@@ -132,7 +128,8 @@ pub fn build(parent: Parent, root: &Path, package: &str, jobs: Option<usize>) ->
     )?
     .for_image(&analysis.harts)?
     .with_image_stack_margin(analysis.stack_margin_percent)
-    .with_image_guards(analysis.isr_stack_guard, analysis.stack_guard);
+    .with_image_guards(analysis.isr_stack_guard, analysis.stack_guard)
+    .with_image_paint(crate::stacks::of_metadata(&metadata, package, &profile)?.paint);
     let target = profile.facts.rust_target.as_str();
     let cache = target_dir(root);
     let cache_lock = crate::compiler::lock_compile_cache(&cache)?;
