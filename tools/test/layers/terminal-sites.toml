@@ -128,7 +128,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::__root:terminal-entry:__root:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
 
 # hil/probes/esp32s31-ecc-facts/src/image.rs
-"hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::ends:terminal-entry:ends:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["software-invariant"], leaves = "734/P8" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["rust-panic"], stays = "language" }
 "hil/probes/esp32s31-ecc-facts/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-ecc-facts", classes = ["unexpected-hardware"], stays = "start" }
 
