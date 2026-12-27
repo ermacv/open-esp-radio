@@ -4,10 +4,11 @@ extern crate std;
 
 use std::vec::Vec;
 
-use super::{BLOCKS, Port, SIZE, Stack, at, best_effort, claimed, filled, interface, peer};
+use super::{
+    BLOCKS, Port, SIZE, Stack, at, best_effort, claimed, filled, grouped, interface, peer,
+};
 use crate::{
-    Block, BlockRefused, BlockTooShort, BlocksOut, Group, GroupsFull, NetworkOwner,
-    with_local_network,
+    Block, BlockRefused, BlockTooShort, BlocksOut, Group, NetworkOwner, with_local_network,
 };
 
 #[test]
@@ -77,8 +78,7 @@ fn a_block_holds_up_to_its_whole_space() {
 #[test]
 fn a_block_counts_toward_the_group_it_was_taken_for() {
     with_local_network(|right| {
-        let (mut pool, _brand) = claimed(right);
-        let group = pool.group(2).unwrap();
+        let (mut pool, _brand, [group]) = grouped(right, [2]);
         assert_eq!(pool.heaviest(), None);
         let first = pool.take_as(group).unwrap();
         let second = pool.take_as(group).unwrap();
@@ -99,11 +99,6 @@ fn a_block_counts_toward_the_group_it_was_taken_for() {
         }
         assert_eq!((pool.held(group), pool.held(Group::shared())), (0, 0));
         assert_eq!(pool.outstanding(), 0);
-        // The shared one, the streams' and the one above are there.
-        for _ in 3..crate::GROUPS {
-            pool.group(1).unwrap();
-        }
-        assert_eq!(pool.group(1), Err(GroupsFull));
     });
 }
 
@@ -158,8 +153,8 @@ fn a_retired_core_s_blocks_count_for_the_next_over_the_same_pool() {
 #[test]
 fn a_kept_block_is_the_streams_alone() {
     with_local_network(|right| {
-        let (mut pool, _brand) = claimed(right);
-        let (streams, group) = (Group::streams(), pool.group(BLOCKS).unwrap());
+        let (mut pool, _brand, [group]) = grouped(right, [BLOCKS]);
+        let streams = Group::streams();
         pool.keep(2).unwrap();
         assert_eq!(pool.free_for(streams), BLOCKS);
         for other in [group, Group::shared()] {

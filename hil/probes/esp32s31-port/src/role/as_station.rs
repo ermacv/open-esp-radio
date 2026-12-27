@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_wire::{
     phy::LegacyRate,
 };
 
-use super::{Engine, PlaceOf, WINDOW, link_rates, new_link};
+use super::{Engine, InterfaceNow, PlaceOf, WINDOW, link_rates, new_link};
 use crate::ends::{Crossing, Crossings, Lent, Steadily};
 use crate::memory::{Caps, ProbePort, STAGING};
 
@@ -198,6 +198,23 @@ pub(crate) fn probed(on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
         on.ends.words.group = Crossing::Home(room);
     }
     (owed, Some(end))
+}
+
+/// End the interface, whatever else goes on with the radio.
+pub(crate) fn ends_interface(on: On<'_, '_, '_, '_, '_>) -> Rest {
+    let stop = StationTickets::of([(); STATION_COMMANDS]).stop;
+    let mut turn = on.ends.turn(on.port, on.now);
+    on.engine.command(StationCommand::Stop(stop), &mut turn)
+}
+
+/// Whether the interface ended, and what is left to do. No frame of the station's is under way.
+pub(crate) fn interface_now(on: On<'_, '_, '_, '_, '_>) -> (Rest, InterfaceNow) {
+    let owed = on.engine.follows(&mut on.ends.turn(on.port, on.now));
+    let now = match on.engine.ended(on.port) {
+        Some(StationEnd::Stopped(_)) => InterfaceNow::Ended,
+        _ => InterfaceNow::Ends,
+    };
+    (owed, now)
 }
 
 /// The end of a command that nobody asked for, as the engine goes: the places that it brings.

@@ -424,3 +424,90 @@ fn a_seat_s_blocks_come_home_whoever_goes_first() {
         });
     }
 }
+
+/// A seat that was dropped in a connection is given again, a client's and then a server's, with
+/// its share: each of its connections goes as the first one.
+#[test]
+fn a_dropped_seat_is_given_again() {
+    with_local_network(|right| {
+        let Bench {
+            mut service,
+            seats: [seat, _second, _third],
+            mut peer,
+            clock,
+            ..
+        } = bench(right);
+        let mut seat = Some(seat);
+        for round in 0..4_u16 {
+            let it = seat.take().unwrap();
+            let port = 4000 + round;
+            assert!(service.take_seat().is_none(), "each has its application");
+            if round % 2 == 0 {
+                let mut client = it.client();
+                beside(&mut service, clock, async {
+                    let remote = peer.remote();
+                    let (opened, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+                    leaves(opened.ok().unwrap(), &mut peer).await;
+                    drop(client);
+                    settle().await;
+                    // The last of that connection.
+                    peer.hears().await;
+                });
+            } else {
+                let Ok([mut server]) = service.listen(LISTEN, [it]) else {
+                    panic!("the port is free again: its last listener's seats are gone");
+                };
+                beside(&mut service, clock, async {
+                    let (opened, _) = join(server.accept(), peer.connects(port)).await;
+                    leaves(opened.ok().unwrap(), &mut peer).await;
+                    drop(server);
+                    settle().await;
+                    // The last of that connection.
+                    peer.hears().await;
+                });
+            }
+            seat = service.take_seat();
+            assert!(seat.is_some(), "round {round}");
+        }
+        let mut pool = service.retire().retired.pool;
+        pool.take_home();
+        assert_eq!(pool.free(), POOL);
+    });
+}
+
+/// Run `service` until `client` ends, and leave it to run again.
+fn beside<'n, B: Brand + 'n, R>(
+    service: &mut Net<'n, B>,
+    clock: &VirtualClock,
+    client: impl Future<Output = R>,
+) -> R {
+    use embassy_futures::select::{Either, select};
+    let both = async {
+        match select(service.run(clock, &mut ()), client).await {
+            Either::First(()) => panic!("nobody stopped it"),
+            Either::Second(end) => end,
+        }
+    };
+    run_tasks(clock, both, async {}).0
+}
+
+/// Leave `connection` where it stands: with a text read, one unread, and all its rooms had.
+async fn leaves<'n, B: Brand + 'n>(
+    mut connection: crate::Connection<'_, 'n, 'n, B, SIZE, UP, DOWN, READ>,
+    peer: &mut Peer,
+) {
+    let (mut writer, mut reader) = connection.halves();
+    peer.says(b"read");
+    let Said::Text(text) = reader.received().await else {
+        panic!("a text came");
+    };
+    assert_eq!(text.octets(), b"read");
+    peer.says(b"unread");
+    // As many as its share has.
+    let rooms = [
+        writer.reserve().await.unwrap(),
+        writer.reserve().await.unwrap(),
+    ];
+    settle().await;
+    drop((text, rooms));
+}

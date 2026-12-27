@@ -109,8 +109,8 @@ pub(super) enum Keyed {
     /// The engine is to start the BSS.
     Start,
     Starting,
-    /// The application is told that the network is up.
-    Opening,
+    /// The application is told that the network is up, its TSF counting from this instant.
+    Opening(Instant),
     Serving,
 }
 
@@ -214,7 +214,9 @@ impl<S> Run<S> {
     const fn phase(&self) -> Phase {
         match self {
             Self::Idle => Phase::Idle,
-            Self::Keyed(_, Keyed::Start | Keyed::Starting | Keyed::Opening, _) => Phase::Starting,
+            Self::Keyed(_, Keyed::Start | Keyed::Starting | Keyed::Opening(_), _) => {
+                Phase::Starting
+            }
             Self::Keyed(_, Keyed::Serving, _) => Phase::Serving,
             Self::Stopping(..) => Phase::Stopping,
             Self::Refused(_) => Phase::Ended,
@@ -251,7 +253,7 @@ impl<S> Run<S> {
         match self {
             Self::Keyed(_, Keyed::Start, air) => Some((Interface::Empty, *air)),
             Self::Keyed(_, Keyed::Starting, air) => Some((Interface::Starting, *air)),
-            Self::Keyed(_, Keyed::Opening | Keyed::Serving, air) => Some((Interface::Up, *air)),
+            Self::Keyed(_, Keyed::Opening(_) | Keyed::Serving, air) => Some((Interface::Up, *air)),
             Self::Idle | Self::Stopping(..) | Self::Refused(_) => None,
         }
     }
@@ -290,13 +292,13 @@ impl<S> Run<S> {
     }
 
     /// Its start came to `starts`.
-    fn started(&mut self, starts: Result<(), NotStarted>) {
+    fn started(&mut self, starts: Result<Instant, NotStarted>) {
         match (&mut *self, starts) {
-            (Self::Keyed(_, step @ Keyed::Starting, _), Ok(())) => *step = Keyed::Opening,
+            (Self::Keyed(_, step @ Keyed::Starting, _), Ok(zero)) => *step = Keyed::Opening(zero),
             (Self::Keyed(_, Keyed::Starting, _), Err(why)) => *self = Self::Refused(why),
             (Self::Stopping(has @ Interface::Starting, ..), starts) => {
                 *has = match starts {
-                    Ok(()) => Interface::Up,
+                    Ok(_) => Interface::Up,
                     Err(_) => Interface::Empty,
                 };
             }
@@ -353,9 +355,9 @@ impl<S: RunKeys> Run<S> {
                     },
                 )))
             }
-            Self::Keyed(_, step @ Keyed::Opening, _) => {
+            &mut Self::Keyed(_, ref mut step @ Keyed::Opening(zero), _) => {
                 *step = Keyed::Serving;
-                Some(RunStep::Notify(ApNotice::Started))
+                Some(RunStep::Notify(ApNotice::Started { zero }))
             }
             &mut Self::Refused(why) => {
                 *self = Self::Idle;
@@ -436,7 +438,7 @@ impl Security {
         of_run!(self, run => run.finish());
     }
 
-    pub(super) fn started(&mut self, starts: Result<(), NotStarted>) {
+    pub(super) fn started(&mut self, starts: Result<Instant, NotStarted>) {
         of_run!(self, run => run.started(starts));
     }
 

@@ -9,7 +9,8 @@
 //! - `A3`: behind the actions of an instant the deadline is ahead of it, so nobody wakes for nothing;
 //! - `A4`: an absence is taken of every stay that was told to have started, also where the port went to
 //!   another channel and back, and of no other;
-//! - `A5`: whatever came, the ends of what is out and the leases given back bring both places home.
+//! - `A5`: whatever came, the ends of what is out and the leases given back bring both places home;
+//! - `A6`: a BSS starts while its owner wants it, and not behind a stop of its own.
 
 use super::*;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
@@ -71,6 +72,8 @@ struct World<'id> {
     home: u8,
     bss: Bss,
     announced: Option<(u8, Instant)>,
+    /// Its owner wants the BSS, which did not stop by itself since.
+    wanted: bool,
     order: Option<MoveOrder<Ours>>,
     primary: Option<Has<LeasePlace<'id>, Primary<'id>>>,
     absence: Option<Has<AbsencePlace<'id>, Absence<'id>>>,
@@ -153,6 +156,10 @@ impl<'id> World<'id> {
     fn commanded(&mut self, command: AccessPointCommand<Ours>) {
         match command {
             AccessPointCommand::Start(on) => {
+                self.reached.push("starts");
+                if !self.wanted {
+                    self.fails("A6 a BSS starts that nobody wants");
+                }
                 if self.bss != Bss::Off && self.bss != Bss::Stops {
                     self.fails("A1 a BSS starts that is there");
                 }
@@ -279,7 +286,7 @@ impl<'id> World<'id> {
     fn begins(&mut self) {
         self.arbiter.begins(channel(1));
         (self.runs, self.home, self.bss) = (true, 1, Bss::Off);
-        self.announced = None;
+        (self.announced, self.wanted) = (None, false);
     }
 
     fn gives_primary(&mut self) {
@@ -358,7 +365,7 @@ impl<'id> World<'id> {
 
     fn act(&mut self, numbers: &mut Numbers) {
         let other = [1, 6, 11][numbers.below(3) as usize];
-        let act = numbers.below(21);
+        let act = numbers.below(22);
         self.path
             .push(format!("{act} on {other} at {}, {:?}", self.now, self.bss));
         let now = self.now();
@@ -378,7 +385,7 @@ impl<'id> World<'id> {
                     self.beacons();
                 }
                 Bss::On(_) if numbers.below(4) == 0 => {
-                    (self.bss, self.announced) = (Bss::Off, None);
+                    (self.bss, self.announced, self.wanted) = (Bss::Off, None, false);
                     self.arbiter.access_point(AccessPointFact::Stopped);
                 }
                 Bss::Stops => {
@@ -462,7 +469,14 @@ impl<'id> World<'id> {
                 };
                 self.arbiter.upstream(now, fact);
             }
-            18 => self.arbiter.want_access_point(),
+            18 => {
+                self.wanted = self.runs;
+                self.arbiter.want_access_point(now, channel(other));
+            }
+            20 => {
+                self.wanted = false;
+                self.arbiter.unwant_access_point();
+            }
             19 if self.link == Link::Up && other != self.home => self.there_and_back(other),
             _ if numbers.below(6) == 0 => {
                 if self.runs {
@@ -512,6 +526,7 @@ fn what_the_arbiter_holds_in_every_order() {
                 home: 1,
                 bss: Bss::Off,
                 announced: None,
+                wanted: false,
                 order: None,
                 primary: Some(Has::Place(place)),
                 absence: Some(Has::Place(absence)),
@@ -543,6 +558,7 @@ fn what_the_arbiter_holds_in_every_order() {
         "leave",
         "there",
         "back",
+        "starts",
     ] {
         assert!(reached.contains_key(must), "nothing reached: {must}");
     }

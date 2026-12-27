@@ -276,8 +276,9 @@ impl<B, W: Plan<SEATS>, const SEATS: usize> Kept<B, W, SEATS> {
         const PLACES: usize,
         const BLOCKS: usize,
         const CELLS: usize,
+        const NAMED: usize,
     >(
-        pool: NewPool<'m, B, SIZE, POOL>,
+        pool: NewPool<'m, B, SIZE, POOL, NAMED>,
         _: Holds<B, PLACES, BLOCKS, CELLS>,
     ) -> (Self, Pool<'m, B, SIZE, POOL>) {
         let pool = pool.keeping(Self::blocks::<POOL, PLACES, BLOCKS, CELLS>());

@@ -191,7 +191,7 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 
 | Kind | Which | Out at the most |
 |---|---|---|
-| `Stranger` | of somebody who joins our access point, or overheard | two, one an address |
+| `Stranger` | of somebody who joins our access point, or overheard; EAPOL to a station without a link, of the access point that its rule names | two, one an address |
 | `Open` | in the open, in the name of a linked peer or of the access point whose BSS the station's rule names | three with those, one a client, two of a station's access point |
 | `Beacon` | the same, a beacon | one of the station's two |
 | `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always | all four, one a peer |

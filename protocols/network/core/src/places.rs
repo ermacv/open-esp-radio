@@ -1094,7 +1094,8 @@ mod tests {
     fn an_ended_command_keeps_its_outcome_when_ended_again() {
         crate::with_local_network(|right| {
             let mut storage = crate::BlockStorage::<64, 2>::uninit();
-            let (mut pool, _brand) = crate::claim(right, &mut storage);
+            let (pool, _brand) = crate::claim(right, &mut storage);
+            let mut pool = pool.plain();
             let mut places = Places::<'_, _, 64, 2, u8>::new();
             let serial = Serials::new().next();
             let vacant = places.vacant().unwrap();

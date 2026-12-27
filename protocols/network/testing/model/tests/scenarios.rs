@@ -18,7 +18,7 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_core::{
-    Block, BlockStorage, Brand, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner,
+    Block, BlockStorage, Brand, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner,
     Outcome, PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
@@ -78,10 +78,27 @@ fn medium(peers: &[PeerSpec]) -> Medium {
     Medium::new(Eui48::new(LOCAL), Ipv4Address::new(OUR_IP), AT_PORT, peers)
 }
 
-fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) -> Owner<'n, B, N> {
+/// The most groups that flows are in.
+const NAMED: usize = 3;
+/// What a scenario runs on: the flows' groups are the pool's, whichever core has it.
+type Net<'n, B, const N: usize> = (Owner<'n, B, N>, [Group<B>; NAMED]);
+
+/// A core over a pool of `N` blocks whose groups have no limit of their own.
+fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) -> Net<'n, B, N> {
+    limited(right, medium, usize::MAX)
+}
+
+/// [`owner`], with at most `limit` blocks for the first group.
+fn limited<'n, B: Brand, const N: usize>(
+    right: NetworkClaim<B>,
+    medium: &Medium,
+    limit: usize,
+) -> Net<'n, B, N> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     let (pool, brand) = claim(right, memory);
-    NetworkOwner::new(brand, interface(), pool, medium.clone())
+    let (pool, groups) = pool.groups([limit, usize::MAX, usize::MAX]);
+    let owner = NetworkOwner::new(brand, interface(), pool.plain(), medium.clone());
+    (owner, groups)
 }
 
 fn interface() -> Interface {
@@ -103,8 +120,8 @@ fn interface() -> Interface {
 struct Flow {
     port: u16,
     to: [u8; 4],
-    /// Flows of one number share a group of this limit.
-    group: (u8, usize),
+    /// Flows of one number share a group.
+    group: usize,
     /// When it starts.
     after: u64,
 }
@@ -271,7 +288,7 @@ fn scenario<'s>(medium: &'s Medium, flows: &'s [Flow], script: Vec<(u64, At)>) -
 }
 
 impl Scenario<'_> {
-    fn run<'n, B: 'n, const N: usize>(self, owner: Owner<'n, B, N>) -> Report<'n, B, N> {
+    fn run<'n, B: 'n, const N: usize>(self, (owner, groups): Net<'n, B, N>) -> Report<'n, B, N> {
         let Self {
             medium,
             clock,
@@ -300,20 +317,10 @@ impl Scenario<'_> {
         let ended = Rc::new(RefCell::new(None));
         let marks = RefCell::new(Vec::new());
         let mut tasks: Vec<Task<'_>> = Vec::new();
-        let mut groups = BTreeMap::new();
         for flow in flows {
             let storage = SocketLanes::place(Box::leak(Box::new_uninit()));
-            let (number, limit) = flow.group;
-            let group = match groups.get(&number) {
-                Some(group) => *group,
-                None => {
-                    let group = service.group(limit).unwrap();
-                    groups.insert(number, group);
-                    group
-                }
-            };
             let socket = service
-                .bind(flow.port, Dscp::default(), group, storage)
+                .bind(flow.port, Dscp::default(), groups[flow.group], storage)
                 .ok()
                 .unwrap();
             tasks.push(Box::pin(flood(socket, *flow, &left, &evicted, clock)));
@@ -367,12 +374,12 @@ impl Scenario<'_> {
 }
 
 fn flows(to: &[(u16, PeerSpec)]) -> Vec<Flow> {
-    (0_u8..)
-        .zip(to)
+    to.iter()
+        .enumerate()
         .map(|(group, (port, peer))| Flow {
             port: *port,
             to: peer.address.octets(),
-            group: (group, usize::MAX),
+            group,
             after: 0,
         })
         .collect()
@@ -418,17 +425,17 @@ fn an_exhausted_pool_starves_no_flow() {
 
 /// Two flows to the first peer in one group, and to the other peer a flow that
 /// starts only after those filled the pool, while that peer sleeps.
-fn to_a_sleeper(peers: &[PeerSpec; 2], limit: usize) -> [Flow; 3] {
-    let flow = |port, peer: PeerSpec, group, limit, after| Flow {
+fn to_a_sleeper(peers: &[PeerSpec; 2]) -> [Flow; 3] {
+    let flow = |port, peer: PeerSpec, group, after| Flow {
         port,
         to: peer.address.octets(),
-        group: (group, limit),
+        group,
         after,
     };
     [
-        flow(5000, peers[0], 0, limit, 0),
-        flow(5001, peers[0], 0, limit, 0),
-        flow(5002, peers[1], 1, usize::MAX, 50_000),
+        flow(5000, peers[0], 0, 0),
+        flow(5001, peers[0], 0, 0),
+        flow(5002, peers[1], 1, 50_000),
     ]
 }
 
@@ -449,10 +456,10 @@ fn a_limit_keeps_a_sleepers_flows_to_their_share_of_the_pool() {
     with_local_network(|right| {
         let peers = [peer(1, FAST), peer(2, FAST)];
         let medium = medium(&peers);
-        let flows = to_a_sleeper(&peers, CREDITS);
+        let flows = to_a_sleeper(&peers);
         let report =
             scenario(&medium, &flows, a_second_asleep(&peers))
-                .run(owner::<_, { 2 * CREDITS }>(right, &medium));
+                .run(limited::<_, { 2 * CREDITS }>(right, &medium, CREDITS));
         let [start, end, after] = &report.marks[..] else {
             panic!();
         };
@@ -555,7 +562,8 @@ fn a_cancelled_run_hands_every_owner_to_the_next_service() {
             cancel_at: Some(SECOND),
             memory: MemoryPolicy::KEEP,
         };
-        let report = first.run(owner::<_, BLOCKS>(right, &medium));
+        let (owner, groups) = owner::<_, BLOCKS>(right, &medium);
+        let report = first.run((owner, groups));
         assert_eq!(report.outstanding, 0, "blocks of unseen commands came back");
         let on_air = medium.unsettled();
         assert!(on_air > 0, "frames outlive the service that sent them");
@@ -572,7 +580,7 @@ fn a_cancelled_run_hands_every_owner_to_the_next_service() {
             cancel_at: None,
             memory: MemoryPolicy::KEEP,
         };
-        let report = second.run(owner);
+        let report = second.run((owner, groups));
         assert_eq!(report.outstanding, 0);
         let after = medium.carried();
         assert!(after[0] - before[0] > 0);

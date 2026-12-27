@@ -22,7 +22,7 @@ use oer_protocols_network_wire::tcp::{
 };
 use oer_protocols_network_wire::transport::Ports;
 
-use crate::block::{Block, BlockStorage, CoreBrand, NewPool, Pool, Tag, claim};
+use crate::block::{Block, BlockStorage, Claimed, Pool, Tag, claim};
 use crate::brand::{Brand, NetworkClaim};
 use crate::machine::Remote;
 use crate::serial::{Serial, Serials};
@@ -300,14 +300,13 @@ pub fn claim_with_tcp<
     terms: TcpTerms,
     secret: Secret,
 ) -> (
-    (NewPool<'m, B, SIZE, POOL>, CoreBrand<B>),
+    Claimed<'m, B, SIZE, POOL>,
     Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS>,
 )
 where
     Entries<PLACES>: Filled<PLACES>,
 {
-    let (pool, brand) = claim(right, blocks);
-    ((NewPool::of(pool), brand), storage.open(terms, secret))
+    (claim(right, blocks), storage.open(terms, secret))
 }
 
 /// The proof that the table of brand `B` has `PLACES` places, each with

@@ -186,12 +186,12 @@ fn the_arbiter_hears_of_the_upstream_as_the_link_stands() {
     }
     installed(|mint| {
         let mut world = connected_world(mint);
-        world.arbiter.want_access_point();
+        world.arbiter.want_access_point(at(0), channel(6));
         assert!(starts(&mut world, at(40)));
     });
     installed(|mint| {
         let (mut world, ptk) = wpa2_associated::<2>(mint);
-        world.arbiter.want_access_point();
+        world.arbiter.want_access_point(at(0), channel(6));
         world.switches.on(Switch::HoldTransmissions);
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));
         assert!(!starts(&mut world, at(34)));

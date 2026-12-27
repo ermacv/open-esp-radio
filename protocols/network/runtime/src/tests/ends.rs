@@ -357,3 +357,91 @@ fn an_observer_outlives_its_socket_and_its_service() {
         });
     }
 }
+
+/// A dropped socket's lanes and its place are the next one's, wherever its blocks lay: the next is
+/// as the first, and whoever holds the old one's observer keeps the lanes from it.
+#[test]
+fn a_dropped_socket_s_lanes_are_the_next_one_s() {
+    with_local_network(|right| {
+        let Bench {
+            mut service,
+            mut socket,
+            wire,
+            clock,
+            ..
+        } = bench(right);
+        let mut events = ();
+        for (lies, closes) in PLACES
+            .into_iter()
+            .flat_map(|lies| [(lies, false), (lies, true)])
+        {
+            let has = {
+                let mut run = pin!(service.run(clock, &mut events));
+                let has = lay(lies, &mut socket, &wire, &mut run);
+                if closes {
+                    let cx = &mut Context::from_waker(Waker::noop());
+                    assert!(pin!(socket.close()).poll(cx).is_pending());
+                }
+                has
+            };
+            assert!(
+                service.take_lanes().is_none(),
+                "{lies:?}: it has its socket"
+            );
+            drop(socket);
+            assert!(service.take_lanes().is_none(), "{lies:?}: no turn heard");
+            turns(&mut pin!(service.run(clock, &mut events)));
+            if let Has::Observer(observer) = has {
+                assert!(service.take_lanes().is_none(), "its result is owed");
+                let sent = observer.take().ok();
+                assert_eq!(sent, Some(Sent::Ended(Outcome::Closed)));
+            }
+            let lanes = service.take_lanes().unwrap();
+            assert!(service.take_lanes().is_none(), "{lies:?}: once");
+            socket = service
+                .bind(5000, Dscp::default(), Group::shared(), lanes)
+                .ok()
+                .unwrap();
+            assert!(!socket.closed(), "{lies:?}");
+            assert!(socket.try_receive().is_none(), "{lies:?}");
+        }
+        // All its credits are there, and it asks one block at a time as a new one does.
+        let mut run = pin!(service.run(clock, &mut events));
+        let mut observers = Vec::new();
+        for _ in 0..CREDITS {
+            assert!(socket.try_reserve().unwrap().is_none());
+            turns(&mut run);
+            let block = socket.try_reserve().unwrap().unwrap();
+            observers.push(socket.send(peer(), block).ok().unwrap());
+        }
+        turns(&mut run);
+        for observer in observers {
+            let sent = observer.take().ok();
+            assert_eq!(sent, Some(Sent::Ended(Outcome::Accepted)));
+        }
+    });
+}
+
+/// An observer that is let go after its socket frees the lanes, with nobody to read the result.
+#[test]
+fn an_observer_let_go_late_frees_the_lanes() {
+    with_local_network(|right| {
+        let Bench {
+            mut service,
+            mut socket,
+            wire,
+            clock,
+            ..
+        } = bench(right);
+        let mut events = ();
+        let has = {
+            let mut run = pin!(service.run(clock, &mut events));
+            lay(Lies::Sent, &mut socket, &wire, &mut run)
+        };
+        drop(socket);
+        turns(&mut pin!(service.run(clock, &mut events)));
+        assert!(service.take_lanes().is_none());
+        drop(has);
+        assert!(service.take_lanes().is_some());
+    });
+}

@@ -1,6 +1,6 @@
 //! A seat: what an application has a connection by.
 
-use crate::boundary::{Sender, put};
+use crate::boundary::put;
 use oer_protocols_network_core::{ConnectRefused, ConnectionOptions, End, Remote};
 
 use super::connection::Connection;
@@ -25,12 +25,12 @@ pub enum NotOpened {
 /// application's end of its lanes. It has one connection at a time.
 ///
 /// Dropped, it leaves what it has, a connection or the asking for one, lets go what is in its
-/// lanes, and gives the service its side of them.
+/// lanes, and gives the service its side of them, which gives the seat again
+/// ([`Service::take_seat`](crate::Service::take_seat)).
 pub struct Seat<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
 {
     /// `None` only inside `drop`, which gives it away.
     side: Option<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>>,
-    last: Sender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
 }
 
 impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Drop
@@ -40,7 +40,8 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
         if let Some(side) = self.side.take() {
             side.leaves();
             side.empties();
-            put(&self.last, side);
+            let last = side.last;
+            put(last, side);
         }
     }
 }
@@ -48,14 +49,8 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
 impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
     Seat<'a, 'm, B, SIZE, UP, DOWN, READ>
 {
-    pub(super) const fn new(
-        side: SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>,
-        last: Sender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
-    ) -> Self {
-        Self {
-            side: Some(side),
-            last,
-        }
+    pub(super) const fn new(side: SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>) -> Self {
+        Self { side: Some(side) }
     }
 
     #[cfg(test)]

@@ -7,6 +7,7 @@
 //! then, or none. Nothing here waits for a buffer: a stop ends the service with loans still out,
 //! and they count until they return.
 
+use core::future::poll_fn;
 use core::mem::MaybeUninit;
 use core::ops::Range;
 
@@ -15,7 +16,7 @@ use embassy_futures::select::select4;
 use oer_protocols_network_contracts_ethernet::{EthernetFrame, FrameLengthError};
 use oer_protocols_network_core::{Arrival, Datagram, LentDatagram, Loan, Remote, Undelivered};
 
-use super::{Socket, SocketClosed, SocketLanes, lanes};
+use super::{Ending, RestingLanes, ServiceSide, SideOf, Socket, SocketClosed, SocketLanes};
 
 /// A datagram in a port's buffer, lent to the application. Dropping it gives
 /// the buffer back to the port, then counts its loan back.
@@ -79,25 +80,141 @@ pub struct LendingLanes<
     const CREDITS: usize,
     H,
 > {
-    pub(crate) lanes: SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    pub(crate) lent: Queue<Lent<'m, B, H>, RECEIVED>,
+    lanes: SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    lent: Queue<Lent<'m, B, H>, RECEIVED>,
+    // Made when the lanes are split.
+    lane: Option<LentLane<'a, 'm, B, H, RECEIVED>>,
+    service: Option<LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>>,
 }
 
-impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H>
-    LendingLanes<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
+impl<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const RECEIVED: usize,
+    const CREDITS: usize,
+    H,
+> LendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
 {
-    /// Made in `place`, where it stays: no socket has it yet.
-    pub fn place(place: &mut MaybeUninit<Self>) -> &mut Self {
-        place.write(Self {
+    /// Made in `place`, where they stay, for the first socket that has them.
+    pub fn place(
+        place: &'a mut MaybeUninit<Self>,
+    ) -> RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H> {
+        let Self {
+            lanes,
+            lent,
+            lane,
+            service,
+        } = place.write(Self {
             lanes: SocketLanes::empty(),
             lent: Queue::empty(),
-        })
+            lane: None,
+            service: None,
+        });
+        let (tells, hears) = lent.split();
+        let lane = &*lane.insert(LentLane { tells, hears });
+        let RestingLanes { side, service: end } = lanes.split();
+        RestingLendingLanes {
+            side,
+            service: service.insert(LendingService {
+                end,
+                lent: LentEnd(lane),
+            }),
+        }
     }
 }
 
-/// The service's end of a lending socket's loans: the lane, which holds as many as its credit.
+/// A lending socket's lanes that no socket has, as [`RestingLanes`].
+pub struct RestingLendingLanes<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const RECEIVED: usize,
+    const CREDITS: usize,
+    H,
+> {
+    pub(crate) side: SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    pub(crate) service: &'a mut LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
+}
+
+impl<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const RECEIVED: usize,
+    const CREDITS: usize,
+    H,
+> RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
+{
+    /// The lending socket's [`RestingLanes::again`].
+    pub(crate) fn again(
+        side: SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+        service: &'a mut LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
+        ending: Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    ) -> Self {
+        ending.rests(side);
+        Self { side, service }
+    }
+
+    /// The lending socket's [`RestingLanes::wakes`].
+    pub(crate) fn wakes(self) -> LendingWoken<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H> {
+        let Self { side, service } = self;
+        let ending = Ending(service.end.ears);
+        let socket = LendingSocket {
+            socket: Socket { side: Some(side) },
+            lent: service.lent.0,
+            copy_next: false,
+        };
+        (socket, service, ending)
+    }
+}
+
+/// A lending socket, the service's side of its lanes, and what says that the service ended.
+pub(crate) type LendingWoken<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const RECEIVED: usize,
+    const CREDITS: usize,
+    H,
+> = (
+    LendingSocket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
+    &'a mut LendingService<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
+    Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+);
+
+/// The service's side of a lending socket's lanes.
+pub(crate) struct LendingService<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const RECEIVED: usize,
+    const CREDITS: usize,
+    H,
+> {
+    pub(crate) end: &'a mut ServiceSide<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
+    pub(crate) lent: LentEnd<'a, 'm, B, H, RECEIVED>,
+}
+
+/// The lane of a lending socket's loans, which holds as many as its credit.
+struct LentLane<'a, 'm, B, H, const RECEIVED: usize> {
+    tells: Sender<'a, Lent<'m, B, H>, RECEIVED>,
+    hears: Receiver<'a, Lent<'m, B, H>, RECEIVED>,
+}
+
+/// The service's end of that lane.
 pub(crate) struct LentEnd<'a, 'm, B, H, const RECEIVED: usize>(
-    Sender<'a, Lent<'m, B, H>, RECEIVED>,
+    &'a LentLane<'a, 'm, B, H, RECEIVED>,
 );
 
 impl<'m, B, H, const RECEIVED: usize> LentEnd<'_, 'm, B, H, RECEIVED> {
@@ -106,7 +223,7 @@ impl<'m, B, H, const RECEIVED: usize> LentEnd<'_, 'm, B, H, RECEIVED> {
     /// # Errors
     /// The lane had no room: the datagram is dropped, its buffer back with
     /// the port, and its loan counted back.
-    pub(crate) fn lend(&mut self, datagram: LentDatagram<'m, B, H>) -> Result<(), LentLaneFull> {
+    pub(crate) fn lend(&self, datagram: LentDatagram<'m, B, H>) -> Result<(), LentLaneFull> {
         let LentDatagram {
             remote,
             data,
@@ -115,6 +232,7 @@ impl<'m, B, H, const RECEIVED: usize> LentEnd<'_, 'm, B, H, RECEIVED> {
             ..
         } = datagram;
         self.0
+            .tells
             .try_send(Lent {
                 frame,
                 data,
@@ -128,40 +246,6 @@ impl<'m, B, H, const RECEIVED: usize> LentEnd<'_, 'm, B, H, RECEIVED> {
 /// The lent lane had no room.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LentLaneFull;
-
-/// Split `storage` into the application's socket and the service's ends.
-pub(crate) fn lending_lanes<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const CREDITS: usize,
-    H,
->(
-    storage: &'a mut LendingLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
-) -> (
-    LendingSocket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
-    super::ServiceEnd<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    LentEnd<'a, 'm, B, H, RECEIVED>,
-) {
-    let LendingLanes {
-        lanes: socket_lanes,
-        lent,
-    } = storage;
-    let (socket, end) = lanes(socket_lanes);
-    let (sender, receiver) = lent.split();
-    (
-        LendingSocket {
-            socket,
-            lent: receiver,
-            copy_next: false,
-        },
-        end,
-        LentEnd(sender),
-    )
-}
 
 /// What an application holds of a lending socket: a [`Socket`], whose
 /// receiving takes lent datagrams too. Its two lanes take turns: while both
@@ -180,7 +264,7 @@ pub struct LendingSocket<
     H,
 > {
     socket: Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    lent: Receiver<'a, Lent<'m, B, H>, RECEIVED>,
+    lent: &'a LentLane<'a, 'm, B, H, RECEIVED>,
     /// The copies' lane goes first at the next receive: the last one took a
     /// loan.
     copy_next: bool,
@@ -190,7 +274,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     for LendingSocket<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
 {
     fn drop(&mut self) {
-        while self.lent.try_receive().is_some() {}
+        while self.lent.hears.try_receive().is_some() {}
     }
 }
 
@@ -218,40 +302,37 @@ impl<
     pub async fn receive(&mut self) -> Result<Received<'m, B, SIZE, H>, SocketClosed> {
         loop {
             // In this order: nothing follows a close in the lanes.
-            self.socket.take_answers();
-            if let Some(received) = self.take() {
+            if let Some(received) = self.try_receive() {
                 return Ok(received);
             }
-            if self.socket.life == super::Life::Closed {
+            let Some(side) = &mut self.socket.side else {
+                return Err(SocketClosed);
+            };
+            if side.life == super::Life::Closed {
                 return Err(SocketClosed);
             }
             let _any = select4(
-                self.lent.ready(),
-                self.socket.arrivals.ready(),
-                self.socket.answers.ready(),
-                self.socket.credits.ended(),
+                poll_fn(|cx| self.lent.hears.poll_ready(cx)),
+                side.arrivals.ready(),
+                side.answers.ready(),
+                side.credits.ended(),
             )
             .await;
         }
     }
 
-    /// [`Self::receive`] without waiting: the next arrival if one is here.
+    /// [`Self::receive`] without waiting: the next arrival if one is here, of the two lanes the one
+    /// whose turn it is first.
     pub fn try_receive(&mut self) -> Option<Received<'m, B, SIZE, H>> {
-        self.socket.take_answers();
-        self.take()
-    }
-
-    /// The next datagram of the two lanes, the one whose turn it is first.
-    fn take(&mut self) -> Option<Received<'m, B, SIZE, H>> {
-        let lent = &self.lent;
-        let copies = &self.socket.arrivals;
+        let side = self.socket.side.as_mut()?;
+        side.take_answers();
         let copied = || {
-            copies.try_receive().map(|arrival| match arrival {
+            side.arrivals.try_receive().map(|arrival| match arrival {
                 Arrival::Datagram(datagram) => Received::Copied(datagram),
                 Arrival::Undelivered(word) => Received::Undelivered(word),
             })
         };
-        let loaned = || lent.try_receive().map(Received::Lent);
+        let loaned = || self.lent.hears.try_receive().map(Received::Lent);
         let received = if self.copy_next {
             copied().or_else(loaned)
         } else {
@@ -279,8 +360,7 @@ mod tests {
     };
     use oer_protocols_network_wire::address::Ipv4Address;
 
-    use super::{LendingLanes, LendingSocket, LentDatagram, LentEnd, Received, lending_lanes};
-    use crate::socket::ServiceEnd;
+    use super::{LendingLanes, LendingService, LendingSocket, LentDatagram, Received};
 
     const SIZE: usize = 64;
     const LANE: usize = 16;
@@ -307,22 +387,22 @@ mod tests {
 
     struct Ends<'n, B> {
         socket: Socket<'n, B>,
-        end: ServiceEnd<'n, 'n, B, SIZE, 4, LANE, 2>,
-        lent: LentEnd<'n, 'n, B, Frame, LANE>,
+        service: &'n mut LendingService<'n, 'n, B, SIZE, 4, LANE, 2, Frame>,
+        _ending: super::Ending<'n, 'n, B, SIZE, 4, LANE, 2>,
         pool: Pool<'n, B, SIZE, 1>,
     }
 
     fn ends<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Ends<'n, B> {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 1>::uninit()));
-        let (mut pool, _brand) = claim(right, memory);
+        let (pool, _brand) = claim(right, memory);
+        let mut pool = pool.plain();
         pool.loans().pool(LANE, 0).unwrap();
         pool.loans().grant(0, LANE).unwrap();
-        let storage = LendingLanes::place(Box::leak(Box::new_uninit()));
-        let (socket, end, lent) = lending_lanes(storage);
+        let (socket, service, _ending) = LendingLanes::place(Box::leak(Box::new_uninit())).wakes();
         Ends {
             socket,
-            end,
-            lent,
+            service,
+            _ending,
             pool,
         }
     }
@@ -332,7 +412,8 @@ mod tests {
         let mut block = ends.pool.take().unwrap();
         block.fill(b"copy").unwrap();
         assert!(
-            ends.end
+            ends.service
+                .end
                 .arrivals
                 .try_send(Arrival::Datagram(Datagram {
                     remote: PEER,
@@ -349,7 +430,7 @@ mod tests {
                 frame: Frame(std::vec![n as u8]),
                 loan,
             };
-            ends.lent.lend(datagram).unwrap();
+            ends.service.lent.lend(datagram).unwrap();
         }
     }
 
@@ -405,7 +486,13 @@ mod tests {
             };
             assert_eq!(copy.block.octets(), b"copy");
             // A second copy waits behind one loan only.
-            assert!(ends.end.arrivals.try_send(Arrival::Datagram(copy)).is_ok());
+            assert!(
+                ends.service
+                    .end
+                    .arrivals
+                    .try_send(Arrival::Datagram(copy))
+                    .is_ok()
+            );
             assert!(matches!(ends.socket.try_receive(), Some(Received::Lent(_))));
             assert!(matches!(
                 ends.socket.try_receive(),

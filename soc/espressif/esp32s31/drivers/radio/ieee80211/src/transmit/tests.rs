@@ -837,9 +837,9 @@ fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
 
 #[test]
 fn a_single_sent_without_its_block_ack_is_not_answered() {
-    let snr = MacAckSnr::from_bits_model(27);
+    let snr = MacAckLevel::from_bits_model(27);
     let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::Success)
-        .with_ack_snr_model(snr);
+        .with_ack_level_model(snr);
     assert_eq!(read(&tx), Read::End(EndIs::Sent));
     let end = |block_ack| {
         outcome(
@@ -1453,9 +1453,9 @@ fn an_aggregate_that_lost_its_slot_to_another_queue_comes_back_unsent() {
 /// whose BlockAck came is delivered, with its window.
 #[test]
 fn an_aggregate_is_delivered_by_its_block_ack_alone() {
-    let snr = MacAckSnr::from_bits_model(27);
+    let snr = MacAckLevel::from_bits_model(27);
     let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::Success)
-        .with_ack_snr_model(snr);
+        .with_ack_level_model(snr);
     let came = Some(MacTxBlockAck {
         starting_sequence: U32::constant::<4_093>(),
         bitmap: 0b1011,
@@ -1492,12 +1492,12 @@ fn an_aggregate_is_delivered_by_its_block_ack_alone() {
     );
 }
 
-/// The MAC's code of a response's signal over the noise reads as a signed number of dB, below the
-/// noise too.
+/// The level of a response over the noise that the driver takes reads as a signed number of dB,
+/// below that noise too.
 #[test]
 fn the_ratio_of_a_response_is_signed() {
-    for (code, db) in [(0xe6, 70), (0xa0, 0), (0x8b, -21)] {
-        let snr = ResponseSnr(MacAckSnr::from_bits_model(code));
+    for (level, db) in [(0xe6, 70), (0xa0, 0), (0x8b, -21)] {
+        let snr = ResponseSnr(MacAckLevel::from_bits_model(level));
         let sample = SnrSample::Measured(Snr::new(db));
         assert_eq!(AckSnr::snr_sample(&snr), sample);
         assert_eq!(BlockAckSnr::snr_sample(&snr), sample);

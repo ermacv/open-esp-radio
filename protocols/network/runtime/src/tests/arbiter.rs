@@ -29,6 +29,8 @@ fn sockets_of_one_group_share_a_turn_s_blocks_whatever_each_asks() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let (pool, [group]) = pool.groups([POOL]);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -44,7 +46,6 @@ fn sockets_of_one_group_share_a_turn_s_blocks_whatever_each_asks() {
         let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service: Pair<'_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
-        let group = service.group(POOL).unwrap();
         let mut first = service.bind(5000, dscp, group, storage()).ok().unwrap();
         let mut second = service.bind(5001, dscp, group, storage()).ok().unwrap();
         let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));

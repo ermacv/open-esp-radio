@@ -703,6 +703,7 @@ impl RateControl for Steadily {
             rate: match self.0.at.get() {
                 service::Rate::Ofdm24M => PhyRate::Legacy(LegacyRate::Ofdm24M),
                 service::Rate::HtMcs7 => PhyRate::Ht(HT),
+                service::Rate::HtMcs0 => PhyRate::Ht(SLOW_HT),
                 service::Rate::Dsss1M => PhyRate::Legacy(LegacyRate::Dsss1M),
             },
             transmissions: self.0.attempts.get(),
@@ -711,7 +712,10 @@ impl RateControl for Steadily {
 
     /// Of a link with an agreement ([`service::Agree`]).
     fn aggregate(&self, _: Width) -> PhyRate {
-        PhyRate::Ht(HT)
+        PhyRate::Ht(match self.0.at.get() {
+            service::Rate::HtMcs0 => SLOW_HT,
+            service::Rate::Ofdm24M | service::Rate::HtMcs7 | service::Rate::Dsss1M => HT,
+        })
     }
 
     fn report(&self) -> SoundingReport {
@@ -743,6 +747,15 @@ const HT: HtRate = match HtMcs::new(7) {
         None => panic!("HT has 20 MHz"),
     },
     None => panic!("HT has MCS 7"),
+};
+
+/// MCS 0 at 20 MHz.
+const SLOW_HT: HtRate = match HtMcs::new(0) {
+    Some(mcs) => match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal) {
+        Some(rate) => rate,
+        None => panic!("HT has 20 MHz"),
+    },
+    None => panic!("HT has MCS 0"),
 };
 
 /// The backoff of a station is drawn, so that two that send at once do not meet at each frame. An

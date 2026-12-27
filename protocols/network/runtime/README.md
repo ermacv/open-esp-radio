@@ -11,7 +11,7 @@ turn: it needs no queue and no block.
 
 `Service::bind` opens a socket in the core and gives the application its end, so a
 socket exists only once its service holds the other end. A refused bind changes
-nothing and returns the storage.
+nothing and returns the lanes.
 
 Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`, the core's
 `ConnectionStorage`) is made where it stays, by its `place`. It will hold ends of its
@@ -19,6 +19,14 @@ own lanes, which never leave their executor, so it is no value to move into a
 static: its place is a `ZeroedStatic<MaybeUninit<_>>`, which asks nothing of its type and
 leaves nothing in the flash. Its type names the network's brand, and an image's is
 one a static can name (`ImageNetwork`, the core's README).
+
+**A place serves one socket after another.** Both ends of a socket's lanes lie in their storage,
+and a reference to each is `RestingLanes`: what `place` gives first, what a bind takes, and what
+`Service::take_lanes` gives again of a socket that was dropped. It gives them, and with them the
+socket's place in the service, once nothing of that socket is left: a turn heard of the drop, its
+close and its commands ended, and no observer has the right to a result of theirs. So nothing of an
+old socket reaches a new one. A lending socket's are taken by `take_lending_lanes`, whatever is
+still lent. All this is between two `run`s, as a bind is.
 
 `Service::place` makes a service in such a place too, from the parts of an `Opening`, so
 that its state is built nowhere else: an image's, whose task runs it for good. It is made
@@ -134,8 +142,8 @@ waits. A block a received datagram cannot have is dropped, and counted as an eve
 A block goes home whichever service has its pool by then, or none. A charge lifts when the pool
 takes the block, at its next look: in a turn, in a pass of the wait, or before it says that it has
 none. Groups belong to the pool and
-outlive services: a next service binds the same `Group` values, as a pool keeps
-`GROUPS` of them and never frees one.
+outlive services: the composition names them where it claims the pool (`NewPool::groups`), each
+with its limit, and every service over that pool binds the same `Group` values.
 
 A turn first reads the port's link into the core, then takes commands (four a
 lane), the returns and received frames (eight), then, once it has
@@ -197,6 +205,7 @@ no kept block, over the core's `NoConnections`.
 | --- | --- |
 | `Seat::client`, `Client::connect` | opens a connection; its error says why there is none |
 | `Service::listen`, `Server::accept` | listens on a port for some seats; the next stranger's connection |
+| `Service::take_seat` | a seat that was dropped, again |
 | `Connection::halves` | a `Writer` and a `Reader`, for a program that waits for both |
 | `Writer::reserve`, `Room::send` | a block of the connection's own to write in; it goes next in the stream |
 | `Writer::progress` | asks how many octets the peer has, and whether delivery is delayed (SHLD-9) |
@@ -207,6 +216,10 @@ no kept block, over the core's `NoConnections`.
 **A connection borrows its seat,** a room and a text borrow the connection. So a seat
 has one connection at a time, its lanes come back by the borrow, and no block of one
 connection reaches the next. A server of N connections at once has N seats.
+
+**A dropped seat is given again,** by `Service::take_seat`, between two `run`s: as new, a
+client's or for `listen`, once a turn heard of the drop. Its share of the kept blocks stays the
+seat's meanwhile, so it always has them.
 
 **Blocks and words cross, and nothing else** (`streams/lanes.rs`). The core's handles
 stay with the service. A room or a text that is let go sends its block home, and a bell tells the
@@ -263,7 +276,7 @@ stays there, under a loan of the socket's credit from the pool's `Loans`,
 and the application receives it as a `Lent` from `LendingSocket::receive`.
 The lane holds every loan the credit allows, which a const check proves
 when the bind compiles, and the account refuses a credit the pool cannot
-hold, with the storage returned and nothing changed. A frame the device
+hold, with the lanes returned and nothing changed. A frame the device
 copied for its form (`CopyReason::Format`, such as an A-MSDU's MSDU) comes as
 a copy in a block of the socket's group; one it copied by pressure is
 dropped (`NetEvent::PressureCopy`). A datagram that finds the socket at its

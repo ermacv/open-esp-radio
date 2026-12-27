@@ -113,7 +113,7 @@ fn a_probe_waits_for_the_frame_before_it() {
 /// A station whose access point on channel 6 is lost at 9.5 s, beside one of ours there.
 fn lost_beside_ours<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
     let mut world = watching(mint);
-    world.arbiter.want_access_point();
+    world.arbiter.want_access_point(at(0), channel(6));
     world.arbiter.access_point(ours(100));
     world.receive(at(1_000), &beacon());
     while world.station.is_connected() {

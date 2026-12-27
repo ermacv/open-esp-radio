@@ -43,7 +43,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
-    MacAckSnr, MacAifsn, MacBackoff, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength,
+    MacAckLevel, MacAifsn, MacBackoff, MacHtLength, MacKeyEntryIndex, MacMinimumMpduLength,
     MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion, MacTxCompletionObservation,
     MacTxCompletionStatus, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxKey, MacTxPtiCount,
     MacTxQueueIndex, MacTxQueueSettings, MacTxTimeout, Pti, TxMic, TxPsdu,
@@ -158,20 +158,21 @@ pub struct TxAnomalyRecord {
     pub observed: TxAnomaly,
 }
 
-/// The signal-to-noise ratio of a response, as the MAC measured it: the evidence that a frame was
-/// answered. The rate control reads it in dB.
+/// The signal-to-noise ratio of a response, by the level at which the MAC measured it: the evidence
+/// that a frame was answered. The rate control reads it in dB.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ResponseSnr(MacAckSnr);
+pub struct ResponseSnr(MacAckLevel);
 
 impl ResponseSnr {
-    /// What the MAC's code lacks of the ratio in dB. SOURCE(esp32s31): complete
-    /// `libpp[trc.o]::rcUpdateTxDone`, which adds the byte `wDevCtrl[0x2e]`, initialized to this,
-    /// and narrows the sum to a signed octet before `rcUpdateAckSnr`.
-    const CODE_OFFSET: u8 = 0x60;
+    /// How far below 0 dBm the noise is taken to be; nothing measures it. SOURCE(esp32s31):
+    /// complete `libpp[trc.o]::rcUpdateTxDone`, which adds the byte `wDevCtrl[0x2e]`, initialized
+    /// to this, and narrows the sum to a signed octet before `rcUpdateAckSnr`
+    /// (BLOB_LIBPP_ACK_LEVEL_20261227).
+    const NOISE_BELOW_ZERO: u8 = 96;
 
     /// The ratio in dB.
     const fn sample(self) -> SnrSample {
-        let db = self.0.bits().wrapping_add(Self::CODE_OFFSET);
+        let db = self.0.bits().wrapping_add(Self::NOISE_BELOW_ZERO);
         SnrSample::Measured(Snr::new(db.cast_signed()))
     }
 }
@@ -214,7 +215,7 @@ fn answered(completion: &MacTxBlockAckCompletion) -> Option<SingleResponse<Respo
         .block_ack
         .map(|block_ack| SingleResponse::BlockAck {
             report: report(block_ack),
-            ack: ResponseSnr(completion.tx.ack_snr()),
+            ack: ResponseSnr(completion.tx.ack_level()),
         })
 }
 
@@ -1228,7 +1229,7 @@ fn aggregate_outcome(is: EndIs, completion: &MacTxBlockAckCompletion) -> TxAggre
         EndIs::Sent => match completion.block_ack {
             Some(block_ack) => AggregateEnd::Delivered {
                 report: report(block_ack),
-                ack: ResponseSnr(completion.tx.ack_snr()),
+                ack: ResponseSnr(completion.tx.ack_level()),
             },
             None => AggregateEnd::AckTimeout,
         },
@@ -1270,7 +1271,7 @@ where
                             ),
                             Single::Acked(_) => {
                                 let tx = mac.take_tx_completion(completed);
-                                (tx, Some(SingleResponse::Ack(ResponseSnr(tx.ack_snr()))))
+                                (tx, Some(SingleResponse::Ack(ResponseSnr(tx.ack_level()))))
                             }
                             Single::BlockAckReq(_) => {
                                 let completion = mac.take_block_ack_completion(completed);

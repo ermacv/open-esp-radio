@@ -530,6 +530,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
 ) -> Bench<'n, B, C> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let line = LocalPort::default();
     let owner = NetworkOwner::new(brand, interface, pool, line.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -539,7 +540,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
     let mut service =
         Service::with_producer(owner, MemoryPolicy::KEEP, stopping, script.clone(), end);
     service.bind_local(LOCAL_PORT, Dscp::default()).unwrap();
-    let lanes: &mut SocketLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, C> =
+    let lanes: crate::RestingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, C> =
         SocketLanes::place(Box::leak(Box::new_uninit()));
     let socket = service
         .bind(CHANNEL_PORT, Dscp::default(), Group::shared(), lanes)

@@ -15,7 +15,8 @@ use oer_protocols_network_core::{
 };
 
 use super::lanes::{
-    Answer, Asked, Call, Down, Ears, Grant, Mouth, StreamLanes, Up, down_lane, split, up_lane,
+    Answer, Asked, Call, Down, Ears, Grant, Mouth, SideOf, StreamLanes, Up, down_lane, split,
+    up_lane,
 };
 use super::plan::{Kept, Plan, Share, Waiting, largest};
 use super::seat::{NotOpened, Seat, Server};
@@ -204,8 +205,7 @@ enum Hears {
 }
 
 /// What a seat has.
-#[derive(Debug)]
-enum Stands<B> {
+enum Stands<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> {
     Rests,
     /// It waits for a stranger's connection, since its `u64`th asking.
     Accepts(u64),
@@ -219,13 +219,8 @@ enum Stands<B> {
     /// Its connection ended, or did not begin, and it was told so: the core
     /// has nothing of it any more.
     Told,
-}
-
-/// Whether an application still has the seat.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Seated {
-    Here,
-    Dropped,
+    /// Its application dropped it, and nothing of it is left: the application's side, for the next.
+    Free(SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>),
 }
 
 /// The service's end of one seat.
@@ -235,7 +230,7 @@ struct SeatEnd<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize,
     mouth: Mouth<'a, 'm, B, SIZE, UP, DOWN>,
     share: Share,
     role: Role,
-    stands: Stands<B>,
+    stands: Stands<'a, 'm, B, SIZE, UP, DOWN, READ>,
     /// Blocks granted and not come back, of this connection or an earlier.
     granted: usize,
     /// Texts' blocks out, the same.
@@ -248,7 +243,8 @@ struct Listener<B> {
     waiting: u8,
 }
 
-/// The service's side of one seat, in its place: none of one that was dropped, or not made yet.
+/// The service's side of one seat, in its place: none of one that is not made yet, or whose service
+/// ended.
 type SeatPlace<
     'a,
     'm,
@@ -371,7 +367,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         owner: &mut O,
         asked: &mut u64,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Seated {
+    ) {
         let texts = usize::try_from(self.ears.read.take()).unwrap_or(usize::MAX);
         self.reading = self.reading.saturating_sub(texts);
         for _ in 0..UP {
@@ -384,14 +380,14 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         // there before it is no room any more.
         let rooms = usize::try_from(self.ears.rooms.take()).unwrap_or(usize::MAX);
         self.granted = self.granted.saturating_sub(rooms);
-        // Its last message: nothing comes after it, in any lane.
+        // Its last message: nothing comes after it, in any lane. Its blocks were
+        // counted back as it let them go, so the next has its whole share.
         if self.ears.up.is_empty()
             && let Some(side) = self.ears.last.try_receive()
         {
-            side.empties();
-            return Seated::Dropped;
+            self.role = Role::Client;
+            self.stands = Stands::Free(side);
         }
-        Seated::Here
     }
 
     fn hear<O: Holds<'m, B, SIZE>>(
@@ -614,7 +610,22 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         )
     }
 
-    /// The seats that have their application.
+    /// A seat that its application dropped, as new.
+    pub(crate) fn take_seat(&mut self) -> Option<Seat<'a, 'm, B, SIZE, UP, DOWN, READ>> {
+        self.ends()
+            .find_map(|end| match replace(&mut end.stands, Stands::Rests) {
+                Stands::Free(side) => {
+                    side.again();
+                    Some(Seat::new(side))
+                }
+                other => {
+                    end.stands = other;
+                    None
+                }
+            })
+    }
+
+    /// The seats of the service.
     fn ends(&mut self) -> impl Iterator<Item = &mut SeatEnd<'a, 'm, B, SIZE, UP, DOWN, READ>> {
         self.places.iter_mut().flatten()
     }
@@ -679,12 +690,8 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         owner: &mut impl Holds<'m, B, SIZE>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        for place in self.places.iter_mut() {
-            if let Some(end) = place
-                && end.hears(now, owner, &mut self.asked, events) == Seated::Dropped
-            {
-                *place = None;
-            }
+        for end in self.places.iter_mut().flatten() {
+            end.hears(now, owner, &mut self.asked, events);
         }
         // A listener ends with the last of its seats. One that was just made
         // has them: they say so before anything else.
@@ -1018,7 +1025,7 @@ pub(crate) mod sealed {
                     Stands::Runs { id, .. } => {
                         end.ends(retired.take_end(id));
                     }
-                    Stands::Rests | Stands::Accepts(_) | Stands::Told => {}
+                    Stands::Rests | Stands::Accepts(_) | Stands::Told | Stands::Free(_) => {}
                 }
                 // The service's last words go as `end` is dropped, and what it never heard is let go.
             }

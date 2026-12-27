@@ -39,7 +39,13 @@ fn running(policy: ApFollowPolicy, channel: Ours) -> ChannelCoordinator<Ours> {
     let mut coordinator = ChannelCoordinator::new(policy);
     // Wanted before the station connects, the access point waits for the
     // upstream's channel.
-    assert!(coordinator.want_access_point().into_iter().next().is_none());
+    assert!(
+        coordinator
+            .want_access_point(channel)
+            .into_iter()
+            .next()
+            .is_none()
+    );
     assert_eq!(
         actions(coordinator.station_connected(channel)),
         [CoordinatorAction::StartAccessPoint { channel }]
@@ -120,7 +126,7 @@ fn a_station_alone_on_the_port_moves_with_the_upstream() {
 }
 
 /// An access point that stops before the move that it announced leaves the port to go with the upstream,
-/// and starts there.
+/// and starts there as its owner wants it again.
 #[test]
 fn an_access_point_that_stops_before_its_move_leaves_the_port_to_the_upstream() {
     let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
@@ -135,8 +141,9 @@ fn an_access_point_that_stops_before_its_move_leaves_the_port_to_the_upstream() 
             at: switch_at,
         }]
     );
+    assert_eq!(actions(coordinator.port_moved(ghz2_4(11))), []);
     assert_eq!(
-        actions(coordinator.port_moved(ghz2_4(11))),
+        actions(coordinator.want_access_point(ghz2_4(1))),
         [CoordinatorAction::StartAccessPoint {
             channel: ghz2_4(11)
         }]

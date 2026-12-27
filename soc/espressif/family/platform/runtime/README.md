@@ -114,8 +114,10 @@ that needs a fatal path to fail at a step gives `entry!` a platform of its own (
 wraps the chip's.
 
 The exception entry captures `mcause`, `mepc` and `mtval` in the existing
-96-byte frame before Rust/platform work. It writes the record in its slot before the
-other hart's stop, then resets. What the chip's port reads of its interrupt blocks after that stop
+96-byte frame before Rust/platform work. A hart may be told of a refused load or store only behind
+later instructions, and `mepc` is then of one of those: the chip says which instruction made the
+access (`Platform::failed_access`), and the record has it beside `mepc`. The entry writes the record
+in its slot before the other hart's stop, then resets. What the chip's port reads of its interrupt blocks after that stop
 (`Platform::observe`) goes beside the record, as its supplement, and never touches it. A second exception inside the handler does
 not enter it: the hart locks, and while the switch that the loader sets stands it is reset
 alone; the record stays. So as many exception frames count in an interrupt stack's bound as

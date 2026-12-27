@@ -6,23 +6,26 @@
 //! the test's: an access point on one channel, open or with WPA2. What is real in both is the order in which a
 //! turn reads, the lanes and all that the controller is made of.
 
+mod both;
 mod engine;
 mod network;
 mod scripted;
 mod stand;
 
-use std::vec::Vec;
-
 use core::num::NonZeroU16;
 
 use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_core_controller::access_point::{
+    AccessPointFailure, AccessPointRefusal,
+};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{StationFailure, StationRefusal};
 use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
 
+use both::OWN_ON;
 use network::{NETWORK_ON, Network, REPEATS};
-use stand::{Act, BEHIND_A_LINK, By, Do, Pace, Plan, Shown, Told, ms, retry, shows};
+use stand::{Act, BEHIND_A_LINK, By, Do, Own, Pace, Plan, Shown, Told, ms, retry, shows};
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
 /// More than the failures that a search makes: each spends one attempt.
@@ -37,24 +40,12 @@ static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
     Ok(policy) => policy,
     Err(_) => panic!("the values are a policy"),
 };
-/// The levels that `script` runs over.
-///
-/// A shutdown does not end over the data engine: the installation's retirement waits for the block that the
-/// port lent for the station's frames, and the controller gives that back behind the retirement alone.
-fn levels(script: &[Do]) -> &'static [By] {
-    if script.contains(&Do::ShutDown) {
-        &[By::Script]
-    } else {
-        &[By::Script, By::Engine]
-    }
-}
-
-/// What `script` shows by `policy`, the level doing all of its work behind each turn: over each of its levels
-/// the same.
+/// What `script` shows by `policy`, the level doing all of its work behind each turn: over both levels the
+/// same.
 fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
-    let shows = |by: &By| {
+    let shows = |by| {
         shows(&Plan {
-            by: *by,
+            by,
             script,
             policy,
             cuts: &[],
@@ -72,12 +63,9 @@ fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
             shown.told.clone(),
         )
     };
-    let all: Vec<Shown> = levels(script).iter().map(shows).collect();
-    assert!(
-        all.iter().all(|shown| is(shown) == is(&all[0])),
-        "{script:?} {all:?}"
-    );
-    all.into_iter().next().expect("each script has a level")
+    let [scripted, engine] = [By::Script, By::Engine].map(shows);
+    assert_eq!(is(&scripted), is(&engine), "{script:?}");
+    engine
 }
 
 /// The first attempt that comes to a link ends the Connect, and a shutdown ends everything: the link,
@@ -417,10 +405,7 @@ fn every_order_of_the_others_over_a_protected_network_comes_to_rest() {
 /// is one thing for it to do between two reads, and its stop.
 #[test]
 fn every_place_over_the_engine_comes_to_rest() {
-    for script in SCRIPTS
-        .into_iter()
-        .filter(|script| levels(script).contains(&By::Engine))
-    {
+    for script in SCRIPTS {
         for network in [Network::Open, Network::Wpa2] {
             for pace in PACES {
                 let over = (By::Engine, network, pace);
@@ -436,12 +421,18 @@ fn every_place_over_the_engine_comes_to_rest() {
     }
 }
 
-/// A Message 1 that comes before the application's level read the Association Response is lost, since the
-/// engine has no link yet: the access point says it again by its own timer, and the link stands then. One
-/// that comes behind the link is the only one.
+/// A Message 1 that comes before the application's level read the Association Response, and so before the
+/// link, is the station's as the one behind it is: the access point says it once, and the link stands
+/// without its timer.
 #[test]
-fn a_message1_in_front_of_the_link_waits_for_its_repetition() {
-    let joins = |spacing, late| {
+fn a_message1_in_front_of_the_link_is_the_only_one() {
+    let late = ms(2);
+    for (spacing, late) in [
+        (Duration::ZERO, Duration::ZERO),
+        (Duration::ZERO, late),
+        (ms(1), late),
+        (ms(3), late),
+    ] {
         let shown = shows(&Plan {
             by: By::Engine,
             script: &[Do::Connect],
@@ -453,22 +444,179 @@ fn a_message1_in_front_of_the_link_waits_for_its_repetition() {
             late,
         });
         assert_eq!(shown.told, [Told::Linked]);
-        (shown.said, shown.at[0])
-    };
-    let late = ms(2);
-    let (said, soonest) = joins(ms(3), late);
-    assert_eq!(said, 1);
-    for spacing in [Duration::ZERO, ms(1)] {
-        let (said, at) = joins(spacing, late);
-        assert_eq!(said, 2, "{spacing:?}");
-        assert!(
-            at >= soonest.saturating_add(REPEATS).saturating_sub(ms(3)),
-            "{at:?}"
-        );
+        assert_eq!(shown.said, 1, "{spacing:?} {late:?}");
+        assert!(shown.at[0].is_shorter_than(REPEATS), "{:?}", shown.at);
     }
-    // With an application's level that comes at once only one beside the response is lost.
-    assert_eq!(joins(Duration::ZERO, Duration::ZERO).0, 2);
-    assert_eq!(joins(Duration::from_micros(1), Duration::ZERO).0, 1);
+}
+
+/// What `script` shows of both roles by `policy`.
+fn both_show(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
+    both::shows(&Plan {
+        by: By::Engine,
+        script,
+        policy,
+        cuts: &[],
+        pace: Pace::Whole,
+        network: Network::Open,
+        spacing: Duration::ZERO,
+        late: Duration::ZERO,
+    })
+}
+
+/// Our own network alone runs on its own channel, and stops by its command; a shutdown takes it down with the
+/// installation. A second Start of one that runs is refused.
+#[test]
+fn a_network_of_our_own_runs_on_its_channel() {
+    let serves = Told::Own(Own::Serves(OWN_ON));
+    let shown = both_show(&TWICE, &[Do::Start]);
+    assert_eq!(shown.told, [serves]);
+    assert!(shown.on && shown.serves);
+    assert_eq!(shown.runs, [OWN_ON]);
+    let shown = both_show(&TWICE, &[Do::Start, Do::Start, Do::Stop]);
+    let refused = Told::Own(Own::Refused(AccessPointRefusal::Serves));
+    assert_eq!(shown.told, [serves, refused, Told::Own(Own::Stopped)]);
+    assert!(!shown.on && !shown.serves, "nobody needs the radio");
+    let shown = both_show(&TWICE, &[Do::Start, Do::ShutDown]);
+    assert_eq!(shown.told, [serves, Told::Retired]);
+}
+
+/// Asked for at once, our own network waits for the end of the station's first attempt. Behind a link it runs
+/// on that network's channel.
+#[test]
+fn our_own_network_comes_up_where_the_station_is_linked() {
+    let shown = both_show(&TWICE, &[Do::Both]);
+    assert_eq!(
+        shown.told,
+        [Told::Linked, Told::Own(Own::Serves(NETWORK_ON))]
+    );
+    assert_eq!(shown.runs, [1], "one run for both");
+    let shown = both_show(&TWICE, &[Do::Both, Do::Stop, Do::ShutDown]);
+    assert_eq!(shown.told[2..], [Told::Own(Own::Stopped), Told::Retired]);
+}
+
+/// Where the station found nothing it runs on its own channel, while the station's attempts go on; and it goes
+/// with the station to the network that is there at last.
+#[test]
+fn our_own_network_does_not_wait_for_one_that_is_gone() {
+    let script = [Do::Network(false), Do::Both];
+    let shown = both_show(&SLOWLY, &script);
+    assert_eq!(shown.told, [Told::Own(Own::Serves(OWN_ON))]);
+    assert!(shown.serves && !shown.linked);
+    let script = [
+        Do::Network(false),
+        Do::Both,
+        Do::Network(true),
+        Do::Waits(15_000),
+    ];
+    let shown = both_show(&SLOWLY, &script);
+    assert_eq!(shown.told, [Told::Own(Own::Serves(OWN_ON)), Told::Linked]);
+    assert!(shown.serves && shown.linked);
+}
+
+/// A run that ends by itself is one failure of each: each comes back by its own policy, the network behind the
+/// station's attempt.
+#[test]
+fn a_run_that_ended_brings_both_back() {
+    let shown = both_show(&TWICE, &[Do::Both, Do::Stops]);
+    let serves = Told::Own(Own::ServesAgain(NETWORK_ON));
+    let interrupted = [
+        Told::Interrupted {
+            after: BEHIND_A_LINK,
+        },
+        Told::Own(Own::Interrupted { after: ms(100) }),
+    ];
+    assert_eq!(shown.told[2..4], interrupted);
+    assert_eq!(shown.told[4..], [Told::LinkedAgain, serves]);
+    // The same of our own network alone.
+    let shown = both_show(&TWICE, &[Do::Start, Do::Stops]);
+    assert_eq!(
+        shown.told[1..],
+        [interrupted[1], Told::Own(Own::ServesAgain(OWN_ON))]
+    );
+}
+
+/// A network that never came up is given up behind the policy's attempts, with the last one's cause, and a stop in
+/// the pause between two is no attempt. One that ran is down, for which no command waited.
+#[test]
+fn our_own_network_is_given_up_behind_the_policys_attempts() {
+    let shown = both_show(&TWICE, &[Do::StartsFail(1), Do::Start]);
+    assert_eq!(shown.told, [Told::Own(Own::Serves(OWN_ON))]);
+    let shown = both_show(&TWICE, &[Do::StartsFail(2), Do::Start]);
+    let [Told::Own(Own::GivenUp(AccessPointFailure::Radio(_)))] = shown.told[..] else {
+        panic!("{:?}", shown.told);
+    };
+    assert!(!shown.on);
+    // Two failures behind a run that made the attempts whole.
+    let shown = both_show(&TWICE, &[Do::Start, Do::StartsFail(1), Do::Stops]);
+    let interrupted = Told::Own(Own::Interrupted { after: ms(100) });
+    assert_eq!(shown.told[1..], [interrupted, Told::Own(Own::Down)]);
+    // A Stop in the pause, and a Start anew.
+    let script = [Do::StartsFail(1), Do::Start, Do::Stop, Do::Start];
+    let told = both_show(&SLOWLY, &script).told;
+    let [replaced, stopped] = [Own::Replaced, Own::Stopped].map(Told::Own);
+    assert_eq!(told, [replaced, stopped, Told::Own(Own::Serves(OWN_ON))]);
+}
+
+/// What the searches of both begin from.
+const PAIRS: [&[Do]; 6] = [
+    &[Do::Start],
+    &[Do::Both],
+    &[Do::Both, Do::Farewell],
+    &[Do::Both, Do::Disconnect, Do::Stop],
+    &[Do::Start, Do::Connect, Do::ShutDown],
+    &[Do::Network(false), Do::Both, Do::Network(true)],
+];
+
+/// Of every order: each role that is wanted runs at last and no other does, no failure spent two attempts, each
+/// command ended once, and a shutdown leaves nothing.
+#[test]
+fn every_place_over_both_comes_to_rest() {
+    for script in PAIRS {
+        let wants = |on: [Do; 2], off: Do| {
+            let asked = |ask: &Do| on.contains(ask);
+            let down = |ask: &Do| [off, Do::ShutDown].contains(ask);
+            script.iter().any(asked) && !script.iter().any(down)
+        };
+        let station = wants([Do::Connect, Do::Both], Do::Disconnect);
+        let network = wants([Do::Start, Do::Both], Do::Stop);
+        for pace in PACES {
+            // A beacon is a turn too, so each order has a time behind it to come to rest in.
+            let whole = [script, &[Do::Waits(2_000)]].concat();
+            let shows = |script: &[Do], cuts: &[(usize, Act)]| {
+                let shown = both::shows(&Plan {
+                    by: By::Engine,
+                    script,
+                    policy: if script.contains(&Do::Network(false)) {
+                        &ENDLESS
+                    } else {
+                        &ENOUGH
+                    },
+                    cuts,
+                    pace,
+                    network: Network::Open,
+                    spacing: Duration::ZERO,
+                    late: Duration::ZERO,
+                });
+                let is = (shown.linked, shown.serves, shown.on);
+                assert_eq!(
+                    is,
+                    (station, network, station || network),
+                    "{script:?} {pace:?} {cuts:?} {:?}",
+                    shown.told
+                );
+                let retired = shown.told.contains(&Told::Retired);
+                assert_eq!(retired, script.contains(&Do::ShutDown));
+                shown.cuts
+            };
+            let cuts = shows(script, &[]);
+            assert!(cuts > 30);
+            for cut in (0..cuts).step_by(3) {
+                for act in [Act::Radio, Act::Stops] {
+                    let _: usize = shows(&whole, &[(cut, act)]);
+                }
+            }
+        }
+    }
 }
 
 /// The same with every second place.

@@ -13,6 +13,7 @@ pub use interrupt_controller::{
 pub use port::Port;
 
 pub mod core_control;
+mod failed_access;
 pub mod interrupt_controller;
 pub mod observed;
 pub(crate) mod port;

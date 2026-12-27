@@ -4,8 +4,8 @@ use oer_protocols_network_contracts_ethernet::{CopyReason, EthernetFrame, Holdin
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::{
-    Dropped, OUR_IP, PEER_IP, PortFault, Stack, at, best_effort, datagram, interface, run,
-    udp_frame,
+    Dropped, OUR_IP, PEER_IP, PortFault, Stack, at, best_effort, datagram, interface,
+    run_with_group, udp_frame,
 };
 use crate::{Intake, LoansRefused, NetEvent, NotLent, OpenRefused, Remote};
 
@@ -20,15 +20,14 @@ fn arrives<B>(stack: &mut Stack<B>, data: &[u8], holding: Holding) {
 
 macro_rules! lending {
     ($test:expr) => {{
-        run(interface(OUR_IP, 24, None), $test);
+        run_with_group(interface(OUR_IP, 24, None), 4, $test);
     }};
 }
 
 #[test]
 fn a_lendable_datagram_stays_in_the_port_s_buffer_under_a_loan() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(4, 1).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let socket = stack.open_lending(PORT, best_effort(), group, 2).unwrap();
         let free = stack.pool().free();
         arrives(stack, b"lent", Holding::Lendable);
@@ -58,9 +57,8 @@ fn a_lendable_datagram_stays_in_the_port_s_buffer_under_a_loan() {
 
 #[test]
 fn a_socket_at_its_credit_drops_with_no_credit_and_the_port_keeps_the_buffer() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(4, 1).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let socket = stack.open_lending(PORT, best_effort(), group, 1).unwrap();
         arrives(stack, b"first", Holding::Lendable);
         arrives(stack, b"second", Holding::Lendable);
@@ -90,9 +88,8 @@ fn a_socket_at_its_credit_drops_with_no_credit_and_the_port_keeps_the_buffer() {
 
 #[test]
 fn a_pressure_copy_is_dropped_and_a_format_copy_goes_into_the_socket_s_group() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(4, 1).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let socket = stack.open_lending(PORT, best_effort(), group, 1).unwrap();
         let free = stack.pool().free();
         arrives(stack, b"pressed", Holding::Copied(CopyReason::Pressure));
@@ -119,9 +116,8 @@ fn a_pressure_copy_is_dropped_and_a_format_copy_goes_into_the_socket_s_group() {
 
 #[test]
 fn a_copying_socket_copies_a_lendable_frame_without_a_loan() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(4, 1).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let socket = stack.open_in(PORT, best_effort(), group).unwrap();
         arrives(stack, b"copied", Holding::Lendable);
         let mut dropped = Dropped::default();
@@ -138,9 +134,8 @@ fn a_copying_socket_copies_a_lendable_frame_without_a_loan() {
 
 #[test]
 fn a_credit_the_account_cannot_hold_refuses_the_socket_and_changes_nothing() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(4, 3).unwrap();
-        let group = stack.pool().group(4).unwrap();
         assert_eq!(
             stack.open_lending(PORT, best_effort(), group, 2).err(),
             Some(OpenRefused::Loans(LoansRefused::Pool { room: 1 }))
@@ -159,9 +154,8 @@ fn a_credit_the_account_cannot_hold_refuses_the_socket_and_changes_nothing() {
 
 #[test]
 fn a_close_takes_the_credit_back_and_a_held_loan_counts_until_it_returns() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(2, 0).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let socket = stack.open_lending(PORT, best_effort(), group, 2).unwrap();
         arrives(stack, b"held", Holding::Lendable);
         let mut dropped = Dropped::default();
@@ -191,9 +185,8 @@ fn a_close_takes_the_credit_back_and_a_held_loan_counts_until_it_returns() {
 
 #[test]
 fn a_port_that_keeps_no_buffer_ends_the_loan_at_once() {
-    lending!(|stack| {
+    lending!(|stack, group| {
         stack.pool().loans().pool(4, 1).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let _socket = stack.open_lending(PORT, best_effort(), group, 1).unwrap();
         stack.port_mut().faults.inject(PortFault::KeepsNothing);
         arrives(stack, b"kept", Holding::Lendable);

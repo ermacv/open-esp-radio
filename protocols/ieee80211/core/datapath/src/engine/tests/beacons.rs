@@ -111,7 +111,7 @@ fn start_with<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, dtim: u8
     let end = engine.bss_ended(&mut around.port).expect("the start ended");
     assert!(matches!(
         end.part().1,
-        BssEndWord::Started(Starts::Started, None)
+        BssEndWord::Started(Starts::Started(_), None)
     ));
 }
 

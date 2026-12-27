@@ -31,10 +31,10 @@
 //! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
-//!         let (mut first, _) = claim(first, a);
-//!         let (mut second, _) = claim(second, b);
-//!         let block = second.take().unwrap();
-//!         first.give(block);
+//!         let (first, _) = claim(first, a);
+//!         let (second, _) = claim(second, b);
+//!         let block = second.plain().take().unwrap();
+//!         first.plain().give(block);
 //!     });
 //! });
 //! # }
@@ -47,10 +47,10 @@
 //! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
-//!         let (mut first, _) = claim(first, a);
-//!         let (mut second, _) = claim(second, b);
-//!         let group = second.group(1).unwrap();
-//!         first.take_as(group);
+//!         let (first, _) = claim(first, a);
+//!         let (second, _) = claim(second, b);
+//!         let (_, [group]) = second.groups([1]);
+//!         first.plain().take_as(group);
 //!     });
 //! });
 //! # }
@@ -75,15 +75,17 @@
 //! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>, interface: Interface) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
-//!         let (mut pool, brand) = claim(first, a);
+//!         let (pool, brand) = claim(first, a);
+//!         let (pool, [group]) = pool.groups([1]);
+//!         let mut pool = pool.plain();
 //!         let mut core: Core<'_, _, 64, 1, 1, 1, 1> = Core::new(brand, interface);
-//!         let (mut other, brand) = claim(second, b);
+//!         let (other, brand) = claim(second, b);
+//!         let mut other = other.plain();
 //!         let mut other_core: Core<'_, _, 64, 1, 1, 1, 1> = Core::new(brand, interface);
 //!         let socket = core.open(1, Dscp::default()).unwrap();
 //!         core.receive(&socket).unwrap();
 //!         let socket = other_core.open(1, Dscp::default()).unwrap();
 //!         other_core.receive(&socket).unwrap();
-//!         let group = pool.group(1).unwrap();
 //!         let block = pool.take_as(group).unwrap();
 //!         pool.give(block);
 //!         let block = other.take().unwrap();
@@ -114,7 +116,7 @@ mod tcp;
 
 pub use block::{
     Block, BlockRefused, BlockStorage, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
-    GroupsFull, NewPool, Pool, claim,
+    NewPool, Pool, claim,
 };
 pub use block::{CopyPlaces, PlaceOfBlocks};
 pub use brand::{Brand, ImageNetwork, LocalNetwork, NetworkClaim, with_local_network};

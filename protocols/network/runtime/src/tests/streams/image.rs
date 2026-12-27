@@ -44,6 +44,8 @@ struct Ends<B: 'static> {
     client: OneClient<'static, B>,
     server: OneServer<'static, B>,
     udp: Udp<B>,
+    /// A group beside the shared one, which only one test has a socket in.
+    light: Group<B>,
     address: Watch<'static>,
     stop: Sender<'static, (), 1>,
 }
@@ -63,6 +65,7 @@ fn open<B: Brand + 'static>(
         terms,
         Secret::new([3, 5]),
     );
+    let (pool, [light]) = pool.groups([DATAGRAMS]);
     let (kept, pool) = Kept::<_, Shares, SEATS>::of(pool, holds);
     let interface = Interface::new(
         Eui48::new(LOCAL),
@@ -101,6 +104,7 @@ fn open<B: Brand + 'static>(
         client: client.client(),
         server,
         udp: udp.ok().unwrap(),
+        light,
         address,
         stop,
     };
@@ -120,6 +124,7 @@ async fn echo<B: Brand>(ends: Ends<B>) -> usize {
         mut udp,
         mut address,
         stop,
+        light: _,
     } = ends;
     while address.changed().await.unwrap().ipv4().is_none() {}
     let Ok(Arrival::Datagram(asked)) = udp.receive().await else {
@@ -224,8 +229,12 @@ fn a_placed_service_evicts_as_its_policy_says() {
         evict_after: Some(Duration::from_millis(50)),
     };
     let (service, ends) = open(right, places(), policy, OUR_IP, &wire);
-    let Ends { mut udp, stop, .. } = ends;
-    let light = service.group(DATAGRAMS).unwrap();
+    let Ends {
+        mut udp,
+        light,
+        stop,
+        ..
+    } = ends;
     let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
     let mut other = service
         .bind(5001, Dscp::default(), light, lanes)
