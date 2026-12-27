@@ -440,7 +440,12 @@ fn the_esp32s31_policy_loads_over_the_root() {
     let Some(Claim::Whole(Holder::Part(counter))) = policy.claim("SYSTIMER.UNIT0_OP") else {
         panic!("a part holds the counter latch");
     };
-    assert!(policy.part(*counter).expect("a part").shared);
+    let latch = policy
+        .part(*counter)
+        .and_then(|part| part.division.as_deref())
+        .expect("the part is a division of the timer's unit");
+    let timer = model.unit_of("SYSTIMER").expect("the timer is a unit");
+    assert!(timer.unit.division(latch).expect("its division").shared);
     let class = |identity: &str| model.field(identity).expect("the field exists").class;
     assert_eq!(
         class("SYSTIMER.UNIT0_OP.TIMER_UNIT0_VALUE_VALID"),

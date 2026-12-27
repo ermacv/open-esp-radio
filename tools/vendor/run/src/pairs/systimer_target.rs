@@ -1,18 +1,18 @@
 //! The pair of `systimer_hal_set_alarm_target`: the ROM's load of a comparator of the system
-//! timer against ours, `SystimerTarget0`'s `AlarmTarget::load`.
+//! timer against ours, `Target0`'s `AlarmTarget::load`.
 //!
 //! What follows our load is the driver's (`arm`): it reads the counter, which tells what a
 //! comparator that was never switched off does not raise.
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
+use oer_ip_espressif_systimer_access_order::{AlarmTarget as _, Count};
+use oer_ip_espressif_systimer_block::{Target0, registers};
+use oer_portable_machine_mmio::Block;
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::system_timer::journal_target, radio::phy::registers::journal::RadioMemories,
-};
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions::systimer::REGION;
-use oer_soc_espressif_family_drivers_system_timer::{AlarmTarget as _, Count};
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
 
@@ -24,7 +24,7 @@ pub struct At(u64);
 pub const PAIR: Pair<At> = Pair {
     name: "systimer-target",
     vendor: "systimer_hal_set_alarm_target",
-    ours: "oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerTarget0::load",
+    ours: "oer_ip_espressif_systimer_block::Target0::load",
     start: Start::Rom,
     first: None,
     arguments,
@@ -91,9 +91,8 @@ fn run_ours<'c>(
     let (memory, _) = log
         .block_at(REGION.base())
         .ok_or("the journal has no system timer")?;
-    journal_target(log, memory)
-        .map_err(|error| format!("{error:?}"))?
-        .load(Count::new(at));
+    let words = Block::hooked(log, memory).map_err(|error| format!("{error:?}"))?;
+    Target0::new(registers::Target0::new(words)).load(Count::new(at));
     Ok(Made::accesses(log))
 }
 

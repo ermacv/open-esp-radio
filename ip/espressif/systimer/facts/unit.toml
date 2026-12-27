@@ -1,0 +1,51 @@
+# How the system timer divides among its owners, what it asks of the SoC around it and which
+# division serves its interrupt outputs. A chip binds the roles and the outputs for its instance.
+
+[inputs]
+clocks = ["bus", "function"]
+resets = ["block"]
+sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
+
+[[divisions]]
+name = "Group"
+registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_CONF", "INT_ENA"]
+description = "The words the three comparators share, their enables and their modes, and unit zero's load: the timer's start writes them once, and nobody after it. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
+sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
+
+[[divisions]]
+name = "Target0"
+registers = ["TARGET0_HI", "TARGET0_LO", "COMP0_LOAD"]
+description = "Comparator zero's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
+sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+
+[[divisions]]
+name = "Target1"
+registers = ["TARGET1_HI", "TARGET1_LO", "COMP1_LOAD"]
+description = "Comparator one's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
+sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+
+[[divisions]]
+name = "Target2"
+registers = ["TARGET2_HI", "TARGET2_LO", "COMP2_LOAD"]
+description = "Comparator two's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
+sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+
+[[divisions]]
+name = "CounterLatch"
+registers = ["UNIT0_OP", "UNIT0_VALUE_HI", "UNIT0_VALUE_LO"]
+shared = true
+description = "The counter latch of system timer unit zero, which every context reads for the current time."
+sources = ["ESP_IDF_4D59230D_S31_SYSTIMER", "ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
+
+[[divisions]]
+name = "InterruptEvents"
+registers = ["INT_RAW", "INT_ST", "INT_CLR"]
+interrupt = ["TARGET0", "TARGET1", "TARGET2"]
+shared = true
+copy = true
+description = "The three comparators' raw, status and clear words, the time driver's and each alarm handler's, on both harts. A handler strobes its own clear bit, zero in the others."
+sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
+
+[undivided]
+registers = ["UNIT1_OP", "UNIT1_LOAD_HI", "UNIT1_LOAD_LO", "UNIT1_VALUE_HI", "UNIT1_VALUE_LO", "UNIT1_LOAD", "REAL_TARGET0_LO", "REAL_TARGET0_HI", "REAL_TARGET1_LO", "REAL_TARGET1_HI", "REAL_TARGET2_LO", "REAL_TARGET2_HI", "DATE"]
+reason = "No owner yet: no driver reaches these words."

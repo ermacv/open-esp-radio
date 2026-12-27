@@ -274,60 +274,32 @@ description = "The system timer: the words its start writes once, each comparato
 [[partitions.parts]]
 name = "SystimerGroup"
 instance = "SYSTIMER"
-registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_CONF", "INT_ENA"]
-description = "The words the three comparators share, their enables and their modes, and unit zero's load: the timer's start writes them once, and nobody after it. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
-sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
+division = "Group"
 
 [[partitions.parts]]
 name = "SystimerTarget0"
 instance = "SYSTIMER"
-elements = [
-    { register = "TARGET%s_HI", first = 0, count = 1 },
-    { register = "TARGET%s_LO", first = 0, count = 1 },
-    { register = "COMP%s_LOAD", first = 0, count = 1 },
-]
-description = "Comparator zero's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
-sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+division = "Target0"
 
 [[partitions.parts]]
 name = "SystimerTarget1"
 instance = "SYSTIMER"
-elements = [
-    { register = "TARGET%s_HI", first = 1, count = 1 },
-    { register = "TARGET%s_LO", first = 1, count = 1 },
-    { register = "COMP%s_LOAD", first = 1, count = 1 },
-]
-description = "Comparator one's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
-sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+division = "Target1"
 
 [[partitions.parts]]
 name = "SystimerTarget2"
 instance = "SYSTIMER"
-elements = [
-    { register = "TARGET%s_HI", first = 2, count = 1 },
-    { register = "TARGET%s_LO", first = 2, count = 1 },
-    { register = "COMP%s_LOAD", first = 2, count = 1 },
-]
-description = "Comparator two's target and its load, which its one user writes while the comparator stays enabled. SOURCE: HW33_S31_SYSTIMER_LOAD_20261123."
-sources = ["HW33_S31_SYSTIMER_LOAD_20261123"]
+division = "Target2"
 
 [[partitions.parts]]
 name = "SystimerCounter"
 instance = "SYSTIMER"
-registers = ["UNIT0_OP", "UNIT0_VALUE_HI", "UNIT0_VALUE_LO"]
-shared = true
-description = "The counter latch of system timer unit zero, which every context reads for the current time."
-sources = ["ESP_IDF_4D59230D_S31_SYSTIMER", "ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
+division = "CounterLatch"
 
 [[partitions.parts]]
 name = "SystimerInterrupts"
 instance = "SYSTIMER"
-registers = ["INT_RAW", "INT_ST", "INT_CLR"]
-interrupt = ["SYSTIMER_TARGET0", "SYSTIMER_TARGET1", "SYSTIMER_TARGET2"]
-shared = true
-copy = true
-description = "The three comparators' raw, status and clear words, the time driver's and each alarm handler's, on both harts. A handler strobes its own clear bit, zero in the others."
-sources = ["ESP_IDF_4D59230D_S31_SYSTIMER"]
+division = "InterruptEvents"
 
 [[partitions]]
 name = "SoftwareInterrupt0Peripherals"
@@ -1610,11 +1582,6 @@ reason = "No owner yet: no driver reaches these words."
 [[unclaimed]]
 instance = "I2C_ANA_MST"
 registers = ["I2C_MST_NOUSE", "EXT_I2C_MASK", "I2C_MASK", "DATE"]
-reason = "No owner yet: no driver reaches these words."
-
-[[unclaimed]]
-instance = "SYSTIMER"
-registers = ["UNIT1_OP", "UNIT1_LOAD_HI", "UNIT1_LOAD_LO", "UNIT1_VALUE_HI", "UNIT1_VALUE_LO", "UNIT1_LOAD", "REAL_TARGET0_LO", "REAL_TARGET0_HI", "REAL_TARGET1_LO", "REAL_TARGET1_HI", "REAL_TARGET2_LO", "REAL_TARGET2_HI", "DATE"]
 reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]

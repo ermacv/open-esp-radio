@@ -2,6 +2,7 @@
 //! adapters; images supply only their payload and flash-tuning resources.
 #[cfg(target_arch = "riscv32")]
 use crate::line::BootLog;
+use oer_ip_espressif_systimer_access_order::LatchStuck;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_portable_time_contracts_clock::Clock;
 use oer_protocols_host_link_wire::Text;
@@ -14,7 +15,6 @@ use oer_soc_espressif_family_boot::{
 };
 use oer_soc_espressif_family_contracts_layout::{Layout, starts::Stood};
 use oer_soc_espressif_family_contracts_platform::EarlyFrames;
-use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 
 /// The chip's binding to the family cold-start sequence. No method chooses
 /// cross-block startup order; that order belongs to `run`.

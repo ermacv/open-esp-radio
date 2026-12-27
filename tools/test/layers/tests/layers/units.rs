@@ -331,6 +331,14 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
 fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
     let order = "ip/espressif/wifi-mac/receive-order";
     assert_eq!(role(order), Some(Role::UnitOrder));
+    let access = "ip/espressif/systimer/access-order";
+    assert_eq!(role(access), Some(Role::UnitOrder));
+    // What names no register takes the order, never the block.
+    for from in [Role::Platform, Role::Composition] {
+        assert!(role_allows(from, Role::UnitOrder, access), "{from:?}");
+        let block = "ip/espressif/systimer/block";
+        assert!(!role_allows(from, Role::Unit, block), "{from:?}");
+    }
     for from in [
         Role::Unit,
         Role::UnitModel,

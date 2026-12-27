@@ -6,7 +6,7 @@
 
 use core::cell::Cell;
 
-use oer_soc_espressif_family_drivers_system_timer::{
+use oer_ip_espressif_systimer_access_order::{
     AlarmTarget, Count, CounterLatch, Loaded, arm, silence,
 };
 

@@ -177,7 +177,7 @@ A round marks the tasks whose deadline has come, serves the signals, polls, and 
 comparator hold the earliest deadline: once, whatever its tasks asked. It loads nothing where
 the comparator holds that deadline and no alarm came. After a load it reads the counter: a
 target that passed meanwhile, or is nearer than a load takes, is due, and the executor goes
-round again before it sleeps (`oer-soc-espressif-family-drivers-system-timer`, `arm`). No
+round again before it sleeps (`oer-ip-espressif-systimer-access-order`, `arm`). No
 deadline is a target two years ahead: a comparator stays enabled from the timer's start on, so
 that no executor writes a word another one writes. An alarm that comes for a target that was
 replaced finds nothing due.
@@ -186,7 +186,7 @@ After an alarm the deadline is loaded again even where it stands: the read of th
 end unverified, on a floor below the deadline, and the alarm that came would be the only one.
 
 Every context of every hart reads the counter through
-`oer-soc-espressif-family-drivers-system-timer`: strobe, 64 bounded
+`oer-ip-espressif-systimer-access-order`: strobe, 64 bounded
 VALID polls per settle, then up to 16 LO/HI/LO rounds, retaining a
 monotonic floor when other strobes (a preempting context's, or another
 hart's between any two accesses) prevent verification. The binding

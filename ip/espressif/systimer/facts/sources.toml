@@ -1,0 +1,56 @@
+# The system timer's own facts: the vendor's header, its driver interface and
+# the stand's observations of the block on the ESP32-S31.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_SYSTIMER"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/systimer_reg.h sha256 51d57c950c5e19c6a6b01a7c1bf8510e848c76031a8d0e7040b0d22265a2e4b8 and components/soc/esp32s31/register/soc/reg_base.h sha256 24a0c98ca63b042ed32d42c5566b979d412e04ec7b1b9d305bb7addc12577f9d. DR_REG_SYSTIMER_BASE is 0x20399000. CONF at +0x0 (ETM_EN bit 1, TARGET2..0_WORK_EN bits 22..24, unit stall enables bits 25..28, TIMER_UNIT1_WORK_EN bit 29, TIMER_UNIT0_WORK_EN bit 30 default 1, CLK_EN bit 31; unit-1 stall enables default 1); UNIT0_OP at +0x4 (TIMER_UNIT0_VALUE_VALID bit 29 R/SS/WTC, TIMER_UNIT0_UPDATE bit 30 WT); TARGETn_HI/LO at +0x1c + 8n (20 and 32 bits); TARGETn_CONF at +0x34 + 4n (PERIOD bits 25:0, PERIOD_MODE bit 30, TIMER_UNIT_SEL bit 31); UNIT0_VALUE_HI/LO at +0x40/+0x44 (20 and 32 bits, RO); COMPn_LOAD at +0x50 + 4n (LOAD bit 0, WT); INT_ENA at +0x64 and INT_CLR at +0x6c (TARGETn bits 0..2, INT_CLR WT write-one-to-clear)."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_SYSTIMER_LL"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h sha256 792130ce07bdc66b2546d57c93a6b48686fa9d62db8d8f6f90b77fa415a46ae8. systimer_ll_counter_snapshot (line 120) writes UNIT_OP.TIMER_UNIT_UPDATE one; systimer_ll_is_counter_value_valid (line 125) reads TIMER_UNIT_VALUE_VALID. No accessor writes TIMER_UNIT_VALUE_VALID: the hardware sets it when the latched value is valid, and the update strobe starts the next latch."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L52"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:52 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L53"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:53 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L54"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/include/soc/interrupts.h:54 (file sha256 1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d): the line an imported fact cites."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/systimer_reg.h, sha256 51d57c950c5e19c6a6b01a7c1bf8510e848c76031a8d0e7040b0d22265a2e4b8: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_SYSTIMER_LL_H_L153"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h:153-157 (systimer_ll_set_alarm_target, sha256 792130ce07bdc66b2546d57c93a6b48686fa9d62db8d8f6f90b77fa415a46ae8), pinned in soc/espressif/esp32s31/vendor/artifacts.toml. The vendor stores `value >> 32` into the 20-bit TARGET_HI bitfield and `value & 0xFFFFFFFF` into TARGET_LO: its 64-bit target is cut to the comparator's 52 bits by the stores."
+
+[[sources]]
+id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
+description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
+
+[[sources]]
+id = "HW26_S31_SYSTIMER_REARM_WRAP_20261027"
+description = "SOURCE: s31-c rev0, hw26-20261027-generic-01 expiry/simultaneous/wrap.json:unit0 target0 CLR/new future expiry redelivers; equal target0/1 ticks latch independently and selective CLR preserves sibling. Loaded counters cross low32/full52 boundaries with target modulo52+16000, no earlyRAW and later positive delivery. Ordered bounded examples, not simultaneous set/clear arbitration or universal no-lost-wakeup proof. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic-2.toml (source HW26_S31_SYSTIMER_REARM_WRAP_20261027)."
+
+[[sources]]
+id = "HW33_S31_SYSTIMER_LOAD_20261123"
+description = "SOURCE: s31-a and s31-b rev0, probe esp32s31-timer-facts at 37093f940, scenario timer-facts, results timer-facts-1795441554816386287.json (s31-a) and timer-facts-1795441603894300657.json (s31-b); first round 70777b518 timer-facts-1795440377378159822.json (s31-a). Unit0 one-shot comparator1, WORK_EN1 and INT_ENA1 written once at boot and never after (read at the end: work 1/1/1, int_ena 1/1/0); comparator0 the executor's; 20 CPU cycles a tick. Alarms seen by polling INT_RAW after the COMP1_LOAD strobe. Both boards alike: a future target strobed over a target still ahead or over one reached and acknowledged raises once at its time (a, b, e: 1000 of 1000 trials each, within -32..+34 cycles). A target behind the counter at the strobe raises nothing over a target already reached and acknowledged (9, 16, 1000, 1000000 ticks behind, 1000 trials each) and raises at once, 261..266 cycles after the strobe, over a target still ahead. A strobe 7 ticks or more before a standing target's expiry replaces it; 5.25 ticks or less before, the standing alarm still comes, then the new future target's; between, either (8 trials a quarter tick, -10..+10 ticks); a new target behind gave exactly one alarm in every trial. A strobe whose loaded high word drops below the standing target's while the old low word with the new high word is passed raises an alarm at the strobe in 60..99 percent of trials, the new target's alarm following in every trial; with that mixed value ahead, one alarm. Targets 2^51-16..2^51+2^40 ahead over a target still ahead raise nothing within 200 us. A target 10 ticks behind to about +6 ticks ahead at the strobe over a reached target gives no alarm with a counter read after the strobe already at or past it; no trial had no alarm with the read still ahead (2 x 81 distances x 8 trials, each board). Hart1 loading comparator2 beside: 4909171 and 4906155 loads, as many alarms, none missed. Bounded cases on two boards, not every interleaving. Details: oer-notes/research/hw33-systimer-load-2026-11-23.md."
+
+[[sources]]
+id = "HW7_S31_SYSTIMER_20261026"
+description = "SOURCE: s31-a rev0, hw7-20261026-generic-02/-04 systimer0/1.json:unit0 one-shot comparators0/1 independently assertRAW/ST/source 33/34. WORK_EN0 retainspending; INT_ENA0 hidesST/output, reenable redelivers. CLR clears at WORK_EN0/1 and ENA0/1; masked CLR then past target16ticks produces newRAW/delivery. Tested ST=RAW&ENA for these lanes only; no universal interleaving/wrap guarantee. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/irq-generic.toml (source HW7_S31_SYSTIMER_20261026)."
+
+[[sources]]
+id = "HW_S31_SYSTIMER_OWN_ALARMS_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, probe esp32s31-hart-1, scenario hart-1, case both-harts-wait, 2026-12-25, both harts at 320 MHz. Each hart's executor loads its own comparator of SYSTIMER, enabled once at the timer's start, and nobody writes CONF or INT_ENA after it. Both harts wait for the same instants, drawn 20 us to 2 ms apart: 8 000 waits a hart by one waiter and 1 024 000 by eight. None ended before its instant and none 100 us after it; the latest 14 us on hart 0 and 13 us on hart 1. In the same session the probe esp32s31-timer-facts read CONF before the start as 0x46000000, in the bits that have a field, and at the end of its cases as 0x47c00000: the three work enables more, nothing else. Not observed: a load that a read of the counter which ended unverified follows."
+
+[[sources]]
+id = "HW_S31_SYSTIMER_TWO_HARTS_20261225"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, probe esp32s31-hart-1, scenario hart-1, case both-harts-read-the-clock, 2026-12-25, both harts at 320 MHz, 20 cycles a count. Both harts strobe and read the latch of SYSTIMER unit 0 without rest by the system-timer driver's read, 8 runs, 2 000 000 reads by hart 0 and 2 008 126 by hart 1 beside them. Of all of them none was before the hart's own last, none before one that the other hart had finished when it began, and none after what the hart's cycles since its last held. Each agreed within the driver's 16 rounds: no read ended unverified, so the floor that such a read gives was not seen. The longest took 909 cycles on hart 0, whose interrupts may lie in it, and 531 on hart 1. One board. evidence/733-3c."

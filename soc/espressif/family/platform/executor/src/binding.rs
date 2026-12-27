@@ -13,7 +13,7 @@ use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
 /// and its one waker vtable. Only [`bind!`](crate::bind) implements it.
 pub trait Binding: Sized + 'static {
     /// The chip HAL's implementation of the platform contracts.
-    type Port: ExecutorPlatform<Counter: oer_soc_espressif_family_drivers_system_timer::CounterLatch>
+    type Port: ExecutorPlatform<Counter: oer_ip_espressif_systimer_access_order::CounterLatch>
         + Platform;
     /// The binding's one storage of the port's owned blocks.
     fn storage() -> &'static Storage<Self::Port>;

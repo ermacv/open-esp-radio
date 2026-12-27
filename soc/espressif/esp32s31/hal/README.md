@@ -218,9 +218,9 @@ reached only through `Cores::start_secondary`, which consumes the runtime
 root's one-shot `LaunchPermit` and gives the hart's grant. Confirmation counts at most 10,000 completed status reads, with a fence
 before sampling and after success, and no peripheral takeover authority.
 
-`oer-soc-espressif-family-drivers-system-timer` owns latch settling and LO/HI/LO verification: 64
-VALID polls per settle and 16 verification rounds, preserving the unverified
-floor. HAL implements only strobe/VALID/LO/HI atoms. The executor reaches the
+The system timer is a unit (`ip/espressif/systimer`): its block has the registers, its
+`access-order` latch settling and LO/HI/LO verification: 64 VALID polls per settle and 16 verification rounds,
+preserving the unverified floor. HAL says its place, its counter's rate and its clocks. The executor reaches the
 owned counter through the family's `contracts/platform` and its binding requires the
 family's latch port. The generic `Monotonic::start_initial_latch_check` explicitly
 names the initial bounded check, before a `BootDeadline` exists. The reset

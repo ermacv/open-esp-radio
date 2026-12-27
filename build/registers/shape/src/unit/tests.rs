@@ -274,6 +274,82 @@ fn every_word_lies_in_one_division_or_is_named_as_undivided() {
     }
 }
 
+/// The unit with an array of three words, and what of it `counter` and `first` hold by name;
+/// the rest is named as undivided.
+fn with_an_array(counter: &str, first: &str, rest: &str) -> Result<Unit, Error> {
+    let fs = files(&[
+        ("\"CONTROL\"", &format!("\"CONTROL\", {counter}")),
+        ("\"STATUS\"", &format!("\"STATUS\", {first}")),
+        ("\"DATE\"", &format!("\"DATE\"{rest}")),
+    ]);
+    let array = "\n[[registers]]\nname = \"TARGET%s\"\noffset = 0x14\n\
+                 dim = { count = 3, stride = 4 }\n\n\
+                 [[registers.fields]]\nname = \"AT\"\nbits = \"31:0\"\nclass = \"plain\"\n";
+    fs.put(
+        &Path::new(DIRECTORY).join("facts/type.toml"),
+        format!("{TYPE}{array}").as_bytes(),
+    )
+    .expect("the file system in memory takes it");
+    Unit::load(&fs, Path::new(DIRECTORY))
+}
+
+/// An array's words are named one by one where they have an owner each.
+#[test]
+fn an_array_s_elements_lie_in_a_division_each() {
+    let unit = with_an_array("\"TARGET0\"", "\"TARGET1\"", ", \"TARGET2\"")
+        .expect("each element is one division's");
+    let words = |position: usize| {
+        let reached = unit.reached.get(position).expect("the unit has it");
+        reached
+            .owned
+            .iter()
+            .map(|offset| offset.get())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        [words(0), words(1)],
+        [vec![0x0, 0xc, 0x14], vec![0x4, 0x18]]
+    );
+}
+
+#[test]
+fn an_array_s_element_lies_in_one_division_and_inside_the_array() {
+    for (counter, first, rest, entity, reason) in [
+        (
+            "\"TARGET0\"",
+            "\"TARGET0\"",
+            ", \"TARGET1\", \"TARGET2\"",
+            "PULSE.FirstInterrupt",
+            "TARGET0 is named twice",
+        ),
+        (
+            "\"TARGET0\"",
+            "\"TARGET%s\"",
+            "",
+            "PULSE.FirstInterrupt",
+            "TARGET0 is named twice",
+        ),
+        (
+            "\"TARGET0\"",
+            "\"TARGET3\"",
+            ", \"TARGET1\", \"TARGET2\"",
+            "PULSE.FirstInterrupt",
+            "TARGET3 is no register",
+        ),
+        (
+            "\"TARGET0\"",
+            "\"TARGET1\"",
+            "",
+            "PULSE.TARGET2",
+            "no division holds the word",
+        ),
+    ] {
+        let error = with_an_array(counter, first, rest).expect_err("the unit is refused");
+        assert_eq!(error.entity, entity, "{error}");
+        assert!(error.reason.contains(reason), "{error}");
+    }
+}
+
 #[test]
 fn only_a_word_of_write_triggers_is_split() {
     let error = refusal(&[(

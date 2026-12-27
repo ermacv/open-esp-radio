@@ -108,9 +108,10 @@ Each `ip/<vendor>/<unit>` is a unit that holds its parts: `facts/`, its facts,
 hand-written (its registers and commands with their access forms, how its words
 divide among owners, what it asks of what carries it, and the sources they
 cite); `block/`, its devices and operations, whose recipe renders the facts;
-where the hardware and its driver share a list, the order kept over it, without
-`unsafe` and without a register (`wifi-mac/receive-order/`), over which `block/` has the
-atoms; where no chip is needed to say it, `driver/`, its sequence, waits and failure over
+where users that may not know a register need it, or the hardware and its driver share a
+list, the order in which the block's words are reached (`systimer/access-order/`) or the list
+is kept (`wifi-mac/receive-order/`), over `portable/` alone, without `unsafe` and without a
+register, for which `block/` has the atoms; where no chip is needed to say it, `driver/`, its sequence, waits and failure over
 `block/`, which asks for what lies in other blocks' words (a power, a gate, a reset, a rate) by an
 interface of `block/` that the chip fulfils (`ecc/driver/`); and, where a test needs one, `model/`, its host model. A unit is a block inside a SoC, whose instances, their
 bindings and the owners of their divisions are the chip's, or a part that a

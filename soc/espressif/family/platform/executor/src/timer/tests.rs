@@ -9,9 +9,9 @@ use crate::{
     },
 };
 use core::task::Waker;
+use oer_ip_espressif_systimer_access_order::Rate;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Length;
-use oer_soc_espressif_family_drivers_system_timer::Rate;
 
 /// The executor the tests' roots run on.
 const EXECUTOR: u8 = 1;

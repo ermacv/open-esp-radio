@@ -1,4 +1,5 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
+use oer_ip_espressif_systimer_access_order::LatchStuck;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
@@ -20,7 +21,6 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, n
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::psram::SensorCode;
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
-use oer_soc_espressif_family_drivers_system_timer::LatchStuck;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::{device, early::Speaks};
 use oer_soc_espressif_family_platform_bootstrap::startup::{BootProfile, Owners, Tuning};
 

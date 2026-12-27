@@ -76,8 +76,9 @@ pub(crate) enum Role {
     /// `portable/` alone: the chip's PAC makes its instances and claims
     /// their words.
     Unit,
-    /// `ip/<vendor>/<unit>/receive-order`: the order of a list the unit's hardware and its
-    /// driver share, without `unsafe` and without a register: the unit's block has its atoms.
+    /// `ip/<vendor>/<unit>/access-order` and `receive-order`: the order in which the words of the
+    /// unit's block are reached, or a list its hardware and its driver share is kept, without
+    /// `unsafe` and without a register: the unit's block has its atoms.
     UnitOrder,
     /// `ip/<vendor>/<unit>/driver`: the unit's sequence, waits and failure over its block. What it
     /// asks of its chip is the block's interface, so it names none.
@@ -212,7 +213,7 @@ fn role_of_path(path: &str) -> Option<Role> {
     Some(match parts.as_slice() {
         // A unit's or a block's directory holds its parts.
         ["ip", _, _, "block"] => Role::Unit,
-        ["ip", _, _, "receive-order"] => Role::UnitOrder,
+        ["ip", _, _, "access-order" | "receive-order"] => Role::UnitOrder,
         ["ip", _, _, "driver"] => Role::UnitDriver,
         ["ip", _, _, "model"] => Role::UnitModel,
         ["soc", _, _, "ip", _, "block"] => Role::ChipBlock,
@@ -434,7 +435,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::SharedVocabulary
                 | Role::Portable
         ),
-        // The platform reaches the chip only through its contracts. It says how a start ended.
+        // The platform reaches the chip only through its contracts, and a unit's words by the
+        // order over them alone. It says how a start ended.
         Role::Platform => {
             family_driver
                 || says_a_line
@@ -442,13 +444,15 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     to,
                     Role::Platform
                         | Role::PlatformContract
+                        | Role::UnitOrder
                         | Role::Facts
                         | Role::SharedVocabulary
                         | Role::Portable
                         | Role::HardwareAccess
                 )
         }
-        Role::Composition => assembled,
+        // A unit's block is reached through the HAL; the order over it names no register.
+        Role::Composition => assembled || to == Role::UnitOrder,
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
         Role::Application => assembled || matches!(to, Role::Composition | Role::Application),

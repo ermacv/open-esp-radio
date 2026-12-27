@@ -10,12 +10,12 @@ use crate::{
     SoftwareInterrupt,
     timer::{Counts, SystemClock},
 };
+#[cfg(any(oer_trace, oer_cpu_load))]
+use oer_ip_espressif_systimer_access_order as system_timer;
 #[cfg(target_arch = "riscv32")]
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_machine_riscv::clic::HartLevel;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, HartLine, InvalidHart};
-#[cfg(any(oer_trace, oer_cpu_load))]
-use oer_soc_espressif_family_drivers_system_timer as system_timer;
 use oer_soc_espressif_family_interrupt_table::SourceNumber;
 
 use crate::software_line::{SoftwareLine, serve};

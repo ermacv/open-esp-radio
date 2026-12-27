@@ -14,6 +14,9 @@ use oer_hil_services_timer_facts::{
     Refusal, Request, STANDING_AHEAD, SWEEP_NEW, Shot, Span, Standing, Swept, TOLERANCE, Tally,
     Timed, WINDOW, WordsRead,
 };
+use oer_ip_espressif_systimer_access_order::{
+    AlarmPart as _, AlarmTarget as _, Count, Counts, Unverified, read,
+};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Place, pinned};
@@ -33,9 +36,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_drivers_system_timer::{
-    AlarmPart as _, AlarmTarget as _, Count, Counts, Unverified, read,
-};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 

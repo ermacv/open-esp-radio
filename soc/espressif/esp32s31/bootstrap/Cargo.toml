@@ -32,7 +32,7 @@ oer-soc-espressif-esp32s31-drivers-flash = { path = "../drivers/flash" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
-oer-soc-espressif-family-drivers-system-timer = { path = "../../family/drivers/system-timer" }
+oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }
 oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/drivers/usb-serial-jtag" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 

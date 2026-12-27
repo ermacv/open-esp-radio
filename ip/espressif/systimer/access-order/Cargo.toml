@@ -1,0 +1,24 @@
+[package]
+name = "oer-ip-espressif-systimer-access-order"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The order of the accesses to Espressif's system timer: its counter's verified read, for every context and both harts, and an alarm's load, over the atoms of its block"
+readme = "README.md"
+
+[dependencies]
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
+
+[dev-dependencies]
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-portable-time-model = { path = "../../../../portable/time/model" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"
