@@ -18,7 +18,7 @@ pub(crate) use super::as_access_point::{
 };
 use super::{BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::ends::{Crossing, Ends, Steadily, Steady};
-use crate::memory::{BUFFERS, MPDU, ProbePort, STAGING};
+use crate::memory::{BUFFERS, Fragments, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
 
 /// The clients and the group.
@@ -48,9 +48,12 @@ pub(crate) const fn own(identity: &Identity, _at: u8) -> [u8; 6] {
     identity.ap
 }
 
-/// The engine in its room.
+/// The engine in its room, with its places for MSDUs in fragments.
 pub(crate) fn place<'r, 'e, 'p, 'id>(
-    room: &'r mut MaybeUninit<RoomOf<Engine<'r, 'e, 'p, 'id>>>,
+    (room, fragments): (
+        &'r mut MaybeUninit<RoomOf<Engine<'r, 'e, 'p, 'id>>>,
+        &'r mut Fragments,
+    ),
     (identity, steady): (&Identity, &'static Steady),
     rights: Rights<'id>,
     gate: TransmitGate<'id>,
@@ -63,7 +66,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
         (own, policy(steady)),
         rights,
         gate,
-        &mut [],
+        fragments,
     ))
 }
 

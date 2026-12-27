@@ -48,7 +48,9 @@ use oer_soc_espressif_family_interrupt_table::Line;
 use crate::ends::{Beside, Ends, Granted, Net, PRIORITY};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
-use crate::memory::{Air, Caps, ENGINE_OCTETS, Memory, PORT_OCTETS, ProbeParts, ProbePort};
+use crate::memory::{
+    Air, Caps, ENGINE_OCTETS, Fragments, Memory, PORT_OCTETS, ProbeParts, ProbePort,
+};
 use crate::radio::{self, Identity, RadioTimer, TaskTimer};
 use crate::role::{self, Engine, Layout, On};
 
@@ -88,6 +90,7 @@ pub(crate) async fn serve(
         ground,
         port: of_port,
         air,
+        fragments,
         net,
         key,
         words,
@@ -138,6 +141,7 @@ pub(crate) async fn serve(
         cycles: *cycles,
         lines,
         waits,
+        fragments,
     };
     let mut beside = Beside::new(*identity, (net, key), words);
     let mut commands = work;
@@ -188,6 +192,7 @@ struct Over<'a> {
     cycles: CycleCounter,
     lines: &'a mut Lines,
     waits: &'a TaskTimer,
+    fragments: &'a mut Fragments,
 }
 
 /// The host's word for the next installation, to be answered once this one is released.
@@ -220,8 +225,14 @@ async fn engine_over<'id, 'w>(
         cycles,
         lines,
         waits,
+        fragments,
     } = over;
-    let Some(mut engine) = role::place(ground.lay(), (identity, beside.rates), data, gate) else {
+    let Some(mut engine) = role::place(
+        (ground.lay(), fragments),
+        (identity, beside.rates),
+        data,
+        gate,
+    ) else {
         // The factory's addresses are two stations'.
         failed(work).await
     };
