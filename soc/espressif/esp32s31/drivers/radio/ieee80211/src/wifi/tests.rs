@@ -736,10 +736,13 @@ enum Wrong {
 
 type Writes = Vec<(u32, u32)>;
 
+/// The words that hold something, by their memory and offset.
+type Words = std::collections::BTreeMap<(&'static str, usize), u32>;
+
 impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L> {
     type Port = TestPort<'p, 'id, H, L>;
     type Record = Writes;
-    type State = Vec<Vec<u32>>;
+    type State = Words;
     type Programmed = ();
     type InterfaceState = ();
 
@@ -893,9 +896,13 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             .map(|access| (access.offset.get(), access.value))
             .collect()
     }
-    fn state(&self) -> Vec<Vec<u32>> {
+    fn state(&self) -> Words {
         let memories = self.session.log().memories();
-        memories.into_iter().map(|(_, words)| words).collect()
+        let words = memories.into_iter().flat_map(|(region, words)| {
+            let at = words.into_iter().enumerate();
+            at.map(move |(at, word)| ((region.name(), at * 4), word))
+        });
+        words.filter(|(_, word)| *word != 0).collect()
     }
     fn interface_record<I: InterfaceRole>(&self) -> Vec<()> {
         Vec::new()
@@ -1104,6 +1111,14 @@ cases! {
     a_stop_takes_every_place_in_any_state: StationModel, "wifi_test_places",
         |stand, rights| suite::a_stop_takes_every_place_in_any_state(
             &mut stand, rights, address(), StationReceive::OtherBssManagement);
+    a_stop_begins_from_each_of_its_places: StationModel, "wifi_test_begins",
+        |stand, rights| suite::a_stop_begins_from_each_of_its_places(&mut stand, rights);
+    a_start_a_move_and_a_stop_wake_before_they_go_on: StationModel, "wifi_test_life_wakes",
+        |stand, rights| {
+            suite::a_start_a_move_and_a_stop_wake_before_they_go_on(&mut stand, rights);
+        };
+    a_deadline_ends_as_it_comes: StationModel, "wifi_test_deadline",
+        |stand, rights| suite::a_deadline_ends_as_it_comes(&mut stand, rights);
     the_transmit_side_passes_the_suite: StationModel, "wifi_test_transmit",
         |stand, rights| {
             stand.keeps_registers();
