@@ -81,7 +81,7 @@ fn the_seat_that_asked_first_is_served_first() {
             panic!("the port is free");
         };
         let (peer, clock) = (&mut bench.peer, bench.clock);
-        let (ended, ()) = drive(bench.service, bench.stop, clock, async {
+        let (mut ended, ()) = drive(bench.service, bench.stop, clock, async {
             let asks = async {
                 let two = async {
                     // The second is the first to ask.
@@ -111,7 +111,7 @@ fn the_seat_that_asked_first_is_served_first() {
             assert!(peer.hears_one().await.is_reset());
             drop((second, third));
         });
-        assert_eq!(ended.retired.pool.free(), POOL);
+        assert_eq!(ended.pool().free(), POOL);
     });
 }
 
@@ -328,7 +328,6 @@ fn a_service_ends_with_a_connection_in_every_state() {
 
 fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
     let mut bench = bench(right);
-    let holds = bench.holds;
     let [first, second, third] = bench.seats;
     let Ok([mut server]) = bench.service.listen(LISTEN, [second]) else {
         panic!("the port is free");
@@ -485,7 +484,7 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
     let serve = async {
         service.run(clock, &mut ()).await;
         let ended = match ends {
-            Ends::Retired => Some(service.retire()),
+            Ends::Retired => Some(service.ended()),
             Ends::Dropped => {
                 drop(service);
                 None
@@ -498,11 +497,6 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
     let Some(mut ended) = ended else {
         return;
     };
-    ended.retired.pool.take_home();
-    assert_eq!(
-        ended.retired.pool.free(),
-        POOL,
-        "{at:?}: every block is home"
-    );
-    assert!(Kept::<_, Shares, SEATS>::again(&mut ended.retired.pool, holds).is_ok());
+    ended.pool().take_home();
+    assert_eq!(ended.pool().free(), POOL, "{at:?}: every block is home");
 }

@@ -165,15 +165,15 @@ fn in_memory_with<R>(
     > = Box::leak(Box::new(zeroed()));
     let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
     let right = NetworkClaim::of(right);
-    let port = HostPort::new(port);
-    let Made { service, ends } = network(right, place, port, Ticking(0), 7).unwrap();
+    let mut port = HostPort::new(port);
+    let Made { service, ends } = network(right, place, Ticking(0), 7).unwrap();
     let Ends {
         mut udp,
         mut tcp,
         counts,
     } = ends;
     let serve = pin!(async move {
-        let _cause = service.run(clock, &mut ()).await;
+        service.run(&mut port, clock, &mut ()).await;
     });
     let echoes = pin!(async move {
         echo::until_the_network_ends(

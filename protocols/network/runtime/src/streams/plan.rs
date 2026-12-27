@@ -3,7 +3,7 @@
 
 use core::marker::PhantomData;
 
-use oer_protocols_network_core::{BlocksOut, Holds, NewPool, Pool, WindowBlocks};
+use oer_protocols_network_core::{Holds, NewPool, Pool, WindowBlocks};
 
 /// The blocks of one seat: its connection has them from the start, whatever
 /// anybody else does.
@@ -283,24 +283,6 @@ impl<B, W: Plan<SEATS>, const SEATS: usize> Kept<B, W, SEATS> {
     ) -> (Self, Pool<'m, B, SIZE, POOL>) {
         let pool = pool.keeping(Self::blocks::<POOL, PLACES, BLOCKS, CELLS>());
         (Self { of: PhantomData }, pool)
-    }
-
-    /// As [`Self::of`], in the pool of a service that ended, for the next.
-    ///
-    /// # Errors
-    /// [`BlocksOut`]: some are still with an application, from before.
-    pub fn again<
-        const SIZE: usize,
-        const POOL: usize,
-        const PLACES: usize,
-        const BLOCKS: usize,
-        const CELLS: usize,
-    >(
-        pool: &mut Pool<'_, B, SIZE, POOL>,
-        _: Holds<B, PLACES, BLOCKS, CELLS>,
-    ) -> Result<Self, BlocksOut> {
-        pool.keep(Self::blocks::<POOL, PLACES, BLOCKS, CELLS>())?;
-        Ok(Self { of: PhantomData })
     }
 }
 

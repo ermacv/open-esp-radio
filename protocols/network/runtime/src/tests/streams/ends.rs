@@ -286,7 +286,7 @@ fn a_port_is_listened_on_as_long_as_it_has_a_seat() {
             panic!("the port is taken");
         };
         assert_eq!(reason, NoListener::Refused(ListenRefused::PortInUse));
-        let (ended, ()) = drive(bench.service, bench.stop, bench.clock, async {
+        let (mut ended, ()) = drive(bench.service, bench.stop, bench.clock, async {
             let peer = &mut bench.peer;
             peer.knocks(4000).await;
             drop(first);
@@ -298,7 +298,7 @@ fn a_port_is_listened_on_as_long_as_it_has_a_seat() {
             assert!(peer.hears_one().await.is_reset());
             drop(third);
         });
-        assert_eq!(ended.retired.pool.free(), POOL);
+        assert_eq!(ended.pool().free(), POOL);
     });
 }
 
@@ -316,9 +316,8 @@ impl Plan<2> for EachListens {
 #[test]
 fn every_seat_may_have_a_listener_of_its_own() {
     with_local_network(|right| {
-        let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
+        let (owner, wire, kept) = owner_at::<_, EachListens, 2>(right, LOCAL, OUR_IP);
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let kept = Kept::<_, EachListens, 2>::again(owner.pool(), holds).unwrap();
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let (mut service, [first, last]): (Net<'_, _>, _) =
             Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
@@ -335,13 +334,13 @@ fn every_seat_may_have_a_listener_of_its_own() {
         };
         let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
         let mut peer = Peer::on(wire);
-        let (ended, ()) = drive(service, stop, clock, async {
+        let (mut ended, ()) = drive(service, stop, clock, async {
             let (connection, _) = join(server.accept(), peer.connects(4000)).await;
             assert!(connection.is_ok());
             drop(connection);
             drop((other, server));
         });
-        assert_eq!(ended.retired.pool.free(), POOL);
+        assert_eq!(ended.pool().free(), POOL);
     });
 }
 
@@ -371,7 +370,7 @@ fn a_seat_s_blocks_come_home_whoever_goes_first() {
                 if !service_first {
                     waits(&gone).await;
                 }
-                let retired = service.retire();
+                let retired = service.ended();
                 ended.set(true);
                 retired
             };
@@ -413,7 +412,7 @@ fn a_seat_s_blocks_come_home_whoever_goes_first() {
                 gone.set(true);
             };
             let (mut ended, ()) = run_tasks(clock, serve, drive);
-            let pool = &mut ended.retired.pool;
+            let pool = ended.pool();
             pool.take_home();
             assert_eq!(
                 pool.held(Group::streams()),
@@ -469,7 +468,8 @@ fn a_dropped_seat_is_given_again() {
             seat = service.take_seat();
             assert!(seat.is_some(), "round {round}");
         }
-        let mut pool = service.retire().retired.pool;
+        let mut pool = service.ended();
+        let pool = pool.pool();
         pool.take_home();
         assert_eq!(pool.free(), POOL);
     });

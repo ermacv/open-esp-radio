@@ -7,7 +7,6 @@ use heapless::Vec;
 use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
-use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
     Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connects, End, Group,
     ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NotEnded, Progress, Read,
@@ -111,12 +110,11 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     const BLOCKS: usize,
-    P: FramePort,
     T: Copy,
     S: Serves,
     X: Connects<'m, B, SIZE>,
 > Holds<'m, B, SIZE>
-    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
+    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
 {
     fn connect(
         &mut self,
@@ -382,9 +380,21 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         self.granted = self.granted.saturating_sub(rooms);
         // Its last message: nothing comes after it, in any lane. Its blocks were
         // counted back as it let them go, so the next has its whole share.
-        if self.ears.up.is_empty()
-            && let Some(side) = self.ears.last.try_receive()
-        {
+        if self.ears.up.is_empty() {
+            self.drops();
+        }
+    }
+
+    /// Behind an end no turn hears it, and nothing that it said is waited for.
+    fn drops_over(&mut self) {
+        if self.ears.is_over() {
+            self.drops();
+        }
+    }
+
+    /// Hear whether its application dropped it.
+    fn drops(&mut self) {
+        if let Some(side) = self.ears.last.try_receive() {
             self.role = Role::Client;
             self.stands = Stands::Free(side);
         }
@@ -612,9 +622,13 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
 
     /// A seat that its application dropped, as new.
     pub(crate) fn take_seat(&mut self) -> Option<Seat<'a, 'm, B, SIZE, UP, DOWN, READ>> {
-        self.ends()
-            .find_map(|end| match replace(&mut end.stands, Stands::Rests) {
+        self.ends().find_map(|end| {
+            end.drops_over();
+            match replace(&mut end.stands, Stands::Rests) {
                 Stands::Free(side) => {
+                    end.ears.again();
+                    end.granted = 0;
+                    end.reading = 0;
                     side.again();
                     Some(Seat::new(side))
                 }
@@ -622,7 +636,8 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
                     end.stands = other;
                     None
                 }
-            })
+            }
+        })
     }
 
     /// The seats of the service.
@@ -767,8 +782,7 @@ pub(crate) mod sealed {
 
     use oer_portable_records_contracts_events::EventSink;
     use oer_portable_time_values::Instant;
-    use oer_protocols_network_contracts_ethernet::FramePort;
-    use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Retired, Serves, Streams};
+    use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Serves, Streams};
 
     use super::super::lanes::Down;
     use super::super::seat::NotOpened;
@@ -788,7 +802,6 @@ pub(crate) mod sealed {
             const RECEIVED: usize,
             const NEIGHBORS: usize,
             const BLOCKS: usize,
-            P: FramePort,
             T: Copy,
             S: Serves,
         >(
@@ -803,7 +816,6 @@ pub(crate) mod sealed {
                 RECEIVED,
                 NEIGHBORS,
                 BLOCKS,
-                P,
                 T,
                 S,
                 X,
@@ -817,7 +829,6 @@ pub(crate) mod sealed {
             const RECEIVED: usize,
             const NEIGHBORS: usize,
             const BLOCKS: usize,
-            P: FramePort,
             T: Copy,
             S: Serves,
         >(
@@ -831,18 +842,38 @@ pub(crate) mod sealed {
                 RECEIVED,
                 NEIGHBORS,
                 BLOCKS,
-                P,
                 T,
                 S,
                 X,
             >,
         );
-        /// The core retired: each seat hears its connection's end, and the
-        /// service's.
-        fn retire<const SOCKETS: usize, const CREDITS: usize, const BLOCKS: usize, P, T, S>(
-            self,
-            retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
+        /// The network ended: each seat hears its connection's end, and then the service's.
+        fn ends<
+            const SOCKETS: usize,
+            const CREDITS: usize,
+            const RECEIVED: usize,
+            const NEIGHBORS: usize,
+            const BLOCKS: usize,
+            T: Copy,
+            S: Serves,
+        >(
+            &mut self,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                BLOCKS,
+                T,
+                S,
+                X,
+            >,
         );
+        /// Ready once every seat may be taken; if not, `cx` hears of one that is dropped.
+        fn poll_rests(&mut self, cx: &mut Context<'_>) -> Poll<()>;
     }
 
     impl<'m, B, const SIZE: usize, X: Streams<'m, B, SIZE>> Seating<'m, B, SIZE, X> for () {
@@ -860,7 +891,6 @@ pub(crate) mod sealed {
             const RECEIVED: usize,
             const NEIGHBORS: usize,
             const BLOCKS: usize,
-            P: FramePort,
             T: Copy,
             S: Serves,
         >(
@@ -875,7 +905,6 @@ pub(crate) mod sealed {
                 RECEIVED,
                 NEIGHBORS,
                 BLOCKS,
-                P,
                 T,
                 S,
                 X,
@@ -890,7 +919,6 @@ pub(crate) mod sealed {
             const RECEIVED: usize,
             const NEIGHBORS: usize,
             const BLOCKS: usize,
-            P: FramePort,
             T: Copy,
             S: Serves,
         >(
@@ -904,7 +932,6 @@ pub(crate) mod sealed {
                 RECEIVED,
                 NEIGHBORS,
                 BLOCKS,
-                P,
                 T,
                 S,
                 X,
@@ -912,10 +939,34 @@ pub(crate) mod sealed {
         ) {
         }
 
-        fn retire<const SOCKETS: usize, const CREDITS: usize, const BLOCKS: usize, P, T, S>(
-            self,
-            _: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
+        fn ends<
+            const SOCKETS: usize,
+            const CREDITS: usize,
+            const RECEIVED: usize,
+            const NEIGHBORS: usize,
+            const BLOCKS: usize,
+            T: Copy,
+            S: Serves,
+        >(
+            &mut self,
+            _: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                BLOCKS,
+                T,
+                S,
+                X,
+            >,
         ) {
+        }
+
+        fn poll_rests(&mut self, _: &mut Context<'_>) -> Poll<()> {
+            Poll::Ready(())
         }
     }
 
@@ -955,7 +1006,6 @@ pub(crate) mod sealed {
             const RECEIVED: usize,
             const NEIGHBORS: usize,
             const BLOCKS: usize,
-            P: FramePort,
             T: Copy,
             S: Serves,
         >(
@@ -970,7 +1020,6 @@ pub(crate) mod sealed {
                 RECEIVED,
                 NEIGHBORS,
                 BLOCKS,
-                P,
                 T,
                 S,
                 X,
@@ -986,7 +1035,6 @@ pub(crate) mod sealed {
             const RECEIVED: usize,
             const NEIGHBORS: usize,
             const BLOCKS: usize,
-            P: FramePort,
             T: Copy,
             S: Serves,
         >(
@@ -1000,7 +1048,6 @@ pub(crate) mod sealed {
                 RECEIVED,
                 NEIGHBORS,
                 BLOCKS,
-                P,
                 T,
                 S,
                 X,
@@ -1009,27 +1056,71 @@ pub(crate) mod sealed {
             self.tells_all(owner);
         }
 
-        fn retire<const SOCKETS: usize, const CREDITS: usize, const BLOCKS: usize, P, T, S>(
-            self,
-            retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
+        fn ends<
+            const SOCKETS: usize,
+            const CREDITS: usize,
+            const RECEIVED: usize,
+            const NEIGHBORS: usize,
+            const BLOCKS: usize,
+            T: Copy,
+            S: Serves,
+        >(
+            &mut self,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                BLOCKS,
+                T,
+                S,
+                X,
+            >,
         ) {
-            retired.pool.keep_none();
-            for place in self.places.iter_mut() {
-                let Some(mut end) = place.take() else {
+            for end in self.places.iter_mut().flatten() {
+                // It heard an earlier end, and has nothing of this run.
+                if end.ears.is_over() {
                     continue;
-                };
+                }
                 match replace(&mut end.stands, Stands::Told) {
                     Stands::Opening(id, _) => {
-                        let last = retired.take_end(id);
+                        let last = owner.leave(id);
                         put(&end.mouth.down, Down::Refused(NotOpened::Ended(last)));
                     }
                     Stands::Runs { id, .. } => {
-                        end.ends(retired.take_end(id));
+                        let last = owner.leave(id);
+                        end.ends(last);
                     }
-                    Stands::Rests | Stands::Accepts(_) | Stands::Told | Stands::Free(_) => {}
+                    // Nobody has it: it is as it was.
+                    Stands::Free(side) => {
+                        end.stands = Stands::Free(side);
+                        continue;
+                    }
+                    Stands::Rests | Stands::Accepts(_) | Stands::Told => {}
                 }
-                // The service's last words go as `end` is dropped, and what it never heard is let go.
+                end.mouth.ends();
+                end.ears.ends();
             }
+            for listener in self.listeners.iter_mut() {
+                *listener = None;
+            }
+        }
+
+        fn poll_rests(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+            let mut rests = Poll::Ready(());
+            for end in self.ends() {
+                // Asked until it has nothing: `cx` hears its next from there on.
+                while end.ears.last.poll_ready(cx).is_ready() {
+                    end.drops();
+                }
+                if !matches!(end.stands, Stands::Free(_)) {
+                    rests = Poll::Pending;
+                }
+            }
+            rests
         }
     }
 }

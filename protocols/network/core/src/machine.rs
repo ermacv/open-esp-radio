@@ -37,8 +37,7 @@ use crate::loans::{Lender, LoansRefused, NotLent};
 use crate::neighbor::{Holds, Learned, Look, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
-    Declared, Occupied, Place, PlaceAt, PlaceNumber, PlaceState, Places, Protection, Run, Sending,
-    Vacant, Waits,
+    Declared, Place, PlaceAt, PlaceNumber, Places, Protection, Run, Sending, Vacant, Waits,
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
@@ -649,7 +648,7 @@ pub enum Outcome {
     /// Its result was taken before, so whether the datagram went out is not known here. It is
     /// not sent again.
     Unknown,
-    /// The core retired before the port accepted it.
+    /// The core's run ended before the port accepted it.
     Retired,
     /// The stack took it back before the port accepted it.
     Evicted(Eviction),
@@ -723,8 +722,7 @@ pub enum CommandState<B> {
     Finished(Outcome),
     /// It runs; the right to its result comes back.
     Running(CommandId<B>),
-    /// Not this core's: a retired core's result is with its
-    /// [`RetiredResults`].
+    /// Not this core's, or of a run that is over.
     Gone,
 }
 
@@ -1166,8 +1164,7 @@ enum Opening {
 
 #[derive(Debug)]
 struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T> {
-    /// Its last opening, kept after a close for its ends and its retired
-    /// results.
+    /// Its last opening, kept after a close for its ends and its results.
     serial: Opening,
     opened: Opened<B>,
     dscp: Dscp,
@@ -1191,6 +1188,14 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
             places: Places::new(),
             received: heapless::Deque::new(),
         }
+    }
+
+    /// As a new one's: nobody has it, and nothing of its last holder is in it.
+    fn begins(&mut self) {
+        self.serial = Opening::Never;
+        self.opened = Opened::Closed;
+        self.places.begins();
+        self.received.clear();
     }
 
     fn in_use(&self) -> bool {
@@ -1346,17 +1351,12 @@ impl<
         } = interface;
         let address = match addressing {
             Addressing::Static(ipv4) => Address::Given(ipv4),
-            // What an earlier core owed is not sent now: its clients asked
-            // again since.
-            Addressing::Serving(mut server) => {
-                server.rest();
-                Address::Serving(server)
-            }
+            Addressing::Serving(server) => Address::Serving(server),
             Addressing::Dhcp { seed } => {
                 Address::Dhcp(Client::new(station.hardware, station.mtu, seed))
             }
         };
-        Self {
+        let mut core = Self {
             station,
             neighbors: Neighbors::new(),
             replies: heapless::Vec::new(),
@@ -1374,6 +1374,34 @@ impl<
             tcp,
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
+        };
+        core.begins();
+        core
+    }
+
+    /// What every run begins from, the first and one behind an [end](Self::ends): nothing is
+    /// open, asked for or known, the link is down, and an address that DHCP leases is asked for
+    /// anew. What a DHCP server leased stays leased, and what it owed is not sent: its clients
+    /// asked again since. The numbers go on, so an old handle names nothing here.
+    pub fn begins(&mut self) {
+        for socket in &mut self.sockets {
+            socket.begins();
+        }
+        self.neighbors.forget();
+        self.replies.clear();
+        self.echoes.begins();
+        self.cursor = 0;
+        self.link = LinkSnapshot::DOWN;
+        let leased = self.address.ipv4().is_some();
+        match &mut self.address {
+            Address::Given(_) => {}
+            Address::Serving(server) => server.rest(),
+            Address::Dhcp(client) => {
+                client.begins();
+                if leased {
+                    self.version = self.version.wrapping_add(1);
+                }
+            }
         }
     }
 
@@ -1669,8 +1697,7 @@ impl<
     /// is the acceptance point: it takes a command place as [`Self::send`]
     /// does, with the same refusals, and no block. A refusal moved nothing;
     /// after it the work has one outcome, given with its tag once: by
-    /// [`Self::next_declared_end`], by the publication its port took, or in
-    /// [`RetiredResults::take_declared`]. Its place is its one record.
+    /// [`Self::next_declared_end`] or by the publication its port took. Its place is its one record.
     ///
     /// # Errors
     /// [`SendRefusal`].
@@ -3774,105 +3801,27 @@ impl<
         None
     }
 
-    /// End this core. Every block it holds returns to `pool`, and the brand
-    /// comes back for the next core. Results move to [`RetiredResults`], so a
-    /// confirmed one never depends on having been read in time; a datagram
-    /// still running ends [`Outcome::Retired`]. What applications hold stays
-    /// out ([`Pool::outstanding`]) and returns whenever they give it. The DHCP
-    /// server comes back with every lease it gave, for the next core, and so does
-    /// the table of connections: each ends [`Ending::Retired`](crate::Ending),
-    /// and its end waits there for its holder.
-    pub fn retire<const BLOCKS: usize>(
-        self,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> (
-        RetiredResults<B, SOCKETS, CREDITS, T>,
-        CoreBrand<B>,
-        Option<S>,
-        X,
-    ) {
-        // Loans outlive a core: what is out stays owed, to this pool.
+    /// End all that this core runs: every socket closes and every running command ends
+    /// [`Outcome::Retired`], each connection [`Ending::Retired`](crate::Ending), and every block it
+    /// holds returns to `pool`. A result stays with its command's holder, as at any end, and a
+    /// connection's end waits in the table for its own, until [`Self::begins`]. What applications
+    /// hold stays out ([`Pool::outstanding`]) and returns whenever they give it.
+    pub fn ends<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
+        // Loans outlive this: what is out stays owed, to this pool.
         pool.loans().reinstall();
-        let Self {
-            sockets,
-            serial,
-            brand,
-            mut echoes,
-            address,
-            mut tcp,
-            ..
-        } = self;
-        let server = match address {
-            Address::Serving(server) => Some(server),
-            Address::Given(_) | Address::Dhcp(_) => None,
-        };
-        echoes.take_all(|owed| pool.give(owed.block));
-        tcp.retire(pool);
-        let mut received_dropped = 0_u32;
-        let mut index = 0;
-        let mut results = [const { [Kept::Nothing; CREDITS] }; SOCKETS];
-        let mut closes = [Kept::Nothing; SOCKETS];
-        let mut generations = [Opening::Never; SOCKETS];
-        for mut socket in sockets {
-            if let Some(slot) = generations.get_mut(index) {
-                *slot = socket.serial;
-            }
+        for socket in &mut self.sockets {
+            socket.opened = Opened::Closed;
             while let Some(arrival) = socket.received.pop_front() {
                 if let Arrival::Datagram(datagram) = arrival {
                     pool.give(datagram.block);
-                    received_dropped = received_dropped.saturating_add(1);
                 }
             }
-            let (places, close) = socket.places.into_places();
-            let close = Kept::of(close);
-            let kept = places.map(|place| {
-                let PlaceState::Occupied(Occupied {
-                    serial,
-                    observed,
-                    run,
-                }) = place.into_state()
-                else {
-                    return Kept::Nothing;
-                };
-                let tag = run.tag().copied();
-                let outcome = match run {
-                    Run::Sending(sending) => {
-                        pool.give(sending.block);
-                        Some(Outcome::Retired)
-                    }
-                    Run::Declared(_) => Some(Outcome::Retired),
-                    Run::Finished(outcome) | Run::Ended { outcome, .. } => Some(outcome),
-                };
-                match (outcome.filter(|_| observed), tag) {
-                    (Some(outcome), Some(tag)) => Kept::Declared {
-                        serial,
-                        outcome,
-                        tag,
-                    },
-                    (Some(outcome), None) => Kept::Result { serial, outcome },
-                    (None, _) => Kept::Nothing,
-                }
-            });
-            if let Some(slot) = results.get_mut(index) {
-                *slot = kept;
-            }
-            if let Some(slot) = closes.get_mut(index) {
-                *slot = close;
-            }
-            index = index.wrapping_add(1);
+            socket.places.end_all(Outcome::Retired, pool);
         }
-        (
-            RetiredResults {
-                results,
-                closes,
-                generations,
-                received_dropped,
-                brand,
-            },
-            CoreBrand { brand, serial },
-            server,
-            tcp,
-        )
+        self.echoes.take_all(|owed| pool.give(owed.block));
+        self.tcp.retire(pool);
+        // The link is down, and a leased address gone, for whoever reads them.
+        self.configured();
     }
 }
 
@@ -4061,6 +4010,15 @@ impl<
     /// received that nobody read yet.
     pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
         self.tcp.stored(id)
+    }
+
+    /// See [`NetworkOwner::leave`](crate::NetworkOwner::leave).
+    pub(crate) fn leave<const BLOCKS: usize>(
+        &mut self,
+        id: ConnectionId<B>,
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+    ) -> End {
+        self.tcp.leave(id, pool)
     }
 
     /// The end of `id`, once it ended: its place is free. What it received and
@@ -4347,111 +4305,6 @@ impl<
                 DemandAt::Done => return None,
             }
         }
-    }
-}
-
-/// A place's result kept past its core.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Kept<T> {
-    /// No result, or one read.
-    Nothing,
-    /// A command's.
-    Result { serial: Serial, outcome: Outcome },
-    /// A declared work's, with its producer's tag.
-    Declared {
-        serial: Serial,
-        outcome: Outcome,
-        tag: T,
-    },
-}
-
-impl<T> Kept<T> {
-    fn of<B, const SIZE: usize, const CREDITS: usize>(
-        place: Place<'_, B, SIZE, CREDITS, T>,
-    ) -> Self {
-        match place.into_state() {
-            PlaceState::Occupied(Occupied {
-                serial,
-                observed: true,
-                run: Run::Finished(outcome),
-            }) => Self::Result { serial, outcome },
-            _ => Self::Nothing,
-        }
-    }
-}
-
-/// A retired core's results, each read once, whenever its observer comes.
-#[derive(Debug)]
-pub struct RetiredResults<B, const SOCKETS: usize, const CREDITS: usize, T = ()> {
-    results: [[Kept<T>; CREDITS]; SOCKETS],
-    closes: [Kept<T>; SOCKETS],
-    /// Each slot's socket as the core retired it: a socket's results are
-    /// its own only, not those of another socket in the same slot.
-    generations: [Opening; SOCKETS],
-    /// Received datagrams nobody read, which went back to the pool.
-    pub received_dropped: u32,
-    brand: Tag<B>,
-}
-
-impl<B, const SOCKETS: usize, const CREDITS: usize, T: Copy>
-    RetiredResults<B, SOCKETS, CREDITS, T>
-{
-    /// Every declared work of `socket`'s with a result, in its places'
-    /// order, each once: its work, its producer tag and its outcome. A
-    /// socket this core did not hold in its slot at retirement, an earlier
-    /// core's among them, has none.
-    pub fn take_declared(
-        &mut self,
-        socket: &SocketId<B>,
-    ) -> impl Iterator<Item = (WorkId, T, Outcome)> + '_ {
-        let index = socket.index.within();
-        let own = index.read(&self.generations) == Opening::Last(socket.serial);
-        own.then(|| index.slot(&mut self.results))
-            .into_iter()
-            .flatten()
-            .zip(Index::<CREDITS>::every())
-            .filter_map(|(kept, place)| {
-                let place = PlaceAt::Command(place.erased());
-                let Kept::Declared {
-                    serial,
-                    outcome,
-                    tag,
-                } = *kept
-                else {
-                    return None;
-                };
-                *kept = Kept::Nothing;
-                Some((WorkId { serial, place }, tag, outcome))
-            })
-    }
-
-    /// The command's result, once.
-    pub fn take(&mut self, command: CommandId<B>) -> CommandState<B> {
-        let socket = command.socket.within::<SOCKETS>();
-        let kept = match command.place {
-            PlaceAt::Command(at) => at.within().slot(socket.slot(&mut self.results)),
-            PlaceAt::Close => socket.slot(&mut self.closes),
-        };
-        match *kept {
-            Kept::Result { serial, outcome }
-            | Kept::Declared {
-                serial, outcome, ..
-            } if serial == command.serial => {
-                *kept = Kept::Nothing;
-                CommandState::Finished(outcome)
-            }
-            Kept::Nothing | Kept::Result { .. } | Kept::Declared { .. } => CommandState::Gone,
-        }
-    }
-
-    /// How many results nobody has read yet.
-    pub fn unread(&self) -> usize {
-        self.results
-            .iter()
-            .flatten()
-            .chain(self.closes.iter())
-            .filter(|kept| !matches!(kept, Kept::Nothing))
-            .count()
     }
 }
 

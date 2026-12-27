@@ -4,6 +4,7 @@ use crate::boundary::{Queue, Receiver};
 use core::future::poll_fn;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::mem::replace;
 use core::task::{Context, Poll};
 use embassy_futures::select::select;
 use embassy_futures::yield_now;
@@ -12,14 +13,12 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_network_contracts_ethernet::{
-    CopyPlace as _, FramePort, FrameSource, NoPlace, PortWakes,
-};
+use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource, NoPlace};
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
     Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
-    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Retired,
-    Serves, SocketId, Streams, Unsent,
+    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Serves,
+    SocketId, Streams, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -62,14 +61,6 @@ enum Turned {
 /// Whether a work may go: after a declining fill, the producer's `flow` sits out the turn.
 fn sits_in<B>(flow: Option<Flow>) -> impl Fn(&Demand<B>) -> bool {
     move |demand| flow.is_none_or(|flow| demand.ready().flow != Some(flow))
-}
-
-/// Whether a service still serves.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Life {
-    Serves,
-    /// A stop was asked, and is over: it serves no more.
-    Stopped,
 }
 
 /// Which steps a turn takes.
@@ -138,10 +129,10 @@ enum Copies<B, const SIZE: usize> {
     Into(Group<B>, CopyPlaces<SIZE>),
 }
 
-/// That a port has none of the blocks of network `B` that it copied into, and gets none any more
-/// ([`Service::recall`]).
+/// That a port has none of the blocks of network `B` that it copied received frames into, which
+/// [`Service::recall`] alone says and [`Service::end_whole`] asks for.
 #[derive(Debug)]
-#[must_use = "the network's retirement takes it"]
+#[must_use = "it ends the network whose port copies"]
 pub struct PlacesHome<B>(PhantomData<fn(B) -> B>);
 
 /// What a service does when memory runs out.
@@ -158,83 +149,12 @@ impl MemoryPolicy {
     pub const KEEP: Self = Self { evict_after: None };
 }
 
-/// What a service's end hands on.
-#[must_use = "it holds the pool and the port"]
-pub struct Ended<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const BLOCKS: usize,
-    P,
-    R = (),
-    T = (),
-    S = NoServer,
-    X = NoTcp,
-> {
-    pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
-    /// The producer, which heard every outcome of its works: `()` for a
-    /// service without one.
-    pub producers: R,
-}
-
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const BLOCKS: usize,
-    P,
-    R,
-    T,
-    S,
-    X,
-> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, R, T, S, X>
-{
-    /// Wait until no buffer of the port is lent. One that is held for ever keeps this waiting, and
-    /// nothing expires. A cancelled wait loses nothing.
-    pub async fn serve_loans(&mut self) {
-        let pool = &mut self.retired.pool;
-        home(pool, |pool| pool.loans().released()).await;
-    }
-
-    /// Wait until the applications let the last block of the streams go: the next service with
-    /// streams needs them all ([`Kept`](crate::Kept)). A connection held for
-    /// ever keeps this waiting. A cancelled wait loses nothing.
-    pub async fn serve_streams(&mut self) {
-        let pool = &mut self.retired.pool;
-        home(pool, |pool| pool.held(Group::streams()) == 0).await;
-    }
-}
-
-/// Take home into `pool` what is let go, until `all` is there.
-async fn home<'m, B, const SIZE: usize, const BLOCKS: usize>(
-    pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    mut all: impl FnMut(&mut Pool<'m, B, SIZE, BLOCKS>) -> bool,
-) {
-    poll_fn(|cx| {
-        pool.take_home();
-        // It hears the next from here on, so none is missed.
-        while pool.homecoming().poll(cx).is_ready() {
-            pool.take_home();
-        }
-        if all(pool) {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    })
-    .await;
-}
-
-/// A service's watch, which its end, retirement or drop, ends: a cancelled
-/// `run` drops no service, so it ends nothing.
+/// A service's watch, which its drop ends for good. A cancelled `run` drops no service, so it says
+/// nothing.
 struct Watching<'a> {
     says: Says<'a>,
-    /// The core's count of changes at the last word.
-    seen: u32,
+    /// The core's change that was said last; `None` once the network's end was.
+    seen: Option<u32>,
 }
 
 /// A socket the core refused, with its lanes untouched for another try.
@@ -252,6 +172,40 @@ struct Open<B> {
     reserving: usize,
 }
 
+/// Whether a socket is open in the core.
+enum Standing<B> {
+    Open(Open<B>),
+    /// Its close is asked, and its result did not come.
+    Closing(CommandId<B>),
+    Closed,
+}
+
+impl<B> Standing<B> {
+    const fn open(&self) -> Option<&Open<B>> {
+        match self {
+            Self::Open(open) => Some(open),
+            Self::Closing(_) | Self::Closed => None,
+        }
+    }
+
+    const fn open_mut(&mut self) -> Option<&mut Open<B>> {
+        match self {
+            Self::Open(open) => Some(open),
+            Self::Closing(_) | Self::Closed => None,
+        }
+    }
+
+    /// Close it by `close`, if it is open.
+    fn close(&mut self, close: impl FnOnce(SocketId<B>) -> Option<CommandId<B>>) {
+        if let Self::Open(_) = self
+            && let Self::Open(Open { id, .. }) = replace(self, Self::Closed)
+            && let Some(close) = close(id)
+        {
+            *self = Self::Closing(close);
+        }
+    }
+}
+
 /// One socket as the service holds it.
 struct Bound<
     'a,
@@ -266,14 +220,13 @@ struct Bound<
     side: Served<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>,
     /// What it hears by, and what says that the service ended.
     ending: Ending<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
-    open: Option<Open<B>>,
+    stands: Standing<B>,
     /// Where the core tells this socket's ends, which outlives its close.
     ends: Ends<B>,
     /// The right to each accepted command's result and the socket's tag of
     /// it, at the command's place in the core: an end the core tells is
     /// matched here by place and generation.
     commands: [Option<(CommandId<B>, Index<CREDITS>)>; CREDITS],
-    closing: Option<CommandId<B>>,
     /// Whether its received datagrams flow to its lane.
     delivery: Delivery<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
     /// What this socket's reserved blocks count toward.
@@ -325,12 +278,11 @@ enum Delivery<
 }
 
 /// What a service is made of, for [`Service::place`].
-pub struct Opening<'a, 'm, B, const SIZE: usize, const BLOCKS: usize, P, S, X, L, D, K> {
+pub struct Opening<'a, 'm, B, const SIZE: usize, const BLOCKS: usize, S, X, L, D, K> {
     /// The right to the brand's core, and its one pool.
     pub brand: CoreBrand<B>,
     pub pool: Pool<'m, B, SIZE, BLOCKS>,
     pub interface: Interface<S>,
-    pub port: P,
     /// The table of connections: [`NoTcp`] for none.
     pub tcp: X,
     pub memory: MemoryPolicy,
@@ -366,15 +318,12 @@ pub struct Service<
     X = NoTcp,
     K = (),
 > {
-    owner:
-        NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, L::Tag, S, X>,
+    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, L::Tag, S, X>,
     /// Its TCP seats: `()` for none, at no cost, or [`Seats`]
     /// ([`Service::with_streams`]).
     seats: K,
     bound: [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
     stop: Receiver<'a, (), 1>,
-    /// Why [`Self::run`] ended; it serves no more once this is set.
-    life: Life,
     /// The socket after the last one given a block: all wait in turn when
     /// blocks run out.
     next_block: Index<SOCKETS>,
@@ -422,12 +371,12 @@ impl<
         S,
     >
 {
-    /// Own `owner`, with no local producer. A service keeps its owners until
-    /// [`Self::retire`] hands them on, so a cancelled [`Self::run`] loses
-    /// none. Dropping a service instead is the end of the whole network: its
-    /// port, pool and brand go, and waiting sockets and observers end.
+    /// Own `owner`, with no local producer. A service keeps its owners, so a cancelled
+    /// [`Self::run`] loses none, and [`Self::end`] ends what is open in its place. Dropping
+    /// a service is the end of the whole network: its
+    /// pool and brand go, and waiting sockets and observers end.
     pub const fn new(
-        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, (), S>,
+        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, (), S>,
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
     ) -> Self {
@@ -483,20 +432,7 @@ impl<
     /// [`NoConnections`](oer_protocols_network_core::NoConnections) one is
     /// without TCP.
     pub fn with_streams<W: Plan<SEATS>, const SEATS: usize>(
-        owner: NetworkOwner<
-            'm,
-            B,
-            SIZE,
-            SOCKETS,
-            CREDITS,
-            RECEIVED,
-            NEIGHBORS,
-            BLOCKS,
-            P,
-            (),
-            S,
-            X,
-        >,
+        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, (), S, X>,
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
         kept: Kept<B, W, SEATS>,
@@ -605,23 +541,11 @@ impl<
 {
     /// As [`Self::new`], with `producer`, owned by value, which the service
     /// calls in its own turns once [`Self::bind_local`] gave it a socket.
-    /// `end` is the image's flag the service's end sets: at its retirement,
-    /// after every outcome its producer hears, or when it is dropped, with
+    /// `end` is the image's flag that an end of the network sets,
+    /// after every outcome its producer hears, and a drop of the service, with
     /// nothing called.
     pub const fn with_producer(
-        owner: NetworkOwner<
-            'm,
-            B,
-            SIZE,
-            SOCKETS,
-            CREDITS,
-            RECEIVED,
-            NEIGHBORS,
-            BLOCKS,
-            P,
-            Q::Tag,
-            S,
-        >,
+        owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, Q::Tag, S>,
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
         producer: Q,
@@ -737,7 +661,6 @@ impl<
             RECEIVED,
             NEIGHBORS,
             BLOCKS,
-            P,
             L::Tag,
             S,
             X,
@@ -752,7 +675,6 @@ impl<
             seats,
             bound: [const { None }; SOCKETS],
             stop,
-            life: Life::Serves,
             next_block: Index::FIRST,
             memory,
             copies: Copies::None,
@@ -794,7 +716,6 @@ impl<
             seats,
             bound,
             stop,
-            life,
             next_block,
             memory,
             copies,
@@ -808,7 +729,6 @@ impl<
             seats,
             bound,
             stop,
-            life,
             next_block,
             memory,
             copies,
@@ -860,8 +780,7 @@ impl<
     >
 {
     /// The service of `opening`, made in `place`, where it stays: an image's, in
-    /// a static, whose task runs it for good. Who will retire one makes it by
-    /// value ([`Self::new`]).
+    /// a static, whose task runs it.
     ///
     /// It is the executor's it was made for: neither it nor a reference to it
     /// goes to another.
@@ -892,13 +811,12 @@ impl<
     #[inline]
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
-        opening: Opening<'a, 'm, B, SIZE, BLOCKS, P, S, X, L, D, K>,
+        opening: Opening<'a, 'm, B, SIZE, BLOCKS, S, X, L, D, K>,
     ) -> &'p mut Self {
         let Opening {
             brand,
             pool,
             interface,
-            port,
             tcp,
             memory,
             stop,
@@ -907,11 +825,10 @@ impl<
             seats,
         } = opening;
         place.write(Self {
-            owner: NetworkOwner::with_tcp(brand, interface, pool, port, tcp),
+            owner: NetworkOwner::with_tcp(brand, interface, pool, tcp),
             seats,
             bound: core::array::from_fn(|_| None),
             stop,
-            life: Life::Serves,
             next_block: Index::FIRST,
             memory,
             copies: Copies::None,
@@ -923,25 +840,25 @@ impl<
     }
 
     /// Say the interface's address in `watch` from now on: at once, then at the
-    /// end of each turn that changed it, and that it is gone at the service's
-    /// end. A service has one watch: another ends the one before.
+    /// end of each turn that changed it, and that it is gone at the network's
+    /// end; the next run says it again. A service has one watch: another ends the one before.
     pub fn watch(&mut self, watch: &'a mut ConfigurationWatch) -> Watch<'a> {
         let (says, watch) = watch.begin(self.owner.configuration());
         self.watch = Some(Watching {
             says,
-            seen: self.owner.configuration_changes(),
+            seen: Some(self.owner.configuration_changes()),
         });
         watch
     }
 
     /// Say the address if the turn changed it.
     fn publish_configuration(&mut self) {
-        let changes = self.owner.configuration_changes();
+        let changes = Some(self.owner.configuration_changes());
         if let Some(Watching { says, seen }) = &mut self.watch
             && *seen != changes
         {
-            says.say(self.owner.configuration());
             *seen = changes;
+            says.say(self.owner.configuration());
         }
     }
 
@@ -1013,9 +930,8 @@ impl<
             ending,
             group,
             ends: id.ends(),
-            open: Some(Open { id, reserving: 0 }),
+            stands: Standing::Open(Open { id, reserving: 0 }),
             commands: [const { None }; CREDITS],
-            closing: None,
             delivery: Delivery::Flowing,
         });
         Ok(socket)
@@ -1070,9 +986,8 @@ impl<
             ending,
             group,
             ends: id.ends(),
-            open: Some(Open { id, reserving: 0 }),
+            stands: Standing::Open(Open { id, reserving: 0 }),
             commands: [const { None }; CREDITS],
-            closing: None,
             delivery: Delivery::Flowing,
         });
         Ok(socket)
@@ -1082,6 +997,7 @@ impl<
     /// here. `None` while there is no such socket: a turn has to hear that it was dropped, its close
     /// and its commands have to end, and their observers have to read the results or give them up.
     pub fn take_lanes(&mut self) -> Option<RestingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>> {
+        self.hears_drops();
         let place = self.bound.iter_mut().find(|place| {
             matches!(place, Some(bound) if matches!(bound.side, Served::Copies(_)) && bound.rests())
         })?;
@@ -1101,6 +1017,7 @@ impl<
     pub fn take_lending_lanes(
         &mut self,
     ) -> Option<RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>> {
+        self.hears_drops();
         let place = self.bound.iter_mut().find(|place| {
             matches!(place, Some(bound) if matches!(bound.side, Served::Lends(_)) && bound.rests())
         })?;
@@ -1115,14 +1032,13 @@ impl<
         }
     }
 
-    /// Serve until a stop is asked:
-    /// [`Self::retire`] then ends the sockets and hands every owner on. This
-    /// only drives the service, so cancelling it leaves all as a wait left it:
-    /// `run` may start again, or the owner may retire. Once this ended, it
-    /// serves no more. `events` hears the core's drops and the service's turns
-    /// ([`ServiceEvent`]).
+    /// Serve over `port` until a stop is asked. This only drives the service, so its end, by a stop
+    /// or a cancellation, leaves all as a wait left it: `run` may start again, over the same port or
+    /// another, or [`Self::end`] ends what is open. Between two runs nobody reads the port.
+    /// `events` hears the core's drops and the service's turns ([`ServiceEvent`]).
     pub async fn run<T: Timer>(
         &mut self,
+        port: &mut P,
         clock: &T,
         events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
     ) {
@@ -1130,9 +1046,6 @@ impl<
         let mut only_frames = false;
         loop {
             if self.stop.try_receive().is_some() {
-                self.life = Life::Stopped;
-            }
-            if self.life == Life::Stopped {
                 return;
             }
             let now = clock.now();
@@ -1141,14 +1054,14 @@ impl<
             } else {
                 Turn::Full
             };
-            let turned = self.turn(now, kind, events);
+            let turned = self.turn(port, now, kind, events);
             only_frames = turned == Turned::Packets;
             if turned != Turned::Wait {
                 // The turn left work no wake will name: the next turn
                 // takes it, once the executor had its turn.
                 report(events, || ServiceEvent::Yielded);
                 yield_now().await;
-            } else if self.wait(clock, events).await == Waited::Nothing {
+            } else if self.wait(port, clock, events).await == Waited::Nothing {
                 // The wait was over at its first poll, by work or by a time
                 // already due: no turn follows another within the same poll,
                 // and a source that says it is ready for good cannot hold
@@ -1166,6 +1079,7 @@ impl<
     /// client, so at an await each open work truly was not published.
     fn turn(
         &mut self,
+        port: &mut P,
         now: Instant,
         kind: Turn,
         events: &mut (impl EventSink<NetEvent> + EventSink<ServiceEvent>),
@@ -1183,9 +1097,9 @@ impl<
         self.local.turn_begins();
         // A link that changed ends what was prepared for the old one: every
         // turn sees it before a frame moves.
-        self.owner.observe_link(now);
+        self.owner.observe_link(port, now);
         if kind == Turn::Full {
-            self.owner.tick(now, events);
+            self.owner.tick(port, now, events);
             for index in Index::every() {
                 self.commands(now, index, events);
             }
@@ -1201,12 +1115,12 @@ impl<
         if const { P::CopyPlace::OCTETS != 0 }
             && let Copies::Into(group, right) = self.copies
         {
-            self.owner.give_places(group, right);
+            self.owner.give_places(port, group, right);
         }
         tally.stage(Stage::Returns, &mut self.diagnostics);
         let mut intake_full = true;
         for _ in 0..TURN_FRAMES {
-            let intake = self.owner.take_frame(now, events, tally.steps());
+            let intake = self.owner.take_frame(port, now, events, tally.steps());
             match intake {
                 Intake::Empty => {
                     intake_full = false;
@@ -1225,7 +1139,7 @@ impl<
         tally.stage(Stage::Receive, &mut self.diagnostics);
         self.local
             .offers(now, &mut self.owner, events, tally.steps());
-        let end = self.publish(now, events, &mut tally);
+        let end = self.publish(port, now, events, &mut tally);
         // More may be ready past the budget; a declining fill kept the
         // producer's flow out of the rest of this turn only.
         packets |= end == PublishEnd::Budget || self.local.filtered().is_some();
@@ -1274,7 +1188,7 @@ impl<
         let unpublished = self
             .watch
             .as_ref()
-            .is_some_and(|watching| watching.seen != self.owner.configuration_changes());
+            .is_some_and(|watching| watching.seen != Some(self.owner.configuration_changes()));
         due || unpublished
             || self.seats.said() == Words::Some
             || self.bound.iter().flatten().any(|bound| {
@@ -1294,7 +1208,7 @@ impl<
         let flow = datagram.flow;
         // A dropped socket is not open.
         let end = self.bound.iter_mut().flatten().find_map(|bound| {
-            let open = bound.open.as_ref()?;
+            let open = bound.stands.open()?;
             match &bound.side {
                 Served::Lends(service) if open.id.flow() == flow => Some(&service.lent),
                 Served::Lends(_) | Served::Copies(_) => None,
@@ -1338,7 +1252,7 @@ impl<
                 .bound
                 .iter()
                 .flatten()
-                .filter(|bound| bound.open.is_some())
+                .filter(|bound| bound.stands.open().is_some())
                 .all(|bound| bound.ending.0.credits.any_free());
             let loans = self.owner.pool().loans().outstanding();
             let credits = if credits_free {
@@ -1435,12 +1349,12 @@ impl<
                 // Demand only: each block is granted on its own, and counts
                 // toward the group when it is.
                 Request::Reserve(batch) => {
-                    if let Some(open) = &mut bound.open {
+                    if let Some(open) = bound.stands.open_mut() {
                         open.reserving = open.reserving.saturating_add(batch.blocks());
                     }
                 }
                 Request::Send { tag, remote, block } => {
-                    let Some(Open { id: socket, .. }) = &bound.open else {
+                    let Some(Open { id: socket, .. }) = bound.stands.open() else {
                         bound.unsent(tag, Sent::Ended(Outcome::Closed));
                         continue;
                     };
@@ -1458,10 +1372,10 @@ impl<
                 // What the socket was owed ends with it; what it was
                 // granted stays its own.
                 Request::Close => {
-                    if let Some(Open { id, .. }) = bound.open.take() {
-                        match self.owner.close(id) {
-                            Ok(close) => bound.closing = Some(close),
-                            Err(_) => bound.closed(),
+                    if bound.stands.open().is_some() {
+                        bound.stands.close(|id| self.owner.close(id).ok());
+                        if let Standing::Closed = bound.stands {
+                            bound.closed();
                         }
                     }
                 }
@@ -1520,13 +1434,14 @@ impl<
     #[inline(never)]
     fn publish(
         &mut self,
+        port: &mut P,
         now: Instant,
         events: &mut impl EventSink<ServiceEvent>,
         tally: &mut Tally<D>,
     ) -> PublishEnd {
         let mut moved = false;
         let mut frames = 0_usize;
-        let mut next = self.raise(now, tally);
+        let mut next = self.raise(port, now, tally);
         let end = loop {
             if frames == TURN_FRAMES {
                 break if next.is_some() {
@@ -1541,7 +1456,7 @@ impl<
             let fill = |work, tag, data: &mut Payload<'_>| local.fill(now, work, tag, data);
             next = match self
                 .owner
-                .publish(now, next, fill, sits_in(filtered), tally.steps())
+                .publish(port, now, next, fill, sits_in(filtered), tally.steps())
             {
                 Ok(transmitted) => {
                     moved = true;
@@ -1562,7 +1477,7 @@ impl<
                 // is raised anew.
                 Err(Unsent::Stale | Unsent::SlotTooShort | Unsent::Nowhere) => {
                     frames = frames.saturating_add(1);
-                    self.raise(now, tally)
+                    self.raise(port, now, tally)
                 }
                 // One declining fill a turn: the producer's flow is out of the
                 // rest of it, so its declines never stop another's work.
@@ -1570,21 +1485,21 @@ impl<
                     frames = frames.saturating_add(1);
                     report(events, || ServiceEvent::Local(LocalEvent::Declined));
                     self.local.declined();
-                    self.raise(now, tally)
+                    self.raise(port, now, tally)
                 }
             };
         };
         report(events, || ServiceEvent::Published(end));
         if moved {
-            self.owner.flush();
+            port.flush();
         }
         end
     }
 
     /// Tell the port of all that may go, and the first of it.
-    fn raise(&mut self, now: Instant, tally: &mut Tally<D>) -> Option<Grant<B>> {
+    fn raise(&mut self, port: &mut P, now: Instant, tally: &mut Tally<D>) -> Option<Grant<B>> {
         let goes = sits_in(self.local.filtered());
-        self.owner.raise(now, goes, tally.steps())
+        self.owner.raise(port, now, goes, tally.steps())
     }
 
     /// Wait for anything to do: the port, a lane, the producer, a stop or a
@@ -1597,6 +1512,7 @@ impl<
     /// pass with nothing ready waits on, whatever woke it.
     async fn wait<T: Timer>(
         &mut self,
+        port: &mut P,
         clock: &T,
         events: &mut impl EventSink<ServiceEvent>,
     ) -> Waited {
@@ -1623,7 +1539,7 @@ impl<
                 stopped.poll(cx)
             }
             .is_ready();
-            ready |= owner.port_wakes().register(cx).is_ready();
+            ready |= port.register(cx).is_ready();
             ready |= local.register(cx, events).is_ready();
             ready |= seats.poll(cx).is_ready();
             for bound in bound.iter_mut().flatten() {
@@ -1674,36 +1590,39 @@ impl<
         self.copies = Copies::Into(group, right);
     }
 
-    /// Serve no more, and wait until the port has given back every block that it copies into: those
+    /// Give `port` no more blocks to copy into, and wait until it has given back every one: those
     /// that lie with it empty, and those with a frame, which nobody reads any more. It ends at
-    /// once where the port has none, whether its radio runs or is gone.
+    /// once where the port has none, whether its radio runs or is gone. A later run gives none
+    /// either, until [`Self::copy_into`].
     ///
     /// Dropped, it has lost nothing: what came home is in the pool, and it may be asked again.
-    pub async fn recall(&mut self) -> PlacesHome<B> {
-        self.life = Life::Stopped;
-        let (port, pool) = self.owner.port_and_pool();
+    pub async fn recall(&mut self, port: &mut P) -> PlacesHome<B> {
+        self.copies = Copies::None;
+        let pool = self.owner.pool();
         poll_fn(|cx| port.poll_home(cx, |place| pool.give(place.into_block()))).await;
         PlacesHome(PhantomData)
     }
 
-    /// End a service whose port copies into its blocks: as [`Self::retire`], once they are `home`,
-    /// so that the pool which comes back lacks none of them. What a socket still holds is awaited
-    /// by [`Ended::serve_loans`] and [`Ended::serve_streams`].
-    pub fn retire_whole(
-        self,
-        home: PlacesHome<B>,
-    ) -> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, L::Returned, L::Tag, S, X> {
+    /// End a network whose port copies into its blocks: as [`Self::end`], once they are `home`.
+    pub fn end_whole(&mut self, home: PlacesHome<B>) {
         let PlacesHome(_) = home;
-        self.ends()
+        self.ends();
     }
 
-    /// End: nothing more is published, every known result goes to its place,
-    /// what a socket sent and the service never saw is let go, and
-    /// every owner comes back. Its owner calls this after [`Self::run`] ended
-    /// or was cancelled.
+    /// End what is open, and leave what a first run begins from: the next [`Self::run`] is as that
+    /// one. Its owner calls this after a run ended or was cancelled.
     ///
-    /// A port that copies into the network's blocks may have some of them, so its service is retired
-    /// by [`Self::retire_whole`] alone:
+    /// Every result that is known goes to its place first. Then every command ends
+    /// `Outcome::Retired`, what a socket sent and the service never saw with them, every connection
+    /// `Ending::Retired`, and every socket, seat and producer hears that it ended. The port has
+    /// nothing of this, and a watch hears that the address is gone.
+    ///
+    /// Nothing leaves its place, and nobody is waited for. What an application holds of the old run
+    /// comes back as it lets that go: a block by itself, a socket's lanes by [`Self::take_lanes`],
+    /// a seat by `take_seat`. [`Self::rests`] waits for all of them.
+    ///
+    /// A port that copies into the network's blocks may have some of them, so its network is ended
+    /// by [`Self::end_whole`] alone:
     ///
     /// ```compile_fail,E0271
     /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
@@ -1711,8 +1630,8 @@ impl<
     /// use oer_protocols_network_runtime::Service;
     /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 1536, 1, 1, 1, 1, 1, 1, 1, P>;
     /// type Copied = Block<'static, ImageNetwork<()>, 1536>;
-    /// fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(service: Net<P>) {
-    ///     let _ended = service.retire();
+    /// fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(mut service: Net<P>) {
+    ///     service.end();
     /// }
     /// ```
     ///
@@ -1724,33 +1643,78 @@ impl<
     /// use oer_protocols_network_runtime::Service;
     /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 1536, 1, 1, 1, 1, 1, 1, 1, P>;
     /// type Copied = Block<'static, ImageNetwork<()>, 1536>;
-    /// async fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(mut service: Net<P>) {
-    ///     let home = service.recall().await;
-    ///     let _ended = service.retire_whole(home);
+    /// async fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(
+    ///     mut service: Net<P>,
+    ///     port: &mut P,
+    /// ) {
+    ///     let home = service.recall(port).await;
+    ///     service.end_whole(home);
     /// }
     /// ```
-    pub fn retire(
-        self,
-    ) -> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, L::Returned, L::Tag, S, X>
+    pub fn end(&mut self)
     where
         P: FrameSource<CopyPlace = NoPlace>,
     {
-        self.ends()
+        self.ends();
     }
 
-    fn ends(self) -> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, L::Returned, L::Tag, S, X> {
-        let mut this = self;
-        // The lease leaves with the core: the watch ends here, as it would
-        // at a drop.
-        drop(this.watch.take());
-        while this.take_returns(&mut Tally::off()) != Returned::Nothing {}
-        let mut retired = this.owner.retire();
-        for bound in this.bound.into_iter().flatten() {
-            bound.finish(&mut retired);
+    fn ends(&mut self) {
+        while self.take_returns(&mut Tally::off()) != Returned::Nothing {}
+        self.owner.ends();
+        for bound in self.bound.iter_mut().flatten() {
+            bound.ends(&mut self.owner);
         }
-        let producers = this.local.retire(&mut retired.results);
-        this.seats.retire(&mut retired);
-        Ended { retired, producers }
+        self.local.ends(&mut self.owner);
+        self.seats.ends(&mut self.owner);
+        while self.take_returns(&mut Tally::off()) != Returned::Nothing {}
+        self.owner.begins();
+        self.next_block = Index::FIRST;
+        self.pressure_at = None;
+        if let Some(Watching { says, seen }) = &mut self.watch {
+            *seen = None;
+            says.gone();
+        }
+    }
+
+    /// Wait until the applications have let go all that they had of an ended run: every block and
+    /// every lent buffer is home, and every socket's lanes and every seat may be taken. One that is
+    /// held for ever keeps this waiting, and nothing expires. A cancelled wait loses nothing.
+    pub async fn rests(&mut self) {
+        poll_fn(|cx| {
+            // Each source is asked until it has nothing, and `cx` hears its next from there on.
+            let mut all = true;
+            for bound in self.bound.iter_mut().flatten() {
+                while bound.ending.0.last.poll_ready(cx).is_ready() {
+                    bound.hears_drop(&mut self.owner);
+                }
+                bound.ending.0.credits.hears_freed(cx);
+                all &= bound.rests();
+            }
+            all &= self.seats.poll_rests(cx).is_ready();
+            let pool = self.owner.pool();
+            while pool.homecoming().poll(cx).is_ready() {
+                pool.take_home();
+            }
+            pool.loans().take_back();
+            if all && pool.outstanding() == 0 && pool.loans().released() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+
+    /// Hear which sockets were dropped, where no turn does.
+    fn hears_drops(&mut self) {
+        for bound in self.bound.iter_mut().flatten() {
+            bound.hears_drop(&mut self.owner);
+        }
+    }
+
+    /// The pool, for its counts and its loans.
+    pub const fn pool(&mut self) -> &mut Pool<'m, B, SIZE, BLOCKS> {
+        self.owner.pool()
     }
 }
 
@@ -1771,13 +1735,13 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// Whether the open socket is owed a block.
     fn waiting(&self) -> bool {
-        self.open.as_ref().is_some_and(|open| open.reserving != 0)
+        self.stands.open().is_some_and(|open| open.reserving != 0)
     }
 
     /// Grant the open socket one block it is owed, if one is free: only now
     /// does the block count toward the group.
     fn reserve<const BLOCKS: usize>(&mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) -> Granted {
-        let Some(open) = self.open.as_mut().filter(|open| open.reserving != 0) else {
+        let Some(open) = self.stands.open_mut().filter(|open| open.reserving != 0) else {
             return Granted::Nothing;
         };
         let Ok(block) = pool.take_as(self.group) else {
@@ -1807,7 +1771,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     /// has the right to a result of theirs.
     fn rests(&self) -> bool {
         matches!(self.delivery, Delivery::Abandoned(_))
-            && self.closing.is_none()
+            && matches!(self.stands, Standing::Closed)
             && self.commands.iter().all(Option::is_none)
             && self.ending.0.credits.all_free()
     }
@@ -1819,7 +1783,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         const RECEIVED: usize,
         const NEIGHBORS: usize,
         const BLOCKS: usize,
-        P: FramePort,
         T: Copy,
         S: Serves,
         X: Streams<'m, B, SIZE>,
@@ -1835,7 +1798,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             RECEIVED,
             NEIGHBORS,
             BLOCKS,
-            P,
             T,
             S,
             X,
@@ -1846,9 +1808,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
                 self.ended(tag, Sent::Ended(Outcome::Closed));
             }
         }
-        if let Some(Open { id, .. }) = self.open.take() {
-            self.closing = owner.close(id).ok();
-        }
+        self.stands.close(|id| owner.close(id).ok());
         self.delivery = Delivery::Abandoned(side);
     }
 
@@ -1858,7 +1818,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         const RECEIVED: usize,
         const NEIGHBORS: usize,
         const BLOCKS: usize,
-        P: FramePort,
         T: Copy,
         S: Serves,
         X: Streams<'m, B, SIZE>,
@@ -1873,7 +1832,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             RECEIVED,
             NEIGHBORS,
             BLOCKS,
-            P,
             T,
             S,
             X,
@@ -1882,15 +1840,16 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     ) {
         // Only what the core told ended: running commands are not looked at.
         while let Some(work) = owner.next_end(&self.ends, count) {
-            if self
-                .closing
-                .as_ref()
-                .is_some_and(|close| close.work() == work)
+            if let Standing::Closing(close) = &self.stands
+                && close.work() == work
             {
-                if let Some(close) = self.closing.take() {
-                    let _socket_closed = owner.take_result(close);
+                if let Standing::Closing(close) = replace(&mut self.stands, Standing::Closed) {
+                    match owner.take_result(close) {
+                        CommandState::Finished(_) | CommandState::Gone => self.closed(),
+                        // An end is told once it is a result, so this keeps its right.
+                        CommandState::Running(close) => self.stands = Standing::Closing(close),
+                    }
                 }
-                self.closed();
                 continue;
             }
             // The generation decides: a told end that is not this right's
@@ -1922,7 +1881,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         if let Delivery::Blocked = self.delivery {
             self.delivery = Delivery::Flowing;
         }
-        if let Some(Open { id: socket, .. }) = &self.open {
+        if let Some(Open { id: socket, .. }) = self.stands.open() {
             while let Some(permit) = self.side.end().arrivals.try_reserve() {
                 let Ok(Some(arrival)) = owner.receive(socket) else {
                     return;
@@ -1952,24 +1911,66 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         }
     }
 
-    /// The core retired: write what it decided into the places, and let the lanes go, which says
-    /// that the service ended.
-    fn finish<const SOCKETS: usize, const BLOCKS: usize, P, T: Copy, S, X>(
-        self,
-        retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
+    /// The network ended: every command has its result now. Then the socket hears that it ended,
+    /// and what it sent and nobody saw is let go.
+    fn ends<
+        const SOCKETS: usize,
+        const RECEIVED: usize,
+        const NEIGHBORS: usize,
+        const BLOCKS: usize,
+        T: Copy,
+        S: Serves,
+        X: Streams<'m, B, SIZE>,
+    >(
+        &mut self,
+        owner: &mut NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            T,
+            S,
+            X,
+        >,
     ) {
-        let Self {
-            ending,
-            mut commands,
-            ..
-        } = self;
-        for (command, tag) in commands.iter_mut().filter_map(Option::take) {
-            let sent = match retired.results.take(command) {
-                CommandState::Finished(outcome) => Sent::Ended(outcome),
-                CommandState::Running(_) | CommandState::Gone => Sent::Ended(Outcome::Unknown),
-            };
-            ending.0.credits.tell(tag, sent);
+        if self.stands.open().is_some() {
+            self.stands = Standing::Closed;
         }
-        drop(ending);
+        self.hand_back(owner, &());
+        self.ending.says();
+    }
+
+    /// If its socket was dropped, abort it.
+    fn hears_drop<
+        const SOCKETS: usize,
+        const RECEIVED: usize,
+        const NEIGHBORS: usize,
+        const BLOCKS: usize,
+        T: Copy,
+        S: Serves,
+        X: Streams<'m, B, SIZE>,
+    >(
+        &mut self,
+        owner: &mut NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            T,
+            S,
+            X,
+        >,
+    ) {
+        if let Some(side) = self.ending.0.last.try_receive() {
+            self.abort(side, owner);
+        }
     }
 }

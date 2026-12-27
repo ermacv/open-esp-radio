@@ -1183,14 +1183,8 @@ fn the_next_core_goes_on_with_the_leases() {
         let mut access = access(right, table.server());
         let _address = joins(&mut access, at(0), CLIENT);
         access.input(at(1), &Ask::discover(OTHER).frame(), &mut ());
-        let retired = access.retire();
-        let server = retired.server.expect("the interface had one");
-        let mut next: Access<_> = NetworkOwner::new(
-            retired.brand,
-            Interface::serving(Eui48::new(LOCAL), ServingMtu::ETHERNET, AGE, server),
-            retired.pool,
-            Port::default(),
-        );
+        access.again();
+        let mut next = access;
         assert!(next.idle(), "the offer is asked for again");
         assert_eq!(
             reply(&mut next, at(2), &Ask::select(OTHER, leased(0))).says(),

@@ -21,11 +21,12 @@ use oer_protocols_network_wire::transport::Ports;
 
 use super::super::dhcp::{answered, asked};
 use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_frame, at, interface};
+use crate::tests::ported::NetworkOwner;
 use crate::{
     BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
     ConnectionStorage, Connections, CoreBrand, End, Ending, Interface, KeepAlive, LocalNetwork,
-    NetworkClaim, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent,
-    WindowBlocks, claim_with_tcp, with_local_network,
+    NetworkClaim, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent, WindowBlocks,
+    claim_with_tcp, with_local_network,
 };
 
 pub const SIZE: usize = 1536;

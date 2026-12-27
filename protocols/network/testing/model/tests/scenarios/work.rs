@@ -52,7 +52,6 @@ type LoadOwner<'n, B> = NetworkOwner<
     LOAD_RECEIVED,
     LOAD_NEIGHBORS,
     LOAD_BLOCKS,
-    Medium,
     // The load producer's tag, kept in each declared work's place.
     u64,
 >;
@@ -257,7 +256,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
     let memory = Box::leak(Box::new(BlockStorage::<LOAD_SIZE, LOAD_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let pool = pool.plain();
-    let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool, medium.clone());
+    let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool);
     let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
     let asked = Rc::new(RefCell::new(Asked::default()));
     let producer = Load {
@@ -290,8 +289,9 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
     service.bind_local(LOAD_PORT, Dscp::default()).unwrap();
     let moved = Rc::new(RefCell::new(Moved::default()));
     let mut sink = MovedSink(moved.clone());
+    let mut port = medium.clone();
     let tasks: Vec<Task<'_>> = vec![Box::pin(async move {
-        let _cause = service.run(clock, &mut sink).await;
+        service.run(&mut port, clock, &mut sink).await;
     })];
     let stop = Cell::new(Some(stop));
     let script: Vec<(u64, Box<dyn FnOnce() + '_>)> = vec![(

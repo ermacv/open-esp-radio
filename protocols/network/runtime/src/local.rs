@@ -14,10 +14,9 @@ use core::task::{Context, Poll};
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
-use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
     Count, DatagramSize, Declined, Ends, Flow, NetworkOwner, OpenRefused, Outcome, Payload, Remote,
-    RetiredResults, SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
+    SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
 };
 
 use crate::boundary::Bell;
@@ -150,8 +149,8 @@ pub struct Work<T> {
 }
 
 /// The end flag of a producer's service, in storage the image lends: set
-/// once the service will call its producer no more, by its retirement or its
-/// drop.
+/// once the service will call its producer no more, by the network's end or the service's
+/// drop. A new bind takes it back.
 #[derive(Default)]
 pub struct LocalEnd {
     ended: Bell,
@@ -175,8 +174,8 @@ impl LocalEnd {
     }
 }
 
-/// Sets the end flag when it goes: with the service's retirement, after
-/// every outcome, or with its drop.
+/// Sets the end flag when it goes, with the service's drop. The network's end
+/// sets it too, after every outcome.
 struct Ending<'a>(&'a LocalEnd);
 
 impl Drop for Ending<'_> {
@@ -228,13 +227,35 @@ enum Part {
 }
 
 /// How a producer's last offer step ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Offering {
+enum Asked<T> {
     /// The producer said it had no more.
     Exhausted,
-    /// Before that: at a hold or a budget, which no wake of the producer's
-    /// names.
-    Stopped,
+    /// The producer said when it has more.
+    At(Instant),
+    /// At the turn's budget, which no wake of the producer's names.
+    Spent,
+    /// At an offer that was refused for now.
+    Held(Hold<T>),
+}
+
+/// A producer's socket and what the service keeps with it.
+struct Binding<B, T> {
+    socket: SocketId<B>,
+    /// The works open: declared, with no outcome given yet. Each one's
+    /// record, its tag in it, is its core place.
+    open: usize,
+    /// The generation the open works were last checked against.
+    generation: u32,
+    asked: Asked<T>,
+    /// Whether a fill declined this turn, which leaves the producer's flow
+    /// out of the rest of it.
+    part: Part,
+}
+
+/// Whether a producer is bound.
+enum Stands<B, T> {
+    Unbound,
+    Bound(Binding<B, T>),
 }
 
 /// A service's producer, by value, with what the service keeps of it: its
@@ -242,22 +263,7 @@ enum Offering {
 /// flag.
 pub struct Producer<'a, B, P: Produce, const CREDITS: usize> {
     producer: P,
-    socket: Option<SocketId<B>>,
-    /// Where the core tells the socket's ends.
-    ends: Option<Ends<B>>,
-    /// The works open: declared, with no outcome given yet. Each one's
-    /// record, its tag in it, is its core place.
-    open: usize,
-    /// The generation the open works were last checked against.
-    generation: u32,
-    hold: Option<Hold<P::Tag>>,
-    /// Whether a fill declined this turn, which leaves the producer's flow
-    /// out of the rest of it.
-    part: Part,
-    /// When the producer said it has more.
-    at: Option<Instant>,
-    /// How the last offer step ended.
-    offering: Offering,
+    stands: Stands<B, P::Tag>,
     /// Last, so it goes after the producer.
     ending: Ending<'a>,
 }
@@ -268,25 +274,61 @@ impl<'a, B, P: Produce, const CREDITS: usize> Producer<'a, B, P, CREDITS> {
     pub const fn new(producer: P, end: &'a LocalEnd) -> Self {
         Self {
             producer,
-            socket: None,
-            ends: None,
-            open: 0,
-            generation: 0,
-            hold: None,
-            part: Part::In,
-            at: None,
-            offering: Offering::Exhausted,
+            stands: Stands::Unbound,
             ending: Ending(end),
         }
     }
 
     pub(crate) const fn bound(&self) -> bool {
-        self.socket.is_some()
+        matches!(self.stands, Stands::Bound(_))
     }
 
     pub(crate) fn bind(&mut self, socket: SocketId<B>) {
-        self.ends = Some(socket.ends());
-        self.socket = Some(socket);
+        self.ending.0.ended.take();
+        self.stands = Stands::Bound(Binding {
+            socket,
+            open: 0,
+            generation: 0,
+            asked: Asked::Exhausted,
+            part: Part::In,
+        });
+    }
+}
+
+impl<B, T: Copy> Binding<B, T> {
+    /// Give `producer` each end that the core tells, and each word of a datagram that the network
+    /// did not deliver. `count` hears each end told.
+    fn deliver(
+        &mut self,
+        producer: &mut impl Produce<Tag = T>,
+        owner: &mut impl Owner<B, T>,
+        count: &impl Count,
+    ) {
+        // Only what the core told ended, each with its tag, once: open works
+        // are not looked at.
+        while let Some((id, tag, outcome)) = owner.next_declared_end(&self.socket.ends(), count) {
+            self.open = self.open.saturating_sub(1);
+            producer.ended(Work { id, tag }, outcome);
+        }
+        while let Some(word) = owner.next_undelivered(&self.socket) {
+            producer.undelivered(word);
+        }
+    }
+}
+
+impl<T: Copy> Hold<T> {
+    /// Whether what it waits for came.
+    fn released<B>(&self, open: usize, credits: usize, owner: &impl Owner<B, T>) -> bool {
+        match self.waits {
+            Waits::Place => open < credits,
+            Waits::Neighbors(seen) => owner.neighbors_changed() != seen,
+            Waits::Address(seen) => owner.address_version() != seen,
+        }
+    }
+
+    /// Whether the offer that was refused is no longer the producer's.
+    fn stale(&self, producer: &impl Produce<Tag = T>) -> bool {
+        self.generation != producer.generation() || producer.state(self.tag) == TagState::Stale
     }
 }
 
@@ -303,8 +345,8 @@ pub enum NextOffers {
 pub(crate) mod sealed {
     use super::{
         Context, Count, DatagramSize, Declined, Ends, EventSink, Flow, Instant, NextOffers,
-        Outcome, Payload, Poll, Remote, RetiredResults, SendRefusal, ServiceEvent, SocketId,
-        TagState, Undelivered, WorkId,
+        Outcome, Payload, Poll, Remote, SendRefusal, ServiceEvent, SocketId, TagState, Undelivered,
+        WorkId,
     };
 
     /// What a producer's part of the service asks of the core, whose place
@@ -335,8 +377,6 @@ pub(crate) mod sealed {
 
     /// A service's producers: none (`()`), or one [`super::Producer`].
     pub trait Local<B, const CREDITS: usize> {
-        /// What retirement hands back.
-        type Returned;
         /// What the core keeps of each declared work for its producer.
         type Tag: Copy;
 
@@ -401,12 +441,9 @@ pub(crate) mod sealed {
         /// When the producer is asked for offers next.
         fn next_offers(&self, owner: &impl Owner<B, Self::Tag>) -> NextOffers;
 
-        /// The core retired: each open work's outcome, then the producer
-        /// back, and only then the end flag.
-        fn retire<const SOCKETS: usize>(
-            self,
-            results: &mut RetiredResults<B, SOCKETS, CREDITS, Self::Tag>,
-        ) -> Self::Returned;
+        /// The network ended: each open work's outcome, and then the end flag. It is bound anew for
+        /// the next run.
+        fn ends(&mut self, owner: &mut impl Owner<B, Self::Tag>);
     }
 }
 
@@ -428,12 +465,11 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     const BLOCKS: usize,
-    P: FramePort,
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
 > Owner<B, T>
-    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
+    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
 {
     fn declare(
         &mut self,
@@ -476,7 +512,6 @@ impl<
 }
 
 impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
-    type Returned = ();
     type Tag = ();
 
     #[inline(always)]
@@ -546,15 +581,16 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
     }
 
     #[inline(always)]
-    fn retire<const SOCKETS: usize>(self, _results: &mut RetiredResults<B, SOCKETS, CREDITS, ()>) {}
+    fn ends(&mut self, _owner: &mut impl Owner<B, ()>) {}
 }
 
 impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, P, CREDITS> {
-    type Returned = P;
     type Tag = P::Tag;
 
     fn turn_begins(&mut self) {
-        self.part = Part::In;
+        if let Stands::Bound(binding) = &mut self.stands {
+            binding.part = Part::In;
+        }
     }
 
     fn offers(
@@ -564,63 +600,50 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         events: &mut impl EventSink<ServiceEvent>,
         count: &impl Count,
     ) {
-        self.at = None;
-        self.offering = Offering::Exhausted;
-        if self.socket.is_none() {
+        let Self {
+            producer, stands, ..
+        } = self;
+        let Stands::Bound(binding) = stands else {
             return;
-        }
-        let generation = self.producer.generation();
-        if generation != self.generation {
-            self.generation = generation;
-            let producer = &self.producer;
-            if let Some(socket) = self.socket.as_ref() {
-                let withdrawn = owner.withdraw_declared(socket, |tag| producer.state(*tag));
-                for _ in 0..withdrawn {
-                    report(events, || ServiceEvent::Local(LocalEvent::Withdrawn));
-                }
+        };
+        let generation = producer.generation();
+        if generation != binding.generation {
+            binding.generation = generation;
+            let withdrawn = owner.withdraw_declared(&binding.socket, |tag| producer.state(*tag));
+            for _ in 0..withdrawn {
+                report(events, || ServiceEvent::Local(LocalEvent::Withdrawn));
             }
         }
         // What a withdrawal or a tick ended frees its place first.
-        self.deliver(owner, events, count);
-        if let Some(hold) = &self.hold {
-            let released = match hold.waits {
-                Waits::Place => self.open < CREDITS,
-                Waits::Neighbors(seen) => owner.neighbors_changed() != seen,
-                Waits::Address(seen) => owner.address_version() != seen,
-            };
-            // A hold belongs to its refused offer: a stale one gives way.
-            if released
-                || hold.generation != generation
-                || self.producer.state(hold.tag) == TagState::Stale
-            {
-                self.hold = None;
-            } else {
-                self.offering = Offering::Stopped;
-                return;
-            }
-        }
-        let Some(socket) = self.socket.as_ref() else {
+        binding.deliver(producer, owner, count);
+        // A hold belongs to its refused offer: a stale one gives way.
+        if let Asked::Held(hold) = &binding.asked
+            && !hold.released(binding.open, CREDITS, owner)
+            && !hold.stale(producer)
+        {
             return;
-        };
+        }
         for _ in 0..TURN_FRAMES {
-            if self.open >= TURN_FRAMES {
-                self.offering = Offering::Stopped;
-                return;
+            if binding.open >= TURN_FRAMES {
+                break;
             }
-            let offer = match self.producer.offer(now) {
+            let offer = match producer.offer(now) {
                 Ok(offer) => offer,
                 Err(Next::At(at)) => {
-                    self.at = Some(at);
+                    binding.asked = Asked::At(at);
                     return;
                 }
-                Err(Next::Idle) => return,
+                Err(Next::Idle) => {
+                    binding.asked = Asked::Exhausted;
+                    return;
+                }
             };
             report(events, || ServiceEvent::Local(LocalEvent::Offered));
-            match owner.declare(now, socket, offer.remote, offer.length, offer.tag) {
+            match owner.declare(now, &binding.socket, offer.remote, offer.length, offer.tag) {
                 // Its place keeps its tag: the work's one record.
-                Ok(_work) => self.open = self.open.saturating_add(1),
+                Ok(_work) => binding.open = binding.open.saturating_add(1),
                 Err(reason) => {
-                    self.producer.refused(offer.tag, reason);
+                    producer.refused(offer.tag, reason);
                     let waits = match reason {
                         SendRefusal::NoPlace => Waits::Place,
                         SendRefusal::NeighborsFull => Waits::Neighbors(owner.neighbors_changed()),
@@ -631,18 +654,17 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
                         }
                     };
                     report(events, || ServiceEvent::Local(LocalEvent::Held));
-                    self.hold = Some(Hold {
+                    binding.asked = Asked::Held(Hold {
                         tag: offer.tag,
                         generation,
                         waits,
                     });
-                    self.offering = Offering::Stopped;
                     return;
                 }
             }
         }
         // The budget is spent with more to ask: the next turn asks again.
-        self.offering = Offering::Stopped;
+        binding.asked = Asked::Spent;
     }
 
     fn fill(
@@ -659,20 +681,28 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
     }
 
     fn accepted(&mut self, work: WorkId, tag: P::Tag) {
-        self.open = self.open.saturating_sub(1);
+        if let Stands::Bound(binding) = &mut self.stands {
+            binding.open = binding.open.saturating_sub(1);
+        }
         self.producer
             .ended(Work { id: work, tag }, Outcome::Accepted);
     }
 
     fn declined(&mut self) {
-        self.part = Part::Out;
+        if let Stands::Bound(binding) = &mut self.stands {
+            binding.part = Part::Out;
+        }
     }
 
     fn filtered(&self) -> Option<Flow> {
-        self.socket
-            .as_ref()
-            .filter(|_| self.part == Part::Out)
-            .map(SocketId::flow)
+        match &self.stands {
+            Stands::Bound(Binding {
+                socket,
+                part: Part::Out,
+                ..
+            }) => Some(socket.flow()),
+            Stands::Bound(_) | Stands::Unbound => None,
+        }
     }
 
     fn deliver(
@@ -681,21 +711,8 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         _events: &mut impl EventSink<ServiceEvent>,
         count: &impl Count,
     ) {
-        let Some(ends) = self.ends else {
-            return;
-        };
-        // Only what the core told ended, each with its tag, once: open works
-        // are not looked at.
-        while let Some((id, tag, outcome)) = owner.next_declared_end(&ends, count) {
-            self.open = self.open.saturating_sub(1);
-            self.producer.ended(Work { id, tag }, outcome);
-        }
-        while let Some(word) = self
-            .socket
-            .as_ref()
-            .and_then(|socket| owner.next_undelivered(socket))
-        {
-            self.producer.undelivered(word);
+        if let Stands::Bound(binding) = &mut self.stands {
+            binding.deliver(&mut self.producer, owner, count);
         }
     }
 
@@ -704,12 +721,16 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         cx: &mut Context<'_>,
         events: &mut impl EventSink<ServiceEvent>,
     ) -> Poll<()> {
-        if self.socket.is_none() {
+        let Stands::Bound(binding) = &self.stands else {
             return Poll::Pending;
-        }
+        };
+        let hold = match &binding.asked {
+            Asked::Held(hold) => Some(hold),
+            Asked::Exhausted | Asked::At(_) | Asked::Spent => None,
+        };
         // Held, or at the budget of open works, the service asks nothing at
         // its next turn: what frees it comes in a turn of its own.
-        let interest = if self.hold.is_some() || self.open >= TURN_FRAMES {
+        let interest = if hold.is_some() || binding.open >= TURN_FRAMES {
             Interest::Changes
         } else {
             Interest::Offers
@@ -718,11 +739,9 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
         let data = self.producer.register(cx, interest).is_ready();
         // What the next turn acts on, read after registering: new data while
         // it would ask, a new generation, or a hold gone stale.
-        let generation = self.producer.generation();
-        let stale = self.hold.as_ref().is_some_and(|hold| {
-            hold.generation != generation || self.producer.state(hold.tag) == TagState::Stale
-        });
-        if (interest == Interest::Offers && data) || generation != self.generation || stale {
+        let changed = self.producer.generation() != binding.generation;
+        let stale = hold.is_some_and(|hold| hold.stale(&self.producer));
+        if (interest == Interest::Offers && data) || changed || stale {
             Poll::Ready(())
         } else {
             Poll::Pending
@@ -730,49 +749,37 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.at
+        match &self.stands {
+            Stands::Bound(Binding {
+                asked: Asked::At(at),
+                ..
+            }) => Some(*at),
+            Stands::Bound(_) | Stands::Unbound => None,
+        }
     }
 
     fn next_offers(&self, owner: &impl Owner<B, P::Tag>) -> NextOffers {
-        if self.offering == Offering::Exhausted || self.socket.is_none() || self.open >= TURN_FRAMES
-        {
+        let Stands::Bound(binding) = &self.stands else {
             return NextOffers::Woken;
-        }
-        let Some(hold) = &self.hold else {
-            return NextOffers::Now;
         };
-        let released = match hold.waits {
-            Waits::Place => self.open < CREDITS,
-            Waits::Neighbors(seen) => owner.neighbors_changed() != seen,
-            Waits::Address(seen) => owner.address_version() != seen,
+        let now = match &binding.asked {
+            Asked::Exhausted | Asked::At(_) => false,
+            Asked::Spent => true,
+            Asked::Held(hold) => {
+                hold.released(binding.open, CREDITS, owner) || hold.stale(&self.producer)
+            }
         };
-        let stale = hold.generation != self.producer.generation()
-            || self.producer.state(hold.tag) == TagState::Stale;
-        if released || stale {
+        if now && binding.open < TURN_FRAMES {
             NextOffers::Now
         } else {
             NextOffers::Woken
         }
     }
 
-    fn retire<const SOCKETS: usize>(
-        self,
-        results: &mut RetiredResults<B, SOCKETS, CREDITS, P::Tag>,
-    ) -> P {
-        let Self {
-            mut producer,
-            socket,
-            ending,
-            ..
-        } = self;
-        // Every open work's place, with its tag, became a retired result.
-        if let Some(socket) = socket.as_ref() {
-            for (id, tag, outcome) in results.take_declared(socket) {
-                producer.ended(Work { id, tag }, outcome);
-            }
-        }
+    fn ends(&mut self, owner: &mut impl Owner<B, P::Tag>) {
+        self.deliver(owner, &mut (), &());
+        self.stands = Stands::Unbound;
         // After every outcome.
-        drop(ending);
-        producer
+        self.ending.0.ended.ring();
     }
 }

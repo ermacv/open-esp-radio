@@ -6,7 +6,7 @@ use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use core::cell::Cell;
 use core::future::poll_fn;
 use core::mem::MaybeUninit;
-use core::task::Poll;
+use core::task::{Context, Poll};
 use embassy_futures::select::{select, select3};
 use oer_portable_values_bounded::Index;
 use oer_protocols_network_core::{Arrival, Block, Outcome, Remote, SendRefusal};
@@ -132,6 +132,13 @@ pub(crate) struct Credit<'a> {
     held: Cell<Held>,
 }
 
+impl Credit<'_> {
+    /// Whether it is a command's that has no result yet.
+    fn runs(&self) -> bool {
+        self.held.get() != Held::Free && self.hears.is_empty()
+    }
+}
+
 /// A socket's credits, each a tag for a command: the one place that knows whose
 /// they are. The socket, its observers and the service ask it, all tasks of one
 /// executor.
@@ -199,6 +206,13 @@ impl<'a, const CREDITS: usize> Credits<'a, CREDITS> {
             .all(|credit| credit.held.get() == Held::Free)
     }
 
+    /// `cx` hears of the next credit that is freed.
+    pub(crate) fn hears_freed(&self, cx: &mut Context<'_>) {
+        while self.bells.freed.poll(cx).is_ready() {
+            self.bells.freed.take();
+        }
+    }
+
     /// Back to what a new socket's credits are, once [`Self::all_free`].
     fn rests(&self) {
         for credit in &self.credits {
@@ -251,6 +265,18 @@ pub(crate) struct Ending<
 impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize>
     Ending<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>
 {
+    /// Say it: every command that runs yet ends retired.
+    pub(crate) fn says(&self) {
+        while self.0.requests.try_receive().is_some() {}
+        for tag in Index::every() {
+            // One that has its result keeps it.
+            if tag.entry(&self.0.credits.credits).runs() {
+                self.0.credits.tell(tag, Sent::Ended(Outcome::Retired));
+            }
+        }
+        self.0.credits.bells.ended.ring();
+    }
+
     /// The service has no more to do with the lanes of `side`: leave nothing of its socket in them.
     fn rests(self, side: &mut Side<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>) {
         let credits = self.0.credits;
@@ -264,14 +290,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     for Ending<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS>
 {
     fn drop(&mut self) {
-        while self.0.requests.try_receive().is_some() {}
-        for credit in &self.0.credits.credits {
-            // One that has its result keeps it.
-            if credit.hears.is_empty() {
-                put(&credit.tells, Sent::Ended(Outcome::Retired));
-            }
-        }
-        self.0.credits.bells.ended.ring();
+        self.says();
     }
 }
 

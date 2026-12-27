@@ -67,10 +67,10 @@ fn sockets_of_one_group_share_a_turn_s_blocks_whatever_each_asks() {
         assert_eq!(seconds.len(), 1, "the second's one block, in the same turn");
         assert!(!firsts.is_empty());
         assert!(firsts.len() + seconds.len() <= POOL);
-        let mut ended = service.retire();
+        let mut ended = service.ended();
         drop((firsts, seconds, first, second));
-        ended.retired.pool.take_home();
-        assert_eq!(ended.retired.pool.free(), POOL);
-        assert_eq!(ended.retired.pool.held(group), 0);
+        ended.pool().take_home();
+        assert_eq!(ended.pool().free(), POOL);
+        assert_eq!(ended.pool().held(group), 0);
     });
 }

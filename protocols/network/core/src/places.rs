@@ -351,11 +351,6 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Place<'m, B, SIZE, CREDI
     pub(crate) fn tag(&self) -> Option<&T> {
         self.run().and_then(Run::tag)
     }
-
-    /// What it holds, as it leaves its core.
-    pub(crate) fn into_state(self) -> PlaceState<'m, B, SIZE, T> {
-        self.state
-    }
 }
 
 /// A place [`Places::vacant`] found free: the right to start one command in
@@ -399,6 +394,18 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
             running: Line::Empty,
             ended: Line::Empty,
         }
+    }
+
+    /// As new ones: whatever result nobody read is let go.
+    pub(crate) fn begins(&mut self) {
+        for place in &mut self.places {
+            *place = Place::new();
+        }
+        self.close = Place::new();
+        self.fresh = Fresh::From(Index::FIRST);
+        self.free = Line::Empty;
+        self.running = Line::Empty;
+        self.ended = Line::Empty;
     }
 
     /// A place by its number.
@@ -910,16 +917,6 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
                 .places
                 .iter()
                 .all(|place| matches!(place.state, PlaceState::Free))
-    }
-
-    /// The places, as their core leaves them.
-    pub(crate) fn into_places(
-        self,
-    ) -> (
-        [Place<'m, B, SIZE, CREDITS, T>; CREDITS],
-        Place<'m, B, SIZE, CREDITS, T>,
-    ) {
-        (self.places, self.close)
     }
 }
 

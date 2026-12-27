@@ -153,7 +153,7 @@ pub enum Ending {
     Aborted,
     /// The interface has another address now.
     AddressLost,
-    /// The core retired.
+    /// The core's run ended.
     Retired,
 }
 

@@ -11,8 +11,8 @@
 //! says what is still out. Its memory stays with its holder until it comes
 //! back, and no expiry frees it.
 //!
-//! A brand's pool holds its one [`Loans`], from its claim on, across every core
-//! that holds the pool. So a core's retirement loses no debt: it begins the next
+//! A brand's pool holds its one [`Loans`], from its claim on, across every run
+//! of its core. So a core's end loses no debt: it begins the next
 //! installation, and an old loan pays only what is owed for it. Another network's
 //! loan does not compile here:
 //!
