@@ -13,7 +13,7 @@
 //! - `S3`: nothing waits beside a free queue under a key that stays.
 
 use super::renewal::renew;
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::*;
 
 const OFFERS: u8 = 3;
@@ -271,7 +271,18 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
 
 /// Whichever of two queues ends first, a key is written behind the last chain that it seals, and
 /// what waited goes under the next one's numbers.
+fn a_key_beside_two_queues_as_far_as(reach: Reach) {
+    search("a key beside two queues", 60_000, &MUST, reach, replay);
+}
+
+/// The short run has every order of the first 7 moves.
 #[test]
 fn search_every_order_of_a_key_beside_two_queues() {
-    search("a key beside two queues", 60_000, &MUST, replay);
+    a_key_beside_two_queues_as_far_as(Reach::Moves(7));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_a_key_beside_two_queues_whole() {
+    a_key_beside_two_queues_as_far_as(Reach::Whole);
 }

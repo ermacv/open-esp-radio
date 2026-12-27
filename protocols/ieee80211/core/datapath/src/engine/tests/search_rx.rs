@@ -20,6 +20,7 @@
 //! deadline (`Late`, `Gap`) or by a step's microsecond, which changes no
 //! deadline's order, and between steps no unit is late (P8).
 
+use super::search_both::Reach;
 use super::*;
 use oer_protocols_ieee80211_testing_model::StationModel;
 use std::string::String;
@@ -1393,6 +1394,7 @@ pub(super) struct Found {
 pub(super) fn search<const P: usize, const W: usize>(
     bounds: Bounds,
     agreement: Agreement,
+    reach: Reach,
     ceiling: usize,
 ) -> Found {
     let mut found = Found {
@@ -1403,8 +1405,8 @@ pub(super) fn search<const P: usize, const W: usize>(
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
-    while let Some(path) = stack.pop() {
+    let mut ahead = std::collections::VecDeque::from([Vec::new()]);
+    while let Some(path) = ahead.pop_front() {
         let visit = replay::<P, W>(&path, bounds, agreement);
         found.ways += 1;
         found.depth = found.depth.max(path.len());
@@ -1430,13 +1432,13 @@ pub(super) fn search<const P: usize, const W: usize>(
             ));
             break;
         }
-        if path.len() >= DEPTH {
+        if path.len() >= DEPTH || !reach.goes_on(path.len()) {
             continue;
         }
         for action in visit.moves {
             let mut child = path.clone();
             child.push(action);
-            stack.push(child);
+            ahead.push_back(child);
         }
     }
     found
@@ -1446,12 +1448,13 @@ pub(super) fn search<const P: usize, const W: usize>(
 fn run<const P: usize, const W: usize>(
     bounds: Bounds,
     agreement: Agreement,
+    reach: Reach,
     ceiling: usize,
     must: &[Fact],
 ) {
-    let found = search::<P, W>(bounds, agreement, ceiling);
+    let found = search::<P, W>(bounds, agreement, reach, ceiling);
     std::println!(
-        "receive search, {P} places, window {W}, {bounds:?} {agreement:?}: {} states, {} ways, depth {}",
+        "receive search, {P} places, window {W}, {bounds:?} {agreement:?}, {reach:?}: {} states, {} ways, depth {}",
         found.nodes,
         found.ways,
         found.depth,
@@ -1482,8 +1485,7 @@ const SMALL_CEILING: usize = 45_000;
 const SMALL_AGREED_CEILING: usize = 80_000;
 
 /// The small port at its ordinary bounds, without an agreement.
-#[test]
-fn every_order_of_the_receive_sections_keeps_its_properties() {
+fn of_the_receive_sections_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 4,
@@ -1496,6 +1498,7 @@ fn every_order_of_the_receive_sections_keeps_its_properties() {
             loans: 1,
         },
         Agreement::None,
+        reach,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1508,11 +1511,22 @@ fn every_order_of_the_receive_sections_keeps_its_properties() {
     );
 }
 
+/// The short run has every order of the first 5 moves.
+#[test]
+fn every_order_of_the_receive_sections_keeps_its_properties() {
+    of_the_receive_sections_keeps_its_properties_as_far_as(Reach::Moves(5));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_of_the_receive_sections_whole() {
+    of_the_receive_sections_keeps_its_properties_as_far_as(Reach::Whole);
+}
+
 /// The same where two of the frames land with no round behind them: they lie in the ring as the
 /// step ends, the port's receive fact stands, and the round that it asks for, or another
 /// section's, takes them.
-#[test]
-fn every_order_with_frames_left_in_the_ring_keeps_its_properties() {
+fn with_frames_left_in_the_ring_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 4,
@@ -1525,6 +1539,7 @@ fn every_order_with_frames_left_in_the_ring_keeps_its_properties() {
             loans: 1,
         },
         Agreement::None,
+        reach,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1537,9 +1552,21 @@ fn every_order_with_frames_left_in_the_ring_keeps_its_properties() {
     );
 }
 
+/// The short run has every order of the first 6 moves.
+#[test]
+fn every_order_with_frames_left_in_the_ring_keeps_its_properties() {
+    with_frames_left_in_the_ring_keeps_its_properties_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_with_frames_left_in_the_ring_whole() {
+    with_frames_left_in_the_ring_keeps_its_properties_as_far_as(Reach::Whole);
+}
+
 /// The same under a receive agreement: the reorder's order, its gap, the
 /// place it keeps free, a hold.
-fn under_a_receive_agreement(units: usize) {
+fn under_a_receive_agreement(units: usize, reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units,
@@ -1552,6 +1579,7 @@ fn under_a_receive_agreement(units: usize) {
             loans: 1,
         },
         Agreement::Tid0,
+        reach,
         SMALL_AGREED_CEILING,
         &[
             Fact::LentCameBack,
@@ -1567,22 +1595,22 @@ fn under_a_receive_agreement(units: usize) {
     );
 }
 
+/// The short run has every order of the first 6 moves.
 #[test]
 fn every_order_under_a_receive_agreement_keeps_its_properties() {
-    under_a_receive_agreement(3);
+    under_a_receive_agreement(3, Reach::Moves(6));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn every_order_under_a_receive_agreement_at_the_wide_bounds() {
-    under_a_receive_agreement(4);
+    under_a_receive_agreement(4, Reach::Whole);
 }
 
 /// The same on a protected link, where a stranger sends a recorded frame
 /// and an unprotected EAPOL frame, each far ahead of the window: neither
 /// reaches the network, and no frame of the access point is lost by them.
-#[test]
-fn every_order_with_a_strangers_frames_keeps_its_properties() {
+fn with_a_strangers_frames_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
@@ -1595,6 +1623,7 @@ fn every_order_with_a_strangers_frames_keeps_its_properties() {
             loans: 1,
         },
         Agreement::Protected,
+        reach,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1610,10 +1639,21 @@ fn every_order_with_a_strangers_frames_keeps_its_properties() {
     );
 }
 
+/// The short run has every order of the first 6 moves.
+#[test]
+fn every_order_with_a_strangers_frames_keeps_its_properties() {
+    with_a_strangers_frames_keeps_its_properties_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_with_a_strangers_frames_whole() {
+    with_a_strangers_frames_keeps_its_properties_as_far_as(Reach::Whole);
+}
+
 /// The same on an open link without an agreement, whose access point sends
 /// its frames again: of a frame and its retries the network gets one.
-#[test]
-fn every_order_with_retries_keeps_its_properties() {
+fn with_retries_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
@@ -1626,6 +1666,7 @@ fn every_order_with_retries_keeps_its_properties() {
             loans: 1,
         },
         Agreement::Retried,
+        reach,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1639,8 +1680,21 @@ fn every_order_with_retries_keeps_its_properties() {
     );
 }
 
+/// The short run has every order of the first 7 moves.
+#[test]
+fn every_order_with_retries_keeps_its_properties() {
+    with_retries_keeps_its_properties_as_far_as(Reach::Moves(7));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_with_retries_whole() {
+    with_retries_keeps_its_properties_as_far_as(Reach::Whole);
+}
+
 /// Data takes every place: the last one is the control plane's, so a unit in it is
 /// refused while others wait, and a management frame passes.
+/// The short run has it whole.
 #[test]
 fn every_order_with_every_place_taken_keeps_its_properties() {
     run::<SMALL_PLACES, SMALL_WINDOW>(
@@ -1655,6 +1709,7 @@ fn every_order_with_every_place_taken_keeps_its_properties() {
             loans: 1,
         },
         Agreement::Crowded,
+        Reach::Whole,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1668,8 +1723,7 @@ fn every_order_with_every_place_taken_keeps_its_properties() {
 }
 
 /// The same under an agreement with a hole.
-#[test]
-fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
+fn with_every_place_taken_behind_a_hole_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
@@ -1682,6 +1736,7 @@ fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
             loans: 1,
         },
         Agreement::CrowdedTid0,
+        reach,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1696,10 +1751,21 @@ fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
     );
 }
 
+/// The short run has every order of the first 6 moves.
+#[test]
+fn every_order_with_every_place_taken_behind_a_hole_keeps_its_properties() {
+    with_every_place_taken_behind_a_hole_keeps_its_properties_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_with_every_place_taken_behind_a_hole_whole() {
+    with_every_place_taken_behind_a_hole_keeps_its_properties_as_far_as(Reach::Whole);
+}
+
 /// Units that the port joined, which hold a place that the port has few of: none is there after
 /// its round, whatever is missing before it and whatever the network takes.
-#[test]
-fn every_order_with_joined_units_keeps_its_properties() {
+fn with_joined_units_keeps_its_properties_as_far_as(reach: Reach) {
     run::<SMALL_PLACES, SMALL_WINDOW>(
         Bounds {
             units: 5,
@@ -1712,6 +1778,7 @@ fn every_order_with_joined_units_keeps_its_properties() {
             loans: 1,
         },
         Agreement::JoinedTid0,
+        reach,
         SMALL_CEILING,
         &[
             Fact::LentCameBack,
@@ -1724,4 +1791,16 @@ fn every_order_with_joined_units_keeps_its_properties() {
             Fact::TheWindowMovedForOne,
         ],
     );
+}
+
+/// The short run has every order of the first 6 moves.
+#[test]
+fn every_order_with_joined_units_keeps_its_properties() {
+    with_joined_units_keeps_its_properties_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_with_joined_units_whole() {
+    with_joined_units_keeps_its_properties_as_far_as(Reach::Whole);
 }

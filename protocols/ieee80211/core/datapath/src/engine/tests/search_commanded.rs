@@ -21,7 +21,7 @@
 
 use super::commanded::{give, link_without_qos, order, requests_until, tickets};
 use super::receive::{protected_action, protecting_over_qos};
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::*;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
@@ -696,6 +696,7 @@ fn replay(shape: Shape, path: &[Move]) -> Visit<Move, Fact> {
 }
 
 /// Two frames of the controller's, one behind the data of its TID, over a shut gate too.
+/// The short run has it whole.
 #[test]
 fn search_every_order_of_a_stations_frames() {
     let shape = Shape {
@@ -712,12 +713,11 @@ fn search_every_order_of_a_stations_frames() {
     };
     let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
     let replay = |path: &[Move]| replay(shape, path);
-    search("a station's frames", 20_000, &must, replay);
+    search("a station's frames", 20_000, &must, Reach::Whole, replay);
 }
 
 /// EAPOL and data of a TID whose agreement is asked for.
-#[test]
-fn search_every_order_of_an_agreement_beside_eapol() {
+fn an_agreement_beside_eapol_as_far_as(reach: Reach) {
     let shape = Shape {
         management: false,
         eapol: true,
@@ -736,12 +736,23 @@ fn search_every_order_of_an_agreement_beside_eapol() {
         Fact::EapolPassedTheAsked,
     ];
     let replay = |path: &[Move]| replay(shape, path);
-    search("an agreement beside EAPOL", 20_000, &must, replay);
+    search("an agreement beside EAPOL", 20_000, &must, reach, replay);
+}
+
+/// The short run has every order of the first 7 moves.
+#[test]
+fn search_every_order_of_an_agreement_beside_eapol() {
+    an_agreement_beside_eapol_as_far_as(Reach::Moves(7));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_an_agreement_beside_eapol_whole() {
+    an_agreement_beside_eapol_as_far_as(Reach::Whole);
 }
 
 /// A TID that is watched, before its agreement, in it and behind it.
-#[test]
-fn search_every_order_of_a_watch() {
+fn a_watch_as_far_as(reach: Reach) {
     let shape = Shape {
         management: false,
         eapol: false,
@@ -756,13 +767,24 @@ fn search_every_order_of_a_watch() {
     };
     let must = [Fact::SaysItWants, Fact::SaysItIsIdle, Fact::SaysItIsOver];
     let replay = |path: &[Move]| replay(shape, path);
-    search("a watch", 20_000, &must, replay);
+    search("a watch", 20_000, &must, reach, replay);
+}
+
+/// The short run has every order of the first 6 moves.
+#[test]
+fn search_every_order_of_a_watch() {
+    a_watch_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_a_watch_whole() {
+    a_watch_as_far_as(Reach::Whole);
 }
 
 /// The two writers of an interface's own list, each with a management frame, over a shut gate and a held
 /// link too.
-#[test]
-fn search_every_order_of_the_two_writers() {
+fn the_two_writers_as_far_as(reach: Reach) {
     let shape = Shape {
         management: true,
         eapol: false,
@@ -783,10 +805,23 @@ fn search_every_order_of_the_two_writers() {
         Fact::OwnWentWithTheRelease,
     ];
     let replay = |path: &[Move]| replay(shape, path);
-    search("the two writers", 20_000, &must, replay);
+    search("the two writers", 20_000, &must, reach, replay);
+}
+
+/// The short run has every order of the first 6 moves.
+#[test]
+fn search_every_order_of_the_two_writers() {
+    the_two_writers_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_the_two_writers_whole() {
+    the_two_writers_as_far_as(Reach::Whole);
 }
 
 /// EAPOL among data that a hold or a shut gate keeps, to a peer with QoS and to one without.
+/// The short run has it whole.
 #[test]
 fn search_every_order_of_eapol_that_waits() {
     for qos in [PeerQos::Qos, PeerQos::NonQos] {
@@ -804,14 +839,13 @@ fn search_every_order_of_eapol_that_waits() {
         };
         let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
         let replay = |path: &[Move]| replay(shape, path);
-        search("EAPOL that waits", 20_000, &must, replay);
+        search("EAPOL that waits", 20_000, &must, Reach::Whole, replay);
     }
 }
 
 /// A station that is told to rest, before and behind the word: the two writers of its own list, and the
 /// network's data beside a frame of its controller's.
-#[test]
-fn search_every_order_of_a_silence() {
+fn a_silence_as_far_as(reach: Reach) {
     let writers = Shape {
         management: true,
         eapol: false,
@@ -838,6 +872,20 @@ fn search_every_order_of_a_silence() {
         (data, &[Fact::EapolBehindData]),
     ] {
         let must = [&ends[..], must].concat();
-        search("a silence", 20_000, &must, |path| replay(shape, path));
+        search("a silence", 20_000, &must, reach, |path| {
+            replay(shape, path)
+        });
     }
+}
+
+/// The short run has every order of the first 6 moves.
+#[test]
+fn search_every_order_of_a_silence() {
+    a_silence_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_a_silence_whole() {
+    a_silence_as_far_as(Reach::Whole);
 }

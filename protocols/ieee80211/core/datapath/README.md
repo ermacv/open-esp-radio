@@ -175,10 +175,13 @@ to wait for (`UnitsHome`). The rule is `design/engine-model-rx.py`'s, and
 the crate's search over the real engine checks its properties by the same
 numbers.
 
-**The searches have two sets of bounds.** Those of an ordinary run are small, so that the crate's
-tests take about a minute of a debug build. The wide ones are tests of their own, `#[ignore]` and
-named by `at_the_wide_bounds` or by what they bound (`at_the_mutants_bounds`); CI runs them all in
-release, and so does `cargo test --release -p oer-protocols-ieee80211-core-datapath --lib -- --ignored`.
+**A search has a short run and a full one.** The short ones are the ordinary tests, which take less than a minute of a
+debug build together. A search that takes long is there as far as so many first moves (`Reach::Moves`), and its site says
+how many: a search takes the shorter orders first, so every order of that many moves is in it, and each fact that the
+whole one must reach is reached by then. The full ones are tests of their own, `#[ignore]`: the same search whole
+(`_whole`), or at wider bounds that have the ordinary ones in them (`_at_the_wide_bounds`, `_at_the_mutants_bounds`). CI
+runs them all in release once a day, and so does
+`cargo test --release -p oer-protocols-ieee80211-core-datapath --lib -- --ignored`.
 Where a fact needs the wide bounds to be reached, the narrow search does not ask for it, and its
 site says so.
 

@@ -8,7 +8,7 @@
 //! - `N4`: nothing waits beside a free queue, no write of a key and no answer outstanding.
 
 use super::renewal::{ends, renew, sent};
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::*;
 use std::collections::BTreeMap;
 
@@ -235,7 +235,24 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
 
 /// Whenever a key is renewed, and whenever the network answers, each number is one frame's
 /// under its key and no frame is lost for it.
+fn a_renewal_beside_a_late_network_as_far_as(reach: Reach) {
+    search(
+        "a renewal beside a late network",
+        60_000,
+        &MUST,
+        reach,
+        replay,
+    );
+}
+
+/// The short run has every order of the first 9 moves.
 #[test]
 fn search_every_order_of_a_renewal_beside_a_late_network() {
-    search("a renewal beside a late network", 60_000, &MUST, replay);
+    a_renewal_beside_a_late_network_as_far_as(Reach::Moves(9));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_a_renewal_beside_a_late_network_whole() {
+    a_renewal_beside_a_late_network_as_far_as(Reach::Whole);
 }
