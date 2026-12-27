@@ -1,5 +1,7 @@
 //! One bounded TX Block Ack negotiation and operational session.
 
+use core::num::NonZeroU8;
+
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     ADDBA_ACTION_BODY_LEN, AmsduSupport, BlockAckAction, BlockAckTimeout, BlockAckWindow,
@@ -26,25 +28,82 @@ pub enum TxBlockAckError {
     NoWindow,
 }
 
+/// The values of a [`TxBlockAckPolicy`], before their check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxBlockAckConfig {
-    pub tid: WmmUserPriority,
+pub struct TxBlockAckPolicyValues {
+    /// The window that every request asks for.
     pub window: BlockAckWindow,
-    pub timeout: BlockAckTimeout,
-    /// How long a negotiation waits for the peer's ADDBA response.
+    /// How long a negotiation waits for the peer's ADDBA Response.
     pub negotiation_timeout: Duration,
-    pub amsdu: AmsduSupport,
+    /// How many requests a negotiation makes, and how far apart.
+    pub retry: TxBlockAckRetry,
+    /// The TIDs whose agreements may carry A-MSDUs.
+    pub amsdu_tids: &'static [WmmUserPriority],
 }
 
-impl TxBlockAckConfig {
-    pub const fn validate(self) -> Result<Self, TxBlockAckError> {
-        if self.window.get() > MAX_TX_BLOCK_ACK_WINDOW {
-            return Err(TxBlockAckError::InvalidWindow(self.window));
+/// How many attempts a queued negotiation gets and how long a failed one
+/// waits before the next is due.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxBlockAckRetry {
+    pub attempts: NonZeroU8,
+    pub interval: Duration,
+}
+
+/// What an originator asks its peer for and how, checked. Who negotiates by it holds a reference to it
+/// and no copy of its values.
+///
+/// A constant of values that are no policy does not build:
+///
+/// ```compile_fail,E0080
+/// use oer_portable_time_values::Duration;
+/// use oer_protocols_ieee80211_core_upper_mac::block_ack::{
+///     TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
+/// };
+/// use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+/// const POLICY: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
+///     window: BlockAckWindow::constant::<65>(),
+///     negotiation_timeout: Duration::from_millis(100),
+///     retry: TxBlockAckRetry {
+///         attempts: core::num::NonZeroU8::MIN,
+///         interval: Duration::from_secs(1),
+///     },
+///     amsdu_tids: &[],
+/// }) {
+///     Ok(policy) => policy,
+///     Err(_) => panic!("the window is what one BlockAck answers for"),
+/// };
+/// let _ = POLICY;
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TxBlockAckPolicy(TxBlockAckPolicyValues);
+
+impl TxBlockAckPolicy {
+    /// The policy of `values`.
+    ///
+    /// # Errors
+    ///
+    /// The window is wider than [`MAX_TX_BLOCK_ACK_WINDOW`], or a negotiation would wait for no time.
+    pub const fn new(values: TxBlockAckPolicyValues) -> Result<Self, TxBlockAckError> {
+        if values.window.get() > MAX_TX_BLOCK_ACK_WINDOW {
+            return Err(TxBlockAckError::InvalidWindow(values.window));
         }
-        if self.negotiation_timeout.is_zero() {
+        if values.negotiation_timeout.is_zero() {
             return Err(TxBlockAckError::ZeroTimeout);
         }
-        Ok(self)
+        Ok(Self(values))
+    }
+
+    pub(super) const fn retry(&self) -> TxBlockAckRetry {
+        self.0.retry
+    }
+
+    /// Whether the agreement of `tid` may carry A-MSDUs.
+    fn amsdu(&self, tid: WmmUserPriority) -> AmsduSupport {
+        if self.0.amsdu_tids.contains(&tid) {
+            AmsduSupport::Supported
+        } else {
+            AmsduSupport::NotSupported
+        }
     }
 }
 
@@ -139,32 +198,38 @@ enum TxBlockAckPhase {
 /// One statically owned TX BlockAck agreement for one user priority's TID.
 ///
 /// Timer expiry is an externally delivered edge; this type never reads time, sleeps, or retries.
+/// What it asks for is the policy's, which each call that needs it is lent.
 /// The window's head is whose who numbers the data.
 pub struct TxBlockAckSession {
-    config: TxBlockAckConfig,
+    tid: WmmUserPriority,
     generation: u32,
     next_dialog_token: DialogToken,
     phase: TxBlockAckPhase,
 }
 
 impl TxBlockAckSession {
-    pub const fn new(config: TxBlockAckConfig) -> Result<Self, TxBlockAckError> {
-        let config = match config.validate() {
-            Ok(config) => config,
-            Err(error) => return Err(error),
-        };
-        Ok(Self {
-            config,
+    /// The agreement of `tid`, idle.
+    pub const fn new(tid: WmmUserPriority) -> Self {
+        Self {
+            tid,
             generation: 0,
             next_dialog_token: DialogToken::new(1),
             phase: TxBlockAckPhase::Idle,
-        })
+        }
     }
 
-    pub fn begin(&mut self, now: Instant) -> Result<AddbaRequest, TxBlockAckError> {
+    pub(super) const fn tid(&self) -> WmmUserPriority {
+        self.tid
+    }
+
+    pub fn begin(
+        &mut self,
+        policy: &TxBlockAckPolicy,
+        now: Instant,
+    ) -> Result<AddbaRequest, TxBlockAckError> {
         let dialog_token = self.next_dialog_token;
         self.next_dialog_token = dialog_token.next_nonzero();
-        self.begin_with_dialog_token(now, dialog_token)
+        self.begin_with_dialog_token(policy, now, dialog_token)
     }
 
     /// Start negotiation with a token supplied by a shared multi-TID owner.
@@ -174,21 +239,22 @@ impl TxBlockAckSession {
     /// its timeout generation and operational agreement.
     pub fn begin_with_dialog_token(
         &mut self,
+        policy: &TxBlockAckPolicy,
         now: Instant,
         dialog_token: DialogToken,
     ) -> Result<AddbaRequest, TxBlockAckError> {
         let deadline = now
-            .checked_add(self.config.negotiation_timeout)
+            .checked_add(policy.0.negotiation_timeout)
             .ok_or(TxBlockAckError::DeadlineOverflow)?;
         self.generation = next_generation(self.generation);
         self.phase = TxBlockAckPhase::Awaiting(dialog_token);
         Ok(AddbaRequest {
             ask: AgreementAsk {
-                tid: self.config.tid,
+                tid: self.tid,
                 dialog_token,
-                window: self.config.window,
-                amsdu: self.config.amsdu,
-                timeout: self.config.timeout,
+                window: policy.0.window,
+                amsdu: policy.amsdu(self.tid),
+                timeout: BlockAckTimeout::NEVER,
             },
             alarm: TxBlockAckAlarm {
                 generation: self.generation,
@@ -197,7 +263,11 @@ impl TxBlockAckSession {
         })
     }
 
-    pub fn on_response(&mut self, body: &[u8]) -> Result<TxBlockAckResponse, TxBlockAckError> {
+    pub fn on_response(
+        &mut self,
+        policy: &TxBlockAckPolicy,
+        body: &[u8],
+    ) -> Result<TxBlockAckResponse, TxBlockAckError> {
         // The nine-byte ADDBA response is a fixed prefix, not the complete
         // action-body length. An HE peer may append an ADDBA Extension IE
         // (element 159). Linux `net/mac80211/agg-rx.c`::
@@ -206,15 +276,16 @@ impl TxBlockAckSession {
         // `parse_block_ack_action(AddbaResponse)` and then failed only an
         // exact-length check. We deliberately consume only the fixed
         // prefix here: the negotiated low ten-bit window remains bounded by
-        // `self.config.window`; a future owner of extended (>1024) windows
+        // the policy's window; a future owner of extended (>1024) windows
         // must parse the IE separately.
         let action = parse_block_ack_action(body).ok_or(TxBlockAckError::MalformedResponse)?;
-        self.on_response_action(action)
+        self.on_response_action(policy, action)
     }
 
     /// Apply the fixed fields of an already parsed ADDBA response.
     pub fn on_response_action(
         &mut self,
+        policy: &TxBlockAckPolicy,
         action: BlockAckAction,
     ) -> Result<TxBlockAckResponse, TxBlockAckError> {
         let BlockAckAction::AddbaResponse {
@@ -249,20 +320,20 @@ impl TxBlockAckSession {
         if !immediate {
             return Err(TxBlockAckError::DelayedPolicyUnsupported);
         }
-        if tid != self.config.tid.tid() {
+        if tid != self.tid.tid() {
             return Err(TxBlockAckError::UnexpectedResponse);
         }
         // What the recipient has room for bounds ours, and a larger room changes nothing.
         // SOURCE: IEEE Std 802.11-2024, 10.25.2 (the originator's transmission window).
         let window = match window {
-            BufferSize::Window(window) => window.at_most(self.config.window),
+            BufferSize::Window(window) => window.at_most(policy.0.window),
             BufferSize::Unnamed => return Err(TxBlockAckError::NoWindow),
         };
         let agreement = OperationalTxBlockAck {
-            tid: self.config.tid,
+            tid: self.tid,
             window,
             timeout,
-            amsdu: match self.config.amsdu {
+            amsdu: match policy.amsdu(self.tid) {
                 AmsduSupport::Supported => amsdu,
                 AmsduSupport::NotSupported => AmsduSupport::NotSupported,
             },

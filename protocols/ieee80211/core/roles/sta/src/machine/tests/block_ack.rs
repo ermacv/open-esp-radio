@@ -62,7 +62,7 @@ fn the_engine_is_asked_for_a_negotiation_and_hears_its_agreement() {
     installed(|mint| {
         let mut world = connected_world(mint);
         let started = |world: &mut World<'_>, tx| {
-            world.station.config.tx_block_ack = Some(tx);
+            world.makes_agreements(tx);
             let State::Connected(connected) = &mut world.station.state else {
                 panic!("the world is connected");
             };
@@ -106,9 +106,9 @@ fn the_engine_hears_the_end_of_a_negotiation_that_came_to_nothing() {
     ] {
         installed(|mint| {
             let mut world = connected_world(mint);
-            world.station.config.tx_block_ack = Some(
-                crate::machine::tx_block_ack::tests::negotiating(WmmUserPriority::UP5),
-            );
+            world.makes_agreements(crate::machine::tx_block_ack::tests::negotiating(
+                WmmUserPriority::UP5,
+            ));
             let State::Connected(connected) = &mut world.station.state else {
                 panic!("the world is connected");
             };
@@ -183,8 +183,7 @@ fn an_open_action_is_the_link_s_by_each_of_its_fields() {
 fn a_block_ack_holds_an_agreement() {
     installed(|mint| {
         let mut world = connected_world(mint);
-        world.station.config.tx_block_ack =
-            Some(crate::machine::tx_block_ack::tests::operational());
+        world.makes_agreements(crate::machine::tx_block_ack::tests::operational());
         let State::Connected(connected) = &mut world.station.state else {
             panic!("the world is connected");
         };

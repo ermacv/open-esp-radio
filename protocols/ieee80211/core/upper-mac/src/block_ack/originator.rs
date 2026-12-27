@@ -4,8 +4,8 @@
 //! interval.
 //!
 //! Each agreement is a [`TxBlockAckSession`]. How many attempts a negotiation gets
-//! and how long a failed one waits is the caller's [`TxBlockAckRetry`],
-//! given when it queues the negotiation. The Dialog Tokens go from 1 on and skip zero
+//! and how long a failed one waits is the policy's ([`TxBlockAckPolicy`]), which the originator
+//! reads where its owner has it. The Dialog Tokens go from 1 on and skip zero
 //! ([`DialogToken::next_nonzero`]). The originator reads no time and
 //! sends nothing: the caller hands it the time, asks it which negotiation
 //! is due when it has traffic for the peer ([`TxBlockAckOriginator::take_pending`]),
@@ -14,38 +14,17 @@
 //! and queue the next after the interval; the peer's answer, an agreement or
 //! a refusal, ends them.
 
-use core::num::NonZeroU8;
-
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use super::{
     AddbaRequest, BlockAckAction, OperationalTxBlockAck, TxBlockAckAlarm, TxBlockAckAlarmed,
-    TxBlockAckConfig, TxBlockAckError, TxBlockAckResponse, TxBlockAckSession,
+    TxBlockAckError, TxBlockAckPolicy, TxBlockAckResponse, TxBlockAckSession,
 };
 
 /// The QoS TIDs: the agreements that an originator owns.
 pub const TX_BLOCK_ACK_MAX_TIDS: usize = 8;
-
-/// The agreement parameters every TID of an originator requests.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxBlockAckOriginatorConfig {
-    pub window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow,
-    /// How long a negotiation waits for the ADDBA Response.
-    pub negotiation_timeout: Duration,
-    /// The TIDs whose agreements may carry A-MSDUs.
-    pub amsdu_tids: &'static [WmmUserPriority],
-}
-
-/// How many attempts a queued negotiation gets and how long a failed one
-/// waits before the next is due.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TxBlockAckRetry {
-    pub attempts: NonZeroU8,
-    pub interval: Duration,
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxBlockAckOriginatorResponse {
@@ -96,7 +75,6 @@ pub enum TxBlockAckEnded {
 }
 
 struct Agreement {
-    tid: WmmUserPriority,
     session: TxBlockAckSession,
     negotiation: Negotiation,
     /// Negotiations left; a peer's answer ends them.
@@ -113,61 +91,30 @@ enum Negotiation {
     /// One is out, its response awaited until the alarm.
     Awaiting(TxBlockAckAlarm),
     /// The peer refused the TID or its attempts ran out: [`TxBlockAckOriginator::queue`]
-    /// offers it no more until [`TxBlockAckOriginator::queue_initial`] or
-    /// [`TxBlockAckOriginator::stop_all`].
+    /// offers it no more until [`TxBlockAckOriginator::stop_all`].
     Closed,
 }
 
 /// One peer's TX Block Ack agreements.
 pub struct TxBlockAckOriginator {
+    policy: &'static TxBlockAckPolicy,
     /// Each at its TID's place.
     agreements: [Agreement; TX_BLOCK_ACK_MAX_TIDS],
-    /// How long a failed negotiation waits before the next is due.
-    retry_interval: Duration,
     next_dialog_token: DialogToken,
 }
 
 impl TxBlockAckOriginator {
-    /// The idle agreements of every TID, each requesting `config`.
-    ///
-    /// # Errors
-    ///
-    /// The window or the negotiation's timeout is outside an agreement's range.
-    pub fn new(config: TxBlockAckOriginatorConfig) -> Result<Self, TxBlockAckError> {
-        let agreement = |tid| {
-            let session = TxBlockAckSession::new(TxBlockAckConfig {
-                tid,
-                window: config.window,
-                timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
-                negotiation_timeout: config.negotiation_timeout,
-                amsdu: if config.amsdu_tids.contains(&tid) {
-                    AmsduSupport::Supported
-                } else {
-                    AmsduSupport::NotSupported
-                },
-            })?;
-            Ok(Agreement {
-                tid,
-                session,
+    /// The idle agreements of every TID, each asked for by `policy`.
+    pub fn new(policy: &'static TxBlockAckPolicy) -> Self {
+        Self {
+            policy,
+            agreements: WmmUserPriority::ALL.map(|tid| Agreement {
+                session: TxBlockAckSession::new(tid),
                 negotiation: Negotiation::Idle,
                 attempts: 0,
-            })
-        };
-        let [t0, t1, t2, t3, t4, t5, t6, t7] = WmmUserPriority::ALL;
-        Ok(Self {
-            agreements: [
-                agreement(t0)?,
-                agreement(t1)?,
-                agreement(t2)?,
-                agreement(t3)?,
-                agreement(t4)?,
-                agreement(t5)?,
-                agreement(t6)?,
-                agreement(t7)?,
-            ],
-            retry_interval: Duration::ZERO,
+            }),
             next_dialog_token: DialogToken::new(1),
-        })
+        }
     }
 
     const fn agreement(&self, tid: WmmUserPriority) -> &Agreement {
@@ -178,20 +125,7 @@ impl TxBlockAckOriginator {
         tid.select_mut(&mut self.agreements)
     }
 
-    /// Queue a negotiation of every TID, due at once, with `retry`'s
-    /// attempts and interval.
-    pub fn queue_initial(&mut self, retry: TxBlockAckRetry) {
-        self.retry_interval = retry.interval;
-        for agreement in self.agreements.iter_mut() {
-            agreement.attempts = retry.attempts.get();
-            // A negotiation already out keeps its alarm.
-            if !matches!(agreement.negotiation, Negotiation::Awaiting(_)) {
-                agreement.negotiation = Negotiation::Due(Instant::EPOCH);
-            }
-        }
-    }
-
-    /// Queue a negotiation of `tid` alone, due at once, with `retry`'s
+    /// Queue a negotiation of `tid`, due at once, with the policy's
     /// attempts and interval, when the TID is idle: no agreement, no
     /// negotiation, none queued and not closed by a refusal or by attempts
     /// that ran out.
@@ -199,11 +133,8 @@ impl TxBlockAckOriginator {
     /// # Errors
     ///
     /// The TID is not idle, or may not negotiate; nothing changed.
-    pub fn queue(
-        &mut self,
-        tid: WmmUserPriority,
-        retry: TxBlockAckRetry,
-    ) -> Result<(), TxNotQueued> {
+    pub fn queue(&mut self, tid: WmmUserPriority) -> Result<(), TxNotQueued> {
+        let attempts = self.policy.retry().attempts;
         let agreement = self.agreement_mut(tid);
         match agreement.negotiation {
             Negotiation::Idle => {}
@@ -219,8 +150,7 @@ impl TxBlockAckOriginator {
             return Err(TxNotQueued::Negotiating);
         }
         agreement.negotiation = Negotiation::Due(Instant::EPOCH);
-        agreement.attempts = retry.attempts.get();
-        self.retry_interval = retry.interval;
+        agreement.attempts = attempts.get();
         Ok(())
     }
 
@@ -256,7 +186,7 @@ impl TxBlockAckOriginator {
         )?;
         agreement.negotiation = Negotiation::Idle;
         agreement.attempts = agreement.attempts.saturating_sub(1);
-        Some(agreement.tid)
+        Some(agreement.session.tid())
     }
 
     /// Begin the negotiation of `tid`: what its peer is to be asked.
@@ -266,8 +196,11 @@ impl TxBlockAckOriginator {
         now: Instant,
     ) -> Result<AddbaRequest, TxBlockAckError> {
         let token = self.next_dialog_token;
+        let policy = self.policy;
         let agreement = self.agreement_mut(tid);
-        let request = agreement.session.begin_with_dialog_token(now, token)?;
+        let request = agreement
+            .session
+            .begin_with_dialog_token(policy, now, token)?;
         agreement.negotiation = Negotiation::Awaiting(request.alarm);
         self.next_dialog_token = token.next_nonzero();
         Ok(request)
@@ -276,7 +209,7 @@ impl TxBlockAckOriginator {
     /// The request of `tid` did not leave at `now`: its negotiation ends,
     /// and the next one is due after the interval while attempts remain.
     pub fn transmit_failed(&mut self, tid: WmmUserPriority, now: Instant) {
-        let interval = self.retry_interval;
+        let interval = self.policy.retry().interval;
         let agreement = self.agreement_mut(tid);
         agreement.session.stop();
         agreement.retry(now, interval);
@@ -295,8 +228,8 @@ impl TxBlockAckOriginator {
         else {
             return TxBlockAckResponseDisposition::StaleDialogToken(dialog_token);
         };
-        let tid = agreement.tid;
-        let response = agreement.session.on_response_action(action);
+        let tid = agreement.session.tid();
+        let response = agreement.session.on_response_action(self.policy, action);
         agreement.attempts = 0;
         let response = match response {
             Ok(response) => response,
@@ -318,7 +251,7 @@ impl TxBlockAckOriginator {
     /// and queue its next attempt after the interval while attempts remain;
     /// its TID.
     pub fn expire_next(&mut self, now: Instant) -> Option<WmmUserPriority> {
-        let interval = self.retry_interval;
+        let interval = self.policy.retry().interval;
         for agreement in self.agreements.iter_mut() {
             let Negotiation::Awaiting(alarm) = agreement.negotiation else {
                 continue;
@@ -329,7 +262,7 @@ impl TxBlockAckOriginator {
             agreement.negotiation = Negotiation::Idle;
             if agreement.session.on_alarm(alarm) == TxBlockAckAlarmed::Cancelled {
                 agreement.retry(now, interval);
-                return Some(agreement.tid);
+                return Some(agreement.session.tid());
             }
         }
         None

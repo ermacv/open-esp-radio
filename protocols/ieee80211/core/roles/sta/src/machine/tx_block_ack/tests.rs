@@ -4,7 +4,7 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-const POLICY: StaTxBlockAckPolicy = StaTxBlockAckPolicy {
+const VALUES: StaTxBlockAckPolicyValues = StaTxBlockAckPolicyValues {
     window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
     negotiation_timeout: Duration::from_millis(100),
     retry: TxBlockAckRetry {
@@ -13,6 +13,12 @@ const POLICY: StaTxBlockAckPolicy = StaTxBlockAckPolicy {
     },
     inactivity: Duration::from_secs(5),
     retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry { attempts: 4 },
+};
+
+/// The policy of the tests, which a const item checks.
+pub(crate) const POLICY: StaTxBlockAckPolicy = match StaTxBlockAckPolicy::new(VALUES) {
+    Ok(policy) => policy,
+    Err(_) => panic!("the values are a policy"),
 };
 
 fn at(millis: u64) -> Instant {
@@ -38,7 +44,7 @@ fn response(dialog_token: u8, tid: u8, status: u16, window: u16) -> BlockAckActi
 
 /// An admitted association with data of `tid` and no agreement yet.
 pub(crate) fn negotiating(tid: WmmUserPriority) -> StaTxBlockAck {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(tid);
     tx
@@ -63,14 +69,9 @@ fn a_refused_response_owes_the_delba_of_its_own_tid() {
     assert_eq!(tx.poll(at(1), SendRoom::Free), None);
 }
 
-/// An originator of the tests' policy, before any association.
-pub(crate) fn unassociated() -> StaTxBlockAck {
-    StaTxBlockAck::new(POLICY).unwrap()
-}
-
 /// An admitted association whose TID 0 agreement is operational.
 pub(crate) fn operational() -> StaTxBlockAck {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
@@ -86,27 +87,34 @@ pub(crate) fn operational() -> StaTxBlockAck {
 
 #[test]
 fn a_policy_that_cannot_negotiate_is_refused() {
-    let invalid = |policy| StaTxBlockAck::new(policy).err();
+    let invalid = |values| StaTxBlockAckPolicy::new(values).err();
     assert!(matches!(
-        invalid(StaTxBlockAckPolicy {
+        invalid(StaTxBlockAckPolicyValues {
             window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<65>(
             ),
-            ..POLICY
+            ..VALUES
         }),
         Some(StaTxBlockAckPolicyError::Agreement(_))
     ));
     assert_eq!(
-        invalid(StaTxBlockAckPolicy {
+        invalid(StaTxBlockAckPolicyValues {
             inactivity: Duration::ZERO,
-            ..POLICY
+            ..VALUES
         }),
         Some(StaTxBlockAckPolicyError::ZeroInactivity)
+    );
+    assert_eq!(
+        invalid(StaTxBlockAckPolicyValues {
+            retry_members: oer_protocols_ieee80211_core_datapath::AggregateRetry { attempts: 0 },
+            ..VALUES
+        }),
+        Some(StaTxBlockAckPolicyError::NoMemberRetry)
     );
 }
 
 #[test]
 fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Refused);
     tx.traffic(WmmUserPriority::UP0);
     assert_eq!(
@@ -155,7 +163,7 @@ fn data_of_a_tid_negotiates_it_only_with_an_admitting_association() {
 
 #[test]
 fn an_unanswered_negotiation_retries_then_closes_its_tid() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(WmmUserPriority::UP0);
     let mut now = at(0);
@@ -195,7 +203,7 @@ fn an_unanswered_negotiation_retries_then_closes_its_tid() {
 
 #[test]
 fn a_request_that_did_not_leave_retries_after_the_interval() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(WmmUserPriority::UP1);
     assert_eq!(
@@ -218,7 +226,7 @@ fn a_request_that_did_not_leave_retries_after_the_interval() {
 
 #[test]
 fn only_due_work_makes_the_agreements_owe() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Admitted);
     assert!(!tx.may_owe(at(0)), "a new association owes nothing");
     tx.traffic(WmmUserPriority::UP2);
@@ -287,7 +295,7 @@ fn an_idle_agreement_ends_by_the_shorter_of_the_two_timeouts() {
 
 #[test]
 fn a_refusal_closes_the_tid_without_a_delba() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     tx.associate(BlockAckAdmission::Admitted);
     tx.traffic(WmmUserPriority::UP0);
     tx.poll(at(0), SendRoom::Free);
@@ -309,7 +317,7 @@ fn a_response_with_a_larger_window_is_an_acceptance() {
         let token = request.ask.dialog_token.value();
         assert!(tx.on_action(response(token, 0, 0, window), at(1)));
         if accepted {
-            assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Window(POLICY.window));
+            assert_eq!(tx.stands(WmmUserPriority::UP0), Told::Window(VALUES.window));
             assert_eq!(tx.poll(at(1), SendRoom::Free), None);
             continue;
         }
@@ -416,7 +424,7 @@ fn a_stale_response_changes_nothing() {
 
 #[test]
 fn traffic_changes_the_agreements_only_when_it_queues_a_negotiation() {
-    let mut tx = StaTxBlockAck::new(POLICY).unwrap();
+    let mut tx = StaTxBlockAck::new(&POLICY);
     assert!(
         !tx.traffic(WmmUserPriority::UP0),
         "before admission it changes nothing"

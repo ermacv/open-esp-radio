@@ -1,13 +1,20 @@
 use super::*;
 use crate::seq;
 
-const CONFIG: TxBlockAckConfig = TxBlockAckConfig {
-    tid: WmmUserPriority::UP7,
+const VALUES: TxBlockAckPolicyValues = TxBlockAckPolicyValues {
     window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<32>(),
-    timeout: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
     negotiation_timeout: Duration::from_micros(100_000),
-    amsdu: AmsduSupport::Supported,
+    retry: TxBlockAckRetry {
+        attempts: NonZeroU8::MIN,
+        interval: Duration::ZERO,
+    },
+    amsdu_tids: &[TID],
 };
+const POLICY: TxBlockAckPolicy = match TxBlockAckPolicy::new(VALUES) {
+    Ok(policy) => policy,
+    Err(_) => panic!("the values are a policy"),
+};
+const TID: WmmUserPriority = WmmUserPriority::UP7;
 
 fn at(micros: u64) -> Instant {
     Instant::from_micros(micros)
@@ -15,8 +22,8 @@ fn at(micros: u64) -> Instant {
 
 #[test]
 fn request_encoding_is_exact_and_bounded() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-    let request = session.begin(at(50)).unwrap();
+    let mut session = TxBlockAckSession::new(TID);
+    let request = session.begin(&POLICY, at(50)).unwrap();
     assert_eq!(request.ask.dialog_token.value(), 1);
     assert_eq!(request.alarm.deadline, at(100_050));
     assert_eq!(
@@ -27,9 +34,9 @@ fn request_encoding_is_exact_and_bounded() {
 
 #[test]
 fn a_deadline_past_the_time_range_refuses_the_negotiation() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
+    let mut session = TxBlockAckSession::new(TID);
     assert_eq!(
-        session.begin(at(u64::MAX - 1)),
+        session.begin(&POLICY, at(u64::MAX - 1)),
         Err(TxBlockAckError::DeadlineOverflow)
     );
     assert!(!session.is_awaiting());
@@ -37,17 +44,18 @@ fn a_deadline_past_the_time_range_refuses_the_negotiation() {
 
 #[test]
 fn a_zero_negotiation_timeout_is_refused() {
-    let config = TxBlockAckConfig {
+    let values = TxBlockAckPolicyValues {
         negotiation_timeout: Duration::ZERO,
-        ..CONFIG
+        ..VALUES
     };
-    assert_eq!(config.validate(), Err(TxBlockAckError::ZeroTimeout));
+    let refused = Err(TxBlockAckError::ZeroTimeout);
+    assert_eq!(TxBlockAckPolicy::new(values), refused);
 }
 
 #[test]
 fn matching_response_commits_only_the_static_window() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-    let request = session.begin(at(0)).unwrap();
+    let mut session = TxBlockAckSession::new(TID);
+    let request = session.begin(&POLICY, at(0)).unwrap();
     let response = [
         3,
         1,
@@ -66,7 +74,7 @@ fn matching_response_commits_only_the_static_window() {
         amsdu: AmsduSupport::Supported,
     };
     assert_eq!(
-        session.on_response(&response),
+        session.on_response(&POLICY, &response),
         Ok(TxBlockAckResponse::Operational(agreement))
     );
     assert_eq!(session.operational(), Some(agreement));
@@ -75,8 +83,8 @@ fn matching_response_commits_only_the_static_window() {
 
 #[test]
 fn matching_response_accepts_an_addba_extension_ie() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-    let request = session.begin(at(0)).unwrap();
+    let mut session = TxBlockAckSession::new(TID);
+    let request = session.begin(&POLICY, at(0)).unwrap();
     let response = [
         3,
         1,
@@ -92,16 +100,16 @@ fn matching_response_accepts_an_addba_extension_ie() {
         0,
     ];
     assert!(matches!(
-        session.on_response(&response),
+        session.on_response(&POLICY, &response),
         Ok(TxBlockAckResponse::Operational(_))
     ));
 }
 
 #[test]
 fn stale_alarm_cannot_cancel_a_new_generation() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-    let stale = session.begin(at(0)).unwrap().alarm;
-    let current = session.begin(at(10)).unwrap().alarm;
+    let mut session = TxBlockAckSession::new(TID);
+    let stale = session.begin(&POLICY, at(0)).unwrap().alarm;
+    let current = session.begin(&POLICY, at(10)).unwrap().alarm;
     assert_eq!(session.on_alarm(stale), TxBlockAckAlarmed::Stale);
     assert_eq!(session.on_alarm(current), TxBlockAckAlarmed::Cancelled);
     assert_eq!(session.operational(), None);
@@ -112,16 +120,19 @@ fn stale_alarm_cannot_cancel_a_new_generation() {
 #[test]
 fn a_larger_window_is_an_acceptance_of_ours() {
     let answer = |window: u16| {
-        let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-        let request = session.begin(at(0)).unwrap();
+        let mut session = TxBlockAckSession::new(TID);
+        let request = session.begin(&POLICY, at(0)).unwrap();
         let parameters = encode_ba_parameters(7, window, AmsduSupport::NotSupported).to_le_bytes();
         let token = request.ask.dialog_token.value();
-        session.on_response(&[3, 1, token, 0, 0, parameters[0], parameters[1], 0, 0])
+        session.on_response(
+            &POLICY,
+            &[3, 1, token, 0, 0, parameters[0], parameters[1], 0, 0],
+        )
     };
     let Ok(TxBlockAckResponse::Operational(agreement)) = answer(64) else {
         panic!("it is an acceptance");
     };
-    assert_eq!(agreement.window, CONFIG.window);
+    assert_eq!(agreement.window, VALUES.window);
     let Ok(TxBlockAckResponse::Operational(agreement)) = answer(2) else {
         panic!("it is an acceptance");
     };
@@ -132,12 +143,11 @@ fn a_larger_window_is_an_acceptance_of_ours() {
 #[test]
 fn a_window_wider_than_a_blockacks_bitmap_is_refused() {
     assert_eq!(
-        TxBlockAckConfig {
+        TxBlockAckPolicy::new(TxBlockAckPolicyValues {
             window: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<65>(
             ),
-            ..CONFIG
-        }
-        .validate(),
+            ..VALUES
+        }),
         Err(TxBlockAckError::InvalidWindow(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<65>()
         ))
@@ -146,11 +156,11 @@ fn a_window_wider_than_a_blockacks_bitmap_is_refused() {
 
 #[test]
 fn rejected_response_returns_to_idle_without_a_timer_retry() {
-    let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-    let request = session.begin(at(0)).unwrap();
+    let mut session = TxBlockAckSession::new(TID);
+    let request = session.begin(&POLICY, at(0)).unwrap();
     let response = [3, 1, request.ask.dialog_token.value(), 37, 0, 0, 0, 0, 0];
     assert_eq!(
-        session.on_response(&response),
+        session.on_response(&POLICY, &response),
         Ok(TxBlockAckResponse::Rejected(
             oer_protocols_ieee80211_wire::status::StatusCode::REQUEST_DECLINED
         ))
@@ -171,11 +181,13 @@ fn responses(count: usize) {
         count,
         32,
         |bytes| {
-            let mut session = TxBlockAckSession::new(CONFIG).unwrap();
-            let request = session.begin(at(0)).unwrap();
+            let mut session = TxBlockAckSession::new(TID);
+            let request = session.begin(&POLICY, at(0)).unwrap();
             assert_eq!(request.ask.dialog_token, DialogToken::new(1));
-            if let Ok(TxBlockAckResponse::Operational(agreement)) = session.on_response(bytes) {
-                assert!(agreement.window <= CONFIG.window);
+            if let Ok(TxBlockAckResponse::Operational(agreement)) =
+                session.on_response(&POLICY, bytes)
+            {
+                assert!(agreement.window <= VALUES.window);
                 assert_eq!(session.operational(), Some(agreement));
             }
         },

@@ -220,9 +220,9 @@ Module map:
   whether the association admits agreements. Only those of a transmit agreement are the
   station's: the data engine takes the others and answers them;
 - `machine::tx_block_ack`: the station's transmit agreements
-  (`StaTxBlockAck`), one `TxBlockAckOriginator` of the eight TIDs that the
-  composition builds from its `StaTxBlockAckPolicy` and hands over in
-  `StaConfig::tx_block_ack` (`None` negotiates nothing). Each association
+  (`StaTxBlockAck`), one `TxBlockAckOriginator` of the eight TIDs, which the station makes in a
+  place of its own. The composition lends the policy, a `&'static StaTxBlockAckPolicy` that is checked where it is
+  made, in `StaConfig::tx_block_ack` (`None` negotiates nothing), and the agreements read it there. Each association
   starts it afresh and admits agreements only with an HT access point of a
   QoS BSS. Data of a TID (`Station::tx_traffic`) queues that TID's
   negotiation; the station asks its engine to negotiate (`StationCommand::Ask`), which writes the

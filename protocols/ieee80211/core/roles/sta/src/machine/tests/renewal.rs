@@ -358,8 +358,7 @@ fn a_delba_in_the_midst_of_a_renewal_is_followed_at_once() {
     use oer_protocols_ieee80211_wire::block_ack::frame::{DelbaInitiator, encode_delba};
     installed(|mint| {
         let (mut world, _) = wpa2_connected::<2>(mint);
-        world.station.config.tx_block_ack =
-            Some(crate::machine::tx_block_ack::tests::operational());
+        world.makes_agreements(crate::machine::tx_block_ack::tests::operational());
         let State::Connected(connected) = &mut world.station.state else {
             panic!("the world is connected");
         };

@@ -1022,6 +1022,11 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             })
     }
 
+    /// The station's transmit agreements stand as `tx` has them.
+    fn makes_agreements(&mut self, tx: StaTxBlockAck) {
+        self.station.tx_agreements = Some(Occupied::fill(leaked(), tx));
+    }
+
     /// One command of the station's: the world records it, and holds a frame until its end.
     fn commanded(&mut self, now: Instant, command: StationCommand<(), Block, Caps>) {
         let end = match command {
