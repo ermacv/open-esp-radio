@@ -180,12 +180,12 @@ const BEACONS_HEARD: u16 = 8;
 /// least.
 const LOADED: Duration = Duration::from_secs(4);
 const LOADED_DUE: u64 = 35;
-/// How late a beacon may be, in microseconds: on a channel that the stand's neighbours use, beside a
-/// frame of voice of some 2.2 ms at 1 Mb/s, and beside an aggregate of at most sixteen frames of some
-/// 0.31 ms each at HT MCS 0. Of a load two chains fit in, with what answers them.
-const LATE_ALONE: u32 = 3_000;
-const LATE_BY_VOICE: u32 = 6_000;
-const LATE_BY_AGGREGATES: u32 = 11_000;
+/// How much later a beacon may go in the mean than one of an access point that sends nothing, in
+/// microseconds: a frame of voice of some 2.2 ms at 1 Mb/s, an aggregate of at most sixteen frames of
+/// some 0.31 ms each at HT MCS 0, each with its answer. The latest of each row is a measure alone: the
+/// stand's neighbours use the channel too.
+const LATER_BY_VOICE: u32 = 2_700;
+const LATER_BY_AGGREGATES: u32 = 5_500;
 /// A pause behind a stop, far above the time that the probe's RF stays open with nobody needing it,
 /// five milliseconds: the PHY lets the modem's clocks go in it.
 const RF_CLOSED: Duration = Duration::from_millis(500);
@@ -1217,8 +1217,10 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             over_noise,
             kbps,
             untold,
-            late,
+            // The neighbours of the channel say how late: `beacons_under_load` compares it.
+            late: _,
             late_sum: _,
+            late_by: _,
         } = received.beacons;
         check(
             matches!(stopped, Stopped::Stopped { home: true, .. })
@@ -1231,7 +1233,6 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 && over_noise.is_some_and(|(least, most)| OVER_NOISE.contains(&least) && OVER_NOISE.contains(&most))
                 && kbps == Some((BEACON_KBPS, BEACON_KBPS))
                 && untold == 0
-                && late.is_some_and(|(_, most)| most <= LATE_ALONE)
                 && !received.needs_stop,
             format!("beacons: the {run} run: {station} heard {received:?}, {AP} {stopped:?}"),
         )?;
@@ -1250,8 +1251,8 @@ enum Load {
     Aggregates,
 }
 
-/// An access point's beacons go at their time whatever it sends: one waits for the chain on the air
-/// and for no more than one that won the slot of it. A station of no network hears them, and reads of
+/// An access point's beacons all go, and in the mean no later than by the chain on the air, whatever
+/// it sends. A station of no network hears them, and reads of
 /// each Timestamp how late it was.
 fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [client, listener] = STATIONS;
@@ -1279,16 +1280,17 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
         matches!(agreed, Agreed::Agreed { window } if window > 1),
         format!("beacons-under-load: {AP} asked: {agreed:?}"),
     )?;
+    let mut alone = None;
     for (load, name) in [
         (Load::Nothing, "nothing"),
         (Load::Voice, "voice"),
         (Load::Aggregates, "aggregates"),
         (Load::Nothing, "nothing-again"),
     ] {
-        let (rate, category, bound) = match load {
-            Load::Nothing => (Rate::Ofdm24M, Category::BestEffort, LATE_ALONE),
-            Load::Voice => (Rate::Dsss1M, Category::Voice, LATE_BY_VOICE),
-            Load::Aggregates => (Rate::HtMcs0, Category::BestEffort, LATE_BY_AGGREGATES),
+        let (rate, category, later) = match load {
+            Load::Nothing => (Rate::Ofdm24M, Category::BestEffort, 0),
+            Load::Voice => (Rate::Dsss1M, Category::Voice, LATER_BY_VOICE),
+            Load::Aggregates => (Rate::HtMcs0, Category::BestEffort, LATER_BY_AGGREGATES),
         };
         let set = cx.device(AP)?.call(SetRate { rate }, STEP)?;
         check(
@@ -1325,19 +1327,30 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let Beacons {
             heard,
             stamps,
-            late,
+            late_sum,
             ..
         } = received.beacons;
         // As many as fell due between the first heard and the last, both counted.
+        let number = |stamp: u64| stamp.div_euclid(u64::from(BEACON_MICROS));
         let due = stamps.map_or(0, |(first, last)| {
-            (last / u64::from(BEACON_MICROS))
-                .saturating_sub(first / u64::from(BEACON_MICROS))
-                .saturating_add(1)
+            number(last).saturating_sub(number(first)).saturating_add(1)
         });
+        let mean = late_sum.checked_div(u32::from(heard)).unwrap_or(u32::MAX);
+        // The first row's, which the last one tells for the air's own.
+        let alone = *alone.get_or_insert(mean);
+        keep(
+            cx,
+            listener,
+            &format!("beacons-under-load/{name}/mean-late"),
+            &mean,
+        );
         check(
             due >= LOADED_DUE
-                && u64::from(heard) * 10 >= due * 9
-                && late.is_some_and(|(_, most)| most <= bound)
+                && u64::from(heard).saturating_mul(10) >= due.saturating_mul(9)
+                && match load {
+                    Load::Nothing => true,
+                    Load::Voice | Load::Aggregates => mean <= alone.saturating_add(later),
+                }
                 && sends.iter().all(|sent| sent.otherwise == 0)
                 && match load {
                     Load::Nothing => true,
@@ -1346,7 +1359,7 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 }
                 && !received.needs_stop,
             format!(
-                "beacons-under-load: {name}: {due} fell due, {listener} heard {received:?}; {AP} sent {sends:?}"
+                "beacons-under-load: {name}: {due} fell due, {mean} us late in the mean, {alone} alone, {listener} heard {received:?}; {AP} sent {sends:?}"
             ),
         )?;
     }

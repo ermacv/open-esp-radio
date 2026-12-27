@@ -33,6 +33,7 @@ fn the_longest_answer_fits_one_frame() {
             stamps: Some((u64::MAX, u64::MAX)),
             late: Some((u32::MAX, u32::MAX)),
             late_sum: u32::MAX,
+            late_by: [u16::MAX; 12],
             over_noise: Some((i8::MIN, i8::MAX)),
             kbps: Some((u32::MAX, u32::MAX)),
             untold: u16::MAX,
@@ -73,6 +74,7 @@ fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
             stamps: Some((7, 12)),
             late: Some((7, 12)),
             late_sum: 28,
+            late_by: [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             over_noise: Some((38, 43)),
             kbps: Some((40, 43)),
             untold: 1,
@@ -82,6 +84,10 @@ fn a_beacon_has_risen_when_its_timestamp_is_above_the_last_ones() {
     let due = u64::from(BEACON_MICROS);
     let late = heard(&[30, due + 4, 9 * due + 200]);
     assert_eq!((late.late, late.late_sum), (Some((4, 200)), 234));
+    assert_eq!(
+        heard(&[999, due + 1_000, 9 * due + 50_000]).late_by,
+        [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+    );
     // A TSF that stands still.
     assert_eq!(heard(&[0, 0, 0]).risen, 0);
     assert_eq!(heard(&[]), Beacons::default());

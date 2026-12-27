@@ -629,6 +629,9 @@ pub struct Beacons {
     /// and the most, and the sum of all. An access point's clock begins with a beacon due.
     pub late: Option<(u32, u32)>,
     pub late_sum: u32,
+    /// How many were late by less than one millisecond, by one to two, and so on; the last of all that
+    /// were later.
+    pub late_by: [u16; 12],
     /// The least and the most signal over the noise that the port said of one, in dB.
     pub over_noise: Option<(i8, i8)>,
     /// The least and the most rate that it said of one, in kb/s.
@@ -645,6 +648,7 @@ impl Beacons {
         stamps: None,
         late: None,
         late_sum: 0,
+        late_by: [0; 12],
         over_noise: None,
         kbps: None,
         untold: 0,
@@ -659,9 +663,16 @@ impl Beacons {
         }
         self.heard = self.heard.saturating_add(1);
         // Less than the interval, so it fits.
-        let late = u32::try_from(micros % u64::from(BEACON_MICROS)).unwrap_or(u32::MAX);
+        let late =
+            u32::try_from(micros.rem_euclid(const { BEACON_MICROS as u64 })).unwrap_or(u32::MAX);
         self.late = Some(widened(self.late, late));
         self.late_sum = self.late_sum.saturating_add(late);
+        // The place of its millisecond, or the last one.
+        let whole = usize::try_from(late / 1_000).unwrap_or(usize::MAX);
+        let last = const { Self::NONE.late_by.len() - 1 };
+        if let Some(count) = self.late_by.get_mut(whole.min(last)) {
+            *count = count.saturating_add(1);
+        }
         self.stamps = Some(match self.stamps {
             None => (micros, micros),
             Some((first, last)) => {
