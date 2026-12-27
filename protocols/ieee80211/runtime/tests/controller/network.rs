@@ -10,9 +10,14 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Channel;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+use oer_protocols_ieee80211_core_security_rsn::sae::SaePassword;
+use oer_protocols_ieee80211_core_security_rsn::sae::computation::SaeCredential;
+use oer_protocols_ieee80211_core_security_rsn::sae::token::{SaeTokenDerivation, SaeTokenProgress};
 use oer_protocols_ieee80211_core_security_rsn::{Pmk, PtkContext};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
+
+use crate::ether::End;
 
 pub const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 pub const BSSID: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -31,6 +36,8 @@ pub enum Network {
     /// WPA2 with a key that both sides have: a link stands as the handshake's last message was
     /// delivered, which an end of the station's lane says.
     Wpa2,
+    /// WPA3, of a radio of ours alone: this network has none.
+    Wpa3,
 }
 
 /// The Message 1 that the access point says next.
@@ -39,7 +46,7 @@ struct Due {
     left: u8,
 }
 
-/// The access point.
+/// The access point, or another radio.
 pub struct Air {
     pub is: Network,
     /// It is on the air.
@@ -53,10 +60,12 @@ pub struct Air {
     pub said: u8,
     /// What our own access point sent ([`Self::answered`]).
     pub sent: Vec<(u8, u8)>,
+    /// The air that another radio of ours is on, in place of this network.
+    pub ether: Option<End>,
 }
 
 impl Air {
-    pub const fn new(is: Network, spacing: Duration) -> Self {
+    pub fn new(is: Network, spacing: Duration) -> Self {
         Self {
             is,
             there: true,
@@ -65,7 +74,22 @@ impl Air {
             message1: None,
             said: 0,
             sent: Vec::new(),
+            ether: None,
         }
+    }
+
+    /// The same, or the air with another radio of ours.
+    pub fn over(self, ether: Option<End>) -> Self {
+        Self { ether, ..self }
+    }
+
+    /// `mpdu` went on `on` at `now`: whether another radio of ours is to hear it.
+    pub fn goes(&self, now: Instant, on: Channel, mpdu: &[u8]) -> bool {
+        let Some(end) = &self.ether else {
+            return false;
+        };
+        end.sends(now, on, mpdu);
+        true
     }
 
     /// What it answers to a frame of the station's that went `on` a channel at `now`.
@@ -261,5 +285,17 @@ pub mod client {
 
     pub fn leaves(from: u8) -> Vec<u8> {
         frame([0xa0, 0], from, &[8, 0])
+    }
+}
+
+/// The password's credential for [`SSID`], derived once.
+pub fn credential() -> SaeCredential {
+    let password = SaePassword::new(b"a long password").unwrap();
+    let mut derivation = SaeTokenDerivation::new(SSID, &password, None);
+    loop {
+        let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());
+        if let SaeTokenProgress::Derived(token) = derivation.completed(completion).unwrap() {
+            return SaeCredential { password, token };
+        }
     }
 }

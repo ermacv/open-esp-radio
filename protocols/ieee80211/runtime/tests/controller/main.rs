@@ -10,6 +10,7 @@
 mod passes;
 mod both;
 mod engine;
+mod ether;
 mod network;
 mod own;
 mod rules;
@@ -28,9 +29,10 @@ use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
 
 use both::OWN_ON;
+use ether::Trouble;
 use network::{NETWORK_ON, Network, REPEATS};
 use rules::Seen;
-use stand::{Act, BEHIND_A_LINK, By, Do, Own, Pace, Plan, Shown, Told, ms, retry, shows};
+use stand::{Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, Shown, Told, ms, retry, shows};
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
 /// More than the failures that a search makes: each spends one attempt.
@@ -58,6 +60,8 @@ fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
             network: Network::Open,
             spacing: Duration::ZERO,
             late: Duration::ZERO,
+            ether: None,
+            silence: FOREVER,
         })
     };
     let is = |shown: &Shown| {
@@ -309,6 +313,8 @@ fn holds(script: &[Do], (by, network, pace): (By, Network, Pace), cuts: &[(usize
         network,
         spacing: Duration::ZERO,
         late: Duration::ZERO,
+        ether: None,
+        silence: FOREVER,
     });
     let retired = shown.told.contains(&Told::Retired);
     let is = (retired, shown.linked, shown.on);
@@ -447,6 +453,8 @@ fn a_message1_in_front_of_the_link_is_the_only_one() {
             network: Network::Wpa2,
             spacing,
             late,
+            ether: None,
+            silence: FOREVER,
         });
         assert_eq!(shown.told, [Told::Linked]);
         assert_eq!(shown.said, 1, "{spacing:?} {late:?}");
@@ -465,6 +473,8 @@ fn both_show(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
         network: Network::Open,
         spacing: Duration::ZERO,
         late: Duration::ZERO,
+        ether: None,
+        silence: FOREVER,
     })
 }
 
@@ -573,6 +583,8 @@ fn own_shows(script: &[Do]) -> Shown {
         network: Network::Open,
         spacing: Duration::ZERO,
         late: Duration::ZERO,
+        ether: None,
+        silence: FOREVER,
     };
     let [alone, both] = [own::shows, both::shows].map(|shows| shows(&plan));
     let is = |shown: &Shown| {
@@ -676,6 +688,8 @@ fn every_place_over_both_comes_to_rest() {
                     network: Network::Open,
                     spacing: Duration::ZERO,
                     late: Duration::ZERO,
+                    ether: None,
+                    silence: FOREVER,
                 });
                 let is = (shown.linked, shown.serves, shown.on);
                 assert_eq!(
@@ -721,6 +735,8 @@ fn every_move_that_comes_to_nothing_comes_to_rest() {
                         network,
                         spacing: Duration::ZERO,
                         late: Duration::ZERO,
+                        ether: None,
+                        silence: FOREVER,
                     });
                     assert!(shown.linked && shown.on, "{by:?} {cuts:?} {:?}", shown.told);
                     shown
@@ -740,6 +756,217 @@ fn every_move_that_comes_to_nothing_comes_to_rest() {
         seen.leaves > 0 && seen.stayed > 0 && seen.lost > 0,
         "{seen:?}"
     );
+}
+
+/// The station joins, stays a while and leaves.
+const JOINS: &[Do] = &[Do::Connect, Do::Waits(20_000), Do::Disconnect];
+/// Our network is there all the while.
+const SERVES: &[Do] = &[Do::Start, Do::Waits(25_000)];
+
+/// Our station by the script `joins` and our access point by `serves` over one air, with `trouble` of one frame:
+/// what each showed, and how many frames went.
+fn meeting(
+    network: Network,
+    (joins, serves): (&[Do], &[Do]),
+    trouble: Option<(usize, Trouble)>,
+) -> (Shown, Shown, usize) {
+    // A network that is stopped is gone for longer than any number of attempts.
+    let policy = if serves.contains(&Do::Stop) {
+        &ENDLESS
+    } else {
+        &ENOUGH
+    };
+    fn plan<'p>(
+        network: Network,
+        policy: &'static RetryPolicy,
+        script: &'p [Do],
+        ether: ether::End,
+    ) -> Plan<'p> {
+        Plan {
+            by: By::Engine,
+            script,
+            policy,
+            cuts: &[],
+            pace: Pace::Whole,
+            network,
+            spacing: Duration::ZERO,
+            late: Duration::ZERO,
+            ether: Some(ether),
+            silence: FOREVER,
+        }
+    }
+    ether::meet(
+        trouble,
+        async |end| both::lives(&plan(network, policy, joins, end)).await,
+        async |end| own::lives(&plan(network, policy, serves, end)).await,
+    )
+}
+
+const NETWORKS: [Network; 3] = [Network::Open, Network::Wpa2, Network::Wpa3];
+
+/// The station finds our network, is linked and leaves again, and the network hears of each: open, with WPA2 and
+/// with WPA3, whose handshakes and keys are computed on both sides.
+#[test]
+fn our_station_meets_our_access_point() {
+    for network in NETWORKS {
+        let (station, own, _) = meeting(network, (JOINS, SERVES), None);
+        let expected = [Told::Linked, Told::Disconnected];
+        assert_eq!(station.told, expected, "{network:?} {:?}", own.told);
+        let expected = [Own::Serves(NETWORK_ON), Own::Joined(1), Own::Left(1)].map(Told::Own);
+        assert_eq!(own.told, expected, "{network:?}");
+    }
+}
+
+/// The station's port needs a stop under its link: it is linked again by its policy, and the network takes it
+/// for the same client. With WPA3 that one is asked first whether its old keys are gone.
+#[test]
+fn a_station_whose_port_stopped_comes_back_to_our_network() {
+    for network in NETWORKS {
+        let joins = [Do::Connect, Do::Stops, Do::Waits(20_000)];
+        let (station, own, _) = meeting(network, (&joins, SERVES), None);
+        let interrupted = Told::Interrupted {
+            after: BEHIND_A_LINK,
+        };
+        assert_eq!(
+            station.told,
+            [Told::Linked, interrupted, Told::LinkedAgain],
+            "{network:?}"
+        );
+        assert!(station.linked, "{network:?}");
+        let joined = |told: &&Told| **told == Told::Own(Own::Joined(1));
+        assert_eq!(
+            own.told.iter().filter(joined).count(),
+            2,
+            "{network:?} {:?}",
+            own.told
+        );
+    }
+}
+
+/// Our network is stopped and started: its client hears that it goes, and is linked again to the next one.
+#[test]
+fn a_station_comes_back_to_a_network_that_was_started_again() {
+    for network in NETWORKS {
+        let serves = [
+            Do::Start,
+            Do::Waits(3_000),
+            Do::Stop,
+            Do::Start,
+            Do::Waits(15_000),
+        ];
+        let joins = [Do::Connect, Do::Waits(18_000)];
+        let (station, own, _) = meeting(network, (&joins, &serves), None);
+        let [linked, .., again] = &station.told[..] else {
+            panic!("{network:?} {station:?}");
+        };
+        assert_eq!(
+            (linked, again),
+            (&Told::Linked, &Told::LinkedAgain),
+            "{network:?}"
+        );
+        let serves = Own::Serves(NETWORK_ON);
+        let expected = [
+            serves,
+            Own::Joined(1),
+            Own::Left(1),
+            Own::Stopped,
+            serves,
+            Own::Joined(1),
+        ];
+        assert_eq!(own.told, expected.map(Told::Own), "{network:?}");
+    }
+}
+
+/// One frame of either side is lost behind its acknowledgement, heard twice, or late behind the others. The
+/// station is linked all the same, by its attempts and those of the handshake, and the network hears that it
+/// leaves, but where that word is the lost one. It stands before `longest`: who waits for the frame asks or
+/// says again, and nobody waits for the other's patience to end.
+fn every_frame_in_trouble(network: Network, longest: Duration) {
+    let shows = |trouble| meeting(network, (JOINS, SERVES), trouble);
+    let (undisturbed, _, frames) = shows(None);
+    assert!(frames > 4, "{frames}");
+    let mut later = 0;
+    for which in 0..frames {
+        for trouble in [Trouble::Lost, Trouble::Twice, Trouble::Late(ms(30))] {
+            let (station, own, _) = shows(Some((which, trouble)));
+            let why = std::format!("{network:?} {which} {trouble:?} {station:?} {own:?}");
+            assert_eq!(station.told, [Told::Linked, Told::Disconnected], "{why}");
+            assert!(station.at[0].is_shorter_than(longest), "{why}");
+            later += usize::from(undisturbed.at[0].is_shorter_than(station.at[0]));
+            let farewell = which + 1 == frames && trouble == Trouble::Lost;
+            let last = if farewell {
+                Own::Joined(1)
+            } else {
+                Own::Left(1)
+            };
+            assert_eq!(own.told.last(), Some(&Told::Own(last)), "{why}");
+        }
+    }
+    assert!(later > frames, "a frame in trouble costs time: {later}");
+}
+
+#[test]
+fn a_frame_in_trouble_keeps_no_station_from_an_open_network() {
+    // An Authentication's answer is waited for half a second.
+    every_frame_in_trouble(Network::Open, ms(700));
+}
+
+#[test]
+fn a_frame_in_trouble_keeps_no_station_from_a_wpa2_network() {
+    // A Message 1 that was acknowledged is said again behind a second.
+    every_frame_in_trouble(Network::Wpa2, ms(1_100));
+}
+
+#[test]
+fn a_frame_in_trouble_keeps_no_station_from_a_wpa3_network() {
+    // A Commit's answer is waited for four seconds.
+    every_frame_in_trouble(Network::Wpa3, ms(4_200));
+}
+
+/// Our network gives its channel up for a station that lost its own by silence and does not find it: it stops,
+/// the station looks everywhere, and it runs again whether that one found its network or not.
+#[test]
+fn our_network_gives_way_to_a_station_that_lost_its_own() {
+    let plan = |script| Plan {
+        by: By::Engine,
+        script,
+        policy: &ENDLESS,
+        cuts: &[],
+        pace: Pace::Whole,
+        network: Network::Open,
+        spacing: Duration::ZERO,
+        late: Duration::ZERO,
+        ether: None,
+        silence: ms(3_000),
+    };
+    // Each time the policy's half minute behind the loss, and behind a search that found nothing.
+    let gone = [Do::Both, Do::Network(false), Do::Waits(70_000)];
+    let shown = both::shows(&plan(&gone));
+    let interrupted = Told::Interrupted {
+        after: BEHIND_A_LINK,
+    };
+    let [serves, gives, again] = [
+        Own::Serves(NETWORK_ON),
+        Own::GivesWay,
+        Own::ServesAgain(NETWORK_ON),
+    ]
+    .map(Told::Own);
+    let once = [Told::Linked, serves, interrupted, gives, again];
+    assert_eq!(shown.told, [&once[..], &[gives, again]].concat());
+    assert!(shown.serves && !shown.linked);
+    let search = Duration::from_secs(30);
+    assert!(!shown.at[3].is_shorter_than(shown.at[2].saturating_add(search)));
+    // The network is there again, and ours runs beside the link.
+    let back = [
+        Do::Both,
+        Do::Network(false),
+        Do::Waits(45_000),
+        Do::Network(true),
+        Do::Waits(20_000),
+    ];
+    let shown = both::shows(&plan(&back));
+    assert_eq!(shown.told, [&once[..], &[Told::LinkedAgain]].concat());
+    assert!(shown.serves && shown.linked);
 }
 
 /// The same with every second place.

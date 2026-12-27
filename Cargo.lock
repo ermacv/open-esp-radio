@@ -3468,6 +3468,7 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
+ "oer-portable-crypto-software-curve",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
