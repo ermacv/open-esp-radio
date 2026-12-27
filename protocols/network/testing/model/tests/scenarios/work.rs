@@ -238,14 +238,14 @@ impl std::fmt::Display for Thousandths {
 }
 
 /// Run the load for [`RUN`] on a medium where a frame costs
-/// `micros_per_frame` of air, and count its work.
-fn load(micros_per_frame: u32) -> Account {
-    with_local_network(|right| load_on(right, micros_per_frame))
+/// `each` of air, and count its work.
+fn load(each: Duration) -> Account {
+    with_local_network(|right| load_on(right, each))
 }
 
-fn load_on<B: Brand>(right: NetworkClaim<B>, micros_per_frame: u32) -> Account {
-    let mut spec = peer(1, 0);
-    spec.overhead_micros = micros_per_frame;
+fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
+    let mut spec = peer(1, Duration::ZERO);
+    spec.overhead = each;
     let medium = Medium::new(
         Eui48::new(LOCAL),
         Ipv4Address::new(OUR_IP),
@@ -304,7 +304,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, micros_per_frame: u32) -> Account {
         }),
     )];
     run_tasks(clock, &medium, tasks, script);
-    let carried = medium.spent().iter().map(|peer| peer.frames).sum();
+    let carried = medium.carried().iter().sum();
     let work = Account {
         moved: *moved.borrow(),
         asked: *asked.borrow(),
@@ -318,7 +318,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, micros_per_frame: u32) -> Account {
 /// Frames the port takes per microsecond of the medium's air: so fast that
 /// the service, never the air, is what bounds the load, as on a hart it
 /// saturates.
-const FREE_AIR: u32 = 1;
+const FREE_AIR: Duration = Duration::from_micros(1);
 
 #[test]
 fn an_unpaced_load_takes_each_frame_once_and_walks_one_place_for_it() {

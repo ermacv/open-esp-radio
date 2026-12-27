@@ -4,8 +4,8 @@ One shared medium with several peers, for checking the network's transmit path o
 the host. No product package depends on it.
 
 `Medium` is a port and the radio's view of its peers at once: a frame holds the air
-for a time set by its peer's rate and retries, one frame at a time, and the medium
-counts what it cost. A peer can sleep, and the port can be without a buffer. It knows no scheduler, and it answers ARP so the real stack resolves its peers.
+for a time set by its peer's rate, one frame at a time, and the medium counts the
+frames each peer had. A peer can sleep, and the port can be without a buffer. It knows no scheduler, and it answers ARP so the real stack resolves its peers.
 A buffer is free again once its frame landed. `Medium::batch` frees those of that many landed
 frames at once, or fewer once the air is idle: a Block Ack's, without modelling the aggregate's
 air.
@@ -13,7 +13,7 @@ air.
 The scenarios in `tests/` run the real sockets, service and core, and judge by
 what the medium counted, which the service never sees.
 
-It models one radio's air: rates and retries are fixed per peer, and it has no
+It models one radio's air: rates are fixed per peer, and it has no
 loss, aggregated air, collisions or other stations' traffic. Its scenarios check
 ownership and the service's progress, not claims about real air.
 

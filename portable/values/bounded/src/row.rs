@@ -65,23 +65,6 @@ impl<'a, T> Row<'a, T> {
         }
     }
 
-    /// The entry `at` places from the first, if there are so many.
-    #[must_use]
-    pub fn get(&self, at: usize) -> Option<&T> {
-        match at.checked_sub(1) {
-            Some(at) => self.rest.get(at),
-            None => Some(self.first),
-        }
-    }
-
-    /// The same, to change.
-    pub fn get_mut(&mut self, at: usize) -> Option<&mut T> {
-        match at.checked_sub(1) {
-            Some(at) => self.rest.get_mut(at),
-            None => Some(self.first),
-        }
-    }
-
     /// The index of the entry `at` places from the first, if there are so many.
     #[must_use]
     pub fn index(&self, at: usize) -> Option<RowIndex> {
@@ -195,15 +178,10 @@ mod tests {
         assert!(row.iter().eq(&[3, 5, 7]));
         for (at, (index, entry)) in row.indexed().enumerate() {
             assert!(core::ptr::eq(row.entry(index), entry));
-            assert!(core::ptr::eq(row.get(at).unwrap(), entry));
             assert_eq!(row.index(at), Some(index));
             assert_eq!(row.before(index), at);
         }
-        assert_eq!(row.get(3), None);
         assert_eq!(row.index(3), None);
-        assert_eq!(row.get_mut(3), None);
-        assert_eq!(row.get_mut(2), Some(&mut 7));
-        assert_eq!(row.get_mut(0), Some(&mut 3));
         let [_, second, _] = [(); 3].map({
             let mut all = row.indexed();
             move |()| all.next().unwrap().0
