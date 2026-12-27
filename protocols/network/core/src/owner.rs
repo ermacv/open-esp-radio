@@ -670,6 +670,16 @@ impl<
         &mut self.pool
     }
 
+    /// See [`Core::begun`].
+    #[cfg(test)]
+    pub(crate) fn begun(&self) -> impl core::fmt::Debug + '_
+    where
+        B: core::fmt::Debug,
+        T: core::fmt::Debug,
+    {
+        self.core.begun()
+    }
+
     /// See [`Core::ends`].
     pub fn ends(&mut self) {
         self.core.ends(&mut self.pool);
