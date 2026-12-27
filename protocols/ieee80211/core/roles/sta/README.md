@@ -81,11 +81,12 @@ The station's security policy lives in `security.rs`: `StaSecurityPolicy`
 names what one request admits, `matches_security` admits a scanned BSS for
 one exact mode and `select_association_rsn` chooses the AKM and management
 protection; `personal_rsn` chooses the RSN capabilities (SPP A-MSDU capable,
-MFPC under management protection, MFPR where the policy takes SAE alone, the RSNXE with SPP A-MSDU
-capable and under SAE hash to element, the group management cipher where the access point names it), whose
+MFPC under management protection, MFPR where the policy takes SAE alone, the RSNXE where it says
+something, the group management cipher where the access point names it), whose
 RSN element and RSNXE `oer-protocols-ieee80211-wire` encodes (`station::SelectedRsn::rsn`).
 SPP A-MSDUs are agreed where the access point shows them in its RSNXE (IEEE Std 802.11-2024, 9.4.2.240,
-10.11) or in its RSN Capabilities, as the edition of 2020 has it: the station shows them in both.
+10.11) or in its RSN Capabilities, as the edition of 2020 has it. The station shows them in the old place to
+everybody, and in its RSNXE to an access point that does so itself (`SppOffer`).
 The scan table keeps each observation's signal level (`None` when the
 receiver reported none, ranked below every known level) and its primary channel, with its band,
 beside its decoded `ScanRecord` (`scan::BssObservation`). A frame whose DS Parameter Set names no

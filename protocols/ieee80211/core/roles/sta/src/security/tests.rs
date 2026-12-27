@@ -12,17 +12,17 @@ use oer_protocols_ieee80211_wire::security::{
 /// value.
 const MFPR: u16 = 1 << 6;
 const MFPC: u16 = 1 << 7;
-/// The station's RSNXE without SAE, and with it.
-const SPP_RSNXE: [u8; 4] = [244, 2, 0x01, 0x40];
-const SAE_RSNXE: [u8; 4] = [244, 2, 0x21, 0x40];
+/// The station's RSNXE under SAE.
+const SAE_RSNXE: [u8; 3] = [244, 1, 0x20];
 
 const BSSID: [u8; 6] = [0x30, 0x05, 0x5c, 0x11, 0x22, 0x33];
 const SELECTED_RSN_IE_LEN: usize = 22;
 /// The RSN element, a PMKID list naming one PMKID and the RSNXE.
-const SELECTED_SECURITY_IES_CAPACITY: usize = SELECTED_RSN_IE_LEN + 18 + 4;
+const SELECTED_SECURITY_IES_CAPACITY: usize = SELECTED_RSN_IE_LEN + 18 + 3;
 
 /// SPP is agreed with an access point that shows it in its RSN Capabilities, as the edition of 2020
-/// has it, in its RSNXE, as that of 2024 has, or in both. Ours shows it in both always.
+/// has it, in its RSNXE, as that of 2024 has, or in both. Ours shows it in the old
+/// place always, and in its RSNXE to one that does so: under a PSK no other one sees an RSNXE.
 #[test]
 fn spp_is_agreed_wherever_the_access_point_shows_it() {
     use oer_protocols_ieee80211_wire::security::AssociationSecurity;
@@ -30,25 +30,40 @@ fn spp_is_agreed_wherever_the_access_point_shows_it() {
     const OLD: u16 = 1 << 10;
     const RESERVED: u16 = 1 << 11;
     let nothing: &[u8] = &[];
-    for (capabilities, rsnxe, expected) in [
-        (0, nothing, Spp::NotNegotiated),
-        (0, &[244, 1, 0x20], Spp::NotNegotiated),
-        (0, &[244, 2, 0x21, 0], Spp::NotNegotiated),
-        (RESERVED, nothing, Spp::NotNegotiated),
-        (OLD, nothing, Spp::Negotiated),
-        (OLD | RESERVED, nothing, Spp::Negotiated),
-        (0, &[244, 2, 0x01, 0x40], Spp::Negotiated),
-        (OLD, &[244, 2, 0x21, 0x40], Spp::Negotiated),
+    let ours: &[u8] = &[244, 2, 0x01, 0x40];
+    for (capabilities, rsnxe, expected, shows) in [
+        (0, nothing, Spp::NotNegotiated, nothing),
+        (0, &[244, 1, 0x20], Spp::NotNegotiated, nothing),
+        (0, &[244, 2, 0x21, 0], Spp::NotNegotiated, nothing),
+        (RESERVED, nothing, Spp::NotNegotiated, nothing),
+        (OLD, nothing, Spp::Negotiated, nothing),
+        (OLD | RESERVED, nothing, Spp::Negotiated, nothing),
+        (OLD, &[244, 1, 0x20], Spp::Negotiated, nothing),
+        (0, &[244, 2, 0x01, 0x40], Spp::Negotiated, ours),
+        (OLD, &[244, 2, 0x21, 0x40], Spp::Negotiated, ours),
     ] {
-        let mut record = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], capabilities);
-        record.set_rsnxe(rsnxe).unwrap();
-        let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa2Personal).unwrap();
-        let AssociationSecurity::Rsn(association) = selected.security() else {
-            panic!("personal association");
-        };
-        assert_eq!(association.spp, expected, "{capabilities:#x} {rsnxe:?}");
-        assert_eq!(&selected.as_bytes()[20..22], &[0, 4]);
-        assert_eq!(&selected.as_bytes()[22..], &SPP_RSNXE);
+        // Under SAE the RSNXE is there for hash to element, and has SPP by the same rule.
+        for (akm, policy, h2e) in [
+            (2, StaSecurityPolicy::Wpa2Personal, 0),
+            (8, StaSecurityPolicy::Wpa3Personal, 0x20),
+        ] {
+            let protection = if akm == 8 { MFPC } else { 0 };
+            let of = [0, 0x0f, 0xac, akm];
+            let mut record = access_point_with_rsn(&[of], capabilities | protection);
+            record.set_rsnxe(rsnxe).unwrap();
+            let selected = select_association_rsn(&record, policy).unwrap();
+            let AssociationSecurity::Rsn(association) = selected.security() else {
+                panic!("personal association");
+            };
+            assert_eq!(association.spp, expected, "{capabilities:#x} {rsnxe:?}");
+            assert_eq!(selected.as_bytes()[21], 4);
+            let expected = match (h2e, shows) {
+                (0, shows) => shows.to_vec(),
+                (h2e, []) => std::vec![244, 1, h2e],
+                (h2e, _) => std::vec![244, 2, 0x01 | h2e, 0x40],
+            };
+            assert_eq!(&selected.as_bytes()[22..], expected);
+        }
     }
 }
 
@@ -60,12 +75,12 @@ fn a_wpa2_request_upgrades_to_sae_on_a_capable_transition_access_point() {
         selected.negotiated_akm(),
         AssociationAkm::Sae(SaePwe::HuntingAndPecking)
     );
-    assert_eq!(selected.as_bytes().len(), SELECTED_RSN_IE_LEN + 4);
+    assert_eq!(selected.as_bytes().len(), SELECTED_RSN_IE_LEN + 3);
     assert_eq!(&selected.as_bytes()[8..14], &[1, 0, 0, 0x0f, 0xac, 4]);
     assert_eq!(&selected.as_bytes()[14..20], &[1, 0, 0, 0x0f, 0xac, 8]);
     // SPP A-MSDU capable and MFPC alone: this station takes PSK too (WPA3 4.0, 2.3).
     assert_eq!(&selected.as_bytes()[20..22], &[0x80, 4]);
-    // The RSNXE announces hash to element and SPP.
+    // The RSNXE announces hash to element.
     assert_eq!(&selected.as_bytes()[22..], &SAE_RSNXE);
     assert!(selected.security().protects_management());
     let alone = select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal).unwrap();
@@ -116,7 +131,7 @@ fn sae_needs_management_frame_protection_and_wpa3_needs_sae() {
     let incapable = access_point_with_rsn(&[[0, 0x0f, 0xac, 8], [0, 0x0f, 0xac, 2]], 0);
     let selected = select_association_rsn(&incapable, StaSecurityPolicy::Wpa2Personal).unwrap();
     assert_eq!(selected.negotiated_akm(), AssociationAkm::Psk);
-    assert_eq!(&selected.as_bytes()[SELECTED_RSN_IE_LEN..], &SPP_RSNXE);
+    assert_eq!(selected.as_bytes().len(), SELECTED_RSN_IE_LEN);
     assert_eq!(
         select_association_rsn(&incapable, StaSecurityPolicy::Wpa3Personal),
         Err(StaSecurityError::UnsupportedAkm)
@@ -384,22 +399,22 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     };
     let psk = super::personal_rsn(
         AssociationAkm::Psk,
-        Spp::NotNegotiated,
+        SppOffer::Nowhere,
         ManagementProtection::Disabled,
         GroupManagementSuite::Omitted,
     );
-    // SPP A-MSDU capable only, there and in the RSNXE.
+    // SPP A-MSDU capable only, no RSNXE.
     assert_eq!(&psk.as_bytes()[20..22], &[0, 4]);
-    assert_eq!(&psk.as_bytes()[22..], &SPP_RSNXE);
+    assert_eq!(psk.as_bytes().len(), 22);
     assert!(!psk.security().protects_management());
 
     let sae = super::personal_rsn(
         AssociationAkm::Sae(SaePwe::HashToElement),
-        Spp::Negotiated,
+        SppOffer::RsnCapabilities,
         ManagementProtection::Required,
         GroupManagementSuite::Omitted,
     );
-    // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E and SPP.
+    // MFPC, MFPR and SPP A-MSDU capable, then the RSNXE announcing H2E.
     assert_eq!(&sae.as_bytes()[20..22], &[0xc0, 4]);
     assert_eq!(&sae.as_bytes()[22..], &SAE_RSNXE);
     let AssociationSecurity::Rsn(association) = sae.security() else {
@@ -408,15 +423,15 @@ fn a_personal_selection_advertises_spp_and_the_protection_it_negotiates() {
     assert_eq!(association.spp, Spp::Negotiated);
     assert!(sae.security().protects_management());
 
-    // Management protection without SAE: MFPC, no MFPR, no H2E.
+    // Management protection without SAE: MFPC, no MFPR, no RSNXE.
     let psk_mfp = super::personal_rsn(
         AssociationAkm::PskSha256,
-        Spp::NotNegotiated,
+        SppOffer::Nowhere,
         ManagementProtection::Capable,
         GroupManagementSuite::Omitted,
     );
     assert_eq!(&psk_mfp.as_bytes()[20..22], &[0x80, 4]);
-    assert_eq!(&psk_mfp.as_bytes()[22..], &SPP_RSNXE);
+    assert_eq!(psk_mfp.as_bytes().len(), 22);
 }
 
 /// An open profile takes an open network alone: none that has an RSN element, nor one of WPA.
