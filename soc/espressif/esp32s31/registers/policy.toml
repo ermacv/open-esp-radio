@@ -1538,6 +1538,10 @@ instances = ["UART0", "SOC_ETM"]
 reason = "No owner yet."
 
 [[unclaimed]]
+instances = ["CLIC_OTHER", "CLINT", "CLINT_OTHER"]
+reason = "No owner: which door a hart wakes the other's level by is not chosen. The probe hart-1 alone reaches them."
+
+[[unclaimed]]
 instance = "MODEM_ETM"
 elements = [{ register = "CH%s_EVENT", first = 3, count = 1 }, { register = "CH%s_TASK", first = 3, count = 1 }]
 reason = "Modem event-task matrix channel three: no owner uses it."

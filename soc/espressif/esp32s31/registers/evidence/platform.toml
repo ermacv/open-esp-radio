@@ -165,6 +165,22 @@ id = "ESP_IDF_4D59230D_S31_CLIC"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/include/soc/clic_reg.h sha256 84dc973bdc352ed8952d4399ed7b079b91ee3d207a6648c5568af862225e09da. DR_REG_CLIC_BASE 0x10800000, the accessing hart's own controller (DUALCORE_CLIC_CTRL_OFF 0x10000 reaches the other one); NLBITS 3; CLIC_INT_CTRL_REG(i) at 0x10801000 + 4i holds IP bit 0, IE bit 8, ATTR_SHV bit 16, ATTR_TRIG bits 18:17 (trig[0] clear is level), ATTR_MODE bits 23:22 and CTL bits 31:24. CLIC_INT_CONFIG_REG at DR_REG_CLIC_BASE + 0x0 (lines 20-38): NVBITS RO bit 0, MNLBITS R/W bits 4:1, NMBITS RO bits 6:5; defaults NVBITS 1, MNLBITS 0, NMBITS 0. INT_INFO at +0x4 (lines 40-59): NUM_INT RO bits 12:0 default 48, VERSION RO bits 20:13 default 0, CTLBITS RO bits 24:21 default 3. Legacy INT_THRESH at +0x8 (lines 61-67): CPU_INT_THRESH R/W bits 31:24 default 0. CTRL fields (lines 70-116): CTL R/W default 0x1f; ATTR_MODE RO default 0b11; IP, IE, ATTR_SHV and ATTR_TRIG reset zero. Unassigned bits have no stated reset. The same word as four byte registers (lines 113-160, \"each of following registers are 8bits\"): BYTE_CLIC_INT_IP_REG(i) at the word, IP bit 0; BYTE_CLIC_INT_IE_REG(i) at +1, IE bit 0; BYTE_CLIC_INT_ATTR_REG(i) at +2, SHV bit 0, TRIG bits 2:1, MODE RO bits 7:6; BYTE_CLIC_INT_CTL_REG(i) at +3, the control byte."
 
 [[sources]]
+id = "ESP32P4_TRM_V1_0_OTHER_CORE"
+description = "ESP32-P4 Technical Reference Manual Version 1.0, text sha256 7f2d0befc9b99aeab460448986e5740814074a8aee3d9b685285a6a28d3a3f15, another chip with the same two blocks: 2.8.2 (p. 131) lists \"Access to the other HP core's CLIC registers\" and that only core 0 can modify the timer's value; Table 2.8-1 decodes an address, bits 27:20 0x0 the CLINT and 0x08 the CLIC, bits 19:16 0x0 the core's own registers and 0x1 the other core's, bits 15:0 the offset; Table 2.8-2 names CLINT and CLIC (Self) and (Other Core). The S31 has the block's base at 0x10000000 where the P4 has 0x20000000 (ESP_PACS_3685D195_S31_CLINT)."
+
+[[sources]]
+id = "ESP32P4_TRM_V1_0_CLINT"
+description = "ESP32-P4 Technical Reference Manual Version 1.0, text sha256 7f2d0befc9b99aeab460448986e5740814074a8aee3d9b685285a6a28d3a3f15, another chip: Table 2.9-1 (p. 133) maps CLIC line 3 to the CLINT's software interrupt and line 7 to its timer interrupt; 2.9.3.3 (p. 139), \"An M mode software interrupt is controlled by setting or clearing the memory-mapped register MSIP\", clicintie[3] enables it and clicintip[3] shows it; 2.9.3.4, the timer interrupt stands while the counter exceeds mtimecmp; 2.9.3.5, msip R/W at 0x0000, mtimecmplo and mtimecmphi R/W at 0x4000 and 0x4004, mtimeloadlo and mtimeloadhi at 0x4008 and 0x400C, mtimectl at 0x4010, mtimelo and mtimehi RO at 0xBFF8 and 0xBFFC; Register 2.100, msip bit 0, 0 not pending and 1 pending, reset 0 whole."
+
+[[sources]]
+id = "ESP_PACS_3685D195_S31_CLINT"
+description = "esp-rs/esp-pacs at 3685d19518b8, esp32s31/svd/patches/_clint.yml sha256 8fdc9a90c688b54e22736ed8b737cea79686012ee73860dd1130442ea56f82c7: CLINT at 0x10000000 of 0xC000 bytes, and CLINT_OTHER_CORE, \"Core Local Interrupts of the other core\", at 0x10010000; common_patches/clint_dualcore.yaml sha256 973e82bbb1549adfbf2f0bc9f72b9242c44c96bc876db8ee5a23d5d7d77de0e9: MSIP bit 0 at 0x0 with reset 0, MTIMECMP at 0x4000, MTIMELOAD at 0x4008, MTIMECTL at 0x4010 (MTIME_EN bit 0, in core 0's block alone, MTIME_OVF bit 1, cleared by writing 0, MTIME_SAM bits 3:2) and MTIME at 0xBFF8, read only."
+
+[[sources]]
+id = "ESP_HAL_0056408D_CLINT_IPC"
+description = "esp-rs/esp-hal at 0056408d78046cf2e42159d3ce1fd0c675815101, esp-hal/src/interrupt/ipc/riscv.rs sha256 b61062f80b8e3f004fa771cb919bc46e60c22caede1e085de92165b5705c0bdd: the call from one core to the other on the ESP32-S31 and P4 stores MSIP at the core's own alias for itself and at the other core's for the other, binds CLIC line 3 and stores 0 at its own alias first in its handler."
+
+[[sources]]
 id = "ESP_IDF_4D59230D_S31_FROM_CPU"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/hp_system_reg.h sha256 808e417c1cfbf10b686c1ca0beb9ba6a4309d415e855149303ca847a225e9d6f and reg_base.h sha256 24a0c98ca63b042ed32d42c5566b979d412e04ec7b1b9d305bb7addc12577f9d: HP_SYSTEM_CPU_INT_FROM_CPU_0..3_REG at DR_REG_HP_SYS_BASE (0x20586000) + 0x10..0x1c, each with the R/W level bit 0 that raises its FROM_CPU interrupt source."
 

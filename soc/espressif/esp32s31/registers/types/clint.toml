@@ -1,0 +1,114 @@
+# The core-local interruptor, by the ESP32-P4's manual and esp-pacs: no S31 text describes it.
+
+[type]
+name = "CLINT"
+description = "The core-local interruptor (CLINT) of a hart: its software interrupt, which enters on CLIC line 3, and its timer, which enters on line 7. A hart reaches its own block and, 0x10000 above it, the other hart's. SOURCE: ESP32P4_TRM_V1_0_CLINT; ESP32P4_TRM_V1_0_OTHER_CORE; ESP_PACS_3685D195_S31_CLINT gives the S31's addresses. SOURCE: HW_S31_CLINT_TIMER_WORDS_20261212 read the timer's words on the S31, HW_S31_DOORS_BETWEEN_HARTS_20261227 rang both harts by MSIP."
+sources = ["ESP32P4_TRM_V1_0_CLINT", "ESP_PACS_3685D195_S31_CLINT", "HW_S31_CLINT_TIMER_WORDS_20261212"]
+
+[review]
+sources = ["ESP32P4_TRM_V1_0_CLINT", "ESP_PACS_3685D195_S31_CLINT", "HW_S31_CLINT_TIMER_WORDS_20261212", "HW_S31_DOORS_BETWEEN_HARTS_20261227"]
+provenance = "reviewed"
+accuracy = "exact"
+completeness = "complete"
+naming = "descriptive"
+
+[[registers]]
+name = "MSIP"
+offset = 0x0
+description = "The hart's software interrupt request. Line 3 follows it: a 1 pends the line, a 0 takes it back. SOURCE: ESP32P4_TRM_V1_0_CLINT, 2.9.3.3 and Register 2.100; HW_S31_DOORS_BETWEEN_HARTS_20261227. The other hart's block refuses a store while that hart is held in its reset (HW_S31_DOORS_OF_A_HELD_HART_20261227)."
+reset = { value = 0, mask = 0xffffffff }
+
+[[registers.fields]]
+name = "MSIP"
+bits = "0"
+class = "plain"
+description = "Set: the machine software interrupt is pending."
+
+[[registers]]
+name = "MTIMECMP_LO"
+offset = 0x4000
+description = "The low half of the time at which line 7 pends. SOURCE: ESP32P4_TRM_V1_0_CLINT; HW_S31_CLINT_TIMER_WORDS_20261212 read it all ones, untouched."
+
+[[registers.fields]]
+name = "MTIMECMP_LO"
+bits = "31:0"
+class = "plain"
+description = "The low half of the compare value."
+
+[[registers]]
+name = "MTIMECMP_HI"
+offset = 0x4004
+description = "The high half of the time at which line 7 pends. SOURCE: ESP32P4_TRM_V1_0_CLINT; HW_S31_CLINT_TIMER_WORDS_20261212 read it all ones, untouched."
+
+[[registers.fields]]
+name = "MTIMECMP_HI"
+bits = "31:0"
+class = "plain"
+description = "The high half of the compare value."
+
+[[registers]]
+name = "MTIMELOAD_LO"
+offset = 0x4008
+description = "The low half of a value loaded to the counter. SOURCE: ESP32P4_TRM_V1_0_CLINT. Neither read nor written on the S31."
+
+[[registers.fields]]
+name = "MTIMELOAD_LO"
+bits = "31:0"
+class = "plain"
+description = "The low half of the load value."
+
+[[registers]]
+name = "MTIMELOAD_HI"
+offset = 0x400c
+description = "The high half of a value loaded to the counter. SOURCE: ESP32P4_TRM_V1_0_CLINT. Neither read nor written on the S31."
+
+[[registers.fields]]
+name = "MTIMELOAD_HI"
+bits = "31:0"
+class = "plain"
+description = "The high half of the load value."
+
+[[registers]]
+name = "MTIMECTL"
+offset = 0x4010
+description = "The timer's control and status. SOURCE: ESP32P4_TRM_V1_0_CLINT; ESP_PACS_3685D195_S31_CLINT names its fields; HW_S31_CLINT_TIMER_WORDS_20261212 read it 1, untouched."
+
+[[registers.fields]]
+name = "MTIME_EN"
+bits = "0"
+class = "plain"
+description = "Enables the counter. Core 0's block alone has the bit."
+
+[[registers.fields]]
+name = "MTIME_OVF"
+bits = "1"
+class = "plain"
+description = "The counter reached its greatest value; a 0 clears it."
+
+[[registers.fields]]
+name = "MTIME_SAM"
+bits = "3:2"
+class = "plain"
+description = "How a read of one half of the counter samples the other: 0 none, 1 the high half at a read of the low one, 2 the low half at a read of the high one, 3 either."
+
+[[registers]]
+name = "MTIME_LO"
+offset = 0xbff8
+description = "The low half of the counter, which counts the CPU's clock. SOURCE: ESP32P4_TRM_V1_0_CLINT; HW_S31_CLINT_TIMER_WORDS_20261212."
+
+[[registers.fields]]
+name = "MTIME_LO"
+bits = "31:0"
+class = "read-only"
+description = "The low half of the count."
+
+[[registers]]
+name = "MTIME_HI"
+offset = 0xbffc
+description = "The high half of the counter. SOURCE: ESP32P4_TRM_V1_0_CLINT; HW_S31_CLINT_TIMER_WORDS_20261212."
+
+[[registers.fields]]
+name = "MTIME_HI"
+bits = "31:0"
+class = "read-only"
+description = "The high half of the count."
