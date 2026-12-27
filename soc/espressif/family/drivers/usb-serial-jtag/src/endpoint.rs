@@ -7,7 +7,8 @@
 //! sends a zero-length packet after it, which ends the host's transfer. A bus
 //! reset takes the packet that the host has not read, as it does where the
 //! host finds a device that wrote before it was there: the write hands over
-//! empty packets until the host reads one, and then that packet again. A
+//! empty packets until the host reads one, and then that packet again
+//! (`HW_S31_USB_BUS_RESET_UNDER_A_STREAM_20261227`). A
 //! read takes what the OUT FIFO holds and otherwise waits for the next
 //! packet. Events the task took but did not need yet stay in the endpoint,
 //! so dropping a pending read or write loses none.
