@@ -36,20 +36,20 @@ const END: Duration = Duration::from_secs(40);
 const BESIDE_PAYLOAD: u32 = 26 + 8 + 4;
 
 /// The pair's channel, by the images' own (`esp32s31-case-c-sender`, `radio.rs`): 13, and with
-/// `ht40` 9 with 13 above.
+/// `ht40` 13 with 9 below.
 const ON_13: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWidth::Mhz20) {
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 is one of 2.4 GHz"),
 };
-const ON_9_AND_13: Ghz2_4Channel = match Ghz2_4Channel::new(9, ChannelWidth::Mhz40Above) {
+const ON_13_AND_9: Ghz2_4Channel = match Ghz2_4Channel::new(13, ChannelWidth::Mhz40Below) {
     Ok(channel) => channel,
-    Err(_) => panic!("channel 9 with 13 above it is one of 2.4 GHz"),
+    Err(_) => panic!("channel 13 with 9 below it is one of 2.4 GHz"),
 };
 
 /// What the cases of either build lease: the router, whose one radio listens for the pair
 /// alone, and the pair's channel, by which the service lets it listen there.
 pub(crate) const NEEDS: [Need; 2] = needs(ON_13);
-pub(crate) const NEEDS_HT40: [Need; 2] = needs(ON_9_AND_13);
+pub(crate) const NEEDS_HT40: [Need; 2] = needs(ON_13_AND_9);
 
 const fn needs(channel: Ghz2_4Channel) -> [Need; 2] {
     [
@@ -70,7 +70,7 @@ pub(crate) fn short(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// `stream-short-ht40`'s. The answers go at 20 MHz in the primary channel, which is the ear's
 /// too.
 pub(crate) fn short_ht40(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    streams(cx, "heard-short-ht40", ON_9_AND_13, &stream::SHORT_HT40)
+    streams(cx, "heard-short-ht40", ON_13_AND_9, &stream::SHORT_HT40)
 }
 
 /// The boards brought up, then the ear, then `rows`: nothing that counts is sent before the
