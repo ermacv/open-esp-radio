@@ -13,7 +13,6 @@ use oer_build_chip_facts::{Pma, Result, TieBreak, Vectors};
 pub fn assembly(vectors: &Vectors) -> String {
     let mut text = String::from("    // Generated from the chip facts' interrupt contract.\n");
     for (kind, stack) in [
-        ("TASK_BOTTOM", Symbol::Bottom(Stack::Main)),
         ("TASK_TOP", Symbol::Top(Stack::Main)),
         ("IRQ_TOP", Symbol::Top(Stack::Isr)),
     ] {
@@ -26,6 +25,27 @@ pub fn assembly(vectors: &Vectors) -> String {
     text.push_str("    .macro RUNTIME_ISR_ENTRIES\n");
     for (hart, line) in vectors.entries() {
         add_line!(text, "    ISR_ENTRY {hart}, {line}");
+    }
+    text.push_str("    .endm\n");
+    text
+}
+
+/// `RUNTIME_STACKS_PAINT`: each word of every hart's two stacks, `{paint}` in it, which the runtime's
+/// start expands in an image that paints them, before anything runs on one of them. An unused
+/// hart's are empty. It uses `t0` to `t2`.
+pub fn stack_paint(vectors: &Vectors) -> String {
+    let mut text = String::from(
+        "    // Generated from the chip hart geometry.\n    .macro RUNTIME_STACKS_PAINT\n    li t2, {paint}\n",
+    );
+    for hart in 0..vectors.harts {
+        for stack in Stack::ALL {
+            add_line!(
+                text,
+                "    la t0, {}\n    la t1, {}\n1:\n    bgeu t0, t1, 2f\n    sw t2, 0(t0)\n    addi t0, t0, 4\n    j 1b\n2:",
+                symbol(hart, Symbol::Bottom(stack)),
+                symbol(hart, Symbol::Top(stack))
+            );
+        }
     }
     text.push_str("    .endm\n");
     text

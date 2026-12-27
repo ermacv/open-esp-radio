@@ -73,6 +73,14 @@ A case talks to the device through `Cx`:
 | `leaves_its_boot`, `follow_restart` | How long after the call the device left the boot the case is on, by the loss of its console or another boot's frame on it; then the new boot, known by its number and not by the console, which some resets leave open |
 | `follow_restart_unread` | As `follow_restart`, with nobody at the console for the time given: the device starts as on a charger, and each line of its bootstrap waits for a reader |
 
+**The stacks.** At the end of each case, and before each reset that the case makes, the
+harness asks each device how deep the stacks of its program went (`base/stacks`, which every image
+serves) and puts them beside the bounds that the image's build proved. A stack deeper than its
+bound fails the case, whatever the case itself said: the stack analysis has a defect. Where the image has
+no whole proof, or the device runs on and does not say, the case that would pass is incomplete: "the
+stacks were not compared". A boot that ended by itself took its paint along and is noted alone. The
+depths and the bounds are the measurement `<role>/stacks`; a depth below its bound proves nothing.
+
 **`--profile[=MICROS]`** prints, for each case and device, which functions its
 hart was in, by a tick every 250 us or as given. The image serves
 `profile/sampler` ([the service](../../services/profile/README.md)). The ticks

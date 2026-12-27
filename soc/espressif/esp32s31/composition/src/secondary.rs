@@ -93,10 +93,9 @@ pub const LAUNCH_ENTERED_WAIT: oer_soc_espressif_family_boot::wait::BootWait = c
 };
 
 /// From the acknowledgement to the hart's ready report (`secondary-ready`):
-/// the PMA program, the interrupt stack's paint (at most the 32 KiB contract
-/// maximum of SRAM words) and the exception path's installation.
+/// the PMA program and the exception path's installation.
 ///
-/// SOURCE: the same E1 measurement; the paint adds one store per word.
+/// SOURCE: the same E1 measurement.
 #[cfg(target_arch = "riscv32")]
 pub const LAUNCH_READY_WAIT: oer_soc_espressif_family_boot::wait::BootWait = const {
     match oer_soc_espressif_family_boot::wait::BootWait::new(

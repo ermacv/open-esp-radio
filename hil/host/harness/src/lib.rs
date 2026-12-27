@@ -50,6 +50,7 @@ mod operate;
 mod profile;
 mod run;
 mod source;
+mod stacks;
 mod stand;
 
 pub use build::{Build, Group, Need};
@@ -584,9 +585,17 @@ impl<'a> DeviceCx<'a> {
         result.map_err(failure)
     }
 
+    /// Ask the boot that is left how deep its stacks went, unless a request of it is unanswered.
+    fn ask_stacks(&mut self) {
+        if self.unconfirmed.is_none() {
+            self.dut.ask_stacks(&self.boot);
+        }
+    }
+
     /// Reset the device through its board and continue on the new boot of
     /// the same image; its earlier boot's requests end.
     pub fn reset(&mut self) -> Result<&Boot, Failure> {
+        self.ask_stacks();
         let boot = self.dut.reset().map_err(Failure::Incomplete)?;
         self.boot = boot;
         self.unconfirmed = None;
@@ -596,6 +605,7 @@ impl<'a> DeviceCx<'a> {
     /// Cycle the power of the board's hub port and continue on the new boot of the
     /// built image: a power-on start. The earlier boot's requests end.
     pub fn power_cycle(&mut self) -> Result<&Boot, Failure> {
+        self.ask_stacks();
         let boot = self.dut.power_cycle().map_err(Failure::Incomplete)?;
         self.boot = boot;
         self.unconfirmed = None;
@@ -830,6 +840,7 @@ fn scenario_main(
                         )
                         .with_images(device.images())
                         .with_texts(device.texts())
+                        .with_bounds(device.bounds().clone())
                         .with_profile(
                             profiled
                                 .zip(code.as_ref())

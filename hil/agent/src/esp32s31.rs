@@ -9,8 +9,8 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
 
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
-    BootEvidence, End, ExceptionFault, GetBootStatus, LockupException, PlatformPanic, ResetReason,
-    Stood, TrapObservation, TrapState,
+    BootEvidence, End, ExceptionFault, GetBootStatus, GetStackDepths, HartStacks, LockupException,
+    PlatformPanic, ResetReason, StackDepths, Stood, TrapObservation, TrapState,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -23,6 +23,7 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{self, Last, PreviousException, Trapped},
     stood,
 };
+use oer_soc_espressif_family_platform_runtime::stacks;
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type) until the chip
 /// resets, as [`host_link::serve`] does, and besides it how the `last` start ended. A command
@@ -79,6 +80,16 @@ impl Boot for Observed<'_> {
             stood: self.last.stood.map(told),
             end: end(&self.last.end),
             starts: self.last.starts,
+        }
+    }
+
+    fn stack_depths(&mut self, GetStackDepths: GetStackDepths) -> StackDepths {
+        let octets = |depth: stacks::Depth| u32::try_from(depth.octets()).unwrap_or(u32::MAX);
+        StackDepths {
+            harts: stacks::depths().map(|hart| HartStacks {
+                task: octets(hart.task),
+                interrupt: octets(hart.interrupt),
+            }),
         }
     }
 }
