@@ -20,3 +20,8 @@ description = "SOURCE: s31-a rev0, the measuring image of branch measure/734-p6-
 id = "HW_S31_TRNG_ERROR_CODES_20261227"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a rev0, the measuring image of branch measure/734-p6-the-random-source, 2026-12-27, hart 0 at 320 MHz. DEBUG_CONF.HEALTH_TEST_ERROR_CODE by the cutoff that was set to 1 and by when: a repetition cutoff of 1 set before the startup test's start gave 2, set 5 ms behind a good start 4; an adaptive cutoff of 1 gave 3 and 5. Zero with no failure since the reset. The codes 1, 6 and 7 were not seen. A write of one to the flag leaves the code."
+
+[[sources]]
+id = "HW_S31_TRNG_RESTART_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev0, the measuring image 081a8e99d over the HAL's random source of b09fcc844, 2026-12-27, hart 0 at 320 MHz. 200 rounds of a failure forced by a cutoff of 1, the repetition's and the adaptive one's in turn: the draw behind it was refused and left the bus clock's gate closed 200 times of 200; the next draw, at once, gave a word 200 times of 200 after 27820 to 27826 cycles, 87 us, and left the gate open; none of the 500 draws behind it was refused or repeated the word before, nor any of 100000 draws at the end."

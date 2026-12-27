@@ -209,6 +209,7 @@ enum State<C> {
 /// It spaces the reads by [`READ_GAP`] with a named settle and checks the health-error flag
 /// after every read; [`Entropy::status`] tells whether the generator runs. A draw that sees the
 /// flag stops the generator and is refused; the next draw starts it by the bootstrap's set-up.
+/// On the stand each of 200 forced failures cost one draw (HW_S31_TRNG_RESTART_20261227).
 /// To clear the flag alone does not mend it: with good noise it stood again at the next read
 /// (HW_S31_TRNG_FLAG_ALONE_DOES_NOT_MEND_20261227).
 ///
