@@ -458,9 +458,9 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
 #[test]
 fn a_scan_has_a_channel_and_ends_behind_its_last() {
     assert!(ScanChannels::<Ours>::new(&[]).is_none());
-    let list = scans([scanned(channel(1)), scanned(channel(6))]);
-    assert_eq!(list.channel(), channel(1));
-    let next = list.next().expect("there is a second");
-    assert_eq!(next.channel(), channel(6));
+    let visit = ScanVisit::first(scans([scanned(channel(1)), scanned(channel(6))]));
+    assert_eq!(visit.channel, channel(1));
+    let next = visit.next().expect("there is a second");
+    assert_eq!(next.channel, channel(6));
     assert!(next.next().is_none());
 }

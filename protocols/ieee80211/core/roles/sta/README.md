@@ -378,6 +378,22 @@ chooses it together with its power-save policy, without a hidden station default
 `StaConfig::access_point_margin`: owner policy 6 dB, supplied by the
 composition.
 
+**Which channels a connect visits** (`StaConfig::channels`, `StaConfig::scan_ends`). The scan begins on the
+channel of the last link to this network, wherever that link moved to, and goes on in the list's order, each channel
+once. Another profile forgets that channel; one that is known as the program starts stands first in its list. The scan
+ends as the application says, and the library has no value of its own:
+
+| `ScanEnds` | The scan ends | Joined |
+|---|---|---|
+| `BehindTheLast` | behind the last channel | the best of all |
+| `AtACandidate { from }` | behind the first channel with a candidate at `from` or above | the best that was heard so far |
+
+- It is asked as the visit of a channel is over, so all that answered there are compared.
+- A candidate whose level the port did not say ends nothing.
+- Beside an access point of ours only a candidate on its channel ends the scan: another would move it.
+- **The scan behind a join that came to no link goes to the last channel**, whatever the policy: a short one would find
+  the access point that refused first each time. A link makes the next scan short again.
+
 **A silent access point is asked for, and then lost** (`StaPolicyValues::link`). Its beacons and its Probe Responses
 say that it is there. Behind `silence` the station sends up to `probes` Probe Requests, one every `probe`, each
 with the network's name, since a hidden one answers no other: the first `directed` to the access point alone and

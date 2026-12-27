@@ -145,8 +145,9 @@ fn our_access_point_runs_on_beside_a_station_that_does_not_connect_again() {
     });
 }
 
-/// A connect behind the policy's time stops our access point, whose stop takes a second here. Each
-/// channel is listened to all the same, and as nothing is found the access point starts again.
+/// A connect behind the policy's time stops our access point, whose stop takes a second here. The scan
+/// begins on the last link's channel, which is that access point's too and needs no move; the other
+/// waits for the stop. Each is listened to all the same, and as nothing is found the access point starts again.
 #[test]
 fn a_connect_long_behind_the_loss_has_the_radio_alone() {
     installed(|mint| {
@@ -154,7 +155,12 @@ fn a_connect_long_behind_the_loss_has_the_radio_alone() {
         let built = world.losses.built;
         world.command(at(40_000), 2, StaCommand::Connect).unwrap();
         world.run(at(40_000));
-        assert_eq!(world.take(), [STOP]);
+        let probe = Seen::Transmit {
+            subtype: 0x0040,
+            on: 6,
+        };
+        assert_eq!(world.take(), [STOP, Seen::Configure("scan"), probe]);
+        world.advance();
         let waits = (world.station.poll_deadline(), world.arbiter.poll_deadline());
         assert_eq!(waits, (None, None), "its stop is waited for");
         world.arbiter.access_point(AccessPointFact::Stopped);
@@ -168,8 +174,8 @@ fn a_connect_long_behind_the_loss_has_the_radio_alone() {
         }
         world.run(now);
         seen.extend(world.take());
-        // Both channels, 10 ms each, and a probe on each.
-        assert!(now >= from.saturating_add(Duration::from_millis(20)));
+        // The other channel, 10 ms, and a probe on each.
+        assert!(now >= from.saturating_add(Duration::from_millis(10)));
         assert_eq!(world.losses.built, built + 2);
         let scan = ScanCoverage::Complete;
         let not_found = StaNotice::Disconnected(StaDisconnectReason::NotFound { scan });
