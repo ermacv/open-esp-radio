@@ -1,0 +1,486 @@
+//! The radio's controller over the real lanes, with a level at their other end that takes one command,
+//! or stops by itself, between any two reads of a turn.
+//!
+//! The level is one of two (`Radio`): the test's own (`scripted`), which does one thing at a time, or the data
+//! engine with the installation's machine over the model of a port (`engine`), a pass at a time. The network is
+//! the test's: an access point on one channel, open or with WPA2. What is real in both is the order in which a
+//! turn reads, the lanes and all that the controller is made of.
+
+mod engine;
+mod network;
+mod scripted;
+mod stand;
+
+use std::vec::Vec;
+
+use core::num::NonZeroU16;
+
+use oer_portable_time_values::Duration;
+use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
+use oer_protocols_ieee80211_core_controller::station::{StationFailure, StationRefusal};
+use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
+use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
+
+use network::{NETWORK_ON, Network, REPEATS};
+use stand::{Act, BEHIND_A_LINK, By, Do, Pace, Plan, Shown, Told, ms, retry, shows};
+
+static ENDLESS: RetryPolicy = retry(Attempts::Endless);
+/// More than the failures that a search makes: each spends one attempt.
+static ENOUGH: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(4).unwrap()));
+static TWICE: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(2).unwrap()));
+/// The same with a pause in which a test may do something.
+static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
+    attempts: Attempts::AtMost(NonZeroU16::new(2).unwrap()),
+    first: Duration::from_secs(10),
+    longest: Duration::from_secs(10),
+}) {
+    Ok(policy) => policy,
+    Err(_) => panic!("the values are a policy"),
+};
+/// The levels that `script` runs over.
+///
+/// A shutdown does not end over the data engine: the installation's retirement waits for the block that the
+/// port lent for the station's frames, and the controller gives that back behind the retirement alone.
+fn levels(script: &[Do]) -> &'static [By] {
+    if script.contains(&Do::ShutDown) {
+        &[By::Script]
+    } else {
+        &[By::Script, By::Engine]
+    }
+}
+
+/// What `script` shows by `policy`, the level doing all of its work behind each turn: over each of its levels
+/// the same.
+fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
+    let shows = |by: &By| {
+        shows(&Plan {
+            by: *by,
+            script,
+            policy,
+            cuts: &[],
+            pace: Pace::Whole,
+            network: Network::Open,
+            spacing: Duration::ZERO,
+            late: Duration::ZERO,
+        })
+    };
+    let is = |shown: &Shown| {
+        (
+            shown.linked,
+            shown.on,
+            shown.runs.clone(),
+            shown.told.clone(),
+        )
+    };
+    let all: Vec<Shown> = levels(script).iter().map(shows).collect();
+    assert!(
+        all.iter().all(|shown| is(shown) == is(&all[0])),
+        "{script:?} {all:?}"
+    );
+    all.into_iter().next().expect("each script has a level")
+}
+
+/// The first attempt that comes to a link ends the Connect, and a shutdown ends everything: the link,
+/// the run and the installation, each once.
+#[test]
+fn a_connect_ends_with_its_link_and_a_shutdown_with_the_installation() {
+    let shown = runs(&TWICE, &[Do::Connect]);
+    assert_eq!(shown.told, [Told::Linked]);
+    assert!(shown.linked && shown.on);
+    let shown = runs(&TWICE, &[Do::Connect, Do::ShutDown]);
+    assert_eq!(shown.told, [Told::Linked, Told::Retired]);
+    assert!(!shown.linked && !shown.on);
+    // One that never ran is released too, and takes no command any more.
+    let shown = runs(&TWICE, &[Do::ShutDown, Do::Connect]);
+    let refused = Told::Refused(StationRefusal::ShutsDown);
+    assert_eq!(shown.told, [Told::Retired, refused]);
+}
+
+/// A network that is not there is given up behind the policy's attempts, with the last one's cause, and
+/// the radio stops then: nobody needs it.
+#[test]
+fn a_connect_is_given_up_behind_the_policys_attempts() {
+    let shown = runs(&TWICE, &[Do::Network(false), Do::Connect]);
+    let [Told::GivenUp(StationFailure::Station(StaDisconnectReason::NotFound { .. }))] =
+        shown.told[..]
+    else {
+        panic!("{:?}", shown.told);
+    };
+    assert!(!shown.on);
+    // The next one has every attempt again.
+    let script = [
+        Do::Network(false),
+        Do::Connect,
+        Do::Network(true),
+        Do::Connect,
+    ];
+    assert_eq!(runs(&TWICE, &script).told[1..], [Told::Linked]);
+}
+
+/// Without a last attempt a station finds its network again however long that was gone.
+#[test]
+fn an_endless_policy_comes_back_to_a_network_that_was_long_gone() {
+    let script = [
+        Do::Network(false),
+        Do::Connect,
+        Do::Waits(20_000),
+        Do::Network(true),
+        Do::Waits(1_000),
+    ];
+    let shown = runs(&ENDLESS, &script);
+    assert_eq!(shown.told, [Told::Linked]);
+}
+
+/// A link that its access point ended comes back by the policy, behind that link's own pause, with no
+/// command of the application's; one that is not found again is down behind the attempts.
+#[test]
+fn a_lost_link_comes_back_by_the_policy() {
+    let interrupted = Told::Interrupted {
+        after: BEHIND_A_LINK,
+    };
+    let shown = runs(&TWICE, &[Do::Connect, Do::Farewell]);
+    assert_eq!(shown.told, [Told::Linked, interrupted, Told::LinkedAgain]);
+    let script = [Do::Connect, Do::Network(false), Do::Farewell];
+    let shown = runs(&TWICE, &script);
+    assert_eq!(shown.told, [Told::Linked, interrupted, Told::Down]);
+    assert!(!shown.on);
+}
+
+/// A run that ended by itself is one failure of its station's: the radio runs again, on the channel of
+/// the last link, and the station is linked again to the same network.
+#[test]
+fn a_run_that_ended_by_itself_is_one_failure() {
+    let shown = runs(&TWICE, &[Do::Connect, Do::Stops]);
+    let interrupted = Told::Interrupted {
+        after: BEHIND_A_LINK,
+    };
+    assert_eq!(shown.told, [Told::Linked, interrupted, Told::LinkedAgain]);
+    assert_eq!(shown.runs, [1, NETWORK_ON]);
+}
+
+/// What comes of a failure in its pause is no second one: a run that ends by itself then takes no attempt
+/// from a station that waits for its next.
+#[test]
+fn a_run_that_ends_in_a_pause_spends_nothing() {
+    let script = [
+        Do::Network(false),
+        Do::Connect,
+        Do::Stops,
+        Do::Network(true),
+        Do::Waits(11_000),
+    ];
+    assert_eq!(runs(&SLOWLY, &script).told, [Told::Linked]);
+}
+
+/// A start that fails spends an attempt too.
+#[test]
+fn a_start_that_fails_spends_an_attempt() {
+    let shown = runs(&TWICE, &[Do::StartsFail(1), Do::Connect]);
+    assert_eq!(shown.told, [Told::Linked]);
+    let shown = runs(&TWICE, &[Do::StartsFail(2), Do::Connect]);
+    let [Told::GivenUp(StationFailure::Radio(NotStarted::Unreached(_)))] = shown.told[..] else {
+        panic!("{:?}", shown.told);
+    };
+    assert_eq!(shown.runs.len(), 2);
+}
+
+/// A disconnect ends the attempts, in a pause between two of them as well as under one, and the link
+/// that it finds. The Connect that it took the place of ends as replaced.
+#[test]
+fn a_disconnect_ends_the_attempts_and_the_link() {
+    let shown = runs(&ENDLESS, &[Do::Connect, Do::Disconnect]);
+    assert_eq!(shown.told, [Told::Linked, Told::Disconnected]);
+    assert!(!shown.on, "nobody needs the radio");
+    for waits in [0, 5, 60, 130, 300] {
+        let script = [
+            Do::Network(false),
+            Do::Connect,
+            Do::Waits(waits),
+            Do::Disconnect,
+            Do::Waits(5_000),
+        ];
+        let shown = runs(&ENDLESS, &script);
+        assert_eq!(shown.told, [Told::Replaced, Told::Disconnected], "{waits}");
+        assert!(!shown.on);
+    }
+    // With nothing to end it ends at once.
+    let shown = runs(&ENDLESS, &[Do::Disconnect]);
+    assert_eq!(shown.told, [Told::Disconnected]);
+    assert!(shown.runs.is_empty());
+}
+
+/// The application's Connect has the policy's attempts whatever the policy was at: it counts from one
+/// again, and a link that the application asked to go is no failure.
+#[test]
+fn a_connect_begins_the_attempts_anew() {
+    let script = [
+        Do::Connect,
+        Do::Disconnect,
+        Do::Connect,
+        Do::Network(false),
+        Do::Farewell,
+    ];
+    let told = runs(&TWICE, &script).told;
+    let interrupted = Told::Interrupted {
+        after: BEHIND_A_LINK,
+    };
+    assert_eq!(
+        told,
+        [
+            Told::Linked,
+            Told::Disconnected,
+            Told::Linked,
+            interrupted,
+            Told::Down
+        ]
+    );
+    // A linked one is not connected again.
+    let refused = Told::Refused(StationRefusal::Linked);
+    let shown = runs(&TWICE, &[Do::Connect, Do::Connect]);
+    assert_eq!(shown.told, [Told::Linked, refused]);
+}
+
+/// The attempts go on with the network that was named last, in a pause between two of them too, and a run
+/// that ended keeps it.
+#[test]
+fn the_attempts_are_for_the_network_named_last() {
+    let script = [
+        Do::Names(false),
+        Do::Connect,
+        Do::Names(true),
+        Do::Waits(1_000),
+        Do::Stops,
+    ];
+    let interrupted = Told::Interrupted {
+        after: BEHIND_A_LINK,
+    };
+    let told = runs(&ENDLESS, &script).told;
+    assert_eq!(told, [Told::Linked, interrupted, Told::LinkedAgain]);
+}
+
+/// A scan is of a linked station, and the link stays.
+#[test]
+fn a_scan_is_beside_a_link() {
+    let refused = Told::Refused(StationRefusal::NotLinked);
+    assert_eq!(runs(&TWICE, &[Do::Scan]).told, [refused]);
+    let shown = runs(&TWICE, &[Do::Connect, Do::Scan]);
+    assert_eq!(shown.told, [Told::Linked, Told::Scanned { whole: true }]);
+    assert!(shown.linked);
+}
+
+/// An access point that refuses a station is one failure an attempt, and one that takes it again ends
+/// them.
+#[test]
+fn a_refused_join_is_tried_again() {
+    let script = [Do::Admits(false), Do::Connect];
+    let shown = runs(&TWICE, &script);
+    let failed = StationFailure::Station(StaDisconnectReason::AuthenticationFailed);
+    assert_eq!(shown.told, [Told::GivenUp(failed)]);
+    let script = [
+        Do::Admits(false),
+        Do::Connect,
+        Do::Waits(3_000),
+        Do::Admits(true),
+        Do::Waits(3_000),
+    ];
+    assert_eq!(runs(&ENDLESS, &script).told, [Told::Linked]);
+}
+
+/// What the searches begin from. In each the network is there at last.
+const SCRIPTS: [&[Do]; 7] = [
+    &[Do::Connect],
+    &[Do::Connect, Do::Farewell],
+    &[Do::Connect, Do::Disconnect],
+    &[Do::Connect, Do::ShutDown],
+    &[Do::Connect, Do::Farewell, Do::Disconnect, Do::Connect],
+    &[Do::Connect, Do::Scan, Do::ShutDown],
+    &[
+        Do::Network(false),
+        Do::Connect,
+        Do::Network(true),
+        Do::ShutDown,
+    ],
+];
+
+/// What holds of every order: the controller and the level agree at rest, each command ended once (the
+/// application's own checks), what the application wants is so, and no failure spent two attempts. The
+/// level's checks hold a run, a halt and a release to their conditions.
+fn holds(script: &[Do], (by, network, pace): (By, Network, Pace), cuts: &[(usize, Act)]) -> usize {
+    let gone = script.contains(&Do::Network(false));
+    let shown = shows(&Plan {
+        by,
+        script,
+        policy: if gone { &ENDLESS } else { &ENOUGH },
+        cuts,
+        pace,
+        network,
+        spacing: Duration::ZERO,
+        late: Duration::ZERO,
+    });
+    let retired = shown.told.contains(&Told::Retired);
+    let is = (retired, shown.linked, shown.on);
+    let shuts = script.contains(&Do::ShutDown);
+    assert_eq!(
+        is,
+        (shuts, shown.wanted, shown.wanted),
+        "{script:?} {pace:?} {cuts:?} {:?}",
+        shown.told
+    );
+    // A link that was opened stood, though its run was over by the time that this was read. One that a
+    // Disconnect found is told to nobody.
+    if let Some(opened) = shown.opened
+        && network == Network::Wpa2
+        && !shuts
+        && !script.contains(&Do::Disconnect)
+    {
+        let links = |told: &&Told| matches!(told, Told::Linked | Told::LinkedAgain);
+        let told = shown.told.iter().filter(links).count();
+        assert_eq!(
+            told, opened,
+            "{script:?} {pace:?} {cuts:?} {:?}",
+            shown.told
+        );
+    }
+    // The last that it heard of a link that it wants is that it stands.
+    let stands = |told: &Told| match told {
+        Told::Linked | Told::LinkedAgain => Some(true),
+        Told::Interrupted { .. } | Told::Disconnected | Told::Replaced => Some(false),
+        _ => None,
+    };
+    if shown.wanted {
+        let last = shown.told.iter().rev().find_map(stands);
+        assert_eq!(
+            last,
+            Some(true),
+            "{script:?} {network:?} {cuts:?} {:?}",
+            shown.told
+        );
+    }
+    let given_up = |told: &Told| matches!(told, Told::GivenUp(_) | Told::Down);
+    assert!(!shown.told.iter().any(given_up), "{script:?} {cuts:?}");
+    shown.cuts
+}
+
+/// The orders of `script` in which the level does two things at the most between two reads of any turn,
+/// `every` being how far apart the second ones lie that are looked at.
+fn search(script: &[Do], over: (By, Network, Pace), every: usize) -> usize {
+    const ACTS: [Act; 3] = [Act::Radio, Act::Station, Act::Stops];
+    let mut orders = 1;
+    for first in 0..holds(script, over, &[]) {
+        for act in ACTS {
+            let cuts = holds(script, over, &[(first, act)]);
+            orders += 1;
+            for second in (first..cuts).step_by(every) {
+                for then in ACTS {
+                    let _: usize = holds(script, over, &[(first, act), (second, then)]);
+                    orders += 1;
+                }
+            }
+        }
+    }
+    orders
+}
+
+/// A level that does all of its work behind a turn, and one that is always late.
+const PACES: [Pace; 2] = [Pace::Whole, Pace::One];
+
+/// The level comes between any two reads: every place once, and two of them a way apart. A run's end is read
+/// with what a role achieved in it and without, before the end of what was asked and behind it.
+fn searches(by: By, network: Network, scripts: &[&[Do]]) {
+    for script in scripts {
+        for pace in PACES {
+            assert!(search(script, (by, network, pace), 397) > 300);
+        }
+    }
+}
+
+/// The link of an open network stands by a frame.
+#[test]
+fn every_order_over_an_open_network_comes_to_rest() {
+    searches(By::Script, Network::Open, &SCRIPTS);
+}
+
+/// That of a protected one stands by an end of the station's lane.
+#[test]
+fn every_order_over_a_protected_network_comes_to_rest() {
+    let (some, _) = SCRIPTS.split_at(4);
+    searches(By::Script, Network::Wpa2, some);
+}
+
+#[test]
+fn every_order_of_the_others_over_a_protected_network_comes_to_rest() {
+    let (_, others) = SCRIPTS.split_at(4);
+    searches(By::Script, Network::Wpa2, others);
+}
+
+/// The data engine's level comes to rest from every place of its own too. A pass takes both lanes, so there
+/// is one thing for it to do between two reads, and its stop.
+#[test]
+fn every_place_over_the_engine_comes_to_rest() {
+    for script in SCRIPTS
+        .into_iter()
+        .filter(|script| levels(script).contains(&By::Engine))
+    {
+        for network in [Network::Open, Network::Wpa2] {
+            for pace in PACES {
+                let over = (By::Engine, network, pace);
+                let cuts = holds(script, over, &[]);
+                assert!(cuts > 50);
+                for cut in 0..cuts {
+                    for act in [Act::Radio, Act::Stops] {
+                        let _: usize = holds(script, over, &[(cut, act)]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A Message 1 that comes before the application's level read the Association Response is lost, since the
+/// engine has no link yet: the access point says it again by its own timer, and the link stands then. One
+/// that comes behind the link is the only one.
+#[test]
+fn a_message1_in_front_of_the_link_waits_for_its_repetition() {
+    let joins = |spacing, late| {
+        let shown = shows(&Plan {
+            by: By::Engine,
+            script: &[Do::Connect],
+            policy: &TWICE,
+            cuts: &[],
+            pace: Pace::Whole,
+            network: Network::Wpa2,
+            spacing,
+            late,
+        });
+        assert_eq!(shown.told, [Told::Linked]);
+        (shown.said, shown.at[0])
+    };
+    let late = ms(2);
+    let (said, soonest) = joins(ms(3), late);
+    assert_eq!(said, 1);
+    for spacing in [Duration::ZERO, ms(1)] {
+        let (said, at) = joins(spacing, late);
+        assert_eq!(said, 2, "{spacing:?}");
+        assert!(
+            at >= soonest.saturating_add(REPEATS).saturating_sub(ms(3)),
+            "{at:?}"
+        );
+    }
+    // With an application's level that comes at once only one beside the response is lost.
+    assert_eq!(joins(Duration::ZERO, Duration::ZERO).0, 2);
+    assert_eq!(joins(Duration::from_micros(1), Duration::ZERO).0, 1);
+}
+
+/// The same with every second place.
+#[test]
+#[ignore = "the full run"]
+fn every_order_of_two_cuts_comes_to_rest_full() {
+    for script in SCRIPTS {
+        for network in [Network::Open, Network::Wpa2] {
+            for pace in PACES {
+                let orders = search(script, (By::Script, network, pace), 1);
+                std::println!("{orders} orders of {script:?}, {network:?}, {pace:?}");
+            }
+        }
+    }
+}

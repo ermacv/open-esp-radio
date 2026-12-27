@@ -1,0 +1,431 @@
+//! A radio's level as an image has it: the data engine and the installation's machine over the model of a
+//! port, a pass at a time ([`radio::pass`], with the station's lane before and behind it).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::Wake;
+
+use core::mem::MaybeUninit;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+
+use oer_portable_memory_hand_over::Ticket;
+use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    BackoffDraw, BackoffSource, Channel, PhyRate, PortWake, RxMeta, Signal, StartFailure, Station,
+    TxPort,
+};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    CopyPermit, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit, Part,
+    Peer, PeerPlace, ReceivePolicy, Rest, Room, Told, Turn,
+};
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
+use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_installation::Waited;
+use oer_protocols_ieee80211_core_installation::keeper::Keeper;
+use oer_protocols_ieee80211_core_installation::mover::Mover;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_runtime::data::{self, NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_runtime::heard::RadioUnits;
+use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::radio::{self, Beside, Others};
+use oer_protocols_ieee80211_runtime::station::{self, StationTicket, give_ends, take_commands};
+use oer_protocols_ieee80211_testing_model::{
+    Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
+    ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
+};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
+
+use crate::network::{Air, OWN};
+use crate::stand::{Act, Level, Pace, PortOn, Radio, RadioSide, Stands, UNITS, WINDOW, port_on};
+
+type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
+const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
+type Engine<'e, 'id, 's> = EngineOfStation<
+    'e,
+    'id,
+    Port<'id>,
+    OneRate,
+    8,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MSDU,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
+    MODEL_PLACES,
+    WINDOW,
+    StationTicket<'s>,
+>;
+type StationPart<'e, 'id> = Part<
+    'e,
+    'id,
+    Port<'id>,
+    Station,
+    OneRate,
+    1,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MODEL_PLACES,
+    WINDOW,
+>;
+
+/// The most passes behind one turn: a radio that does not come to rest is a failure.
+const PASSES: usize = 100;
+
+/// A network that has nothing to send and takes nothing.
+struct Nobody;
+
+impl Receives<ModelLent, 1> for Nobody {
+    fn round_begins(&mut self) {}
+    fn room(&self, _: Peer<1>) -> Room {
+        Room::new(0, 0)
+    }
+    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, 1>) {}
+    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: MsduParts<'_>) {}
+}
+
+impl Sends<ModelRoom, 1, MSDU> for Nobody {
+    /// It raises nothing, so it is granted none.
+    const BUFFERS: usize = usize::MAX;
+
+    fn linked(&mut self, _: Peer<1>, _: Eui48, _: Duration) {}
+    fn left(&mut self, _: Peer<1>) {}
+    fn raised(&mut self) -> QueueSet<1> {
+        QueueSet::EMPTY
+    }
+    fn grant(&mut self, _: Grant<ModelRoom, 1, MSDU>) {
+        panic!("nothing was raised");
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
+        None
+    }
+}
+
+impl NetworkWake for Nobody {
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
+        NetworkReady::default()
+    }
+}
+
+impl BackoffSource for Nobody {
+    fn draw(&mut self) -> BackoffDraw {
+        BackoffDraw(0)
+    }
+}
+
+/// The controller's end of the engine: what it hears goes up through the lane.
+struct Up<'p, 'u> {
+    units: RadioUnits<'p, 'u, ModelLent, ModelMeta, 1, UNITS>,
+    gave: Signal,
+}
+
+impl<'u> Told<'_, ModelLent, ModelMeta, 1> for Up<'_, 'u> {
+    type Units = UnitDesk<Ticket<'u, UNITS>, UNITS>;
+
+    fn units(&self) -> &Self::Units {
+        &self.units.desk
+    }
+    fn units_mut(&mut self) -> &mut Self::Units {
+        &mut self.units.desk
+    }
+    fn heard(
+        &mut self,
+        unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<'u, UNITS>, UNITS>, 1>,
+    ) {
+        self.units.give(unit);
+        self.gave = Signal::Raised;
+    }
+    fn stranger(&mut self, _: IndividualAddress) {}
+}
+
+/// The parties beside the engine and the controller: the network stops at once.
+#[derive(Default)]
+struct Parties {
+    network_stopped: Signal,
+}
+
+impl Beside for &mut Parties {
+    fn stop_network(&mut self) {
+        self.network_stopped = Signal::Raised;
+    }
+    fn end_binding(&mut self) {}
+    fn held(&mut self, _: Waited) {}
+}
+
+/// What woke the level's task.
+#[derive(Default)]
+struct Woken(AtomicBool);
+
+impl Wake for Woken {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// The radio with this level.
+pub struct ByEngine;
+
+impl Radio for ByEngine {
+    type Block = ModelBlock;
+    type Unit = ModelLent;
+
+    fn stands<'p, 'r, 's, 'u, R>(
+        self,
+        side: RadioSide<'p, 'r, 's, 'u, ModelBlock, ModelLent>,
+        air: Air,
+        body: impl FnOnce(&mut dyn Level, ModelBlock) -> R,
+    ) -> (R, RadioSide<'p, 'r, 's, 'u, ModelBlock, ModelLent>) {
+        let test = pin!(left_as_it_stands::<StationModel, _>(async move |mint| {
+            let RadioSide {
+                mut radio,
+                station,
+                units,
+            } = side;
+            let install: oer_protocols_ieee80211_contracts_lower_mac::Install<'_, _> =
+                mint.into_pools();
+            let mut port = Port::new(install.key, port_on(1));
+            let block = port.lend_block().expect("nobody has one yet");
+            let mut fragments = [const { FragmentContext::new() }; 3];
+            let mut place = MaybeUninit::uninit();
+            let engine = Engine::place(
+                &mut place,
+                8,
+                ReceivePolicy {
+                    late: Duration::from_millis(10),
+                    first: Duration::from_millis(60),
+                    gap: Duration::from_millis(100),
+                    reassembly: Duration::from_millis(500),
+                },
+                (
+                    IndividualAddress::new(Eui48::new(OWN)).unwrap(),
+                    InterfacePolicy {
+                        bss: BssData::unknown(),
+                        rts: RtsThreshold::Off,
+                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                        rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+                    },
+                ),
+                install.data,
+                install.gate,
+                &mut fragments,
+            );
+            let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+            let (machine, live) =
+                MachineOf::<Port<'_>>::place(&mut machine, install.stopped, install.right);
+            let mut keeper = MaybeUninit::uninit();
+            let mut level = Passes {
+                radio: radio::Level {
+                    keeper: Keeper::place(&mut keeper, live),
+                    mover: Mover::<PortOn>::place(&mut mover),
+                    machine,
+                    lane: &mut radio,
+                },
+                station,
+                up: Up {
+                    units,
+                    gave: Signal::Quiet,
+                },
+                engine,
+                port: &mut port,
+                parties: Parties::default(),
+                air,
+                owed: Rest::Event,
+                until: None,
+                now: Instant::from_micros(0),
+                woken: Arc::default(),
+                acted: false,
+            };
+            let shown = body(&mut level, block);
+            let Passes { station, up, .. } = level;
+            let units = up.units;
+            let side = RadioSide {
+                radio,
+                station,
+                units,
+            };
+            (shown, side)
+        }));
+        let mut cx = Context::from_waker(Waker::noop());
+        let Poll::Ready(shown) = Future::poll(test, &mut cx) else {
+            panic!("the level waits for nothing");
+        };
+        shown
+    }
+}
+
+struct Passes<'a, 'e, 'p, 'r, 's, 'u, 'id> {
+    radio: radio::Level<'a, 'p, 'r, 'id, Port<'id>>,
+    station: station::RadioEnd<'p, 's, ModelBlock, ModelCaps>,
+    up: Up<'p, 'u>,
+    engine: Occupied<'e, Engine<'e, 'id, 's>>,
+    port: &'a mut Port<'id>,
+    parties: Parties,
+    air: Air,
+    owed: Rest,
+    /// When a move that is under way wants its turn.
+    until: Option<Instant>,
+    now: Instant,
+    woken: Arc<Woken>,
+    /// It did something between two reads.
+    acted: bool,
+}
+
+impl Passes<'_, '_, '_, '_, '_, '_, '_> {
+    /// The channel that the port stands on, while the radio runs.
+    fn on(&mut self) -> Option<Channel> {
+        let EngineData::Flowing(_) = self.engine.data() else {
+            return None;
+        };
+        let record = self.port.record().iter().rev();
+        record.copied().find_map(|programmed| match programmed {
+            Programmed::Channel(channel) => Some(channel),
+            _ => None,
+        })
+    }
+
+    fn lands(&mut self, frame: &[u8]) {
+        if let Some(on) = self.on() {
+            self.port.land(frame, RxMeta::unavailable(on));
+        }
+    }
+
+    /// A pass, and what the air does with it: whether anything came of it.
+    fn pass(&mut self) -> bool {
+        self.port.set_clock(self.now);
+        self.up.units.take_read();
+        self.woken.0.store(false, Ordering::SeqCst);
+        let waker = Waker::from(Arc::clone(&self.woken));
+        let cx = &mut Context::from_waker(&waker);
+        let came = radio::Came {
+            data: data::Came::poll(self.port, &mut Nobody, cx, self.now),
+            network_stopped: core::mem::take(&mut self.parties.network_stopped),
+        };
+        let mut turn = Turn::<Port<'_>, (Nobody, (), Up<'_, '_>, Nobody)> {
+            port: self.port,
+            network: &mut Nobody,
+            events: &mut (),
+            told: &mut self.up,
+            draws: &mut Nobody,
+            now: self.now,
+        };
+        let owed = take_commands(&mut self.engine, &mut self.station, self.owed, &mut turn);
+        let mut others = Others {
+            parties: &mut self.parties,
+            end: |_| {},
+            room: |_| {},
+        };
+        let served = radio::pass(
+            &mut self.radio,
+            came,
+            &mut *self.engine,
+            owed,
+            &mut turn,
+            &mut others,
+            cx,
+        );
+        let given = give_ends(&mut self.engine, &mut self.station, served.data, &mut turn);
+        self.owed = given.data;
+        self.until = served.until;
+        let gave = core::mem::take(&mut self.up.gave);
+        let mut acted = came != radio::Came::default()
+            || [served.controller, given.station, gave]
+                .into_iter()
+                .any(Signal::is_raised)
+            || self.owed == Rest::Round
+            || self.parties.network_stopped.is_raised()
+            || self.woken.0.load(Ordering::SeqCst);
+        // What went out is answered at once.
+        let went = core::mem::take(self.port.published_mut());
+        for frame in went.iter().flat_map(|publication| &publication.frames) {
+            acted = true;
+            let Some(on) = self.on() else { continue };
+            if let Some(answer) = self.air.hears(self.now, on, frame) {
+                self.lands(&answer);
+            }
+        }
+        if let Some(message) = self.air.due(self.now) {
+            acted = true;
+            self.lands(&message);
+        }
+        acted
+    }
+}
+
+impl Level for Passes<'_, '_, '_, '_, '_, '_, '_> {
+    /// A pass takes what lies in both lanes.
+    fn acts(&mut self, act: Act) {
+        if act == Act::Stops {
+            self.port.raise(Anomaly::MacFatal);
+        }
+        self.acted |= self.pass();
+    }
+
+    fn serves(&mut self, pace: Pace) -> bool {
+        let mut acted = core::mem::take(&mut self.acted);
+        if pace == Pace::One {
+            return self.pass() || acted;
+        }
+        // The first one takes what was asked, of which the next one shows what came.
+        let mut quiet = 0;
+        for _ in 0..PASSES {
+            if self.pass() {
+                (acted, quiet) = (true, 0);
+            } else {
+                quiet += 1;
+            }
+            if quiet == 2 {
+                return acted;
+            }
+        }
+        panic!("pass after pass");
+    }
+
+    fn until(&mut self) -> Option<Instant> {
+        let of = [
+            self.until,
+            self.engine.deadline(),
+            self.port.deadline(),
+            self.air.deadline(),
+        ];
+        of.into_iter().flatten().min()
+    }
+
+    fn is_now(&mut self, now: Instant) {
+        self.now = now;
+    }
+
+    fn fails_the_next_start(&mut self) {
+        self.port.fail_start(StartFailure::Channel);
+    }
+
+    fn air(&mut self) -> &mut Air {
+        &mut self.air
+    }
+
+    fn farewell(&mut self) {
+        let farewell = self.air.farewell();
+        self.lands(&farewell);
+    }
+
+    fn stands(&mut self) -> Stands {
+        let on = matches!(self.engine.data(), EngineData::Flowing(_));
+        let part = self.engine.interface::<StationPart<'_, '_>>();
+        let linked =
+            part.is_some_and(|mut part| matches!(part.access_point(), PeerPlace::Linked(_)));
+        Stands {
+            on,
+            linked,
+            opened: None,
+        }
+    }
+}

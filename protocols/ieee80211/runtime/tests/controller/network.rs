@@ -1,0 +1,217 @@
+//! The network of the test: an access point on one channel, which answers the station's frames.
+
+use std::vec::Vec;
+
+use oer_portable_crypto_contracts_engine::Aes128Key;
+use oer_portable_crypto_modes::rfc3394::wrap;
+use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_lower_mac::Channel;
+use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
+use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+use oer_protocols_ieee80211_core_security_rsn::{Pmk, PtkContext};
+use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
+use oer_protocols_ieee80211_wire::security::rsn::Akm;
+
+pub const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
+pub const BSSID: [u8; 6] = [2, 0, 0, 0, 0, 2];
+pub const SSID: &[u8] = b"open-net";
+/// The network's channel, the second of the station's two.
+pub const NETWORK_ON: u8 = 6;
+/// How long an access point waits for a Message 2 before it says its Message 1 again.
+pub const REPEATS: Duration = Duration::from_millis(100);
+/// How often it says it at the most.
+const MESSAGES: u8 = 4;
+
+/// How the network protects its links.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Network {
+    Open,
+    /// WPA2 with a key that both sides have: a link stands as the handshake's last message was
+    /// delivered, which an end of the station's lane says.
+    Wpa2,
+}
+
+/// The Message 1 that the access point says next.
+struct Due {
+    at: Instant,
+    left: u8,
+}
+
+/// The access point.
+pub struct Air {
+    pub is: Network,
+    /// It is on the air.
+    pub there: bool,
+    /// It takes every Authentication, or refuses it.
+    pub admits: bool,
+    /// How far behind its Association Response its first Message 1 lies.
+    spacing: Duration,
+    message1: Option<Due>,
+    /// How many Messages 1 it said, which is the Replay Counter of the last.
+    pub said: u8,
+}
+
+impl Air {
+    pub const fn new(is: Network, spacing: Duration) -> Self {
+        Self {
+            is,
+            there: true,
+            admits: true,
+            spacing,
+            message1: None,
+            said: 0,
+        }
+    }
+
+    /// What it answers to a frame of the station's that went `on` a channel at `now`.
+    pub fn hears(&mut self, now: Instant, on: Channel, mpdu: &[u8]) -> Option<Vec<u8>> {
+        if !self.there || on.number() != NETWORK_ON {
+            return None;
+        }
+        let privacy = if self.is == Network::Wpa2 { 0x10 } else { 0 };
+        match mpdu[0] {
+            0x40 => Some(self.beacon()),
+            0xb0 => {
+                self.message1 = None;
+                let mut answer = from_the_network(0xb0);
+                let status = u8::from(!self.admits);
+                answer.extend([0, 0, 2, 0, status, 0]);
+                Some(answer)
+            }
+            0x00 => {
+                if self.is == Network::Wpa2 {
+                    self.message1 = Some(Due {
+                        at: now.saturating_add(self.spacing),
+                        left: MESSAGES,
+                    });
+                }
+                let mut answer = from_the_network(0x10);
+                answer.extend([0x21 | privacy, 0x04, 0, 0, 0x2a, 0xc0]);
+                Some(answer)
+            }
+            0xa0 | 0xc0 => {
+                self.message1 = None;
+                None
+            }
+            // Message 2 is answered with Message 3, and Message 4 with nothing.
+            0x08 if mpdu[24..32] == EAPOL && mpdu[24 + 8 + 5] & 0x02 == 0 => {
+                self.message1 = None;
+                Some(message3(self.said))
+            }
+            _ => None,
+        }
+    }
+
+    /// When it says something by itself.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.message1.as_ref().map(|due| due.at)
+    }
+
+    /// The Message 1 that is due at `now`.
+    pub fn due(&mut self, now: Instant) -> Option<Vec<u8>> {
+        let due = self.message1.take_if(|due| due.at <= now)?;
+        if !self.there {
+            return None;
+        }
+        if let Some(left @ 1..) = due.left.checked_sub(1) {
+            self.message1 = Some(Due {
+                at: now.saturating_add(REPEATS),
+                left,
+            });
+        }
+        Some(self.message1())
+    }
+
+    /// Its Message 1 now.
+    pub fn message1(&mut self) -> Vec<u8> {
+        self.said += 1;
+        let counter = ReplayCounter::new(self.said.into());
+        let message = RsnTxFrame::<512>::message1(Akm::Psk, Eui48::new(OWN), counter, ANONCE);
+        eapol(message.unwrap().as_bytes())
+    }
+
+    pub fn beacon(&self) -> Vec<u8> {
+        let mut beacon = from_the_network(0x80);
+        beacon[4..10].copy_from_slice(&[0xff; 6]);
+        beacon.extend([0; 8]);
+        let privacy = if self.is == Network::Wpa2 { 0x10 } else { 0 };
+        beacon.extend([100, 0, 1 | privacy, 0, 0, SSID.len() as u8]);
+        beacon.extend_from_slice(SSID);
+        beacon.extend([1, 4, 0x82, 0x84, 0x8b, 0x96, 3, 1, NETWORK_ON]);
+        if self.is == Network::Wpa2 {
+            beacon.extend(RSN);
+        }
+        beacon
+    }
+
+    /// It sends the station away.
+    pub fn farewell(&mut self) -> Vec<u8> {
+        self.message1 = None;
+        let mut farewell = from_the_network(0xc0);
+        farewell.extend([3, 0]);
+        farewell
+    }
+}
+
+/// The header of a frame of the network's to the station.
+fn from_the_network(control: u8) -> Vec<u8> {
+    let mut frame = std::vec![control, 0, 0, 0];
+    for address in [OWN, BSSID, BSSID] {
+        frame.extend(address);
+    }
+    frame.extend([0, 0]);
+    frame
+}
+
+const RSN: [u8; 22] = [
+    0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
+];
+pub const PMK: [u8; 32] = [7; 32];
+const ANONCE: Nonce = Nonce::new([4; 32]);
+/// What [`Same`] draws.
+const SNONCE: Nonce = Nonce::new([3; 32]);
+
+/// The LLC/SNAP header of EAPOL.
+const EAPOL: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x88, 0x8e];
+
+fn eapol(message: &[u8]) -> Vec<u8> {
+    let mut frame = from_the_network(0x08);
+    frame[1] = 0x02;
+    frame.extend(EAPOL);
+    frame.extend_from_slice(message);
+    frame
+}
+
+fn message3(said: u8) -> Vec<u8> {
+    let ptk = Pmk::from_bytes(PMK).derive_ptk(
+        Akm::Psk,
+        PtkContext {
+            authenticator_address: Eui48::new(BSSID),
+            supplicant_address: Eui48::new(OWN),
+            authenticator_nonce: ANONCE,
+            supplicant_nonce: SNONCE,
+        },
+    );
+    let mut plain = RSN.to_vec();
+    plain.extend([0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
+    plain.extend([0x99; 16]);
+    plain.extend([0xdd, 0]);
+    let mut data = RsnKeyData::new();
+    let data = data.plaintext(&plain).unwrap();
+    let kek = Aes128Key::copy_from(ptk.kek().as_bytes());
+    let Ok(()) = wrap(&mut SoftwareAes128, &kek, data) else {
+        panic!("the key data is whole blocks");
+    };
+    let message = RsnTxFrame::<512>::message3(
+        Akm::Psk,
+        Eui48::new(OWN),
+        ReplayCounter::new(u64::from(said) + 1),
+        ANONCE,
+        [0; 8],
+        data,
+    );
+    let message = message.unwrap().authenticate(&ptk, &mut SoftwareAes128);
+    eapol(message.unwrap().as_bytes())
+}
