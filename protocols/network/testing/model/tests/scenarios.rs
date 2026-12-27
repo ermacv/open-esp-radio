@@ -24,7 +24,7 @@ use oer_protocols_network_core::{
 use oer_protocols_network_runtime::{
     Ended, MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
 };
-use oer_protocols_network_testing_model::{Medium, PeerSpec, Spent};
+use oer_protocols_network_testing_model::{Medium, PeerSpec};
 use oer_protocols_network_wire::ip::Dscp;
 
 #[path = "scenarios/work.rs"]
@@ -48,9 +48,10 @@ const LANE: usize = 2;
 const AT_PORT: usize = 2;
 const LOCAL: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const OUR_IP: [u8; 4] = [192, 0, 2, 1];
-const OVERHEAD: u32 = 100;
-const FAST: u32 = 1;
-const SLOW: u32 = 8;
+const OVERHEAD: Duration = Duration::from_micros(100);
+/// An octet of the air to a near peer, and to a far one.
+const FAST: Duration = Duration::from_micros(1);
+const SLOW: Duration = Duration::from_micros(8);
 /// What a client sends.
 const PAYLOAD: usize = 1_000;
 /// How long a scenario runs.
@@ -64,13 +65,12 @@ type Owner<'n, B, const N: usize> =
     NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N, Medium>;
 type Run<'n, B, const N: usize> = Ended<'n, 'n, B, SIZE, SOCKETS, CREDITS, N, DEPTH, LANE, Medium>;
 
-fn peer(number: u8, micros_per_octet: u32) -> PeerSpec {
+fn peer(number: u8, octet: Duration) -> PeerSpec {
     PeerSpec {
         hardware: Eui48::new([2, 0, 0, 0, 1, number]),
         address: Ipv4Address::new([192, 0, 2, 10 + number]),
-        overhead_micros: OVERHEAD,
-        micros_per_octet,
-        retries: 0,
+        overhead: OVERHEAD,
+        octet,
     }
 }
 
@@ -112,7 +112,7 @@ struct Flow {
 /// Something that happens at a time.
 enum At {
     /// A peer falls asleep or wakes.
-    Sleep(usize),
+    Sleep(Eui48),
     Refuse(u32),
     /// Keep what the medium has counted.
     Mark,
@@ -241,7 +241,7 @@ async fn flood<'n, B: 'n>(
 struct Report<'n, B, const N: usize> {
     ended: Run<'n, B, N>,
 
-    marks: Vec<Vec<Spent>>,
+    marks: Vec<Vec<u64>>,
     /// Datagrams evicted, by the flow's port.
     evicted: BTreeMap<u16, u64>,
     /// Every datagram a client still held is back in the pool.
@@ -344,7 +344,7 @@ impl Scenario<'_> {
                 let action: Box<dyn FnOnce() + '_> = match event {
                     At::Sleep(peer) => Box::new(move || medium.peer_changed(peer)),
                     At::Refuse(count) => Box::new(move || medium.refuse(count)),
-                    At::Mark => Box::new(move || marks_ref.borrow_mut().push(medium.spent())),
+                    At::Mark => Box::new(move || marks_ref.borrow_mut().push(medium.carried())),
                     At::Stop => Box::new(move || {
                         if let Some(stop) = stop_ref.take() {
                             stop.try_send(()).ok().unwrap();
@@ -388,9 +388,9 @@ fn a_sleeping_peer_holds_only_its_own_credits_of_a_shared_pool() {
         let medium = medium(&peers);
         let flows = flows(&[(5000, peers[0]), (5001, peers[1])]);
         let script = vec![
-            (1_000, At::Sleep(1)),
+            (1_000, At::Sleep(peers[1].hardware)),
             (SECOND, At::Mark),
-            (SECOND, At::Sleep(1)),
+            (SECOND, At::Sleep(peers[1].hardware)),
             (2 * SECOND, At::Mark),
             (2 * SECOND, At::Stop),
         ];
@@ -401,8 +401,8 @@ fn a_sleeping_peer_holds_only_its_own_credits_of_a_shared_pool() {
         let [slept, woke] = &report.marks[..] else {
             panic!();
         };
-        assert!(slept[0].frames > 100, "the awake peer went on: {slept:?}");
-        assert!(woke[1].frames > 100, "the sleeper's blocks moved: {woke:?}");
+        assert!(slept[0] > 100, "the awake peer went on: {slept:?}");
+        assert!(woke[1] > 100, "the sleeper's blocks moved: {woke:?}");
         assert_eq!(report.outstanding, 0);
     });
 }
@@ -436,12 +436,12 @@ fn to_a_sleeper(peers: &[PeerSpec; 2], limit: usize) -> [Flow; 3] {
 }
 
 /// The peer asleep for a second, and two marks around it, and a second after.
-fn a_second_asleep() -> Vec<(u64, At)> {
+fn a_second_asleep(peers: &[PeerSpec; 2]) -> Vec<(u64, At)> {
     vec![
-        (1_000, At::Sleep(0)),
+        (1_000, At::Sleep(peers[0].hardware)),
         (100_000, At::Mark),
         (SECOND, At::Mark),
-        (SECOND, At::Sleep(0)),
+        (SECOND, At::Sleep(peers[0].hardware)),
         (2 * SECOND, At::Mark),
         (2 * SECOND, At::Stop),
     ]
@@ -453,19 +453,14 @@ fn a_limit_keeps_a_sleepers_flows_to_their_share_of_the_pool() {
         let peers = [peer(1, FAST), peer(2, FAST)];
         let medium = medium(&peers);
         let flows = to_a_sleeper(&peers, CREDITS);
-        let report = scenario(&medium, &flows, a_second_asleep())
-            .run(owner::<_, { 2 * CREDITS }>(right, &medium));
+        let report =
+            scenario(&medium, &flows, a_second_asleep(&peers))
+                .run(owner::<_, { 2 * CREDITS }>(right, &medium));
         let [start, end, after] = &report.marks[..] else {
             panic!();
         };
-        assert!(
-            end[1].since(start[1]).frames > 100,
-            "the awake peer went on"
-        );
-        assert!(
-            after[0].since(end[0]).frames > 100,
-            "and so did the sleeper"
-        );
+        assert!(end[1] - start[1] > 100, "the awake peer went on");
+        assert!(after[0] - end[0] > 100, "and so did the sleeper");
         assert!(report.evicted.is_empty(), "{:?}", report.evicted);
         assert_eq!(report.outstanding, 0);
     });
@@ -493,13 +488,13 @@ fn a_group_holding_little_goes_first_when_blocks_are_scarce() {
         let peers = [peer(1, FAST), peer(2, FAST)];
         let medium = medium(&peers);
         let list = flows(&[(5000, peers[0]), (5001, peers[0]), (5002, peers[1])]);
-        let script = a_second_asleep();
+        let script = a_second_asleep(&peers);
         let report =
             scenario(&medium, &list, script).run(owner::<_, { 2 * CREDITS }>(right, &medium));
         let [start, end, _] = &report.marks[..] else {
             panic!();
         };
-        assert!(end[1].since(start[1]).frames > 100, "{end:?}");
+        assert!(end[1] - start[1] > 100, "{end:?}");
         assert_eq!(report.outstanding, 0);
     });
 }
@@ -519,7 +514,7 @@ fn control_work_keeps_its_turn_under_full_data() {
         ];
         let report = scenario(&medium, &flows, script).run(owner::<_, BLOCKS>(right, &medium));
         assert_eq!(report.marks.len(), 3);
-        assert!(medium.spent_on_everyone().frames >= 4, "two peers, twice");
+        assert!(medium.carried_to_everyone() >= 4, "two peers, twice");
     });
 }
 
@@ -567,7 +562,7 @@ fn a_cancelled_run_hands_every_owner_to_the_next_service() {
         assert_eq!(report.outstanding, 0, "blocks of unseen commands came back");
         let on_air = medium.unsettled();
         assert!(on_air > 0, "frames outlive the service that sent them");
-        let before = medium.spent();
+        let before = medium.carried();
 
         let Ended { retired, .. } = report.ended;
         let owner = NetworkOwner::new(retired.brand, interface(), retired.pool, retired.port);
@@ -582,8 +577,8 @@ fn a_cancelled_run_hands_every_owner_to_the_next_service() {
         };
         let report = second.run(owner);
         assert_eq!(report.outstanding, 0);
-        let after = medium.spent();
-        assert!(after[0].since(before[0]).frames > 0);
+        let after = medium.carried();
+        assert!(after[0] - before[0] > 0);
         land_all(&medium);
         assert_eq!(medium.unsettled(), 0);
     });

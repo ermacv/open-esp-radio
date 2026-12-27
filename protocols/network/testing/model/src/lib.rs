@@ -3,7 +3,7 @@
 //! One shared medium with several peers (see the crate's README).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
 
@@ -16,8 +16,7 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::ip::{Dscp, Ipv4Header};
-use oer_protocols_network_wire::transport::UdpHeader;
+use oer_protocols_network_wire::ip::Dscp;
 
 /// One peer's rate and addresses.
 #[derive(Clone, Copy, Debug)]
@@ -25,50 +24,22 @@ pub struct PeerSpec {
     pub hardware: Eui48,
     pub address: Ipv4Address,
     /// The cost of any frame.
-    pub overhead_micros: u32,
+    pub overhead: Duration,
     /// The cost of each octet.
-    pub micros_per_octet: u32,
-    /// Extra attempts each frame takes, at full cost each.
-    pub retries: u32,
-}
-
-/// What the air carried.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Spent {
-    pub air_micros: u64,
-    pub frames: u64,
-}
-
-impl Spent {
-    fn add(&mut self, air_micros: u32) {
-        self.air_micros = self.air_micros.saturating_add(u64::from(air_micros));
-        self.frames = self.frames.saturating_add(1);
-    }
-
-    /// What was spent since `earlier`.
-    #[must_use]
-    pub const fn since(self, earlier: Self) -> Self {
-        Self {
-            air_micros: self.air_micros.saturating_sub(earlier.air_micros),
-            frames: self.frames.saturating_sub(earlier.frames),
-        }
-    }
+    pub octet: Duration,
 }
 
 #[derive(Debug)]
 struct Peer {
     spec: PeerSpec,
-    spent: Spent,
+    /// The frames it had.
+    carried: u64,
 }
 
 #[derive(Debug)]
 struct Flight {
-    /// Its buffer.
-    place: usize,
-    ends_at: u64,
-    cost: u32,
-    peer: Option<usize>,
-    port: Option<u16>,
+    to: Eui48,
+    ends_at: Instant,
 }
 
 #[derive(Debug)]
@@ -76,18 +47,18 @@ struct State {
     local: Eui48,
     address: Ipv4Address,
     peers: Vec<Peer>,
-    broadcast: Spent,
-    flows: BTreeMap<u16, Spent>,
+    /// The frames that went to no peer in particular.
+    to_everyone: u64,
     flights: VecDeque<Flight>,
-    now: u64,
-    busy_until: u64,
-    /// Which buffers hold a frame, one for each frame the port holds at once.
-    held: Vec<bool>,
+    now: Instant,
+    busy_until: Instant,
+    /// How many frames the port holds at once.
+    depth: usize,
     refusals: u32,
     refused: u64,
     received: VecDeque<Vec<u8>>,
-    /// The buffers of frames that landed, until a batch of them is free at once.
-    landing: Vec<usize>,
+    /// How many frames landed whose buffers are not free yet: a batch of them is at once.
+    landed: usize,
     /// Buffers that come free together: one, or a Block Ack's.
     batch: usize,
     /// Something waits, by the network's word, since a buffer was lent last.
@@ -110,59 +81,35 @@ impl State {
         self.refusals > 0 && !self.flights.is_empty()
     }
 
-    /// A buffer that holds no frame.
-    fn free(&self) -> Option<usize> {
-        if self.is_out() {
-            return None;
-        }
-        self.held.iter().position(|held| !*held)
+    /// The buffers that hold a frame: on the air, or landed and not free yet.
+    fn held(&self) -> usize {
+        self.flights.len().saturating_add(self.landed)
     }
 
-    fn peer_of(&self, hardware: Eui48) -> Option<usize> {
+    /// Whether a buffer holds no frame, and is lent.
+    fn is_free(&self) -> bool {
+        !self.is_out() && self.held() < self.depth
+    }
+
+    fn peer_of(&mut self, hardware: Eui48) -> Option<&mut Peer> {
         self.peers
-            .iter()
-            .position(|peer| peer.spec.hardware == hardware)
+            .iter_mut()
+            .find(|peer| peer.spec.hardware == hardware)
     }
 
-    /// A frame to everyone goes once, at the slowest peer's rate.
-    fn slowest(&self) -> PeerSpec {
+    /// What `frame` costs, one to everyone at the slowest peer's rate.
+    fn cost(&mut self, to: Eui48, frame: &[u8]) -> Duration {
         let slowest = self
             .peers
             .iter()
             .map(|peer| peer.spec)
-            .max_by_key(|spec| spec.micros_per_octet);
-        slowest.unwrap_or(PeerSpec {
-            hardware: Eui48::BROADCAST,
-            address: Ipv4Address::UNSPECIFIED,
-            overhead_micros: 1,
-            micros_per_octet: 1,
-            retries: 0,
+            .max_by_key(|spec| spec.octet);
+        let spec = self.peer_of(to).map(|peer| peer.spec).or(slowest);
+        spec.map_or(Duration::from_micros(1), |spec| {
+            let octets = u64::try_from(frame.len()).unwrap_or(u64::MAX);
+            spec.overhead
+                .saturating_add(spec.octet.saturating_mul(octets))
         })
-    }
-
-    fn spec(&self, peer: Option<usize>) -> PeerSpec {
-        let spec = peer.and_then(|peer| self.peers.get(peer));
-        spec.map_or_else(
-            || PeerSpec {
-                retries: 0,
-                ..self.slowest()
-            },
-            |peer| peer.spec,
-        )
-    }
-
-    /// What one attempt at `per_octet` costs.
-    fn attempt(spec: &PeerSpec, per_octet: u32, length: usize) -> u32 {
-        let octets = u32::try_from(length).unwrap_or(u32::MAX);
-        spec.overhead_micros
-            .saturating_add(octets.saturating_mul(per_octet))
-    }
-
-    /// What a frame really costs, its retries included.
-    fn cost(&self, peer: Option<usize>, length: usize) -> u32 {
-        let spec = self.spec(peer);
-        Self::attempt(&spec, spec.micros_per_octet, length)
-            .saturating_mul(spec.retries.saturating_add(1))
     }
 
     /// Answer an ARP request for a peer's address, as that peer.
@@ -200,64 +147,36 @@ impl State {
         }
     }
 
-    /// The source port of a UDP frame: its flow.
-    fn port_of(frame: &[u8]) -> Option<u16> {
-        let (_, payload) = EthernetHeader::parse(frame).ok()?;
-        let packet = Ipv4Header::parse(payload).ok()?;
-        let (header, _) = UdpHeader::parse(packet.payload()).ok()?;
-        Some(header.ports.source)
-    }
-
-    fn fly(&mut self, place: usize, frame: &[u8]) {
+    fn fly(&mut self, frame: &[u8]) {
         let header = EthernetHeader::parse(frame).ok();
-        let destination = header.as_ref().map(|(header, _)| header.destination);
-        let peer = destination
-            .filter(|hardware| *hardware != Eui48::BROADCAST)
-            .and_then(|hardware| self.peer_of(hardware));
-        if let Some((header, payload)) = header
+        if let Some((header, payload)) = &header
             && header.ether_type == EtherType::ARP
         {
             self.answer(payload);
         }
-        let cost = self.cost(peer, frame.len());
+        let to = header.map_or(Eui48::BROADCAST, |(header, _)| header.destination);
         let start = self.now.max(self.busy_until);
-        let ends_at = start.saturating_add(u64::from(cost));
+        let ends_at = start.saturating_add(self.cost(to, frame));
         self.busy_until = ends_at;
-        if let Some(held) = self.held.get_mut(place) {
-            *held = true;
-        }
-        self.flights.push_back(Flight {
-            place,
-            ends_at,
-            cost,
-            peer,
-            port: Self::port_of(frame),
-        });
+        self.flights.push_back(Flight { to, ends_at });
     }
 
-    fn land(&mut self, flight: Flight) {
-        match flight.peer.and_then(|peer| self.peers.get_mut(peer)) {
-            Some(peer) => peer.spent.add(flight.cost),
-            None => self.broadcast.add(flight.cost),
-        }
-        if let Some(port) = flight.port {
-            self.flows.entry(port).or_default().add(flight.cost);
-        }
-        self.landing.push(flight.place);
+    fn land(&mut self, flight: &Flight) {
+        let carried = match self.peer_of(flight.to) {
+            Some(peer) => &mut peer.carried,
+            None => &mut self.to_everyone,
+        };
+        *carried = carried.saturating_add(1);
+        self.landed = self.landed.saturating_add(1);
     }
 
     /// Free the buffers that landed once a batch of them did or the air is idle:
     /// whether any came free.
     fn frees(&mut self) -> bool {
-        if self.landing.is_empty() || (self.landing.len() < self.batch && !self.flights.is_empty())
-        {
+        if self.landed == 0 || (self.landed < self.batch && !self.flights.is_empty()) {
             return false;
         }
-        for place in self.landing.drain(..) {
-            if let Some(held) = self.held.get_mut(place) {
-                *held = false;
-            }
-        }
+        self.landed = 0;
         true
     }
 }
@@ -278,19 +197,18 @@ impl Medium {
                 .iter()
                 .map(|spec| Peer {
                     spec: *spec,
-                    spent: Spent::default(),
+                    carried: 0,
                 })
                 .collect(),
-            broadcast: Spent::default(),
-            flows: BTreeMap::new(),
+            to_everyone: 0,
             flights: VecDeque::new(),
-            now: 0,
-            busy_until: 0,
-            held: vec![false; depth],
+            now: Instant::from_micros(0),
+            busy_until: Instant::from_micros(0),
+            depth,
             refusals: 0,
             refused: 0,
             received: VecDeque::new(),
-            landing: Vec::new(),
+            landed: 0,
             batch: 1,
             raised: Raised::Nothing,
             waker: None,
@@ -301,14 +219,14 @@ impl Medium {
     /// Move to `now`: frames that have ended land, and the port's waker hears.
     pub fn advance(&self, now: Instant) {
         let mut state = self.0.borrow_mut();
-        state.now = now.as_micros();
+        state.now = now;
         while state
             .flights
             .front()
             .is_some_and(|flight| flight.ends_at <= state.now)
         {
             if let Some(flight) = state.flights.pop_front() {
-                state.land(flight);
+                state.land(&flight);
                 state.refusals = state.refusals.saturating_sub(1);
             }
         }
@@ -328,13 +246,13 @@ impl Medium {
     pub fn next_landing(&self) -> Option<Instant> {
         let state = self.0.borrow();
         let flight = state.flights.front()?;
-        Some(Instant::from_micros(flight.ends_at))
+        Some(flight.ends_at)
     }
 
     /// A peer fell asleep or woke: a registration hears it. The model's air does not depend on sleep.
-    pub fn peer_changed(&self, peer: usize) {
+    pub fn peer_changed(&self, peer: Eui48) {
         let mut state = self.0.borrow_mut();
-        if state.peers.get(peer).is_none() {
+        if state.peer_of(peer).is_none() {
             return;
         }
         state.changed = true;
@@ -343,7 +261,7 @@ impl Medium {
 
     /// Frames that the port still holds.
     pub fn unsettled(&self) -> usize {
-        self.0.borrow().held.iter().filter(|held| **held).count()
+        self.0.borrow().held()
     }
 
     /// Have no buffer until `count` more frames landed, or none is on the air.
@@ -351,24 +269,17 @@ impl Medium {
         self.0.borrow_mut().refusals = count;
     }
 
-    /// What each peer's frames spent, in peer order.
+    /// How many frames each peer had, in peer order.
     #[must_use]
-    pub fn spent(&self) -> Vec<Spent> {
+    pub fn carried(&self) -> Vec<u64> {
         let state = self.0.borrow();
-        state.peers.iter().map(|peer| peer.spent).collect()
+        state.peers.iter().map(|peer| peer.carried).collect()
     }
 
-    /// What frames to everyone spent.
+    /// How many frames went to everyone, or to nobody it knows.
     #[must_use]
-    pub fn spent_on_everyone(&self) -> Spent {
-        self.0.borrow().broadcast
-    }
-
-    /// What the frames of a source port spent.
-    #[must_use]
-    pub fn spent_by_flow(&self, port: u16) -> Spent {
-        let state = self.0.borrow();
-        state.flows.get(&port).copied().unwrap_or_default()
+    pub fn carried_to_everyone(&self) -> u64 {
+        self.0.borrow().to_everyone
     }
 
     /// The times it had none so far.
@@ -411,14 +322,14 @@ impl FramePort for Medium {
             state.refused = state.refused.saturating_add(1);
             return Lent::None;
         }
-        let Some(place) = state.free() else {
+        if !state.is_free() {
             return Lent::None;
-        };
+        }
         state.raised = Raised::Nothing;
         let mut buffer = vec![0; BUFFER];
         if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
-            state.fly(place, &buffer);
+            state.fly(&buffer);
             if more == More::Yes {
                 state.raised = Raised::Something;
             }
@@ -432,7 +343,7 @@ impl PortWakes for Medium {
         let mut state = self.0.borrow_mut();
         state.waker = Some(cx.waker().clone());
         let changed = core::mem::take(&mut state.changed);
-        let lends = state.raised == Raised::Something && state.free().is_some();
+        let lends = state.raised == Raised::Something && state.is_free();
         if changed || !state.received.is_empty() || lends {
             Poll::Ready(())
         } else {
