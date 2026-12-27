@@ -29,6 +29,7 @@ impl Ieee80211Capabilities for Caps {
 /// The air's rate of the service's rate.
 pub(super) const fn air(rate: Rate) -> LegacyRate {
     match rate {
+        Rate::Dsss1M => LegacyRate::Dsss1M,
         Rate::Ofdm6M => LegacyRate::Ofdm6M,
         Rate::Ofdm9M => LegacyRate::Ofdm9M,
         Rate::Ofdm12M => LegacyRate::Ofdm12M,

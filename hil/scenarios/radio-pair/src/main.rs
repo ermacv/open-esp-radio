@@ -29,11 +29,18 @@ const SENDER: &str = "sender";
 /// MEASURE (768): a third board that sends without a gap.
 const JAMMER: &str = "jammer";
 
-const ROLES: &[Role] = &[
+/// MEASURE (768): whether the build has the third board.
+const JAMS: bool = option_env!("OER_JAM").is_some();
+const TWO: &[Role] = &[
+    Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
+    Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+];
+const THREE: &[Role] = &[
     Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
     Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
     Role::new(JAMMER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
 ];
+const ROLES: &[Role] = if JAMS { THREE } else { TWO };
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
 
@@ -138,7 +145,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 20] = [
+const DECIDED: [Case; 21] = [
+    Case {
+        name: "eight-first",
+        run: eight::first,
+    },
     Case {
         name: "second-channel-at-20",
         run: second::counter,
@@ -362,6 +373,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 /// run began after a power cycle.
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
+mod eight;
 mod figures;
 mod first_frame;
 mod heard;

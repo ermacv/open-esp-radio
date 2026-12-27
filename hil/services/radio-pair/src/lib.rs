@@ -71,6 +71,12 @@ oer_protocols_host_link_wire::messages! {
     topic AsideIs = "radio-pair/aside-is";
     endpoint CcaWindow = "radio-pair/cca-window" => CcaCounted;
     topic CcaCounted = "radio-pair/cca-counted";
+    endpoint Template = "radio-pair/template" => TemplateSent;
+    topic TemplateSent = "radio-pair/template-sent";
+    endpoint Replay = "radio-pair/replay" => Replayed;
+    topic Replayed = "radio-pair/replayed";
+    endpoint Stamps = "radio-pair/stamps" => Stamped;
+    topic Stamped = "radio-pair/stamped";
     endpoint Marks = "radio-pair/marks" => Marked;
     topic Marked = "radio-pair/marked";
     endpoint Agreement = "radio-pair/agreement" => Agreed;
@@ -1025,6 +1031,8 @@ pub struct Burst {
 /// a burst at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Rate {
+    /// MEASURE (768): DSSS, 1 Mb/s.
+    Dsss1M,
     Ofdm6M,
     Ofdm9M,
     Ofdm12M,
@@ -1766,6 +1774,112 @@ pub struct Aside {
 pub enum AsideIs {
     There,
     Failed(Failure),
+    Refused(Refusal),
+}
+
+/// The most octets of a [`Template`].
+pub const TEMPLATE_OCTETS: usize = 200;
+
+/// MEASURE (768): a frame of the host's octets, sent once by the port, open. Its queue's words and its
+/// descriptors stay behind it for [`Replay`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Template {
+    pub octets: heapless::Vec<u8, TEMPLATE_OCTETS>,
+    /// Whether an Ack is awaited.
+    pub answered: bool,
+    pub rate: Rate,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum TemplateSent {
+    Ended(FrameEnd),
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// One queue's contention of a [`Replay`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Bank {
+    pub queue: u8,
+    pub aifsn: u8,
+    pub backoff: u16,
+}
+
+/// MEASURE (768): the bank of queue `from`, as its last chain left it, copied into another's and
+/// published there, `repeats` times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Replay {
+    pub from: u8,
+    pub to: Bank,
+    /// The same chain on a second queue at once.
+    pub against: Option<Bank>,
+    pub repeats: u8,
+    pub gap_micros: u32,
+    pub lifetime_tu: u16,
+    /// The channel is held for the MAC until the end was seen, and not only over the publication.
+    pub held: bool,
+    /// The interface's two bits of CONFIG, where they are not the template's.
+    pub interface: Option<u8>,
+    /// PLCP1 and POWER in place of the template's, by a mask and its bits.
+    pub plcp1: (u32, u32),
+    pub power: (u32, u32),
+    /// Start both TSFs first.
+    pub start_tsfs: bool,
+}
+
+/// How one queue's repeats of a [`Replay`] ended.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BankEnds {
+    pub completed: u16,
+    pub collided: u16,
+    pub timed_out: u16,
+    pub silent: u16,
+    /// Repeats in which the one event of the first bank rose with the end: TX_COMPLETE,
+    /// TX_QUEUE_COLLISION and TX_TIMEOUT.
+    pub causes: [u16; 3],
+    /// The completions by PRIMARY's status, 0 to 7.
+    pub statuses: [u16; 8],
+    /// PRIMARY, TXINFO, and the BlockAck's five words behind the last end.
+    pub last: [u32; 7],
+    /// The least and the most time to the end.
+    pub micros: [u32; 2],
+    /// Completions in which it ended before the other queue.
+    pub first: u16,
+    /// Whether the bits of any other queue rose too.
+    pub others: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Replayed {
+    Ran { to: BankEnds, against: BankEnds },
+    NoSuchQueue,
+    Refused(Refusal),
+}
+
+/// MEASURE (768): what the last window kept of the sender's Beacons and Probe Responses.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stamps {
+    pub page: u8,
+}
+
+pub const PAGE_STAMPS: usize = 16;
+pub const WINDOW_STAMPS: usize = 32;
+
+/// One of them: its first octet, its Sequence Control, its Timestamp and the receiver's own time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stamp {
+    pub kind: u8,
+    pub sequence: u16,
+    pub timestamp: u64,
+    pub local: u32,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stamped {
+    Page {
+        seen: u16,
+        stamps: heapless::Vec<Stamp, PAGE_STAMPS>,
+    },
     Refused(Refusal),
 }
 
@@ -2523,6 +2637,8 @@ oer_protocols_host_link_device::service! {
         Words(Words) => command words,
         Aside(Aside) => command aside,
         CcaWindow(CcaWindow) => command cca_window,
+        Template(Template) => command template,
+        Replay(Replay) => command replay,
         LevelRestart(LevelRestart) => command level_restart,
     }
 }
@@ -2554,6 +2670,7 @@ oer_protocols_host_link_device::service! {
         ResetWords(ResetWords) => command reset_words,
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
+        Stamps(Stamps) => command stamps,
     }
 }
 

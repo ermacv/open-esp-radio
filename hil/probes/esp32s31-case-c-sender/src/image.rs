@@ -407,6 +407,20 @@ pub(crate) enum Answer {
     WordsAre(service::WordsAre),
     AsideIs(service::AsideIs),
     CcaCounted(service::CcaCounted),
+    TemplateSent(service::TemplateSent),
+    Replayed(service::Replayed),
+}
+
+impl From<service::TemplateSent> for Answer {
+    fn from(answer: service::TemplateSent) -> Self {
+        Self::TemplateSent(answer)
+    }
+}
+
+impl From<service::Replayed> for Answer {
+    fn from(answer: service::Replayed) -> Self {
+        Self::Replayed(answer)
+    }
 }
 
 impl From<service::WordsAre> for Answer {
@@ -540,6 +554,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::WordsAre(answer) => frame.write(answer),
             Self::AsideIs(answer) => frame.write(answer),
             Self::CcaCounted(answer) => frame.write(answer),
+            Self::TemplateSent(answer) => frame.write(answer),
+            Self::Replayed(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -836,6 +852,8 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
         SenderCommand::Words(_) => answer(identity, || service::WordsAre::Refused(refusal)),
         SenderCommand::Aside(_) => answer(identity, || service::AsideIs::Refused(refusal)),
+        SenderCommand::Template(_) => answer(identity, || service::TemplateSent::Refused(refusal)),
+        SenderCommand::Replay(_) => answer(identity, || service::Replayed::Refused(refusal)),
         SenderCommand::CcaWindow(_) => answer(identity, || service::CcaCounted::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal))
@@ -1143,6 +1161,27 @@ async fn serving<'e, 'id>(
             SenderCommand::Words(request) => {
                 let _open: &mut _ = run.open();
                 inbox = answer(id, || words::words(&request));
+            }
+            SenderCommand::Template(request) => {
+                match apart!(sender.template(run.open(), timer, &request)) {
+                    Ok(ended) => inbox = answer(id, || service::TemplateSent::Ended(ended)),
+                    Err((phase, index)) => {
+                        inbox = answer(id, || {
+                            service::TemplateSent::Failed(service::Failure { phase, index })
+                        });
+                        steps = Steps::Failed;
+                    }
+                }
+            }
+            SenderCommand::Replay(request) => {
+                let open: &mut _ = run.open();
+                if request.start_tsfs {
+                    let mut hal = open.wifi_mac_hal();
+                    hal.reset_and_start_access_point_tsf();
+                    hal.enable_station_tsf();
+                }
+                let ran = apart!(words::replay(timer, &request));
+                inbox = answer(id, || ran);
             }
             SenderCommand::CcaWindow(request) => {
                 let _open: &mut _ = run.open();

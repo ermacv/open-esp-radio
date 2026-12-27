@@ -784,6 +784,35 @@ impl<'id> Sender<'_, 'id> {
         Ok(ended.first)
     }
 
+    /// MEASURE (768): the host's octets, sent once.
+    pub(super) async fn template(
+        &mut self,
+        access: &mut OpenMac,
+        timer: &(impl Timer + SettleCounter),
+        request: &service::Template,
+    ) -> Result<service::FrameEnd, Failure> {
+        let ended = self
+            .send(
+                access,
+                timer,
+                Frame {
+                    number: 0,
+                    length: request.octets.len(),
+                    cipher: Cipher::Open,
+                    plan: if request.answered {
+                        Single::Acked(request.rate)
+                    } else {
+                        Single::Unanswered(request.rate)
+                    },
+                    keep: Keep::Never,
+                    bytes: Compared::No,
+                },
+                |offset| request.octets.get(offset).copied().unwrap_or(0),
+            )
+            .await?;
+        Ok(ended.first)
+    }
+
     /// A BlockAckReq of `asked` to `receiver`, awaited: its end, and what the BlockAck said.
     pub(super) async fn ask_record(
         &mut self,

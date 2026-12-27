@@ -645,8 +645,8 @@ fn both_images_share_the_radio_s_endpoints_and_keep_their_own_apart() {
     // the receiver eighteen and seventeen (the PHY's among them: the
     // registration's waits, the searches, the passes set; the power words
     // answer with the page).
-    assert_eq!(sender.len(), 11 + 19);
-    assert_eq!(receiver.len(), 11 + 35);
+    assert_eq!(sender.len(), 11 + 21);
+    assert_eq!(receiver.len(), 11 + 36);
 }
 
 fn signal_of(values: &[i8]) -> Signal {

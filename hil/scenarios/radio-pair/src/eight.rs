@@ -1,0 +1,317 @@
+//! MEASURE (768/1): the eight transmit queues, each asked the same.
+
+use oer_hil_host_harness::{Cx, Failure};
+use oer_hil_services_radio_pair::{
+    Bank, BankEnds, Of, Rate, Record, Replay, Replayed, Stamp, Stamped, Stamps, Template,
+    TemplateSent, Window, Windowed,
+};
+
+use crate::first_frame::{fresh_receiver, fresh_sender, stop_receiver, target};
+use crate::second::{told, words};
+use crate::{RECEIVER, SENDER, STEP, keep, within};
+
+type Table = Vec<serde_json::Value>;
+
+/// The port's queue of best effort, which every template goes on.
+const FROM: u8 = 2;
+
+fn hex(words: &[u32]) -> Vec<String> {
+    words.iter().map(|word| format!("{word:08x}")).collect()
+}
+
+fn control(queue: u8) -> u16 {
+    0xd64 - 16 * u16::from(queue)
+}
+
+fn vector(queue: u8) -> u16 {
+    0x14d8 - 124 * u16::from(queue)
+}
+
+/// The 35 words of `queue`'s bank, by their offsets in it.
+fn bank(queue: u8) -> Vec<u16> {
+    (0..4)
+        .map(|word| control(queue) + 4 * word)
+        .chain((0..31).map(|word| vector(queue) + 4 * word))
+        .collect()
+}
+
+fn read(cx: &mut Cx<'_>, at: &[u16]) -> Result<Vec<u32>, Failure> {
+    let mut read = Vec::new();
+    for some in at.chunks(16) {
+        let reads: Vec<_> = some.iter().map(|at| (Of::Mac, *at)).collect();
+        read.extend(words(cx, &[], &reads)?);
+    }
+    Ok(read)
+}
+
+/// `values` written into `at`, eight at a time, and what each word is then.
+fn written(cx: &mut Cx<'_>, at: &[u16], values: &[u32]) -> Result<Vec<u32>, Failure> {
+    let mut read = Vec::new();
+    for (at, values) in at.chunks(8).zip(values.chunks(8)) {
+        let writes: Vec<_> = at
+            .iter()
+            .zip(values)
+            .map(|(at, value)| (Of::Mac, *at, *value))
+            .collect();
+        let reads: Vec<_> = at.iter().map(|at| (Of::Mac, *at)).collect();
+        read.extend(words(cx, &writes, &reads)?);
+    }
+    Ok(read)
+}
+
+/// Every word of every bank: what it holds behind the start, and which bits keep a one and a zero.
+fn banks(cx: &mut Cx<'_>, table: &mut Table) -> Result<(), Failure> {
+    for queue in 0..8 {
+        let at = bank(queue);
+        let found = read(cx, &at)?;
+        // Never VALID or ENABLE, the fourth word's.
+        let ones: Vec<u32> = (0..at.len())
+            .map(|word| if word == 3 { 0x3fff_ffff } else { u32::MAX })
+            .collect();
+        let kept_ones = written(cx, &at, &ones)?;
+        let kept_zeros = written(cx, &at, &vec![0; at.len()])?;
+        let back = written(cx, &at, &found)?;
+        told(
+            table,
+            serde_json::json!({
+                "bank": queue, "found": hex(&found), "ones": hex(&kept_ones),
+                "zeros": hex(&kept_zeros), "back": hex(&back),
+            }),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn template(
+    cx: &mut Cx<'_>,
+    octets: &[u8],
+    answered: bool,
+    rate: Rate,
+) -> Result<String, Failure> {
+    let request = Template {
+        octets: octets.iter().copied().collect(),
+        answered,
+        rate,
+    };
+    match cx.device(SENDER)?.call(request, STEP)? {
+        TemplateSent::Ended(end) => Ok(format!("{end:?}")),
+        other => Err(Failure::Fail(format!("template: {other:?}"))),
+    }
+}
+
+pub(crate) const PLAIN: Replay = Replay {
+    from: FROM,
+    to: Bank {
+        queue: 0,
+        aifsn: 2,
+        backoff: 3,
+    },
+    against: None,
+    repeats: 100,
+    gap_micros: 0,
+    lifetime_tu: 40,
+    held: false,
+    interface: None,
+    plcp1: (0, 0),
+    power: (0, 0),
+    start_tsfs: false,
+};
+
+pub(crate) fn on(queue: u8) -> Bank {
+    Bank { queue, ..PLAIN.to }
+}
+
+pub(crate) fn replay(cx: &mut Cx<'_>, request: Replay) -> Result<(BankEnds, BankEnds), Failure> {
+    match cx.device(SENDER)?.call(request, within(10_000))? {
+        Replayed::Ran { to, against } => Ok((to, against)),
+        other => Err(Failure::Fail(format!("replay: {other:?}"))),
+    }
+}
+
+/// The ends in one line: what is zero is left out.
+pub(crate) fn ends(of: &BankEnds) -> serde_json::Value {
+    serde_json::json!({
+        "completed": of.completed, "collided": of.collided, "timed out": of.timed_out,
+        "silent": of.silent, "causes": of.causes, "statuses": of.statuses,
+        "last": hex(&of.last), "micros": of.micros, "first": of.first,
+        "others": format!("{:x}", of.others),
+    })
+}
+
+/// `request` through a window of the receiver's, and what the window kept of the sender's Beacons.
+fn stamped(cx: &mut Cx<'_>, request: Replay) -> Result<(BankEnds, u16, Vec<Stamp>), Failure> {
+    let posted = cx.device(RECEIVER)?.post(Window {
+        millis: 400,
+        record: Record::Counts,
+    })?;
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    let (to, _) = replay(cx, request)?;
+    let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+    if !matches!(windowed, Windowed::Counted { .. }) {
+        return Err(Failure::Fail(format!("window: {windowed:?}")));
+    }
+    let (mut stamps, mut all) = (Vec::new(), 0);
+    for page in 0..2 {
+        match cx.device(RECEIVER)?.call(Stamps { page }, STEP)? {
+            Stamped::Page { seen, stamps: some } => {
+                all = seen;
+                stamps.extend(some);
+            }
+            other @ Stamped::Refused(_) => {
+                return Err(Failure::Fail(format!("stamps: {other:?}")));
+            }
+        }
+    }
+    Ok((to, all, stamps))
+}
+
+const WRITTEN: [u8; 8] = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x08];
+
+/// A Beacon or a Probe Response of 100 octets, with a Timestamp of its own.
+pub(crate) fn beacon(kind: u8, to: [u8; 6], from: [u8; 6]) -> Vec<u8> {
+    let mut frame = vec![kind, 0, 0, 0];
+    frame.extend(to);
+    frame.extend(from);
+    frame.extend(from);
+    frame.extend([0x30, 0x12]);
+    frame.extend(WRITTEN);
+    // 100 TU, an ESS, the SSID "768", one rate and a vendor's element to the end.
+    frame.extend([100, 0, 1, 0, 0, 3, b'7', b'6', b'8', 1, 1, 0x8c]);
+    frame.extend([221, 54]);
+    frame.resize(100, 0x5a);
+    frame
+}
+
+fn beacons(
+    cx: &mut Cx<'_>,
+    table: &mut Table,
+    (sender, receiver): ([u8; 6], [u8; 6]),
+) -> Result<(), Failure> {
+    let rows = [
+        (
+            "beacon at 6M",
+            beacon(0x80, [0xff; 6], sender),
+            false,
+            Rate::Ofdm6M,
+            1,
+        ),
+        (
+            "beacon at 1M",
+            beacon(0x80, [0xff; 6], sender),
+            false,
+            Rate::Dsss1M,
+            1,
+        ),
+        (
+            "probe response at 6M",
+            beacon(0x50, receiver, sender),
+            true,
+            Rate::Ofdm6M,
+            1,
+        ),
+        (
+            "beacon at 6M, station's",
+            beacon(0x80, [0xff; 6], sender),
+            false,
+            Rate::Ofdm6M,
+            0,
+        ),
+    ];
+    let mut start = true;
+    for (name, frame, answered, rate, interface) in rows {
+        let sent = template(cx, &frame, answered, rate)?;
+        told(
+            table,
+            serde_json::json!({ "template": name, "ended": sent }),
+        );
+        for turn in 0..2 {
+            for queue in 0..8 {
+                let (to, seen, stamps) = stamped(
+                    cx,
+                    Replay {
+                        to: on(queue),
+                        repeats: 10,
+                        gap_micros: 10_000,
+                        interface: Some(interface),
+                        start_tsfs: core::mem::take(&mut start),
+                        ..PLAIN
+                    },
+                )?;
+                let offsets: Vec<i64> = stamps
+                    .iter()
+                    .map(|one| i64::from((one.timestamp as u32).wrapping_sub(one.local) as i32))
+                    .collect();
+                let mut sequences: Vec<u16> = stamps.iter().map(|one| one.sequence).collect();
+                sequences.dedup();
+                told(
+                    table,
+                    serde_json::json!({
+                        "row": name, "turn": turn, "queue": queue, "seen": seen,
+                        "as written": stamps.iter().filter(|one| one.timestamp == u64::from_le_bytes(WRITTEN)).count(),
+                        "high": stamps.last().map(|one| one.timestamp >> 32),
+                        "offsets": offsets, "sequences": sequences, "ends": ends(&to),
+                    }),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Every pair of queues whose waits end in one slot.
+fn ties(cx: &mut Cx<'_>, table: &mut Table) -> Result<(), Failure> {
+    for low in 0..8 {
+        for high in low + 1..8 {
+            let (to, against) = replay(
+                cx,
+                Replay {
+                    to: on(low),
+                    against: Some(on(high)),
+                    ..PLAIN
+                },
+            )?;
+            told(
+                table,
+                serde_json::json!({ "tie": [low, high], "low": ends(&to), "high": ends(&against) }),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn first(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    let sender = fresh_sender(cx, None)?;
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    banks(cx, &mut table)?;
+    let frame = beacon(0x80, [0xff; 6], sender);
+    let sent = template(cx, &frame, false, Rate::Ofdm6M)?;
+    let heads: Vec<u16> = (0..8).map(|queue| control(queue) + 12).collect();
+    let heads = read(cx, &heads)?;
+    told(
+        &mut table,
+        serde_json::json!({ "control": sent, "the queues' CONTROL": hex(&heads) }),
+    );
+    // The means' own control: the bank copied onto itself.
+    let (itself, _) = replay(
+        cx,
+        Replay {
+            to: on(FROM),
+            ..PLAIN
+        },
+    )?;
+    told(
+        &mut table,
+        serde_json::json!({ "onto itself": ends(&itself) }),
+    );
+    if itself.completed != 100 {
+        keep(cx, SENDER, "eight-first", &table);
+        return Err(Failure::Fail(format!("the means: {itself:?}")));
+    }
+    beacons(cx, &mut table, (sender, receiver))?;
+    template(cx, &frame, false, Rate::Ofdm6M)?;
+    ties(cx, &mut table)?;
+    keep(cx, SENDER, "eight-first", &table);
+    stop_receiver(cx)
+}

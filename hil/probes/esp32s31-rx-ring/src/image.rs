@@ -665,12 +665,54 @@ struct AirMarks {
     /// Every one of the window's, those past the list too.
     seen: u16,
     kept: heapless::Vec<u16, { service::WINDOW_MARKS }>,
+    /// MEASURE (768): the sender's Beacons and Probe Responses.
+    stamped: u16,
+    stamps: heapless::Vec<service::Stamp, { service::WINDOW_STAMPS }>,
+    sender: [u8; 6],
 }
 
 impl AirMarks {
     fn clear(&mut self) {
         self.seen = 0;
         self.kept.clear();
+        self.stamped = 0;
+        self.stamps.clear();
+    }
+
+    /// MEASURE (768).
+    fn stamp(&mut self, header: &[u8; FRAME_AT], frame: &[u8]) {
+        let kind = frame.first().copied().unwrap_or(0);
+        if !matches!(kind, 0x80 | 0x50) || frame.get(10..16) != Some(self.sender.as_slice()) {
+            return;
+        }
+        let (Some(sequence), Some(timestamp), Some(local)) = (
+            frame.get(22..24).and_then(|two| two.first_chunk::<2>()),
+            frame.get(24..32).and_then(|eight| eight.first_chunk::<8>()),
+            header.get(12..16).and_then(|four| four.first_chunk::<4>()),
+        ) else {
+            return;
+        };
+        self.stamped = self.stamped.saturating_add(1);
+        // Those past the list are counted alone.
+        let _kept = self.stamps.push(service::Stamp {
+            kind,
+            sequence: u16::from_le_bytes(*sequence),
+            timestamp: u64::from_le_bytes(*timestamp),
+            local: u32::from_le_bytes(*local),
+        });
+    }
+
+    fn stamps(&self, page: u8) -> service::Stamped {
+        service::Stamped::Page {
+            seen: self.stamped,
+            stamps: self
+                .stamps
+                .iter()
+                .skip(usize::from(page).saturating_mul(service::PAGE_STAMPS))
+                .take(service::PAGE_STAMPS)
+                .copied()
+                .collect(),
+        }
     }
 
     fn take(&mut self, mark: u16) {
@@ -1167,10 +1209,13 @@ async fn window(
 /// unit's and a joined one's lie the same.
 fn take(
     counts: &mut Counts,
-    marks: Option<&mut AirMarks>,
+    mut marks: Option<&mut AirMarks>,
     (header, frame): (&[u8; FRAME_AT], &[u8]),
     seen: &Seen,
 ) {
+    if let Some(marks) = marks.as_deref_mut() {
+        marks.stamp(header, frame);
+    }
     match seen {
         Seen::Foreign => {}
         Seen::Group { mark } => {
@@ -1510,11 +1555,18 @@ pub(crate) enum Answer {
     ResetWords(service::ResetWordsRead),
     Agreed(service::Agreed),
     Marked(service::Marked),
+    Stamped(service::Stamped),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::Stamped> for Answer {
+    fn from(answer: service::Stamped) -> Self {
+        Self::Stamped(answer)
     }
 }
 
@@ -1693,6 +1745,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::ResetWords(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
+            Self::Stamped(answer) => frame.write(answer),
         }
     }
 }
@@ -2084,6 +2137,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::LastPass(_) => service::LastPassed::Refused(refusal).into(),
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
+        ReceiverCommand::Stamps(_) => service::Stamped::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2589,6 +2643,9 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.stored.marks.page(request.page)),
+            ReceiverCommand::Stamps(request) => {
+                answer(id, || kept.stored.marks.stamps(request.page))
+            }
             ReceiverCommand::ResetWords(_) => answer(id, || {
                 match (kept.stored.first_words, kept.stored.stop_words) {
                     (Some(first), Some((running, reset))) => service::ResetWordsRead::Read {
@@ -2795,6 +2852,7 @@ async fn window_asked<'x>(
         service::Record::Counts => None,
     };
     kept.stored.marks.clear();
+    kept.stored.marks.sender = sender;
     let counted = {
         let mut service = Service {
             receive: &mut kept.receive,
