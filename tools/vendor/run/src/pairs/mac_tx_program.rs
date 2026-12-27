@@ -43,7 +43,7 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxProgram as Program, MacTxProtection, MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings,
     MacTxTimeout, Pti, TxMic, TxPowerIndex, TxPsdu,
 };
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::Length;
@@ -625,13 +625,13 @@ const ARMED: [(Offset, Direction); 11] = {
 /// The words of a hardware queue: a group of the contention's and one of the vector's, each by the
 /// first queue's first word and the octets from a queue's group to the next one's. Queue seven has
 /// the first group, so queue `n` has the one that is `7 - n` further.
-const CONTENTION: (u32, u32) = (
-    words_of::protection::OFFSET as u32,
-    words_of::protection::STRIDE as u32,
+const CONTENTION: (Offset, Offset) = (
+    offset!(words_of::protection::OFFSET),
+    offset!(words_of::protection::STRIDE),
 );
-const VECTOR: (u32, u32) = (
-    words_of::plcp1::OFFSET as u32,
-    words_of::plcp1::STRIDE as u32,
+const VECTOR: (Offset, Offset) = (
+    offset!(words_of::plcp1::OFFSET),
+    offset!(words_of::plcp1::STRIDE),
 );
 
 /// Where a word of queue `from` lies for queue `to`; none where it is no word of `from`'s.
@@ -640,9 +640,13 @@ fn moved(offset: Offset, from: MacTxQueueIndex, to: MacTxQueueIndex) -> Option<O
     [CONTENTION, VECTOR]
         .into_iter()
         .find_map(|(first, stride)| {
-            let group = |queue| first.wrapping_add(bank(queue).wrapping_mul(stride));
+            let group = |queue| {
+                first
+                    .get()
+                    .wrapping_add(bank(queue).wrapping_mul(stride.get()))
+            };
             let within = offset.get().wrapping_sub(group(from));
-            (within < stride).then(|| Offset::new(group(to).wrapping_add(within)))
+            (within < stride.get()).then(|| Offset::new(group(to).wrapping_add(within)))
         })
 }
 
