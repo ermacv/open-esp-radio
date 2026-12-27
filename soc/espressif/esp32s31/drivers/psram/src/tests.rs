@@ -1325,6 +1325,17 @@ fn numbers(taken: ReadPointTaken) -> (u32, u32, u32) {
     (first, last, point)
 }
 
+/// Whether the port's last transaction began behind the last write of a pad.
+fn read_behind_the_last_change(log: &Log) -> bool {
+    let accesses = log.accesses();
+    let last = |region: Region| {
+        accesses
+            .iter()
+            .rposition(|one| one.region == region && one.direction == Direction::Write)
+    };
+    last(regions::memspi3::REGION) > last(regions::iomux_mspi_pin::REGION)
+}
+
 /// The search's place among the steps: behind the size, before the cache can
 /// reach the die; its writes where no pad is delayed, whatever stood in the
 /// pads; and the pads left at the point told.
@@ -1370,7 +1381,7 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
         let width = (taken.1 - taken.0 + 1) as usize;
         assert_eq!(reads.len(), 31 + 4 * width + (31 - width) + 1);
         assert!(
-            !log.answers().changed.get(),
+            read_behind_the_last_change(&log),
             "no read of the program's is the first"
         );
         let last = writes_at(
@@ -1418,7 +1429,7 @@ fn a_window_under_the_least_width_refuses_the_start() {
         assert_eq!(told.map(ends), found);
         assert!(run.mapped.is_none() && run.owner_returned);
         assert_eq!(log.answers().point(), Some(15));
-        assert!(!log.answers().changed.get());
+        assert!(read_behind_the_last_change(&log));
     }
     // Nine points are enough where nine are asked for, and not where ten are.
     for (least, starts) in [(9, true), (10, false)] {
