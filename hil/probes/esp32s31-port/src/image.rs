@@ -152,7 +152,7 @@ pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiIrq>) -> Le
 pub(crate) struct RadioStart {
     pub(crate) around: Around,
     pub(crate) lines: Lines,
-    pub(crate) alarm: Timg0LevelAlarm,
+    pub(crate) alarm: Timg0LevelAlarm<RadioAlarm>,
     pub(crate) memory: Memory,
     pub(crate) clock: crate::LevelClock,
 }
@@ -184,7 +184,8 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
                 served.await
             }
         );
-        level::drive(&timer, &mut start.alarm, body).await
+        let mut alarm = start.alarm.on(own.hart());
+        level::drive(&timer, &mut alarm, body).await
     }
 }
 
@@ -425,7 +426,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: pend(),
         },
     );
-    let alarm = Timg0LevelAlarm::new(chip.timg0_alarm.program, alarm_line, &on_hart);
+    let alarm = Timg0LevelAlarm::new(chip.timg0_alarm.program, alarm_line);
 
     let (
         mut session,

@@ -10,7 +10,7 @@ registers come from its own facts.
 | `../facts/unit.toml` | the clocks and resets it asks for, its six divisions, the interrupt output each handler's division serves, and the words no division holds |
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
-| `src/timer.rs` | a timer's states: `stop`, `arm` and `enable_alarm`, each with the caller's `Divider` |
+| `src/timer.rs` | a timer's states: `stop`, `arm` and `enable_alarm`, each with the caller's `Divider`; the enable word's two values: timer 0's lane alone, and none |
 | `src/watchdog.rs` | `MainWatchdog`: its stop |
 | `src/lib.rs` | `FrequencyCounter`: a count of the crystal's cycles over a slow clock's |
 

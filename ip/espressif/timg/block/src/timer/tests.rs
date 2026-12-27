@@ -10,7 +10,7 @@ use oer_portable_values_address_space::Address;
 use super::Divider;
 use crate::registers::{
     InterruptEnable, SIZE, Timer0, Timer1,
-    int_ena_timers::T0IntEna,
+    int_ena_timers::{self, T0IntEna},
     t0config::{self, TAlarmEn, TAutoreload, TEn, TIncrease},
     t1config,
 };
@@ -128,16 +128,20 @@ fn a_divider_is_2_to_65536_and_the_last_is_stored_as_zero() {
     }
 }
 
+/// What an earlier stage left in the other lanes goes, and the reserved bits stay.
 #[test]
-fn masking_timer_0_keeps_timer_1_s_and_the_watchdog_s_enables() {
-    let mut words = words(u32::MAX);
-    let mut enable = InterruptEnable::host(&mut words).expect("the words");
-    for lane in [T0IntEna::Disabled, T0IntEna::Enabled] {
-        enable.modify_int_ena_timers(|w| {
-            w.set_t0_int_ena(lane);
-        });
-        let enables = enable.read_int_ena_timers();
-        assert_eq!(enables.t0_int_ena(), lane);
-        assert!(enables.t1_int_ena() && enables.wdt_int_ena());
+fn the_enable_word_has_timer_0_s_lane_alone_or_none() {
+    for fill in [0, u32::MAX] {
+        let mut words = words(fill);
+        let mut enable = InterruptEnable::host(&mut words).expect("the words");
+        let lanes = |enable: &InterruptEnable<_>| {
+            let word = enable.read_int_ena_timers();
+            (word.t0_int_ena(), word.t1_int_ena(), word.wdt_int_ena())
+        };
+        enable.enable_timer0();
+        assert_eq!(lanes(&enable), (T0IntEna::Enabled, false, false));
+        enable.mask();
+        assert_eq!(lanes(&enable), (T0IntEna::Disabled, false, false));
+        assert_eq!(words[int_ena_timers::OFFSET / 4], fill & !7);
     }
 }

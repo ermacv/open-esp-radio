@@ -457,11 +457,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
     ("hil/probes/esp32s31-rx-ring/src/image.rs", 1, "757/1"),
     ("hil/probes/esp32s31-rx-ring/src/receive.rs", 6, "757/1"),
     (
-        "soc/espressif/esp32s31/composition/src/sampler.rs",
-        2,
-        "742/E",
-    ),
-    (
         "soc/espressif/family/platform/runtime/src/secondary.rs",
         1,
         "764/4",
@@ -540,11 +535,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "soc/espressif/esp32s31/composition/src/reset_causes.rs::_reported",
         1,
         "760/2",
-    ),
-    (
-        "soc/espressif/esp32s31/composition/src/sampler.rs::_stale",
-        1,
-        "correct: the observation of an interrupt from before the timer's program: acknowledging it is the effect",
     ),
     (
         "soc/espressif/family/platform/bootstrap/src/line.rs::_counted",

@@ -5,14 +5,16 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Instant;
 
-use oer_ip_espressif_timg_block::registers::t0config;
+use oer_ip_espressif_timg_block::registers::{int_ena_timers::T0IntEna, t0config};
 
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Operation {
     Stop,
-    Enable(bool),
+    Enable,
+    Mask,
+    Discard,
     Observe,
     ClearTimer0,
     Load(u64),
@@ -90,15 +92,24 @@ impl ProgramRegisters for Program<'_> {
         self.0.record(Operation::Stop);
     }
 
-    fn enable(&mut self, lane: T0IntEna) {
-        let enabled = matches!(lane, T0IntEna::Enabled);
-        self.0.enabled.set(enabled);
-        self.0.record(Operation::Enable(enabled));
+    fn enable(&mut self) {
+        self.0.enabled.set(true);
+        self.0.record(Operation::Enable);
     }
 
-    fn load_interval(&mut self, micros: u64) {
-        self.0.interval.set(micros);
-        self.0.record(Operation::Load(micros));
+    fn mask(&mut self) {
+        self.0.enabled.set(false);
+        self.0.record(Operation::Mask);
+    }
+
+    fn discard(&mut self) {
+        self.0.timer0_pending.set(false);
+        self.0.record(Operation::Discard);
+    }
+
+    fn load_interval(&mut self, delay: AlarmDelay) {
+        self.0.interval.set(delay.micros());
+        self.0.record(Operation::Load(delay.micros()));
     }
 
     fn start(&mut self) {
@@ -135,11 +146,22 @@ impl Interrupt<'_> {
     }
 }
 
+/// The alarm on: its lane enabled, nothing armed.
+fn on(hardware: &Hardware) -> (Program<'_>, Interrupt<'_>) {
+    let (mut program, irq) = hardware.owners();
+    begin(&mut program);
+    (program, irq)
+}
+
+const fn micros(micros: u64) -> AlarmDelay {
+    AlarmDelay::clamped(Duration::from_micros(micros))
+}
+
 #[test]
 fn expiry_is_one_shot_and_irq_acknowledgement_does_not_rearm_or_stop_program() {
     let hardware = Hardware::new();
-    let (mut program, mut irq) = hardware.owners();
-    arm_after(&mut program, Duration::from_micros(40)).expect("delay fits");
+    let (mut program, mut irq) = on(&hardware);
+    arm(&mut program, micros(40));
     hardware.advance(39);
     assert!(!irq.observe().pending);
     hardware.advance(1);
@@ -153,22 +175,57 @@ fn expiry_is_one_shot_and_irq_acknowledgement_does_not_rearm_or_stop_program() {
     assert!(!irq.observe().pending, "no periodic rearm");
 }
 
+/// The lane is a step of the set-up and of the take-down: no arm writes it.
 #[test]
-fn program_stop_and_mask_retain_raw_for_permanent_irq_owner() {
+fn the_lane_is_enabled_once_and_no_event_outlives_its_use() {
     let hardware = Hardware::new();
-    let (mut program, mut irq) = hardware.owners();
-    arm_after(&mut program, Duration::from_micros(1)).expect("delay fits");
+    hardware.timer0_pending.set(true);
+    let (mut program, mut irq) = on(&hardware);
+    assert!(!irq.observe().pending, "an earlier use's");
+    arm(&mut program, micros(1));
+    hardware.advance(1);
+    assert!(acknowledge(&mut irq).pending);
+    arm(&mut program, micros(20));
+    hardware.advance(20);
+    assert!(irq.observe().asserted);
+    hardware
+        .operations
+        .borrow_mut()
+        .retain(|operation| !matches!(operation, Operation::Observe | Operation::ClearTimer0));
+    assert_eq!(
+        *hardware.operations.borrow(),
+        [
+            Operation::Stop,
+            Operation::Discard,
+            Operation::Enable,
+            Operation::Stop,
+            Operation::Load(1),
+            Operation::Start,
+            Operation::Stop,
+            Operation::Load(20),
+            Operation::Start,
+        ]
+    );
+    hardware.operations.borrow_mut().clear();
+    end(&mut program);
+    assert_eq!(
+        *hardware.operations.borrow(),
+        [Operation::Mask, Operation::Stop, Operation::Discard]
+    );
+    hardware.advance(100);
+    let event = irq.observe();
+    assert!(!event.pending && !event.asserted);
+}
+
+#[test]
+fn a_stop_leaves_the_alarm_that_came_to_the_handler() {
+    let hardware = Hardware::new();
+    let (mut program, mut irq) = on(&hardware);
+    arm(&mut program, micros(1));
     hardware.advance(1);
     program.stop();
     assert!(irq.observe().asserted, "stop is no acknowledgement");
-    program.enable(T0IntEna::Disabled);
-    assert!(irq.observe().pending && !irq.observe().asserted);
-    program.enable(T0IntEna::Enabled);
-    assert!(irq.observe().asserted, "unmask redelivers retained RAW");
-    disarm(&mut program);
-    assert!(irq.observe().pending && !irq.observe().asserted);
     assert!(acknowledge(&mut irq).pending);
-    program.enable(T0IntEna::Enabled);
     assert!(!irq.observe().asserted);
 }
 
@@ -185,72 +242,28 @@ fn irq_acknowledges_timer0_and_preserves_other_pending_causes() {
 }
 
 #[test]
-fn handler_acknowledges_then_rearms_the_movable_program_owner() {
-    let hardware = Hardware::new();
-    let (mut program, mut irq) = hardware.owners();
-    arm_after(&mut program, Duration::from_micros(1)).expect("delay fits");
-    hardware.advance(1);
-    hardware.operations.borrow_mut().clear();
-    assert!(acknowledge(&mut irq).pending);
-    arm_after(&mut program, Duration::from_micros(20)).expect("delay fits");
-    assert_eq!(
-        *hardware.operations.borrow(),
-        [
-            Operation::Observe,
-            Operation::ClearTimer0,
-            Operation::Stop,
-            Operation::Enable(false),
-            Operation::Load(20),
-            Operation::Start,
-            Operation::Enable(true)
-        ]
-    );
-    assert!(!irq.observe().pending);
-    hardware.advance(20);
-    assert!(irq.observe().pending);
-}
-
-#[test]
 fn program_rearm_cannot_acknowledge_an_existing_irq_cause() {
     let hardware = Hardware::new();
-    let (mut program, irq) = hardware.owners();
+    let (mut program, irq) = on(&hardware);
     hardware.timer0_pending.set(true);
-    arm_after(&mut program, Duration::from_micros(40)).expect("delay fits");
+    arm(&mut program, micros(40));
     assert!(irq.observe().pending);
 }
 
 #[test]
-fn expiry_between_start_and_unmask_is_retained_and_delivered() {
+fn an_alarm_shorter_than_its_start_is_delivered() {
     let hardware = Hardware::new();
     hardware.start_elapsed.set(1);
-    let (mut program, irq) = hardware.owners();
-    arm_after(&mut program, Duration::from_micros(1)).expect("delay fits");
+    let (mut program, irq) = on(&hardware);
+    arm(&mut program, micros(1));
     assert!(irq.observe().asserted && !hardware.armed.get());
-}
-
-#[test]
-fn invalid_intervals_do_not_mutate_an_existing_alarm() {
-    let hardware = Hardware::new();
-    let (mut program, _) = hardware.owners();
-    arm_after(&mut program, Duration::from_micros(MAX_DELAY_MICROS)).expect("maximum fits");
-    for micros in [0, MAX_DELAY_MICROS + 1] {
-        hardware.operations.borrow_mut().clear();
-        let requested = Duration::from_micros(micros);
-        assert_eq!(
-            arm_after(&mut program, requested),
-            Err(InvalidDelay { requested })
-        );
-        assert!(hardware.operations.borrow().is_empty());
-        assert_eq!(hardware.interval.get(), MAX_DELAY_MICROS);
-        assert!(hardware.armed.get() && hardware.running.get() && hardware.enabled.get());
-    }
 }
 
 #[test]
 fn spurious_irq_acknowledgement_preserves_a_future_alarm() {
     let hardware = Hardware::new();
-    let (mut program, mut irq) = hardware.owners();
-    arm_after(&mut program, Duration::from_micros(40)).expect("delay fits");
+    let (mut program, mut irq) = on(&hardware);
+    arm(&mut program, micros(40));
     hardware.operations.borrow_mut().clear();
     assert!(!acknowledge(&mut irq).pending);
     assert_eq!(*hardware.operations.borrow(), [Operation::Observe]);
@@ -258,45 +271,78 @@ fn spurious_irq_acknowledgement_preserves_a_future_alarm() {
     assert!(irq.observe().asserted);
 }
 
+const WORDS: usize = instances::timg0::SIZE / size_of::<u32>();
+
+/// The registers' program over `timer`, the enable word over `enables` and the events over
+/// `events`: a host block borrows its memory alone.
+fn program<'w>(
+    timer: &'w mut [u32],
+    enables: &'w mut [u32],
+    events: &'w mut [u32],
+) -> Timg0AlarmProgram<oer_portable_machine_mmio::Host<'w>> {
+    Timg0AlarmProgram(super::Program {
+        timer: Timer0::host(timer).expect("memory fits"),
+        enable: InterruptEnable::host(enables).expect("memory fits"),
+        events: InterruptEvents::host(events).expect("memory fits"),
+    })
+}
+
 #[test]
-fn pac_program_adapter_sets_target_reload_and_preserves_sibling_enables() {
+fn the_registers_have_the_target_the_reload_and_one_lane_while_the_alarm_is_on() {
     for fill in [0, u32::MAX] {
-        let mut words = vec![fill; instances::timg0::SIZE / size_of::<u32>()];
-        let mut enables = vec![fill; instances::timg0::SIZE / size_of::<u32>()];
-        let mut program = Timg0AlarmProgram(super::Program {
-            timer: Timer0::host(&mut words).expect("memory fits"),
-            enable: InterruptEnable::host(&mut enables).expect("memory fits"),
-        });
-        let micros = 0x1_0000_0011;
-        arm_after(&mut program.0, Duration::from_micros(micros)).expect("delay fits");
+        let (mut words, mut enables, mut events) =
+            (vec![fill; WORDS], vec![fill; WORDS], vec![fill; WORDS]);
+        let mut program = program(&mut words, &mut enables, &mut events);
+        {
+            let mut on = program.on();
+            on.arm_after(micros(0x1_0000_0011));
+            let config = on.0.timer.read_t0config();
+            assert_eq!(config.t_en(), t0config::TEn::Enabled);
+            assert_eq!(config.t_alarm_en(), t0config::TAlarmEn::Enabled);
+            assert_eq!(config.t_increase(), t0config::TIncrease::Increment);
+            assert_eq!(config.t_autoreload(), t0config::TAutoreload::Disabled);
+            assert_eq!(on.0.timer.read_t0alarmlo().t_alarm_lo(), 17);
+            assert_eq!(on.0.timer.read_t0alarmhi().t_alarm_hi().get(), 1);
+            assert_eq!(on.0.timer.read_t0loadlo().t_load_lo(), 0);
+            assert_eq!(on.0.timer.read_t0loadhi().t_load_hi().get(), 0);
+            let enables = on.0.enable.read_int_ena_timers();
+            assert_eq!(enables.t0_int_ena(), T0IntEna::Enabled);
+            assert!(!enables.t1_int_ena() && !enables.wdt_int_ena());
+            on.disarm();
+            assert_eq!(on.0.timer.read_t0config().t_en(), t0config::TEn::Disabled);
+            let enables = on.0.enable.read_int_ena_timers();
+            assert_eq!(enables.t0_int_ena(), T0IntEna::Enabled);
+            on.arm_after(micros(5));
+        }
         let config = program.0.timer.read_t0config();
-        assert_eq!(config.t_en(), t0config::TEn::Enabled);
-        assert_eq!(config.t_alarm_en(), t0config::TAlarmEn::Enabled);
-        assert_eq!(config.t_increase(), t0config::TIncrease::Increment);
-        assert_eq!(config.t_autoreload(), t0config::TAutoreload::Disabled);
-        assert_eq!(program.0.timer.read_t0alarmlo().t_alarm_lo(), 17);
-        assert_eq!(program.0.timer.read_t0alarmhi().t_alarm_hi().get(), 1);
-        assert_eq!(program.0.timer.read_t0loadlo().t_load_lo(), 0);
-        assert_eq!(program.0.timer.read_t0loadhi().t_load_hi().get(), 0);
-        assert!(program.enabled());
+        assert_eq!(config.t_en(), t0config::TEn::Disabled);
         let enables = program.0.enable.read_int_ena_timers();
-        assert_eq!(enables.t1_int_ena(), fill != 0);
-        assert_eq!(enables.wdt_int_ena(), fill != 0);
-        program.disarm();
-        assert_eq!(
-            program.0.timer.read_t0config().t_en(),
-            t0config::TEn::Disabled
-        );
-        assert!(!program.enabled());
-        assert_eq!(
-            program.0.enable.read_int_ena_timers().t1_int_ena(),
-            fill != 0
-        );
-        assert_eq!(
-            program.0.enable.read_int_ena_timers().wdt_int_ena(),
-            fill != 0
-        );
+        assert_eq!(enables.t0_int_ena(), T0IntEna::Disabled);
+        assert!(!enables.t1_int_ena() && !enables.wdt_int_ena());
     }
+}
+
+#[test]
+fn a_running_alarm_moves_its_target_and_reenables_it_without_a_reload() {
+    let (mut words, mut enables, mut events) = (vec![0; WORDS], vec![0; WORDS], vec![0; WORDS]);
+    let mut program = program(&mut words, &mut enables, &mut events);
+    let mut on = program.on();
+    on.0.timer.arm(MICROSECOND);
+    on.0.timer.modify_t0loadlo(|w| {
+        w.set_t_load_lo(7);
+    });
+    on.alarm_at(micros(0x1_2345_6789));
+    assert_eq!(on.0.timer.read_t0alarmlo().t_alarm_lo(), 0x2345_6789);
+    assert_eq!(on.0.timer.read_t0alarmhi().t_alarm_hi().get(), 1);
+    let config = on.0.timer.read_t0config();
+    assert_eq!(config.t_en(), t0config::TEn::Enabled);
+    assert_eq!(config.t_alarm_en(), t0config::TAlarmEn::Enabled);
+    assert_eq!(config.t_divider(), 40, "the divider stays");
+    assert_eq!(
+        on.0.timer.read_t0loadlo().t_load_lo(),
+        7,
+        "nothing is reloaded"
+    );
 }
 
 #[test]
@@ -323,44 +369,4 @@ fn a_delay_is_clamped_into_the_alarm_s_range() {
         AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS + 1)).micros(),
         MAX_DELAY_MICROS
     );
-}
-
-/// The arm over the journal: the counter's start is ordered before the enable
-/// that lets its alarm through, and each of its three ends is ordered.
-#[test]
-fn an_arm_orders_the_start_before_the_enable() {
-    use oer_portable_machine_mmio::{Block, Fence};
-    use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
-
-    let mut log = JournalLog::new(AsWritten);
-    let memory = log.block(
-        oer_soc_espressif_esp32s31_testing_models::regions::timg0::REGION,
-        0,
-    );
-    let over = "the memory holds the block";
-    let mut program = super::Program {
-        timer: Timer0::new(Block::hooked(&log, memory).expect(over)),
-        enable: InterruptEnable::new(Block::hooked(&log, memory).expect(over)),
-    };
-    super::arm(&mut program, AlarmDelay::clamped(Duration::from_micros(7)));
-    let entries = log.entries();
-    let ends: Vec<_> = entries
-        .split(|entry| *entry == Entry::Fence(Fence::All))
-        .map(|run| {
-            run.iter()
-                .filter_map(|entry| match entry {
-                    Entry::Access(access) if access.direction == Direction::Write => {
-                        Some(access.offset)
-                    }
-                    _ => None,
-                })
-                .next_back()
-        })
-        .collect();
-    // The disarm, the start, the enable, and nothing after the last fence.
-    let [Some(masked), Some(started), Some(enabled), None] = ends.as_slice() else {
-        panic!("three fences: {entries:?}");
-    };
-    assert_eq!(masked, enabled, "the enable word");
-    assert_ne!(started, enabled, "the timer's own word");
 }

@@ -140,22 +140,23 @@ startup selects XTAL and enables TIMG0 T0 through a private watchdog operation
 that changes only `T0_SRC_SEL/T0_CLK_EN`; it preserves group reset, APB, T1 and
 watchdog clocks. MWDT0 keeps that authority inside `StoppedMainWatchdog`.
 `Hardware::timg0_alarm` adopts two disjoint owners without writes:
-`Timg0AlarmProgram` owns T0 configuration, alarm, load and the whole ENA word;
-`Timg0AlarmInterrupt` owns the whole RAW/ST words and only T0 CLR. Both lack
+`Timg0AlarmProgram`, the alarm, off, has T0's configuration, alarm and load words and
+the group's enable word; `Timg0AlarmInterrupt` observes RAW/ST and strobes T0's CLR, and
+stays with the handler. Both lack
 group-reset access. The words are the unit's divisions (`ip/espressif/timg`),
-and so are the states of T0's configuration word; the divider, one count a
-microsecond of the crystal, is the HAL's. The program owner can travel in the actor's transaction
-bundle: the actor can arm before depositing it, and the handler can rearm
-while holding it.
-Only the interrupt owner is bound permanently to the handler. They share no
-software state or lock; each transition takes its own owner's `&mut`.
+and so are the states of T0's configuration word and the two values of the enable
+word; the divider, one count a microsecond of the crystal, is the HAL's.
 
-`Hardware::timg1_alarm` is the same pair for TIMG1 T0, with the same
-operations, and `alarm_at`, which moves the alarm of the running counter to
-an absolute target and enables it without a stop, reload or divider reset;
-no product timer uses it, and T1 has no owner. Runtime startup also selects
-XTAL and enables TIMG1 T0 and T1 in group one's clock word, after the
-group's reset pulse.
+`Timg0AlarmProgram::on` gives the alarm on, `AlarmOn`: the timer stopped, an old event
+cleared, T0's lane enabled and no other, once. It is armed (`arm_after`), moved
+(`alarm_at`: to an absolute target on the running counter, without a stop, a reload or a
+divider reset) and disarmed by the timer's own words. Its end masks, stops and clears.
+The enable lets nobody in: who switches the alarm on opens the handler's line behind it
+and closes it before its end.
+
+`Hardware::timg1_alarm` is the same for TIMG1 T0; no product timer uses it, and T1 has
+no owner. Runtime startup also selects XTAL for TIMG1 T0 and opens its clock in group
+one's clock word, after the group's reset pulse, and closes T1's.
 
 `Hardware::cache_counters` owns the L1 cache's access counters of
 instruction buses 0 and 1 and data buses 0 and 1 (the enable/clear word,
