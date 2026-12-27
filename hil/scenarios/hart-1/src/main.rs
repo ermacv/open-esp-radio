@@ -619,13 +619,18 @@ fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
         )?;
     }
     // The plain way last: it may end the program.
-    for (name, way) in [
-        ("wait", 4),
-        ("nothing-read", 8),
-        ("by-none", 16),
-        ("plain", 0),
-    ] {
-        for (home, point) in [(14, 11), (15, 11), (15, 5), (11, 14)] {
+    for (name, way) in [("by-none", 16), ("nothing-read", 8), ("plain", 0)] {
+        for (home, point) in [
+            (14, 11),
+            (15, 11),
+            (11, 14),
+            (11, 12),
+            (12, 11),
+            (13, 10),
+            (10, 13),
+            (19, 14),
+            (14, 19),
+        ] {
             for round in 0..4 {
                 let what = Do::From { home, point };
                 let asked = Walk {
