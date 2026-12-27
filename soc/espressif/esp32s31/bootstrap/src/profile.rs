@@ -501,13 +501,11 @@ const _: () = {
 const BRING_UP: Duration = Duration::from_millis(240);
 
 /// What the staging of 1 024 octets of an image takes, its two checksums and its copy, rounded
-/// up from the 323 us that a stand has shown. Octets that are only zeroed take less.
+/// up from the 188 us that a stand has shown with the flash tuned before it. Octets that are
+/// only zeroed take less.
 ///
-/// Three quarters of it are the two reads of the flash, which is tuned after the staging.
-///
-/// SOURCE: the register evidence `HW_S31_STAGING_BY_A_TABLE_20261224`,
-/// `HW_S31_STAGING_PARTS_20261227`.
-const STAGING_OF_A_KIB: Duration = Duration::from_micros(350);
+/// SOURCE: the register evidence `HW_S31_STAGING_PARTS_20261227`.
+const STAGING_OF_A_KIB: Duration = Duration::from_micros(205);
 
 /// Whether a start whose image has `payload` octets, and `zeroed` more that it finds zero,
 /// passes the boot's deadline where nobody reads its lines: each waits as long as a record may,

@@ -538,6 +538,36 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
         fail(console, text!("psram-init"));
     }
+    // Before the staging, which reads the image twice: at the start's clock that is three
+    // quarters of its time. The image's checksum then says of the timing whether it reads right.
+    // SOURCE: the register evidence HW_S31_STAGING_PARTS_20261227,
+    // HW_S31_TUNED_BEFORE_THE_STAGING_20261227; ESP-IDF 4d80c1b2
+    // components/esp_system/port/cpu_start.c:637-674 (`mspi_init`: the flash's tuning, then the
+    // PSRAM and the copy into it).
+    let tuning = checked(
+        console,
+        mapped_image
+            .region(
+                core::ptr::from_ref(resources.tuning_reference).addr() as u32,
+                core::mem::size_of_val(resources.tuning_reference) as u32,
+            )
+            .map_err(Into::into),
+    );
+    let timing = checked(
+        console,
+        B::tune_flash(
+            &mut flash,
+            &mut caches,
+            Tuning {
+                capacity: resources.flash_capacity,
+                flash_address: tuning.physical_start,
+                mapped: resources.tuning_reference,
+            },
+            deadline,
+        ),
+    );
+    crate::flash_tuned(console, timing);
+    crate::reached(console, BootStage::FlashTuned, Line::FlashTuned);
     let image = crate::stage(
         resources.layout,
         resources.payload,
@@ -563,30 +593,6 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         },
     )
     .unwrap_or_else(|error| crate::fail_stage(console, error));
-    let tuning = checked(
-        console,
-        mapped_image
-            .region(
-                core::ptr::from_ref(resources.tuning_reference).addr() as u32,
-                core::mem::size_of_val(resources.tuning_reference) as u32,
-            )
-            .map_err(Into::into),
-    );
-    let timing = checked(
-        console,
-        B::tune_flash(
-            &mut flash,
-            &mut caches,
-            Tuning {
-                capacity: resources.flash_capacity,
-                flash_address: tuning.physical_start,
-                mapped: resources.tuning_reference,
-            },
-            deadline,
-        ),
-    );
-    crate::flash_tuned(console, timing);
-    crate::reached(console, BootStage::FlashTuned, Line::FlashTuned);
     let image = checked(
         console,
         image.publish(|start, bytes| B::publish(&mut caches, start as u32, bytes as u32, deadline)),
