@@ -132,7 +132,9 @@ fn association_runtime_accepts_only_selected_peer_response() {
             association_id: oer_protocols_ieee80211_wire::management::AidField::from_bytes([
                 42, 0xc0
             ]),
-            ht_capability: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
+            ht_peer: None,
+            ht_operation: oer_protocols_ieee80211_wire::station_beacon::HtOperationSaid::Nothing,
+            class: oer_protocols_ieee80211_wire::channel_switch::OperatingClassSaid::Nothing,
             he: oer_protocols_ieee80211_wire::station::ResponseHeElements::NONE,
             wmm_element: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
             wmm_parameters: None,

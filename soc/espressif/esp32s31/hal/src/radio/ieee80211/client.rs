@@ -38,7 +38,11 @@
 //! The runtime MAC HAL needs no radio domain, because the Wi-Fi hot path
 //! touches Wi-Fi registers only.
 
-use core::{marker::PhantomData, mem::MaybeUninit};
+use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::{
+    Open,
+    transmit::{Sends, Silent, TxQueues},
+};
 
 use oer_ip_espressif_wifi_mac_block::{
     AtReset, Halted, Prepared, TxPowerTable, Unreset,
@@ -54,10 +58,7 @@ use crate::radio::ieee80211::registers::{
 use crate::radio::phy::{frequency::PhyChannelWidth, registers::RadioPlacement};
 use crate::{
     radio::domain::RadioDomain,
-    radio::ieee80211::{
-        mac::{MacBusy, WifiMacHal},
-        tx_queue::{MacTransmit, NoTransmit, TxQueues},
-    },
+    radio::ieee80211::mac::{MacBusy, WifiMacHal},
     system::owner::RadioAccess,
     system::root::WifiPartition,
 };
@@ -358,8 +359,8 @@ impl<M: MacPlacement> ResetMac<M> {
 
     /// The queues, for the transmit half's retirement: its device settles the
     /// chains the reset ended.
-    pub fn retiring(&mut self) -> MacTransmit<'_, M> {
-        MacTransmit::of(&mut self.access.registers.mac)
+    pub const fn retiring(&mut self) -> TxQueues<'_, M::Mac, DmaWindow> {
+        self.access.registers.mac.retiring()
     }
 }
 
@@ -449,55 +450,52 @@ impl<M: MacPlacement> PreparedMac<M> {
     }
 }
 
+/// The registers of an open MAC, `Q` its right to the transmit queues.
+pub type OpenAccess<M = Chip, Q = Sends> = RadioAccess<M, Open<<M as MacPlacement>::Mac, Q>>;
+
 /// The MAC, its core open: what the ring is published over, and what a port's
 /// run works with. It holds the right to the four transmit queues, `Q`, until
 /// its halt.
 #[must_use = "an open MAC ends by its halt and its block's reset"]
-pub struct OpenMac<M: MacPlacement = Chip, Q = TxQueues> {
-    access: RadioAccess<M>,
-    queues: PhantomData<Q>,
+pub struct OpenMac<M: MacPlacement = Chip, Q = Sends> {
+    access: RadioAccess<M, Open<M::Mac, Q>>,
 }
 
 impl<M: MacPlacement> OpenMac<M> {
     /// `access` as an open MAC, whose timers may run.
     const fn of(mut access: RadioAccess<M>) -> Self {
         access.registers.power.open_timers();
-        Self {
-            access,
-            queues: PhantomData,
-        }
+        Self { access }
     }
 
     /// The four transmit queues.
-    pub fn transmit(&mut self) -> MacTransmit<'_, M> {
-        MacTransmit::of(&mut self.access.registers.mac)
+    pub const fn transmit(&mut self) -> TxQueues<'_, M::Mac, DmaWindow> {
+        self.access.registers.mac.transmit()
     }
 
     /// The MAC of a port that sends nothing: the queues given up until its
     /// reset.
-    pub fn without_transmit(self) -> OpenMac<M, NoTransmit> {
-        let Self { access, queues: _ } = self;
+    pub fn without_transmit(self) -> OpenMac<M, Silent> {
         OpenMac {
-            access,
-            queues: PhantomData,
+            access: self.access.bring(Open::silent),
         }
     }
 }
 
 impl<M: MacPlacement, Q> OpenMac<M, Q> {
     /// The MAC's registers, to read.
-    pub const fn readings(&self) -> &RadioAccess<M> {
+    pub const fn readings(&self) -> &RadioAccess<M, Open<M::Mac, Q>> {
         &self.access
     }
 
     /// The MAC's registers, for the run's own operations: its keys, its
     /// agreements, its rules and its readings.
-    pub const fn access(&mut self) -> &mut RadioAccess<M> {
+    pub const fn access(&mut self) -> &mut RadioAccess<M, Open<M::Mac, Q>> {
         &mut self.access
     }
 
     /// The MAC's transactions ([`RadioAccess::wifi_mac_hal`]).
-    pub fn wifi_mac_hal(&mut self) -> WifiMacHal<'_, M> {
+    pub fn wifi_mac_hal(&mut self) -> WifiMacHal<'_, M, Q> {
         self.access.wifi_mac_hal()
     }
 
@@ -638,10 +636,7 @@ impl<M: MacPlacement> HaltedMac<M> {
         edge: WalkerEdge<M::Mac>,
         counter: &K,
     ) -> Self {
-        let OpenMac {
-            mut access,
-            queues: _,
-        } = open;
+        let OpenMac { mut access } = open;
         access.registers.power.stop_timers();
         Self {
             access: access.bring(|mac| mac.halt(edge, counter)),

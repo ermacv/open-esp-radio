@@ -15,6 +15,9 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Memory, Reg, Segment};
+use oer_ip_espressif_wifi_mac_block::transmit::{
+    TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable, longest_mpdu,
+};
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable,
 };
@@ -35,12 +38,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
-    longest_mpdu,
-    transmit::{TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable},
-};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_unit;
+use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{PbusScript, WifiBaseband};
@@ -339,7 +338,9 @@ fn link<'c>(
     let [first, second] = &mut rooms[..] else {
         return Err("a room a frame".to_owned());
     };
-    let table: &'static ZeroedStatic<TxTable<FRAMES>> = Box::leak(Box::new(ZeroedStatic::new()));
+    let table: &'static ZeroedStatic<
+        TxTable<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, FRAMES>,
+    > = Box::leak(Box::new(ZeroedStatic::new()));
     let table = Placed::host(table.try_take().ok_or("the place is taken")?);
     let mut installation = MaybeUninit::uninit();
     let mut installation = TxInstallation::claim(&mut installation, *arena, table);
@@ -355,10 +356,10 @@ fn link<'c>(
         .checked_sub(4)
         .and_then(|octets| Length::<ROOM>::new(octets).ok())
         .ok_or("the case's PSDU is no frame of the buffer")?;
-    with_mac(log, memories, |registers| {
-        let mut mac = MacTransmit::over(registers);
+    with_unit(log, memories, |mac| {
+        let mut mac = mac.transmit();
         let mut device = TxDevice {
-            mac: TxMac::Runs(&mut mac, &powers),
+            mac: TxMac::<JournalPlacement<'_, Devices, Mark>>::Runs(&mut mac, &powers),
             parts: TxParts {
                 installation: &mut installation,
                 air: &mut air,

@@ -16,6 +16,7 @@ use oer_hil_services_wifi_port::{
     Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped,
     Taken, TakenBack,
 };
+use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Ground, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -39,9 +40,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Cold, TxSide, radio::RestParts},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::dma::transmit::TxInstallation,
-    system::{cycles::CycleCounter, owner::MacPowerInterruptRegisters},
+use oer_soc_espressif_esp32s31_hal::system::{
+    cycles::CycleCounter, owner::MacPowerInterruptRegisters,
 };
 use oer_soc_espressif_family_interrupt_table::Line;
 

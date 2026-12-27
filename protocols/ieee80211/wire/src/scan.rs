@@ -233,6 +233,16 @@ impl ScanRecord {
             .map(crate::ht::BasicHtMcsSet::of)
     }
 
+    /// How the BSS operates by its HT Operation element.
+    pub fn ht_operation(&self) -> crate::station_beacon::HtOperationSaid {
+        match self.ht_operation_ie_bytes() {
+            Some([_, _, _, first, second, ..]) => {
+                crate::station_beacon::HtOperationSaid::of(*first, *second)
+            }
+            None => crate::station_beacon::HtOperationSaid::Nothing,
+        }
+    }
+
     pub fn ht_operation_ie_bytes(&self) -> Option<&[u8; HT_OPERATION_IE_LEN]> {
         self.ht_operation_ie.as_ref()
     }

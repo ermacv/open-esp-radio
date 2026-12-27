@@ -9,10 +9,13 @@ use super::{
 };
 use crate::address::OwnAddress;
 use crate::channel_switch::{
-    EXTENDED_CHANNEL_SWITCHING, ExtendedCapabilities, SupportedOperatingClasses,
+    EXTENDED_CHANNEL_SWITCHING, ExtendedCapabilities, OperatingClass, OperatingClassSaid,
+    SupportedOperatingClasses,
 };
 use crate::element::{ElementId, ElementIdExtension};
+use crate::ht::{HtPeerCapabilities, ht_peer_capabilities};
 use crate::management::AidField;
+use crate::station_beacon::HtOperationSaid;
 use crate::status::StatusCode;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
@@ -392,8 +395,11 @@ pub struct AssociationResponse {
     pub capability_info: crate::management::CapabilityInformation,
     pub status_code: StatusCode,
     pub association_id: AidField,
-    /// An HT Capabilities element of its 26 octets.
-    pub ht_capability: crate::scan::ElementPresence,
+    /// What its HT Capabilities element says of the access point; none without an element that names
+    /// a one-stream MCS.
+    pub ht_peer: Option<HtPeerCapabilities>,
+    pub ht_operation: HtOperationSaid,
+    pub class: OperatingClassSaid,
     /// The response's HE Capabilities and HE Operation elements.
     pub he: ResponseHeElements,
     /// A WMM vendor element (OUI 00:50:f2, type 2) of at least six octets.
@@ -412,7 +418,7 @@ impl AssociationResponse {
     /// vendor WMM element.
     pub fn wmm(&self) -> bool {
         self.wmm_element == crate::scan::ElementPresence::Present
-            || self.ht_capability == crate::scan::ElementPresence::Present
+            || self.ht_peer.is_some()
             || !self.he.capability().is_empty()
     }
 }
@@ -519,7 +525,9 @@ pub fn parse_association_response(
         return None;
     }
 
-    let mut ht_capability = crate::scan::ElementPresence::Absent;
+    let mut ht_peer = None;
+    let mut ht_operation = HtOperationSaid::Nothing;
+    let mut class = OperatingClassSaid::Nothing;
     let mut he = ResponseHeElements::NONE;
     let mut wmm_element = crate::scan::ElementPresence::Absent;
     let mut wmm_parameters = None;
@@ -531,8 +539,15 @@ pub fn parse_association_response(
         let element = reader.take(length.checked_add(2)?).ok()?;
         let tail = reader.remaining();
         let id = ElementId::new(id);
-        if id == ElementId::HT_CAPABILITIES && length == 26 {
-            ht_capability = crate::scan::ElementPresence::Present;
+        match (id, element) {
+            (ElementId::HT_CAPABILITIES, _) => ht_peer = ht_peer_capabilities(element).or(ht_peer),
+            (ElementId::HT_OPERATION, [_, 22, _, first, second, ..]) => {
+                ht_operation = HtOperationSaid::of(*first, *second);
+            }
+            (ElementId::SUPPORTED_OPERATING_CLASSES, [_, _, current, ..]) => {
+                class = OperatingClassSaid::Operates(OperatingClass::new(*current));
+            }
+            _ => {}
         }
         he.record(element);
         let is_wmm = id == ElementId::VENDOR_SPECIFIC
@@ -566,7 +581,9 @@ pub fn parse_association_response(
         capability_info,
         status_code,
         association_id,
-        ht_capability,
+        ht_peer,
+        ht_operation,
+        class,
         he,
         wmm_element,
         wmm_parameters,
@@ -650,17 +667,20 @@ mod tests {
         let local = [2, 0, 0, 0, 0, 2];
         let bssid = [2, 0, 0, 0, 0, 1];
         let mut ht = [0_u8; 28];
-        ht[..2].copy_from_slice(&[45, 26]);
+        ht[..6].copy_from_slice(&[45, 26, 0, 0, 0, 0xff]);
+        let mut no_mcs = ht;
+        no_mcs[5] = 0;
         let mut other = ht;
         other[0] = 46;
         for (element, ht_present, wmm_present) in [
-            (&ht[..], Present, Absent),
-            (&other[..], Absent, Absent),
-            (&[45, 1, 0], Absent, Absent),
-            (&[221, 6, 0, 0x50, 0xf2, 2, 0, 1], Absent, Present),
-            (&[221, 5, 0, 0x50, 0xf2, 2, 0], Absent, Absent),
-            (&[220, 6, 0, 0x50, 0xf2, 2, 0, 1], Absent, Absent),
-            (&[221, 6, 0, 0x50, 0xf3, 2, 0, 1], Absent, Absent),
+            (&ht[..], true, Absent),
+            (&other[..], false, Absent),
+            (&no_mcs[..], false, Absent),
+            (&[45, 1, 0], false, Absent),
+            (&[221, 6, 0, 0x50, 0xf2, 2, 0, 1], false, Present),
+            (&[221, 5, 0, 0x50, 0xf2, 2, 0], false, Absent),
+            (&[220, 6, 0, 0x50, 0xf2, 2, 0, 1], false, Absent),
+            (&[221, 6, 0, 0x50, 0xf3, 2, 0, 1], false, Absent),
         ] {
             let mut frame = std::vec![0_u8; 30];
             frame[..2].copy_from_slice(&ASSOCIATION_RESPONSE_FRAME_CONTROL.to_bytes());
@@ -670,7 +690,7 @@ mod tests {
             frame.extend_from_slice(element);
             let response =
                 parse_association_response(&frame, Eui48::new(local), Eui48::new(bssid)).unwrap();
-            assert_eq!(response.ht_capability, ht_present, "{element:?}");
+            assert_eq!(response.ht_peer.is_some(), ht_present, "{element:?}");
             assert_eq!(response.wmm_element, wmm_present, "{element:?}");
         }
     }

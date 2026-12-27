@@ -2682,7 +2682,11 @@ dependencies = [
 name = "oer-ip-espressif-wifi-mac-model"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-machine-model",
+ "oer-portable-memory-dma",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]
 
@@ -3837,6 +3841,7 @@ name = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-machine-model",
  "oer-portable-machine-riscv",
@@ -3861,6 +3866,7 @@ dependencies = [
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-ieee80211-receive-keeper",

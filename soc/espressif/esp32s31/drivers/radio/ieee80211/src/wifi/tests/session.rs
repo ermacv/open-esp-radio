@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::task::Wake;
 use std::vec::Vec;
 
+use oer_ip_espressif_wifi_mac_model::transmit::MacTransmitQueues;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Read, Unmarked, Write};
 use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
@@ -25,7 +26,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model:
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts, words,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::MacTransmitQueues;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
@@ -271,7 +271,10 @@ pub(super) fn apart() -> (
 fn registers(ready: &Rc<Cell<bool>>) -> (&'static Log, RadioMemories) {
     let busy = BusyFor::Time(Duration::from_micros(3));
     let activity = MacActivityModel::new(busy, Edge(Rc::clone(ready)));
-    let mut log = Log::new(MacTransmitQueues::new(activity));
+    let mut log = Log::new(MacTransmitQueues::new(
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
+        activity,
+    ));
     let memories = RadioMemories::new(&mut log, 0);
     (Box::leak(Box::new(log)), memories)
 }

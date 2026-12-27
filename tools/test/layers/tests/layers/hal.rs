@@ -94,11 +94,6 @@ fn hal_production_code_gains_no_waits_or_sequences() {
     assert!(unassigned.is_empty(), "no removing series: {unassigned:?}");
 }
 
-/// The transmit installation's atoms over its placed buffers: they stay the
-/// HAL's, and their order is the S31 port's transmit device's.
-const TX_INSTALLATION_ATOMS: &str =
-    "the transmit installation's atoms, which stay; the S31 port's transmit device has their order";
-
 /// HAL production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
 /// `soc/espressif/esp32s31/hal/src/`: a file, or a directory (`…/`) whose production
@@ -106,18 +101,13 @@ const TX_INSTALLATION_ATOMS: &str =
 /// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
 const HAL_DECISIONS: &[(&str, usize, &str)] = &[
-    ("radio/ieee80211/dma/descriptor.rs", 12, "734/28"),
-    (
-        "radio/ieee80211/dma/transmit.rs",
-        330,
-        TX_INSTALLATION_ATOMS,
-    ),
     ("radio/phy/i2c.rs", 206, "762/5"),
     ("radio/phy/i2c/commands.rs", 521, "762/5"),
 ];
 
 /// Directories below the HAL's sources whose every production file is an
-/// entry of [`HAL_DECISIONS`] by itself.
+/// entry of [`HAL_DECISIONS`] by itself. The MAC's DMA is its unit's: none is
+/// left there.
 const HAL_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
 
 /// The production files reachable from `crate_root`, by path below `root`:

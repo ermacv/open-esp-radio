@@ -40,13 +40,12 @@ use core::marker::PhantomData;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
+use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenAccess, OpenMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::{NoTransmit, TxQueues};
-use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
 
 use crate::ClosedLine;
 
@@ -88,13 +87,13 @@ enum RunState {
 /// of the MAC stays as it is until the block is reset, and enters nobody, for the guard of the
 /// handler's line goes with it.
 #[must_use = "a run ends by its halt, whose part the radio's domain resets"]
-pub struct MacRun<M: MacPlacement = Chip, Q = TxQueues> {
+pub struct MacRun<M: MacPlacement = Chip, Q = Sends> {
     open: OpenMac<M, Q>,
     state: RunState,
 }
 
 /// The view of the state the run is in ([`MacRun::now`]).
-pub enum Run<'r, M: MacPlacement = Chip, Q = TxQueues> {
+pub enum Run<'r, M: MacPlacement = Chip, Q = Sends> {
     /// The MAC runs.
     Up(RunUp<'r, M, Q>),
     /// The MAC is idle, its stop request standing.
@@ -105,13 +104,13 @@ pub enum Run<'r, M: MacPlacement = Chip, Q = TxQueues> {
 
 /// The run while the MAC runs.
 #[must_use = "a view is used or let go; the state is the place's"]
-pub struct RunUp<'r, M: MacPlacement = Chip, Q = TxQueues> {
+pub struct RunUp<'r, M: MacPlacement = Chip, Q = Sends> {
     run: &'r mut MacRun<M, Q>,
 }
 
 /// The run while the MAC is quiet.
 #[must_use = "a quiet MAC receives nothing until it is resumed"]
-pub struct RunQuiet<'r, M: MacPlacement = Chip, Q = TxQueues> {
+pub struct RunQuiet<'r, M: MacPlacement = Chip, Q = Sends> {
     run: &'r mut MacRun<M, Q>,
 }
 
@@ -141,7 +140,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
 
     /// The MAC's registers, for the run's own operations: its keys,
     /// agreements, rules and readings.
-    pub fn access(&mut self) -> &mut RadioAccess<M> {
+    pub fn access(&mut self) -> &mut OpenAccess<M, Q> {
         self.open.access()
     }
 
@@ -152,7 +151,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     }
 
     /// [`Self::access`], to read.
-    pub const fn readings(&self) -> &RadioAccess<M> {
+    pub const fn readings(&self) -> &OpenAccess<M, Q> {
         self.open.readings()
     }
 
@@ -209,7 +208,7 @@ impl<'r, M: MacPlacement, Q> RunUp<'r, M, Q> {
     }
 }
 
-impl<'r, M: MacPlacement> RunUp<'r, M, NoTransmit> {
+impl<'r, M: MacPlacement> RunUp<'r, M, Silent> {
     /// [`Self::quiet`] of a run that starts no chain: its MAC gave the queues
     /// up at its opening
     /// ([`OpenMac::without_transmit`]).
@@ -220,7 +219,7 @@ impl<'r, M: MacPlacement> RunUp<'r, M, NoTransmit> {
     pub fn quiet_unsent<K: SettleCounter + ?Sized>(
         self,
         counter: &K,
-    ) -> Result<RunQuiet<'r, M, NoTransmit>, MacBusy> {
+    ) -> Result<RunQuiet<'r, M, Silent>, MacBusy> {
         self.quiet(NothingOut::proved(), counter)
     }
 }

@@ -19,6 +19,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
+use oer_ip_espressif_wifi_mac_model::transmit::QueueIs;
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
 use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
@@ -45,7 +46,6 @@ use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::QueueIs;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
     MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters,
 };

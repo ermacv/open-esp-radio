@@ -19,6 +19,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         DSSS_PARAMETER_SET = 3,
         /// TIM.
         TIM = 5,
+        /// Country.
+        COUNTRY = 7,
         /// Power Capability.
         POWER_CAPABILITY = 33,
         /// Channel Switch Announcement.

@@ -287,7 +287,7 @@ where
     pub fn publish_cold<'p, const LONGEST: usize>(
         place: &'p mut MaybeUninit<Self>,
         parts: RxRingParts<B, BYTES, N, W>,
-        _mac: &mut Open<W::Placement>,
+        _mac: &mut Open<W::Placement, impl Sized>,
     ) -> (Occupied<'p, Self>, WalkerStart<W::Placement>) {
         let () = Self::HEADER;
         let RxRingParts {

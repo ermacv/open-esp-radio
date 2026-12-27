@@ -1,9 +1,10 @@
 //! Closed runtime Wi-Fi COEX/PTI register leaves.
 
 use super::super::{MacPlacement, WifiRadioRegisters};
+use oer_ip_espressif_wifi_mac_block::Open;
 use oer_ip_espressif_wifi_mac_block::Pti;
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// Publish the receive beacon's two priorities in the vendor's order. A wake
     /// time's lies beside the second one and has no operation until its first
     /// user.

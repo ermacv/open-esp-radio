@@ -6,6 +6,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
 use oer_ip_espressif_wifi_mac_block::registers::control_n::PlcpFormat;
+use oer_ip_espressif_wifi_mac_model::transmit::{Captured, Started};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -17,7 +18,6 @@ use oer_protocols_ieee80211_testing_conformance::transmit::{
 use oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{Captured, Started};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
@@ -70,8 +70,8 @@ pub(crate) fn chain<B: Brand<Window = DmaWindow>, const PLACE: usize>(
     book: &SuiteBook<B, PLACE>,
     head: u32,
 ) -> Vec<Vec<u8>> {
-    let first = Index::<FRAMES>::every()
-        .find(|at| installation.head(*at).address().get() & 0xf_ffff == head)
+    let first = installation
+        .place_at(head)
         .expect("the queue's head is a descriptor of the installation");
     let chain = core::iter::successors(Some(first), |at| installation.next(*at));
     let mpdus: Vec<_> = chain
@@ -317,11 +317,14 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
     stock: Stock<B, PLACE>,
     run: impl for<'a, 'm> FnOnce(&mut OverTheDevice<'a, TheDevice<'a, 'm, Journal<'_>, B>, AsWritten>),
 ) {
-    let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
+    let mut log = JournalLog::new(MacTransmitQueues::new(
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
+        AsWritten,
+    ));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_mac(log, memories, |registers| {
-        let mut mac = MacTransmit::over(registers);
+    with_unit(log, memories, |mac| {
+        let mut mac = mac.transmit();
         let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
             ResetMac::for_journal(access)
         })

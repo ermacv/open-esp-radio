@@ -1,6 +1,6 @@
 [layout]
 name = "WIFI_TXOP_ENTRY"
-description = "Project-assigned name. One continuation-list word published by hal_mac_fill_hwtxop. This alternate format overlaps six HE MPLEN words and is deliberately unplaced: it grants no second MMIO owner or DMA allocation."
+description = "Project-assigned name. One continuation-list word published by hal_mac_fill_hwtxop. This alternate format overlaps six HE MPLEN words and is deliberately unplaced: it grants no second MMIO owner or DMA allocation. Nothing of ours writes a list. Whoever writes the first gives an entry the reference of a descriptor (`DmaRef`), not a number: the MAC's limits hold only what the type has placed, and this word has no form of its own for an address."
 size = 4
 align = 4
 

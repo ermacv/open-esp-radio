@@ -14,11 +14,13 @@ use oer_protocols_ieee80211_wire::ap::profile::{
     Advertisement, ApChannel, LegacyRates, WmmParameters,
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
-use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::channel::{Band, Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::BssSecurityElements;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
@@ -56,6 +58,17 @@ const ADVERTISEMENT: Advertisement = {
     }
 };
 
+/// Where it may be: on channel 6 of a country that allows 20 dBm there.
+static COUNTRY: BssCountry = {
+    let mut ceilings = [None; Channel::COUNT];
+    let channel = match Channel::ghz2_4(6, ChannelWidth::Mhz20) {
+        Ok(channel) => channel,
+        Err(_) => panic!("a channel"),
+    };
+    *channel.select_mut(&mut ceilings) = Some(Dbm::new(20));
+    BssCountry::new(*b"XY", Band::Ghz2_4, &ceilings)
+};
+
 /// What a BSS says of itself, every `dtim`th beacon a DTIM one.
 pub(super) fn says(dtim: u8) -> BssSays {
     let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
@@ -63,6 +76,7 @@ pub(super) fn says(dtim: u8) -> BssSays {
         advertisement: ADVERTISEMENT,
         ssid: Ssid::new(SSID).unwrap(),
         channel: ApChannel::new(channel, &ADVERTISEMENT).unwrap(),
+        country: &COUNTRY,
         interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
         dtim: DtimPeriod::new(dtim).unwrap(),
         security: BssSecurityElements::OPEN,

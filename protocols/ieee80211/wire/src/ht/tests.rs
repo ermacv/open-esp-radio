@@ -20,7 +20,7 @@ fn ht_operation_carries_the_current_protection_byte() {
     );
     assert_eq!(element[4], 0x07);
     assert_eq!(
-        HtProtectionMode::from_operation_ie(Some(&element)),
+        HtProtectionMode::from_field(element[4]),
         HtProtectionMode::NonHtMixed
     );
 }

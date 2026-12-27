@@ -123,9 +123,10 @@ its MAC, so an edge of one halts no other:
 | `Open::halt` | itself, `WalkerEdge` | `Halted` |
 | `Halted::reset` | itself, the line that holds this block | `AtReset` |
 | `RxRing::release` | the ring, `&AtReset` | `RxRingParts`, every buffer's handle |
+| `Open::silent` | itself | `Open`, without the queues |
 
 The chip's code holds these states with what lies outside the block: on the ESP32-S31 the
-MAC's timers, the baseband's gate and the right to the queues (`OpenMac` and its
+MAC's timers and the baseband's gate (`OpenMac` and its
 neighbours of the HAL), and it writes back after a pulse what the block's other owners
 keep in it.
 
@@ -144,6 +145,45 @@ left with `OWNER` set, no `RX_DONE` and `LENGTH` equal to `SIZE`
 (`HW_RX_CHAIN_CONTINUATION_WORD_20261120`), so the ring reads no length of
 a continuation and takes its bytes as `SIZE`. The records are in
 [`hw-rx-radio.toml`](../../../../soc/espressif/esp32s31/registers/evidence/hw-rx-radio.toml).
+
+## The transmit half
+
+`transmit` holds the descriptors of the frames to be sent, the rooms they lie in and the right
+to the four queues. It gives atoms and no chain: which frames go together, and when, is the
+port's.
+
+- **The installation** (`TxInstallation`) is made over a placed table of descriptors
+  (`TxTable`), one a place. A frame's room (`TxRoom`) is a buffer of the arena held whole, and
+  any room serves any place: a lay writes where its entry lies into the place's descriptor. The
+  longest MPDU of a buffer is one number whichever way the frame goes (`longest_mpdu`).
+- **Nothing is lent for a send.** The MAC only reads a transmit buffer
+  (`HW_WIFIMAC_TX_BUFFER_UNCHANGED_20261223`): the room stays its owner's, and the port's
+  device, which lays a frame and starts its queue, keeps it from being written meanwhile.
+- **The right to the queues lies in the MAC's state.** `Open` lends them (`Open::transmit`,
+  `TxQueues`) until its halt; an opening that sends nothing gives the right up (`Open::silent`);
+  a MAC at its reset lends them for the retirement of what the reset ended
+  (`AtReset::retiring`). The operations on a chain are no other's: nothing outside the unit has
+  them on a `Mac`.
+- **The queues' atoms**: `start_chain_tx` (the program with the chain's first descriptor, then
+  the queue published), `tx_ends` (what ended on the four queues, each of the MAC's two words
+  read once), `take_tx_completion` and `take_block_ack_completion`, behind which the MAC has let
+  the chain go (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`), `take_collided_tx`, `take_back_tx`
+  and `abort_tx_queue` (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`).
+
+The queue's control has separate requests for an RTS and for a CTS-to-self by software. A
+start replaces both with the PPDU's explicit mode while the queue is idle. The helper for the RTS
+keeps the CTS and the spacing; the HE part of the cold start clears the CTS and keeps the RTS and
+the spacing. The arguments, those of the HE threshold in octets, of its disable and of the cold
+start's reset among them, are those of
+[the vendor's calls](../../../../soc/espressif/esp32s31/registers/evidence/vendor-libpp.toml). The
+pinned vendor never asks for a CTS-to-self, so that request has no vendor to compare with: what it
+does on the air comes from captures. `BLOB_LIBPP_ORDINARY_TX_OWNERSHIP_EDGES` names the vendor's
+bodies of the publication, the acknowledgement and the disable. They do not establish that the DMA
+is quiet, nor that the order of memory suffices on the chip. That the MAC lets a chain go the
+stand's records above show; of the order of memory there is no record.
+
+The tests run the installation over its memory alone. The queues as a device
+(`oer-ip-espressif-wifi-mac-model`'s `transmit`) are under the tests of the port's driver.
 
 ## A queue's identity
 

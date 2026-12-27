@@ -1,8 +1,9 @@
 //! The recovered SoftAP TSF lifecycle edges.
 
 use super::{MacPlacement, WifiRadioRegisters};
+use oer_ip_espressif_wifi_mac_block::Open;
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// Reset the SoftAP TSF value and start its hardware domain.
     ///
     /// SOURCE: the `arg0 == 0` path of complete

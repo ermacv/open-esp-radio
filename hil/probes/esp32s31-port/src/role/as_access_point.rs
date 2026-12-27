@@ -4,6 +4,7 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, Ieee80211Capabilities, ReceiveFilter, SupportedFilter,
     TxPort as _,
@@ -23,6 +24,8 @@ use oer_protocols_ieee80211_wire::{
     ap::profile::{Advertisement, ApChannel, LegacyRates, WmmParameters},
     beacon::DtimPeriod,
     ccmp::GroupKeyId,
+    channel::Channel,
+    country::BssCountry,
     data::{DataHeaderTemplate, PeerQos},
     extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters},
     ht::{HtCapabilityInfo, HtLocalCapabilities},
@@ -32,6 +35,8 @@ use oer_protocols_ieee80211_wire::{
     ssid::Ssid,
     tsf::{BeaconInterval, TimeUnits},
 };
+
+use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
 use super::{CLIENTS, Engine, PlaceOf, WINDOW, link_rates, new_link};
 use crate::ends::{Crossing, Crossings, Lent, Steadily};
@@ -117,12 +122,29 @@ const ADVERTISEMENT: Advertisement = match Advertisement::new(
     None => panic!("the advertisement leaves Privacy to the security"),
 };
 
+/// Where the BSS may be: on the stand's channel, as the domain of the stand permits it.
+static COUNTRY: BssCountry = {
+    let domain = match Country::new(*b"DE") {
+        Ok(country) => RegulatoryDomain::of(country),
+        Err(_) => None,
+    };
+    let Some(domain) = domain else {
+        panic!("the stand has a domain");
+    };
+    let channel = Channel::from_ghz2_4_channel(crate::channel::CHANNEL);
+    match BssChannel::<Caps>::all(&domain, &ADVERTISEMENT, [channel]) {
+        Ok(channels) => BssChannel::country(&channels),
+        Err(_) => panic!("the domain permits the channel"),
+    }
+};
+
 /// What the BSS says of itself: an open network, whatever its keys are.
 fn says() -> Option<BssSays> {
     Some(BssSays {
         advertisement: ADVERTISEMENT,
         ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
         channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT)?,
+        country: &COUNTRY,
         interval: BeaconInterval::new(TimeUnits::new(100))?,
         dtim: DtimPeriod::new(2)?,
         security: BssSecurityElements::OPEN,

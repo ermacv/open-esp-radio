@@ -8,6 +8,8 @@ use core::mem::MaybeUninit;
 use std::boxed::Box;
 use std::vec::Vec;
 
+use oer_ip_espressif_wifi_mac_block::transmit::{TxTable, longest_mpdu};
+use oer_ip_espressif_wifi_mac_model::transmit::{MacTransmitQueues, QueueIs};
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_memory_dma::{
     arena::{Arena, ArenaPlace},
@@ -32,12 +34,8 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntry;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{longest_mpdu, transmit::TxTable};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac, with_mac_parts,
-};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::tx_model::{
-    MacTransmitQueues, QueueIs,
+    MacParts, with_mac_parts, with_unit,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -101,7 +99,8 @@ macro_rules! bench {
 pub(crate) fn installation<B: Brand<Window = DmaWindow>, const PLACE: usize, const N: usize>(
     arena: Arena<B, PLACE>,
 ) -> Occupied<'static, TxInstallation<B, PLACE, N, BYTES>> {
-    let table: &'static ZeroedStatic<TxTable<N>> = Box::leak(Box::new(ZeroedStatic::new()));
+    let table: &'static ZeroedStatic<TxTable<DmaWindow, N>> =
+        Box::leak(Box::new(ZeroedStatic::new()));
     let table = Placed::host(table.try_take().expect("the first take"));
     TxInstallation::claim(Box::leak(Box::new(MaybeUninit::uninit())), arena, table)
 }
@@ -286,7 +285,7 @@ fn contention() -> (Contention<ModelCaps>, RemainingLifetime) {
 struct Bench<'a, 'm, M: MacPlacement, B: Brand<Window = DmaWindow>> {
     log: &'a JournalLog<MacTransmitQueues<AsWritten>>,
     queues: &'a MacTransmitQueues<AsWritten>,
-    mac: &'a mut MacTransmit<'m, M>,
+    mac: &'a mut TxQueues<'m, M::Mac, DmaWindow>,
     /// The MAC at its reset, over the same registers.
     reset: &'a ResetMac<M>,
     installation: &'a mut TxInstallation<B, PLACE, COUNT, BYTES>,
@@ -502,11 +501,14 @@ fn bench<B: Brand<Window = DmaWindow>, R>(
     stock: &mut Stock<B, PLACE>,
     run: impl FnOnce(&mut Bench<'_, '_, Journal<'_>, B>) -> R,
 ) -> R {
-    let mut log = JournalLog::new(MacTransmitQueues::new(AsWritten));
+    let mut log = JournalLog::new(MacTransmitQueues::new(
+        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
+        AsWritten,
+    ));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_mac(log, memories, |registers| {
-        let mut mac = MacTransmit::over(registers);
+    with_unit(log, memories, |mac| {
+        let mut mac = mac.transmit();
         let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
             ResetMac::for_journal(access)
         })

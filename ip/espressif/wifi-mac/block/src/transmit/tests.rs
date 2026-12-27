@@ -6,7 +6,6 @@ use core::mem::MaybeUninit;
 use std::boxed::Box;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::{TX_TAIL_BYTES, TxMic};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::{arena::ArenaPlace, placed::Placed};
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
@@ -14,8 +13,7 @@ use oer_portable_memory_placement::{Occupied, OfOneTest};
 use oer_portable_values_bounded::{Index, Length};
 
 use super::*;
-use crate::layouts::WifiTxMetadataEntry;
-use crate::radio::ieee80211::dma::longest_mpdu;
+use crate::receive::tests::Memory;
 
 const COUNT: usize = 4;
 const SIZE: usize = 140;
@@ -41,7 +39,7 @@ macro_rules! installation {
         mod own {
             oer_portable_memory_placement::own_series! { pub(super) Series; }
             oer_portable_memory_dma::arena! {
-                pub(super) Tx: window crate::layouts::DmaWindow, count 4, size 140, floor 56,
+                pub(super) Tx: window crate::receive::tests::Memory, count 4, size 140, floor 56,
                     placed by test_static in ".dma.bss.transmit_test",
                         for oer_portable_memory_placement::Own<Series>;
             }
@@ -52,11 +50,12 @@ macro_rules! installation {
 
 fn installation<B>() -> (Occupied<'static, Installation<B>>, Vec<Room<B>>)
 where
-    B: Brand<Window = DmaWindow, Place = ArenaPlace<B, PLACE>, Right: OfOneTest>,
+    B: Brand<Window = Memory, Place = ArenaPlace<B, PLACE>, Right: OfOneTest>,
 {
     let (arena, fresh) = Arena::<B, PLACE>::claim(B::Right::right());
     let rooms = fresh.map(|handle| Room::of(arena.whole(handle))).collect();
-    let table: &'static ZeroedStatic<TxTable<COUNT>> = Box::leak(Box::new(ZeroedStatic::new()));
+    let table: &'static ZeroedStatic<TxTable<Memory, COUNT>> =
+        Box::leak(Box::new(ZeroedStatic::new()));
     let table = Placed::host(table.try_take().expect("the first take"));
     let into = Box::leak(Box::new(MaybeUninit::uninit()));
     (Installation::claim(into, arena, table), rooms)
@@ -64,7 +63,7 @@ where
 
 /// An MPDU of [`MPDU`] bytes, each `byte`, written in `room`, whose every byte
 /// was `0xee` before: its length.
-fn frame<B: Brand<Window = DmaWindow>>(room: &mut Room<B>, byte: u8) -> Length<BYTES> {
+fn frame<B: Brand<Window = Memory>>(room: &mut Room<B>, byte: u8) -> Length<BYTES> {
     let bytes = room.as_mut();
     assert_eq!(bytes.len(), BYTES, "the MPDU's room, without its tail");
     bytes.fill(0xee);
@@ -73,8 +72,8 @@ fn frame<B: Brand<Window = DmaWindow>>(room: &mut Room<B>, byte: u8) -> Length<B
 }
 
 /// Each descriptor's three words.
-fn words<B: Brand<Window = DmaWindow>>(installation: &Installation<B>) -> Vec<(u32, u32, u32)> {
-    let words = |descriptor: &WifiTxDmaDescriptor| {
+fn words<B: Brand<Window = Memory>>(installation: &Installation<B>) -> Vec<(u32, u32, u32)> {
+    let words = |descriptor: &WifiTxDmaDescriptor<Memory>| {
         (
             descriptor.control().read().word(),
             descriptor.buffer().read().address(),
@@ -230,4 +229,11 @@ fn an_installation_let_go_gives_no_memory_away() {
     }
     let (installation, _) = installation!();
     assert!(!drops(&installation));
+}
+
+#[test]
+fn the_mpdu_length_bound_is_the_length_field_width() {
+    let bound = u16::try_from(MAX_ENCODED_MPDU_LEN).unwrap_or(u16::MAX);
+    assert!(oer_portable_values_bounded::bits::U16::<{ WifiTxDmaDescriptorControl::LENGTH_WIDTH }>::new(bound).is_ok());
+    assert!(oer_portable_values_bounded::bits::U16::<{ WifiTxDmaDescriptorControl::LENGTH_WIDTH }>::new(bound + 1).is_err());
 }

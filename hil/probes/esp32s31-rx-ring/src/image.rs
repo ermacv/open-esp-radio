@@ -30,6 +30,7 @@ use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{
     FRAME_AT, RxDescriptors, RxRing, RxRingParts, RxTable,
 };
+use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_memory_dma::arena::{Arena, Handle};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
@@ -58,7 +59,6 @@ use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
         client::{OpenMac, PreparedMac},
         registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
-        tx_queue::NoTransmit,
     },
     system::owner::{MacInterruptEventRegisters, MacPowerInterruptRegisters},
 };
@@ -978,8 +978,11 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
 
 /// The recipient's Block Ack agreement with `sender` in the entry of the MAC that `request`
 /// names, opened or closed as it asks: the entry after the opening, or before the removal.
-fn agreement(
-    access: &mut oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess,
+fn agreement<Q>(
+    access: &mut oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenAccess<
+        oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip,
+        Q,
+    >,
     sender: [u8; 6],
     request: service::Agreement,
 ) -> service::Agreed {
@@ -2249,7 +2252,7 @@ struct RingUp<'e> {
     /// The line of the MAC's handler.
     line: Open<'e, WifiIrq, 0>,
     reader: crate::receive::StateReader,
-    run: crate::own_run::MacRun<NoTransmit>,
+    run: crate::own_run::MacRun<Silent>,
     /// Where the ring rested, empty until the stop.
     lies: &'static mut MaybeUninit<RingRest>,
 }
