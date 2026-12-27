@@ -850,7 +850,7 @@ fn refused(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx.call(End(Way::Refused { store, at, times }), ANSWER)?;
         cx.leaves_its_boot(GONE)?;
         cx.follow_restart()?;
-        let boot = cx.boot()?;
+        let boot = cx.call(GetBootStatus, ANSWER)?;
         eprintln!("M760 store={store} at={at:#x} times={times}: {boot:x?}");
         cx.measure(
             "refused",
