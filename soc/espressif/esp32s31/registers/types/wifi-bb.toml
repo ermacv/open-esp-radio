@@ -970,6 +970,16 @@ provenance = "derived"
 accuracy = "unknown"
 completeness = "unknown"
 
+[review.entity."CCA_COUNTER_RESULT_2"]
+sources = ["HW_WIFIBB_CCA_COUNTER_SEES_THE_SECOND_CHANNEL_20261227"]
+accuracy = "approximate"
+completeness = "unknown"
+
+[review.entity."CCA_COUNTER_RESULT_2.RESULT"]
+sources = ["HW_WIFIBB_CCA_COUNTER_SEES_THE_SECOND_CHANNEL_20261227"]
+accuracy = "approximate"
+completeness = "unknown"
+
 [review.entity."WORD_0C6C_OPAQUE"]
 sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION"]
 accuracy = "exact"
@@ -2519,6 +2529,17 @@ name = "RESULT"
 bits = "26:0"
 class = "read-only"
 description = "How long of the window the primary channel was busy, in the same ticks; a sender on the second channel of 40 MHz does not move it. SOURCE: complete rev0 ROM phy_get_cca_cnt out[1]; HW_WIFIBB_CCA_COUNTER_20261227."
+
+[[registers]]
+name = "CCA_COUNTER_RESULT_2"
+offset = 0xc64
+description = "Project-assigned name. Third CCA window result, which no library of the vendor's reads. SOURCE: HW_WIFIBB_CCA_COUNTER_SEES_THE_SECOND_CHANNEL_20261227."
+
+[[registers.fields]]
+name = "RESULT"
+bits = "26:0"
+class = "read-only"
+description = "How long of the window the second channel of 40 MHz was busy while the primary's receiver had no frame, in the ticks of the other two; zero at 20 MHz. Its width is taken from theirs: no window was long enough to tell it. SOURCE: HW_WIFIBB_CCA_COUNTER_SEES_THE_SECOND_CHANNEL_20261227."
 
 [[registers]]
 name = "WORD_0C6C_OPAQUE"
