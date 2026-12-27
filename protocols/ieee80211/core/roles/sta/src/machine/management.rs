@@ -1,9 +1,7 @@
 //! PMF state owned by one association, separate from data replay frontiers.
 
-use core::num::NonZeroU8;
-
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_rsn::{
     bip::BipReceiver,
@@ -25,21 +23,6 @@ use oer_protocols_ieee80211_wire::{
 };
 
 use super::{Management, StaDisconnectReason};
-
-/// The station's SA Query: the vendor's 200 ms retry timer, its one-shot
-/// 1024 ms timeout, and the ten Requests after which a retry ends the
-/// association; with these timers the timeout comes first.
-///
-/// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_sta.o]::
-/// sta_try_sa_query_process` and `sta_sa_query_process_timeout`.
-const SA_QUERY: SaQueryNumbers = SaQueryNumbers {
-    retry: Duration::from_millis(200),
-    timeout: Duration::from_millis(1_024),
-    requests: match NonZeroU8::new(10) {
-        Some(requests) => requests,
-        None => panic!("ten is not zero"),
-    },
-};
 
 /// The access point did not answer an SA Query.
 pub(super) struct SaQueryUnanswered;
@@ -187,11 +170,15 @@ impl ManagementProtection {
     /// # Errors
     ///
     /// The link ends for this: the answer's deadline does not fit the clock.
-    pub(super) fn turn(&mut self, now: Instant) -> Result<Option<SaQuery>, StaDisconnectReason> {
+    pub(super) fn turn(
+        &mut self,
+        now: Instant,
+        numbers: &SaQueryNumbers,
+    ) -> Result<Option<SaQuery>, StaDisconnectReason> {
         if self.response.is_none()
             && let Query::Asked(transaction) = self.query
         {
-            let query = RunningSaQuery::begin(now, transaction, &SA_QUERY)
+            let query = RunningSaQuery::begin(now, transaction, numbers)
                 .map_err(|SaQueryDeadlineOverflow| StaDisconnectReason::DeadlineOverflow)?;
             self.request = Some(query.transaction());
             self.query = Query::Running(query);
@@ -222,7 +209,11 @@ impl ManagementProtection {
     /// # Errors
     ///
     /// The access point did not answer: the association is over.
-    pub(super) fn advance(&mut self, now: Instant) -> Result<(), SaQueryUnanswered> {
+    pub(super) fn advance(
+        &mut self,
+        now: Instant,
+        numbers: &SaQueryNumbers,
+    ) -> Result<(), SaQueryUnanswered> {
         let Query::Running(query) = &mut self.query else {
             return Ok(());
         };
@@ -234,7 +225,7 @@ impl ManagementProtection {
                 Ok(())
             };
         }
-        match query.step(now, &SA_QUERY) {
+        match query.step(now, numbers) {
             SaQueryStep::Wait => {}
             SaQueryStep::Request(transaction) => self.request = Some(transaction),
             SaQueryStep::Unanswered => return Err(SaQueryUnanswered),

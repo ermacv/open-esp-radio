@@ -18,8 +18,8 @@
 //!
 //! # Time
 //!
-//! The two deadlines bound the access point's silence: 4000 ms from the
-//! hand-out of our Commit to the access point's, and 2000 ms from the hand-out
+//! The two deadlines of [`StaSaePolicy`] bound the access point's silence, from the
+//! hand-out of our Commit to the access point's, and from the hand-out
 //! of our Confirm to its. A repeated Commit extends nothing. While the station
 //! computes no deadline runs, since the engine bounds its own operation: what
 //! takes long is ours, and no word about the access point.
@@ -50,8 +50,15 @@ use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::station::{parse_sae_authentication, parse_sta_disconnect};
 use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
 
-pub const STA_SAE_COMMIT_TIMEOUT: Duration = Duration::from_secs(4);
-pub const STA_SAE_CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long an SAE exchange waits for the access point, the application's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StaSaePolicy {
+    /// From the hand-out of our Commit to the access point's.
+    pub commit: Duration,
+    /// From the hand-out of our Confirm to the access point's.
+    pub confirm: Duration,
+}
+
 pub const STA_SAE_TOKEN_CAPACITY: usize = 64;
 pub const STA_SAE_BODY_CAPACITY: usize = SAE_COMMIT_LEN + 3 + STA_SAE_TOKEN_CAPACITY;
 
@@ -303,12 +310,13 @@ impl StaSaeAuthentication {
     pub fn transmission(
         &mut self,
         now: Instant,
+        policy: &StaSaePolicy,
     ) -> Option<Result<StaSaeTransmission, StaSaeFailure>> {
         let pwe = self.pwe;
         let transmission = match &mut self.phase {
             Phase::Committed(committed, frame) => {
                 let (until, token) = match core::mem::replace(frame, CommitFrame::First) {
-                    CommitFrame::First => (now.checked_add(STA_SAE_COMMIT_TIMEOUT), None),
+                    CommitFrame::First => (now.checked_add(policy.commit), None),
                     CommitFrame::Again(until, token) => (Some(until), Some(token)),
                     awaited @ CommitFrame::Awaited(_) => {
                         *frame = awaited;
@@ -324,7 +332,7 @@ impl StaSaeAuthentication {
                 }
             }
             Phase::Confirming(keys, frame @ ConfirmFrame::Owed(Early::None)) => {
-                match now.checked_add(STA_SAE_CONFIRM_TIMEOUT) {
+                match now.checked_add(policy.confirm) {
                     Some(until) => {
                         *frame = ConfirmFrame::Awaited(until);
                         encode_confirm(keys)

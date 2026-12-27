@@ -32,37 +32,10 @@ use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::eapol::{KeyInformation, Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
-/// Hardware-qualified open-STA compatibility window for the first EAPOL-Key
-/// message. The numeric value is retained from the earlier hardware-tested
-/// policy; it is not claimed as a recovered vendor constant.
-pub const RSN_STA_MESSAGE1_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Complete window after the original Message 2 transmission.
-///
-/// SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d,
-/// components/wpa_supplicant/src/rsn_supp/wpa.c::wpa_supplicant_process_1_of_4
-/// emits one Message 2 and does not register a
-/// retransmission timeout. A repeated Message 1 instead re-enters through
-/// `wpa_sm_rx_eapol` and produces another Message 2. It does not begin the window anew: nobody
-/// signs a Message 1, so who sends one again and again would hold the station as long as it likes. The six-second value
-/// covers two three-second hardware receive windows without
-/// inventing a station-originated Message 2 retry.
-pub const RSN_STA_MESSAGE3_TIMEOUT: Duration = Duration::from_secs(6);
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnStaResponseWait {
     Message1,
     Message3,
-}
-
-impl RsnStaResponseWait {
-    /// How long the supplicant waits for this message.
-    pub const fn timeout(self) -> Duration {
-        match self {
-            Self::Message1 => RSN_STA_MESSAGE1_TIMEOUT,
-            Self::Message3 => RSN_STA_MESSAGE3_TIMEOUT,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -92,10 +65,10 @@ impl RsnStaResponseDeadline {
         self.wait
     }
 
-    /// Start waiting at `now`; `None` when the deadline lies past the
-    /// representable time.
-    pub const fn start(wait: RsnStaResponseWait, now: Instant) -> Option<Self> {
-        match now.checked_add(wait.timeout()) {
+    /// Start waiting at `now` for no longer than `within`; `None` when the
+    /// deadline lies past the representable time.
+    pub const fn start(wait: RsnStaResponseWait, within: Duration, now: Instant) -> Option<Self> {
+        match now.checked_add(within) {
             Some(deadline) => Some(Self {
                 wait,
                 started: now,

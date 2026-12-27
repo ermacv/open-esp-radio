@@ -6,7 +6,7 @@ use crate::link_monitor::tests::POLICY as WATCH;
 /// A connected station that watches its access point, from 31 ms on or so.
 pub(super) fn watching<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
     let mut world = World::new(mint, 3);
-    world.station.config.link = WATCH;
+    world.station.config.policy = waits(WATCH);
     let mut world = connect_open_world(world);
     world.take();
     world
