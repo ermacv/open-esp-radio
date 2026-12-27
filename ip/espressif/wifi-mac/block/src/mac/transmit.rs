@@ -1697,6 +1697,23 @@ impl<P: Placement> Mac<P> {
         }
     }
 
+    /// What `queue` contends with for its next chain, and whose the chain is.
+    pub(crate) fn configure_edca(
+        &mut self,
+        queue: MacTxQueueIndex,
+        aifsn: MacAifsn,
+        backoff: MacBackoff,
+        interface: Interface,
+    ) {
+        queue::configure_edca(
+            &mut self.tx_queue_control,
+            queue,
+            aifsn.field(),
+            backoff.field(),
+            interface,
+        );
+    }
+
     /// Program `queue` for the chain at `head` and start it: the timeout,
     /// the PPDU's vector words, EDCA and protection, then ENABLE|VALID, each
     /// side fenced. Nothing is read: the caller's own state is the proof the
@@ -1719,13 +1736,7 @@ impl<P: Placement> Mac<P> {
         let settings = program.queue();
         self.write_mac_tx_timeout(queue, settings.timeout.field());
         self.program_ppdu(queue, head, program);
-        queue::configure_edca(
-            &mut self.tx_queue_control,
-            queue,
-            settings.aifsn.field(),
-            settings.backoff.field(),
-            settings.interface,
-        );
+        self.configure_edca(queue, settings.aifsn, settings.backoff, settings.interface);
         queue::configure_protection(
             &mut self.tx_queue_control,
             queue,

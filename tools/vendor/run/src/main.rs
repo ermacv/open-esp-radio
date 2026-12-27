@@ -365,6 +365,8 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::mac_start::PAIR.vendor,
                 pairs::mac_tx_program::PAIR.vendor,
                 pairs::move_powers::PAIR.vendor,
+                pairs::interface_edca::PAIR.vendor,
+                pairs::interface_end::PAIR.vendor,
                 pairs::MAC_INSTALLER,
                 pairs::he_leave::PAIR.vendor,
                 pairs::he_packet_padding::PAIR.vendor,

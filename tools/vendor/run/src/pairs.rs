@@ -45,6 +45,8 @@ pub mod he_ampdu_length;
 pub mod he_leave;
 pub mod he_packet_padding;
 pub mod he_rts_threshold;
+pub mod interface_edca;
+pub mod interface_end;
 pub mod key_end;
 mod key_installed;
 pub mod mac_quiet;
@@ -654,10 +656,20 @@ pub enum Expected<C> {
     },
 }
 
-/// A function of the vendor's that runs before a pair's own, and leaves it what it reads.
+/// Whether the steps of a [`First`] are among those that a pair compares.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FirstSteps {
+    /// They are not: it only leaves the pair's own function what that one reads.
+    LeftOut,
+    /// They are, before the pair's own function's: the pair is of the two calls in their order.
+    Compared,
+}
+
+/// A function of the vendor's that runs before a pair's own.
 pub struct First<C> {
     /// Its symbol.
     pub vendor: &'static str,
+    pub steps: FirstSteps,
     /// Its arguments for a case, in its registers.
     pub arguments: fn(C) -> Vec<(Reg, u32)>,
 }
@@ -914,6 +926,10 @@ impl<C: Copy> Pair<C> {
                 None,
             ),
         };
+        let begins = match &self.first {
+            Some(first) if first.steps == FirstSteps::Compared => 0,
+            Some(_) | None => begins,
+        };
         let mut vendor = steps(vendor_log.entries().get(begins..).unwrap_or_default());
         if let (Some(structures), Some(left)) = (&self.structures, &left) {
             vendor.extend((structures.left)(left));
@@ -1009,6 +1025,12 @@ pub enum Paired {
     KeyInstalled,
     /// `hal_crypto_clr_key_entry`, against our removal of an interface's last key.
     KeyEnd,
+    /// `hal_crypto_clr_key_entry`, then `ic_set_rx_policy`: an access point's key and its rule at its
+    /// end, against ours in the other order.
+    InterfaceEnd,
+    /// `hal_mac_tx_config_edca`, by the one set a queue has with the vendor, against each
+    /// interface's own.
+    InterfaceEdca,
     /// `systimer_hal_set_alarm_target`, a comparator's load, against ours.
     SystimerTarget,
     /// `rcUpdateRate`, the evaluation of the rate of frames sent alone, against ours.
@@ -1020,7 +1042,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 36] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1051,6 +1073,8 @@ impl Paired {
         Self::RxAgreementMoved,
         Self::KeyInstalled,
         Self::KeyEnd,
+        Self::InterfaceEnd,
+        Self::InterfaceEdca,
         Self::SystimerTarget,
         Self::RateEvaluated,
         Self::RateGood,
@@ -1090,6 +1114,8 @@ impl Paired {
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
             Self::KeyInstalled => key_installed::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
+            Self::InterfaceEnd => interface_end::PAIR.name,
+            Self::InterfaceEdca => interface_edca::PAIR.name,
             Self::SystimerTarget => systimer_target::PAIR.name,
             Self::RateEvaluated => rate_evaluated::PAIR.name,
             Self::RateGood => rate_good::PAIR.name,
@@ -1130,6 +1156,8 @@ impl Paired {
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
             Self::KeyInstalled => key_installed::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
+            Self::InterfaceEnd => interface_end::PAIR.vendor,
+            Self::InterfaceEdca => interface_edca::PAIR.vendor,
             Self::SystimerTarget => systimer_target::PAIR.vendor,
             Self::RateEvaluated => rate_evaluated::PAIR.vendor,
             Self::RateGood => rate_good::PAIR.vendor,
@@ -1172,6 +1200,8 @@ impl Paired {
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
             Self::KeyInstalled => key_installed::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
+            Self::InterfaceEnd => interface_end::PAIR.standing(),
+            Self::InterfaceEdca => interface_edca::PAIR.standing(),
             Self::SystimerTarget => systimer_target::PAIR.standing(),
             Self::RateEvaluated => rate_evaluated::PAIR.standing(),
             Self::RateGood => rate_good::PAIR.standing(),
@@ -1212,6 +1242,8 @@ impl Paired {
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
             Self::KeyInstalled => key_installed::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
+            Self::InterfaceEnd => interface_end::PAIR.differences.len(),
+            Self::InterfaceEdca => interface_edca::PAIR.differences.len(),
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
             Self::RateEvaluated => rate_evaluated::PAIR.differences.len(),
             Self::RateGood => rate_good::PAIR.differences.len(),
@@ -1252,6 +1284,8 @@ impl Paired {
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
             Self::KeyInstalled => key_installed::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
+            Self::InterfaceEnd => interface_end::PAIR.start,
+            Self::InterfaceEdca => interface_edca::PAIR.start,
             Self::SystimerTarget => systimer_target::PAIR.start,
             Self::RateEvaluated => rate_evaluated::PAIR.start,
             Self::RateGood => rate_good::PAIR.start,
@@ -1380,6 +1414,12 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::KeyEnd => report(&key_end::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::InterfaceEnd => report(&interface_end::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::InterfaceEdca => report(&interface_edca::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::SystimerTarget => {

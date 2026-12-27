@@ -177,6 +177,7 @@ pub const PAIR: Pair<Case> = Pair {
     start: Start::Mac,
     first: Some(First {
         vendor: FILLS,
+        steps: super::FirstSteps::LeftOut,
         arguments: |case| {
             vec![
                 (Reg::A0, u32::from(case.units)),

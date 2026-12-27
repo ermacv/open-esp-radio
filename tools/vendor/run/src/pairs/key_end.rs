@@ -4,6 +4,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked, Width};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -29,7 +30,7 @@ const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST));
 
 /// What each word holds before: in the validity word, all 25 entries valid, its bits above them
 /// zero, as they are after the MAC's reset.
-const EVERY_ENTRY: u32 = 0x01ff_ffff;
+pub(super) const EVERY_ENTRY: u32 = 0x01ff_ffff;
 
 /// The pair.
 pub const PAIR: Pair<Last> = Pair {
@@ -53,7 +54,7 @@ pub const PAIR: Pair<Last> = Pair {
         "the MAC's local time is read behind the entry",
         "the interface's cipher word is the cold start's again",
     ],
-    expected: super::Expected::Call(expected),
+    expected: super::Expected::Call(|vendor| expected(vendor, words::STATION_CIPHER)),
 };
 
 fn run_ours<'c>(
@@ -111,7 +112,9 @@ fn run_ours<'c>(
 ///    is what `libpp[hal_crypto.o]::hal_crypto_init` stores. SOURCE: the owner's word, 2026-12-24;
 ///    Blobray `function-records` of `hal_crypto_clr_key_entry` on `pin:esp32s31/libpp`, whose
 ///    stores are the entry's words and the validity alone.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+///
+/// `cipher` is the interface's cipher word.
+pub(super) fn expected(vendor: &[Step], cipher: Offset) -> Vec<Step> {
     vendor
         .iter()
         .copied()
@@ -124,7 +127,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         })])
         .chain([Step::Access(Access {
             region: words::REGION,
-            offset: words::STATION_CIPHER,
+            offset: cipher,
             width: Width::Word,
             direction: Direction::Write,
             value: 0x0003_0000,

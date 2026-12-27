@@ -174,4 +174,16 @@ impl<M: DmaWindow, P: Reaches<M>> TxQueues<'_, P, M> {
     ) {
         self.mac.program_ppdu(queue, head, program);
     }
+
+    /// What `queue` contends with alone, for the same reader.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn configure_edca(
+        &mut self,
+        queue: MacTxQueueIndex,
+        aifsn: crate::MacAifsn,
+        backoff: crate::MacBackoff,
+        interface: crate::registers::dictionaries::Interface,
+    ) {
+        self.mac.configure_edca(queue, aifsn, backoff, interface);
+    }
 }
