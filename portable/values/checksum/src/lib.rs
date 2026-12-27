@@ -1,10 +1,16 @@
 //! The CRC-32 of IEEE Std 802.3 over octets in order ([`Crc32`]), and of a
 //! record that holds its own checksum ([`RecordCrc32`]).
+//!
+//! Both take an octet at a time by one table of 1 024 octets. [`by_word`] has the
+//! same record's checksum by four octets at a time and four such tables, for who
+//! sums megabytes: an image carries them where it names that module alone.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
 use oer_portable_values_bounded::Index;
+
+pub mod by_word;
 
 /// The polynomial, its bits reversed: an octet's least significant bit is
 /// taken first.
@@ -13,20 +19,24 @@ use oer_portable_values_bounded::Index;
 /// check sequence).
 const POLYNOMIAL: u32 = 0xedb8_8320;
 
+/// The register behind eight steps: an octet of zero behind what it holds.
+const fn eight_steps(mut register: u32) -> u32 {
+    let mut step = 0;
+    while step < u8::BITS {
+        let taken = 0_u32.wrapping_sub(register & 1);
+        register = (register >> 1) ^ (POLYNOMIAL & taken);
+        step = step.wrapping_add(1);
+    }
+    register
+}
+
 /// What eight steps of the register make of each octet that stands alone in it.
 const STEPS: [u32; 256] = {
     let mut steps = [0; 256];
     let mut octet = 0_u32;
     let mut rest: &mut [u32] = &mut steps;
     while let [place, behind @ ..] = rest {
-        let mut register = octet;
-        let mut step = 0;
-        while step < u8::BITS {
-            let taken = 0_u32.wrapping_sub(register & 1);
-            register = (register >> 1) ^ (POLYNOMIAL & taken);
-            step += 1;
-        }
-        *place = register;
+        *place = eight_steps(octet);
         rest = behind;
         octet = octet.wrapping_add(1);
     }

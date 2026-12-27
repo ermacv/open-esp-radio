@@ -60,7 +60,6 @@ lines! {
     FlashTiming,
     FlashTuned,
     Psram,
-    SourceCrc,
     DestinationCrc,
     Handoff,
 }

@@ -538,8 +538,8 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
     if memory.as_ptr() as usize != resources.layout.psram.origin() as usize {
         fail(console, text!("psram-init"));
     }
-    // Before the staging, which reads the image twice: at the start's clock that is three
-    // quarters of its time. The image's checksum then says of the timing whether it reads right.
+    // Before the staging, whose copy is the longest of a start and reads the flash all the while.
+    // The image's checksum then says of the timing whether it reads right.
     // SOURCE: the register evidence HW_S31_STAGING_PARTS_20261227,
     // HW_S31_TUNED_BEFORE_THE_STAGING_20261227; ESP-IDF 4d80c1b2
     // components/esp_system/port/cpu_start.c:637-674 (`mspi_init`: the flash's tuning, then the
@@ -583,9 +583,6 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
                 ) {
                     crate::fail_boot(console, failure.into());
                 }
-            }
-            crate::StageProgress::SourceCrc => {
-                crate::reached(console, BootStage::SourceCrc, Line::SourceCrc)
             }
             crate::StageProgress::DestinationCrc => {
                 crate::reached(console, BootStage::DestinationCrc, Line::DestinationCrc)

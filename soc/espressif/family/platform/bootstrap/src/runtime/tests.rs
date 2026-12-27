@@ -1,6 +1,7 @@
 use super::*;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
+use oer_portable_values_checksum::RecordCrc32;
 use oer_soc_espressif_family_boot::wait::{BootBudget, WaitFailure};
 use oer_soc_espressif_family_contracts_layout::{Region, stage_two};
 use std::vec::Vec;
@@ -48,7 +49,7 @@ impl Clock<oer_soc_espressif_family_boot::wait::Boot> for Ticking<'_> {
 }
 
 #[test]
-fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
+fn a_deadline_passed_before_the_copy_stops_the_stage_before_it() {
     let payload = image();
     let mut words = [0x5a5a_5a5a_u32; 256];
     let psram = bytemuck::cast_slice_mut(&mut words);
@@ -64,33 +65,53 @@ fn a_deadline_passed_before_the_payload_s_checksum_stops_the_stage_before_it() {
         stage(&LAYOUT, &payload, psram, &deadline, |step| progress
             .push(step))
         .expect_err("the deadline passed"),
-        StageError::Deadline(WaitFailure::DeadlineExceeded("payload-source-crc"))
+        StageError::Deadline(WaitFailure::DeadlineExceeded("payload-copy"))
     );
     assert_eq!(progress, [StageProgress::Psram]);
     assert!(psram[512..].iter().all(|byte| *byte == 0x5a));
 }
 
-#[test]
-fn the_copy_checks_the_deadline_before_every_block_and_stops_at_the_block_after_it() {
+/// The stage in blocks of sixteen octets with time for `checks` of the deadline and the start's
+/// own read: what stopped it, and the region behind it.
+fn stopped_after(checks: u32) -> (StageError, [u32; 256]) {
     let payload = image();
     let mut words = [0x5a5a_5a5a_u32; 256];
-    let psram = bytemuck::cast_slice_mut(&mut words);
     let clock: VirtualClock = VirtualClock::new();
     let ticking = Ticking(&clock);
-    // Six checks fit: the start's read, the source checksum's four blocks
-    // of sixteen bytes, and the copy's first block.
     let deadline = BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(
         &ticking,
-        BootBudget::below(Duration::from_millis(6), Duration::from_secs(1)).expect("a budget"),
+        BootBudget::below(Duration::from_millis(checks + 1), Duration::from_secs(1))
+            .expect("a budget"),
     );
-    assert_eq!(
-        stage_in_blocks::<16>(&LAYOUT, &payload, psram, &deadline, |_| {})
-            .expect_err("the deadline passed"),
-        StageError::Deadline(WaitFailure::DeadlineExceeded("payload-copy"))
-    );
-    // The first block was copied, the second was not.
-    assert_eq!(psram[512..528], payload[..16]);
-    assert!(psram[528..].iter().all(|byte| *byte == 0x5a));
+    let stopped = stage_in_blocks::<16>(
+        &LAYOUT,
+        &payload,
+        bytemuck::cast_slice_mut(&mut words),
+        &deadline,
+        copy_block,
+        |_| {},
+    )
+    .expect_err("the deadline passed");
+    (stopped, words)
+}
+
+/// The image has four blocks to copy, one to zero and four to sum.
+#[test]
+fn the_deadline_is_checked_before_every_block_of_each_stretch() {
+    let deadline = |stretch| StageError::Deadline(WaitFailure::DeadlineExceeded(stretch));
+    let payload = image();
+    for checks in 1..=3 {
+        let (stopped, words) = stopped_after(checks);
+        assert_eq!(stopped, deadline("payload-copy"));
+        let psram: &[u8] = bytemuck::cast_slice(&words);
+        let copied = 512 + 16 * checks as usize;
+        assert_eq!(psram[512..copied], payload[..copied - 512]);
+        assert!(psram[copied..].iter().all(|byte| *byte == 0x5a));
+    }
+    assert_eq!(stopped_after(4).0, deadline("payload-bss"));
+    for checks in 5..=8 {
+        assert_eq!(stopped_after(checks).0, deadline("payload-destination-crc"));
+    }
 }
 
 #[test]
@@ -107,6 +128,7 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
         &payload,
         bytemuck::cast_slice_mut(&mut whole),
         &deadline,
+        copy_block,
         |_| {},
     )
     .expect("valid image");
@@ -116,6 +138,7 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
         &payload,
         bytemuck::cast_slice_mut(&mut blocks),
         &deadline,
+        copy_block,
         |_| {},
     )
     .expect("valid image");
@@ -201,11 +224,7 @@ fn stage_copies_payload_clears_only_bss_and_reports_in_order() {
     assert!(psram[0x108..512].iter().all(|byte| *byte == 0x5a));
     assert_eq!(
         progress,
-        [
-            StageProgress::Psram,
-            StageProgress::SourceCrc,
-            StageProgress::DestinationCrc
-        ]
+        [StageProgress::Psram, StageProgress::DestinationCrc]
     );
 }
 
@@ -258,21 +277,62 @@ fn truncated_payloads_return_typed_errors_without_touching_the_destination() {
     }
 }
 
-#[test]
-fn a_bad_source_crc_is_a_typed_error_before_copy_or_bss_zeroing() {
-    let mut payload = image();
-    let expected = crc(&payload);
-    payload[63] ^= 1;
-    let observed = crc(&payload);
+/// The stage of `payload` with each block copied by `copy`: its failure, and what it reported.
+fn refused_copy(
+    payload: &[u8],
+    copy: impl Fn(&mut [u8], &[u8]),
+) -> (StageError, Vec<StageProgress>) {
     let mut words = [0x5a5a_5a5a_u32; 256];
-    let psram = bytemuck::cast_slice_mut(&mut words);
+    let clock: VirtualClock = VirtualClock::new();
+    let boot = clock.lent();
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&boot, budget());
     let mut progress = Vec::new();
-    assert_eq!(
-        staged_in_time(&LAYOUT, &payload, psram, |step| progress.push(step)).expect_err("bad CRC"),
-        StageError::SourceCrc { expected, observed }
-    );
-    assert!(psram[512..].iter().all(|byte| *byte == 0x5a));
-    assert_eq!(progress, [StageProgress::Psram]);
+    // What is entered is a `Staged` published, and a failure has none.
+    let failure = stage_in_blocks::<16>(
+        &LAYOUT,
+        payload,
+        bytemuck::cast_slice_mut(&mut words),
+        &deadline,
+        copy,
+        |step| progress.push(step),
+    )
+    .expect_err("no image to enter");
+    (failure, progress)
+}
+
+/// An octet that is wrong in the flash is wrong in the copy too, and the flash's own checksum
+/// says whose it is. One that the copy alone has is not the flash's.
+#[test]
+fn a_wrong_flash_and_a_wrong_copy_are_told_apart_and_neither_gives_an_image() {
+    let good = image();
+    let expected = crc(&good);
+    for wrong in [stage_two::HEADER_BYTES, 63] {
+        let mut bad = good;
+        bad[wrong] ^= 1;
+        let observed = crc(&bad);
+        assert_ne!(observed, expected);
+        assert_eq!(
+            refused_copy(&bad, copy_block),
+            (
+                StageError::SourceCrc { expected, observed },
+                [StageProgress::Psram].into()
+            )
+        );
+        let slips = |block: &mut [u8], source: &[u8]| {
+            copy_block(block, source);
+            if source.as_ptr_range().contains(&&raw const good[wrong]) {
+                block[wrong % 16] ^= 1;
+            }
+        };
+        assert_eq!(
+            refused_copy(&good, slips),
+            (
+                StageError::DestinationCrc { expected, observed },
+                [StageProgress::Psram].into()
+            )
+        );
+    }
 }
 
 #[test]
@@ -482,6 +542,14 @@ fn a_stage_that_failed_tells_what_it_expected_or_which_wait_it_was() {
     assert_eq!(
         values(&stage_failure(crc)),
         told(text!("source-crc"), " 0xffffffff 0x1234abcd")
+    );
+    let copy = StageError::DestinationCrc {
+        expected: 1,
+        observed: 0x1234_abcd,
+    };
+    assert_eq!(
+        values(&stage_failure(copy)),
+        told(text!("destination-crc"), " 0x1 0x1234abcd")
     );
     let late = StageError::Deadline(WaitFailure::DeadlineExceeded("payload-destination-crc"));
     assert_eq!(

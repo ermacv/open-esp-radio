@@ -26,8 +26,6 @@ pub enum BootStage {
     FlashTuned,
     /// The PSRAM answered its probe.
     Psram,
-    /// The runtime's payload in flash matched its checksum.
-    SourceCrc,
     /// The payload copied to PSRAM matched its checksum.
     DestinationCrc,
     /// The bootstrap enters the runtime.
@@ -41,13 +39,12 @@ pub enum BootStage {
 }
 
 /// Every stage, in order.
-pub const STAGES: [BootStage; 10] = [
+pub const STAGES: [BootStage; 9] = [
     BootStage::Start,
     BootStage::Brownout,
     BootStage::Init,
     BootStage::FlashTuned,
     BootStage::Psram,
-    BootStage::SourceCrc,
     BootStage::DestinationCrc,
     BootStage::Handoff,
     BootStage::RuntimeEntered,
@@ -56,14 +53,14 @@ pub const STAGES: [BootStage; 10] = [
 
 impl BootStage {
     /// The stage's code in the word's lower half. It is the stage's for good and says no order,
-    /// so that a start reads the word of an older image right.
+    /// so that a start reads the word of an older image right. Five was the flash's own checksum,
+    /// a stage that is gone.
     const fn code(self) -> u32 {
         match self {
             Self::Start => 1,
             Self::Brownout => 2,
             Self::Init => 3,
             Self::Psram => 4,
-            Self::SourceCrc => 5,
             Self::DestinationCrc => 6,
             Self::FlashTuned => 7,
             Self::Handoff => 8,
@@ -84,7 +81,6 @@ impl BootStage {
             Self::Brownout => "BROWNOUT",
             Self::Init => "INIT",
             Self::Psram => "PSRAM",
-            Self::SourceCrc => "SOURCE_CRC",
             Self::DestinationCrc => "DESTINATION_CRC",
             Self::FlashTuned => "FLASH_TUNED",
             Self::Handoff => "HANDOFF",
@@ -149,7 +145,6 @@ mod tests {
                 "INIT",
                 "FLASH_TUNED",
                 "PSRAM",
-                "SOURCE_CRC",
                 "DESTINATION_CRC",
                 "HANDOFF",
                 "RUNTIME",
