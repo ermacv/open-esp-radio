@@ -509,7 +509,11 @@ pub(crate) mod tests {
         const READ: [u8; 4] = [1, 2, 3, 4];
         const OF_CHIP: usize = 3;
         let mut slot = crate::trap::tests::record(1, 7);
-        let mut beside = Whole::write(&mut slot, crate::trap::tests::head(1, 7), &[0; 25]);
+        let mut beside = Whole::write(
+            &mut slot,
+            crate::trap::tests::head(1, 7),
+            &[0; crate::trap::EXCEPTION_WORDS],
+        );
         beside.supplement(&READ);
         drop(beside);
         // The report of all lines but one, and whether it cleared the record.
