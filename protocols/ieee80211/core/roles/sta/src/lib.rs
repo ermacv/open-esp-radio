@@ -26,6 +26,7 @@ pub mod ftm;
 pub mod join;
 pub mod link_monitor;
 pub mod machine;
+pub mod policy;
 pub mod power_save;
 pub mod receive;
 pub mod request;

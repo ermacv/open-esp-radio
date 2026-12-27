@@ -1,16 +1,13 @@
 //! The Open System authentication of a join: its attempts, their deadline and what ends it.
 
-use oer_portable_time_values::Instant;
+use core::num::NonZeroU8;
+
+use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::station::{
     StaDisconnect, parse_open_authentication_response, parse_sta_disconnect,
 };
 use oer_protocols_ieee80211_wire::status::StatusCode;
-
-use super::STA_RESPONSE_TIMEOUT;
-
-/// How many requests a join sends at the most.
-pub const STA_AUTHENTICATION_ATTEMPT_LIMIT: u8 = 3;
 
 /// Why the authentication ended without its success.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -53,27 +50,23 @@ enum At {
 /// One Open System authentication. It changes where it lies.
 ///
 /// A request that nobody heard or answered in time, or that the access point answered with a
-/// disconnection, is sent again, [`STA_AUTHENTICATION_ATTEMPT_LIMIT`] times in all. One that was
+/// disconnection, is sent again, as many times in all as its policy says. One that was
 /// refused is not.
 ///
 /// The end of a request is of the one that is out: the station has one block for its frames, so the
 /// next request goes behind the last one's end.
-///
-/// SOURCE(esp32s31): complete `libnet80211.a[ieee80211_sta.o]::
-/// ieee80211_sta_new_state` ordinary Authentication branch arms the 1,000-ms
-/// state timer. The limit of three attempts is ours.
 #[derive(Debug)]
 pub struct StaOpenAuthentication {
-    /// The requests that went.
-    sent: u8,
+    /// The requests that are left behind the last one.
+    left: u8,
     at: At,
 }
 
 impl StaOpenAuthentication {
-    /// Its first request is owed.
-    pub const fn new() -> Self {
+    /// Its first request of `attempts` is owed.
+    pub const fn new(attempts: NonZeroU8) -> Self {
         Self {
-            sent: 0,
+            left: attempts.get(),
             at: At::Owed,
         }
     }
@@ -86,17 +79,18 @@ impl StaOpenAuthentication {
     /// A request that was owed goes.
     pub const fn request_goes(&mut self) {
         if self.owes_request() {
-            self.sent = self.sent.saturating_add(1);
+            self.left = self.left.saturating_sub(1);
             self.at = At::Out;
         }
     }
 
-    /// The access point acknowledged the request that is out, at `now`.
-    pub fn request_heard(&mut self, now: Instant) -> StaAuthenticationEvent {
+    /// The access point acknowledged the request that is out, at `now`: its answer is awaited for
+    /// `within`.
+    pub fn request_heard(&mut self, now: Instant, within: Duration) -> StaAuthenticationEvent {
         if self.at != At::Out {
             return StaAuthenticationEvent::Going;
         }
-        match now.checked_add(STA_RESPONSE_TIMEOUT) {
+        match now.checked_add(within) {
             Some(until) => {
                 self.at = At::Heard(until);
                 StaAuthenticationEvent::Going
@@ -164,7 +158,7 @@ impl StaOpenAuthentication {
 
     /// The attempt ended with `failure`: the next request is owed, or none is left.
     const fn again(&mut self, failure: StaAuthenticationFailure) -> StaAuthenticationEvent {
-        if self.sent < STA_AUTHENTICATION_ATTEMPT_LIMIT {
+        if self.left != 0 {
             self.at = At::Owed;
             StaAuthenticationEvent::Going
         } else {
@@ -175,12 +169,6 @@ impl StaOpenAuthentication {
     const fn fails(&mut self, failure: StaAuthenticationFailure) -> StaAuthenticationEvent {
         self.at = At::Over;
         StaAuthenticationEvent::Failed(failure)
-    }
-}
-
-impl Default for StaOpenAuthentication {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

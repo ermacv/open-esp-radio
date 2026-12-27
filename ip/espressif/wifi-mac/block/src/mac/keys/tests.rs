@@ -1,6 +1,7 @@
 //! The key table and an interface's cipher. The whole words are what the vendor's functions store
 //! for the same arguments.
 
+use crate::MacAddress;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher};
@@ -73,7 +74,9 @@ fn a_key_is_whole_before_its_entry_is_valid() {
             mac.install_ccmp_entry(
                 MacCryptoInterface::Station,
                 Index::constant::<4>(),
-                MacCcmpKeyIdentity::Pairwise { peer: PEER },
+                MacCcmpKeyIdentity::Pairwise {
+                    peer: MacAddress::new(PEER),
+                },
                 &KEY,
                 MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
             );
@@ -99,9 +102,11 @@ fn a_key_is_whole_before_its_entry_is_valid() {
 /// Key ID, three of which carries no flag.
 #[test]
 fn an_entry_says_whose_key_it_is() {
-    let pairwise = MacCcmpKeyIdentity::Pairwise { peer: PEER };
+    let pairwise = MacCcmpKeyIdentity::Pairwise {
+        peer: MacAddress::new(PEER),
+    };
     let group = |key_id| MacCcmpKeyIdentity::Group {
-        address: [0xff; 6],
+        address: MacAddress::new([0xff; 6]),
         key_id,
     };
     use MacCryptoInterface::{AccessPoint, Context2, Station};
@@ -164,7 +169,9 @@ fn a_key_s_installation_writes_the_decision_it_is_given() {
             mac.install_ccmp_entry(
                 MacCryptoInterface::AccessPoint,
                 Index::constant::<8>(),
-                MacCcmpKeyIdentity::Pairwise { peer: PEER },
+                MacCcmpKeyIdentity::Pairwise {
+                    peer: MacAddress::new(PEER),
+                },
                 &KEY,
                 MacInterfaceCipher::Ccmp(spp),
             );

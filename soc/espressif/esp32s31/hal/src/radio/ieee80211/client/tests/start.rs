@@ -9,6 +9,7 @@
 //! descriptors.
 
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::MacAddress;
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -112,8 +113,8 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
         access, mut walker, ..
     } = parts;
     let config = MacColdStartConfig {
-        station_address: STATION,
-        access_point_address: ACCESS_POINT,
+        station_address: MacAddress::new(STATION),
+        access_point_address: MacAddress::new(ACCESS_POINT),
         slow_clock: slow_clock(),
     };
     let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
@@ -217,10 +218,10 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     });
     registers
         .mac
-        .publish_address(MacInterface::Station, STATION);
+        .publish_address(MacInterface::Station, MacAddress::new(STATION));
     registers
         .mac
-        .publish_address(MacInterface::AccessPoint, ACCESS_POINT);
+        .publish_address(MacInterface::AccessPoint, MacAddress::new(ACCESS_POINT));
     registers.mac.disable_receive_policies();
     // The powers, and the core's opening.
     registers.mac.init_transmit_power(&powers());

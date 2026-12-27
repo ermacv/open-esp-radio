@@ -179,7 +179,6 @@ const POLICY: ApPolicyValues = ApPolicyValues {
     sa_query: SaQueryNumbers {
         retry: Duration::from_millis(200),
         timeout: Duration::from_millis(1_024),
-        requests: core::num::NonZeroU8::new(10).unwrap(),
     },
 };
 

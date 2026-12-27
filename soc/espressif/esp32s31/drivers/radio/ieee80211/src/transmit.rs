@@ -405,24 +405,16 @@ impl<C: Copy> TxAir<C> {
         let (Self { .. }, _) = Occupied::vacate(air);
     }
 
-    /// The proof that nothing of the port is on the air: no queue has a chain
-    /// the hardware may still hold. A chain that ended and is not settled is
-    /// not on the air.
-    ///
-    /// # Errors
-    ///
-    /// [`StillOut`]: every queue whose chain is.
-    pub fn nothing_out(&self) -> Result<crate::run::NothingOut<'_>, StillOut> {
-        let out = StillOut {
-            queues: self.queues.each_ref().map(|air| match air {
-                Air::Free | Air::Ended { .. } => QueueOut::Nothing,
-                Air::Sending { .. } | Air::UntilReset { .. } => QueueOut::Chain,
-            }),
-        };
-        if out.queues.contains(&QueueOut::Chain) {
-            Err(out)
+    /// What of the port is on the air. A chain that ended and is not settled is not.
+    pub fn out(&self) -> AirOut<'_> {
+        let held = |air: &Air<C>| matches!(air, Air::UntilReset { .. });
+        let sending = |air: &Air<C>| matches!(air, Air::Sending { .. });
+        if self.queues.iter().any(held) {
+            AirOut::UntilReset
+        } else if self.queues.iter().any(sending) {
+            AirOut::Ends
         } else {
-            Ok(crate::run::NothingOut::proved())
+            AirOut::Nothing(crate::run::NothingOut::proved())
         }
     }
 
@@ -457,20 +449,16 @@ impl<C: Copy> TxAir<C> {
     }
 }
 
-/// Whether a queue has a chain the hardware may still hold.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QueueOut {
-    /// None.
-    Nothing,
-    /// One, on the air, waiting for it, or held until the reset.
-    Chain,
-}
-
-/// The queues that keep the port's air from being empty.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StillOut {
-    /// Each hardware queue, in order.
-    pub queues: [QueueOut; TX_QUEUES],
+/// What of the port is on the air, as its queues have it.
+#[must_use = "nothing is out only where it says so"]
+pub enum AirOut<'p> {
+    /// Nothing: no queue has a chain that the hardware may still hold.
+    Nothing(crate::run::NothingOut<'p>),
+    /// A chain, on the air or waiting for it. It ends within its bound: by the MAC, whose event wakes
+    /// the port, or by the port's look at the bound ([`TxAir::deadline`]).
+    Ends,
+    /// A chain that has no end before the MAC's reset. The stop was asked as it was found.
+    UntilReset,
 }
 
 /// The device, lent for one call of the book: the MAC's queues, while the MAC runs, and the

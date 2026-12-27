@@ -556,10 +556,10 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
 
     let started = Instant::from_micros(500);
     for (wait, timeout) in [
-        (RsnStaResponseWait::Message1, RSN_STA_MESSAGE1_TIMEOUT),
-        (RsnStaResponseWait::Message3, RSN_STA_MESSAGE3_TIMEOUT),
+        (RsnStaResponseWait::Message1, Duration::from_secs(3)),
+        (RsnStaResponseWait::Message3, Duration::from_secs(6)),
     ] {
-        let deadline = RsnStaResponseDeadline::start(wait, started).unwrap();
+        let deadline = RsnStaResponseDeadline::start(wait, timeout, started).unwrap();
         let expiry = started.checked_add(timeout).unwrap();
         assert_eq!(deadline.deadline(), expiry);
         assert_eq!(
@@ -574,15 +574,14 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
             }
         );
     }
-    assert_eq!(RSN_STA_MESSAGE1_TIMEOUT, Duration::from_secs(3));
-    assert_eq!(RSN_STA_MESSAGE3_TIMEOUT, Duration::from_secs(6));
 }
 
 #[test]
 fn a_response_deadline_past_the_time_range_is_refused() {
     let late = oer_portable_time_values::Instant::from_micros(u64::MAX);
+    let within = oer_portable_time_values::Duration::from_micros(1);
     assert_eq!(
-        RsnStaResponseDeadline::start(RsnStaResponseWait::Message1, late),
+        RsnStaResponseDeadline::start(RsnStaResponseWait::Message1, within, late),
         None
     );
 }

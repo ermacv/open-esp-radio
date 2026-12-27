@@ -42,12 +42,10 @@ extern crate std;
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
-use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender, LatchRaise, LatchTake};
+use oer_portable_memory_hand_over::{AffineSpscReceiver, LatchRaise, LatchTake};
 use oer_portable_memory_placement::Occupied;
 use oer_soc_espressif_family_contracts_platform::LevelRun;
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    Down, Ends, Place, Served, Spares, Stop,
-};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
 pub mod capabilities;
 pub mod he;
@@ -362,32 +360,22 @@ fn entry<
     Ok(())
 }
 
-/// The port's ends of the queues between the ring's server and it.
-pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize> {
+/// The port's ends of what goes between the ring's server and it. A long place comes down with its
+/// way home.
+pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize> {
     /// Units down.
     pub down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
     /// Where the spares rest.
     pub spares: &'static S,
-    /// Long places up.
-    pub places: AffineSpscSender<'static, Place<'static, L>, PLACES>,
 }
 
-impl<S: Spares + 'static, const L: usize, const DOWN: usize, const PLACES: usize>
-    PortEnds<S, L, DOWN, PLACES>
-{
-    /// A long place back up. Its queue has a cell for each of them, so it is never refused.
-    pub(crate) fn give(&self, place: Place<'static, L>) {
-        if self.places.try_send(place).is_err() {
-            // Not a case.
-        }
-    }
-
-    /// Every unit that is down goes back unread: its buffer to the spares, its long place up.
+impl<S: Spares + 'static, const L: usize, const DOWN: usize> PortEnds<S, L, DOWN> {
+    /// Every unit that is down goes back unread: its buffer to the spares, its long place home.
     pub(crate) fn bring_home(&self) {
         while let Ok(down) = self.down.try_receive() {
             match down {
                 Down::Rebound { buffer, .. } => self.spares.put(buffer),
-                Down::Joined { place, .. } => self.give(place),
+                Down::Joined { place, .. } => place.give_back(),
             }
         }
     }

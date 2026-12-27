@@ -218,3 +218,50 @@ fn a_repeated_message1_does_not_move_the_handshakes_end() {
         assert!(matches!(world.station.state, State::Leave(_)));
     });
 }
+
+/// Each wait of a join goes by its own number of the application's policy.
+#[test]
+fn each_wait_of_a_join_is_its_own_number() {
+    let ms = Duration::from_millis;
+    installed(|mint| {
+        let mut world = World::with_groups::<2>(mint, 3, personal());
+        let mut values = crate::policy::tests::VALUES;
+        values.authentication = ms(700);
+        values.association.retry = ms(150);
+        values.association.answer = ms(800);
+        values.message1 = ms(900);
+        values.message3 = ms(1_100);
+        world.station.config.policy = StaPolicy::new(values).unwrap();
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
+        world.run(at(0));
+        world.advance();
+        world.receive(at(13), &wpa2_beacon());
+        let mut now = at(13);
+        while !world.frames.iter().any(|frame| frame[0] == 0xb0) {
+            now = world.advance();
+        }
+        // Its acknowledgement came at once.
+        assert_eq!(world.deadline(), Some(now.saturating_add(ms(700))));
+        now = now.saturating_add(ms(1));
+        world.answer_authentication(now, 0);
+        world.run(now);
+        assert_eq!(world.deadline(), Some(now.saturating_add(ms(150))));
+        let State::Join(Join {
+            step: JoinStep::Associate(runtime, _),
+            ..
+        }) = &world.station.state
+        else {
+            panic!("the station associates");
+        };
+        let until = now.saturating_add(ms(800));
+        assert_eq!(runtime.response_deadline(), until);
+        now = now.saturating_add(ms(1));
+        world.receive(now, &association_response(0));
+        world.run(now);
+        assert_eq!(world.deadline(), Some(now.saturating_add(ms(900))));
+        now = now.saturating_add(ms(1));
+        world.receive(now, &open_message1(1, ANONCE));
+        world.run(now);
+        assert_eq!(world.deadline(), Some(now.saturating_add(ms(1_100))));
+    });
+}

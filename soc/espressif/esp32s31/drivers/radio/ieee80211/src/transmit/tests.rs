@@ -1036,22 +1036,19 @@ fn a_timeout_edge_once_the_air_took_the_chain_leaves_it_to_its_completion() {
     });
 }
 
-/// Nothing is out while no queue has a chain the hardware may hold; a queue
-/// that has one is named.
+/// Nothing is out while no queue has a chain the hardware may hold; one that waits for the air or is
+/// on it ends, and is out until it is settled.
 #[test]
 fn nothing_is_out_only_when_no_queue_holds_a_chain() {
     bench!(|bench| {
-        assert!(bench.air.nothing_out().is_ok());
+        assert!(matches!(bench.air.out(), AirOut::Nothing(_)));
         bench.send::<Station>(QUEUE, FIRST, None, ACKED, 7);
-        let out = bench.air.nothing_out().err().expect("the chain is out");
-        for (queue, is) in Index::<TX_QUEUES>::every().zip(out.queues) {
-            assert_eq!(is == QueueOut::Chain, queue == QUEUE, "{queue:?}");
-        }
+        assert!(matches!(bench.air.out(), AirOut::Ends));
         bench.queues.take_on_air(MODEL_QUEUE);
-        assert!(bench.air.nothing_out().is_err(), "on the air");
+        assert!(matches!(bench.air.out(), AirOut::Ends), "on the air");
         bench.queues.end(MODEL_QUEUE);
         assert!(matches!(bench.end(), Ending::Settled(7, _)));
-        assert!(bench.air.nothing_out().is_ok());
+        assert!(matches!(bench.air.out(), AirOut::Nothing(_)));
     });
 }
 

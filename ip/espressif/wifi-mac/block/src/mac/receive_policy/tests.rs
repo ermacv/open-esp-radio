@@ -1,6 +1,7 @@
 //! The receive policies: each transaction as the vendor's leaves in their order,
 //! each leaf as its edges with literal values.
 
+use crate::{MacAddress, MacBssid};
 use oer_portable_values_bounded::Index;
 
 use super::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
@@ -96,7 +97,10 @@ fn policy_six(mac: &mut Registers<'_>, mode_two: bool) {
 
 /// Policy eight, of [`ACCESS_POINT_ADDRESS`].
 fn policy_eight(mac: &mut Registers<'_>) {
-    mac.publish_address(Interface::AccessPoint, ACCESS_POINT_ADDRESS);
+    mac.publish_address(
+        Interface::AccessPoint,
+        MacAddress::new(ACCESS_POINT_ADDRESS),
+    );
     bssid(mac, ACCESS_POINT, 0xa3a2_a10a, 0xa5a4);
     access_point_context(mac, true);
 }
@@ -110,7 +114,7 @@ fn a_bssid_is_matched_only_when_it_is_whole() {
         (Interface::Context3, Index::constant::<3>()),
     ] {
         same(
-            |mac| mac.publish_bssid(interface, BSSID),
+            |mac| mac.publish_bssid(interface, MacBssid::new(BSSID)),
             |mac| bssid(mac, bank, 0x3322_1102, 0x5544),
         );
     }
@@ -174,7 +178,12 @@ fn a_station_s_policy_is_its_bssid_its_context_and_its_unicast_check() {
         (StationPolicyMode::Mode2, true),
     ] {
         same(
-            |mac| mac.set_receive_policy(ReceivePolicy::Station { bssid: BSSID, mode }),
+            |mac| {
+                mac.set_receive_policy(ReceivePolicy::Station {
+                    bssid: MacBssid::new(BSSID),
+                    mode,
+                })
+            },
             |mac| policy_six(mac, mode_two),
         );
     }
@@ -183,7 +192,7 @@ fn a_station_s_policy_is_its_bssid_its_context_and_its_unicast_check() {
 #[test]
 fn a_station_s_link_ends_promiscuous_reception_first() {
     same(
-        |mac| mac.receive_as_station(BSSID),
+        |mac| mac.receive_as_station(MacBssid::new(BSSID)),
         |mac| {
             mac.close_promiscuous_receive();
             policy_six(mac, false);
@@ -194,7 +203,7 @@ fn a_station_s_link_ends_promiscuous_reception_first() {
 #[test]
 fn a_scan_takes_the_second_mode_and_drops_the_unicast_check() {
     same(
-        |mac| mac.receive_as_scanning_station(BSSID),
+        |mac| mac.receive_as_scanning_station(MacBssid::new(BSSID)),
         |mac| {
             policy_six(mac, true);
             unicast_check(mac, false);
@@ -207,7 +216,7 @@ fn an_access_point_s_policy_is_its_address_twice_and_its_context() {
     same(
         |mac| {
             mac.set_receive_policy(ReceivePolicy::AccessPoint {
-                address: ACCESS_POINT_ADDRESS,
+                address: MacAddress::new(ACCESS_POINT_ADDRESS),
             });
         },
         policy_eight,
@@ -248,13 +257,13 @@ fn a_station_beside_an_access_point_goes_first() {
     same(
         |mac| {
             mac.receive_as_station_and_access_point(StationAccessPointPlan {
-                station_address: STATION_ADDRESS,
-                station_bssid: BSSID,
-                access_point_address: ACCESS_POINT_ADDRESS,
+                station_address: MacAddress::new(STATION_ADDRESS),
+                station_bssid: MacBssid::new(BSSID),
+                access_point_address: MacAddress::new(ACCESS_POINT_ADDRESS),
             });
         },
         |mac| {
-            mac.publish_address(Interface::Station, STATION_ADDRESS);
+            mac.publish_address(Interface::Station, MacAddress::new(STATION_ADDRESS));
             policy_six(mac, false);
             policy_eight(mac);
         },

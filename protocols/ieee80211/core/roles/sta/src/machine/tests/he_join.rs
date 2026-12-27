@@ -292,7 +292,7 @@ fn a_probe_says_what_the_station_is() {
                 assert_eq!(of(127), Some(&std::vec![0x04]));
             };
             check(&world, scanning);
-            world.station.config.link = crate::link_monitor::tests::POLICY;
+            world.station.config.policy = waits(crate::link_monitor::tests::POLICY);
             let granted: &[&[u8]] = &[&HE_CAPABILITY, &HE_OPERATION];
             world.receive(at(31), &response(granted));
             assert!(world.station.is_connected());
