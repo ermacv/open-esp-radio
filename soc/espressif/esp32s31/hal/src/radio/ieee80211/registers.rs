@@ -407,7 +407,7 @@ impl<P: Placement> core::fmt::Debug for MacLocalTime<P> {
 /// words of the other blocks.
 ///
 /// What the MAC does is written once, in its unit: it is reached by [`Self::mac`] and, of an open one,
-/// `mac_mut`. The words of `MODEM_PWR` have their owner ([`WifiWifiPowerWords`]). Here stands what writes
+/// `mac_mut`. The words of `MODEM_PWR` have their owner ([`WifiPowerWords`]). Here stands what writes
 /// two of them together.
 ///
 /// ```compile_fail,E0382

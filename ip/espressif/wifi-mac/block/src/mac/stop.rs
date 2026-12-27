@@ -49,11 +49,6 @@ impl<P: Placement> Mac<P> {
     }
 
     /// The MAC's activity field, which the vendor's stop polls to zero.
-    pub fn mac_activity(&self) -> MacActivity {
-        MacActivity(self.control.read_control().active_state())
-    }
-
-    /// The MAC's activity field, which the vendor's stop polls to zero.
     pub fn activity(&self) -> MacActivity {
         MacActivity(self.control.read_control().active_state())
     }
