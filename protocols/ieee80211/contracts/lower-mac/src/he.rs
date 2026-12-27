@@ -16,9 +16,10 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 /// The HE state of the station's interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StationHe {
-    /// No HE BSS: the MAC matches no HE BSS, its color bitmap is cleared and
-    /// the interface's BSS color is disabled and zero, for its own
-    /// transmissions too. A join of a BSS without HE starts with it, as one
+    /// No HE BSS: the MAC matches no HE BSS and holds nothing of an association,
+    /// its identifier included, so that it answers no Trigger; the BSS color is
+    /// zero, for the interface's own transmissions too. The HE state is that of
+    /// the MAC's start. A join of a BSS without HE starts with it, as one
     /// HE association ends with it.
     Off,
     /// Before authentication with an HE BSS: HE BSSID matching on, the

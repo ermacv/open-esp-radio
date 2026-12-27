@@ -47,8 +47,8 @@ fn associated_as(color: u8, identifier: u16, padding: HePacketPaddings) -> Stati
     )
 }
 
-/// Each color, identifier and constellation's padding is another state of the MAC, and an association that ended is
-/// matched by no color.
+/// Each color, identifier and constellation's padding is another state of the MAC, and an association that
+/// ended leaves one state, whichever it was.
 #[test]
 fn the_mac_holds_what_an_association_says() {
     let of = |state: StationHe| held(&[state]).remove(0);
@@ -123,13 +123,16 @@ fn the_mac_holds_what_an_association_says() {
             _ => unreachable!(),
         },
     );
-    let states = held(&[StationHe::Off, bss, StationHe::Off]);
+    let states = held(&[StationHe::Off, bss]);
     assert_ne!(states[1], states[0], "a BSS is matched");
-    let color = |words: &[u32]| {
-        words
-            .iter()
-            .filter(|word| **word & (0x3f << 21) != 0)
-            .count()
-    };
-    assert_eq!((color(&states[1]), color(&states[2])), (1, 0), "the color");
+
+    // Whatever the MAC was told of an association, it holds the same once that has ended.
+    let states = held(&[
+        associated_as(5, 1, HePacketPaddings::all(HePacketPadding::Us8)),
+        StationHe::Off,
+        associated_as(6, 2, HePacketPaddings::all(HePacketPadding::Us16)),
+        StationHe::Off,
+    ]);
+    assert_ne!(states[0], states[1]);
+    assert_eq!(states[1], states[3]);
 }
