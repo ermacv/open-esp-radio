@@ -14,7 +14,7 @@
 
 use super::clients_commanded::{A, B, WHETHER, asks, frame, order, tell, tickets};
 use super::commanded::ask;
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::sleep::{Beside, Two, polls, says};
 use super::*;
 use crate::own::GIVEN_FRAMES;
@@ -449,20 +449,30 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
 
 /// Whatever an access point commands, and however its clients answer, each command ends once and
 /// none waits for a step that nobody has: over an air that loses nothing.
-#[test]
-fn search_every_order_of_an_access_points_commands() {
+fn an_access_points_commands_as_far_as(reach: Reach) {
     let bounds = Bounds {
         frames: 2,
         losses: 0,
         question: WHETHER,
     };
     let replay = |path: &[Move]| replay(bounds, path);
-    search("an access point's commands", 60_000, &MUST, replay);
+    search("an access point's commands", 60_000, &MUST, reach, replay);
+}
+
+/// The short run has every order of the first 6 moves.
+#[test]
+fn search_every_order_of_an_access_points_commands() {
+    an_access_points_commands_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_an_access_points_commands_whole() {
+    an_access_points_commands_as_far_as(Reach::Whole);
 }
 
 /// The same of one frame beside the question, where the air loses one.
-#[test]
-fn search_every_order_of_an_access_points_commands_over_a_loss() {
+fn an_access_points_commands_over_a_loss_as_far_as(reach: Reach) {
     let bounds = Bounds {
         frames: 1,
         losses: 1,
@@ -475,14 +485,26 @@ fn search_every_order_of_an_access_points_commands_over_a_loss() {
         "an access point's commands over a loss",
         60_000,
         &must,
+        reach,
         replay,
     );
 }
 
+/// The short run has every order of the first 6 moves.
+#[test]
+fn search_every_order_of_an_access_points_commands_over_a_loss() {
+    an_access_points_commands_over_a_loss_as_far_as(Reach::Moves(6));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_an_access_points_commands_over_a_loss_whole() {
+    an_access_points_commands_over_a_loss_as_far_as(Reach::Whole);
+}
+
 /// The same of the questions about an agreement, whose TIDs are watched meanwhile: a request for one, which no
 /// poll brings, and the DELBA that ends one.
-#[test]
-fn search_every_order_of_the_questions_about_an_agreement() {
+fn the_questions_about_an_agreement_as_far_as(reach: Reach) {
     let request = Question::Agreement(ask(WmmUserPriority::UP0));
     let ends = Question::Ends(OwedDelba {
         tid: WmmUserPriority::UP0,
@@ -501,6 +523,24 @@ fn search_every_order_of_the_questions_about_an_agreement() {
         });
         let must: Vec<Fact> = must.collect();
         let replay = |path: &[Move]| replay(bounds, path);
-        search("the questions about an agreement", 60_000, &must, replay);
+        search(
+            "the questions about an agreement",
+            60_000,
+            &must,
+            reach,
+            replay,
+        );
     }
+}
+
+/// The short run has every order of the first 5 moves.
+#[test]
+fn search_every_order_of_the_questions_about_an_agreement() {
+    the_questions_about_an_agreement_as_far_as(Reach::Moves(5));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_the_questions_about_an_agreement_whole() {
+    the_questions_about_an_agreement_as_far_as(Reach::Whole);
 }

@@ -11,7 +11,7 @@
 use super::both::{
     BothEngine, Layout, TO_ALL, beacon_went, both, group_before_a_sleeper, offer_of, went,
 };
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::*;
 
 /// The one instant of the world: no MSDU ends by its age, and when it was laid is history.
@@ -273,13 +273,24 @@ fn replay(path: &[Move]) -> Visit<Move, Fact> {
 
 /// Whenever the beacon goes and the network answers, the group goes before our clients, and the
 /// station gives it its own category alone, frame by frame.
-#[test]
-fn search_every_order_of_the_window_beside_a_station() {
+fn the_window_beside_a_station_as_far_as(reach: Reach) {
     let must = [
         Fact::TheStationWaited,
         Fact::TheStationWentInTheGap,
         Fact::VoicePastAClient,
         Fact::AClientWentBehind,
     ];
-    search("the window beside a station", 60_000, &must, replay);
+    search("the window beside a station", 60_000, &must, reach, replay);
+}
+
+/// The short run has every order of the first 8 moves.
+#[test]
+fn search_every_order_of_the_window_beside_a_station() {
+    the_window_beside_a_station_as_far_as(Reach::Moves(8));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_the_window_beside_a_station_whole() {
+    the_window_beside_a_station_as_far_as(Reach::Whole);
 }

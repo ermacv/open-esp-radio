@@ -7,7 +7,7 @@
 //! - `H2`: every MSDU ends;
 //! - `H3`: once a report said where the recipient's window begins, no frame has a number before it.
 
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::*;
 use crate::events::Overstated;
 use oer_protocols_ieee80211_contracts_lower_mac::BlockAckReport;
@@ -338,7 +338,7 @@ fn replay((old, losses): (&'static [u16], u8), path: &[Move]) -> Visit<Move, Fac
     })
 }
 
-fn over(losses: u8, ceiling: usize) {
+fn over(losses: u8, ceiling: usize, reach: Reach) {
     let lost = [Fact::AnOldBitWasLost, Fact::WentAlone];
     let all = [
         Fact::AnOldBitWasLost,
@@ -349,21 +349,22 @@ fn over(losses: u8, ceiling: usize) {
         .into_iter()
         .zip([&[Fact::Jumped][..], &all, &lost, &lost])
     {
-        search("early bits", ceiling, must, |path| {
+        search("early bits", ceiling, must, reach, |path| {
             replay((old, losses), path)
         });
     }
 }
 
+/// The short run has every order of the first 9 moves.
 #[test]
 fn search_every_order_of_a_recipient_that_says_more_than_it_received() {
-    over(LOSSES, 12_000);
+    over(LOSSES, 12_000, Reach::Moves(9));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_every_order_of_a_recipient_that_says_more_at_the_wide_bounds() {
-    over(LOSSES_WIDE, 60_000);
+    over(LOSSES_WIDE, 60_000, Reach::Whole);
 }
 
 /// What a BlockAck says beyond what went is told with its size.

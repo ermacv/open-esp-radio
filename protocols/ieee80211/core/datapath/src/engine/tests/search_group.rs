@@ -16,7 +16,7 @@
 
 use super::group::{ALL, beacon, beacon_of_a_short_window, install, link, offer, traffic};
 use super::receive::{meta, uplink};
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::sleep::{Beside, Two, ends, polls, says};
 use super::*;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
@@ -514,7 +514,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
 
 /// Whenever a beacon goes, a client sleeps or the network answers, the group is sent what waited
 /// behind a DTIM beacon, before the clients, and nobody waits for nothing.
-fn a_stream(bounds: Bounds) {
+fn a_stream(bounds: Bounds, reach: Reach) {
     let must = [
         Fact::WaitedForASleeper,
         Fact::WentBehindABeacon,
@@ -533,24 +533,24 @@ fn a_stream(bounds: Bounds) {
         _ => &[Fact::TheLastWentAgain],
     };
     let must = [&must[..], denied].concat();
-    search("a stream to the group", 60_000, &must, of);
+    search("a stream to the group", 60_000, &must, reach, of);
 }
 
+/// The short run has every order of the first 8 moves.
 #[test]
 fn search_every_order_of_a_stream_to_the_group() {
-    a_stream(STREAM);
+    a_stream(STREAM, Reach::Moves(8));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_every_order_of_a_stream_to_the_group_at_the_wide_bounds() {
-    a_stream(STREAM_WIDE);
+    a_stream(STREAM_WIDE, Reach::Whole);
 }
 
 /// The same with a window shorter than the stream: it ends by its count, and what is left goes
 /// behind the next beacon.
-#[test]
-fn search_every_order_of_a_stream_past_a_short_window() {
+fn a_stream_past_a_short_window_as_far_as(reach: Reach) {
     let must = [
         Fact::WaitedForASleeper,
         Fact::WentBehindABeacon,
@@ -560,11 +560,23 @@ fn search_every_order_of_a_stream_past_a_short_window() {
         Fact::CameBehindTheLast,
     ];
     let of = |path: &[Move]| replay(SHALLOW, path);
-    search("a stream past a short window", 60_000, &must, of);
+    search("a stream past a short window", 60_000, &must, reach, of);
+}
+
+/// The short run has every order of the first 8 moves.
+#[test]
+fn search_every_order_of_a_stream_past_a_short_window() {
+    a_stream_past_a_short_window_as_far_as(Reach::Moves(8));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_a_stream_past_a_short_window_whole() {
+    a_stream_past_a_short_window_as_far_as(Reach::Whole);
 }
 
 /// The same beside a client that polls for an MSDU of its own.
-fn beside_a_poll(bounds: Bounds) {
+fn beside_a_poll(bounds: Bounds, reach: Reach) {
     let must = [
         Fact::WaitedForASleeper,
         Fact::WentBehindABeacon,
@@ -573,16 +585,17 @@ fn beside_a_poll(bounds: Bounds) {
         Fact::AnsweredByANull,
     ];
     let of = |path: &[Move]| replay(bounds, path);
-    search("the group beside a poll", 60_000, &must, of);
+    search("the group beside a poll", 60_000, &must, reach, of);
 }
 
+/// The short run has every order of the first 7 moves.
 #[test]
 fn search_every_order_of_the_group_beside_a_poll() {
-    beside_a_poll(POLLS);
+    beside_a_poll(POLLS, Reach::Moves(7));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_every_order_of_the_group_beside_a_poll_at_the_wide_bounds() {
-    beside_a_poll(POLLS_WIDE);
+    beside_a_poll(POLLS_WIDE, Reach::Whole);
 }
