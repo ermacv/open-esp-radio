@@ -1,13 +1,16 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! `HP_SYS`, the system's registers: one device of them, [`EccMemories`].
+//! `HP_SYS`, the system's registers: the power of the ECC accelerator's memories
+//! ([`EccMemories`]) and the four software interrupt lines ([`software_interrupt`]).
 
 #[cfg(test)]
 extern crate std;
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{hp_system, instances};
+
+pub mod software_interrupt;
 
 /// The power of the accelerator's memories.
 pub struct EccMemories<P: Placement = At<instances::HpSys>>(hp_system::EccMemoryPower<P>);

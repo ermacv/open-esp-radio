@@ -37,10 +37,9 @@ macro_rules! commands {
         pub(crate) fn join(
             mut on: On<'_, '_, '_, '_, '_>,
             join: &Join,
-            own: [u8; 6],
+            own: IndividualAddress,
         ) -> Result<Rest, Refusal> {
             keys_home(&mut on);
-            let own = individual(own).ok_or(Refusal::Address)?;
             let other = individual(join.peer).ok_or(Refusal::Address)?;
             let name = named(join.at)?;
             let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;

@@ -6,6 +6,7 @@
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
@@ -161,8 +162,8 @@ pub(crate) fn cold(identity: Identity) -> (Sources, MacColdStartConfig) {
     };
     let mac = MacColdStartConfig {
         addresses: oer_ip_espressif_wifi_mac_block::Addresses {
-            station: MacAddress::new(identity.station),
-            access_point: MacAddress::new(identity.ap),
+            station: MacAddress::new(identity.station.get().octets()),
+            access_point: MacAddress::new(identity.ap.get().octets()),
         },
         slow_clock: identity.slow_clock,
     };
@@ -190,7 +191,7 @@ pub(crate) fn permitted(channel: Ghz2_4Channel) -> Option<Permitted<RegulatedCha
 #[derive(Clone, Copy)]
 pub(crate) struct Identity {
     pub(crate) seed: u32,
-    pub(crate) station: [u8; 6],
-    pub(crate) ap: [u8; 6],
+    pub(crate) station: IndividualAddress,
+    pub(crate) ap: IndividualAddress,
     pub(crate) slow_clock: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod,
 }

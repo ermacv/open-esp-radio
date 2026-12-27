@@ -2,6 +2,7 @@
 //! station's access point, and its clients come behind it.
 
 use core::mem::MaybeUninit;
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_hil_services_wifi_port::{Interface, Join, Refusal, Renew};
 use oer_portable_memory_placement::Occupied;
@@ -53,7 +54,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfBoth<
 >;
 
 /// The board's address towards peer `at`.
-pub(crate) const fn own(identity: &Identity, at: u8) -> [u8; 6] {
+pub(crate) const fn own(identity: &Identity, at: u8) -> IndividualAddress {
     match at {
         0 => identity.station,
         _ => identity.ap,
@@ -73,10 +74,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     rights: Rights<'id>,
     gate: TransmitGate<'id>,
 ) -> Option<Occupied<'r, Engine<'r, 'e, 'p, 'id>>> {
-    let own = BothAddresses::new(
-        super::individual(identity.station)?,
-        super::individual(identity.ap)?,
-    )?;
+    let own = BothAddresses::new(identity.station, identity.ap)?;
     Some(Engine::place(
         room,
         BUDGET,
@@ -121,7 +119,11 @@ pub(crate) fn numbered(at: u8) -> Result<Peer<PEERS>, Refusal> {
     }
 }
 
-pub(crate) fn join(on: On<'_, '_, '_, '_, '_>, join: &Join, own: [u8; 6]) -> Result<Rest, Refusal> {
+pub(crate) fn join(
+    on: On<'_, '_, '_, '_, '_>,
+    join: &Join,
+    own: IndividualAddress,
+) -> Result<Rest, Refusal> {
     match join.at.checked_sub(1) {
         None => as_station::join(on, join, own),
         Some(at) => as_access_point::join(on, &Join { at, ..*join }, own),

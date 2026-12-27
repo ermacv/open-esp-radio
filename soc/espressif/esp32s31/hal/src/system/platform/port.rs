@@ -8,11 +8,12 @@
 use crate::system::root::rights::{ClockCounter, Cpu0Line, Cpu1Line, DebugStatus};
 use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
 use oer_portable_memory_placement::{OnceValue, Right};
-use oer_soc_espressif_esp32s31_pac::{bus_monitor::DebugModeStatus, ownership::DebugPeripherals};
+use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
 use oer_soc_espressif_family_contracts_platform as port;
 
 use crate::peripherals::{
-    software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq},
+    bus_monitor::Debugger,
+    software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq, WakeLine},
     system_timer::SystimerCounter,
 };
 use crate::system::cores;
@@ -37,12 +38,12 @@ fn hart(hart: port::Hart) -> Hart {
 
 /// Per-hart debug status, published once by adoption of the reset root's
 /// parts ([`publish_debug_status`]), before any executor exists.
-static DEBUG: OnceValue<DebugModeStatus, Right<DebugStatus>> = OnceValue::new();
+static DEBUG: OnceValue<Debugger, Right<DebugStatus>> = OnceValue::new();
 
 /// Publish the per-hart debug status for [`Port::debugger_connected`], from
 /// the root's partition.
 pub(crate) fn publish_debug_status(peripherals: DebugPeripherals, right: Right<DebugStatus>) {
-    DEBUG.fill(right, peripherals.debug_mode_status);
+    DEBUG.fill(right, Debugger::new(peripherals.debug_mode_status));
 }
 
 /// The port's identity of a checked PAC hart; like [`hart`], it type-checks
@@ -133,10 +134,10 @@ impl port::SecondaryStart for Port {
 }
 
 impl port::ExecutorPlatform for Port {
-    type Line0 = FromCpu0;
+    type Line0 = WakeLine<FromCpu0>;
     const SOURCE0: SourceNumber = FromCpu0Irq::SOURCE;
     type Line0Right = Right<Cpu0Line>;
-    type Line1 = FromCpu1;
+    type Line1 = WakeLine<FromCpu1>;
     const SOURCE1: SourceNumber = FromCpu1Irq::SOURCE;
     type Line1Right = Right<Cpu1Line>;
     type Counter = SystimerCounter;
@@ -146,25 +147,12 @@ impl port::ExecutorPlatform for Port {
     /// active, so a wait for an interrupt would stall the debugger's
     /// access. The stage-two root publishes the status before any executor
     /// can wait; unpublished, no debugger is known.
-    ///
-    /// SOURCE: esp-hal 1f646c5 `esp-hal/src/debugger.rs`
-    /// (`debugger_connected`: `ASSIST_DEBUG` core 0's
-    /// `DEBUG_MODULE_ACTIVE`) and ESP-IDF 4d59230d
-    /// `components/soc/esp32s31/include/soc/assist_debug_reg.h:11-14`.
     #[inline(always)]
     fn debugger_connected(hart: port::Hart) -> bool {
         DEBUG
             .get()
-            .is_some_and(|status| debug_module_active(status, self::hart(hart)))
+            .is_some_and(|debugger| debugger.attached(self::hart(hart)))
     }
-}
-
-/// Whether the selected hart's debug module is active in `status`.
-fn debug_module_active<P: oer_portable_machine_mmio::Placement>(
-    status: &DebugModeStatus<P>,
-    hart: Hart,
-) -> bool {
-    status.read_debug_mode(hart.index()).debug_module_active()
 }
 
 #[cfg(test)]
@@ -182,33 +170,6 @@ mod tests {
                 Interrupt::CPU_INTR_FROM_CPU_1.source(),
             ]
         );
-    }
-
-    #[test]
-    fn debugger_activity_is_local_to_the_selected_hart() {
-        use crate::system::platform::Hart;
-        use oer_soc_espressif_esp32s31_pac::{
-            bus_monitor::{DebugModeStatus, debug_mode},
-            instances,
-        };
-        for active in Hart::ALL {
-            let mut words = std::vec![0_u32; instances::bus_monitor::SIZE / 4];
-            let index = (debug_mode::OFFSET + active.get() * debug_mode::STRIDE) / 4;
-            words[index] = debug_mode::DEBUG_MODE_MASK;
-            let status = DebugModeStatus::host(&mut words).expect("memory holds the block");
-            assert!(
-                !super::debug_module_active(&status, active),
-                "debug mode alone"
-            );
-            words[index] = debug_mode::DEBUG_MODULE_ACTIVE_MASK;
-            let status = DebugModeStatus::host(&mut words).expect("memory holds the block");
-            for observed in Hart::ALL {
-                assert_eq!(
-                    super::debug_module_active(&status, observed),
-                    observed == active
-                );
-            }
-        }
     }
 
     #[test]

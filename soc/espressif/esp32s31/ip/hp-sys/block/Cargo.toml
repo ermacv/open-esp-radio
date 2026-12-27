@@ -5,13 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "ESP32-S31 IP block: the power of the ECC accelerator's memories, a word of HP_SYS"
+description = "ESP32-S31 IP block: the power of the ECC accelerator's memories and the four software interrupt lines, words of HP_SYS"
 
 [dependencies]
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
 
 [dev-dependencies]
+oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
