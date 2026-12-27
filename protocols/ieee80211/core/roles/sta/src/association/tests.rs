@@ -3,19 +3,27 @@ mod associated_peer {
     use oer_protocols_ieee80211_core_upper_mac::protection::{BasicRates, TxopRtsThreshold};
 
     use oer_protocols_ieee80211_wire::{
+        channel_switch::OperatingClassSaid,
         ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
         protection::{ErpProtection, HtProtectionMode},
         scan::ScanRecord,
         station::AssociationResponse,
+        station_beacon::HtOperationSaid,
     };
 
     use super::super::{StaAssociatedPeer, StaAssociatedPeerError};
     use oer_protocols_ieee80211_contracts_lower_mac::{
-        Band, Ieee80211Capabilities, LowerMacCapabilities,
+        Band, Ieee80211Capabilities, LowerMacCapabilities, PhyFormat,
     };
     use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Channel, ChannelWidth};
     use oer_protocols_ieee80211_core_upper_mac::phy_mode::{NegotiatedPhy, PeerFormat, PhyMode};
     use oer_protocols_ieee80211_testing_model::MODEL_CAPABILITIES;
+
+    /// The formats of a request that admits every one.
+    const ANY: oer_portable_values_bounded::Set<PhyFormat> = PhyFormat::NonHt
+        .set()
+        .union(PhyFormat::Ht.set())
+        .union(PhyFormat::He.set());
 
     /// The model's port with the 5 GHz band too.
     #[derive(Debug, PartialEq)]
@@ -80,7 +88,9 @@ mod associated_peer {
             association_id: oer_protocols_ieee80211_wire::management::AidField::from_bytes([
                 7, 0xc0,
             ]),
-            ht_capability: oer_protocols_ieee80211_wire::scan::ElementPresence::Present,
+            ht_peer: he_access_point().ht_peer_capabilities(),
+            ht_operation: HtOperationSaid::Nothing,
+            class: OperatingClassSaid::Nothing,
             he: oer_protocols_ieee80211_wire::station::ResponseHeElements::new(
                 &HE20_MCS9_CAPABILITY,
                 &HE20_OPERATION,
@@ -98,7 +108,7 @@ mod associated_peer {
             &he_access_point(),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
-            he_mode(),
+            (ANY, he_mode()),
             channel_6(),
         )
         .unwrap();
@@ -122,7 +132,7 @@ mod associated_peer {
             &he_access_point(),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
             &response(0),
-            ht_mode(),
+            (ANY, ht_mode()),
             channel_6(),
         )
         .unwrap();
@@ -138,7 +148,7 @@ mod associated_peer {
     #[test]
     fn he_needs_both_of_its_elements() {
         use super::super::{StaHePower, StaPhyRequest, negotiate};
-        use oer_protocols_ieee80211_contracts_lower_mac::{PhyFormat, Width};
+        use oer_protocols_ieee80211_contracts_lower_mac::Width;
         use oer_protocols_ieee80211_wire::power::Dbm;
         use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
         let power = StaHePower {
@@ -177,7 +187,7 @@ mod associated_peer {
                 &he_access_point(),
                 ErpProtection::NONE,
                 &response,
-                he_mode(),
+                (ANY, he_mode()),
                 channel_6(),
             );
             assert!(derived.unwrap_err().he());
@@ -194,7 +204,7 @@ mod associated_peer {
                 access_point,
                 ErpProtection::NONE,
                 &response(0),
-                ht_mode(),
+                (ANY, ht_mode()),
                 channel_6(),
             )
             .unwrap()
@@ -206,6 +216,128 @@ mod associated_peer {
             .set_wmm_ie(&[221, 7, 0, 0x50, 0xf2, 2, 1, 1, 0])
             .unwrap();
         assert_eq!(edca(&access_point), WmmParameterSet::WMM_DEFAULT);
+    }
+
+    /// The HT elements of the response are the link's: what the access point receives, HT Protection
+    /// and the width. Without an HT Operation element in it the scan's stays.
+    #[test]
+    fn the_responses_ht_elements_are_the_links() {
+        use oer_protocols_ieee80211_wire::ht::{ht_operation_ie, ht_peer_capabilities};
+        use oer_protocols_ieee80211_wire::protection::HtOperationProtection;
+        let mut access_point = he_access_point();
+        let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+        let protection = HtOperationProtection {
+            mode: HtProtectionMode::TwentyMhz,
+            non_greenfield_present: false,
+        };
+        access_point.set_ht_operation_ie(Some(ht_operation_ie(channel, protection)));
+        let mut element = *access_point.ht_capability_ie_bytes().unwrap();
+        element[4] = 0x0b;
+        let mut response = response(0);
+        response.ht_peer = ht_peer_capabilities(&element);
+        let derive = |response: &AssociationResponse, phy| {
+            StaAssociatedPeer::derive(
+                &access_point,
+                ErpProtection::NONE,
+                response,
+                (ANY, phy),
+                channel_6(),
+            )
+            .unwrap()
+        };
+        for phy in [ht_mode(), he_mode()] {
+            let peer = derive(&response, phy);
+            assert_eq!(peer.format.ht().unwrap().ampdu_parameters(), 0x0b);
+            assert_eq!(peer.protection.ht, HtProtectionMode::TwentyMhz);
+        }
+        response.ht_operation = HtOperationSaid::Operates {
+            width: ChannelWidth::Mhz40Above,
+            protection: HtProtectionMode::NonHtMixed,
+        };
+        let peer = derive(&response, ht_mode());
+        assert_eq!(peer.protection.ht, HtProtectionMode::NonHtMixed);
+        assert_eq!(peer.width.operates, ChannelWidth::Mhz40Above);
+    }
+
+    /// A response to an HT request without HT Capabilities makes a non-HT link where the request admits
+    /// one, and none where it does not. An HE request is as it was.
+    #[test]
+    fn a_response_without_ht_makes_a_non_ht_link_or_none() {
+        let mut response = response(0);
+        response.ht_peer = None;
+        let derive = |formats, phy| {
+            StaAssociatedPeer::derive(
+                &he_access_point(),
+                ErpProtection::NONE,
+                &response,
+                (formats, phy),
+                channel_6(),
+            )
+            .map(|peer| peer.format.mode())
+        };
+        assert_eq!(derive(ANY, ht_mode()), Ok(PhyMode::NON_HT));
+        let without = PhyFormat::Ht.set().union(PhyFormat::He.set());
+        assert_eq!(
+            derive(without, ht_mode()),
+            Err(StaAssociatedPeerError::HtNotGranted)
+        );
+        assert!(!StaAssociatedPeerError::HtNotGranted.he());
+        assert_eq!(derive(without, he_mode()), Ok(PhyMode::HE));
+    }
+
+    /// A PPDU goes at 40 MHz where the access point receives it, the network is that wide on the
+    /// station's two channels and its class is one of 40 MHz: each of the three is asked.
+    #[test]
+    fn a_ppdu_is_40_mhz_wide_where_three_things_allow_it() {
+        use oer_protocols_ieee80211_contracts_lower_mac::Width;
+        use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
+        use oer_protocols_ieee80211_wire::channel_switch::OperatingClass;
+        use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, ht_peer_capabilities};
+        let above = ChannelWidth::Mhz40Above;
+        let widest = |takes, operates, class: Option<u8>, stands| {
+            let mut element = *he_access_point().ht_capability_ie_bytes().unwrap();
+            let info = HtCapabilityInfo::from_bytes([0; 2])
+                .with_width40(takes)
+                .with_dsss_cck_40(true);
+            element[2..4].copy_from_slice(&info.to_bytes());
+            let peer = ht_peer_capabilities(&element).unwrap();
+            let mut response = response(0);
+            response.ht_peer = Some(peer);
+            response.ht_operation = HtOperationSaid::Operates {
+                width: operates,
+                protection: HtProtectionMode::None,
+            };
+            response.class = class.map_or(OperatingClassSaid::Nothing, |class| {
+                OperatingClassSaid::Operates(OperatingClass::new(class))
+            });
+            let channel = Channel::ghz2_4(6, stands).unwrap();
+            let width = Width::Mhz40;
+            let link = StaAssociatedPeer::derive(
+                &he_access_point(),
+                ErpProtection::NONE,
+                &response,
+                (ANY, NegotiatedPhy::Ht { width, peer }),
+                on(channel),
+            );
+            link.unwrap().widest(channel)
+        };
+        for class in [83, 84] {
+            assert_eq!(widest(true, above, Some(class), above), Widest::Channel);
+        }
+        // 81 is of 20 MHz, 116 of the other band, and 32 is 40 MHz by one country's table alone.
+        for class in [None, Some(81), Some(116), Some(32), Some(0)] {
+            assert_eq!(
+                widest(true, above, class, above),
+                Widest::Mhz20,
+                "{class:?}"
+            );
+        }
+        assert_eq!(widest(false, above, Some(83), above), Widest::Mhz20);
+        for operates in [ChannelWidth::Mhz20, ChannelWidth::Mhz40Below] {
+            assert_eq!(widest(true, operates, Some(83), above), Widest::Mhz20);
+        }
+        let twenty = ChannelWidth::Mhz20;
+        assert_eq!(widest(false, twenty, None, twenty), Widest::Channel);
     }
 
     /// In a 40 MHz network DSSS and CCK go only where its access point allows them, and at 20 MHz as ever.
@@ -229,11 +361,13 @@ mod associated_peer {
                 Width::Mhz40 => ChannelWidth::Mhz40Above,
             };
             let peer = access_point.ht_peer_capabilities().unwrap();
+            let mut response = response(0);
+            response.ht_peer = Some(peer);
             let link = StaAssociatedPeer::derive(
                 &access_point,
                 ErpProtection::NONE,
-                &response(0),
-                NegotiatedPhy::Ht { width, peer },
+                &response,
+                (ANY, NegotiatedPhy::Ht { width, peer }),
                 on(Channel::ghz2_4(6, on_air).unwrap()),
             );
             link.unwrap().legacy_rates.slowest().kbps()
@@ -252,7 +386,7 @@ mod associated_peer {
                 access_point,
                 ErpProtection::NONE,
                 &response(0),
-                ht_mode(),
+                (ANY, ht_mode()),
                 channel,
             )
         };
@@ -300,7 +434,7 @@ mod associated_peer {
             &access_point,
             ErpProtection::NONE,
             &response,
-            phy,
+            (ANY, phy),
             channel_6(),
         )
     }
@@ -340,7 +474,7 @@ mod associated_peer {
                 &he_access_point(),
                 oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
                 &response(17),
-                he_mode(),
+                (ANY, he_mode()),
                 channel_6(),
             ),
             Err(StaAssociatedPeerError::Rejected(
@@ -377,7 +511,7 @@ mod associated_peer {
             &access_point,
             oer_protocols_ieee80211_wire::protection::ErpProtection::from_information(Some(0x07)),
             &response(0),
-            ht_mode(),
+            (ANY, ht_mode()),
             channel_6(),
         )
         .unwrap();
