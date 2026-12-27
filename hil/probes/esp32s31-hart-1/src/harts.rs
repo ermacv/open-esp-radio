@@ -128,6 +128,8 @@ pub enum Beside {
     Clock,
     /// It walks a memory.
     Walk,
+    /// MEASURE: it checks its memory.
+    Check,
     /// It writes and reads its part of the whole PSRAM.
     Whole(whole::Pass),
     /// It waits as asked, from the instant.
@@ -139,6 +141,7 @@ pub enum Was {
     Polled(Ticks<HartCycles, u64>),
     Read(ReadBy),
     Walked(misses::Walk),
+    Checked(oer_hil_services_hart_1::Checked),
     Wrote,
     Waited(WaitsBy),
     Ended,
@@ -380,6 +383,9 @@ pub async fn beside(
                 Was::Waited(waits::wait(&timer, asked, from).await)
             }
             Ask::This(Beside::Walk) => Was::Walked(misses::walk_beside(|| between.is_over())),
+            Ask::This(Beside::Check) => {
+                Was::Checked(crate::still::Load::new(1).until(|| between.is_over()))
+            }
             Ask::This(Beside::Whole(pass)) => {
                 whole::beside(pass);
                 Was::Wrote
@@ -600,38 +606,34 @@ impl Askings {
         between: &AtOnce,
         timer: &impl Timer,
         deadline: Instant,
+        code: u8,
     ) -> Result<(Walked, Self), Late> {
         let Self {
             down,
             job,
             mut beside,
         } = self;
-        let (walk, hart1) = match asked.other {
-            Other::Rests => (misses::walk(asked.reads), None),
+        let looks = || crate::still::run(asked.what, asked.predictor, asked.reads, code);
+        let stilled = match asked.other {
+            Other::Rests => looks(),
             Other::Walks => {
                 between.begin();
-                let other = beside.ask(Ask::This(Beside::Walk));
+                let other = beside.ask(Ask::This(Beside::Check));
                 timer
                     .wait_until(timer.now().saturating_add(Duration::from_millis(1)))
                     .await;
-                let walk = misses::walk(asked.reads);
+                let mut stilled = looks();
                 between.end();
                 let was;
                 (was, beside) = within(other, timer, deadline).await?;
-                let Was::Walked(other) = was else {
+                let Was::Checked(other) = was else {
                     return Err(Late);
                 };
-                (walk, Some(by(&other)))
+                stilled.hart1 = Some(other);
+                stilled
             }
         };
-        Ok((
-            Walked {
-                hart0: by(&walk),
-                hart1,
-                lies: misses::lies(),
-            },
-            Self { down, job, beside },
-        ))
+        Ok((stilled, Self { down, job, beside }))
     }
 
     /// Have the DMA controller copy while the harts do as asked.

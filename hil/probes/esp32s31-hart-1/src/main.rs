@@ -17,6 +17,8 @@ mod image;
 #[cfg(target_arch = "riscv32")]
 mod misses;
 #[cfg(target_arch = "riscv32")]
+mod still;
+#[cfg(target_arch = "riscv32")]
 mod stray;
 #[cfg(target_arch = "riscv32")]
 mod waits;

@@ -150,6 +150,10 @@ pub type ForCopies = Next<Next<Next<Next<FromWrotes>>>>;
 static WINDOWEDS: Place<Next<ForCopies>, Windoweds> = Place::new(WakingSpscQueue::new());
 static RUNGS: Place<Next<Next<ForCopies>>, Rungs> = Place::new(WakingSpscQueue::new());
 static BOTHS: Place<Next<Next<Next<ForCopies>>>, Boths> = Place::new(WakingSpscQueue::new());
+static RADIO: Place<
+    Next<Next<Next<Next<ForCopies>>>>,
+    MaybeUninit<oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain>,
+> = Place::new(MaybeUninit::uninit());
 /// What hart 1 is lent for each of its runs.
 static PARTS: Place<Next<Next<Next<FromShared>>>, MaybeUninit<Parts>> =
     Place::new(MaybeUninit::uninit());
@@ -283,7 +287,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (nodes, rights) = rights.next();
     let (windoweds, rights) = rights.next();
     let (rungs, rights) = rights.next();
-    let (boths, _rights) = rights.next();
+    let (boths, rights) = rights.next();
+    let (radio_place, _rights) = rights.next();
+    let (_radio, mut kept_parts) = chip.radio.split(RADIO.take(radio_place));
     let (order, ordered) = ORDERS.take(orders).split();
     let (crossed, crossing) = CROSSINGS.take(crossings).split();
     let (windowed, windowing) = WINDOWEDS.take(windoweds).split();
@@ -377,6 +383,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut up = up;
     pinned!(answers = harts::answer(&mut up));
     let mut bench = Bench {
+        sensor: oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor::take(
+            &mut kept_parts.sensor,
+            &mut kept_parts.sar,
+        ),
         ordered,
         crossed,
         windowed,
@@ -518,6 +528,7 @@ const RUN: Duration = Duration::from_secs(8);
 /// What the future that asks hart 1 works with. It lies in the start, and the future is lent
 /// it.
 struct Bench<'t> {
+    sensor: oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor<'t>,
     ordered: WakingSpscReceiver<'static, Order, 1, Notify, Notify>,
     crossed: WakingSpscSender<'static, Crossed, 1, Notify, Notify>,
     windowed: WakingSpscSender<'static, Windowed, 1, Notify, Notify>,
@@ -667,7 +678,24 @@ impl Bench<'_> {
                     self.kept.ready().await.send(kept);
                 }
                 Order::Walk(asked) => {
-                    match asking.walk(asked, &AT_ONCE, &self.timer, deadline).await {
+                    // MEASURE: the die's warmth beside each answer.
+                    let code = {
+                        let spin = || {
+                            let from = oer_portable_machine_riscv::cycle32();
+                            while oer_portable_machine_riscv::cycle32().since(from).count() < 6_400
+                            {
+                            }
+                        };
+                        let mut on = self.sensor.power_on(spin, &self.timer);
+                        self.timer
+                            .wait_until(self.timer.now().saturating_add(Duration::from_millis(1)))
+                            .await;
+                        on.settled(&self.timer).await.reader().code().get()
+                    };
+                    match asking
+                        .walk(asked, &AT_ONCE, &self.timer, deadline, code)
+                        .await
+                    {
                         Ok((walked, end)) => {
                             asking = end;
                             self.walked.ready().await.send(walked);

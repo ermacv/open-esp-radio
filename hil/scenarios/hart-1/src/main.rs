@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
-    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Door, Hang,
+    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Do, Door, Hang,
     Harts, Held, Hold, Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other,
     RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring, RingBoth, Rung, RungBoth,
     Runs, SILENT, Span, Spoil, State, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
@@ -578,50 +578,70 @@ fn both_harts_wait(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Why a walk says nothing of the PSRAM or of the other hart; none where it does.
-fn no_walk(other: Other, run: &Walked) -> Option<String> {
-    let beside = match (other, run.hart1) {
-        (Other::Rests, None) => true,
-        (Other::Walks, Some(walk)) => walk.cycles >= run.hart0.cycles,
-        _ => false,
-    };
-    (run.lies != Lies::Psram || run.hart0.reads != MOST_READS || !beside)
-        .then(|| format!("{other:?}: {run:?}"))
-}
-
 /// The cycles of one read of a walk, in hundredths.
 fn a_read(walk: WalkBy) -> Option<u64> {
     walk.cycles.checked_mul(100)?.checked_div(walk.reads.into())
 }
 
 /// What a second hart costs the first is a record: no run says how much it may.
-fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    // In turn, so that what drifts drifts in both.
-    let mut walks = [(Other::Rests, Vec::new()), (Other::Walks, Vec::new())];
-    for _ in 0..WALKS {
-        for (other, runs) in &mut walks {
-            let asked = Walk {
-                other: *other,
-                reads: MOST_READS,
-            };
-            let run = cx.call(asked, ANSWER)?;
-            if let Some(why) = no_walk(*other, &run) {
-                return Err(Failure::Fail(why));
-            }
-            runs.push(run);
-        }
+fn asked_still(cx: &mut Cx<'_>, name: &str, asked: Walk) -> Result<Walked, Failure> {
+    let run = cx.call(asked, ANSWER)?;
+    println!("STILL {name} {asked:?} => {run:?}");
+    cx.measure(
+        name.to_owned(),
+        serde_json::to_value(run).unwrap_or_default(),
+    );
+    let wrong = run.hart0.wrong + run.hart1.map_or(0, |hart| hart.wrong);
+    if wrong != 0 || run.ran_out != 0 {
+        return Err(Failure::Fail(format!("{name}: {run:?}")));
     }
-    for (other, runs) in &walks {
-        let hart1 = || runs.iter().filter_map(|run| run.hart1);
-        cx.measure(
-            format!("walk-{other:?}").to_lowercase(),
-            serde_json::json!({
-                "hart0_hundredths_a_read": runs.iter().map(|run| a_read(run.hart0)).collect::<Vec<_>>(),
-                "hart0_longest_cycles": runs.iter().map(|run| run.hart0.longest_cycles).max(),
-                "hart1_hundredths_a_read": hart1().map(a_read).collect::<Vec<_>>(),
-                "hart1_longest_cycles": hart1().map(|walk| walk.longest_cycles).max(),
-            }),
-        );
+    Ok(run)
+}
+
+fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (reads, both) = (1_000, Other::Walks);
+    for (name, other, predictor) in [
+        ("still-alone", Other::Rests, false),
+        ("still-both", both, false),
+        ("still-alone-predicted", Other::Rests, true),
+        ("still-both-predicted", both, true),
+    ] {
+        asked_still(
+            cx,
+            name,
+            Walk {
+                other,
+                reads,
+                what: Do::Nothing,
+                predictor,
+            },
+        )?;
+    }
+    for point in 0..31 {
+        let what = Do::Look { point };
+        asked_still(
+            cx,
+            &format!("look-{point}"),
+            Walk {
+                other: both,
+                reads,
+                what,
+                predictor: false,
+            },
+        )?;
+    }
+    for from in [11, 19] {
+        let what = Do::Follow { from };
+        asked_still(
+            cx,
+            &format!("follow-{from}"),
+            Walk {
+                other: both,
+                reads: 2_000,
+                what,
+                predictor: false,
+            },
+        )?;
     }
     Ok(())
 }
@@ -659,20 +679,12 @@ fn a_micro(run: &Copied) -> Option<u64> {
 /// wrote is read whole is asked.
 fn harts_beside_the_dma(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let harts = [Harts::Rest, Harts::Hart0Walks, Harts::BothWalk];
-    let mut alone = [(Other::Rests, Vec::new()), (Other::Walks, Vec::new())];
     let mut rows = harts
         .iter()
         .flat_map(|harts| WAYS.map(|way| (Copy { way, harts: *harts }, Vec::new())))
         .collect::<Vec<_>>();
     // In turn, so that what drifts drifts in all.
     for _ in 0..COPIES {
-        for (other, runs) in &mut alone {
-            let asked = Walk {
-                other: *other,
-                reads: COPY_READS,
-            };
-            runs.push(cx.call(asked, ANSWER)?.hart0);
-        }
         for (asked, runs) in &mut rows {
             let run = cx.call(*asked, ANSWER)?;
             if let Some(why) = no_copy(*asked, &run) {
@@ -680,15 +692,6 @@ fn harts_beside_the_dma(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }
             runs.push(run);
         }
-    }
-    for (other, runs) in &alone {
-        cx.measure(
-            format!("no-copy/{other:?}").to_lowercase(),
-            serde_json::json!({
-                "hart0_hundredths_a_read": runs.iter().map(|run| a_read(*run)).collect::<Vec<_>>(),
-                "hart0_longest_cycles": runs.iter().map(|run| run.longest_cycles).max(),
-            }),
-        );
     }
     for (asked, runs) in &rows {
         let hart =

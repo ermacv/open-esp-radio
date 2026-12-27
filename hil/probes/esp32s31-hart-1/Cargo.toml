@@ -24,6 +24,7 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
+oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../../../soc/espressif/esp32s31/drivers/temperature-sensor" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
@@ -44,6 +45,7 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run hart-1`'s.
 console = "hil"
 harts = ["boot", 1]
+stack = { boot = 20480, 1 = 20480 }
 # The loop that no program may have: what it does to the other hart is measured.
 cached-polls = ["oer_hil_probes_esp32s31_hart_1::misses::poll"]
 

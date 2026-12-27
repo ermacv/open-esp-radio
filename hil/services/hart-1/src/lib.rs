@@ -347,16 +347,59 @@ pub struct Walk {
     pub other: Other,
     /// At most [`MOST_READS`].
     pub reads: u32,
+    /// MEASURE
+    pub what: Do,
+    pub predictor: bool,
 }
 
+/// MEASURE: what is done in each stillness.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Walked {
-    pub hart0: WalkBy,
-    /// None: it rested.
-    pub hart1: Option<WalkBy>,
-    /// Hart 0's memory; hart 1's lies behind it in the same static.
-    pub lies: Lies,
+pub enum Do {
+    Nothing,
+    Look { point: u8 },
+    Follow { from: u8 },
 }
+
+pub const STAGES: usize = 7;
+pub const TRAIL: usize = 6;
+
+/// MEASURE: what a hart wrote and read of its memory meanwhile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Checked {
+    pub rounds: u32,
+    pub wrong: u32,
+    pub at: u32,
+    pub read: u32,
+    pub due: u32,
+    pub longest_line: u32,
+    pub longest_code: u32,
+}
+
+/// MEASURE
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stilled {
+    pub code: u8,
+    pub home: u32,
+    pub looks: u32,
+    pub wrong: u32,
+    pub wrong_bits: u32,
+    /// The longest: frozen, at rest, the pads, the block, the pads back, thawed; the whole.
+    pub longest: [u32; STAGES],
+    pub cycles: u32,
+    /// The controller not at rest as the freeze said so, and its states then.
+    pub moving: u32,
+    pub states: u32,
+    pub rest_polls: u32,
+    pub failed: u32,
+    pub ran_out: u32,
+    pub moves: u32,
+    pub stays: u32,
+    pub trail: [[u32; 2]; TRAIL],
+    pub hart0: Checked,
+    pub hart1: Option<Checked>,
+}
+
+pub type Walked = Stilled;
 
 /// A hart's walk.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

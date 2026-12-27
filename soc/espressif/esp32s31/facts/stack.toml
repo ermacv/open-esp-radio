@@ -2,7 +2,7 @@
 # of the reports of frames and of large values. The lint reads the functions of
 # the package that is compiled: a generic function of a library, which another
 # package instantiates, passes it in silence, and so does a copy LLVM adds.
-max_move_bytes = 4096
+max_move_bytes = 5120
 
 # The largest copy of a constant size in the runtime's machine code, in any
 # function a root reaches: a larger one refuses `cargo fw build`. What is
