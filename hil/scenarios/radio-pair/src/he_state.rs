@@ -79,6 +79,7 @@ fn ended(failed: &[String]) -> Result<(), Failure> {
 enum Kind {
     Basic = 0,
     MuBar = 2,
+    Bsrp = 4,
 }
 
 /// One Trigger to everybody for one user over the 242 tones, without its FCS (IEEE Std
@@ -97,6 +98,7 @@ fn trigger(kind: Kind, aid: u16, sender: [u8; 6]) -> Vec<u8> {
         Kind::Basic => frame.push(1 << 2),
         // A compressed BlockAckReq of identifier 0 from number 0 (Figure 9-64i, 9.3.1.7).
         Kind::MuBar => frame.extend([0x04, 0x00, 0x00, 0x00]),
+        Kind::Bsrp => {}
     }
     frame.extend([0xff; 16]);
     frame
@@ -227,7 +229,7 @@ pub(crate) fn he_leave(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 },
             )?;
             let _counted = he(cx, HeAsk::Tid(TID))?;
-            for kind in [Kind::Basic, Kind::MuBar] {
+            for kind in [Kind::Basic, Kind::Bsrp, Kind::MuBar] {
                 let name = format!("{boot}-{when}-{kind:?}");
                 let answers = row(cx, &name, &trigger(kind, AID, sender))?;
                 if answers < TIMES / 10 * 9 {
@@ -254,7 +256,7 @@ pub(crate) fn he_leave(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     ));
                 }
             }
-            for kind in [Kind::Basic, Kind::MuBar] {
+            for kind in [Kind::Basic, Kind::Bsrp, Kind::MuBar] {
                 for aid in [0, 2045, AID] {
                     let name = format!("{boot}-left-{kind:?}-{aid}");
                     let answers = row(cx, &name, &trigger(kind, aid, sender))?;
