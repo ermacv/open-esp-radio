@@ -61,7 +61,7 @@ impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
         if let Answer::Written {
             frame: written,
             more,
-        } = write(Asked::ANY, &mut Slot::new(frame.room(), None))
+        } = write(Asked::ANY, &mut Slot::new(frame.room()))
         {
             frame.holds(written.octets());
             self.plug.out.send();

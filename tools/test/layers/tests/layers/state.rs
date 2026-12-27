@@ -775,10 +775,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the declared work that ended with this frame, absent when none did",
     ),
     (
-        "protocols/network/contracts/ethernet/src/slot.rs::Slot.held",
-        "correct: the run the port knows its buffer holds, absent when it knows of none",
-    ),
-    (
         "protocols/network/runtime/src/local.rs::Producer.at",
         "759/1",
     ),

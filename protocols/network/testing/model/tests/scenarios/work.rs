@@ -111,7 +111,7 @@ impl Produce for Load {
         let mut header = [0; HEADER];
         header[12..20].copy_from_slice(&work.tag.to_be_bytes());
         data.put(&header).map_err(|_| Declined::Unwritable)?;
-        data.repeat(FILLER, data.remaining())
+        data.put(&vec![FILLER; data.remaining()])
             .map_err(|_| Declined::Unwritable)
     }
 

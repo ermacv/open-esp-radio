@@ -66,7 +66,7 @@ impl FramePort for Radio {
             priorities: Priorities::NONE.with(next),
         };
         let mut buffer = vec![0; BUFFER];
-        if let Answer::Written { frame, .. } = write(asked, &mut Slot::new(&mut buffer, None)) {
+        if let Answer::Written { frame, .. } = write(asked, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
             self.sent.push(buffer);
         }

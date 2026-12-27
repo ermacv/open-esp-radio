@@ -416,9 +416,7 @@ impl FramePort for Medium {
         };
         state.raised = Raised::Nothing;
         let mut buffer = vec![0; BUFFER];
-        if let Answer::Written { frame, more } =
-            write(Asked::ANY, &mut Slot::new(&mut buffer, None))
-        {
+        if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
             state.fly(place, &buffer);
             if more == More::Yes {
