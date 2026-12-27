@@ -7,8 +7,8 @@ use crate::security::{
 };
 
 use crate::security::rsn::{
-    CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSNXE_ONE_OCTET_LEN, RsnCapabilities,
-    RsnExtendedCapabilities, rsn_group_management_element, rsn_single_suite_element, rsnx_element,
+    CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RsnCapabilities, RsnExtendedCapabilities,
+    rsn_group_management_element, rsn_single_suite_element, rsnx_element,
 };
 
 /// Whether an RSN element names the group management cipher of an association that has one. An
@@ -154,10 +154,13 @@ impl SelectedRsn {
         crate::encoding::write_array::<0, _, _>(&mut self.bytes, element);
         self.length = oer_portable_values_bounded::Length::constant::<LEN>();
         if let Some(extended) = extended {
-            crate::encoding::write_array::<LEN, _, _>(&mut self.bytes, &rsnx_element(extended));
-            self.length = oer_portable_values_bounded::Length::clamped(
-                LEN.saturating_add(RSNXE_ONE_OCTET_LEN),
-            );
+            let extended = rsnx_element(extended);
+            let extended = extended.as_bytes();
+            for (octet, value) in self.bytes.iter_mut().skip(LEN).zip(extended) {
+                *octet = *value;
+            }
+            self.length =
+                oer_portable_values_bounded::Length::clamped(LEN.saturating_add(extended.len()));
         }
     }
 }

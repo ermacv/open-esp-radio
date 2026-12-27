@@ -296,11 +296,29 @@ fn single_suite_elements_round_trip_through_the_parser() {
 
 #[test]
 fn a_one_octet_rsnxe_round_trips_and_a_short_one_is_refused() {
-    let element = rsnx_element(RsnExtendedCapabilities::from_bytes([0]).with_sae_h2e(true));
+    let none = RsnExtendedCapabilities::from_bytes([0; 2]);
+    let element = rsnx_element(none.with_sae_h2e(true));
+    let element = element.as_bytes();
     assert_eq!(element, [244, 1, 0x20]);
-    assert!(rsnx_capabilities(&element).unwrap().sae_h2e());
+    let read = rsnx_capabilities(element).unwrap();
+    assert!(read.sae_h2e() && !read.spp_capable());
     assert!(!rsnx_capabilities(&[244, 1, 0]).unwrap().sae_h2e());
     assert_eq!(rsnx_capabilities(&element[..2]), None);
+}
+
+/// A capability of the second octet makes the element two octets of capabilities long, and its field
+/// says so.
+#[test]
+fn an_rsnxe_is_as_long_as_its_capabilities_ask() {
+    let spp = RsnExtendedCapabilities::from_bytes([0; 2]).with_spp_capable(true);
+    assert_eq!(rsnx_element(spp).as_bytes(), [244, 2, 0x01, 0x40]);
+    let both = rsnx_element(spp.with_sae_h2e(true));
+    assert_eq!(both.as_bytes(), [244, 2, 0x21, 0x40]);
+    let read = rsnx_capabilities(both.as_bytes()).unwrap();
+    assert!(read.sae_h2e() && read.spp_capable());
+    // A longer one of another's.
+    let longer = rsnx_capabilities(&[244, 3, 0x02, 0x40, 0x20]).unwrap();
+    assert!(!longer.sae_h2e() && longer.spp_capable());
 }
 
 #[test]
