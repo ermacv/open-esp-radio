@@ -436,22 +436,14 @@ const _: () = {
     }
 };
 
-/// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`,
-/// `esp32s31/brownout_ll.h`, `esp32s31/Kconfig.power`: mode 0 hardware
-/// system reset, flash/RF power-down, waits 2/0x3ff, the threshold's
+/// SOURCE: ESP-IDF 4d59230d `esp32s31/Kconfig.power`: the threshold's
 /// level `ESP_BROWNOUT_DET_LVL_SEL_7` (about 2.4 V), the S31 default.
+/// Mode 0's settings are the driver's, as the program compares them too.
 /// The 1 ms bound is ours and bounds each of the threshold write's four
 /// waits, under the boot's deadline; the vendor's `regi2c_write_mask` waits
 /// without a bound.
 pub const BROWNOUT: brownout::Profile = brownout::Profile {
-    settings: brownout::Mode0Settings {
-        interrupt_wait: U32::constant::<2>(),
-        reset_wait: U32::constant::<0x3ff>(),
-        flash: brownout::FlashAction::FlashSuspended,
-        rf: brownout::RfAction::RfPoweredDown,
-        reset: brownout::ResetAction::Reset,
-        reset_level: brownout::ResetLevel::System,
-    },
+    settings: brownout::SETTINGS,
     level: brownout::Level::Mv2400,
     threshold_wait: const {
         match BootWait::new("bod-threshold", Duration::from_millis(1)) {

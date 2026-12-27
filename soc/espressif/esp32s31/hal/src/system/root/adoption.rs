@@ -65,6 +65,7 @@ pub struct RuntimeResources {
     pub(super) psram: super::ProgramMemory,
     pub(super) rights: super::ProgramRights,
     pub(super) table: Right<TableRight>,
+    pub(super) brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
     pub(super) aes: crate::peripherals::aes::AesParts,
     pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
     pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
@@ -149,6 +150,9 @@ pub struct Hardware {
     /// The owner of the cores: a secondary hart's state, park and start. It stays
     /// on the boot hart.
     pub cores: Cores,
+    /// The brownout detector, which watches the supply since the bootstrap set it up. Its driver
+    /// switches it off and on (`drivers/brownout`); let go, it watches on.
+    pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
     /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
     /// The gates, the resets and the source of the crypto blocks.
@@ -224,6 +228,7 @@ impl Port for RuntimePort {
             psram,
             rights,
             table,
+            brownout,
             aes,
             crypto_clocks,
             reference_240,
@@ -257,6 +262,7 @@ impl Port for RuntimePort {
                 clocks,
                 rights,
                 cores,
+                brownout,
                 aes,
                 crypto_clocks,
                 reference_240,

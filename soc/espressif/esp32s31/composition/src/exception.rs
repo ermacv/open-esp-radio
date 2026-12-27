@@ -52,6 +52,12 @@ pub(crate) fn report_beside(
     })
 }
 
+/// Say `line` of the start. One that is not written whole loses its end, and the start goes on.
+#[cfg(target_arch = "riscv32")]
+pub(crate) fn tell(early: &mut impl EarlyLog, line: &EarlyLine) {
+    let _written = early.line(line);
+}
+
 /// Print the task stack's watchpoint, which the runtime's handoff armed on
 /// the stack's bottom word. The HAL reserves watchpoint zero for stack
 /// monitoring and respects a debugger's ownership.
@@ -59,13 +65,16 @@ pub(crate) fn report_beside(
 pub(crate) fn report_stack_guard(early: &mut impl EarlyLog) {
     let (control, address) = oer_portable_machine_riscv::selected_trigger_data();
     let hart = oer_soc_espressif_family_platform_runtime::trap::TrapRegisters::read().hart;
-    let _written = early.line(&early_line!(
-        Info,
-        "hart {} guards its stack: trigger control={} address={}",
-        hart as u32,
-        Hex(control as u32),
-        Hex(address as u32)
-    ));
+    tell(
+        early,
+        &early_line!(
+            Info,
+            "hart {} guards its stack: trigger control={} address={}",
+            hart as u32,
+            Hex(control as u32),
+            Hex(address as u32)
+        ),
+    );
 }
 
 /// Say `observed`, read after the trap at `mepc` that ended start `start`, through `emit`,

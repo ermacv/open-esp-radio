@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_last_boot::{
-    AskStart, CAUSES, End, FAULT, LOAD_ANSWERED, LOADED_AT, REFUSED, Request, SayWell, Started,
-    Way, Window,
+    AskBrownout, AskStart, Brownout, CAUSES, Detector, End, FAULT, LOAD_ANSWERED, LOADED_AT,
+    REFUSED, Request, SayWell, Started, Way, Window,
 };
 use oer_protocols_hil_protocol::{
     self as evidence, BootEvidence, GetBootStatus, ResetReason, Stood,
@@ -69,6 +69,10 @@ const CASES: &[Case] = &[
         name: "a-failure-at-the-first-line-is-told",
         run: console::tells_the_first_line,
     },
+    Case {
+        name: "the-supply-is-watched",
+        run: watched,
+    },
 ];
 
 /// The cuts of the board's power, one after the other. Whether the host's search for the board
@@ -78,6 +82,36 @@ const CUTS: usize = 12;
 
 fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
+}
+
+/// What a start says of a detector that it did not find as the bootstrap writes it.
+///
+/// SOURCE: `soc/espressif/esp32s31/composition/src/start.rs`, `ground`.
+const SET_UP_ANEW: &str = "the brownout detector stood otherwise, and is set up anew";
+
+/// The program finds the brownout detector as the bootstrap left it, so its start says nothing of
+/// it; it switches the detector off and on again, and each time the words are what was written.
+fn watched(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let before = cx.heard()?.len();
+    cx.call(End(Way::Restart), ANSWER)?;
+    cx.leaves_its_boot(ANSWER)?;
+    cx.follow_restart()?;
+    let told = cx.call(AskBrownout, ANSWER)?;
+    cx.measure("brownout", serde_json::to_value(told).unwrap_or_default());
+    let anew = console::said_since(cx, before)?.any(|said| said.format == SET_UP_ANEW);
+    if anew {
+        return Err(Failure::Fail(SET_UP_ANEW.into()));
+    }
+    let wanted = Brownout {
+        started: Detector::On,
+        off: Detector::Off,
+        on: Detector::On,
+    };
+    if told == wanted {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!("the detector was {told:?}")))
+    }
 }
 
 /// `mcause`'s exception code, its lower twelve bits under the CLIC, and the codes of an

@@ -38,6 +38,12 @@
 //! lends it.
 
 pub mod addresses;
+/// The brownout detector, which a program has on from its start: its switch off and on again.
+pub mod brownout {
+    pub use oer_soc_espressif_esp32s31_drivers_brownout::{
+        BrownoutDetector, BrownoutOn, Found, OFF, SETTINGS, off, on,
+    };
+}
 pub mod crypto;
 pub mod exception;
 #[cfg(target_arch = "riscv32")]
