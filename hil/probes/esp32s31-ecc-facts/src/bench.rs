@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
     AesPolled, AesRegisters, KeyWords, Registers as _, State,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, Reference240};
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, EccClock};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
     Calculation, Done, Ecc, EccMemories, EccPlacement, EccSupply, EccSurroundings, Memory, ModBase,
     SecurityMode, VerificationResult, WorkMode,
@@ -25,7 +25,7 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::signal::{FromHandler, IrqSignal};
 use oer_soc_espressif_family_platform_executor::Executor;
 
-use crate::clocks::{self, Group};
+use crate::clocks::{self, source};
 use crate::image::{EccDone, WakeToken};
 use crate::operate::Pace;
 
@@ -51,15 +51,21 @@ pub(crate) type Served = Ecc<EccPlacement, EccRight<EccDone, 0>>;
 
 /// Both accelerators, their clocks and the time.
 pub(crate) struct Bench<'t> {
-    ecc: Served,
-    memories: EccMemories,
+    curve: Curve,
     aes: AesPolled,
     fuses: Fuses,
-    group: Group,
-    cycles: CycleCounter,
-    per_micro: Ticks<HartCycles>,
+    clocks: CryptoClocks,
     before: Clocks,
     timer: Timer<'t>,
+}
+
+/// The ECC accelerator and the time: what a command calculates with while the clocks that it
+/// switched on are lent to it.
+struct Curve {
+    ecc: Served,
+    memories: EccMemories,
+    cycles: CycleCounter,
+    per_micro: Ticks<HartCycles>,
 }
 
 /// What the eFuse says of the accelerator, read once.
@@ -76,58 +82,22 @@ pub(crate) struct Crypto {
     pub(crate) surroundings: EccSurroundings,
     pub(crate) aes: AesPolled,
     pub(crate) clocks: CryptoClocks,
-    pub(crate) reference: Reference240,
 }
 
-impl<'t> Bench<'t> {
-    /// Read the words before anything of the image wrote them, then set the
-    /// clocks up.
-    pub(crate) fn new(
-        crypto: Crypto,
-        cycles: CycleCounter,
-        per_micro: Ticks<HartCycles>,
-        timer: Timer<'t>,
-    ) -> Self {
-        let Crypto {
-            ecc,
-            memories,
-            surroundings,
-            ..
-        } = crypto;
-        let before = clocks::read(&crypto.clocks, &crypto.reference, &surroundings, &memories);
-        let fuses = surroundings.fuses.read_rd_repeat_data2();
-        Self {
-            ecc,
-            memories,
-            aes: crypto.aes,
-            fuses: Fuses {
-                constant_time: fuses.ecc_force_const_time(),
-                level: fuses.sec_dpa_level(),
-            },
-            group: Group::new(crypto.clocks, crypto.reference),
-            cycles,
-            per_micro,
-            before,
-            timer,
-        }
-    }
-
-    pub(crate) const fn found(&self) -> Found {
-        Found {
-            before: self.before,
-            fused_constant_time: self.fuses.constant_time,
-            fused_level: self.fuses.level.get().to_le_bytes()[0],
-            cycles_a_micro: self.per_micro.count(),
-        }
-    }
-
+impl Curve {
     /// Everything of `request` in its place but the start.
-    fn set_up(&mut self, request: &Calculate) {
+    fn set_up(&mut self, clock: &EccClock<'_>, request: &Calculate) {
         self.memories.power_up();
-        self.group.select(request.source).ecc.run_from_reset();
+        clock.run_from_reset();
         self.ecc.hold();
         self.ecc.erase();
         self.load(&request.operands);
+    }
+
+    /// The calculation is over: nothing of it is left, and the block's gate is closed.
+    fn rest(&mut self, clock: &EccClock<'_>) {
+        self.ecc.erase();
+        clock.close();
     }
 
     fn load(&mut self, operands: &Operands) {
@@ -162,7 +132,7 @@ impl<'t> Bench<'t> {
 
     /// Start `work` and poll it to its end: the cycles, or `None` after
     /// [`LONGEST`], the block then reset by its clock word.
-    fn run(&mut self, work: Work) -> Option<Ticks<HartCycles>> {
+    fn run(&mut self, clock: &EccClock<'_>, work: Work) -> Option<Ticks<HartCycles>> {
         let start = self.cycles.sample();
         let polled = self.ecc.poll(calculation(work));
         loop {
@@ -172,7 +142,7 @@ impl<'t> Bench<'t> {
                 return Some(now);
             }
             if now >= cycles_of(self.per_micro, LONGEST) {
-                self.group.views().ecc.run_from_reset();
+                clock.run_from_reset();
                 return None;
             }
         }
@@ -181,7 +151,11 @@ impl<'t> Bench<'t> {
     /// One multiplication, its raw status read once, `after` the start: the
     /// cycles before that read and whether it saw the end. `None` as
     /// [`Self::run`].
-    fn look_once(&mut self, after: Ticks<HartCycles>) -> Option<(Ticks<HartCycles>, bool)> {
+    fn look_once(
+        &mut self,
+        clock: &EccClock<'_>,
+        after: Ticks<HartCycles>,
+    ) -> Option<(Ticks<HartCycles>, bool)> {
         let start = self.cycles.sample();
         let polled = self.ecc.poll(calculation(Work::ModMultiply));
         let at = loop {
@@ -193,11 +167,68 @@ impl<'t> Bench<'t> {
         let ended = polled.is_ended();
         while !polled.is_ended() {
             if self.cycles.sample().since(start) >= cycles_of(self.per_micro, LONGEST) {
-                self.group.views().ecc.run_from_reset();
+                clock.run_from_reset();
                 return None;
             }
         }
         Some((at, ended))
+    }
+
+    fn on_curve(&self) -> bool {
+        matches!(self.ecc.verdict(), VerificationResult::OnCurve)
+    }
+
+    /// `a` × `b` modulo p, by the configured accelerator.
+    fn product(&mut self, clock: &EccClock<'_>, a: &Number, b: &Number) -> Option<Number> {
+        self.ecc.load(Memory::Px, a);
+        self.ecc.load(Memory::Py, b);
+        self.run(clock, Work::ModMultiply)?;
+        Some(self.number(Memory::Py))
+    }
+}
+
+impl<'t> Bench<'t> {
+    /// Read the words before anything of the image wrote them. The clocks are off: each
+    /// command switches them on from its source, for as long as it runs.
+    pub(crate) fn new(
+        crypto: Crypto,
+        cycles: CycleCounter,
+        per_micro: Ticks<HartCycles>,
+        timer: Timer<'t>,
+    ) -> Self {
+        let Crypto {
+            ecc,
+            memories,
+            surroundings,
+            ..
+        } = crypto;
+        let before = clocks::read(&crypto.clocks, &surroundings, &memories);
+        let fuses = surroundings.fuses.read_rd_repeat_data2();
+        Self {
+            curve: Curve {
+                ecc,
+                memories,
+                cycles,
+                per_micro,
+            },
+            aes: crypto.aes,
+            fuses: Fuses {
+                constant_time: fuses.ecc_force_const_time(),
+                level: fuses.sec_dpa_level(),
+            },
+            clocks: crypto.clocks,
+            before,
+            timer,
+        }
+    }
+
+    pub(crate) const fn found(&self) -> Found {
+        Found {
+            before: self.before,
+            fused_constant_time: self.fuses.constant_time,
+            fused_level: self.fuses.level.get().to_le_bytes()[0],
+            cycles_a_micro: self.curve.per_micro.count(),
+        }
     }
 
     pub(crate) fn look(&mut self, request: &Look) -> Looked {
@@ -206,17 +237,22 @@ impl<'t> Bench<'t> {
             py: request.py,
             ..Operands::default()
         };
-        self.set_up(&Calculate {
-            source: request.source,
-            work: Work::ModMultiply,
-            operands,
-        });
+        let mut on = self.clocks.on(source(request.source));
+        let (clock, curve) = (&on.lend().ecc, &mut self.curve);
+        curve.set_up(
+            clock,
+            &Calculate {
+                source: request.source,
+                work: Work::ModMultiply,
+                operands,
+            },
+        );
         let (mut latest_running, mut earliest_ended) = (None, None);
         for later in 0..request.runs {
             // The product lies where an operand was.
-            self.load(&operands);
+            curve.load(&operands);
             let after = Ticks::new(request.from).saturating_add(Ticks::new(u32::from(later)));
-            let Some((at, ended)) = interrupt_free(|| self.look_once(after)) else {
+            let Some((at, ended)) = interrupt_free(|| curve.look_once(clock, after)) else {
                 return Looked::Late;
             };
             let at = at.count();
@@ -226,7 +262,7 @@ impl<'t> Bench<'t> {
                 latest_running = Some(latest_running.map_or(at, |latest: u32| latest.max(at)));
             }
         }
-        self.ecc.erase();
+        curve.rest(clock);
         Looked::Ended {
             latest_running,
             earliest_ended,
@@ -234,35 +270,34 @@ impl<'t> Bench<'t> {
     }
 
     pub(crate) fn calculate(&mut self, request: &Calculate) -> Calculated {
-        self.set_up(request);
-        let Some(cycles) = interrupt_free(|| self.run(request.work)) else {
+        let mut on = self.clocks.on(source(request.source));
+        let (clock, curve) = (&on.lend().ecc, &mut self.curve);
+        curve.set_up(clock, request);
+        let Some(cycles) = interrupt_free(|| curve.run(clock, request.work)) else {
             return Calculated::Late;
         };
         let end = End {
             cycles: cycles.count(),
-            on_curve: self.on_curve(),
-            memories: self.memories(),
+            on_curve: curve.on_curve(),
+            memories: curve.memories(),
         };
-        self.ecc.erase();
+        curve.rest(clock);
         Calculated::Ended(end)
-    }
-
-    fn on_curve(&self) -> bool {
-        matches!(self.ecc.verdict(), VerificationResult::OnCurve)
     }
 
     /// The operation by the product's driver, which is set up for it.
     pub(crate) async fn operate(&mut self, request: &Operate) -> Operated {
-        let views = self.group.select(request.source);
+        let mut on = self.clocks.on(source(request.source));
+        let curve = &mut self.curve;
         crate::operate::run(
             &mut oer_soc_espressif_esp32s31_composition::crypto::EccEngine::new(
-                &mut self.ecc,
-                EccSupply::new(views.ecc, &mut self.memories),
+                &mut curve.ecc,
+                EccSupply::new(on.lend().ecc, &mut curve.memories),
                 EccWaits::new(&ENDED, self.timer),
-                self.cycles,
+                curve.cycles,
             ),
             Pace {
-                cycles: self.cycles,
+                cycles: curve.cycles,
                 timer: self.timer,
             },
             request,
@@ -270,33 +305,30 @@ impl<'t> Bench<'t> {
         .await
     }
 
-    /// `a` × `b` modulo p, by the configured accelerator.
-    fn product(&mut self, a: &Number, b: &Number) -> Option<Number> {
-        self.ecc.load(Memory::Px, a);
-        self.ecc.load(Memory::Py, b);
-        self.run(Work::ModMultiply)?;
-        Some(self.number(Memory::Py))
-    }
-
     /// base^((p + 1) / 4): 253 squarings and seven products. The exponent is
     /// (2^32 - 1) 2^222 + 2^190 + 2^94.
     pub(crate) fn chain(&mut self, request: &Chain) -> Chained {
-        self.set_up(&Calculate {
-            source: request.source,
-            work: Work::ModMultiply,
-            operands: Operands::default(),
-        });
-        let start = self.cycles.sample();
+        let mut on = self.clocks.on(source(request.source));
+        let (clock, curve) = (&on.lend().ecc, &mut self.curve);
+        curve.set_up(
+            clock,
+            &Calculate {
+                source: request.source,
+                work: Work::ModMultiply,
+                operands: Operands::default(),
+            },
+        );
+        let start = curve.cycles.sample();
         let mut multiplications = 0_u16;
         let root = interrupt_free(|| {
             let mut raise = |number: Number, squarings: u16, factor: Option<&Number>| {
                 let mut number = number;
                 for _ in 0..squarings {
-                    number = self.product(&number, &number)?;
+                    number = curve.product(clock, &number, &number)?;
                     multiplications = multiplications.saturating_add(1);
                 }
                 if let Some(factor) = factor {
-                    number = self.product(&number, factor)?;
+                    number = curve.product(clock, &number, factor)?;
                     multiplications = multiplications.saturating_add(1);
                 }
                 Some(number)
@@ -310,8 +342,8 @@ impl<'t> Bench<'t> {
             let middle = raise(high, 96, Some(&request.base))?;
             raise(middle, 94, None)
         });
-        let cycles = self.cycles.sample().since(start);
-        self.ecc.erase();
+        let cycles = curve.cycles.sample().since(start);
+        curve.rest(clock);
         match root {
             Some(root) => Chained::Ended {
                 cycles: cycles.count(),
@@ -323,8 +355,9 @@ impl<'t> Bench<'t> {
     }
 
     pub(crate) fn encrypt(&mut self, request: &Encrypt) -> Encrypted {
-        let (cycles, per_micro) = (self.cycles, self.per_micro);
-        let aes = &mut self.aes.on(self.group.select(request.source).aes);
+        let (cycles, per_micro) = (self.curve.cycles, self.curve.per_micro);
+        let mut on = self.clocks.on(source(request.source));
+        let aes = &mut self.aes.on(on.lend().aes);
         // The AES driver's order (`AesBlocks::initialize`).
         aes.run_from_reset();
         aes.disable_interrupt();
@@ -348,6 +381,7 @@ impl<'t> Bench<'t> {
             most = most.max(cycles);
             block = aes.read_block();
         }
+        aes.close_gate();
         Encrypted::Ended {
             least: least.count(),
             most: most.count(),
@@ -356,7 +390,7 @@ impl<'t> Bench<'t> {
     }
 
     pub(crate) fn sample(&self) -> Reading<HartCycles> {
-        self.cycles.sample()
+        self.curve.cycles.sample()
     }
 }
 

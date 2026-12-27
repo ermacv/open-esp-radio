@@ -21,8 +21,8 @@ The accelerator is made with the right to its handler, the line the image's
 table gives, which each calculation of the driver opens; a calculation the
 probe polls itself leaves it closed. The parts are the root's (`Hardware::ecc`,
 `Hardware::aes`), and so are the crypto clocks they run on
-(`Hardware::crypto_clocks`). Clocks that are on have no other source, so a
-command that asks for another takes them down and sets them up. The 240 MHz
+(`Hardware::crypto_clocks`). Each command switches them on from
+its source, and they go off with its end. The 240 MHz
 reference comes from the BBPLL, as the USB console's clock does; its gate
 stays open.
 

@@ -38,9 +38,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
 
     // The blocks are polled: no entry of the table binds the AES interrupt.
     let mut accelerator = chip.aes.into_polled();
-    let mut clocks = chip
-        .crypto_clocks
-        .set_up(CryptoSource::Reference240(chip.reference_240));
+    let (_clocks, shares) = chip.clocks.running();
+    let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
+    let mut clocks = clocks.on(CryptoSource::Reference240);
     let engine = aes_engine(&mut accelerator, clocks.lend().aes, chip.cycles);
     let mut commander = Engine::new(engine, |engine: &AesEngine<'_>| {
         engine.last_stop().map(|stop| match stop {
@@ -50,7 +50,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             }
         })
     });
-    let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let (writer, _rights) = chip.rights.next();

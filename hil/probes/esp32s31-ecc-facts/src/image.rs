@@ -22,7 +22,6 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
-use oer_soc_espressif_family_platform_runtime::Name;
 
 use crate::bench::{Bench, Crypto};
 
@@ -90,6 +89,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     } = chip.ecc;
     let (block, done) = split(engine, status);
     let line = hart.router().bind(ecc, done);
+    let (_clocks, shares) = chip.clocks.running();
     let bench = Bench::new(
         Crypto {
             ecc: block.served(EccRight::new(line, hart.on_hart())),
@@ -97,8 +97,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             surroundings,
             // Its blocks are polled: no entry of the table binds the AES interrupt.
             aes: chip.aes.into_polled(),
-            clocks: chip.crypto_clocks,
-            reference: chip.reference_240,
+            clocks: chip.crypto_clocks.sharing(shares.crypto),
         },
         chip.cycles,
         chip.cycles.cycles(MICROSECOND),
@@ -112,7 +111,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .split(chip.timg1_alarm, Harts::Own, &SAMPLED);
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
-    let (_clocks, shares) = chip.clocks.running();
     let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
     let mut host = Host {
         console,
@@ -235,10 +233,4 @@ async fn serve(host: &mut Host<'_>) {
         },
     )
     .await
-}
-
-/// How the running probe ends by its own fault: the reason is recorded, the chip
-/// reset, and the next boot says it.
-pub(crate) fn ends(reason: Name<32>) -> ! {
-    StartFault::from(reason).record_and_reset()
 }

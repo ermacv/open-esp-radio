@@ -67,8 +67,7 @@ pub struct RuntimeResources {
     pub(super) table: Right<TableRight>,
     pub(super) brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
     pub(super) aes: crate::peripherals::aes::AesParts,
-    pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
-    pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
+    pub(super) crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
     pub(super) system_timer: SystemTimerParts,
     pub(super) timg0_alarm: AlarmParts<Group0>,
@@ -155,10 +154,9 @@ pub struct Hardware {
     pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
     /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
-    /// The gates, the resets and the source of the crypto blocks.
-    pub crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,
-    /// The 240 MHz reference, a source of the crypto clocks.
-    pub reference_240: crate::peripherals::crypto_clocks::Reference240,
+    /// The gates, the resets and the sources of the crypto blocks, whose group is made with the
+    /// share of the reference.
+    pub crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords,
     /// The ECC accelerator (`ip/espressif/ecc`).
     pub ecc: crate::peripherals::ecc::EccParts,
     pub watchdogs: Watchdogs,
@@ -231,7 +229,6 @@ impl Port for RuntimePort {
             brownout,
             aes,
             crypto_clocks,
-            reference_240,
             ecc,
             system_timer,
             timg0_alarm,
@@ -265,7 +262,6 @@ impl Port for RuntimePort {
                 brownout,
                 aes,
                 crypto_clocks,
-                reference_240,
                 ecc,
                 watchdogs,
                 system_timer,

@@ -5,9 +5,13 @@ use std::vec::Vec;
 
 use oer_portable_machine_mmio::{Block, ResetLine as _, hook::Hooked};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoClocks, Reference240};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BootClocks, CryptoClockWords, Reference240,
+};
 use oer_soc_espressif_esp32s31_pac::{
-    hp_sys_clkrst::{CryptoClock, Reference240 as Reference240Word, crypto_ctrl0},
+    hp_sys_clkrst::{
+        CryptoClock, HpSysClkrstBootClock, Reference240 as Reference240Word, crypto_ctrl0,
+    },
     hp_system::{EccMemoryPower, ecc_mem_lp_ctrl},
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -17,18 +21,11 @@ use super::*;
 type Log = JournalLog<AsWritten>;
 type Supplied<'h, 'a> = EccSupply<'h, Hooked<'a, Log>, Hooked<'a, Log>, Hooked<'a, Log>>;
 
-/// The clocks' source of a test.
-#[derive(Clone, Copy)]
-enum Source {
-    Crystal,
-    Reference,
-}
-
 /// Which word a store went to, and the word.
 type Store = (&'static str, u32);
 
 /// The stores of `run` over a supply from `source`, the words `fill` before.
-fn stores(source: Source, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) -> Vec<Store> {
+fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) -> Vec<Store> {
     let mut log = JournalLog::new(AsWritten);
     let clocks = log.block(regions::hp_sys_clkrst::REGION, fill);
     let system = log.block(regions::hp_sys::REGION, fill);
@@ -38,10 +35,13 @@ fn stores(source: Source, fill: u32, run: impl FnOnce(&mut Supplied<'_, '_>)) ->
     let mut memories = EccMemories::new(EccMemoryPower::new(
         Block::hooked(log, system).expect("the power"),
     ));
-    let mut clocks = CryptoClocks::new(word).set_up(match source {
-        Source::Crystal => CryptoSource::Crystal,
-        Source::Reference => CryptoSource::Reference240(Reference240::new(reference)),
-    });
+    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(
+        Block::hooked(log, clocks).expect("the tree"),
+    ))
+    .share_out();
+    let mut group =
+        CryptoClockWords::new(word, Reference240::new(reference)).sharing(shares.crypto);
+    let mut clocks = group.on(source);
     let before = log.accesses().len();
     run(&mut EccSupply::new(clocks.lend().ecc, &mut memories));
     log.accesses()
@@ -61,7 +61,7 @@ const LOW_POWER: u32 = ecc_mem_lp_ctrl::ECC_MEM_LP_EN_MASK;
 /// The memories have their power before the gate opens, and the block leaves its reset last.
 #[test]
 fn it_goes_on_by_its_power_its_gate_and_its_reset() {
-    let on = stores(Source::Crystal, 0, |supply| supply.switch_on());
+    let on = stores(CryptoSource::Crystal, 0, |supply| supply.switch_on());
     let [low, forced, gate, held, released] = on.as_slice() else {
         panic!("five stores: {on:x?}");
     };
@@ -84,7 +84,7 @@ fn it_goes_on_by_its_power_its_gate_and_its_reset() {
 /// The gate closes before the memories lose their power.
 #[test]
 fn it_goes_off_by_its_gate_and_its_power() {
-    let off = stores(Source::Crystal, u32::MAX, |supply| {
+    let off = stores(CryptoSource::Crystal, u32::MAX, |supply| {
         supply.switch_on();
         supply.switch_off();
     });
@@ -98,7 +98,7 @@ fn it_goes_off_by_its_gate_and_its_power() {
 /// The line it lends is the accelerator's own.
 #[test]
 fn its_line_holds_the_accelerator_alone() {
-    let pulse = stores(Source::Crystal, 0, |supply| {
+    let pulse = stores(CryptoSource::Crystal, 0, |supply| {
         supply.reset_line().assert();
         supply.reset_line().release();
     });
@@ -111,8 +111,8 @@ fn its_line_holds_the_accelerator_alone() {
 #[test]
 fn its_rate_is_its_source_s_and_none_is_below_the_slowest() {
     for (source, rate) in [
-        (Source::Crystal, 40_000_000),
-        (Source::Reference, 240_000_000),
+        (CryptoSource::Crystal, 40_000_000),
+        (CryptoSource::Reference240, 240_000_000),
     ] {
         stores(source, 0, |supply| {
             assert_eq!(supply.rate().get(), rate);
