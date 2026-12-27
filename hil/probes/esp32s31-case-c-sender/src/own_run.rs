@@ -306,6 +306,7 @@ where
     let mut open = sending(prepared.open(powers));
     let (mut ring, start) = open.publish_ring::<LONGEST, _, _, _, _>(place, parts);
     open.mac_mut().open_promiscuous_receive();
+    open.mac_mut().close_promiscuous_receive();
     station_policy(&mut open);
     let enabled = ring.enable_walker(start);
     let run = MacRun::start(open, &enabled);

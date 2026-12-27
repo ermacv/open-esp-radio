@@ -133,6 +133,9 @@ pub mod words {
     pub const TX_QUEUE_STATE_CLEAR: Offset = offset!(wifi_mac::queue_state_clear::OFFSET);
     /// The receive walker's control word, its enable among it.
     pub const RX_CONTROL: Offset = offset!(wifi_mac::rx_control::OFFSET);
+    /// The word of the modem's power bank by which a TSF is asked to take the load words.
+    pub const TSF_LOAD_REQUEST: Offset =
+        offset!(oer_soc_espressif_esp32s31_pac::modem_pwr::tsf_load_control::OFFSET);
     /// The walker's BASE.
     pub const RX_BASE: Offset = offset!(wifi_mac::rx_descriptor_base::OFFSET);
     /// The cold handshake's request and answer.

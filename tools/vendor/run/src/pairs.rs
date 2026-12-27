@@ -62,6 +62,7 @@ mod rates;
 mod rx_agreement_added;
 mod rx_agreement_ended;
 mod rx_agreement_moved;
+pub mod station_rule_end;
 pub mod systimer_target;
 pub mod tsens;
 pub mod tsens_init;
@@ -1028,6 +1029,9 @@ pub enum Paired {
     /// `hal_crypto_clr_key_entry`, then `ic_set_rx_policy`: an access point's key and its rule at its
     /// end, against ours in the other order.
     InterfaceEnd,
+    /// `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`: the end of a station's receive rule,
+    /// against ours.
+    StationRuleEnd,
     /// `hal_mac_tx_config_edca`, by the one set a queue has with the vendor, against each
     /// interface's own.
     InterfaceEdca,
@@ -1042,7 +1046,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1074,6 +1078,7 @@ impl Paired {
         Self::KeyInstalled,
         Self::KeyEnd,
         Self::InterfaceEnd,
+        Self::StationRuleEnd,
         Self::InterfaceEdca,
         Self::SystimerTarget,
         Self::RateEvaluated,
@@ -1115,6 +1120,7 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
             Self::InterfaceEnd => interface_end::PAIR.name,
+            Self::StationRuleEnd => station_rule_end::PAIR.name,
             Self::InterfaceEdca => interface_edca::PAIR.name,
             Self::SystimerTarget => systimer_target::PAIR.name,
             Self::RateEvaluated => rate_evaluated::PAIR.name,
@@ -1157,6 +1163,7 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
             Self::InterfaceEnd => interface_end::PAIR.vendor,
+            Self::StationRuleEnd => station_rule_end::PAIR.vendor,
             Self::InterfaceEdca => interface_edca::PAIR.vendor,
             Self::SystimerTarget => systimer_target::PAIR.vendor,
             Self::RateEvaluated => rate_evaluated::PAIR.vendor,
@@ -1201,6 +1208,7 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
             Self::InterfaceEnd => interface_end::PAIR.standing(),
+            Self::StationRuleEnd => station_rule_end::PAIR.standing(),
             Self::InterfaceEdca => interface_edca::PAIR.standing(),
             Self::SystimerTarget => systimer_target::PAIR.standing(),
             Self::RateEvaluated => rate_evaluated::PAIR.standing(),
@@ -1243,6 +1251,7 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
             Self::InterfaceEnd => interface_end::PAIR.differences.len(),
+            Self::StationRuleEnd => station_rule_end::PAIR.differences.len(),
             Self::InterfaceEdca => interface_edca::PAIR.differences.len(),
             Self::SystimerTarget => systimer_target::PAIR.differences.len(),
             Self::RateEvaluated => rate_evaluated::PAIR.differences.len(),
@@ -1285,6 +1294,7 @@ impl Paired {
             Self::KeyInstalled => key_installed::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
             Self::InterfaceEnd => interface_end::PAIR.start,
+            Self::StationRuleEnd => station_rule_end::PAIR.start,
             Self::InterfaceEdca => interface_edca::PAIR.start,
             Self::SystimerTarget => systimer_target::PAIR.start,
             Self::RateEvaluated => rate_evaluated::PAIR.start,
@@ -1419,6 +1429,11 @@ impl Paired {
             Self::InterfaceEnd => report(&interface_end::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::StationRuleEnd => {
+                report(&station_rule_end::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::InterfaceEdca => report(&interface_edca::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

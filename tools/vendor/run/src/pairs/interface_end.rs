@@ -11,9 +11,9 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    entry_peer_low, interface_control, key_valid_bitmap,
+    bssid_high, bssid_low, entry_peer_low, interface_control, key_valid_bitmap,
 };
-use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, offset};
+use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -69,6 +69,7 @@ pub const PAIR: Pair<Ends> = Pair {
     answered: &[],
     differences: &[
         "the receive rule ends first, and the keys behind it",
+        "the BSSID's words are zeros behind its closed match",
         "a key's end is the pair `key-end`'s",
     ],
     expected: super::Expected::Case(|_, vendor| expected(vendor)),
@@ -122,7 +123,8 @@ fn run_ours<'c>(
 /// 1. **The receive rule ends first, and the keys behind it.** With the vendor's order the MAC still
 ///    acknowledges a client's sealed frame while its key is gone, and nobody reads that frame. The
 ///    steps of each call are the vendor's. SOURCE: the owner's word, 2026-12-22.
-/// 2. **A key's end is ours of the pair `key-end`** ([`key_end::PAIR`]): the MAC's local time behind it,
+/// 2. **The BSSID's words are zeros behind its closed match** ([`without_bssid`]).
+/// 3. **A key's end is ours of the pair `key-end`** ([`key_end::PAIR`]): the MAC's local time behind it,
 ///    and behind the last key the interface's cipher word, which `wifi_softap_stop` writes before the
 ///    keys (`hal_crypto_disable`), with the same value.
 fn expected(vendor: &[Step]) -> Vec<Step> {
@@ -133,13 +135,55 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     };
     let (key, rule): (Vec<Step>, Vec<Step>) = vendor.iter().copied().partition(of_the_key);
     let mut ours = rule;
+    ours.extend(without_bssid(&ours, VifRole::AccessPoint));
     ours.extend(key_end::expected(&key, CIPHER));
     ours
 }
 
+/// What ours adds behind `rule`, the vendor's steps by which the rule of the interface of `role` ends: the words of its
+/// BSSID are zeros, as a start finds them, where the vendor leaves the last one. The high word keeps
+/// what the rule's end left in its other bits. SOURCE: the owner's word, 2026-12-27.
+pub(super) fn without_bssid(rule: &[Step], role: VifRole) -> Vec<Step> {
+    // The station's bank is the first and the access point's the second.
+    let (low, high) = match role {
+        VifRole::Station => (offset!(bssid_low::OFFSET), offset!(bssid_high::OFFSET)),
+        VifRole::AccessPoint => (
+            offset!(bssid_low::OFFSET + bssid_low::STRIDE),
+            offset!(bssid_high::OFFSET + bssid_high::STRIDE),
+        ),
+    };
+    let left = rule.iter().rev().find_map(|step| match step {
+        Step::Access(access)
+            if access.region == words::REGION
+                && access.offset == high
+                && access.direction == Direction::Write =>
+        {
+            Some(*access)
+        }
+        _ => None,
+    });
+    let Some(left) = left else {
+        // The vendor closed no match: nothing of ours can be told.
+        return Vec::new();
+    };
+    let write = |offset, value| Access {
+        offset,
+        value,
+        ..left
+    };
+    vec![
+        Step::Access(write(low, 0)),
+        Step::Access(Access {
+            direction: Direction::Read,
+            ..left
+        }),
+        Step::Access(write(high, left.value & !bssid_high::BSSID_HIGH_MASK)),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
-    use oer_portable_machine_model::{Access, Direction, Width};
+    use oer_portable_machine_model::Width;
 
     use super::*;
 
