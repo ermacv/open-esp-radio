@@ -128,8 +128,8 @@ pub struct IrqSignal<E: SignalExecutor, M: Member> {
 pub struct ForeignContext;
 
 /// The waker of a poll names no task the signal's executor polls now: the
-/// future runs under another executor's waker or none (`Waker::noop`).
-/// [`IrqSignal`]'s polls report it as [`ForeignContext`].
+/// future runs under another executor's waker, a combinator's own, or none (`Waker::noop`).
+/// [`IrqSignal::poll_take`] asks again then.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ForeignTask;
 
@@ -230,56 +230,33 @@ impl<E: SignalExecutor, M: Member> IrqSignal<E, M> {
         self.core.debug_release(word(facts));
     }
 
-    /// Register the polling task, then take facts; pending while none
-    /// exist. The first poll links the signal into its executor's list.
+    /// Take the facts, or register the polling task and wait for one. The first poll links the
+    /// signal into its executor's list.
     ///
-    /// # Errors
-    /// The caller runs outside the signal's executor, or `cx`'s waker names
-    /// no task that executor polls now ([`ForeignTask`]), or executor-owned
-    /// state is already borrowed; facts stay raised.
-    pub fn poll_take(&'static self, cx: &mut Context<'_>) -> Poll<Result<Set<M>, ForeignContext>> {
-        let (token, task) = match context_task::<E>(cx) {
-            Ok(found) => found,
-            Err(e) => return Poll::Ready(Err(e)),
+    /// A poll that names no task of the signal's executor cannot be registered, by the waker of a
+    /// combinator that has its own, or outside the executor. It takes the facts where it may,
+    /// and with none it wakes itself at once and asks again: such a wait ends, but it costs a poll
+    /// in each round. It never waits in silence.
+    pub fn poll_take(&'static self, cx: &mut Context<'_>) -> Poll<Set<M>> {
+        let polled = match context_task::<E>(cx) {
+            Ok((token, task)) => self
+                .core
+                .poll_take(task, E::list(), &token.0)
+                .map(|taken| taken.map(facts).map_err(|_| ForeignContext)),
+            Err(ForeignContext) => Poll::Ready(self.take()),
         };
-        self.core
-            .poll_take(task, E::list(), &token.0)
-            .map(|result| result.map(facts).map_err(|_| ForeignContext))
-    }
-
-    /// Register the polling task, then report pending facts without taking
-    /// them. The first poll links the signal into its executor's list.
-    ///
-    /// # Errors
-    /// As [`poll_take`](Self::poll_take).
-    pub fn poll_pending(&'static self, cx: &mut Context<'_>) -> Poll<Result<(), ForeignContext>> {
-        let (token, task) = match context_task::<E>(cx) {
-            Ok(found) => found,
-            Err(e) => return Poll::Ready(Err(e)),
-        };
-        self.core
-            .poll_pending(task, E::list(), &token.0)
-            .map(|result| result.map_err(|_| ForeignContext))
-    }
-
-    /// Register the polling task and leave raised facts to
-    /// [`service`](Self::service), which wakes it for them. The first poll
-    /// links the signal into its executor's list.
-    ///
-    /// # Errors
-    /// As [`poll_take`](Self::poll_take).
-    pub fn poll_register(&'static self, cx: &mut Context<'_>) -> Result<(), ForeignContext> {
-        let (token, task) = context_task::<E>(cx)?;
-        self.core
-            .poll_register(task, E::list(), &token.0)
-            .map_err(|_| ForeignContext)
+        match polled {
+            Poll::Ready(Ok(facts)) if !facts.is_empty() => Poll::Ready(facts),
+            Poll::Ready(_) => {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+            Poll::Pending => Poll::Pending,
+        }
     }
 
     /// Wait for facts.
-    ///
-    /// # Errors
-    /// The executor context is unavailable, including a nested state borrow.
-    pub async fn wait(&'static self) -> Result<Set<M>, ForeignContext> {
+    pub async fn wait(&'static self) -> Set<M> {
         core::future::poll_fn(|cx| self.poll_take(cx)).await
     }
 

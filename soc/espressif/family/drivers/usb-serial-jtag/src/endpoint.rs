@@ -99,7 +99,9 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
                 self.came = self.came | events;
                 Poll::Ready(())
             }
-            Err(_) => elsewhere(cx),
+            // Outside the signal's executor nothing can be taken: a combinator with a waker of
+            // its own runs on it all the same, and the endpoint is not `Send`.
+            Err(_) => again(cx),
         })
         .await;
     }
@@ -114,8 +116,7 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
                     return Poll::Ready(came);
                 }
                 match self.signal.poll_take(cx) {
-                    Poll::Ready(Ok(events)) => self.came = self.came | events,
-                    Poll::Ready(Err(_)) => return elsewhere(cx),
+                    Poll::Ready(events) => self.came = self.came | events,
                     Poll::Pending => return Poll::Pending,
                 }
             }
@@ -236,16 +237,6 @@ impl<'d, E: SignalExecutor, P: Placement> Endpoint<'d, E, P> {
         }
         length
     }
-}
-
-/// A poll outside the signal's executor, where the signal can neither be read nor
-/// name who is to be woken. The task is woken at once and asks again, as a timer's
-/// does. It does not spin on a level above the application's: the chip's endpoint is
-/// not `Send`, and what goes to a level's task or to another hart is. What is left is
-/// a combinator with a waker of its own on the endpoint's own executor, whose next
-/// poll by its task registers.
-fn elsewhere<T>(cx: &Context<'_>) -> Poll<T> {
-    again(cx)
 }
 
 /// The task is polled again in its executor's next round.

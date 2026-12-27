@@ -32,12 +32,12 @@ fn held_facts_survive_service_and_unrelated_wakes_until_release() {
     signal.raise(ONE);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(ONE)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(ONE));
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
     signal.debug_release(TWO);
     signal.service();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 2);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(TWO)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(TWO));
     assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
 }
 
@@ -145,7 +145,7 @@ fn raised_facts_coalesce_into_one_pend_and_one_wake() {
     assert_eq!(signal.has_pending(), Ok(true));
     service::<TestExecutor>();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(ONE | TWO)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(ONE | TWO));
     assert_eq!(signal.has_pending(), Ok(false));
     // Without facts the executor wakes nobody.
     service::<TestExecutor>();
@@ -165,7 +165,7 @@ fn a_fact_raised_while_the_executor_walks_its_signals_is_not_lost() {
     service::<TestExecutor>();
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
     assert_eq!(pends() - before, 0);
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Ok(ONE | THREE)));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(ONE | THREE));
 }
 
 #[test]
@@ -201,17 +201,17 @@ fn outside_its_executor_a_signal_only_raises() {
     let signal = signal();
     let (counting, waker) = counting(None);
     RUNNING.with(|running| running.set(false));
-    assert_eq!(
-        signal.poll_take(&mut Context::from_waker(&waker)),
-        Poll::Ready(Err(ForeignContext))
-    );
+    let mut cx = Context::from_waker(&waker);
+    assert_eq!(signal.poll_take(&mut cx), Poll::Pending);
+    assert_eq!(counting.wakes.load(Ordering::Relaxed), 1, "it asks again");
     assert!(signal.raise(ONE));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Pending, "facts stay");
     assert_eq!(signal.take(), Err(ForeignContext));
     service::<TestExecutor>();
+    assert_eq!(counting.wakes.load(Ordering::Relaxed), 2, "no task of it");
     RUNNING.with(|running| running.set(true));
-    assert_eq!(counting.wakes.load(Ordering::Relaxed), 0);
     // The fact waited for the executor's context.
-    assert_eq!(signal.take(), Ok(ONE));
+    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(ONE));
 }
 
 #[test]
@@ -223,29 +223,7 @@ fn the_host_executor_wakes_at_the_raise() {
     assert!(wait.as_mut().poll(&mut cx).is_pending());
     signal.raise(ONE);
     assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(Ok(ONE)));
-}
-
-#[test]
-fn a_pending_poll_leaves_the_facts_for_the_take() {
-    let signal = signal();
-    let (counting, waker) = counting(None);
-    let mut cx = Context::from_waker(&waker);
-    assert_eq!(signal.poll_pending(&mut cx), Poll::Pending);
-    signal.raise(TWO);
-    service::<TestExecutor>();
-    assert_eq!(counting.wakes.load(Ordering::Relaxed), 1);
-    // Ready until the task takes the fact, however often it polls.
-    assert_eq!(signal.poll_pending(&mut cx), Poll::Ready(Ok(())));
-    assert_eq!(signal.poll_pending(&mut cx), Poll::Ready(Ok(())));
-    assert_eq!(signal.take(), Ok(TWO));
-    assert_eq!(signal.poll_pending(&mut cx), Poll::Pending);
-    RUNNING.with(|running| running.set(false));
-    assert_eq!(
-        signal.poll_pending(&mut cx),
-        Poll::Ready(Err(ForeignContext))
-    );
-    RUNNING.with(|running| running.set(true));
+    assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(ONE));
 }
 
 #[test]
@@ -319,7 +297,7 @@ fn each_new_fact_pends_once_and_duplicates_do_not_pend() {
 }
 
 #[test]
-fn a_waker_of_no_task_is_refused_without_registering() {
+fn a_wait_under_the_waker_of_no_task_asks_again_and_ends_with_the_fact() {
     enum Refusing {}
     std::thread_local! {
         static REFUSING_LIST: &'static SignalList<host::HostTask, Refusing> = Box::leak(Box::new(SignalList::new()));
@@ -356,18 +334,20 @@ fn a_waker_of_no_task_is_refused_without_registering() {
         }
     }
     let signal = Box::leak(Box::new(IrqSignal::<Refusing, Fact>::for_host_test()));
-    let mut cx = Context::from_waker(Waker::noop());
-    assert_eq!(signal.poll_take(&mut cx), Poll::Ready(Err(ForeignContext)));
-    assert_eq!(
-        signal.poll_pending(&mut cx),
-        Poll::Ready(Err(ForeignContext))
-    );
+    let (counting, waker) = counting(None);
+    let mut cx = Context::from_waker(&waker);
+    let mut wait = pin!(signal.wait());
+    for polls in 1..=3 {
+        assert!(wait.as_mut().poll(&mut cx).is_pending());
+        assert_eq!(counting.wakes.load(Ordering::Relaxed), polls);
+    }
     signal.raise(ONE);
     // Never linked: the executor's walk neither finds nor wakes it, and the
-    // fact stays for a take.
+    // fact stays for the poll that asks again.
     service::<Refusing>();
     assert_eq!(WAKES.with(Cell::get), 0);
-    assert_eq!(signal.take(), Ok(ONE));
+    assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(ONE));
+    assert_eq!(counting.wakes.load(Ordering::Relaxed), 3);
 }
 
 #[test]

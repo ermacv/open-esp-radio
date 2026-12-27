@@ -283,7 +283,7 @@ mod thread_signals {
     impl Future for Waits<'_> {
         type Output = ();
         fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-            if let Poll::Ready(Ok(facts)) = SIGNAL.with(|signal| signal.poll_take(cx)) {
+            if let Poll::Ready(facts) = SIGNAL.with(|signal| signal.poll_take(cx)) {
                 self.0.set(self.0.get() | facts);
             }
             Poll::Pending
@@ -295,9 +295,9 @@ mod thread_signals {
     /// it.
     #[derive(Default)]
     pub(super) struct Seized {
-        pub(super) own: Option<Poll<Result<Set<Fact>, ForeignContext>>>,
+        pub(super) own: Option<Poll<Set<Fact>>>,
         pub(super) take: Option<Result<Set<Fact>, ForeignContext>>,
-        pub(super) poll_take: Option<Poll<Result<Set<Fact>, ForeignContext>>>,
+        pub(super) poll_take: Option<Poll<Set<Fact>>>,
     }
 
     /// A task whose poll a hardware interrupt at `level` preempts, which
@@ -367,20 +367,21 @@ fn a_hardware_interrupt_that_preempts_a_thread_executor_task_is_refused_its_sign
     marks().mark(TaskIndex::constant::<0>());
     // The task registers with the signal; the interrupt that preempts its
     // poll runs while the executor's context stays entered beneath it, and
-    // gets no context: the task's half of the signal is never aliased.
-    assert!(!run_round(&mut roots));
+    // gets no context: the task's half of the signal is never aliased. Its poll has the task
+    // polled again.
+    assert!(run_round(&mut roots));
     {
         let seized = seized.borrow();
         assert_eq!(seized.own, Some(Poll::Pending));
         assert_eq!(seized.take, Some(Err(ForeignContext)));
-        assert_eq!(seized.poll_take, Some(Poll::Ready(Err(ForeignContext))));
+        assert_eq!(seized.poll_take, Some(Poll::Pending));
     }
     // A fact raised now reaches the task in its own context, untouched by
     // the interrupt that preempts it again.
     assert!(PREEMPTED_SIGNAL.with(|signal| signal.raise(Fact::One.set())));
-    assert!(!run_round(&mut roots));
+    assert!(run_round(&mut roots));
     let seized = seized.borrow();
-    assert_eq!(seized.own, Some(Poll::Ready(Ok(Fact::One.set()))));
+    assert_eq!(seized.own, Some(Poll::Ready(Fact::One.set())));
     assert_eq!(seized.take, Some(Err(ForeignContext)));
 }
 

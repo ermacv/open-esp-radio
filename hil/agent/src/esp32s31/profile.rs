@@ -80,11 +80,8 @@ impl<I: Entry<Byte: LineByte<0>>, const N: usize> Service for Sampler<'_, I, N> 
 
     fn poll_ticks(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         while !self.sampler.is_due() {
-            // One that is refused is polled by another executor than the handler's: nothing
-            // would wake it.
-            match self.signal.poll_take(cx) {
-                Poll::Ready(Ok(_)) => {}
-                Poll::Ready(Err(_)) | Poll::Pending => return Poll::Pending,
+            if self.signal.poll_take(cx).is_pending() {
+                return Poll::Pending;
             }
         }
         Poll::Ready(())
