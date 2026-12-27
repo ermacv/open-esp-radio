@@ -291,6 +291,22 @@ enum CurveEngine {
     Holds(Vec<Completion<ResponderAsker>>),
 }
 
+/// What the network says of its country, whose channels are 1 and 6.
+static COUNTRY: BssCountry = {
+    let [one, six] = [channel_of(1), channel_of(6)];
+    match BssChannel::<ModelCaps>::all(&TEST_DOMAIN, &ADVERTISEMENT, [one, six]) {
+        Ok(channels) => BssChannel::country(&channels),
+        Err(_) => panic!("the domain permits them"),
+    }
+};
+
+const fn channel_of(number: u8) -> Channel {
+    match Channel::ghz2_4(number, ChannelWidth::Mhz20) {
+        Ok(channel) => channel,
+        Err(_) => panic!("a channel"),
+    }
+}
+
 const fn config() -> ApConfig<ModelCaps> {
     ApConfig {
         address: match IndividualAddress::new(Eui48::new(AP)) {
@@ -298,6 +314,7 @@ const fn config() -> ApConfig<ModelCaps> {
             None => panic!("an individual address"),
         },
         advertisement: ADVERTISEMENT,
+        country: &COUNTRY,
         edca: match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
             Some(edca) => edca,
             None => panic!("the port contends by the standard's set"),

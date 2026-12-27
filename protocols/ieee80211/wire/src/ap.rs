@@ -25,6 +25,8 @@ use crate::{
     block_ack::{BlockAckAction, parse_block_ack_action},
     ccmp::CCMP_HEADER_LEN,
     channel::{Band, Channel},
+    channel_switch::SupportedOperatingClasses,
+    country::BssCountry,
     data::{DataInterfaceRole, plan_data_encapsulation},
     ht::{
         HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_capability_ie_for_peer,
@@ -50,6 +52,7 @@ pub const AP_PEER_DISCONNECT_LEN: usize = MANAGEMENT_HEADER_LEN + 2;
 pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24
     + AP_ASSOCIATION_RESPONSE_BODY_LEN
     + TIMEOUT_INTERVAL_ELEMENT_LEN
+    + SupportedOperatingClasses::CAPACITY
     + crate::security::RSNXE_CAPACITY;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
@@ -712,6 +715,8 @@ pub struct ApAssociationResponse<'a> {
     pub answer: ApAssociationAnswer,
     pub sequence: SequenceNumber,
     pub channel: Channel,
+    /// Where the network may be.
+    pub country: &'a BssCountry,
     /// The peer's HT capabilities, which bound the ones it is told.
     pub peer_ht: Option<HtPeerCapabilities>,
     /// The BSS's data protection, which its Privacy bit says.
@@ -730,7 +735,10 @@ impl ApAssociationResponse<'_> {
     /// The elements go in the order of their frame's table, the vendor's own,
     /// WMM's, last. The ERP element is in neither table: it goes where the
     /// vendor's access point puts it. WMM's Parameter element answers the
-    /// request's Information element: a request without one gets none.
+    /// request's Information element: a request without one gets none. The Supported Operating Classes
+    /// element is in neither table too, and is asked of the frame all the same (IEEE Std 802.11-2024,
+    /// 10.22.3): it goes where the request has it, before the HT ones. A Country element is asked of
+    /// the beacon and the Probe Response alone.
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
     /// specified), 9.3.3.6, Table 9-35 (Association Response) and 9.3.3.8,
@@ -806,6 +814,7 @@ impl ApAssociationResponse<'_> {
                 &[]
             },
             comeback.as_ref().map_or(&[], <[u8; _]>::as_slice),
+            SupportedOperatingClasses::of(self.channel, self.country.classes()).as_bytes(),
             &ht_capability_ie_for_peer(self.advertisement.ht, self.channel, self.peer_ht),
             &ht_operation_ie(self.channel, self.protection.ht),
             self.elements.rsnxe(),

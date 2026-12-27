@@ -78,6 +78,7 @@ use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::data::{
     DataHeaderTemplate, DataInterfaceRole, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
     PeerQos, decapsulate_data_frames,
@@ -176,6 +177,8 @@ pub struct ApConfig<K> {
     pub address: IndividualAddress,
     /// What it advertises of its radio.
     pub advertisement: Advertisement,
+    /// Where its network may be: of the instance's channels ([`BssChannel::country`]).
+    pub country: &'static BssCountry,
     /// What its own frames contend by, and how long an MSDU of each access category lives.
     pub edca: SupportedEdca<K>,
     /// The application's numbers.
@@ -702,6 +705,7 @@ impl ResponseFacts {
             answer,
             sequence: UNNUMBERED,
             channel: self.channel.get(),
+            country: config.country,
             peer_ht: match format {
                 ClientFormat::NonHt => None,
                 ClientFormat::Ht(ht) => Some(ht),
@@ -1525,6 +1529,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
                 advertisement: config.advertisement,
                 ssid: self.ssid,
                 channel: air.channel,
+                country: config.country,
                 interval: air.interval,
                 dtim: self.dtim_period,
                 security: security.advertisement(),

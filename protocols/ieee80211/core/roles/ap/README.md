@@ -69,6 +69,12 @@ table, run through the public calls.
   matched a second time.
 - What a run needs is in the network it serves (`Life`, `Security`): no
   function asks whether there is a network, a PMK or a run.
+- The network says its country and its operating class on a channel of any width (`ApConfig::country`; IEEE Std
+  802.11-2024, 11.15.3.1, 10.22.3): a Country element in its beacons and Probe Responses, and a Supported
+  Operating Classes one there and in each association response. The country, its channels and its powers are
+  those of the instance's channel list (`BssChannel::country`), a constant where the list is one, and the
+  classes are global (Annex E, Table E-4). The class is that of the channel that the network is on, so
+  it changes as the network moves.
 - Every frame fits `AP_FRAME_CAPACITY` octets by the build, so its writer answers a
   length and nothing else.
 - A Message 3 that is not built (the engine stopped, or there is no group key

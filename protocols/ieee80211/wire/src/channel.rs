@@ -208,6 +208,11 @@ macro_rules! channel_table {
                 // Every array subscript is a constant, checked at compilation.
                 match self.0 { $(ChannelIndex::$index => &table[$slot],)+ }
             }
+
+            /// The same cell, to write it.
+            pub const fn select_mut<T>(self, table: &mut [T; Self::COUNT]) -> &mut T {
+                match self.0 { $(ChannelIndex::$index => &mut table[$slot],)+ }
+            }
         }
 
         const _: () = {

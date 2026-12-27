@@ -11,9 +11,9 @@
 //! Without a domain nothing is permitted.
 //!
 //! ```compile_fail,E0451
-//! # use oer_protocols_radio_regulatory::{Permitted, Initiate};
+//! # use oer_protocols_radio_regulatory::{Country, Permitted, Initiate};
 //! # fn make<C>(channel: C) -> Permitted<C> {
-//! Permitted { channel, ceiling: Mbm(2000), initiate: Initiate::Allowed, indoor_only: false }
+//! Permitted { channel, country: Country::new(*b"DE").unwrap(), ceiling: Mbm(2000), initiate: Initiate::Allowed, indoor_only: false }
 //! # }
 //! ```
 
@@ -247,6 +247,7 @@ impl RegulatoryDomain {
         };
         Ok(Permitted {
             channel,
+            country: self.country,
             ceiling,
             initiate,
             indoor_only: flags.includes(RuleFlag::NoOutdoor.set()),
@@ -321,6 +322,7 @@ pub enum Refused {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Permitted<C> {
     channel: C,
+    country: Country,
     ceiling: Mbm,
     initiate: Initiate,
     indoor_only: bool,
@@ -330,6 +332,11 @@ impl<C: Copy> Permitted<C> {
     /// The channel.
     pub const fn channel(&self) -> C {
         self.channel
+    }
+
+    /// The country that permits it.
+    pub const fn country(&self) -> Country {
+        self.country
     }
 
     /// Whether the radio may start a transmission on it.

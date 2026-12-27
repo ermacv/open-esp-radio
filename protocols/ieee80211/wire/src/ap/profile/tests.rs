@@ -155,6 +155,7 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
         answer: ApAssociationAnswer::Accepted(crate::management::AssociationId::new(1).unwrap()),
         sequence: crate::sequence::seq(0),
         channel: bss.channel.get(),
+        country: bss.country,
         peer_ht: None,
         security: LinkProtection::Ccmp,
         elements: crate::security::BssSecurityElements::OPEN,
