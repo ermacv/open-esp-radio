@@ -63,7 +63,9 @@ impl EventSink<ServiceEvent> for Turns {
 fn a_receive_load_lends_every_frame_and_counts_its_turns() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
-        let (mut pool, brand) = claim(right, memory);
+        let (pool, brand) = claim(right, memory);
+        let (pool, [group]) = pool.groups([CREDIT]);
+        let mut pool = pool.plain();
         pool.loans().pool(CREDIT + 2, 2).unwrap();
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -98,7 +100,6 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
             RECEIVED,
             WirePort,
         > = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        let group = service.group(CREDIT).unwrap();
         let lanes: &mut LendingLanes<'_, '_, _, SIZE, DEPTH, RECEIVED, CREDIT, WireHeld> =
             LendingLanes::place(Box::leak(Box::new_uninit()));
         let mut socket = service

@@ -211,9 +211,8 @@ fn a_count_that_is_off_hears_nothing_and_changes_nothing() {
 
 #[test]
 fn a_refusal_for_credit_counts_the_loans_then_out() {
-    run(interface(OUR_IP, 24, None), |stack| {
+    run_with_group(interface(OUR_IP, 24, None), 4, |stack, group| {
         stack.pool().loans().pool(4, 1).unwrap();
-        let group = stack.pool().group(4).unwrap();
         let _socket = stack.open_lending(9, best_effort(), group, 1).unwrap();
         for data in [b"first", b"secnd"] {
             stack

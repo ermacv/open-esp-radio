@@ -22,8 +22,8 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_frame, at, interface};
 use crate::{
-    BlockStorage, Brand, Claimed, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
-    ConnectionStorage, Connections, End, Ending, Interface, LocalNetwork, NetworkClaim,
+    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
+    ConnectionStorage, Connections, CoreBrand, End, Ending, Interface, LocalNetwork, NetworkClaim,
     NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent, WindowBlocks,
     claim_with_tcp, with_local_network,
 };
@@ -86,13 +86,19 @@ pub const fn terms() -> TcpTerms {
 /// The memory of one brand: its pool, the right to its core, and its table.
 pub fn claims<'t, B: Brand + 't>(
     right: NetworkClaim<B>,
-) -> (Claimed<'static, B, SIZE, POOL>, Table<'t, B>) {
+) -> (
+    (crate::Pool<'static, B, SIZE, POOL>, CoreBrand<B>),
+    Table<'t, B>,
+) {
     claims_of::<_, SEGMENTS>(right)
 }
 
 fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
     right: NetworkClaim<B>,
-) -> (Claimed<'static, B, SIZE, POOL>, Table<'t, B>) {
+) -> (
+    (crate::Pool<'static, B, SIZE, POOL>, CoreBrand<B>),
+    Table<'t, B>,
+) {
     let blocks = std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
         ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));

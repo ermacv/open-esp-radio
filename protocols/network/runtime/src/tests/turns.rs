@@ -45,6 +45,7 @@ fn flow<'n, B: Brand + 'n>(
 ) {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, FLOW_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let interface = Interface::new(
@@ -491,6 +492,7 @@ fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, FLOW_BLOCKS>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let pool = pool.plain();
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::new(

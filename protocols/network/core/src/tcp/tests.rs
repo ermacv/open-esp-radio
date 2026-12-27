@@ -37,7 +37,7 @@ pub fn pool<B: Brand, const SIZE: usize, const N: usize>(
     right: NetworkClaim<B>,
 ) -> Pool<'static, B, SIZE, N> {
     let storage = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
-    claim(right, storage).0
+    claim(right, storage).0.plain()
 }
 
 /// SplitMix64, by its published constants.

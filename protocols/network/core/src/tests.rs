@@ -15,10 +15,10 @@ use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
 use crate::{
-    Block, BlockStorage, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, GROUPS, Group,
-    GroupsFull, Interface, Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent,
-    NetworkClaim, NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength,
-    Remote, SendRefusal, Unsent, claim, with_local_network,
+    Block, BlockStorage, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, Group, Interface,
+    Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim, NetworkOwner,
+    NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal, Unsent,
+    claim, with_local_network,
 };
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, Class, FramePort, Lent, More, Priority, Slot, Way,
@@ -261,22 +261,38 @@ fn best_effort() -> Dscp {
 
 /// The pool and the core's right of `right`'s brand, over storage of its own.
 fn claimed<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
-    claim(
+    let (pool, brand, []) = grouped(right, []);
+    (pool, brand)
+}
+
+/// [`claimed`], with a group for each of `limits`.
+fn grouped<B: Brand, const NAMED: usize>(
+    right: NetworkClaim<B>,
+    limits: [usize; NAMED],
+) -> (Blocks<B>, CoreBrand<B>, [Group<B>; NAMED]) {
+    let (pool, brand) = claim(
         right,
         std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, BLOCKS>::uninit())),
-    )
+    );
+    let (pool, groups) = pool.groups(limits);
+    (pool.plain(), brand, groups)
 }
 
 /// A world of one owner, of a brand of its own, on `interface`.
 fn run(interface: Interface, test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'n>>)) {
+    run_with_group(interface, 0, |stack, _| test(stack));
+}
+
+/// [`run`], with a group of at most `limit` blocks.
+fn run_with_group(
+    interface: Interface,
+    limit: usize,
+    test: impl for<'n> FnOnce(&mut Stack<LocalNetwork<'n>>, Group<LocalNetwork<'n>>),
+) {
     with_local_network(|right| {
-        let (pool, brand) = claimed(right);
-        test(&mut NetworkOwner::new(
-            brand,
-            interface,
-            pool,
-            Port::default(),
-        ));
+        let (pool, brand, [group]) = grouped(right, [limit]);
+        let mut stack = NetworkOwner::new(brand, interface, pool, Port::default());
+        test(&mut stack, group);
     });
 }
 
@@ -1340,9 +1356,8 @@ fn received_datagrams_are_refused_with_a_counted_reason() {
 /// its socket, or room below its group's limit.
 #[test]
 fn a_datagram_without_a_block_says_what_it_lacked() {
-    world!(|stack| {
+    run_with_group(interface(OUR_IP, 24, None), 1, |stack, group| {
         let mut dropped = Dropped::default();
-        let group = stack.pool().group(1).unwrap();
         let _socket = stack.open_in(5000, best_effort(), group).unwrap();
         for _ in 0..2 {
             stack.input(at(0), &udp_frame(7, 5000, b"x"), &mut dropped);
@@ -1617,8 +1632,7 @@ fn work_the_port_took_cannot_be_evicted() {
 #[test]
 fn a_group_counts_a_block_until_the_pool_has_it_back() {
     with_local_network(|right| {
-        let (mut pool, _) = claimed(right);
-        let group = pool.group(1).unwrap();
+        let (mut pool, _, [group]) = grouped(right, [1]);
         let block = pool.take_as(group).unwrap();
         assert_eq!(block.group(), group);
         assert_eq!(pool.held(group), 1);
@@ -1636,26 +1650,34 @@ fn a_group_counts_a_block_until_the_pool_has_it_back() {
 #[test]
 fn the_heaviest_group_is_found_with_no_socket_in_it() {
     with_local_network(|right| {
-        let (mut pool, _) = claimed(right);
+        let (mut pool, _, [first, second]) = grouped(right, [usize::MAX; 2]);
         assert!(pool.heaviest().is_none(), "nothing is out");
-        let first = pool.group(usize::MAX).unwrap();
-        let second = pool.group(usize::MAX).unwrap();
+        let _unnamed = pool.take().unwrap();
         let _one = pool.take_as(first).unwrap();
+        assert_eq!(pool.heaviest(), Some((first, 1)), "a named one of the two");
         let _two = pool.take_as(second).unwrap();
         let _three = pool.take_as(second).unwrap();
         assert_eq!(pool.heaviest(), Some((second, 2)));
     });
 }
 
+/// Each of the most groups a pool has bounds itself alone, and not one of the two that every pool
+/// has.
 #[test]
-fn a_pool_keeps_as_many_groups_as_it_can() {
+fn each_group_of_a_full_pool_has_its_own_limit() {
     with_local_network(|right| {
-        let (mut pool, _) = claimed(right);
-        // Two are every pool's: the shared one and the streams'.
-        for _ in 2..GROUPS {
-            pool.group(1).unwrap();
+        let (mut pool, _, groups) = grouped(right, [1, 2, 3, 4, 5, 6]);
+        for (group, limit) in groups.into_iter().zip(1..) {
+            assert_eq!((pool.below_limit(group), pool.held(group)), (limit, 0));
+            let block = pool.take_as(group).unwrap();
+            assert_eq!(pool.below_limit(group), limit - 1);
+            drop(block);
         }
-        assert_eq!(pool.group(1), Err(GroupsFull));
+        pool.take_home();
+        assert_eq!(pool.outstanding(), 0);
+        for free in [Group::shared(), Group::streams()] {
+            assert_eq!(pool.below_limit(free), usize::MAX);
+        }
     });
 }
 
@@ -1708,12 +1730,8 @@ impl<B: core::fmt::Debug> Ledger<B> {
 /// the test's own ledger after each step.
 fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
     const LIMITS: [usize; 3] = [usize::MAX, 2, 3];
-    let (mut pool, brand) = claimed(right);
-    let groups = [
-        Group::shared(),
-        pool.group(LIMITS[1]).unwrap(),
-        pool.group(LIMITS[2]).unwrap(),
-    ];
+    let (pool, brand, [first, second]) = grouped(right, [LIMITS[1], LIMITS[2]]);
+    let groups = [Group::shared(), first, second];
     let of_socket = [1, 2];
     let local = interface(OUR_IP, 24, None);
     let mut stack: Stack<B> = NetworkOwner::new(brand, local, pool, Port::default());

@@ -97,7 +97,9 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     crate::boundary::Sender<'n, (), 1>,
 ) {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
-    let (mut pool, brand) = claim(right, memory);
+    let (pool, brand) = claim(right, memory);
+    let (pool, [group]) = pool.groups([2]);
+    let mut pool = pool.plain();
     pool.loans().pool(buffers, reserve).unwrap();
     let interface = Interface::new(
         Eui48::new(LOCAL),
@@ -124,7 +126,6 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
         .bind(COPYING, Dscp::default(), Group::shared(), storage::<B>())
         .ok()
         .unwrap();
-    let group = service.group(2).unwrap();
     let lending = service
         .bind_lending::<1>(LENDING, Dscp::default(), group, lending_storage::<B>())
         .ok()
@@ -383,7 +384,8 @@ fn a_late_return_reaches_the_next_service() {
 fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
-        let (mut pool, brand) = claim(right, memory);
+        let (pool, brand) = claim(right, memory);
+        let mut pool = pool.plain();
         pool.loans().pool(2, 1).unwrap();
         let interface = Interface::new(
             Eui48::new(LOCAL),

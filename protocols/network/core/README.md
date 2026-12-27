@@ -287,9 +287,10 @@ empty, so a core without them holds nothing of TCP.
 The composition owns the memory, a `ConnectionStorage`, whose type has every number:
 places, blocks, cells and the rest, checked when it is built. `claim_with_tcp` gives it
 to a brand together with the pool's blocks, by the brand's one right: so a brand has one
-table, as it has one pool, through every core that takes them. It gives back the pool as
-new (`NewPool`: every block is home, so it keeps what the streams need without a
-refusal), the table
+table, as it has one pool, through every core that takes them. As `claim`, it gives the pool as
+new (`NewPool`): every block is home, so it keeps what the streams need without a
+refusal, and its groups are named here once, whose number is checked when it is built. With it
+come the table
 and `Holds`, the proof of its numbers. The table's type has none of them, so tables of
 any sizes share one copy of the code. An image whose networks differ in having TCP
 gives them one type too: the one without has the table of `NoConnections`, the least

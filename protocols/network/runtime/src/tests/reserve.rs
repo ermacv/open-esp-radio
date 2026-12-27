@@ -52,6 +52,8 @@ struct Three<'n, B> {
 fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three<'n, B> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let (pool, groups) = pool.groups(limits);
+    let pool = pool.plain();
     let interface = Interface::new(
         Eui48::new(LOCAL),
         Ipv4::new(
@@ -71,7 +73,6 @@ fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three
         .bind(5000, dscp, Group::shared(), storage::<B>())
         .ok()
         .unwrap();
-    let groups = limits.map(|limit| service.group(limit).unwrap());
     let first = service
         .bind(5001, dscp, groups[0], storage::<B>())
         .ok()

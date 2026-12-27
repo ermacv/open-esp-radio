@@ -16,9 +16,9 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
-    Eviction, Grant, Group, GroupsFull, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
-    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Retired,
-    Serves, SocketId, Streams, Unsent,
+    Eviction, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner,
+    NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Retired, Serves, SocketId,
+    Streams, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -939,14 +939,6 @@ impl<
         } else {
             Returned::Taken
         }
-    }
-
-    /// A new group of at most `limit` blocks.
-    ///
-    /// # Errors
-    /// [`GroupsFull`].
-    pub fn group(&mut self, limit: usize) -> Result<Group<B>, GroupsFull> {
-        self.owner.pool().group(limit)
     }
 
     /// Open a socket on `port`, and give the application its end: a socket
