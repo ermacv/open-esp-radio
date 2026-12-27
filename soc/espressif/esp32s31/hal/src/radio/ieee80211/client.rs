@@ -534,12 +534,18 @@ pub type MacAtRest<M = Chip> = RadioAccess<M, Off<<M as MacPlacement>::Mac>>;
 
 impl<M: MacPlacement> From<UnresetMac<M>> for MacAtRest<M> {
     fn from(mac: UnresetMac<M>) -> Self {
+        let mut mac = mac;
+        mac.power_interrupts.enable_station_tbtt_interrupt();
+        super::registers::measure::opened(mac.power_interrupts.seen());
         mac.bring(Unreset::off)
     }
 }
 
 impl<M: MacPlacement> From<ResetMac<M>> for MacAtRest<M> {
     fn from(mac: ResetMac<M>) -> Self {
+        let mut mac = mac;
+        mac.power_interrupts.enable_station_tbtt_interrupt();
+        super::registers::measure::opened(mac.power_interrupts.seen());
         mac.bring(AtReset::off)
     }
 }

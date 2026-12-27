@@ -299,7 +299,13 @@ struct Observing {
 
 impl service::Observer for Observing {
     fn ask_start(&mut self, _: service::AskStart) -> service::Started {
-        self.started
+        let (ups, bank) =
+            oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::measure::read();
+        service::Started {
+            ups,
+            bank,
+            ..self.started
+        }
     }
 }
 
@@ -378,6 +384,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let started = {
         let (words, bus) = chip.radio.observe_power();
         service::Started {
+            ups: 0,
+            bank: [[0; 3]; 8],
             modem_conf: words.hp_sys_clkrst_modem_conf,
             clk_conf1: match bus {
                 ModemBus::Open { words, .. } => Some(words.syscon_clk_conf1),

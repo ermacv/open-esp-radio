@@ -767,6 +767,10 @@ pub struct Started {
     /// `MODEM_SYSCON.CLK_CONF1`: the gates of the MAC and the baseband; none where the modem's bus
     /// is closed, and nothing behind it was read.
     pub clk_conf1: Option<u32>,
+    /// MEASURE
+    pub ups: u32,
+    /// MEASURE: before the closing, behind it, behind the opening at rest.
+    pub bank: [[u32; 3]; 8],
 }
 
 /// End the program in the middle of a stream: the answer goes behind so many whole frames more, and

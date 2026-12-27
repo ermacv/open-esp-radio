@@ -129,6 +129,31 @@ impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
         Self { enable, events }
     }
 
+    /// MEASURE: the enable word as it stands.
+    pub(crate) fn seen(&self) -> u32 {
+        use modem_pwr::dictionaries::EventEnable::Enabled;
+        let word = self.enable.read_enable();
+        // Every bit of the word, in the places that the model gives them.
+        let mut seen =
+            (word.bits_8_16_opaque().get() << 8) | (word.bits_20_31_opaque().get() << 20);
+        for (at, set) in [
+            (0, word.tbtt_3() == Enabled),
+            (1, word.tbtt_2() == Enabled),
+            (2, word.tbtt_1() == Enabled),
+            (3, word.tbtt_0() == Enabled),
+            (4, word.tsf_timer_3() == Enabled),
+            (5, word.tsf_timer_2() == Enabled),
+            (6, word.tsf_timer_1() == Enabled),
+            (7, word.tsf_timer_0() == Enabled),
+            (17, word.beacon_filter_wake() == Enabled),
+            (18, word.bit_18_opaque()),
+            (19, word.beacon_miss() == Enabled),
+        ] {
+            seen |= u32::from(set) << at;
+        }
+        seen
+    }
+
     /// Mask every WDEVPWR cause without acknowledging one.
     ///
     /// Publishes the all-zero ENABLE image, then orders the write. A

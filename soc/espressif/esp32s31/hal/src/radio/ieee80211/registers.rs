@@ -533,7 +533,9 @@ impl<M: MacPlacement> RadioAccess<M, Off<M::Mac>> {
         powered: &WifiPowered<'_, M::Radio>,
     ) -> RadioAccess<M, Unreset<M::Mac>> {
         let mut access = self.bring(|mac| mac.clocked(powered));
+        let before = access.power_interrupts.seen();
         access.power_interrupts.mask_all_power_interrupts();
+        measure::up(before, access.power_interrupts.seen());
         access
     }
 }
@@ -592,3 +594,30 @@ pub use tsf::{
     AccessPointTsf, AccessPointTsfInstant, StaTbttInterval, StaTbttLead, StaTbttLeads,
     StaTbttSchedule, StationTsf, StationTsfInstant,
 };
+
+/// MEASURE: the bank's enable word at each coming up, and behind its opening at rest.
+pub mod measure {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    const N: usize = 8;
+    static UPS: AtomicU32 = AtomicU32::new(0);
+    static SEEN: [[AtomicU32; 3]; N] = [const { [const { AtomicU32::new(0xdead_beef) }; 3] }; N];
+    fn put(up: u32, column: usize, word: u32) {
+        if let Some(row) = SEEN.get(up as usize) {
+            row[column].store(word, Ordering::SeqCst);
+        }
+    }
+    pub(crate) fn up(before: u32, after: u32) {
+        let up = UPS.fetch_add(1, Ordering::SeqCst);
+        put(up, 0, before);
+        put(up, 1, after);
+    }
+    pub(crate) fn opened(word: u32) {
+        put(UPS.load(Ordering::SeqCst).wrapping_sub(1), 2, word);
+    }
+    pub fn read() -> (u32, [[u32; 3]; N]) {
+        (
+            UPS.load(Ordering::SeqCst),
+            core::array::from_fn(|i| core::array::from_fn(|j| SEEN[i][j].load(Ordering::SeqCst))),
+        )
+    }
+}

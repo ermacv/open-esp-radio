@@ -1355,7 +1355,13 @@ fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
     every_way(cx, 0, "first-run")?;
     all_stop(cx)?;
     meet(cx, Protection::Open)?;
-    every_way(cx, 0, "second-run")
+    every_way(cx, 0, "second-run")?;
+    for role in boards() {
+        let seen = cx.device(role)?.call(AskStart {}, STEP)?;
+        println!("BANK {role}: ups {} {:08x?}", seen.ups, seen.bank);
+        keep(cx, role, "bank", &seen);
+    }
+    Ok(())
 }
 
 /// Every board's radio stopped, everything home.
