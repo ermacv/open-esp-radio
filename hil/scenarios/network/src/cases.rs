@@ -4,8 +4,8 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
-    Arrival, Brand, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, Ending, Progress,
-    Read, Remote, SocketId, WindowBlocks,
+    Arrival, Brand, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, Ending, KeepAlive,
+    Progress, Read, Remote, SocketId, WindowBlocks,
 };
 use oer_protocols_network_wire::icmp::{Echo, IcmpCode, MessageType};
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
@@ -256,6 +256,7 @@ fn opened<'s, B: Brand + 's, D: Device>(
         coalesce: Coalesce::Never,
         user_timeout: PATIENCE,
         closed_window: ClosedWindow::Forever,
+        keep_alive: KeepAlive::Never,
     };
     const OURS: WindowBlocks = match WindowBlocks::new(WINDOW) {
         Some(window) => window,

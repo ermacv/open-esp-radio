@@ -13,7 +13,9 @@ use super::{
 use crate::machine::Remote;
 use crate::serial::Serials;
 use crate::tcp::tests::pool;
-use crate::tcp::{ClosedWindow, Coalesce, ConnectionOptions, Pair, Secret, TcpTerms, WindowBlocks};
+use crate::tcp::{
+    ClosedWindow, Coalesce, ConnectionOptions, KeepAlive, Pair, Secret, TcpTerms, WindowBlocks,
+};
 use crate::{Pool, with_local_network};
 
 fn third_syn(pair: Pair) -> Header {
@@ -56,6 +58,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             coalesce: Coalesce::Never,
             user_timeout: Duration::from_secs(1),
             closed_window: ClosedWindow::Forever,
+            keep_alive: KeepAlive::Never,
         };
         let wanted = Wanted {
             local,
