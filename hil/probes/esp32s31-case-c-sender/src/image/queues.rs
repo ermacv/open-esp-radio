@@ -1,11 +1,10 @@
-//! The MAC's transmit queues one by one: frames sent on banks 4 to 7
-//! alone or against another queue ([`Frames::run`]), beside queues 0 to 3,
-//! which the HAL programs and starts.
+//! The MAC's transmit queues one by one: frames sent on queues 5 to 7
+//! alone or against another queue ([`Frames::run`]), beside queues 0 to 4,
+//! which the unit programs and starts.
 //!
-//! Queues 4 to 7 have no operation in the HAL, so the probe writes their
+//! Queues 5 to 7 have no operation in the unit, so the probe writes their
 //! words itself, by the register model's fields and in the order
-//! `start_chain_mac_tx` writes queue 0's. The model says of every such field
-//! that it is inferred.
+//! `start_chain_mac_tx` writes queue 0's.
 //!
 //! The probe's frames lie in two buffers of its own. The port's device
 //! holds nothing on any queue while a run goes: every frame of the image is
@@ -16,6 +15,12 @@ use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_ip_espressif_wifi_mac_block::registers::{
+    dictionaries::HtChannelWidth,
+    length_control::TxopListSelect,
+    protection::{SoftwareCts, SoftwareRts},
+    pti::Txop,
+};
 use oer_ip_espressif_wifi_mac_block::transmit::longest_mpdu;
 use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxPublication, TxRoom, TxTable};
 use oer_ip_espressif_wifi_mac_block::{
@@ -82,49 +87,24 @@ struct Blocks {
     common: wifi_mac::TxCommon<Mac>,
     control: wifi_mac::TxQueueControl<Mac>,
     completion: wifi_mac::TxCompletion<Mac>,
-    high: wifi_mac::TxHighQueues<Mac>,
-    /// `BANK_CONTROL%s`: queues 4 to 7's `LENGTH_CONTROL`.
-    antenna: wifi_mac::AntennaInit<Mac>,
+    vector: wifi_mac::TxQueueVector<Mac>,
     /// `QUEUE_CONTROL%s`.
     suffix: wifi_mac::HeInitSuffix<Mac>,
     events: wifi_mac::InterruptEvents<Mac>,
 }
 
-/// Where a queue's bank lies in the model's arrays.
-#[derive(Clone, Copy)]
-enum Bank {
-    /// Queues 0 to 3: element `3 - queue`.
-    Low(MacTxQueueIndex, Index<4>),
-    /// Queues 4 to 7: element `7 - queue`.
-    High(Index<4>),
-}
-
-fn bank(queue: Index<8>) -> Bank {
-    match queue.get() {
-        0 => Bank::Low(MacTxQueueIndex::Zero, Index::constant::<3>()),
-        1 => Bank::Low(MacTxQueueIndex::One, Index::constant::<2>()),
-        2 => Bank::Low(MacTxQueueIndex::Two, Index::constant::<1>()),
-        3 => Bank::Low(MacTxQueueIndex::Three, Index::constant::<0>()),
-        4 => Bank::High(Index::constant::<3>()),
-        5 => Bank::High(Index::constant::<2>()),
-        6 => Bank::High(Index::constant::<1>()),
-        // An index of eight is at most seven.
-        _ => Bank::High(Index::constant::<0>()),
-    }
-}
-
-/// The element of `queue` in the eight `QUEUE_CONTROL` words.
-fn queue_control(queue: Index<8>) -> Index<8> {
-    match queue.get() {
-        0 => Index::constant::<7>(),
-        1 => Index::constant::<6>(),
-        2 => Index::constant::<5>(),
-        3 => Index::constant::<4>(),
-        4 => Index::constant::<3>(),
-        5 => Index::constant::<2>(),
-        6 => Index::constant::<1>(),
-        _ => Index::constant::<0>(),
-    }
+/// The element of `queue` in each array of a queue's words: `7 - queue`.
+fn bank(queue: Index<8>) -> Index<8> {
+    queue.read(&[
+        Index::constant::<7>(),
+        Index::constant::<6>(),
+        Index::constant::<5>(),
+        Index::constant::<4>(),
+        Index::constant::<3>(),
+        Index::constant::<2>(),
+        Index::constant::<1>(),
+        Index::constant::<0>(),
+    ])
 }
 
 /// What the shared words say of one queue.
@@ -148,11 +128,11 @@ impl Blocks {
     fn open() -> Self {
         #[expect(
             unsafe_code,
-            reason = "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames"
+            reason = "the unit starts no queue of 5 to 7; the shared words beside them are read and acknowledged here for the same frames"
         )]
         #[expect(
             clippy::disallowed_methods,
-            reason = "the HAL reaches no word of queues 4 to 7; the shared words beside them are read and acknowledged here for the same frames"
+            reason = "the unit starts no queue of 5 to 7; the shared words beside them are read and acknowledged here for the same frames"
         )]
         // SAFETY: the words are the HAL's own parts of the Wi-Fi MAC, open
         // and clocked while the radio is up. The probe reaches them on the
@@ -163,7 +143,7 @@ impl Blocks {
         // address with no reference to memory; what a descriptor's address
         // names is this module's own installation, which a stop or an end
         // takes back before it is written again.
-        let ((common, control, completion), (high, antenna, suffix, events)) = unsafe {
+        let ((common, control, completion), (vector, suffix, events)) = unsafe {
             oer_portable_machine_mmio::assume_owned::<(
                 (
                     Words<wifi_mac::TxCommonWords>,
@@ -171,8 +151,7 @@ impl Blocks {
                     Words<wifi_mac::TxCompletionWords>,
                 ),
                 (
-                    Words<wifi_mac::TxHighQueuesWords>,
-                    Words<wifi_mac::AntennaInitWords>,
+                    Words<wifi_mac::TxQueueVectorWords>,
                     Words<wifi_mac::HeInitSuffixWords>,
                     Words<wifi_mac::InterruptEventsWords>,
                 ),
@@ -182,8 +161,7 @@ impl Blocks {
             common: wifi_mac::TxCommon::new(common),
             control: wifi_mac::TxQueueControl::new(control),
             completion: wifi_mac::TxCompletion::new(completion),
-            high: wifi_mac::TxHighQueues::new(high),
-            antenna: wifi_mac::AntennaInit::new(antenna),
+            vector: wifi_mac::TxQueueVector::new(vector),
             suffix: wifi_mac::HeInitSuffix::new(suffix),
             events: wifi_mac::InterruptEvents::new(events),
         }
@@ -191,16 +169,8 @@ impl Blocks {
 
     /// What the status and detail of `queue`'s completion say.
     fn status(&self, queue: Index<8>) -> Status {
-        let (status, detail) = match bank(queue) {
-            Bank::Low(_, at) => {
-                let primary = self.completion.read_primary(at);
-                (primary.status(), primary.detail())
-            }
-            Bank::High(at) => {
-                let primary = self.high.read_tx_queues_7_4_primary(at);
-                (primary.status(), primary.detail())
-            }
-        };
+        let primary = self.completion.read_primary(bank(queue));
+        let (status, detail) = (primary.status(), primary.detail());
         if status.get() == 0 && detail == 0 {
             Status::Sent
         } else {
@@ -213,7 +183,6 @@ impl Blocks {
     fn risen(&self, queue: Index<8>) -> Risen {
         let complete = self.common.read_complete_state();
         let state = self.common.read_queue_state();
-        let high = |bits: U32<4>, at: u32| bits.get().wrapping_shr(at) & 1 != 0;
         let (completion, collision, timeout) = match queue.get() {
             0 => (
                 complete.queue_0(),
@@ -237,23 +206,23 @@ impl Blocks {
             ),
             4 => (
                 complete.queue_4(),
-                high(state.bits_4_7_opaque(), 0),
-                high(state.bits_20_23_opaque(), 0),
+                state.collision_queue_4(),
+                state.timeout_queue_4(),
             ),
             5 => (
                 complete.queue_5(),
-                high(state.bits_4_7_opaque(), 1),
-                high(state.bits_20_23_opaque(), 1),
+                state.collision_queue_5(),
+                state.timeout_queue_5(),
             ),
             6 => (
                 complete.queue_6(),
-                high(state.bits_4_7_opaque(), 2),
-                high(state.bits_20_23_opaque(), 2),
+                state.collision_queue_6(),
+                state.timeout_queue_6(),
             ),
             _ => (
                 complete.queue_7(),
-                high(state.bits_4_7_opaque(), 3),
-                high(state.bits_20_23_opaque(), 3),
+                state.collision_queue_7(),
+                state.timeout_queue_7(),
             ),
         };
         if completion {
@@ -294,23 +263,23 @@ impl Blocks {
                 Consumed::Queue3
             }
             4 => {
-                common.trigger_queue_state_clear_bits_4_15_opaque(U32::constant::<1>());
-                common.trigger_queue_state_clear_bits_20_31_opaque(U32::constant::<1>());
+                common.trigger_queue_state_clear_collision_queue_4();
+                common.trigger_queue_state_clear_timeout_queue_4();
                 Consumed::Queue4
             }
             5 => {
-                common.trigger_queue_state_clear_bits_4_15_opaque(U32::constant::<2>());
-                common.trigger_queue_state_clear_bits_20_31_opaque(U32::constant::<2>());
+                common.trigger_queue_state_clear_collision_queue_5();
+                common.trigger_queue_state_clear_timeout_queue_5();
                 Consumed::Queue5
             }
             6 => {
-                common.trigger_queue_state_clear_bits_4_15_opaque(U32::constant::<4>());
-                common.trigger_queue_state_clear_bits_20_31_opaque(U32::constant::<4>());
+                common.trigger_queue_state_clear_collision_queue_6();
+                common.trigger_queue_state_clear_timeout_queue_6();
                 Consumed::Queue6
             }
             _ => {
-                common.trigger_queue_state_clear_bits_4_15_opaque(U32::constant::<8>());
-                common.trigger_queue_state_clear_bits_20_31_opaque(U32::constant::<8>());
+                common.trigger_queue_state_clear_collision_queue_7();
+                common.trigger_queue_state_clear_timeout_queue_7();
                 Consumed::Queue7
             }
         };
@@ -350,14 +319,9 @@ impl Blocks {
     /// Take `queue`'s chain back after its completion: VALID and ENABLE
     /// cleared.
     fn disable(&mut self, queue: Index<8>) {
-        match bank(queue) {
-            Bank::Low(_, at) => self.control.modify_control_n(at, |w| {
-                w.clear_valid().clear_enable();
-            }),
-            Bank::High(at) => self.high.modify_tx_queues_7_4_control(at, |w| {
-                w.clear_valid().clear_enable();
-            }),
-        }
+        self.control.modify_control_n(bank(queue), |w| {
+            w.clear_valid().clear_enable();
+        });
         self.control.order(Fence::All);
     }
 
@@ -368,44 +332,33 @@ impl Blocks {
     fn stop(&mut self, queue: Index<8>, counter: &impl SettleCounter) -> AtStop {
         self.channel(Channel::Held);
         hold(Settle::new(MAC_TX_ABORT_SETTLE, counter));
-        let valid = match bank(queue) {
-            Bank::Low(_, at) => {
-                let valid = self.control.read_control_n(at).valid();
-                self.control.modify_control_n(at, |w| {
-                    w.clear_valid();
-                });
-                valid
-            }
-            Bank::High(at) => {
-                let valid = self.high.read_tx_queues_7_4_control(at).valid();
-                self.high.modify_tx_queues_7_4_control(at, |w| {
-                    w.clear_valid();
-                });
-                valid
-            }
-        };
+        let at = bank(queue);
+        let valid = self.control.read_control_n(at).valid();
+        self.control.modify_control_n(at, |w| {
+            w.clear_valid();
+        });
         self.channel(Channel::Released);
         self.disable(queue);
         self.acknowledge(queue);
         if valid { AtStop::Valid } else { AtStop::Clear }
     }
 
-    /// Program bank `at` of queues 4 to 7 for the chain at `head` and start
+    /// Program `lane`'s queue, one of 5 to 7, for the chain at `head` and start
     /// it: the words `start_chain_mac_tx` writes for a legacy PPDU, in its
     /// order, each field queue 0's value.
     fn start_high(
         &mut self,
         lane: &Lane,
-        at: Index<4>,
         head: DmaRef<WifiTxDmaDescriptor>,
         powers: &TxPowerTable,
     ) {
         let power = powers.at(RATE.power_entry());
-        let high = &mut self.high;
-        high.modify_tx_queues_7_4_config(at, |w| {
+        let at = bank(lane.queue);
+        let (control, vector) = (&mut self.control, &mut self.vector);
+        control.modify_config(at, |w| {
             w.set_timeout(U32::constant::<{ LIFETIME_TU as u32 }>());
         });
-        high.modify_tx_queues_7_4_control(at, |w| {
+        control.modify_control_n(at, |w| {
             w.set_descriptor_address_low(head)
                 .set_bits_20_21_opaque(U32::constant::<2>())
                 .set_bit_22_opaque()
@@ -416,10 +369,10 @@ impl Blocks {
                 .clear_valid()
                 .clear_enable();
         });
-        high.modify_tx_queues_7_4_protection(at, |w| {
-            w.clear_software_rts();
+        control.modify_protection(at, |w| {
+            w.set_software_rts(SoftwareRts::None);
         });
-        high.modify_tx_queues_7_4_plcp1(at, |w| {
+        vector.modify_plcp1(at, |w| {
             w.set_legacy_signal(U32::constant::<PSDU>())
                 .set_rate(RATE.plcp_rate().bits())
                 .set_key_entry_index(U32::constant::<0>())
@@ -427,60 +380,60 @@ impl Blocks {
                 // A legacy PPDU.
                 .set_vector_format(U32::constant::<0>())
                 .clear_high_control_28()
-                .clear_cbw40()
+                .set_cbw40(HtChannelWidth::Mhz20)
                 .set_high_control_31_30(U32::constant::<0>());
         });
-        self.suffix
-            .modify_queue_control(queue_control(lane.queue), |w| {
-                w.clear_trigger_based_enable();
-            });
-        high.modify_tx_queues_7_4_pti(at, |w| {
-            w.clear_txop();
+        self.suffix.modify_queue_control(at, |w| {
+            w.clear_trigger_based_enable();
         });
-        self.antenna.modify_bank_control(at, |w| {
-            w.set_bits_0_1_opaque(U32::constant::<0>())
-                .set_bit_2_opaque()
-                .clear_bit_3_opaque()
-                .clear_bit_4_opaque()
-                .clear_bit_5_opaque()
+        vector.modify_pti(at, |w| {
+            w.set_txop(Txop::None);
+        });
+        vector.modify_length_control(at, |w| {
+            w.clear_txrx_queue_antenna_last()
+                .clear_txrx_queue_antenna_value()
+                .set_txrx_queue_antenna_enable()
+                .clear_tx_queue_antenna_last()
+                .clear_tx_queue_antenna_value()
+                .clear_tx_queue_antenna_enable()
                 .set_rts_rate(RTS_RATE)
                 .set_bits_14_21_opaque(0)
                 .set_ht20_eof_count(U32::constant::<1>())
                 .set_ht20_txop_count(U32::constant::<0>())
-                .set_txop_list_select(U32::constant::<0>())
+                .set_txop_list_select(TxopListSelect::List0)
                 .set_bits_30_31_opaque(U32::constant::<0>());
         });
-        high.modify_tx_queues_7_4_power(at, |w| {
+        vector.modify_power(at, |w| {
             let (primary, alternate) = (power.primary.code(), power.alternate.code());
             w.set_data_primary(primary)
                 .set_data_alternate(0)
                 .set_rts_primary(primary)
                 .set_rts_alternate(alternate);
         });
-        high.modify_tx_queues_7_4_config(at, |w| {
+        control.modify_config(at, |w| {
             w.set_scheduler_priority(U32::constant::<1>());
         });
-        high.modify_tx_queues_7_4_pti(at, |w| {
+        vector.modify_pti(at, |w| {
             w.set_pti_0(U32::constant::<1>())
                 .set_pti_1(U32::constant::<1>())
                 .set_pti_2(U32::constant::<1>())
                 .set_pti_3(U32::constant::<1>())
                 .set_count(U32::constant::<1>());
         });
-        high.modify_tx_queues_7_4_config(at, |w| {
+        control.modify_config(at, |w| {
             w.set_aifsn(U32::field::<0>(u32::from(lane.aifsn.get())))
                 .set_contention_window(U32::field::<0>(u32::from(lane.backoff.get())))
-                // The station's.
-                .set_interface(U32::constant::<0>());
+                .set_interface(MacInterface::Station);
         });
-        high.modify_tx_queues_7_4_protection(at, |w| {
-            w.clear_software_cts().clear_software_rts();
+        control.modify_protection(at, |w| {
+            w.set_software_cts(SoftwareCts::None)
+                .set_software_rts(SoftwareRts::None);
         });
-        high.order(Fence::All);
-        high.modify_tx_queues_7_4_control(at, |w| {
+        control.order(Fence::All);
+        control.modify_control_n(at, |w| {
             w.set_valid().set_enable();
         });
-        high.order(Fence::All);
+        control.order(Fence::All);
     }
 }
 
@@ -489,7 +442,7 @@ const RATE: MacLegacyRate = MacLegacyRate::Ofdm6M;
 /// [`RATE`]'s code in the eight bits of the control frame's rate.
 const RTS_RATE: u8 = RATE.rts_rate().bits().get().to_le_bytes()[0];
 
-/// The HAL's program of queues 0 to 3 for `lane`: the device's settings of a
+/// The unit's program of queues 0 to 4 for `lane`: the device's settings of a
 /// frame that solicits nothing.
 fn program(
     lane: &Lane,
@@ -524,7 +477,7 @@ fn program(
 /// The runs' frames: two buffers, one a lane.
 pub(super) struct Frames {
     installation: Occupied<'static, Installation>,
-    /// Where the hardware reads its descriptors: queues 4 to 7 are started here, by no operation
+    /// Where the hardware reads its descriptors: queues 5 to 7 are started here, by no operation
     /// of the unit's.
     descriptors: DmaRef<TxTable<DmaWindow, 2>>,
     rooms: [FrameRoom; 2],
@@ -580,16 +533,17 @@ impl Frames {
         let psdu = self.installation.lay(buffer, room, TxMic::None, whole);
         room.publish(TxPublication::default());
         self.installation.link(buffer, None);
-        match bank(running.lane.queue) {
-            Bank::Low(queue, _) => access.transmit().start_chain_tx(
+        let queue = u32::try_from(running.lane.queue.get())
+            .ok()
+            .and_then(MacTxQueueIndex::new);
+        match queue {
+            Some(queue) => access.transmit().start_chain_tx(
                 queue,
                 &self.installation,
                 buffer,
                 program(&running.lane, psdu, powers),
             ),
-            Bank::High(at) => {
-                blocks.start_high(&running.lane, at, self.descriptors.element(buffer), powers)
-            }
+            None => blocks.start_high(&running.lane, self.descriptors.element(buffer), powers),
         }
     }
 

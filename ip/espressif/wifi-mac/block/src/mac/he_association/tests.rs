@@ -322,17 +322,20 @@ const STARTED: [(Offset, u32); 15] = [
     (offset!(he_default_control::OFFSET), 0x3801_0be0),
     (offset!(he_packet_padding::OFFSET), 0),
     (offset!(he_buffer_status_control::OFFSET), 0),
-    (offset!(he_rts_control::OFFSET), 0x0002_0000),
     (
-        offset!(he_rts_control::OFFSET + he_rts_control::STRIDE),
+        offset!(he_rts_control::OFFSET + 4 * he_rts_control::STRIDE),
         0x0002_0000,
     ),
     (
-        offset!(he_rts_control::OFFSET + 2 * he_rts_control::STRIDE),
+        offset!(he_rts_control::OFFSET + 5 * he_rts_control::STRIDE),
         0x0002_0000,
     ),
     (
-        offset!(he_rts_control::OFFSET + 3 * he_rts_control::STRIDE),
+        offset!(he_rts_control::OFFSET + 6 * he_rts_control::STRIDE),
+        0x0002_0000,
+    ),
+    (
+        offset!(he_rts_control::OFFSET + 7 * he_rts_control::STRIDE),
         0x0002_0000,
     ),
     (offset!(ersu_ack_rate::OFFSET), ORDINARY_ANSWERS),

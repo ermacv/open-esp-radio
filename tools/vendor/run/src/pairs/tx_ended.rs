@@ -185,8 +185,8 @@ const BLOCK_ACK: [Offset; 3] = [
 ];
 const ANSWERED: Offset = offset!(tx_block_ack_transmitter_address_high_q2::OFFSET);
 /// The word of the queue's configuration, two before its control word, by which the vendor
-/// asks whether the queue is armed for a Trigger. The queues' words go down from the first queue's.
-const ARMED: Offset = offset!(control_n::OFFSET + control_n::STRIDE - 8);
+/// asks whether the queue is armed for a Trigger. The queues' words go down from queue seven's.
+const ARMED: Offset = offset!(control_n::OFFSET + 5 * control_n::STRIDE - 8);
 
 /// How ours differs from the vendor's `lmacProcessTxComplete`, computed from the vendor's steps:
 ///

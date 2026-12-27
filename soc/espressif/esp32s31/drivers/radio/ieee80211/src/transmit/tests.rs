@@ -47,7 +47,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::owner::{AccessPoint, Station};
 
 use super::*;
 
-const COUNT: usize = 4;
+const COUNT: usize = TX_QUEUES;
 /// A buffer's octets.
 pub(crate) const SIZE: usize = 192;
 /// The octets of the bench's buffers.
@@ -91,7 +91,7 @@ macro_rules! stock {
 /// [`bench`] over buffers of its own.
 macro_rules! bench {
     ($run:expr) => {
-        bench(&mut stock!(4), $run)
+        bench(&mut stock!(5), $run)
     };
 }
 
@@ -585,7 +585,7 @@ fn is_acked(outcome: TxSingleOutcome) -> bool {
     )
 }
 
-/// Asked with chains out on all four queues and none ended, the device reads
+/// Asked with chains out on all the queues and none ended, the device reads
 /// two words, one of the completions and one of the timeouts; with no chain
 /// out it reads none.
 #[test]
@@ -747,7 +747,7 @@ fn each_completion_reads_as_its_dictionarys_end() {
             ack_timeout,
         ),
     ];
-    let mut stock = stock!(4);
+    let mut stock = stock!(5);
     for (name, code, expected) in cases {
         let (ending, raised, unnamed) = ended_with(&mut stock, code);
         let Ending::Settled(3, outcome) = ending else {
@@ -765,7 +765,7 @@ fn each_completion_reads_as_its_dictionarys_end() {
 
 #[test]
 fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
-    let mut stock = stock!(4);
+    let mut stock = stock!(5);
     for (name, code) in [
         ("status 3", status(3, 0)),
         ("status 6", status(6, 0)),
@@ -958,7 +958,7 @@ fn a_closing_gate_takes_back_what_waits_alone() {
 /// however often it was looked at, the hardware did what it must not: the radio is stopped.
 #[test]
 fn a_chain_on_the_air_without_an_end_stops_the_radio() {
-    let mut stock = stock!(4);
+    let mut stock = stock!(5);
     for ends in [true, false] {
         bench(&mut stock, |bench| {
             bench.send::<Station>(QUEUE, FIRST, None, ACKED, 4);

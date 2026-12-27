@@ -344,6 +344,21 @@ pub enum Pace {
     },
 }
 
+/// The access category that a frame asks for, by its priority; a link without QoS has best effort's
+/// alone.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Category {
+    /// Best effort.
+    #[default]
+    BestEffort,
+    /// Background.
+    Background,
+    /// Video.
+    Video,
+    /// Voice.
+    Voice,
+}
+
 /// Send `frames` frames to peer `to`, numbered from `first`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Send {
@@ -355,6 +370,8 @@ pub struct Send {
     pub frames: u16,
     /// How they follow each other.
     pub pace: Pace,
+    /// Their category.
+    pub category: Category,
 }
 
 /// How the chains of one [`Send`] settled: a frame each, but for those that are counted as
@@ -617,6 +634,8 @@ pub struct Received {
     pub earlier_key: u16,
     /// Those that it refused for another reason.
     pub refused: u16,
+    /// The chains that the port took back in the run, whenever it was asked last.
+    pub taken_back: TakenBack,
     /// Whether the port asks for its stop.
     pub needs_stop: bool,
 }

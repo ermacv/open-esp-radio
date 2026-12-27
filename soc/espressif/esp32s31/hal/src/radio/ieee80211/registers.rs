@@ -333,8 +333,6 @@ mac_blocks! {
         txrx_suffix = wifi_mac_txrx_suffix: TxrxSuffix,
         tx_common = wifi_mac_tx_common: TxCommon,
         tx_completion = wifi_mac_tx_completion: TxCompletion,
-        // Queues 4 to 7: no operation of the HAL reaches them.
-        tx_high_queues = wifi_mac_tx_high_queues: TxHighQueues,
         tx_power_init = wifi_mac_tx_power_init: TxPowerInit,
         tx_queue_control = wifi_mac_tx_queue_control: TxQueueControl,
         tx_queue_vector = wifi_mac_tx_queue_vector: TxQueueVector,

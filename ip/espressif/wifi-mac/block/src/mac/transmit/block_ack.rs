@@ -6,7 +6,7 @@ use super::MacTxBlockAck;
 use crate::mac::{Mac, values::MacTxQueueIndex};
 
 /// The three words copied by `hal_mac_tx_get_blockack` for queues zero to
-/// three: the starting sequence and the bitmap's two halves.
+/// three, and those of queue four at its bank: the starting sequence and the bitmap's two halves.
 macro_rules! tx_block_ack_words {
     ($block:expr, $control:ident, $bitmap_low:ident, $bitmap_high:ident) => {{
         let control = $block.$control();
@@ -53,6 +53,12 @@ impl<P: Placement> Mac<P> {
                 read_tx_block_ack_bitmap_low_q3,
                 read_tx_block_ack_bitmap_high_q3
             ),
+            MacTxQueueIndex::Four => tx_block_ack_words!(
+                block,
+                read_tx_block_ack_control_sequence_q4,
+                read_tx_block_ack_bitmap_low_q4,
+                read_tx_block_ack_bitmap_high_q4
+            ),
         };
         let came = match queue {
             MacTxQueueIndex::Zero => block
@@ -66,6 +72,9 @@ impl<P: Placement> Mac<P> {
                 .block_ack_received(),
             MacTxQueueIndex::Three => block
                 .read_tx_block_ack_transmitter_address_high_q3()
+                .block_ack_received(),
+            MacTxQueueIndex::Four => block
+                .read_tx_block_ack_transmitter_address_high_q4()
                 .block_ack_received(),
         };
         came.then(|| MacTxBlockAck {

@@ -5,11 +5,10 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use crate::registers::{
     control_n, dictionaries::Interface, entry_peer_control, multi_bssid_control, plcp1, pti,
-    queue_control,
 };
 
 oer_portable_values_bounded::members! {
-    /// One of the four ordinary Wi-Fi transmit queues accepted by complete hal_set_tx_pti.
+    /// A transmit queue that a chain of ours goes on: the vendor's four and the beacon's.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
     #[repr(u8)]
     pub enum MacTxQueueIndex {
@@ -17,11 +16,14 @@ oer_portable_values_bounded::members! {
         One,
         Two,
         Three,
+        Four,
     }
 }
 
 impl MacTxQueueIndex {
-    pub const ALL: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
+    pub const ALL: [Self; 5] = [Self::Zero, Self::One, Self::Two, Self::Three, Self::Four];
+    /// The four that the vendor sends on, one an access category.
+    pub const CATEGORIES: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
 
     pub const fn new(value: u32) -> Option<Self> {
         match value {
@@ -29,6 +31,7 @@ impl MacTxQueueIndex {
             1 => Some(Self::One),
             2 => Some(Self::Two),
             3 => Some(Self::Three),
+            4 => Some(Self::Four),
             _ => None,
         }
     }
@@ -37,13 +40,13 @@ impl MacTxQueueIndex {
     ///
     /// ```compile_fail
     /// use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
-    /// const INVALID: MacTxQueueIndex = MacTxQueueIndex::constant::<4>();
+    /// const INVALID: MacTxQueueIndex = MacTxQueueIndex::constant::<5>();
     /// ```
     pub const fn constant<const QUEUE: u8>() -> Self {
         const {
             match Self::new(QUEUE as u32) {
                 Some(queue) => queue,
-                None => panic!("ordinary TX queue is out of range"),
+                None => panic!("no chain of ours goes on such a queue"),
             }
         }
     }
@@ -52,32 +55,17 @@ impl MacTxQueueIndex {
         self as u32
     }
 
-    /// The queue's element of the eight HE control words, whose upper half is
-    /// the ordinary queues' in reverse.
-    pub(super) const fn he_control(self) -> Index<{ queue_control::COUNT }> {
+    /// The queue's element of each array of a queue's words: the banks lie in reverse.
+    pub const fn bank(self) -> Index<{ control_n::COUNT }> {
         match self {
             Self::Zero => Index::constant::<7>(),
             Self::One => Index::constant::<6>(),
             Self::Two => Index::constant::<5>(),
             Self::Three => Index::constant::<4>(),
-        }
-    }
-
-    /// The queue's element of the arrays of four: the banks lie in reverse.
-    pub const fn bank(self) -> Index<{ control_n::COUNT }> {
-        match self {
-            Self::Zero => Index::constant::<3>(),
-            Self::One => Index::constant::<2>(),
-            Self::Two => Index::constant::<1>(),
-            Self::Three => Index::constant::<0>(),
+            Self::Four => Index::constant::<3>(),
         }
     }
 }
-const _: () = {
-    if control_n::COUNT != MacTxQueueIndex::ALL.len() {
-        panic!("ordinary queue identities must cover the generated geometry");
-    }
-};
 
 /// Twelve-bit descriptor metadata count published by complete hal_set_tx_pti.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

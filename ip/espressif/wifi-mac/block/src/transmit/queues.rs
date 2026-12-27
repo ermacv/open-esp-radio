@@ -1,4 +1,4 @@
-//! The right to the MAC's four ordinary transmit queues, and what it does.
+//! The right to the MAC's transmit queues, and what it does.
 //!
 //! The right lies in the open MAC ([`Open`]) and is lent from it ([`TxQueues`]): so it ends with
 //! the opening, and the next one makes another. Whether a queue holds a chain is the state of the
@@ -25,13 +25,13 @@ use crate::{
     MacTxTimedOut, Open,
 };
 
-/// The right to the four queues, as the type of an open MAC that sends names it.
+/// The right to the queues, as the type of an open MAC that sends names it.
 pub enum Sends {}
 
 /// The right given up: the type of an open MAC that starts no chain until its reset.
 pub enum Silent {}
 
-/// The four queues, lent from the MAC that has the right to them; their descriptors lie in the
+/// The queues, lent from the MAC that has the right to them; their descriptors lie in the
 /// memory `M`.
 ///
 /// Nothing but a MAC's state lends them:
@@ -72,7 +72,7 @@ pub struct TxQueues<'m, P: Placement, M> {
 }
 
 impl<P: Placement> Open<P> {
-    /// The four transmit queues.
+    /// The transmit queues.
     pub const fn transmit<M: DmaWindow>(&mut self) -> TxQueues<'_, P, M>
     where
         P: Reaches<M>,
@@ -118,7 +118,7 @@ impl<M: DmaWindow, P: Reaches<M>> TxQueues<'_, P, M> {
             .start_chain_mac_tx(queue, installation.head(head), program);
     }
 
-    /// What ended on the four queues, each of the MAC's two words read once.
+    /// What ended on the queues, each of the MAC's two words read once.
     pub fn tx_ends(&self) -> MacTxEnds {
         self.mac.mac_tx_ends()
     }

@@ -849,8 +849,8 @@ impl MacTxQueueAborted<'_> {
     }
 }
 
-/// One read of what ended on the ordinary queues: the completions of all
-/// four, then their collisions and their timeout edges ([`tx_ends`](crate::transmit::TxQueues::tx_ends)).
+/// One read of what ended on the queues: the completions of all
+/// five, then their collisions and their timeout edges ([`tx_ends`](crate::transmit::TxQueues::tx_ends)).
 /// Reading acknowledges nothing.
 #[derive(Debug, Eq, PartialEq)]
 pub struct MacTxEnds {
@@ -973,13 +973,13 @@ impl<P: Placement> Mac<P> {
         });
     }
 
-    /// Take the HE threshold off every queue, in the queues' order; what it
+    /// Take the HE threshold off every category's queue, in the queues' order; what it
     /// counts in octets stays.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_ctl.o]::hal_he_disable_rts_threshold`; it does not clear a
     /// software RTS request.
     pub fn disable_he_rts_threshold(&mut self) {
-        for queue in MacTxQueueIndex::ALL {
+        for queue in MacTxQueueIndex::CATEGORIES {
             self.tx_queue_vector
                 .modify_he_rts_control(queue.bank(), |w| {
                     w.set_he_rts_disabled();
@@ -1437,7 +1437,7 @@ impl<P: Placement> Mac<P> {
         self.publish_packet_pti(queue, parameters.queue);
     }
 
-    /// What ended on the ordinary queues: `COMPLETE_STATE` read once, then
+    /// What ended on the queues: `COMPLETE_STATE` read once, then
     /// `QUEUE_STATE` once.
     pub(crate) fn mac_tx_ends(&self) -> MacTxEnds {
         let common = &self.tx_common;
@@ -1483,6 +1483,13 @@ impl<P: Placement> Mac<P> {
             }
             MacTxQueueIndex::Three => {
                 let information = tx_results.read_tx_queue_information_q3();
+                (
+                    information.trigger_based_packet_count().to_u8(),
+                    information.last_tx_was_trigger_based(),
+                )
+            }
+            MacTxQueueIndex::Four => {
+                let information = tx_results.read_tx_queue_information_q4();
                 (
                     information.trigger_based_packet_count().to_u8(),
                     information.last_tx_was_trigger_based(),
@@ -1698,7 +1705,9 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
     /// protection writes), then the publication prefix of
-    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`.
+    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`. No old event of the queue is cleared: in this
+    /// order the first chain of each queue behind the MAC's start had its own end
+    /// (`HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227`).
     pub(crate) fn start_chain_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,

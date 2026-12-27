@@ -1,5 +1,6 @@
-//! The pair of `hal_mac_tx_set_ppdu`: a queue's words of one PPDU, against the
-//! unit's (`TxQueues::program_ppdu`), in each of the three formats.
+//! The two pairs of `hal_mac_tx_set_ppdu`: a queue's words of one PPDU, against the
+//! unit's (`TxQueues::program_ppdu`), in each of the three formats, and a beacon's
+//! by the queue it goes on.
 //!
 //! **The frame.** The vendor's function takes its queue's structure and a table
 //! of TXOPs, and reads the frame through five structures more. The pair lays
@@ -27,6 +28,7 @@ use core::num::NonZeroU16;
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Reg, Segment};
+use oer_ip_espressif_wifi_mac_block::registers as words_of;
 use oer_ip_espressif_wifi_mac_block::registers::{
     dictionaries::{FecCoding, GuardInterval, HtChannelWidth, Interface},
     he_su_signal_a1::GiLtf,
@@ -41,11 +43,12 @@ use oer_ip_espressif_wifi_mac_block::{
     MacTxProgram as Program, MacTxProtection, MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings,
     MacTxTimeout, Pti, TxMic, TxPowerIndex, TxPsdu,
 };
-use oer_portable_machine_model::{Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -63,11 +66,14 @@ pub enum Answer {
     BlockAck,
 }
 
-/// A PPDU of the pair, all on queue one under key entry 0x11.
+/// A PPDU of the pair under key entry 0x11, all on queue one but the beacon.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Case {
     /// A station's MPDU of 287 octets at 54 Mb/s.
     NonHt(Answer),
+    /// An access point's beacon of 287 octets at 54 Mb/s: a group's frame, on voice's queue
+    /// with the vendor and on queue four with us.
+    Beacon,
     /// An access point's A-MPDU of four at MCS 5 with the short guard interval
     /// at 40 MHz, inside a TXOP that is held.
     Ht,
@@ -158,7 +164,9 @@ pub const PAIR: Pair<Case> = Pair {
         },
     ],
     stack: |case| match case {
-        Case::NonHt(_) | Case::Ht | Case::HtAlone | Case::HtUnderRts => Unwritten::Refused,
+        Case::NonHt(_) | Case::Beacon | Case::Ht | Case::HtAlone | Case::HtUnderRts => {
+            Unwritten::Refused
+        }
         Case::He { unwritten } => Unwritten::Holds(unwritten),
         Case::HeAlone | Case::HeWithoutControl { .. } => Unwritten::Holds(0),
     },
@@ -174,6 +182,16 @@ pub const PAIR: Pair<Case> = Pair {
         "an RTS is asked for after the contention's words",
     ],
     expected: super::Expected::Call(expected),
+};
+
+/// The pair of a beacon, which the vendor's function is given for voice's queue and ours for queue
+/// four. A whole run does not say of a call whether the frame was a beacon.
+pub const BEACON: Pair<Case> = Pair {
+    name: "beacon-queue",
+    cases: &[Case::Beacon],
+    differences: &["a beacon goes on queue four, not on voice's"],
+    expected: super::Expected::Case(expected_of),
+    ..PAIR
 };
 
 /// Where the vendor's structures lie: the queue's, the frame's, its flags, its
@@ -228,6 +246,25 @@ struct Frame {
 }
 
 impl Case {
+    /// The queue that the vendor gives the frame. A beacon has the TID 7, whose queue is voice's.
+    ///
+    /// SOURCE: complete `libnet80211[ieee80211_output.o]::ieee80211_set_tx_desc` +0x96..0xa6 and
+    /// `libnet80211[ieee80211_output.o]::ieee80211_beacon_alloc` +0x260 on `pin:esp32s31/libnet80211`.
+    const fn vendor_queue(self) -> MacTxQueueIndex {
+        match self {
+            Self::Beacon => MacTxQueueIndex::Zero,
+            _ => MacTxQueueIndex::One,
+        }
+    }
+
+    /// The queue that the port gives it: a beacon's is the driver's own.
+    fn our_queue(self) -> MacTxQueueIndex {
+        match self {
+            Self::Beacon => CONTENDER_QUEUES.beacon.read(&MacTxQueueIndex::ALL),
+            _ => MacTxQueueIndex::One,
+        }
+    }
+
     const fn frame(self) -> Frame {
         const AGGREGATE: u32 = 1 << 22 | 1 << 14;
         const ANSWERED_HE: u32 = 1 << 31 | 1 << 30;
@@ -263,6 +300,11 @@ impl Case {
                     Answer::None => 1 << 1,
                     Answer::BlockAck => 1 << 19,
                 },
+                ..ALONE
+            },
+            Self::Beacon => Frame {
+                flags: 1 << 1,
+                key: 0x51,
                 ..ALONE
             },
             Self::Ht => Frame {
@@ -337,7 +379,11 @@ fn given(case: Case) -> Vec<Segment> {
     segments.extend([
         structure(
             QUEUE,
-            &[(0, &FRAME.get().to_le_bytes()), (4, &[1]), (29, &[0xff])],
+            &[
+                (0, &FRAME.get().to_le_bytes()),
+                (4, &[case.vendor_queue() as u8]),
+                (29, &[0xff]),
+            ],
         ),
         structure(
             FRAME,
@@ -446,6 +492,14 @@ fn program(case: Case) -> Result<Program, String> {
             },
             queue: queue(Interface::Station)?,
         })),
+        Case::Beacon => Program::Legacy(MacLegacyTxProgram::new(MacLegacyTxParameters {
+            control,
+            rate: MacLegacyRate::Ofdm54M,
+            length: MacLegacyLength::of_psdu(ONE),
+            data_power: code(NON_HT_POWER).0,
+            response: MacLegacyTxResponse::None,
+            queue: queue(Interface::AccessPoint)?,
+        })),
         Case::Ht => {
             let (data_power_primary, data_power_alternate) = code(HT_POWER);
             Program::Ht(MacHtTxProgram::new(MacHtTxParameters {
@@ -527,7 +581,7 @@ fn run_ours<'c>(
     let program = program(case)?;
     with_unit(log, memories, |mac| {
         mac.transmit().program_ppdu(
-            MacTxQueueIndex::One,
+            case.our_queue(),
             DmaRef::<WifiTxDmaDescriptor>::model(HEAD),
             program,
         );
@@ -568,6 +622,51 @@ const ARMED: [(Offset, Direction); 11] = {
         (valid, Write),
     ]
 };
+
+/// The words of a hardware queue: a group of the contention's and one of the vector's, each by the
+/// first queue's first word and the octets from a queue's group to the next one's. Queue seven has
+/// the first group, so queue `n` has the one that is `7 - n` further.
+const CONTENTION: (Offset, Offset) = (
+    offset!(words_of::protection::OFFSET),
+    offset!(words_of::protection::STRIDE),
+);
+const VECTOR: (Offset, Offset) = (
+    offset!(words_of::plcp1::OFFSET),
+    offset!(words_of::plcp1::STRIDE),
+);
+
+/// Where a word of queue `from` lies for queue `to`; none where it is no word of `from`'s.
+fn moved(offset: Offset, from: MacTxQueueIndex, to: MacTxQueueIndex) -> Option<Offset> {
+    let bank = |queue: MacTxQueueIndex| 7_u32.wrapping_sub(queue as u32);
+    [CONTENTION, VECTOR]
+        .into_iter()
+        .find_map(|(first, stride)| {
+            let group = |queue| {
+                first
+                    .get()
+                    .wrapping_add(bank(queue).wrapping_mul(stride.get()))
+            };
+            let within = offset.get().wrapping_sub(group(from));
+            (within < stride.get()).then(|| Offset::new(group(to).wrapping_add(within)))
+        })
+}
+
+/// [`expected`], and one difference more, [`BEACON`]'s: **a beacon goes on queue four, not on
+/// voice's**, so that it waits for no chain of voice's. Each step on a word of voice's queue is on
+/// the same word of queue four's, and none of voice's is touched. SOURCE:
+/// `HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227`.
+fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
+    let mut steps = expected(vendor);
+    for step in &mut steps {
+        if let Step::Access(access) = step
+            && access.region == words::REGION
+            && let Some(offset) = moved(access.offset, case.vendor_queue(), case.our_queue())
+        {
+            access.offset = offset;
+        }
+    }
+    steps
+}
 
 /// How ours differs from the vendor's:
 ///

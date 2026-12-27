@@ -21,11 +21,12 @@ use oer_ip_espressif_wifi_mac_block::MacTxQueueIndex;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Of(MacTxQueueIndex);
 
-const CASES: [Of; 4] = [
+const CASES: [Of; 5] = [
     Of(MacTxQueueIndex::Zero),
     Of(MacTxQueueIndex::One),
     Of(MacTxQueueIndex::Two),
     Of(MacTxQueueIndex::Three),
+    Of(MacTxQueueIndex::Four),
 ];
 
 /// A queue that waits: every word of ones, so VALID, the timeout's edge and the collision are up.

@@ -6,12 +6,12 @@ use oer_portable_values_bounded::{Index, bits::U32};
 use super::{Mac, MacAddress};
 use crate::registers::{
     address_high::{self, RxPolicyEnable},
-    address_low, config,
+    address_low,
     dictionaries::Interface,
 };
 
 /// The interface's element of the four-entry interface register arrays.
-pub const fn interface_index(interface: Interface) -> Index<{ config::COUNT }> {
+pub const fn interface_index(interface: Interface) -> Index<{ address_low::COUNT }> {
     match interface {
         Interface::Station => Index::constant::<0>(),
         Interface::AccessPoint => Index::constant::<1>(),

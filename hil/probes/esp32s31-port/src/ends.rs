@@ -59,6 +59,15 @@ use crate::role::{self, LENT, MSDU, PEERS};
 type Buffer = Lendable<TxBuffer, BUFFERS>;
 /// The one priority of the frames.
 pub(crate) const PRIORITY: WmmUserPriority = WmmUserPriority::UP0;
+/// The priority of a frame of `category`.
+pub(crate) const fn priority_of(category: service::Category) -> WmmUserPriority {
+    match category {
+        service::Category::BestEffort => PRIORITY,
+        service::Category::Background => WmmUserPriority::UP1,
+        service::Category::Video => WmmUserPriority::UP5,
+        service::Category::Voice => WmmUserPriority::UP6,
+    }
+}
 /// The address of a group's frames.
 const EVERYBODY: [u8; 6] = [0xff; 6];
 /// An Ethernet header's octets.
@@ -325,19 +334,30 @@ impl Net {
                 copied: 0,
                 earlier_key: 0,
                 refused: 0,
+                taken_back: service::TakenBack {
+                    timed_out: 0,
+                    edge_missed: 0,
+                    gate_closed: 0,
+                    rts_unnamed: 0,
+                },
                 needs_stop: false,
             },
         }
     }
 
-    /// `frames` frames wait for `peer`, numbered from `first`.
-    pub(crate) fn offer(&mut self, peer: Peer<PEERS>, first: u16, frames: u16) {
+    /// `frames` frames of `priority` wait for `peer`, numbered from `first`.
+    pub(crate) fn offer(
+        &mut self,
+        (peer, priority): (Peer<PEERS>, WmmUserPriority),
+        first: u16,
+        frames: u16,
+    ) {
         if let Some(Correspondent::Linked { waiting, next, .. }) =
             self.peers.get_mut(usize::from(peer.to_u8()))
         {
             *waiting = frames;
             *next = first;
-            self.raised.insert(QueueId::new(peer, self.priority(peer)));
+            self.raised.insert(QueueId::new(peer, priority));
         }
     }
 
@@ -354,7 +374,7 @@ impl Net {
         Peer::new(u8::try_from(at).ok()?)
     }
 
-    /// The priority of a frame to `peer`.
+    /// The priority of a frame that is forwarded to `peer`.
     pub(crate) fn priority(&self, peer: Peer<PEERS>) -> WmmUserPriority {
         match (self.over, peer.to_u8()) {
             (Queues::Two, 0) => WmmUserPriority::UP6,

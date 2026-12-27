@@ -1,5 +1,5 @@
-//! The port's transmit device: the book's [`Device`] over the MAC's four
-//! ordinary queues and the installation's buffers.
+//! The port's transmit device: the book's [`Device`] over the MAC's
+//! transmit queues and the installation's buffers.
 //!
 //! The book (`oer-soc-espressif-family-radio-ieee80211-transmit-book`) keeps the
 //! order of the buffers and lends the device for each call; the device
@@ -91,10 +91,10 @@ pub(crate) mod program;
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// The hardware queues: the MAC's four ordinary queues.
-pub const TX_QUEUES: usize = 4;
+/// The hardware queues: the vendor's four and the beacon's.
+pub const TX_QUEUES: usize = MacTxQueueIndex::ALL.len();
 
-/// The hardware queue of each contender. The beacon shares voice's, as the vendor's does.
+/// The hardware queue of each contender. The categories have the vendor's.
 ///
 /// SOURCE(esp32s31): complete
 /// `libnet80211.a[ieee80211_sta.o]::ieee80211_wme_standard_ac_to_esp_ac`, whose
@@ -107,10 +107,15 @@ pub const CONTENDER_QUEUES: ByContender<Index<TX_QUEUES>> = ByContender {
         video: Index::constant::<1>(),
         voice: Index::constant::<0>(),
     },
-    // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::ieee80211_set_tx_desc`
-    // +0x96..0xa6 gives a beacon, whose TID is 7 (`ieee80211_beacon_alloc` +0x260), the first
-    // access category's queue.
-    beacon: Index::constant::<0>(),
+    // A queue of its own, so that a beacon waits for no chain of voice's in it. A tie it loses to
+    // every category, and goes again behind that exchange. SOURCE:
+    // HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227, HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227,
+    // HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225.
+    //
+    // The vendor gives it voice's queue. SOURCE(esp32s31): complete
+    // `libnet80211.a[ieee80211_output.o]::ieee80211_set_tx_desc` +0x96..0xa6 gives a beacon, whose
+    // TID is 7 (`ieee80211_beacon_alloc` +0x260), the first access category's queue.
+    beacon: Index::constant::<4>(),
 };
 
 /// What the MAC adds after a frame of `seal`.
@@ -692,7 +697,7 @@ where
     }
 
     /// The first queue whose chain `mac` ended, and what it says of it; else the first whose bound
-    /// came. The MAC's two words of the four queues' ends are read once, and only with a chain
+    /// came. The MAC's two words of the queues' ends are read once, and only with a chain
     /// on the air.
     fn ended_by_mac<M: MacPlacement>(
         &self,

@@ -4,7 +4,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::Mac;
+use super::{Mac, values::MacTxQueueIndex};
 use crate::registers::{
     broadcast_ru_high, broadcast_ru_low,
     dictionaries::ErsuAckRate,
@@ -34,9 +34,8 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): `hal_he_init` offsets 0xb6..0xec, four ordered queue RMWs.
     fn clear_software_cts(&mut self) {
-        // Physical protection words are traversed high-to-low.
-        for physical in Index::<4>::every().rev() {
-            self.tx_queue_control.modify_protection(physical, |w| {
+        for queue in MacTxQueueIndex::CATEGORIES {
+            self.tx_queue_control.modify_protection(queue.bank(), |w| {
                 w.set_software_cts(SoftwareCts::None);
             });
         }

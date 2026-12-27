@@ -1,4 +1,4 @@
-//! The MAC's four transmit queues as a device model for the journal of
+//! The MAC's five transmit queues that a chain of ours goes on, as a device model for the journal of
 //! register accesses. The model is told of the writes to each queue's
 //! control word, to the completion acknowledge and to the clears of the timeout and the collision,
 //! and it answers their reads. Every other word of `WIFI_MAC` reads as
@@ -38,11 +38,13 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     TxQueueControl, TxQueueVector, complete_clear, complete_state, config, control_n, plcp1,
     primary, queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0,
     tx_block_ack_bitmap_high_q1, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3,
-    tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2,
-    tx_block_ack_bitmap_low_q3, tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
+    tx_block_ack_bitmap_high_q4, tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1,
+    tx_block_ack_bitmap_low_q2, tx_block_ack_bitmap_low_q3, tx_block_ack_bitmap_low_q4,
+    tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
     tx_block_ack_control_sequence_q2, tx_block_ack_control_sequence_q3,
-    tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
-    tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
+    tx_block_ack_control_sequence_q4, tx_block_ack_transmitter_address_high_q0,
+    tx_block_ack_transmitter_address_high_q1, tx_block_ack_transmitter_address_high_q2,
+    tx_block_ack_transmitter_address_high_q3, tx_block_ack_transmitter_address_high_q4,
 };
 use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
 use oer_portable_memory_dma::DmaWindow;
@@ -127,11 +129,12 @@ struct Queue {
     captured: Cell<Option<Captured>>,
 }
 
-/// The MAC's four transmit queues, routed by `WIFI_MAC`, over `rest`, the
-/// answers of every other region.
+/// The MAC's five transmit queues that a chain of ours goes on, routed by `WIFI_MAC`, over `rest`,
+/// the answers of every other region.
 #[derive(Debug)]
 pub struct MacTransmitQueues<A> {
-    queues: [Queue; 4],
+    /// By their banks.
+    queues: [Queue; control_n::COUNT],
     started: RefCell<Vec<Started>>,
     /// The block's region in the journal.
     region: Region,
@@ -375,7 +378,12 @@ impl<A> MacTransmitQueues<A> {
 
     /// The read-only bits of each queue in `masks`, set where `raised`
     /// says, over the word as written.
-    fn place(&self, written: u32, masks: [u32; 4], raised: impl Fn(&Queue) -> bool) -> u32 {
+    fn place(
+        &self,
+        written: u32,
+        masks: [u32; QUEUES.len()],
+        raised: impl Fn(&Queue) -> bool,
+    ) -> u32 {
         each_queue(masks).fold(
             written & !masks.iter().fold(0, |all, mask| all | mask),
             |word, (queue, mask)| {
@@ -416,63 +424,64 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
     }
 }
 
-const COMPLETE_STATE_MASKS: [u32; 4] = [
+const COMPLETE_STATE_MASKS: [u32; QUEUES.len()] = [
     complete_state::QUEUE_0_MASK,
     complete_state::QUEUE_1_MASK,
     complete_state::QUEUE_2_MASK,
     complete_state::QUEUE_3_MASK,
+    complete_state::QUEUE_4_MASK,
 ];
-const COMPLETE_CLEAR_MASKS: [u32; 4] = [
+const COMPLETE_CLEAR_MASKS: [u32; QUEUES.len()] = [
     complete_clear::QUEUE_0_MASK,
     complete_clear::QUEUE_1_MASK,
     complete_clear::QUEUE_2_MASK,
     complete_clear::QUEUE_3_MASK,
+    complete_clear::QUEUE_4_MASK,
 ];
-const TIMEOUT_STATE_MASKS: [u32; 4] = [
+const TIMEOUT_STATE_MASKS: [u32; QUEUES.len()] = [
     queue_state::TIMEOUT_QUEUE_0_MASK,
     queue_state::TIMEOUT_QUEUE_1_MASK,
     queue_state::TIMEOUT_QUEUE_2_MASK,
     queue_state::TIMEOUT_QUEUE_3_MASK,
+    queue_state::TIMEOUT_QUEUE_4_MASK,
 ];
-const TIMEOUT_CLEAR_MASKS: [u32; 4] = [
+const TIMEOUT_CLEAR_MASKS: [u32; QUEUES.len()] = [
     queue_state_clear::TIMEOUT_QUEUE_0_MASK,
     queue_state_clear::TIMEOUT_QUEUE_1_MASK,
     queue_state_clear::TIMEOUT_QUEUE_2_MASK,
     queue_state_clear::TIMEOUT_QUEUE_3_MASK,
+    queue_state_clear::TIMEOUT_QUEUE_4_MASK,
 ];
 
-const COLLISION_STATE_MASKS: [u32; 4] = [
+const COLLISION_STATE_MASKS: [u32; QUEUES.len()] = [
     queue_state::COLLISION_QUEUE_0_MASK,
     queue_state::COLLISION_QUEUE_1_MASK,
     queue_state::COLLISION_QUEUE_2_MASK,
     queue_state::COLLISION_QUEUE_3_MASK,
+    queue_state::COLLISION_QUEUE_4_MASK,
 ];
-const COLLISION_CLEAR_MASKS: [u32; 4] = [
+const COLLISION_CLEAR_MASKS: [u32; QUEUES.len()] = [
     queue_state_clear::COLLISION_QUEUE_0_MASK,
     queue_state_clear::COLLISION_QUEUE_1_MASK,
     queue_state_clear::COLLISION_QUEUE_2_MASK,
     queue_state_clear::COLLISION_QUEUE_3_MASK,
+    queue_state_clear::COLLISION_QUEUE_4_MASK,
 ];
 
-const QUEUES: [MacTxQueueIndex; 4] = [
-    MacTxQueueIndex::Zero,
-    MacTxQueueIndex::One,
-    MacTxQueueIndex::Two,
-    MacTxQueueIndex::Three,
-];
+const QUEUES: [MacTxQueueIndex; 5] = MacTxQueueIndex::ALL;
 
 /// Each queue with its bit of `masks`.
-fn each_queue(masks: [u32; 4]) -> impl Iterator<Item = (MacTxQueueIndex, u32)> {
+fn each_queue(masks: [u32; QUEUES.len()]) -> impl Iterator<Item = (MacTxQueueIndex, u32)> {
     QUEUES.into_iter().zip(masks)
 }
 
-/// The index in the block of `queue`'s word of an array of four, `stride` octets apart from
+/// The index in the block of `queue`'s word of an array of eight, `stride` octets apart from
 /// `first`.
 fn word_of(first: usize, stride: usize, queue: MacTxQueueIndex) -> usize {
     first.saturating_add(stride.saturating_mul(queue.bank().get())) / 4
 }
 
-/// The queue whose word of an array of four, `stride` octets apart from `first`,
+/// The queue whose word of an array of eight, `stride` octets apart from `first`,
 /// lies at byte `at`, if one does.
 fn queue_at(at: u32, first: usize, stride: usize) -> Option<MacTxQueueIndex> {
     QUEUES.into_iter().find(|queue| {
@@ -525,7 +534,7 @@ enum CapturedWord {
 }
 
 /// Each queue's four words by their offsets.
-const CAPTURED: [[(usize, CapturedWord); 4]; 4] = {
+const CAPTURED: [[(usize, CapturedWord); 4]; QUEUES.len()] = {
     macro_rules! words {
         ($sequence:ident, $low:ident, $high:ident, $address:ident) => {
             [
@@ -571,6 +580,12 @@ const CAPTURED: [[(usize, CapturedWord); 4]; 4] = {
             tx_block_ack_bitmap_low_q3,
             tx_block_ack_bitmap_high_q3,
             tx_block_ack_transmitter_address_high_q3
+        ),
+        words!(
+            tx_block_ack_control_sequence_q4,
+            tx_block_ack_bitmap_low_q4,
+            tx_block_ack_bitmap_high_q4,
+            tx_block_ack_transmitter_address_high_q4
         ),
     ]
 };

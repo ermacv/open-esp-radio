@@ -82,11 +82,32 @@ fn an_rts_is_taken_out_from_the_word_s_first_store_on() {
     assert_eq!(expected(&later), later);
 }
 
+/// A beacon's words go from voice's queue to the same words of queue four, both groups of them; a
+/// word of another queue, the one before the group and a shared one stay where they are.
+#[test]
+fn a_beacon_s_words_are_queue_four_s() {
+    let at = |offsets: &[u32]| -> Vec<Step> {
+        offsets
+            .iter()
+            .map(|offset| step(*offset, Direction::Write))
+            .collect()
+    };
+    // The first and the last word of each group of queue zero's, and what lies around them.
+    let voices = at(&[
+        0xd64, 0xd70, 0x14d8, 0x1550, 0xd60, 0xd74, 0x14d4, 0x1554, 0x020,
+    ]);
+    let fours = at(&[
+        0xd24, 0xd30, 0x12e8, 0x1360, 0xd60, 0xd74, 0x14d4, 0x1554, 0x020,
+    ]);
+    assert_eq!(expected_of(Case::Beacon, &voices), fours);
+    assert_eq!(expected_of(Case::NonHt(Answer::None), &voices), voices);
+}
+
 /// Each case has a program of ours, and HE's two differ in the vendor's stack
 /// alone.
 #[test]
 fn every_case_has_its_program() {
-    for case in CASES {
+    for case in CASES.into_iter().chain([Case::Beacon]) {
         program(case).expect("the case's values fit their fields");
     }
     assert_eq!(

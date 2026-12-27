@@ -242,6 +242,7 @@ where a pair is refused or the tool could not run.
 | `move-powers` | libpp's `hal_init_tx_pwr`, the PHY's power of a rate given | `OpenMac::set_powers`, then `OpenMac::resume` | the MAC is let go behind its powers, where the vendor lets it go before them |
 | `mac-stop` | libpp's `hal_deinit` | the halt's close of the MAC's two banks and the key table's erasure | four words are left to the block's reset, which ends every stop of ours; the bank's part is not cleared before the whole; the causes are cleared behind the mask, by a sample; the second bank is closed; the key table is erased |
 | `mac-tx-program` | libpp's `hal_mac_tx_set_ppdu`, a frame's structures given: a non-HT PPDU answered by an ACK, by a BlockAck and by nothing; an HT and an HE A-MPDU, HE's with the stack's unwritten octets zeros and ones; an HT MPDU alone, with an RTS asked for and without; an HE one alone under software's HE Control, and without it for a traffic identifier that the vendor arms for a Trigger and for one that it does not | the unit's `TxQueues::program_ppdu` | the BSS color is the program's, not read back; nothing is armed for a Trigger; an RTS is asked for after the contention's words |
+| `beacon-queue` | the same, a beacon's frame given for voice's queue, the vendor's for the TID 7 | the same, given for queue four | a beacon goes on queue four, not on voice's |
 | `rx-agreement-added` | libpp's `hal_agreement_add_rx_ba`, a station's agreement in each of the eight entries | `writes::add_agreement` | every store follows a read of its word; nothing is read back for a log; the MAC counts the TID, behind the entry |
 | `rx-agreement-ended` | libpp's `hal_agreement_del_rx_ba`, a station's agreement taken out of an entry | `writes::end_agreement` | the MAC counts the TID no more, before the entry goes; every store follows a read of its word; nothing is read for a log |
 | `rx-agreement-moved` | libpp's `hal_agreement_clr_rx_ba`, a running agreement moved to another window | `writes::end_agreement`, then `writes::add_agreement` | the agreement is ended and added again, each word of its entry left as the vendor leaves it; every store follows a read of its word; the MAC does not count the TID between the two |
@@ -257,7 +258,7 @@ the ROM, the names only other libraries define at address zero, which no
 segment holds, so that a run that reached one would stop there. `systimer-target`, a function
 of the ROM alone, runs in that image too. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
-functions, and so do `mac-tx-program`, `move-powers`, `single-ended` and
+functions, and so do `mac-tx-program`, `beacon-queue`, `move-powers`, `single-ended` and
 `aggregate-ended`; nothing runs before the others.
 
 **In a whole run** the vendor's run marks each call of a pair's function
