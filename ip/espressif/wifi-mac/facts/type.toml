@@ -371,8 +371,8 @@ sources = ["S31_MMIO_DECLARED_20104098"]
 [review.entity."RX_CSI_CONTROL.BITS_8_15_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104098"]
 
-[review.entity."RX_CSI_CONTROL.BIT_27_OPAQUE"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "S31_MMIO_DECLARED_20104098"]
+[review.entity."RX_CSI_CONTROL.LAST_RX_BUFFER_RULES"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -885,32 +885,35 @@ sources = ["S31_MMIO_USE_20104120", "S31_MMIO_DECLARED_20104120"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."ENTRY_CONTROL%s"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT"]
-provenance = "observed"
+[review.entity."LAST_RX_RULE_PLACE%s"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
 accuracy = "exact"
-completeness = "partial"
+completeness = "complete"
 
-[review.entity."ENTRY_CONTROL%s.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104124"]
-
-[review.entity."ENTRY_PARAMETER_A%s"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT"]
-provenance = "observed"
+[review.entity."LAST_RX_RULE_PLACE%s.VALUE"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
 accuracy = "exact"
+completeness = "complete"
 
-[review.entity."ENTRY_PARAMETER_A%s.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_DECLARED_20104140"]
-
-[review.entity."ENTRY_PARAMETER_B%s"]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_BX16_LIBPP_LAST_RX_IMAGES_20261027"]
-provenance = "observed"
+[review.entity."LAST_RX_RULE_PATTERN%s"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
 accuracy = "exact"
+completeness = "complete"
 
-[review.entity."ENTRY_PARAMETER_B%s.BITS_0_11_OPAQUE"]
-sources = ["S31_MMIO_AUDIT_2010415C", "S31_MMIO_DECLARED_2010415C"]
+[review.entity."LAST_RX_RULE_PATTERN%s.VALUE"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
 accuracy = "exact"
-completeness = "partial"
+completeness = "complete"
+
+[review.entity."LAST_RX_RULE_MASK%s"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."LAST_RX_RULE_MASK%s.VALUE"]
+sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_LIBPP_LAST_RX_RULES_20261227"]
+accuracy = "exact"
+completeness = "complete"
 
 [review.entity."RX_BLOCK_ACK_ENTRY%s_CONTROL"]
 # Vendor publication layout and bounded HW11 quiet/staging observations only;
@@ -2417,16 +2420,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_HAL_RUNTIME_MMIO_LEAVES"]
 provenance = "observed"
 
-[review.entity."INTERRUPT_1_CLEAR.BIT_3_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C38", "S31_MMIO_DECLARED_20104C38"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."INTERRUPT_1_CLEAR.BITS_6_11_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C38", "S31_MMIO_DECLARED_20104C38"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."ENABLE"]
 sources = ["HW_WIFIMAC_RESET_THEN_KEYS_ERASED_20261223", "BLOB_LIBPP_HAL_ENABLE_MAC", "BLOB_LIBPP_WDEV_PROCESS_FIQ", "BLOB_LIBPP_HAL_INIT_TAIL", "BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_WIFI_MAC_SNAPSHOT_SERVICE_20261027"]
 provenance = "observed"
@@ -3034,16 +3027,6 @@ provenance = "observed"
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 
-[review.entity."HE_INIT_SUFFIX_FEATURE_EDGES.BIT_3_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C88", "S31_MMIO_DECLARED_20104C88"]
-accuracy = "exact"
-completeness = "partial"
-
-[review.entity."HE_INIT_SUFFIX_FEATURE_EDGES.BITS_6_12_OPAQUE"]
-sources = ["S31_MMIO_USE_20104C88", "S31_MMIO_DECLARED_20104C88"]
-accuracy = "exact"
-completeness = "partial"
-
 [review.entity."TXRX_PREFIX_FEATURE_EDGES"]
 sources = ["BLOB_LIBPP_MAC_TXRX_INIT_PREFIX", "BLOB_LIBPP_HAL_INIT_TAIL"]
 provenance = "observed"
@@ -3221,9 +3204,8 @@ completeness = "complete"
 [review.entity."CONTROL.BITS_0_11_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104CAC"]
 
-[review.entity."CONTROL.NO_RETENTION_STOP_REQUEST"]
-sources = ["BLOB_LIBPP_MAC_CHANNEL_SWITCH"]
-provenance = "observed"
+[review.entity."CONTROL.RX_BLOCK"]
+sources = ["ESP_IDF_V6_1_S31_WDEV_RXBLOCK", "BLOB_LIBPP_MAC_CHANNEL_SWITCH"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -5462,8 +5444,8 @@ completeness = "complete"
 [review.entity."HE_SU_SIGNAL_A1%s.BSS_COLOR"]
 sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_OPEN_HE20_MCS9_AMPDU_2026_07_29", "ESP_WIFI_SYS_S31_HE_SU_SIG"]
 
-[review.entity."HE_SU_SIGNAL_A1%s.VECTOR_REQUIRED_14"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29"]
+[review.entity."HE_SU_SIGNAL_A1%s.RESERVED_ONE"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -5481,8 +5463,8 @@ sources = ["BLOB_LIBPP_DBG_DUMP_RX_PPDU", "ESP_WIFI_SYS_S31_HE_SU_SIG", "HIL_OPE
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."HE_SU_SIGNAL_A1%s.VECTOR_REQUIRED_HIGH"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29"]
+[review.entity."HE_SU_SIGNAL_A1%s.TXOP_LOW"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -5496,34 +5478,50 @@ sources = ["BLOB_LIBPP_HAL_HE_TX"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BIT_9_OPAQUE"]
-sources = ["BLOB_LIBPP_HAL_HE_TX"]
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.DOPPLER"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
 accuracy = "exact"
-completeness = "partial"
+completeness = "complete"
 
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BITS_3_4_OPAQUE"]
-sources = ["BLOB_LIBPP_HAL_HE_TX"]
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.STBC"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
 accuracy = "exact"
-completeness = "partial"
+completeness = "complete"
 
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.CONTROL_REQUIRED_0"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"]
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BEAMFORMED"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.TXOP_HIGH"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
+accuracy = "exact"
+completeness = "complete"
 
 [review.entity."HE_SU_SIGNAL_A2_LENGTH%s.FEC_CODING"]
 sources = ["BLOB_LIBPP_HAL_HE_TX"]
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.CONTROL_REQUIRED_2"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"]
-
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BITS_5_7_OPAQUE"]
-sources = ["S31_MMIO_MANUAL_20105384", "BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108"]
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.LDPC_EXTRA_SYMBOL_SEGMENT"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
 accuracy = "exact"
-completeness = "partial"
+completeness = "complete"
 
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.CONTROL_REQUIRED_8"]
-sources = ["BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108", "BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"]
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.PRE_FEC_PADDING_FACTOR"]
+sources = ["BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108", "BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.PE_DISAMBIGUITY"]
+sources = ["BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108", "BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
+accuracy = "exact"
+completeness = "complete"
+
+[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.RESERVED_ONE"]
+sources = ["BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"]
+accuracy = "exact"
+completeness = "complete"
 
 [review.entity."HE_SU_SIGNAL_A2_LENGTH%s.DESCRIPTOR_CLASS_MATCH"]
 sources = ["BLOB_LIBPP_HAL_HE_TX"]
@@ -5539,11 +5537,6 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"]
 accuracy = "exact"
 completeness = "complete"
-
-[review.entity."HE_SU_SIGNAL_A2_LENGTH%s.BIT_27_OPAQUE"]
-sources = ["S31_MMIO_USE_201054F8", "S31_MMIO_DECLARED_20105384", "BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108"]
-accuracy = "exact"
-completeness = "partial"
 
 [review.entity."HE_MPDU_LENGTH_TAIL%s"]
 sources = ["BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
@@ -5760,8 +5753,8 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "PROMOTED_LMAC_TX", "BLOB_LMAC_TX_COMPLETE_S
 accuracy = "exact"
 completeness = "complete"
 
-[review.entity."PRIMARY%s.ACK_SNR_ENCODED"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_RATE_CONTROL_ACK_SNR_2026_07_30"]
+[review.entity."PRIMARY%s.ACK_LEVEL"]
+sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_ACK_LEVEL_20261227", "HW_WIFIMAC_ACK_LEVEL_20261227", "HIL_OPEN_HE_RATE_CONTROL_ACK_SNR_2026_07_30"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -7103,10 +7096,10 @@ values = [{ name = "INITIALIZED", value = 1 }]
 write-values-only = true
 
 [[registers.fields]]
-name = "BIT_27_OPAQUE"
+name = "LAST_RX_BUFFER_RULES"
 bits = "27"
 class = "plain"
-description = "Final set edge of mac_last_rxbuf_init; its narrower interaction with CSI is unknown."
+description = "Set by mac_last_rxbuf_init alone, behind its six rules and their control. The functions of the CSI touch bit 23 of this word and no other."
 
 [[registers.fields]]
 name = "CSI_APPEND_ENABLE"
@@ -7701,40 +7694,40 @@ class = "plain"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers]]
-name = "ENTRY_CONTROL%s"
+name = "LAST_RX_RULE_PLACE%s"
 offset = 0x124
 dim = { count = 6, stride = 0x4 }
-description = "First full-word image for each of six entries."
+description = "Where rule i of the last receive buffer looks. The low octet is an offset in the frame's body: 6 is the type behind LLC and SNAP, 0x11 the protocol and 0x1c the ports of an IPv4 packet behind them. What 17:12 say is unknown."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
+name = "VALUE"
 bits = "31:0"
 class = "write-only"
 write-range = { min = 0x0, max = 0xffffffff }
 
 [[registers]]
-name = "ENTRY_PARAMETER_A%s"
+name = "LAST_RX_RULE_PATTERN%s"
 offset = 0x140
 dim = { count = 6, stride = 0x4 }
-description = "Second full-word image for each of six entries."
+description = "The octets that rule i of the last receive buffer finds there, the first in the low bits. The vendor's six are 08 06 (ARP), 08 08, 88 8e (EAPOL), the ports 67 to 68 and 68 to 67 (DHCP) and protocol 1 (ICMP)."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
+name = "VALUE"
 bits = "31:0"
 class = "write-only"
 write-range = { min = 0x0, max = 0xffffffff }
 
 [[registers]]
-name = "ENTRY_PARAMETER_B%s"
+name = "LAST_RX_RULE_MASK%s"
 offset = 0x15c
 dim = { count = 6, stride = 0x4 }
-description = "Third full-word image for each of six entries. The pinned mac_last_rxbuf_init writes complete 0x0000ffff images to elements 0, 1 and 2 and complete 0xffffffff images to elements 3 and 4. Bits 15:12 are therefore written one in all five elements; bits 31:16 are zero for elements 0..2 and one for elements 3..4. These initialization images do not establish upper field boundaries, reset values or sentinel semantics."
+description = "The bits of the pattern that rule i of the last receive buffer compares, the whole word: two octets of the first three rules, four of the next two, one of the last."
 
 [[registers.fields]]
-name = "BITS_0_11_OPAQUE"
-bits = "11:0"
+name = "VALUE"
+bits = "31:0"
 class = "write-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+write-range = { min = 0x0, max = 0xffffffff }
 
 [[registers]]
 name = "RX_BLOCK_ACK_ENTRY%s_CONTROL"
@@ -10136,18 +10129,6 @@ name = "BSS_COLOR"
 bits = "12"
 class = "write-one-to-clear"
 
-[[registers.fields]]
-name = "BIT_3_OPAQUE"
-bits = "3"
-class = "write-one-to-clear"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_6_11_OPAQUE"
-bits = "11:6"
-class = "write-one-to-clear"
-description = "Observed source use; the individual hardware meaning is unknown."
-
 [[registers]]
 name = "ENABLE"
 offset = 0xc40
@@ -10907,18 +10888,6 @@ name = "ENABLE_1"
 bits = "1"
 class = "plain"
 
-[[registers.fields]]
-name = "BIT_3_OPAQUE"
-bits = "3"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
-[[registers.fields]]
-name = "BITS_6_12_OPAQUE"
-bits = "12:6"
-class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
-
 [[registers]]
 name = "TXRX_PREFIX_FEATURE_EDGES"
 offset = 0xc8c
@@ -11147,10 +11116,10 @@ bits = "11:0"
 class = "plain"
 
 [[registers.fields]]
-name = "NO_RETENTION_STOP_REQUEST"
+name = "RX_BLOCK"
 bits = "12"
 class = "plain"
-description = "Included in the MAC stop request and cleared by hal_mac_init for the WIFI_PS_NONE all-ones retention mask."
+description = "Blocks the receiver. ESP-IDF names it WDEV_RXBLOCK: before the MAC's sleep it waits for bits 14:13 to be zero, sets this bit and waits for them again. libpp[hal_mac.o]::hal_mac_deinit sets it with bits 23:16 and hal_mac_init clears them, both for the WIFI_PS_NONE all-ones retention mask."
 
 [[registers.fields]]
 name = "ACTIVE_STATE"
@@ -13962,10 +13931,10 @@ class = "plain"
 write-range = { min = 0x0, max = 0x3f }
 
 [[registers.fields]]
-name = "VECTOR_REQUIRED_14"
+name = "RESERVED_ONE"
 bits = "14"
 class = "plain"
-description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig ORs 0x40 into the second output byte before publication; both synchronous MCS9 vendor captures retained this otherwise non-payload vector bit."
+description = "B14 of HE-SIG-A1, reserved and set to one."
 
 [[registers.fields]]
 name = "SPATIAL_REUSE"
@@ -13996,10 +13965,10 @@ description = "Complete dbg_dump_rx_ppdu shifts HE-SIG-A1 right by 23, masks thr
 write-range = { min = 0x0, max = 0x7 }
 
 [[registers.fields]]
-name = "VECTOR_REQUIRED_HIGH"
+name = "TXOP_LOW"
 bits = "31:26"
 class = "plain"
-description = "Complete formatter ORs 0xfc000000 before publication; both synchronous vendor captures retained all six bits."
+description = "B0 to B5 of HE-SIG-A2, the first six of the seven bits of TXOP; the last is HE_SU_SIGNAL_A2_LENGTH.TXOP_HIGH. All seven set say that no duration is told."
 write-range = { min = 0x0, max = 0x3f }
 
 [[registers]]
@@ -14010,10 +13979,10 @@ store-without-read = { sources = ["BLOB_LIBPP_HAL_HE_TX"] }
 description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_hesig writes this second HE SU vector word at 0x201054f8-q*0x7c. It combines a bounded low control image with the complete HE APEP byte length shifted by eleven and a frame-class bit copied to bit 28. A-MPDU length 0x76 produced 0x1003b105; the live vendor throughput path independently reported length 0x061a in 0x1030d105. Complete libpp[pp_he.o]::ppCalSubFrameLength adds four to APEP when DMA metadata byte seven bit zero selects hardware HE-Control insertion, while leaving the low fourteen-bit MPDU length and DMA CCMP position unchanged. The vendor and open 24-byte raw S-MPDU paths both use APEP length 32, producing 0x00010105 with bit 28 clear. Element i is hardware queue 7 - i. The vendor sends on queues 0 to 3 alone; the words of the others lie by the same formula, and each queue did by its bank as queue 0 by its own. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222, HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
-name = "CONTROL_REQUIRED_0"
+name = "TXOP_HIGH"
 bits = "0"
 class = "plain"
-description = "Bounded HE SU formatter-required low control bit."
+description = "B6 of HE-SIG-A2, the last of the seven bits of TXOP; the first six are HE_SU_SIGNAL_A1.TXOP_LOW. All seven set say that no duration is told."
 
 [[registers.fields]]
 name = "FEC_CODING"
@@ -14023,22 +13992,28 @@ class = "plain"
 description = "Zero selects BCC and one selects LDPC in the bounded HE SU formatter."
 
 [[registers.fields]]
-name = "CONTROL_REQUIRED_2"
+name = "LDPC_EXTRA_SYMBOL_SEGMENT"
 bits = "2"
 class = "plain"
-description = "Bounded HE SU formatter-required low control bit."
+description = "B8 of HE-SIG-A2, LDPC Extra Symbol Segment; with BCC it is reserved and set to one. The vendor sets it whatever the coding."
 
 [[registers.fields]]
-name = "BITS_5_7_OPAQUE"
-bits = "7:5"
+name = "PRE_FEC_PADDING_FACTOR"
+bits = "6:5"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown. The vendor formatter copies TX metadata entry bits 26:25 into bits 6:5 (zero when the entry's bits 27:25 are 0b100) and entry bit 28 into bit 7 (WIFI_TX_METADATA_ENTRY.CONTROL.BITS_25_28_OPAQUE); every ordinary vendor TX path clears those entry bits, so an ordinary frame's value is zero."
+description = "B11 and B12 of HE-SIG-A2, Pre-FEC Padding Factor. The vendor copies bits 26:25 of the frame's metadata here, zero where bits 27:25 are 0b100; an ordinary frame's are zero."
 
 [[registers.fields]]
-name = "CONTROL_REQUIRED_8"
+name = "PE_DISAMBIGUITY"
+bits = "7"
+class = "plain"
+description = "B13 of HE-SIG-A2, PE Disambiguity. The vendor copies bit 28 of the frame's metadata here; an ordinary frame's is zero."
+
+[[registers.fields]]
+name = "RESERVED_ONE"
 bits = "8"
 class = "plain"
-description = "Bounded HE SU formatter-required low control bit: the vendor formatter sets it unless the TX metadata head's bits 27:25 are 0b100, which no ordinary vendor TX path produces."
+description = "B14 of HE-SIG-A2, reserved and set to one."
 
 [[registers.fields]]
 name = "DESCRIPTOR_CLASS_MATCH"
@@ -14048,10 +14023,10 @@ description = "Set exactly when descriptor byte 0x2f bits 6:3 equal seven."
 
 [[registers.fields]]
 name = "APEP_LENGTH"
-bits = "26:11"
+bits = "27:11"
 class = "plain"
-description = "Sixteen-bit assembled HE APEP byte count produced by libpp[pp_he.o]::ppCalTxHEAMPDULength or libpp[pp_he.o]::ppCalTxHESMPDULength and copied by libpp[hal_mac_tx.o]::mac_tx_set_hesig. For A-MPDU, DMA metadata byte seven bit zero contributes the four-byte hardware HE-Control insertion without changing the low fourteen-bit MPDU length. The qualified S-MPDU value is 32 bytes: four-byte delimiter plus 24-byte MPDU, four-byte hardware FCS slot and alignment."
-write-range = { min = 0x0, max = 0xffff }
+description = "The HE APEP byte count, of seventeen bits: the vendor stores it whole and its dump reads 27:11 as one value (BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227); a length above 65535 has not been seen on air. It is produced by libpp[pp_he.o]::ppCalTxHEAMPDULength or libpp[pp_he.o]::ppCalTxHESMPDULength and copied by libpp[hal_mac_tx.o]::mac_tx_set_hesig. For A-MPDU, DMA metadata byte seven bit zero contributes the four-byte hardware HE-Control insertion without changing the low fourteen-bit MPDU length. The qualified S-MPDU value is 32 bytes: four-byte delimiter plus 24-byte MPDU, four-byte hardware FCS slot and alignment."
+write-range = { min = 0x0, max = 0x1ffff }
 
 [[registers.fields]]
 name = "AMPDU_LENGTH_VALID"
@@ -14060,22 +14035,22 @@ class = "plain"
 description = "Copy of frame-state bit 12; set in live HE A-MPDU images and clear in the acknowledged HE S-MPDU image."
 
 [[registers.fields]]
-name = "BIT_27_OPAQUE"
-bits = "27"
+name = "STBC"
+bits = "3"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown. The vendor's TX dump decodes bits 27:11 of this word as one value, WDEV_TXQ_HE_LEN(apep_init_len); whether this bit extends APEP_LENGTH is not established."
+description = "B9 of HE-SIG-A2, STBC. Zero in every store of the vendor's."
 
 [[registers.fields]]
-name = "BITS_3_4_OPAQUE"
-bits = "4:3"
+name = "BEAMFORMED"
+bits = "4"
 class = "plain"
-description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_hesig); the hardware meaning is unknown."
+description = "B10 of HE-SIG-A2, Beamformed. Zero in every store of the vendor's."
 
 [[registers.fields]]
-name = "BIT_9_OPAQUE"
+name = "DOPPLER"
 bits = "9"
 class = "plain"
-description = "Observed as zero in the vendor's store of the whole word (libpp[hal_mac_tx.o]::mac_tx_set_hesig); the hardware meaning is unknown."
+description = "B15 of HE-SIG-A2, Doppler. Zero in every store of the vendor's."
 
 [[registers.fields]]
 name = "BITS_29_31_OPAQUE"
@@ -14393,7 +14368,7 @@ class = "read-only"
 name = "PRIMARY%s"
 offset = 0x11d8
 dim = { count = 8, stride = 0x7c }
-description = "Primary completion/status word. Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete copies bits 23:16 to result byte two independently of the primary/alternate status selector; complete libpp[lmac.o]::lmacProcessTxSuccess stores that byte as encoded ACK SNR. Element i is hardware queue 7 - i. libpp and ROM readers reach the word by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, libpp[hal_mac_tx.o]::hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. The vendor sends on queues 0 to 3 alone; the words of the others lie by the same formula, and each queue did by its bank as queue 0 by its own. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222, HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
+description = "Primary completion/status word. Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete copies bits 23:16 to result byte two independently of the primary/alternate status selector; complete libpp[lmac.o]::lmacProcessTxSuccess stores that byte. Element i is hardware queue 7 - i. libpp and ROM readers reach the word by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, libpp[hal_mac_tx.o]::hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. The vendor sends on queues 0 to 3 alone; the words of the others lie by the same formula, and each queue did by its bank as queue 0 by its own. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222, HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "DETAIL"
@@ -14409,10 +14384,10 @@ description = "Four-bit top-level completion status selected by complete libpp[h
 values = { dictionary = "TX_COMPLETION_STATUS" }
 
 [[registers.fields]]
-name = "ACK_SNR_ENCODED"
+name = "ACK_LEVEL"
 bits = "23:16"
 class = "read-only"
-description = "Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete copies PRIMARY bits 23:16 to result byte two. Complete libpp[lmac.o]::lmacProcessTxSuccess passes that byte into the descriptor ACK-SNR slot. Complete libpp[trc.o]::rcUpdateTxDone adds the pinned wDevCtrl byte 0x60 and narrows to a signed byte before libpp[trc.o]::rcUpdateAckSnr. This field is meaningful only for a successful completion."
+description = "The level at which the response came, a signed octet in dBm. Complete libpp[hal_mac_tx.o]::hal_mac_get_txq_complete copies it to result byte two, whatever word it takes the status of. The vendor makes a ratio of it by a noise of -96 dBm (libpp[trc.o]::rcUpdateTxDone), and takes the same number off again to tell the level (ic_get_rssi). Of a frame that nobody answers it holds another number, so it is read behind a success alone."
 
 [[registers.fields]]
 name = "BITS_8_11_OPAQUE"

@@ -166,6 +166,13 @@ pub trait Platform: 'static {
     /// the path records and resets all the same.
     fn stop_the_world<'a>(fatal: &Self::Fatal<'a>) -> Result<Self::Stop<'a>, Self::StopError>;
 
+    /// The address of the instruction whose access raised the exception of cause `mcause`, where
+    /// the trap's `mepc` is not that one: a hart may be told of a refused load or store only
+    /// behind later instructions. None where `mepc` is exact, or the chip does not know better.
+    /// It is asked before the exception's record is written, on the hart that took it: it waits
+    /// for nothing and touches no cached data.
+    fn failed_access(mcause: u32) -> Option<u32>;
+
     /// Read the interrupt blocks after an exception, whose record is retained by then, under
     /// `stop` or without it. The path writes the value beside that record. It waits for
     /// nothing and touches no cached data; a fault inside it locks the hart and leaves the

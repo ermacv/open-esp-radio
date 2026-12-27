@@ -47,8 +47,14 @@ const REASON_DECODERS: &[(&str, &str)] = &[(
 
 /// The classes our own software causes: a site that admits one leaves by a request
 /// (`leaves`, its name). Of the others a site says why it stays
-/// (`stays`, a name of `[stays]`).
+/// (`stays`, a name of `[stays]`). A panic's handler alone stays with one of them ([`LANGUAGE`]).
 const SOFTWARE: &[&str] = &["software-invariant", "configuration-boot", "rust-panic"];
+
+/// The name in `[stays]` of a site that only passes an end on, whoever decided it: it has no class,
+/// and lies in a package that owns a reset.
+const MECHANISM: &str = "mechanism";
+/// The name in `[stays]` of the panic's handler and of what binds it: the compiler asks for one.
+const LANGUAGE: &str = "language";
 
 type Sites = BTreeSet<String>;
 type ScannedSites = BTreeMap<String, Location>;
@@ -57,6 +63,8 @@ type ScannedSites = BTreeMap<String, Location>;
 struct Location {
     line: usize,
     column: usize,
+    /// The site's function names a cause of an end, so it decides one.
+    decides: bool,
 }
 
 fn test_only(attrs: &[Attribute]) -> bool {
@@ -119,6 +127,8 @@ struct Scanner<'a> {
     ordinals: BTreeMap<String, usize>,
     sites: ScannedSites,
     decoder: bool,
+    /// The function under the scan names a cause ([`names_a_cause`]).
+    decides: bool,
     aliases: BTreeMap<String, String>,
 }
 
@@ -153,6 +163,7 @@ impl Scanner<'_> {
             Location {
                 line: start.line,
                 column: start.column + 1,
+                decides: self.decides,
             },
         );
     }
@@ -228,6 +239,24 @@ impl Scanner<'_> {
             }
         }
     }
+}
+
+/// Whether a function's body names the cause of an end: a class of the retained record or a reason
+/// of a named fault. One that is handed the cause names none.
+fn names_a_cause(block: &syn::Block) -> bool {
+    struct Causes(bool);
+    impl<'ast> Visit<'ast> for Causes {
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            let mut names = path.segments.iter().rev().skip(1);
+            self.0 |= names
+                .next()
+                .is_some_and(|name| name.ident == "Class" || name.ident == "FaultReason");
+            syn::visit::visit_path(self, path);
+        }
+    }
+    let mut causes = Causes(false);
+    causes.visit_block(block);
+    causes.0
 }
 
 fn panic_macro(name: &str) -> bool {
@@ -507,6 +536,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        let decides = std::mem::replace(&mut self.decides, names_a_cause(&item.block));
         if item
             .attrs
             .iter()
@@ -527,12 +557,14 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             .any(|&(file, name)| self.file == file && item.sig.ident == name);
         syn::visit::visit_item_fn(self, item);
         self.decoder = decoder;
+        self.decides = decides;
     }
 
     fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
         if test_only(&item.attrs) {
             return;
         }
+        let decides = std::mem::replace(&mut self.decides, names_a_cause(&item.block));
         self.item.push(item.sig.ident.to_string());
         if never(&item.sig.output)
             && item.sig.asyncness.is_none()
@@ -547,6 +579,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             .any(|&(file, name)| self.file == file && item.sig.ident == name);
         syn::visit::visit_impl_item_fn(self, item);
         self.decoder = decoder;
+        self.decides = decides;
         self.item.pop();
     }
 
@@ -783,6 +816,12 @@ fn platform_file(path: &str) -> bool {
         .is_some_and(|(home, _)| PLATFORM.contains(&home))
 }
 
+/// Whether `home` owns a reset: the platform's packages and a chip's bootstrap. An image decides
+/// its ends and has them made there.
+fn owns_a_reset(home: &str) -> bool {
+    PLATFORM.contains(&home) || (home.starts_with("soc/") && home.ends_with("/bootstrap"))
+}
+
 /// The terminal sites of the tree `fs` holds below `root`.
 fn scan(fs: &dyn FileSystem, root: &Path) -> ScannedSites {
     let root = fs.canonicalize(root).expect("source root");
@@ -876,6 +915,7 @@ fn scan(fs: &dyn FileSystem, root: &Path) -> ScannedSites {
             ordinals: BTreeMap::new(),
             sites: ScannedSites::new(),
             decoder: false,
+            decides: false,
             aliases: imports.0,
         };
         scanner.visit_file(&parsed);
@@ -904,10 +944,31 @@ fn registry(text: &str) -> Result<Sites, String> {
         if admitted_owner(id) != Some(owner) {
             return Err(format!("{id}: unadmitted reset owner {owner}"));
         }
+        if entry.get("stays").and_then(toml::Value::as_str) == Some(MECHANISM) {
+            if let Some(name) = ["classes", "leaves", "proof"]
+                .into_iter()
+                .find(|name| entry.contains_key(*name))
+            {
+                return Err(format!(
+                    "{id}: a mechanism decides nothing, and has `{name}`"
+                ));
+            }
+            if !owns_a_reset(owner) {
+                return Err(format!(
+                    "{id}: {owner} owns no reset, so no mechanism of one"
+                ));
+            }
+            if !names_a_stay(&document, MECHANISM) {
+                return Err(format!("{id}: `stays` names no row of [stays]"));
+            }
+            used.insert(MECHANISM.to_owned());
+            sites.insert(id.clone());
+            continue;
+        }
         let classes = entry
             .get("classes")
             .and_then(toml::Value::as_array)
-            .ok_or("site needs classes")?;
+            .ok_or_else(|| format!("{id}: a site that decides an end names its classes"))?;
         if classes.is_empty()
             || classes
                 .iter()
@@ -941,15 +1002,23 @@ fn registry(text: &str) -> Result<Sites, String> {
         let request = entry
             .get("leaves")
             .map(|value| value.as_str().is_some_and(is_a_request));
-        let named = entry.get("stays").map(|value| {
-            value.as_str().filter(|name| {
-                document
-                    .get("stays")
-                    .and_then(|names| names.get(name))
-                    .and_then(toml::Value::as_str)
-                    .is_some_and(|text| !text.trim().is_empty())
-            })
-        });
+        let named = entry
+            .get("stays")
+            .map(|value| value.as_str().filter(|name| names_a_stay(&document, name)));
+        if named == Some(Some(LANGUAGE)) {
+            let panics = classes.len() == 1
+                && classes
+                    .iter()
+                    .all(|class| class.as_str() == Some("rust-panic"));
+            if !panics || request.is_some() || !of_the_panic_s_handler(id) {
+                return Err(format!(
+                    "{id}: `{LANGUAGE}` is of the panic's handler alone"
+                ));
+            }
+            used.insert(LANGUAGE.to_owned());
+            sites.insert(id.clone());
+            continue;
+        }
         match (classes.iter().any(|class| software(&class)), request) {
             (true, Some(true)) | (false, None) => {}
             (true, _) => return Err(format!("{id}: `leaves` names no request")),
@@ -992,6 +1061,47 @@ fn registry(text: &str) -> Result<Sites, String> {
     Ok(sites)
 }
 
+/// Whether `name` is a row of the document's `[stays]` that says why.
+fn names_a_stay(document: &toml::Table, name: &str) -> bool {
+    document
+        .get("stays")
+        .and_then(|names| names.get(name))
+        .and_then(toml::Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+}
+
+/// Whether the site `id` is the panic's handler, a call of it or what binds it to the image: a
+/// panic itself, by a macro or a method, is none.
+fn of_the_panic_s_handler(id: &str) -> bool {
+    ["panic-handler", "terminal-binding"]
+        .iter()
+        .any(|kind| id.contains(&format!(":{kind}:")))
+        || id.contains(":terminal-reference:handle:")
+        || id.contains(":crate::panic::handle:")
+}
+
+/// The sites that the registry has for mechanisms.
+fn mechanisms(text: &str) -> Sites {
+    let document: toml::Table = toml::from_str(text).expect("the registry parses");
+    document
+        .get("sites")
+        .and_then(toml::Value::as_table)
+        .into_iter()
+        .flatten()
+        .filter(|(_, entry)| entry.get("stays").and_then(toml::Value::as_str) == Some(MECHANISM))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The sites that call themselves a mechanism and name the cause of an end in their function.
+fn deciding_mechanisms(actual: &ScannedSites, mechanisms: &Sites) -> Vec<String> {
+    actual
+        .iter()
+        .filter(|(id, location)| location.decides && mechanisms.contains(*id))
+        .map(|(id, _)| format!("{id}: a mechanism names no cause, and its function does"))
+        .collect()
+}
+
 fn admitted_owner(id: &str) -> Option<&str> {
     let (file, _) = id.split_once(':')?;
     let (home, _) = file.split_once("/src/")?;
@@ -1022,12 +1132,16 @@ fn differences(actual: &ScannedSites, recorded: &Sites) -> Vec<String> {
 fn terminal_registry_matches_source() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let actual = scan(&Host, &root);
-    let recorded =
-        registry(include_str!("../terminal-sites.toml")).expect("valid terminal registry");
+    let text = include_str!("../terminal-sites.toml");
+    let recorded = registry(text).expect("valid terminal registry");
     assert_eq!(
         differences(&actual, &recorded),
         Vec::<String>::new(),
         "terminal-site registry drift"
+    );
+    assert_eq!(
+        deciding_mechanisms(&actual, &mechanisms(text)),
+        Vec::<String>::new()
     );
 }
 
@@ -1113,6 +1227,7 @@ fn missing_and_extra_sites_are_both_rejected() {
             Location {
                 line: 1,
                 column: 12,
+                decides: false,
             },
         ),
         (
@@ -1120,6 +1235,7 @@ fn missing_and_extra_sites_are_both_rejected() {
             Location {
                 line: 3,
                 column: 12,
+                decides: false,
             },
         ),
     ]);
@@ -1160,6 +1276,7 @@ fn scanner_finds_macros_callbacks_and_reasons_but_skips_tests_and_const_blocks()
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&parsed);
@@ -1183,6 +1300,7 @@ fn a_call_of_the_whole_chip_s_reset_is_a_site() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&parsed);
@@ -1210,6 +1328,7 @@ fn a_function_written_inside_a_constant_is_scanned_under_its_place() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&parsed);
@@ -1247,6 +1366,7 @@ fn a_function_that_runs_for_good_is_no_site_and_one_that_ends_is() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&parsed);
@@ -1337,6 +1457,98 @@ fn a_site_says_its_request_and_why_it_stays() {
     }
 }
 
+/// One site of `file` as the registry has it, with `says` of it.
+fn one_site(file: &str, site: &str, says: &str) -> Result<(), String> {
+    let owner = file.split_once("/src/").expect("a source").0;
+    registry(&format!(
+        "version = 1\n[stays]\nmechanism = 'the way'\n[sites]\n'{file}:{site}' = {{ owner = '{owner}', {says} }}\n"
+    ))
+    .map(|_| ())
+}
+
+/// A mechanism stands alone, and only where a reset is owned.
+#[test]
+fn a_mechanism_has_no_class_and_an_owner_of_a_reset() {
+    let runtime = "soc/espressif/family/platform/runtime/src/fatal.rs";
+    let site = "crate::fatal::reset:terminal-entry:reset:1";
+    assert_eq!(one_site(runtime, site, "stays = 'mechanism'"), Ok(()));
+    let bootstrap = "soc/espressif/esp32s31/bootstrap/src/startup.rs";
+    assert_eq!(one_site(bootstrap, site, "stays = 'mechanism'"), Ok(()));
+    for says in [
+        "classes = ['requested-reset'], stays = 'mechanism'",
+        "classes = ['rust-panic'], leaves = '760/2', stays = 'mechanism'",
+        "leaves = '760/2', stays = 'mechanism'",
+    ] {
+        let error = one_site(runtime, site, says).expect_err(says);
+        assert!(error.contains("a mechanism decides nothing"), "{error}");
+    }
+    for image in [
+        "examples/log/src/start.rs",
+        "hil/probes/esp32s31-hart-1/src/ends.rs",
+    ] {
+        let error = one_site(image, site, "stays = 'mechanism'").expect_err(image);
+        assert!(error.contains("owns no reset"), "{error}");
+    }
+}
+
+/// Of the panic's handler the reason is the language's; of a panic it is not.
+#[test]
+fn the_language_keeps_the_panic_s_handler_and_no_panic() {
+    let read = |site: &str, says: &str| {
+        registry(&format!(
+            "version = 1\n[stays]\nlanguage = 'asked for'\n[sites]\n'soc/espressif/family/platform/runtime/src/lib.rs:{site}' = {{ owner = 'soc/espressif/family/platform/runtime', {says} }}\n"
+        ))
+        .map(|_| ())
+    };
+    let handler = "crate::entry:panic-handler:panic_handler:1";
+    let says = "classes = ['rust-panic'], stays = 'language'";
+    assert_eq!(read(handler, says), Ok(()));
+    for (site, says) in [
+        ("crate::run:panic-macro:panic:1", says),
+        ("crate::run:panic-method:unwrap:1", says),
+        (
+            handler,
+            "classes = ['rust-panic', 'cpu-exception'], stays = 'language'",
+        ),
+        (
+            handler,
+            "classes = ['rust-panic'], leaves = '760/2', stays = 'language'",
+        ),
+    ] {
+        let error = read(site, says).expect_err(site);
+        assert!(error.contains("of the panic's handler alone"), "{error}");
+    }
+}
+
+/// A function that names a class or a fault's reason decides an end, whatever its row says; one
+/// that is handed the reason passes it on.
+#[test]
+fn a_site_that_names_a_cause_is_no_mechanism() {
+    let source = "
+        fn decides() -> ! { reset_fault::<P>(FaultReason::Stuck, [0; 4]) }
+        fn classes() -> ! { reset_recording::<P>(Head { class: fault_record::Class::RustPanic }) }
+        fn passes(reason: FaultReason) -> ! { reset_fault::<P>(reason, [0; 4]) }
+        impl Fault { fn reset(self) -> ! { reset_fault::<P>(FaultReason::Stuck, [0; 4]) } }
+    ";
+    let parsed = syn::parse_file(source).expect("fixture parses");
+    let mut scanner = Scanner {
+        file: "soc/espressif/family/platform/runtime/src/lib.rs",
+        source,
+        item: vec!["crate".into()],
+        ordinals: BTreeMap::new(),
+        sites: ScannedSites::new(),
+        decoder: false,
+        decides: false,
+        aliases: BTreeMap::new(),
+    };
+    scanner.visit_file(&parsed);
+    let every: Sites = scanner.sites.keys().cloned().collect();
+    let found = deciding_mechanisms(&scanner.sites, &every);
+    assert_eq!(every.len(), 8, "an entry and a reference each: {every:?}");
+    assert_eq!(found.len(), 6, "{found:?}");
+    assert!(!found.iter().any(|site| site.contains("::passes:")));
+}
+
 #[test]
 fn source_addition_deletion_and_file_removal_require_registry_changes() {
     let fs = Memory::new();
@@ -1416,6 +1628,7 @@ fn aliases_macro_expansions_and_new_retained_variants_are_inventoried() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&parsed);
@@ -1495,6 +1708,7 @@ fn enclosing_items_distinguish_methods_and_number_only_identical_sites() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&syn::parse_file(source).expect("fixture parses"));
@@ -1602,6 +1816,7 @@ fn free_function_codecs_keep_their_numeric_reason_inventory() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&syn::parse_file(source).expect("free codec parses"));
@@ -1631,6 +1846,7 @@ fn common_exception_binding_and_boot_callbacks_are_inventoried() {
         ordinals: BTreeMap::new(),
         sites: ScannedSites::new(),
         decoder: false,
+        decides: false,
         aliases: BTreeMap::new(),
     };
     scanner.visit_file(&syn::parse_file(source).expect("fixture parses"));

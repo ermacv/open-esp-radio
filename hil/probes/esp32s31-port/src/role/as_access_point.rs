@@ -38,7 +38,7 @@ use oer_protocols_ieee80211_wire::{
 
 use oer_protocols_radio_regulatory::{Country, RegulatoryDomain};
 
-use super::{CLIENTS, Engine, PlaceOf, WINDOW, link_rates, new_link};
+use super::{CLIENTS, Engine, InterfaceNow, PlaceOf, WINDOW, link_rates, new_link};
 use crate::ends::{Crossing, Crossings, Lent, Steadily};
 use crate::memory::{Caps, ProbePort, STAGING};
 
@@ -145,7 +145,7 @@ fn says() -> Option<BssSays> {
         ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
         channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT)?,
         country: &COUNTRY,
-        interval: BeaconInterval::new(TimeUnits::new(100))?,
+        interval: BeaconInterval::new(TimeUnits::new(oer_hil_services_wifi_port::BEACON_UNITS))?,
         dtim: DtimPeriod::new(2)?,
         security: BssSecurityElements::OPEN,
         answers: Duration::from_millis(4),
@@ -250,6 +250,26 @@ pub(crate) fn end_bss(on: On<'_, '_, '_, '_, '_>) {
     if let Some(BssEnd::Stopped(_, Some(room))) = on.engine.bss_ended(on.port) {
         on.ends.words.bss = Crossing::Home(room);
     }
+}
+
+/// End the interface, whatever else goes on with the radio.
+pub(crate) fn ends_interface(on: On<'_, '_, '_, '_, '_>) -> Rest {
+    let stop = BssTickets::of([(); BSS_COMMANDS]).stop;
+    let mut turn = on.ends.turn(on.port, on.now);
+    on.engine.bss(BssCommand::Stop(stop), &mut turn)
+}
+
+/// Whether the interface ended, and what is left to do: the place of its BSS's facts comes back with
+/// the end. No frame of the BSS's is under way.
+pub(crate) fn interface_now(on: On<'_, '_, '_, '_, '_>) -> (Rest, InterfaceNow) {
+    let owed = on.engine.clients_follow(&mut on.ends.turn(on.port, on.now));
+    let Some(BssEnd::Stopped(_, room)) = on.engine.bss_ended(on.port) else {
+        return (owed, InterfaceNow::Ends);
+    };
+    if let Some(room) = room {
+        on.ends.words.bss = Crossing::Home(room);
+    }
+    (owed, InterfaceNow::Ended)
 }
 
 /// The end of a command that nobody asked for, as the engine goes: the places that it brings.

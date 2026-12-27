@@ -328,7 +328,7 @@ fn the_last_transmission_s_kind_chooses_the_result_word() {
         } else if at == primary::OFFSET + BANK * primary::STRIDE {
             1 << primary::STATUS_START
                 | 0xc0 << primary::DETAIL_START
-                | 0x5b << primary::ACK_SNR_ENCODED_START
+                | 0x5b << primary::ACK_LEVEL_START
         } else if at == alternate::OFFSET + BANK * alternate::STRIDE {
             4 << alternate::STATUS_START | 0x77 << alternate::DETAIL_START
         } else {
@@ -342,9 +342,9 @@ fn the_last_transmission_s_kind_chooses_the_result_word() {
     };
     let ordinary = read_answered(results::<0>, take);
     assert_eq!(ordinary.last_transmission(), MacTxFlow::Ordinary);
-    // The response's ratio is the first word's, whichever word says the end.
-    let ratio = MacAckSnr(0x5b);
-    assert_eq!(ordinary.ack_snr(), ratio);
+    // The response's level is the first word's, whichever word says the end.
+    let level = MacAckLevel(0x5b);
+    assert_eq!(ordinary.ack_level(), level);
     assert_eq!(
         ordinary.status(),
         MacTxCompletionStatus::RtsError(MacTxDetail::Named(RtsErrorDetail::SecurityKeyIndexError))
@@ -354,7 +354,7 @@ fn the_last_transmission_s_kind_chooses_the_result_word() {
         take,
     );
     assert_eq!(triggered.last_transmission(), MacTxFlow::TriggerBased);
-    assert_eq!(triggered.ack_snr(), ratio);
+    assert_eq!(triggered.ack_level(), level);
     assert_eq!(
         triggered.status(),
         MacTxCompletionStatus::TxError(MacTxDetail::Unnamed(U32::constant::<0x77>()))
@@ -1158,7 +1158,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
             );
             let a2 = vectors.read_he_su_signal_a2_length(bank);
             assert_eq!(a2.fec_coding(), fec_coding);
-            assert_eq!(a2.apep_length(), 1000);
+            assert_eq!(a2.apep_length().get(), 1000);
             assert_eq!(
                 a2.ampdu_length_valid(),
                 matches!(format, MacHeTxFormat::Ampdu(_))

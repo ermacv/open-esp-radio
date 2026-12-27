@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    Agree, Agreed, AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, Category, End,
-    EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left,
-    Lines, LinesTaken, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
-    Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
-    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
-    Stopped, Take, Taken, TakenBack, Traffic, Way as Ends,
+    Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
+    Category, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup,
+    Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move, MoveUnder,
+    Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal,
+    Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
+    SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, TakenBack, Traffic,
+    Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -28,7 +29,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 17] = [
+const CASES: [Case; 18] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -52,6 +53,10 @@ const CASES: [Case; 17] = [
     Case {
         name: "beacons",
         run: beacons,
+    },
+    Case {
+        name: "beacons-under-load",
+        run: beacons_under_load,
     },
     Case {
         name: "first-chains",
@@ -102,7 +107,7 @@ const CASES: [Case; 17] = [
 
 /// The cases of `b` built as both, a station of `ap`'s network and the access point of `c`'s: the
 /// cases above run with that build of it too, its station alone in use.
-const BOTH: [Case; 3] = [
+const BOTH: [Case; 4] = [
     Case {
         name: "both-roles",
         run: both_roles,
@@ -114,6 +119,10 @@ const BOTH: [Case; 3] = [
     Case {
         name: "one-key-id",
         run: one_key_id,
+    },
+    Case {
+        name: "one-interface-ends",
+        run: one_interface_ends,
     },
 ];
 
@@ -134,6 +143,13 @@ const RELAY_PACE: Pace = Pace::Every { micros: 2_000 };
 const RELAYED_FROM: [u16; 2] = [0, 10_000];
 /// The frames under which a link ends.
 const LEAVE_UNDER: u16 = 40;
+/// The times that each interface of a radio that is both ends and begins again.
+const TURNS: u16 = 5;
+/// The frames that such a radio sends to a peer of its other interface meanwhile.
+const BESIDE: u16 = 40;
+/// The pace of that peer's own frames, [`FRAMES`] of them in 0.8 s: they last over an end and a new
+/// beginning.
+const BESIDE_PACE: Pace = Pace::Every { micros: 4_000 };
 /// The times that the access point ends in each way under a stream.
 const ENDS: u16 = 3;
 /// The frames that come before each end. Both stations send at [`RELAY_PACE`], 400 frames in 0.4 s,
@@ -160,6 +176,17 @@ const FIRST_BEACONS: Duration = Duration::from_millis(300);
 const BEACONING: Duration = Duration::from_millis(1_500);
 /// How many of them a station hears at the least.
 const BEACONS_HEARD: u16 = 8;
+/// How long each load of an access point lasts, some forty beacons, and how many fall due in it at the
+/// least.
+const LOADED: Duration = Duration::from_secs(4);
+const LOADED_DUE: u64 = 35;
+/// How much later a beacon may go in the mean than one of an access point that sends nothing, in
+/// microseconds: a frame of voice of some 2.2 ms at 1 Mb/s, an aggregate of the window's sixteen frames
+/// of some 0.31 ms each at HT MCS 0, each with its answer. The probe lends buffers for five of them,
+/// so the second is loose. The latest of each row is a measure alone: the stand's neighbours use the
+/// channel too.
+const LATER_BY_VOICE: u32 = 2_700;
+const LATER_BY_AGGREGATES: u32 = 5_500;
 /// A pause behind a stop, far above the time that the probe's RF stays open with nobody needing it,
 /// five milliseconds: the PHY lets the modem's clocks go in it.
 const RF_CLOSED: Duration = Duration::from_millis(500);
@@ -1191,6 +1218,10 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             over_noise,
             kbps,
             untold,
+            // The neighbours of the channel say how late: `beacons_under_load` compares it.
+            late: _,
+            late_sum: _,
+            late_by: _,
         } = received.beacons;
         check(
             matches!(stopped, Stopped::Stopped { home: true, .. })
@@ -1207,6 +1238,131 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("beacons: the {run} run: {station} heard {received:?}, {AP} {stopped:?}"),
         )?;
         std::thread::sleep(RF_CLOSED);
+    }
+    Ok(())
+}
+
+/// What an access point sends while its beacons fall due.
+#[derive(Clone, Copy)]
+enum Load {
+    Nothing,
+    /// Voice alone, a frame a chain, at the slowest rate: the category that contends as a beacon does.
+    Voice,
+    /// Aggregates of best effort at the slowest rate of theirs.
+    Aggregates,
+}
+
+/// An access point's beacons all go, and in the mean no later than by the chain on the air, whatever
+/// it sends. A station of no network hears them, and reads of
+/// each Timestamp how late it was.
+fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [client, listener] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peer = start(cx, client)?.station;
+    start(cx, listener)?;
+    let asked = cx.device(listener)?.call(Probe { frames: 1 }, STEP)?;
+    check(
+        asked == Probed::Sent(1),
+        format!("beacons-under-load: {listener} asked: {asked:?}"),
+    )?;
+    start_bss(cx, AP, Protection::Open)?;
+    for (role, peer) in [(AP, peer), (client, ap)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Open,
+            traffic: Traffic::Qos,
+        };
+        join(cx, role, link)?;
+    }
+    let agreed = cx.device(AP)?.call(Agree { at: 0 }, STEP)?;
+    check(
+        matches!(agreed, Agreed::Agreed { window } if window > 1),
+        format!("beacons-under-load: {AP} asked: {agreed:?}"),
+    )?;
+    let mut alone = None;
+    for (load, name) in [
+        (Load::Nothing, "nothing"),
+        (Load::Voice, "voice"),
+        (Load::Aggregates, "aggregates"),
+        (Load::Nothing, "nothing-again"),
+    ] {
+        let (rate, category, later) = match load {
+            Load::Nothing => (Rate::Ofdm24M, Category::BestEffort, 0),
+            Load::Voice => (Rate::Dsss1M, Category::Voice, LATER_BY_VOICE),
+            Load::Aggregates => (Rate::HtMcs0, Category::BestEffort, LATER_BY_AGGREGATES),
+        };
+        let set = cx.device(AP)?.call(SetRate { rate }, STEP)?;
+        check(
+            set == RateSet::Set,
+            format!("beacons-under-load: {AP}: {set:?}"),
+        )?;
+        for role in [client, listener] {
+            take(cx, role)?;
+        }
+        let began = std::time::Instant::now();
+        let mut sends = Vec::new();
+        while began.elapsed() < LOADED {
+            if let Load::Nothing = load {
+                std::thread::sleep(LOADED);
+                break;
+            }
+            let send = Send {
+                to: 0,
+                first: 0,
+                frames: FRAMES,
+                pace: Pace::AtOnce,
+                category,
+            };
+            sends.push(settled(AP, cx.device(AP)?.call(send, STEP)?)?);
+        }
+        let received = take(cx, listener)?;
+        keep(cx, AP, &format!("beacons-under-load/{name}/sent"), &sends);
+        keep(
+            cx,
+            listener,
+            &format!("beacons-under-load/{name}/received"),
+            &received,
+        );
+        let Beacons {
+            heard,
+            stamps,
+            late_sum,
+            ..
+        } = received.beacons;
+        // As many as fell due between the first heard and the last, both counted.
+        let number = |stamp: u64| stamp.div_euclid(u64::from(BEACON_MICROS));
+        let due = stamps.map_or(0, |(first, last)| {
+            number(last).saturating_sub(number(first)).saturating_add(1)
+        });
+        let mean = late_sum.checked_div(u32::from(heard)).unwrap_or(u32::MAX);
+        // The first row's, which the last one tells for the air's own.
+        let alone = *alone.get_or_insert(mean);
+        keep(
+            cx,
+            listener,
+            &format!("beacons-under-load/{name}/mean-late"),
+            &mean,
+        );
+        check(
+            due >= LOADED_DUE
+                && u64::from(heard).saturating_mul(10) >= due.saturating_mul(9)
+                && match load {
+                    Load::Nothing => true,
+                    Load::Voice | Load::Aggregates => mean <= alone.saturating_add(later),
+                }
+                && sends.iter().all(|sent| sent.otherwise == 0)
+                && match load {
+                    Load::Nothing => true,
+                    Load::Voice => sends.iter().all(|sent| sent.aggregates == 0),
+                    Load::Aggregates => sends.iter().all(|sent| sent.longest > 1),
+                }
+                && !received.needs_stop,
+            format!(
+                "beacons-under-load: {name}: {due} fell due, {mean} us late in the mean, {alone} alone, {listener} heard {received:?}; {AP} sent {sends:?}"
+            ),
+        )?;
     }
     Ok(())
 }
@@ -1291,6 +1447,150 @@ fn one_key_id(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     failed.into_iter().next().map_or(Ok(()), Err)
+}
+
+/// The other interface of a radio that is both.
+const fn other(of: Interface) -> Interface {
+    match of {
+        Interface::Station => Interface::AccessPoint,
+        Interface::AccessPoint => Interface::Station,
+    }
+}
+
+/// One interface of a radio that is both ends whole and begins again under a new key, over a stream of
+/// the other's in both ways: that stream loses nothing that was acknowledged, and behind it both
+/// interfaces carry frames both ways. Each interface in its turn.
+fn one_interface_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [both, client] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?;
+    let own = start(cx, both)?;
+    let station = start(cx, client)?;
+    // Of each interface: its number for its peer, the address that the peer knows, the peer.
+    let side = |of| match of {
+        Interface::Station => (0, own.station, AP, ap.access_point),
+        Interface::AccessPoint => (1, own.access_point, client, station.station),
+    };
+    let begins = |cx: &mut Cx<'_>, of, key| {
+        if let Interface::AccessPoint = of {
+            start_bss(cx, both, Protection::Sealed(Key::Fourth))?;
+        }
+        let (at, _, _, peer) = side(of);
+        join(
+            cx,
+            both,
+            Join {
+                at,
+                peer,
+                protection: Protection::Sealed(key),
+                traffic: Traffic::Plain,
+            },
+        )
+    };
+    for of in [Interface::Station, Interface::AccessPoint] {
+        let (_, address, role, _) = side(of);
+        begins(cx, of, Key::First)?;
+        join(
+            cx,
+            role,
+            Join {
+                at: 0,
+                peer: address,
+                protection: Protection::Sealed(Key::First),
+                traffic: Traffic::Plain,
+            },
+        )?;
+    }
+    for of in [Interface::Station, Interface::AccessPoint] {
+        let (_, _, ended_peer, _) = side(of);
+        let (beside, _, streams, _) = side(other(of));
+        for (turn, key) in (0..TURNS).zip([Key::Second, Key::First].into_iter().cycle()) {
+            let name = format!("{of:?}-ends-{turn}");
+            for role in [both, streams] {
+                take(cx, role)?;
+            }
+            let stream = cx.device(streams)?.post(Send {
+                to: 0,
+                first: 0,
+                frames: FRAMES,
+                pace: BESIDE_PACE,
+                category: Category::BestEffort,
+            })?;
+            let ended = cx.device(both)?.call(
+                EndInterface {
+                    of,
+                    beside,
+                    first: 0,
+                    frames: BESIDE,
+                },
+                STEP,
+            )?;
+            begins(cx, of, key)?;
+            let meanwhile = take(cx, both)?;
+            let sent = cx.device(streams)?.wait(stream, STEP)?;
+            let behind = take(cx, both)?;
+            let received = take(cx, streams)?;
+            keep(cx, both, &format!("{name}/ended"), &ended);
+            keep(cx, both, &format!("{name}/received-meanwhile"), &meanwhile);
+            keep(cx, both, &format!("{name}/received-behind"), &behind);
+            keep(cx, streams, &format!("{name}/sent"), &sent);
+            keep(cx, streams, &format!("{name}/received"), &received);
+            unbroken(
+                &name,
+                usize::from(beside),
+                (&ended, &settled(streams, sent)?),
+                (&meanwhile, &behind, &received),
+            )?;
+            // The peer of the interface that ended learns of its new link as a controller tells it.
+            renew(cx, ended_peer, 0, key)?;
+            for way in [
+                ((AP, 0), (both, 0)),
+                ((both, 0), (AP, 0)),
+                ((client, 0), (both, 1)),
+                ((both, 1), (client, 0)),
+            ] {
+                one_way(cx, way, 0, &name)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The stream of `beside` lasted over the end and the new beginning, and came whole both ways.
+fn unbroken(
+    name: &str,
+    beside: usize,
+    (ended, sent): (&InterfaceEnded, &Settled),
+    (meanwhile, behind, received): (&Received, &Received, &Received),
+) -> Result<(), Failure> {
+    let InterfaceEnded::Ended { settled, .. } = ended else {
+        return Err(Failure::Fail(format!("{name}: {ended:?}")));
+    };
+    let of = |counts: &Received| counts.from.get(beside).copied().unwrap_or_default();
+    let (first, second) = (of(meanwhile), of(behind));
+    let [to_peer, ..] = received.from;
+    let came = first.whole.saturating_add(second.whole);
+    check(
+        // The new beginning lay in the middle of it.
+        first.whole > 0
+            && second.whole > 0
+            && by_their_interrupts(sent)
+            && sent.acknowledged >= const { FRAMES / 10 * 9 }
+            && (sent.acknowledged..=FRAMES).contains(&came)
+            && settled.by_interrupt == BESIDE
+            && settled.acknowledged >= const { BESIDE / 10 * 9 }
+            && (settled.acknowledged..=BESIDE).contains(&to_peer.whole)
+            && [first, second, to_peer]
+                .iter()
+                .all(|of| (of.mismatched, of.behind) == (0, 0))
+            && [meanwhile, behind]
+                .iter()
+                .all(|counts| (counts.earlier_key, counts.refused) == (0, 0) && !counts.needs_stop),
+        format!(
+            "{name}: {ended:?}, the other's peer sent {sent:?} and received {received:?}; \
+             came {meanwhile:?}, then {behind:?}"
+        ),
+    )
 }
 
 /// The access point ends without a word to its radio while both stations send to it, and starts

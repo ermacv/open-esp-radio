@@ -2,7 +2,7 @@
 
 use core::mem::MaybeUninit;
 
-use oer_hil_services_wifi_port::{Key, Refusal};
+use oer_hil_services_wifi_port::{Interface, Key, Refusal};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, InterfaceRights, Retired, RoomsHome, TransmitGate,
@@ -16,7 +16,7 @@ pub(crate) use super::as_access_point::{
     asked, asks, end_bss, join, names, next, numbered, opens, refusals, renew, start_bss, unlink,
     unnames,
 };
-use super::{BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, policy};
+use super::{BUDGET, CLIENTS, InterfaceNow, LENT, MSDU, On, RECEIVE, WINDOW, policy};
 use crate::ends::{Crossing, Ends, Steadily, Steady};
 use crate::memory::{BUFFERS, Fragments, MPDU, ProbePort, STAGING};
 use crate::radio::Identity;
@@ -82,6 +82,19 @@ pub(crate) const fn probe(
 /// None is under way.
 pub(crate) const fn probed(_on: On<'_, '_, '_, '_, '_>) -> (Rest, Option<FrameEnd>) {
     (Rest::Event, None)
+}
+
+/// End the interface: the radio has no other.
+pub(crate) fn ends_interface(on: On<'_, '_, '_, '_, '_>, of: Interface) -> Result<Rest, Refusal> {
+    match of {
+        Interface::AccessPoint => Ok(super::as_access_point::ends_interface(on)),
+        Interface::Station => Err(Refusal::Role),
+    }
+}
+
+/// Whether the interface ended, and what is left to do.
+pub(crate) fn interface_now(on: On<'_, '_, '_, '_, '_>, _of: Interface) -> (Rest, InterfaceNow) {
+    super::as_access_point::interface_now(on)
 }
 
 /// The engine goes with its installation, which is retired: every place that it was given is home.

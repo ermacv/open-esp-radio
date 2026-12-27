@@ -47,7 +47,7 @@ pub enum Way {
     Restart,
     /// It takes its console off USB, closes the console's clocks, and restarts the chip so.
     RestartWithoutConsole,
-    /// After a load from a page that nothing maps, in this window: by the fault
+    /// After a load from where nothing lies, in this window: by the fault
     /// [`LOAD_ANSWERED`] if the load gives a word, else as the load ends it.
     Unmapped(Window),
 }
@@ -61,13 +61,15 @@ pub enum Failure {
     Exception,
 }
 
-/// A window of the cached memory outside the chip.
+/// Where nothing answers a load.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Window {
     /// The flash's, past the image: a hart may read all of this window.
     Flash,
     /// The PSRAM's, past the memory the part holds, where a hart has no access.
     Psram,
+    /// An address of the peripherals' space without a device: the bus refuses the load.
+    Peripherals,
 }
 
 /// Where in its page the load of [`Way::Unmapped`] is: the lowest twelve bits of the

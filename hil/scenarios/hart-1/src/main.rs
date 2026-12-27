@@ -1140,6 +1140,7 @@ mod tests {
                     ra: 0,
                     sp: 0,
                     mscratch: 0,
+                    failed_access: None,
                 },
                 observed: None,
             }),

@@ -709,19 +709,21 @@ impl MacTxCompletionStatus {
     }
 }
 
-/// The code of the signal-to-noise ratio the MAC measured on the response
-/// to a frame, as the queue's result word holds it.
+/// The level at which the response to a frame came, as the queue's result
+/// word holds it: a signed octet in dBm.
+///
+/// SOURCE(esp32s31): BLOB_LIBPP_ACK_LEVEL_20261227, HW_WIFIMAC_ACK_LEVEL_20261227.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacAckSnr(u8);
+pub struct MacAckLevel(u8);
 
-impl MacAckSnr {
-    /// The code of `bits`.
+impl MacAckLevel {
+    /// The level of `bits`.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn from_bits_model(bits: u8) -> Self {
         Self(bits)
     }
 
-    /// The code's bits.
+    /// The octet's bits.
     pub const fn bits(self) -> u8 {
         self.0
     }
@@ -742,7 +744,7 @@ pub struct MacTxCompletionObservation {
     trigger_based_packet_count: u8,
     last_transmission: MacTxFlow,
     secondary_trigger_based_packet_count: u8,
-    ack_snr: MacAckSnr,
+    ack_level: MacAckLevel,
 }
 
 impl MacTxCompletionObservation {
@@ -769,9 +771,9 @@ impl MacTxCompletionObservation {
         self.secondary_trigger_based_packet_count
     }
 
-    /// The response's signal-to-noise ratio.
-    pub const fn ack_snr(self) -> MacAckSnr {
-        self.ack_snr
+    /// The response's level.
+    pub const fn ack_level(self) -> MacAckLevel {
+        self.ack_level
     }
 
     /// Construct a semantic completion supplied by a native hardware model.
@@ -783,13 +785,13 @@ impl MacTxCompletionObservation {
             trigger_based_packet_count: 0,
             last_transmission: MacTxFlow::Ordinary,
             secondary_trigger_based_packet_count: 0,
-            ack_snr: MacAckSnr(0),
+            ack_level: MacAckLevel(0),
         }
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn with_ack_snr_model(mut self, ack_snr: MacAckSnr) -> Self {
-        self.ack_snr = ack_snr;
+    pub const fn with_ack_level_model(mut self, ack_level: MacAckLevel) -> Self {
+        self.ack_level = ack_level;
         self
     }
 }
@@ -1346,34 +1348,32 @@ impl<P: Placement> Mac<P> {
                 mcs: parameters.rate.mcs.signal_mcs().into(),
                 dcm: parameters.rate.dcm.field(),
                 bss_color: parameters.bss_color.field(),
-                vector_required_14: ONE,
+                reserved_one: ONE,
                 spatial_reuse: parameters.spatial_reuse.field(),
                 bandwidth: he_su_signal_a1::Bandwidth::Mhz20.into(),
                 gi_ltf: parameters.rate.guard_interval_and_ltf,
                 nsts_and_midamble_periodicity:
                     he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into(),
-                vector_required_high: U32::constant::<0x3f>(),
+                txop_low: U32::constant::<0x3f>(),
             },
         );
         vectors.store_he_su_signal_a2_length(
             bank,
             he_su_signal_a2_length::Whole {
-                control_required_0: ONE,
+                txop_high: ONE,
                 fec_coding: parameters.rate.fec_coding,
-                control_required_2: ONE,
-                bits_3_4_opaque: U32::ZERO,
+                ldpc_extra_symbol_segment: ONE,
+                stbc: ZERO,
+                beamformed: ZERO,
                 // SOURCE(esp32s31): BLOB_LIBPP_HE_SU_A2_METADATA_COPY_20261108. The
-                // vendor formatter copies TX metadata head bits 26:25 and 28
-                // here and keeps bit 8 set unless head bits 27:25 are 0b100;
-                // every ordinary vendor TX path clears those head bits, so an
-                // ordinary frame carries zero and bit 8. Their meaning is not
-                // established.
-                bits_5_7_opaque: U32::ZERO,
-                control_required_8: ONE,
-                bit_9_opaque: ZERO,
+                // vendor takes the two padding fields from the frame's metadata,
+                // which every ordinary path of it leaves zero.
+                pre_fec_padding_factor: U32::ZERO,
+                pe_disambiguity: ZERO,
+                reserved_one: ONE,
+                doppler: ZERO,
                 descriptor_class_match: ZERO,
-                apep_length: parameters.apep_length.get(),
-                bit_27_opaque: ZERO,
+                apep_length: parameters.apep_length.field(),
                 ampdu_length_valid: match parameters.format {
                     MacHeTxFormat::Smpdu => ZERO,
                     MacHeTxFormat::Ampdu(_) => ONE,
@@ -1528,7 +1528,7 @@ impl<P: Placement> Mac<P> {
             trigger_based_packet_count,
             last_transmission,
             secondary_trigger_based_packet_count,
-            ack_snr: MacAckSnr(primary.ack_snr_encoded()),
+            ack_level: MacAckLevel(primary.ack_level()),
         }
     }
 

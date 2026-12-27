@@ -77,6 +77,11 @@ impl port::Platform for Port {
     }
 
     #[inline(always)]
+    fn failed_access(mcause: u32) -> Option<u32> {
+        super::failed_access::Refused::read().first(mcause)
+    }
+
+    #[inline(always)]
     fn observe(stop: Result<&Self::Stop<'_>, Self::StopError>) -> Self::Observed {
         observed::Observed::read(stop.is_ok()).into()
     }

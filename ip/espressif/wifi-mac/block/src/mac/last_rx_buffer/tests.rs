@@ -32,23 +32,16 @@ fn each_entry_is_stored_in_its_place_and_the_three_edges_follow() {
         |mac| mac.init_last_rx_buffer(),
         |mac| {
             let table = &mut mac.last_rx_buffer;
-            for (index, [control, parameter_a, _]) in Index::<6>::every().zip(TABLE) {
-                table.write_entry_control(index, |w| {
-                    w.set_bits_0_31_opaque(control);
+            for (index, [place, pattern, mask]) in Index::<6>::every().zip(TABLE) {
+                table.write_last_rx_rule_place(index, |w| {
+                    w.set_value(place);
                 });
-                table.write_entry_parameter_a(index, |w| {
-                    w.set_bits_0_31_opaque(parameter_a);
+                table.write_last_rx_rule_pattern(index, |w| {
+                    w.set_value(pattern);
                 });
-                match index.get() {
-                    0 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b0(),
-                    1 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b1(),
-                    2 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b2(),
-                    3 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b3(),
-                    4 => table.initialize_mac_last_rx_buffer_entries_entry_parameter_b4(),
-                    _ => table.write_entry_parameter_b(index, |w| {
-                        w.set_bits_0_11_opaque(U32::constant::<0xff>());
-                    }),
-                }
+                table.write_last_rx_rule_mask(index, |w| {
+                    w.set_value(mask);
+                });
             }
             table.modify_last_rx_buffer_control(|w| {
                 w.set_bits_8_13_opaque(U32::constant::<0x3f>());
@@ -57,7 +50,7 @@ fn each_entry_is_stored_in_its_place_and_the_three_edges_follow() {
                 w.set_bits_1_6_opaque(U32::constant::<0x3f>());
             });
             mac.rx_csi_control.modify_rx_csi_control(|w| {
-                w.set_bit_27_opaque();
+                w.set_last_rx_buffer_rules();
             });
         },
     );
