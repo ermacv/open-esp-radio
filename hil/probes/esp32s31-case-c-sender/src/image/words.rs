@@ -124,7 +124,16 @@ pub(super) async fn watch(timer: &impl Timer, request: Watch) -> Watched {
 }
 
 const CONTROL: usize = 0x2010_7c58;
-const RESULTS: [usize; 2] = [0x2010_7c5c, 0x2010_7c60];
+const RESULTS: [usize; 8] = [
+    0x2010_7c5c,
+    0x2010_7c60,
+    0x2010_7c64,
+    0x2010_7c68,
+    0x2010_4e2c,
+    0x2010_4e38,
+    0x2010_4e48,
+    0x2010_4e5c,
+];
 /// SOURCE(esp32s31): complete rev0 ROM `phy_set_cca_cnt` and `phy_get_cca_cnt`.
 const WINDOW: u32 = 0x07ff_ffff;
 const FLAG: u32 = 1 << 27;

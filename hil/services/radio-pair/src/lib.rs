@@ -1989,9 +1989,10 @@ pub enum CcaCounted {
     Counted {
         /// Until the flag was seen, or none within the bound.
         micros: Option<u32>,
-        /// The two result words right behind the start, and at the end, as they are.
-        begun: [u32; 2],
-        ended: [u32; 2],
+        /// The words of the baseband from the first result on, four, and four of the MAC, right behind
+        /// the start and at the end, as they are.
+        begun: [u32; 8],
+        ended: [u32; 8],
     },
     Refused(Refusal),
 }

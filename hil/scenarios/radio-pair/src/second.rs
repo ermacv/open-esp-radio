@@ -508,3 +508,116 @@ fn wide(cx: &mut Cx<'_>) -> Result<String, Failure> {
     )?;
     Ok(format!("{:?}", sent.ended))
 }
+
+/// One window at a time, the counter's four words and four of the MAC at its start and its end.
+pub(crate) fn both(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    let sender = fresh_sender(cx, None)?;
+    let jammer = three_behind(cx, sender)?;
+    let receiver = crate::first_frame::fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    cx.device(JAMMER)?
+        .call(service::Target { receiver }, STEP)?;
+    let windows = |cx: &mut Cx<'_>| {
+        (0..5)
+            .map(|_| {
+                let request = CcaWindow {
+                    window: 0x10_0000,
+                    control: 3,
+                    bound_micros: 300_000,
+                };
+                match cx.device(SENDER)?.call(request, STEP)? {
+                    CcaCounted::Counted {
+                        micros,
+                        begun,
+                        ended,
+                    } => Ok(serde_json::json!([micros, begun, ended])),
+                    other @ CcaCounted::Refused(_) => {
+                        Err(Failure::Fail(format!("window: {other:?}")))
+                    }
+                }
+            })
+            .collect::<Result<Vec<_>, Failure>>()
+    };
+    // The sender's own frames, heard and acknowledged: before all of it and behind.
+    let alive = |cx: &mut Cx<'_>, table: &mut Table, when: &str| {
+        let posted = cx.device(RECEIVER)?.post(Window {
+            millis: 700,
+            record: Record::Counts,
+        })?;
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let sent: Bursted = cx.device(SENDER)?.call(
+            Burst {
+                to: To::Receiver { length: 100 },
+                frames: 100,
+                gap_micros: 1_000,
+                rate: Rate::Ofdm6M,
+            },
+            STEP,
+        )?;
+        let _windowed: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+        let said = match sent {
+            Bursted::Sent {
+                ended,
+                acknowledged,
+                ..
+            } => format!("{acknowledged} of {ended}"),
+            other => format!("{other:?}"),
+        };
+        told(
+            table,
+            serde_json::json!({ "alive": when, "acknowledged": said }),
+        );
+        Ok::<_, Failure>(())
+    };
+    alive(cx, &mut table, "before")?;
+    if cfg_wide(cx)? {
+        let sent = wide(cx)?;
+        told(&mut table, serde_json::json!({ "wide template": sent }));
+        for turn in 0..3 {
+            for third in [Third::Silent, Third::Wide] {
+                let taken = while_so(cx, third, windows)?;
+                table.push(serde_json::json!({ "turn": turn, "power": "own", "third": format!("{third:?}"), "windows": taken }));
+            }
+        }
+    }
+    cx.device(RECEIVER)?
+        .call(service::Expect { sender: jammer }, STEP)?;
+    const POWERS: [Option<i8>; 4] = [None, Some(-8), Some(32), Some(56)];
+    aside(cx, None, Some(13))?;
+    for power in POWERS {
+        aside(cx, power, None)?;
+        heard(cx, &mut table, format!("on 13 at {power:?}"))?;
+    }
+    for turn in 0..3 {
+        for power in POWERS {
+            for third in [Third::Silent, Third::On(13), Third::On(9), Third::On(5)] {
+                if let Third::On(channel) = third {
+                    aside(cx, power, Some(channel))?;
+                }
+                let taken = while_so(cx, third, windows)?;
+                table.push(serde_json::json!({ "turn": turn, "power": power, "third": format!("{third:?}"), "windows": taken }));
+            }
+        }
+    }
+    cx.device(RECEIVER)?
+        .call(service::Expect { sender }, STEP)?;
+    alive(cx, &mut table, "behind")?;
+    keep(cx, SENDER, "both-channels", &table);
+    stop_receiver(cx)
+}
+
+/// Whether the boards are built for 40 MHz: the sender refuses a stream at that width otherwise.
+fn cfg_wide(_: &mut Cx<'_>) -> Result<bool, Failure> {
+    Ok(std::env::var_os("OER_WIDE").is_some())
+}
+
+/// The third board up.
+fn three_behind(cx: &mut Cx<'_>, _sender: [u8; 6]) -> Result<[u8; 6], Failure> {
+    let device = cx.device(JAMMER)?;
+    device.reset()?;
+    match device.call(service::BringUp, crate::BRING_UP)? {
+        service::BroughtUp::Up { station, .. } => Ok(station),
+        up => Err(Failure::Fail(format!("jammer: {up:?}"))),
+    }
+}
