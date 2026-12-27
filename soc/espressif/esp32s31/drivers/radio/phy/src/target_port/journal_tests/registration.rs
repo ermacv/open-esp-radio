@@ -9,6 +9,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Host;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
+use oer_soc_espressif_esp32s31_hal::system::owner::PhyInitializationAccess;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 use oer_soc_espressif_esp32s31_hal::types::PhyBbpllCalibration;
@@ -39,6 +40,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 use std::vec::Vec;
 
+use super::state::leaves;
 use super::{Devices, SdmStable};
 use crate::{
     PhyConfig, PhyState,
@@ -53,11 +55,44 @@ type Hardware<'a, 'b, A> = SensedHardware<
     oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
 >;
 
+/// The SAR's sample moving.
+pub(super) const SAR: SarScript = SarScript {
+    ready: Conversion::After(0),
+    samples: Samples::Cycling {
+        base: 0x0f0,
+        step: 37,
+        period: 211,
+    },
+};
+
+/// The TX DC's comparators cycling.
+pub(super) const TX_DC: TxDcScript = TxDcScript {
+    ready: Measurement::After(0),
+    i: Comparator::Cycling {
+        every: 3,
+        from: 0,
+        until: 1,
+    },
+    q: Comparator::Cycling {
+        every: 5,
+        from: 0,
+        until: 2,
+    },
+};
+
+/// The estimator ready with a steady signal.
+pub(super) const ESTIMATOR: EstimatorScript = EstimatorScript {
+    ready: Readiness::After(0),
+    activity: Activity::First(0),
+    accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
+    signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
+};
+
 /// The models of a whole registration, the analog hosts as `hosts` says:
 /// every wait over at its first read, the SAR's sample moving, the TX DC's
 /// comparators cycling, the estimator ready with a steady signal (made up
 /// for a test).
-fn models(hosts: HostIdle) -> Devices {
+pub(super) fn models(hosts: HostIdle) -> Devices {
     models_of(HostScript::Idle(hosts))
 }
 
@@ -73,33 +108,9 @@ pub(super) fn models_of(hosts: HostScript) -> Devices {
         AsWritten,
     );
     devices.fe.frequency = FrequencySynthesizer::with_readiness(0, FrequencyReadiness::After(0));
-    devices.fe.sar = Sar::new(SarScript {
-        ready: Conversion::After(0),
-        samples: Samples::Cycling {
-            base: 0x0f0,
-            step: 37,
-            period: 211,
-        },
-    });
-    devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
-        ready: Measurement::After(0),
-        i: Comparator::Cycling {
-            every: 3,
-            from: 0,
-            until: 1,
-        },
-        q: Comparator::Cycling {
-            every: 5,
-            from: 0,
-            until: 2,
-        },
-    });
-    devices.fe.estimator = Estimator::new(EstimatorScript {
-        ready: Readiness::After(0),
-        activity: Activity::First(0),
-        accumulators: Accumulators::Constant([0, 0, 0x0080_0000]),
-        signal: Signal::Constant([0x10, 0x10, 0x10, 0x10]),
-    });
+    devices.fe.sar = Sar::new(SAR);
+    devices.fe.tx_dc = TxDcMeasurement::new(TX_DC);
+    devices.fe.estimator = Estimator::new(ESTIMATOR);
     devices
 }
 
@@ -125,7 +136,7 @@ fn registered(devices: Devices) -> (Result<(), PhyFault>, Vec<Place>, crate::rec
 
 /// The registration over `devices`, from a new state: its answer and its
 /// accesses, their values with them.
-fn registered_accesses(
+pub(super) fn registered_accesses(
     devices: Devices,
 ) -> (
     Result<(), PhyFault>,
@@ -145,12 +156,28 @@ fn registered_accesses(
         ))
     })
     .expect("each memory holds its block's window");
+    let accesses = log.accesses();
+    // Whatever its end, the levels it entered are down by their values: the force released and the
+    // frequency the hardware's, and past the prelude the BBPLL calibration and its clock off.
+    leaves(log, || {
+        with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, Devices>| {
+            frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+            force_txrx::<_>(log, hardware, ForceTxRx::Release);
+            if state.record().last().map(|last| last.site)
+                != Some(crate::record::WaitSite::RegistrationMasterReset)
+            {
+                hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+                hardware.disable_phy_calibration_clock();
+            }
+        })
+        .expect("each memory holds its block's window")
+    });
     // A registration that ends done answers the channel its channel step
     // tuned: the registration's.
     let answer = answer.map(|channel| {
         assert_eq!(channel, crate::channel::REGISTRATION_CHANNEL);
     });
-    (answer, log.accesses(), *state.record())
+    (answer, accesses, *state.record())
 }
 
 /// The places of `writes`' accesses on a journal of its own.
@@ -266,6 +293,88 @@ fn a_fault_of_the_rf_init_takes_down_the_three_levels_in_order() {
     );
     let tail: Vec<Place> = [clock_down(), bbpll_down(), force_down()].concat();
     assert!(ends_with(&places, &tail));
+}
+
+/// The registration's own steps written out, each child a procedure with a test of its own: the
+/// frequency's preparation and TX/RX forced off, the frequency's module reset and its control
+/// taken, 2 µs, each master sampled, the crystal's tick, the RF init, the calibration clock around
+/// the baseband, the temperature, the BBPLL calibration off, the final read, the control given
+/// back and TX/RX released.
+///
+/// SOURCE: BLOB_LIBPHY_REGISTER_CHIPV7_PHY.
+#[test]
+fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::{prelude, registers::analog_master};
+    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as bus;
+    let vendor = |log: &JournalLog<Devices>, hardware: &mut Hardware<'_, '_, Devices>| {
+        let mut state = PhyState::new(PhyConfig::production());
+        hardware.begin_registration();
+        frequency::prepare_common_phy_control(hardware);
+        force_txrx::<_>(log, hardware, ForceTxRx::Hold);
+        frequency::reset_module(hardware);
+        frequency::set_hardware_control(hardware, PhyFrequencyControl::Software);
+        crate::journal_runs::settle(log, 2);
+        for host in [Host::Host0, Host::Host1] {
+            assert!(!hal_i2c::sample_master_reset_busy(hardware, host));
+        }
+        prelude::configure_fixed_xtal_40mhz(hardware);
+        hardware.enable_phy_calibration_clock();
+        super::run(crate::target_port::rf_init::rf_init::<_, _>(
+            log, hardware, &mut state,
+        ))
+        .expect("the RF init ends");
+        crate::target_port::baseband::baseband::<_, _, _>(
+            log,
+            hardware,
+            &mut NoopPhyObserver,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
+        )
+        .expect("the baseband ends");
+        hardware.disable_phy_calibration_clock();
+        let mut record = crate::record::PhyRecord::CLEAN;
+        crate::analog::temperature::temperature(
+            log,
+            hardware,
+            &mut record,
+            crate::record::WaitSite::RegistrationTemperature,
+        )
+        .expect("the temperature is read");
+        hal_i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+        bus::read_byte(
+            analog_master(hardware),
+            bus::routed(hal_i2c::analog_i2c::sdm::update_enable::UPDATE_ENABLE.address())
+                .expect("a host serves the block"),
+            crate::journal_runs::poll(log, 20),
+        )
+        .expect("the host idles");
+        frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+        force_txrx::<_>(log, hardware, ForceTxRx::Release);
+    };
+    let on = |log: &mut JournalLog<Devices>,
+              body: &dyn Fn(&JournalLog<Devices>, &mut Hardware<'_, '_, Devices>)| {
+        let memories = RadioMemories::new(log, 0);
+        let log = &*log;
+        with_sensed_hardware(log, memories, |hardware| body(log, hardware))
+            .expect("each memory holds its block's window");
+    };
+    let difference = oer_portable_machine_model::compare_runs(
+        || models(HostIdle::AtFirstRead),
+        |log| {
+            on(log, &|log, hardware| {
+                let mut state = PhyState::new(PhyConfig::production());
+                super::run(crate::target_port::register_state::<_, _>(
+                    log,
+                    hardware,
+                    &mut state,
+                    NoopPhyObserver,
+                ))
+                .expect("the registration ends");
+            });
+        },
+        |log| on(log, &vendor),
+    );
+    assert_eq!(difference, None);
 }
 
 /// The windows of `places` that are `part`.

@@ -32,7 +32,7 @@ use crate::{
     target_port::{NoopPhyObserver, PhyFault},
 };
 
-use crate::target_port::baseband::{channel, receive, transmit};
+use crate::target_port::baseband::{channel, receive};
 
 type Hardware<'a, 'b, A> = SensedHardware<
     'a,
@@ -131,9 +131,9 @@ fn vendor_order<A: Answers>(
     hardware.enable_phy_calibration_clock();
     frequency::set_baseband_mode(hardware, BasebandMode::Calibration);
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Enabled, -120, -120);
-    transmit::<_, _>(timer, hardware, state)?;
+    vendor_transmit(timer, hardware, state)?;
     baseband::configure_forced_digital_gain(hardware, PhyForcedDigitalGain::Disabled, -120, -120);
-    receive::<_, _>(timer, hardware, state)?;
+    vendor_receive(timer, hardware, state)?;
     crate::hardware::enable_phy_agc(hardware);
     channel::<_, _, _>(
         timer,
@@ -145,6 +145,160 @@ fn vendor_order<A: Answers>(
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     baseband::configure_i2c_tx_rate(hardware);
     baseband::configure_tx_power_tracking(hardware, PhyTxPowerTracking::Enabled);
+    Ok(())
+}
+
+/// The steps under the forced gain, each a procedure with a test of its own: the TX chain, TX CFR,
+/// the Bluetooth step, PBUS memory (SOURCE: libphy `phy_bb_init`).
+fn vendor_transmit<A: Answers>(
+    timer: &JournalLog<A>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), PhyFault> {
+    let (results, record) = state.tx_results_and_record();
+    let _done = crate::target_port::calibration::tx_chain::<_>(timer, hardware, results, record)?;
+    state.apply_tx_chain_temperature();
+    crate::calibration::baseband::tx_cfr(hardware);
+    vendor_bluetooth_step(timer, hardware, state)?;
+    crate::analog::pbus::memory::pbus_memory(hardware);
+    Ok(())
+}
+
+/// The Bluetooth TX gain's step: the frequency 0x985 from the table, the TX capacitance, the TX DC
+/// of the three rows, the TX power, the TX DC through the power detector, the gain image and its
+/// publication inside the registration's force-TX/RX pair (SOURCE: libphy `phy_bt_tx_gain_init`).
+fn vendor_bluetooth_step<A: Answers>(
+    timer: &JournalLog<A>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), PhyFault> {
+    use crate::{
+        calibration::bluetooth::{PhyBluetoothTxGainParameters, calculate_bluetooth_tx_gain},
+        record::WaitSite,
+        tx::{
+            calibration::PhyTxCalibrationParameters,
+            dc_offset::{PhyTxDcMode, TxDc, tx_dc},
+            dc_power_detector::PhyTxDcPwdetMode,
+            power::{PhyTxPowerParameters, bluetooth_tx_cap},
+        },
+    };
+    let written = state
+        .rf_init_parameter_snapshot()
+        .filter_dcap()
+        .bluetooth_tx_power_control();
+    let (tx, record) = state.tx_results_and_record();
+    let capacitance = tx.capacitance().capacitance;
+    crate::analog::rfpll::set_table_frequency::<_>(
+        timer,
+        hardware,
+        crate::analog::rfpll::table_frequency!(0x985),
+        record,
+        WaitSite::BluetoothTxGainFrequency,
+    )?;
+    bluetooth_tx_cap(timer, hardware, capacitance, record)?;
+    let mut offsets = TxDc::UNMEASURED;
+    let rows = tx_dc::<_>(
+        timer,
+        hardware,
+        PhyTxDcMode::Bluetooth,
+        &mut offsets,
+        record,
+        WaitSite::BluetoothTxDcOffset,
+    )?
+    .place()
+    .power_detector_rows();
+    let power = crate::target_port::bluetooth::bluetooth_tx_power::<_, _>(
+        timer,
+        hardware,
+        record,
+        PhyTxPowerParameters {
+            environment: PhyTxCalibrationParameters {
+                dco: tx.dc().first_row(),
+            },
+            capacitance,
+            initial_attenuation: tx.power().final_attenuation,
+            reference_codes: tx.power().reference_codes,
+        },
+        written,
+        rows[0],
+    )?;
+    let mut searched = TxDc::with_power_detector_rows(rows);
+    crate::target_port::calibration::tx_dc_pwdet::<_, _>(
+        timer,
+        hardware,
+        &mut searched,
+        PhyTxDcPwdetMode::Bluetooth,
+        &mut crate::tx::sar::Unwatched,
+        record,
+    )?;
+    let image = calculate_bluetooth_tx_gain(PhyBluetoothTxGainParameters {
+        seed: crate::channel::packed_seed(&searched.power_detector_rows()),
+        config: tx.iq().coefficient[0],
+        calibration_curve: power.power_curve,
+        correction: power.power_adjustment,
+        base: 0,
+    });
+    crate::target_port::bluetooth::publish_gain::<_, _>(
+        timer,
+        hardware,
+        &image,
+        crate::analog::pbus::ForceTxRxDepth::Outermost.nested(),
+    );
+    Ok(())
+}
+
+/// The steps between the forced gain and the AGC's enable: the second temperature, RX IQ, the RX
+/// table, the saturation's bit 26 and its reset off, the saturation check, the RX gain, the reset
+/// on, the register init over the generated tables' last indices, 71 and 75, the AGC's update and
+/// its last two words (SOURCE: libphy `phy_bb_init`).
+fn vendor_receive<A: Answers>(
+    timer: &JournalLog<A>,
+    hardware: &mut Hardware<'_, '_, A>,
+    state: &mut PhyState,
+) -> Result<(), PhyFault> {
+    use crate::{
+        calibration::baseband::{PhyRegisterInitParameters, PhyRxTableInitParameters},
+        record::WaitSite,
+    };
+    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
+    let temperature = crate::analog::temperature::temperature(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::BasebandTemperatureSecond,
+    )?;
+    state.apply_temperature_outcome(temperature);
+    let parameters = state.rx_iq_parameters();
+    let coefficient =
+        crate::rx::iq::rx_iq_init::<_, _>(timer, hardware, &parameters, state.record_mut())?;
+    state.apply_rx_iq_outcome(coefficient);
+    crate::hardware::configure_phy_rx_table(
+        hardware,
+        PhyRxTableInitParameters { parameter_121: 79 },
+    );
+    agc::set_saturation_bit_26(hardware);
+    agc::disable_rf_rx_saturation(hardware);
+    let saturation = crate::rx::saturation::rx_saturation::<_>(
+        timer,
+        hardware,
+        state.record_mut(),
+        WaitSite::RxSaturation,
+    )?;
+    state.apply_rx_saturation(saturation);
+    let parameters = state.rx_gain_init_parameters();
+    let (tables, record) = state.rx_gain_tables_and_record();
+    crate::rx::gain::rx_gain::<_, _>(timer, hardware, parameters, tables, record)?;
+    state.commit_rx_gain_tables();
+    agc::enable_rf_rx_saturation(hardware);
+    crate::hardware::configure_phy_registers(
+        hardware,
+        PhyRegisterInitParameters {
+            parameter_121: 71,
+            parameter_120: 75,
+        },
+    );
+    agc::update_baseband_registers(hardware);
+    agc::update_post_initialization(hardware);
     Ok(())
 }
 
@@ -249,9 +403,37 @@ fn failed(
     crate::record::PhyRecord,
 ) {
     let mut log = JournalLog::new(make());
-    let (answer, record) = program_recorded(&mut log);
-    let places = log
-        .accesses()
+    let memories = RadioMemories::new(&mut log, 0);
+    let log = &log;
+    let mut state = PhyState::new(PhyConfig::production());
+    let answer = with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+        crate::target_port::baseband::baseband::<_, _, _>(
+            log,
+            hardware,
+            &mut NoopPhyObserver,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
+        )
+    })
+    .expect("each memory holds its block's window");
+    let record = *state.record();
+    let accesses = log.accesses();
+    // Both levels are down by their values, whichever of them the fault was inside of.
+    super::state::leaves(log, || {
+        with_sensed_hardware(log, memories, |hardware: &mut Hardware<'_, '_, _>| {
+            use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, frequency};
+            use oer_soc_espressif_esp32s31_hal::types::{BasebandMode, PhyForcedDigitalGain};
+            baseband::configure_forced_digital_gain(
+                hardware,
+                PhyForcedDigitalGain::Disabled,
+                -120,
+                -120,
+            );
+            frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+        })
+        .expect("each memory holds its block's window")
+    });
+    let places = accesses
         .iter()
         .map(|access| {
             (

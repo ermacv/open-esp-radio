@@ -161,6 +161,55 @@ const fn saturate_phy_i2c_value(value: i32, upper: u8, lower: u8) -> u8 {
 mod tests {
     use super::*;
     use crate::analog::i2c::FilterDcapParameters;
+
+    /// The stage's 22 pairs, each byte written out: the first host's fixed but for the pair 17,
+    /// which is `phy_param[0x18e]`; the second's from the five filter bytes, here 0x22 (e9), 0x33
+    /// (ea), 0x20 (ed: six more and two less of it), 0x55 (ee: two more) and 0x26 (f0, once with
+    /// its bit 6).
+    ///
+    /// SOURCE: BLOB_LIBPHY_PHY_I2C_INIT2_20260907. The comparison `wake` holds each to the
+    /// vendor's.
+    #[test]
+    fn the_stage_s_pairs_are_the_vendor_s_byte_by_byte() {
+        use analog_i2c::{bbpll, bbtop, rfpll, sdm, txrf};
+        #[rustfmt::skip]
+        let pairs = [
+            (txrf::tx_capacitor_low::ADDRESS, 0x73, bbtop::rf_close_control::ADDRESS, 0x27),
+            (txrf::wifi_tx_temperature_tracking_0::ADDRESS, 0xba, bbtop::byte_14_opaque::ADDRESS, 0x26),
+            (txrf::byte_04_opaque::ADDRESS, 0x88, bbtop::byte_15_opaque::ADDRESS, 0x26),
+            (txrf::byte_0e_opaque::ADDRESS, 0xf4, bbtop::byte_16_opaque::ADDRESS, 0x1e),
+            (txrf::byte_09_opaque::ADDRESS, 0x02, bbtop::byte_17_opaque::ADDRESS, 0x20),
+            (txrf::wifi_tx_temperature_tracking_1::ADDRESS, 0xfd, bbtop::byte_18_opaque::ADDRESS, 0x57),
+            (txrf::byte_08_opaque::ADDRESS, 0xbf, bbtop::byte_19_opaque::ADDRESS, 0x57),
+            (txrf::byte_05_opaque::ADDRESS, 0x01, bbtop::byte_1c_opaque::ADDRESS, 0x26),
+            (txrf::byte_06_opaque::ADDRESS, 0x11, bbtop::byte_1d_opaque::ADDRESS, 0x26),
+            (txrf::byte_0c_opaque::ADDRESS, 0xa7, bbtop::bluetooth_tx_power_high_0::ADDRESS, 0x66),
+            (txrf::byte_0d_opaque::ADDRESS, 0x77, bbtop::bluetooth_tx_power_high_1::ADDRESS, 0x26),
+            (txrf::byte_0a_opaque::ADDRESS, 0x08, bbtop::byte_04_opaque::ADDRESS, 0x22),
+            (txrf::byte_0b_opaque::ADDRESS, 0x04, bbtop::byte_05_opaque::ADDRESS, 0x22),
+            (txrf::rc_configuration_1::ADDRESS, 0x81, bbtop::byte_06_opaque::ADDRESS, 0x33),
+            (txrf::byte_01_opaque::ADDRESS, 0x01, bbtop::byte_07_opaque::ADDRESS, 0x33),
+            (rfpll::restart_high::ADDRESS, 0x68, bbtop::byte_0c_opaque::ADDRESS, 0x22),
+            (rfpll::dcode_ckgen_reset::ADDRESS, 0xa8, bbtop::byte_0d_opaque::ADDRESS, 0x22),
+            (rfpll::charge_pump_calibration_enable::ADDRESS, 0x11, bbtop::byte_0e_opaque::ADDRESS, 0x33),
+            (rfpll::capacitor_search_enable::ADDRESS, 0x44, bbtop::byte_0f_opaque::ADDRESS, 0x33),
+            (rfpll::byte_0d_opaque::ADDRESS, 0x0a, sdm::low::ADDRESS, 0x00),
+            (rfpll::byte_15_opaque::ADDRESS, 0x08, sdm::low::ADDRESS, 0x00),
+            (bbpll::oc_ref_div::ADDRESS, 0x70, sdm::low::ADDRESS, 0x00),
+        ];
+        let profile = PhyRfInitParameterSnapshot::new(
+            crate::analog::i2c::RcCalibration::with_filter_dcap(FilterDcapParameters::new(
+                0x22, 0x33, 0x20, 0x55, 0x26,
+            )),
+            0x11,
+        );
+        let built: std::vec::Vec<_> = StageTwoPair::every()
+            .map(|index| profile.initialization_stage_two_pair(index))
+            .map(|pair| (pair.host_0.0, pair.host_0.1, pair.host_1.0, pair.host_1.1))
+            .collect();
+        assert_eq!(built, pairs);
+    }
+
     #[test]
     fn current_vendor_profile_keeps_pair_count_dynamic_values_and_initial_rate_class() {
         let profile = PhyRfInitParameterSnapshot::new(
