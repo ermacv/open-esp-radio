@@ -3,7 +3,7 @@
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{
-    MacHeMpduLength, MacHeTbProgram, MacHeTbProgramError, MacHeTbTidLimit, NextLink,
+    MacHeMpduLength, MacHeTbProgram, MacHeTbProgramError, MacHeTbQueue, MacHeTbTidLimit, NextLink,
     lies_in_the_table, links_of,
 };
 use crate::mac::tests::{Registers, same, stored};
@@ -23,7 +23,7 @@ fn length(octets: U32<14>) -> MacHeMpduLength {
 
 fn program<'l>(
     limit: MacHeTbTidLimit,
-    queue: MacTxQueueIndex,
+    queue: MacHeTbQueue,
     tid: MacHeTid,
     lengths: &'l [MacHeMpduLength],
 ) -> Result<MacHeTbProgram<'l>, MacHeTbProgramError> {
@@ -35,7 +35,7 @@ fn a_limit_takes_its_traffic_identifiers_alone() {
     let one = [length(U32::constant::<1>())];
     for (limit, bitmap) in LIMITS.into_iter().zip([0x01_u8, 0x81, 0xa1, 0xa3]) {
         for tid in MacHeTid::every() {
-            let taken = program(limit, MacTxQueueIndex::Zero, tid, &one).is_ok();
+            let taken = program(limit, MacHeTbQueue::Zero, tid, &one).is_ok();
             assert_eq!(taken, bitmap >> tid.get() & 1 == 1, "{limit:?} {tid:?}");
         }
     }
@@ -55,7 +55,7 @@ fn a_queue_s_part_of_the_table_is_the_vendor_s_and_no_other_s() {
         several,
     ]) {
         let mut taken = [false; he_scratch::COUNT];
-        for (queue, (first, entries)) in MacTxQueueIndex::ALL.into_iter().zip(parts) {
+        for (queue, (first, entries)) in MacHeTbQueue::ALL.into_iter().zip(parts) {
             assert_eq!(
                 links_of(limit, queue),
                 (Index::new(first).unwrap(), entries)
@@ -120,10 +120,10 @@ fn a_chain_is_linked_about_its_queue_s_word_and_made_valid_last() {
     ];
     let lengths = octets.map(length);
     for (queue, control, bank, timer, first) in [
-        (MacTxQueueIndex::Zero, 7, 3, 0, 32),
-        (MacTxQueueIndex::One, 6, 2, 1, 64),
-        (MacTxQueueIndex::Two, 5, 1, 2, 0),
-        (MacTxQueueIndex::Three, 4, 0, 3, 96),
+        (MacHeTbQueue::Zero, 7, 7, 0, 32),
+        (MacHeTbQueue::One, 6, 6, 1, 64),
+        (MacHeTbQueue::Two, 5, 5, 2, 0),
+        (MacHeTbQueue::Three, 4, 4, 3, 96),
     ] {
         let link = |at: usize| U32::from(Index::<{ he_scratch::COUNT }>::new(at).unwrap());
         same(
@@ -195,7 +195,7 @@ fn a_chain_of_one_frame_ends_with_its_first_entry() {
         mac.prepare_he_trigger_based_queue(
             program(
                 MacHeTbTidLimit::One,
-                MacTxQueueIndex::Two,
+                MacHeTbQueue::Two,
                 Index::constant::<0>(),
                 &lengths,
             )
@@ -212,7 +212,7 @@ fn a_chain_of_one_frame_ends_with_its_first_entry() {
 
 #[test]
 fn a_queue_that_returned_is_no_answer() {
-    for (queue, control) in MacTxQueueIndex::ALL.into_iter().zip([7, 6, 5, 4]) {
+    for (queue, control) in MacTxQueueIndex::ALL.into_iter().zip([7, 6, 5, 4, 3]) {
         same(
             |mac| mac.clear_he_trigger_based_queue(queue),
             |mac| {

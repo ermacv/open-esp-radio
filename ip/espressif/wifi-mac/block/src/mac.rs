@@ -69,7 +69,9 @@ pub use transmit_power::{
 };
 pub use transmit_statistics::TransmitStatistics;
 pub use trigger::{MacHeTbStatistics, MacHeTbTxDiagnostics, MacHeTid};
-pub use trigger_queue::{MacHeMpduLength, MacHeTbProgram, MacHeTbProgramError, MacHeTbTidLimit};
+pub use trigger_queue::{
+    MacHeMpduLength, MacHeTbProgram, MacHeTbProgramError, MacHeTbQueue, MacHeTbTidLimit,
+};
 pub use txrx_init::DelaySlot;
 pub use values::{
     MacAddress, MacBssid, MacHeBssColor, MacKeyEntryIndex, MacTxPtiCount, MacTxQueueIndex,
@@ -184,8 +186,6 @@ divisions! {
     sta_beacon_filter: StaBeaconFilter,
     tx_common: TxCommon,
     tx_completion: TxCompletion,
-    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
-    tx_high_queues: TxHighQueues,
     tx_power_init: TxPowerInit,
     tx_queue_control: TxQueueControl,
     tx_queue_vector: TxQueueVector,

@@ -145,7 +145,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 - **The access point's TSF** starts and stops by the port's writes. Its zero is the instant that
   the composition's clock (`PortTypes::Clock`) tells behind the start's last write. It lies in
   `MODEM_PWR`, outside the MAC's reset, so `MacRun::halt` stops it at every stop.
-- **The beacon has voice's hardware queue** (`transmit::CONTENDER_QUEUES`), as the vendor's.
+- **The beacon has a hardware queue of its own**, the fifth (`transmit::CONTENDER_QUEUES`), so it
+  waits for no other chain of ours. The vendor's goes on voice's.
 - **The staging places** (`staged`) are where a unit lies from the queue down to
   its return, over the rounds of the port contract. A unit that the port cannot
   vouch for, or that no interface's rule asks for, goes back at once, counted by

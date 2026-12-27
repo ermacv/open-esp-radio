@@ -33,6 +33,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::queues::QueueId;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_radio_contracts_installation::branded;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     KeeperOutcome,
@@ -43,7 +44,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ends::{Beside, Ends, Granted, Net, PRIORITY};
+use crate::ends::{Beside, Ends, Granted, Net, PRIORITY, priority_of};
 use crate::image::{Answer, RadioNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
@@ -414,7 +415,13 @@ enum Offers {
 impl Offers {
     /// Offer what is due at `now`, and what is left then. One that waits still is not made two: the
     /// next is offered behind it.
-    fn offer(self, pace: Pace, net: &mut Net, peer: Peer<{ role::PEERS }>, now: Instant) -> Self {
+    fn offer(
+        self,
+        pace: Pace,
+        net: &mut Net,
+        to: (Peer<{ role::PEERS }>, WmmUserPriority),
+        now: Instant,
+    ) -> Self {
         let Self::Due { number, left, at } = self else {
             return self;
         };
@@ -423,17 +430,17 @@ impl Offers {
         }
         match pace {
             Pace::AtOnce => {
-                net.offer(peer, number, left);
+                net.offer(to, number, left);
                 Self::Done
             }
             Pace::Every { micros } => {
                 let at = now
                     .checked_add(Duration::from_micros(micros.into()))
                     .unwrap_or(now);
-                if !net.is_drained(peer) {
+                if !net.is_drained(to.0) {
                     return Self::Due { number, left, at };
                 }
-                net.offer(peer, number, 1);
+                net.offer(to, number, 1);
                 match left.saturating_sub(1) {
                     0 => Self::Done,
                     left => Self::Due {
@@ -744,7 +751,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             return GroupSent::Refused(Refusal::StepFailed);
         };
         let before = ends();
-        self.ends.net.offer(group, asked.first, asked.frames);
+        self.ends
+            .net
+            .offer((group, PRIORITY), asked.first, asked.frames);
         let queue = QueueId::new(group, PRIORITY).list();
         loop {
             let passed = self.pass(timer, timer.wait_until(until)).await;
@@ -895,6 +904,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             first: leave.first,
             frames: leave.frames,
             pace: Pace::AtOnce,
+            category: service::Category::BestEffort,
         };
         // Behind the pass in which a chain settled the next one is out.
         let settled = match self.settling(&asked, leave.frames / 2, timer).await {
@@ -927,6 +937,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 first: asked.first.wrapping_add(round.wrapping_mul(asked.frames)),
                 frames: asked.frames,
                 pace: Pace::AtOnce,
+                category: service::Category::BestEffort,
             };
             match self.settling(&send, asked.frames / 2, timer).await {
                 Ok(Settling::Settled(_)) => {}
@@ -950,18 +961,23 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 None => return (MovedUnder::Hung, run),
             }
         }
-        let counts = self.port.transmit_counts();
         let moved = MovedUnder::Moved {
             settled: all,
             shut_micros: longest,
-            taken_back: TakenBack {
-                timed_out: counts.timed_out,
-                edge_missed: counts.edge_missed,
-                gate_closed: counts.gate_closed,
-                rts_unnamed: counts.rts_unnamed,
-            },
+            taken_back: self.taken_back(),
         };
         (moved, run)
+    }
+
+    /// The chains that the port took back in the run.
+    fn taken_back(&self) -> TakenBack {
+        let counts = self.port.transmit_counts();
+        TakenBack {
+            timed_out: counts.timed_out,
+            edge_missed: counts.edge_missed,
+            gate_closed: counts.gate_closed,
+            rts_unnamed: counts.rts_unnamed,
+        }
     }
 
     /// Pass until `chains` settled since the last [`Self::settling`] began; `None`: not within the
@@ -1012,13 +1028,14 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         self.ends.rates.settled.set(Settled::default());
         self.ends.losses.lost = 0;
+        let to = (peer, priority_of(asked.category));
         let mut offers = Offers::Due {
             number: asked.first,
             left: asked.frames,
             at: timer.now(),
         };
         loop {
-            offers = offers.offer(asked.pace, self.ends.net, peer, timer.now());
+            offers = offers.offer(asked.pace, self.ends.net, to, timer.now());
             let next = match offers {
                 Offers::Due { at, .. } => at.min(until),
                 Offers::Done => until,
@@ -1068,6 +1085,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         Received {
             probe_responses,
             beacons,
+            taken_back: self.taken_back(),
             earlier_key: now.earlier_key.saturating_sub(before.earlier_key),
             refused: others(&now).saturating_sub(others(&before)),
             ..received

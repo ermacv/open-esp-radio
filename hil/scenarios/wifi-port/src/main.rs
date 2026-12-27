@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    Agree, Agreed, AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, End, EndRelay,
-    Ending, FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left, Lines,
-    LinesTaken, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate,
-    RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed,
-    Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take,
-    Taken, Traffic, Way as Ends,
+    Agree, Agreed, AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, Category, End,
+    EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup, Join, Joined, Key, Leave, Left,
+    Lines, LinesTaken, Move, MoveUnder, Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues,
+    Rate, RateSet, Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew,
+    Renewed, Request, Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop,
+    Stopped, Take, Taken, TakenBack, Traffic, Way as Ends,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -28,7 +28,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 16] = [
+const CASES: [Case; 17] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -52,6 +52,10 @@ const CASES: [Case; 16] = [
     Case {
         name: "beacons",
         run: beacons,
+    },
+    Case {
+        name: "first-chains",
+        run: first_chains,
     },
     Case {
         name: "relay",
@@ -150,6 +154,8 @@ const BEACON_KBPS: u32 = 6_000;
 /// The signal over the noise of a board on the same table, in dB: a beacon is received at more than
 /// nothing, and no board sends more than 20 dBm over a floor that is no lower than -100.
 const OVER_NOISE: std::ops::RangeInclusive<i8> = 1..=120;
+/// How long a BSS beacons before a frame of data goes: some three beacons.
+const FIRST_BEACONS: Duration = Duration::from_millis(300);
 /// How long a BSS beacons for the case of its beacons: some fourteen of them.
 const BEACONING: Duration = Duration::from_millis(1_500);
 /// How many of them a station hears at the least.
@@ -327,6 +333,7 @@ fn one_way(
             first,
             frames: FRAMES,
             pace: Pace::AtOnce,
+            category: Category::BestEffort,
         },
         STEP,
     )?;
@@ -367,9 +374,14 @@ fn relay(cx: &mut Cx<'_>) -> Result<(), Failure> {
     all_stop(cx)
 }
 
-/// The boards for a relay: each station under a key of its own.
+/// The boards for a relay, afresh.
 fn relayed(cx: &mut Cx<'_>, traffic: Traffic) -> Result<(), Failure> {
     boot(cx)?;
+    link_up(cx, traffic)
+}
+
+/// Every board started, each station linked with the access point under a key of its own.
+fn link_up(cx: &mut Cx<'_>, traffic: Traffic) -> Result<(), Failure> {
     let access_point = start(cx, AP)?.access_point;
     for ((at, station), key) in numbered().zip([Key::First, Key::Second]) {
         let protection = Protection::Sealed(key);
@@ -431,6 +443,7 @@ fn relay_at(cx: &mut Cx<'_>, rate: Rate, name: &str, beside: Beside) -> Result<(
                 first: from.saturating_add(round.saturating_mul(FRAMES)),
                 frames: FRAMES,
                 pace: RELAY_PACE,
+                category: Category::BestEffort,
             };
             posted.push(cx.device(station)?.post(send)?);
         }
@@ -573,6 +586,7 @@ fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
             first: FRAMES,
             frames: APART,
             pace: Pace::AtOnce,
+            category: Category::BestEffort,
         };
         let sent = cx.device(station)?.call(send, STEP)?;
         keep(cx, station, "apart/sent", &sent);
@@ -608,6 +622,53 @@ fn move_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
     all_stop(cx)
 }
 
+/// The first chain of each hardware queue that the port uses goes, behind the boot and behind a stop:
+/// the access point's beacon, then a frame of each category alone, from it and from its station.
+fn first_chains(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use Category::{Background, BestEffort, Video, Voice};
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    for run in ["first", "second"] {
+        link_up(cx, Traffic::Qos)?;
+        start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+        std::thread::sleep(FIRST_BEACONS);
+        for from in [AP, station] {
+            // Before a frame of data: of the access point the beacons alone.
+            let before = take(cx, from)?;
+            let mut settled_each = Vec::new();
+            for (first, category) in (0..).zip([Background, BestEffort, Video, Voice]) {
+                let send = Send {
+                    to: 0,
+                    first,
+                    frames: 1,
+                    pace: Pace::AtOnce,
+                    category,
+                };
+                let sent = cx.device(from)?.call(send, STEP)?;
+                settled_each.push(settled(from, sent)?);
+            }
+            let behind = take(cx, from)?;
+            let name = format!("first-chains/{run}-run");
+            keep(cx, from, &format!("{name}/before"), &before);
+            keep(cx, from, &format!("{name}/settled"), &settled_each);
+            keep(cx, from, &format!("{name}/behind"), &behind);
+            check(
+                before.taken_back == TakenBack::default()
+                    && behind.taken_back == TakenBack::default()
+                    && settled_each
+                        .iter()
+                        .all(|settled| settled.by_interrupt == 1 && settled.withdrawn == 0)
+                    && !behind.needs_stop,
+                format!(
+                    "first-chains: the {run} run: {from}: {before:?}, then {settled_each:?} and {behind:?}"
+                ),
+            )?;
+        }
+        all_stop(cx)?;
+    }
+    Ok(())
+}
+
 /// The access point sends to one station by voice's queue and to the other by video's, at once: a
 /// chain that loses its slot to the other queue's has its end, goes again, and its queue goes on.
 fn two_queues(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -637,6 +698,7 @@ fn move_on_a_busy_channel(cx: &mut Cx<'_>) -> Result<(), Failure> {
         first: 0,
         frames: FRAMES,
         pace: Pace::AtOnce,
+        category: Category::BestEffort,
     };
     let filled = cx.device(busy)?.post(fills)?;
     let moves = MoveUnder {
@@ -745,6 +807,7 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
             first,
             frames: FRAMES,
             pace: Pace::AtOnce,
+            category: Category::BestEffort,
         })?;
         first = first.saturating_add(FRAMES);
         for key in [Key::Second, Key::First]
@@ -846,6 +909,7 @@ fn aggregated(
         first,
         frames: FRAMES,
         pace: Pace::AtOnce,
+        category: Category::BestEffort,
     };
     let sent = cx.device(from)?.call(send, STEP)?;
     let received = take(cx, to)?;
@@ -1017,6 +1081,7 @@ fn at_once(cx: &mut Cx<'_>, to: &str, senders: [&str; 2], name: &str) -> Result<
             first: 0,
             frames: FRAMES,
             pace: Pace::AtOnce,
+            category: Category::BestEffort,
         })?);
     }
     let mut sent = Vec::new();
@@ -1266,6 +1331,7 @@ fn end_once(cx: &mut Cx<'_>, way: Ends, name: &str) -> Result<(BootEvidence, Sta
             first: 0,
             frames: FRAMES,
             pace: RELAY_PACE,
+            category: Category::BestEffort,
         })?);
     }
     let ending = cx.device(AP)?.wait(ending, STEP);

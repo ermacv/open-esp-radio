@@ -5,7 +5,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{Mac, MacHeTid, values::MacTxQueueIndex};
-use crate::registers::{control_n, he_scratch, queue_control, software_bsr};
+use crate::registers::{he_scratch, queue_control, software_bsr, timer};
 
 /// One MPDU length of a Trigger-based queue: non-zero, within the
 /// fourteen-bit length of its link entry.
@@ -19,6 +19,43 @@ impl MacHeMpduLength {
             None
         } else {
             Some(Self(octets))
+        }
+    }
+}
+
+oer_portable_values_bounded::members! {
+    /// A queue whose chain may answer a Trigger: one of the four that have a timer of MU EDCA and a
+    /// part of the table. A chain of the beacon's queue is no answer.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[repr(u8)]
+    pub enum MacHeTbQueue {
+        Zero,
+        One,
+        Two,
+        Three,
+    }
+}
+
+impl MacHeTbQueue {
+    pub const ALL: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
+
+    /// The same as any transmit queue.
+    pub const fn queue(self) -> MacTxQueueIndex {
+        match self {
+            Self::Zero => MacTxQueueIndex::Zero,
+            Self::One => MacTxQueueIndex::One,
+            Self::Two => MacTxQueueIndex::Two,
+            Self::Three => MacTxQueueIndex::Three,
+        }
+    }
+
+    /// The queue by its own number, as its timer and its buffer status lie.
+    const fn number(self) -> Index<{ timer::COUNT }> {
+        match self {
+            Self::Zero => Index::constant::<0>(),
+            Self::One => Index::constant::<1>(),
+            Self::Two => Index::constant::<2>(),
+            Self::Three => Index::constant::<3>(),
         }
     }
 }
@@ -72,19 +109,19 @@ enum NextLink {
 /// `libpp[hal_he_common.o]::hal_he_get_mplen_addr_start`,
 /// `libpp[hal_he_common.o]::hal_he_get_mplen_addr_end` and their tables: one
 /// division for a single TID, another for every other limit.
-const fn links_of(limit: MacHeTbTidLimit, queue: MacTxQueueIndex) -> (Link, usize) {
+const fn links_of(limit: MacHeTbTidLimit, queue: MacHeTbQueue) -> (Link, usize) {
     match limit {
         MacHeTbTidLimit::One => match queue {
-            MacTxQueueIndex::Zero => (Index::constant::<64>(), 18),
-            MacTxQueueIndex::One => (Index::constant::<82>(), 18),
-            MacTxQueueIndex::Two => (Index::constant::<0>(), 64),
-            MacTxQueueIndex::Three => (Index::constant::<100>(), 18),
+            MacHeTbQueue::Zero => (Index::constant::<64>(), 18),
+            MacHeTbQueue::One => (Index::constant::<82>(), 18),
+            MacHeTbQueue::Two => (Index::constant::<0>(), 64),
+            MacHeTbQueue::Three => (Index::constant::<100>(), 18),
         },
         MacHeTbTidLimit::Two | MacHeTbTidLimit::Three | MacHeTbTidLimit::Four => match queue {
-            MacTxQueueIndex::Zero => (Index::constant::<32>(), 32),
-            MacTxQueueIndex::One => (Index::constant::<64>(), 32),
-            MacTxQueueIndex::Two => (Index::constant::<0>(), 32),
-            MacTxQueueIndex::Three => (Index::constant::<96>(), 24),
+            MacHeTbQueue::Zero => (Index::constant::<32>(), 32),
+            MacHeTbQueue::One => (Index::constant::<64>(), 32),
+            MacHeTbQueue::Two => (Index::constant::<0>(), 32),
+            MacHeTbQueue::Three => (Index::constant::<96>(), 24),
         },
     }
 }
@@ -96,7 +133,7 @@ const fn lies_in_the_table((first, entries): (Link, usize)) -> bool {
 
 /// Every part lies in the table.
 const _: () = {
-    let mut queues: &[MacTxQueueIndex] = &MacTxQueueIndex::ALL;
+    let mut queues: &[MacHeTbQueue] = &MacHeTbQueue::ALL;
     while let [queue, rest @ ..] = queues {
         if !lies_in_the_table(links_of(MacHeTbTidLimit::One, *queue)) {
             panic!("a queue's part for one traffic identifier passes the table");
@@ -123,7 +160,7 @@ pub enum MacHeTbProgramError {
 /// MPDUs in their order, its traffic identifier and its octets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTbProgram<'l> {
-    queue: MacTxQueueIndex,
+    queue: MacHeTbQueue,
     links: Link,
     tid: MacHeTid,
     first: MacHeMpduLength,
@@ -140,7 +177,7 @@ impl<'l> MacHeTbProgram<'l> {
     /// the sum of a chain whose frames are alike.
     pub const fn new(
         limit: MacHeTbTidLimit,
-        queue: MacTxQueueIndex,
+        queue: MacHeTbQueue,
         tid: MacHeTid,
         lengths: &'l [MacHeMpduLength],
         queued: U32<{ software_bsr::VALUE_WIDTH }>,
@@ -183,16 +220,6 @@ impl<'l> MacHeTbProgram<'l> {
     }
 }
 
-/// The queue by its own number, as its timer and its buffer status lie.
-const fn number(queue: MacTxQueueIndex) -> Index<{ control_n::COUNT }> {
-    match queue {
-        MacTxQueueIndex::Zero => Index::constant::<0>(),
-        MacTxQueueIndex::One => Index::constant::<1>(),
-        MacTxQueueIndex::Two => Index::constant::<2>(),
-        MacTxQueueIndex::Three => Index::constant::<3>(),
-    }
-}
-
 impl<P: Placement> Mac<P> {
     /// Let a queue's chain go as the answer to a Trigger.
     ///
@@ -214,13 +241,13 @@ impl<P: Placement> Mac<P> {
     /// is software's alone.
     pub fn prepare_he_trigger_based_queue(&mut self, program: MacHeTbProgram<'_>) {
         let queue = program.queue;
-        let element = queue.he_control();
+        let element = queue.queue().bank();
         let kept = self
             .he_init_suffix
             .read_queue_control(element)
             .qos_null_to_translated_bss();
 
-        self.he_mu_edca_timer.modify_timer(number(queue), |w| {
+        self.he_mu_edca_timer.modify_timer(queue.number(), |w| {
             w.set_enable();
         });
 
@@ -234,7 +261,7 @@ impl<P: Placement> Mac<P> {
                 low_cleared_by_tb_setup: U32::ZERO,
                 qos_null_to_translated_bss: U32::<1>::field::<0>(u32::from(kept)),
                 trigger_based_enable: U32::constant::<1>(),
-                mu_edca_timer_select: number(queue).into(),
+                mu_edca_timer_select: queue.number().into(),
                 mpdu_length_link_address: program.links.into(),
                 tid: program.tid.into(),
                 minimum_tx_power: U32::ZERO,
@@ -246,15 +273,15 @@ impl<P: Placement> Mac<P> {
         }
 
         let status = &mut self.he_buffer_status;
-        status.modify_software_bsr(number(queue).widen(), |w| {
+        status.modify_software_bsr(queue.number().widen(), |w| {
             w.set_value(program.queued);
         });
         status.modify_he_buffer_status_control(|w| {
             match queue {
-                MacTxQueueIndex::Zero => w.set_valid_0(),
-                MacTxQueueIndex::One => w.set_valid_1(),
-                MacTxQueueIndex::Two => w.set_valid_2(),
-                MacTxQueueIndex::Three => w.set_valid_3(),
+                MacHeTbQueue::Zero => w.set_valid_0(),
+                MacHeTbQueue::One => w.set_valid_1(),
+                MacHeTbQueue::Two => w.set_valid_2(),
+                MacHeTbQueue::Three => w.set_valid_3(),
             };
         });
     }
@@ -266,7 +293,7 @@ impl<P: Placement> Mac<P> {
     /// entry is stored whole and not read.
     fn link_mpdu_length(
         &mut self,
-        queue: MacTxQueueIndex,
+        queue: MacHeTbQueue,
         link: Link,
         next: NextLink,
         length: MacHeMpduLength,
@@ -275,7 +302,7 @@ impl<P: Placement> Mac<P> {
             NextLink::Link(next) => next.into(),
             NextLink::End => {
                 self.tx_queue_vector
-                    .modify_he_mpdu_length_tail(queue.bank(), |w| {
+                    .modify_he_mpdu_length_tail(queue.queue().bank(), |w| {
                         w.set_link_index(link.into());
                     });
                 he_scratch::NextLink::End.into()
@@ -301,10 +328,9 @@ impl<P: Placement> Mac<P> {
     /// first whether the bit is set (+0x2e) and writes nothing where it is
     /// clear.
     pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
-        self.he_init_suffix
-            .modify_queue_control(queue.he_control(), |w| {
-                w.clear_trigger_based_enable();
-            });
+        self.he_init_suffix.modify_queue_control(queue.bank(), |w| {
+            w.clear_trigger_based_enable();
+        });
     }
 }
 

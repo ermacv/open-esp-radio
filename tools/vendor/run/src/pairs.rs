@@ -996,6 +996,8 @@ pub enum Paired {
     /// `hal_mac_tx_set_ppdu`, a queue's words of one PPDU, against the unit's
     /// program in each format.
     MacTxProgram,
+    /// The same of a beacon, whose queue is another with us.
+    BeaconQueue,
     /// `hal_agreement_add_rx_ba`, a station's receive agreement in each entry of the bank.
     RxAgreementAdded,
     /// `hal_agreement_del_rx_ba`, the end of a station's receive agreement, against ours.
@@ -1018,7 +1020,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1043,6 +1045,7 @@ impl Paired {
         Self::MovePowers,
         Self::MacStop,
         Self::MacTxProgram,
+        Self::BeaconQueue,
         Self::RxAgreementAdded,
         Self::RxAgreementEnded,
         Self::RxAgreementMoved,
@@ -1081,6 +1084,7 @@ impl Paired {
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
+            Self::BeaconQueue => mac_tx_program::BEACON.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.name,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
@@ -1120,6 +1124,7 @@ impl Paired {
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
+            Self::BeaconQueue => mac_tx_program::BEACON.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.vendor,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
@@ -1161,6 +1166,7 @@ impl Paired {
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
+            Self::BeaconQueue => mac_tx_program::BEACON.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.standing(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
@@ -1200,6 +1206,7 @@ impl Paired {
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
+            Self::BeaconQueue => mac_tx_program::BEACON.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.differences.len(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
@@ -1239,6 +1246,7 @@ impl Paired {
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
+            Self::BeaconQueue => mac_tx_program::BEACON.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.start,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
@@ -1348,6 +1356,9 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::MacTxProgram => report(&mac_tx_program::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::BeaconQueue => report(&mac_tx_program::BEACON, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::RxAgreementAdded => {

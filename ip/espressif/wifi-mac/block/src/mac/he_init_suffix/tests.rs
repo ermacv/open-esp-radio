@@ -45,10 +45,10 @@ fn suffix(mac: &mut Registers<'_>, guards: Guards) {
     init.clear_he_mpdu_length_links();
     // Physical protection words are traversed high-to-low.
     for physical in [
-        Index::<4>::constant::<3>(),
-        Index::constant::<2>(),
-        Index::constant::<1>(),
-        Index::constant::<0>(),
+        Index::<8>::constant::<7>(),
+        Index::constant::<6>(),
+        Index::constant::<5>(),
+        Index::constant::<4>(),
     ] {
         mac.tx_queue_control.modify_protection(physical, |w| {
             w.set_software_cts(SoftwareCts::None);

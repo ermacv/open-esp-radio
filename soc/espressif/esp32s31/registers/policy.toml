@@ -740,11 +740,6 @@ instance = "WIFI_MAC"
 division = "TxQueueVector"
 
 [[partitions.parts]]
-name = "WifiMacTxHighQueues"
-instance = "WIFI_MAC"
-division = "TxHighQueues"
-
-[[partitions.parts]]
 name = "WifiMacTxStatistics"
 instance = "WIFI_MAC"
 division = "TxStatistics"

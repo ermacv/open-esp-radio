@@ -177,7 +177,7 @@ a continuation and takes its bytes as `SIZE`. The records are in
 ## The transmit half
 
 `transmit` holds the descriptors of the frames to be sent, the rooms they lie in and the right
-to the four queues. It gives atoms and no chain: which frames go together, and when, is the
+to the queues. It gives atoms and no chain: which frames go together, and when, is the
 port's.
 
 - **The installation** (`TxInstallation`) is made over a placed table of descriptors
@@ -193,7 +193,7 @@ port's.
   (`AtReset::retiring`). The operations on a chain are no other's: nothing outside the unit has
   them on a `Mac`.
 - **The queues' atoms**: `start_chain_tx` (the program with the chain's first descriptor, then
-  the queue published), `tx_ends` (what ended on the four queues, each of the MAC's two words
+  the queue published), `tx_ends` (what ended on the queues, each of the MAC's two words
   read once), `take_tx_completion` and `take_block_ack_completion`, behind which the MAC has let
   the chain go (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`), `take_collided_tx`, `take_back_tx`
   and `abort_tx_queue` (`HW_WIFIMAC_TX_ABORT_VALID_RELEASES_20261218`).
@@ -215,11 +215,12 @@ The tests run the installation over its memory alone. The queues as a device
 
 ## A queue's identity
 
-The four ordinary transmit queues have names, `MacTxQueueIndex::Zero` to `Three`,
-and no operation takes a number for one. The arrays of four words a queue has lie
-in reverse: a queue's bank is three less its number (`MacTxQueueIndex::bank`). Of
-the eight HE control words the ordinary queues have the upper four, in reverse too.
-Which access category goes on which queue is the driver's to say.
+The hardware has eight transmit queues. Those that a chain of ours goes on have names,
+`MacTxQueueIndex::Zero` to `Four`, and no operation takes a number for one. Each word of a queue is
+an array of eight, in reverse: a queue's bank is seven less its number (`MacTxQueueIndex::bank`).
+The vendor sends on the first four alone, one an access category (`MacTxQueueIndex::CATEGORIES`), and
+what his start writes for each queue it writes for those. They alone answer a Trigger
+(`MacHeTbQueue`). What goes on which queue is the driver's to say.
 
 ## Interface contexts
 

@@ -1,6 +1,6 @@
 //! The register leaves of ordinary EDCA TX queue ownership.
 //!
-//! Logical queue `q` lives in physical bank `3 - q` of the queue-control and
+//! Logical queue `q` lives in physical bank `7 - q` of the queue-control and
 //! queue-vector arrays; every leaf here takes the logical queue.
 
 use oer_portable_machine_mmio::{Placement, Reaches};
@@ -65,6 +65,7 @@ pub(super) fn completed<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueue
         (state.queue_1(), MacTxQueueIndex::One),
         (state.queue_2(), MacTxQueueIndex::Two),
         (state.queue_3(), MacTxQueueIndex::Three),
+        (state.queue_4(), MacTxQueueIndex::Four),
     ])
 }
 
@@ -78,12 +79,14 @@ pub(super) fn not_sent<P: Placement>(registers: &TxCommon<P>) -> [Set<MacTxQueue
             (state.collision_queue_1(), MacTxQueueIndex::One),
             (state.collision_queue_2(), MacTxQueueIndex::Two),
             (state.collision_queue_3(), MacTxQueueIndex::Three),
+            (state.collision_queue_4(), MacTxQueueIndex::Four),
         ]),
         Set::of_present([
             (state.timeout_queue_0(), MacTxQueueIndex::Zero),
             (state.timeout_queue_1(), MacTxQueueIndex::One),
             (state.timeout_queue_2(), MacTxQueueIndex::Two),
             (state.timeout_queue_3(), MacTxQueueIndex::Three),
+            (state.timeout_queue_4(), MacTxQueueIndex::Four),
         ]),
     ]
 }
@@ -99,6 +102,7 @@ pub(super) fn completion_pending<P: Placement>(
         MacTxQueueIndex::One => state.queue_1(),
         MacTxQueueIndex::Two => state.queue_2(),
         MacTxQueueIndex::Three => state.queue_3(),
+        MacTxQueueIndex::Four => state.queue_4(),
     }
 }
 
@@ -113,6 +117,7 @@ pub(super) fn collision_pending<P: Placement>(
         MacTxQueueIndex::One => state.collision_queue_1(),
         MacTxQueueIndex::Two => state.collision_queue_2(),
         MacTxQueueIndex::Three => state.collision_queue_3(),
+        MacTxQueueIndex::Four => state.collision_queue_4(),
     }
 }
 
@@ -127,6 +132,7 @@ pub(super) fn timeout_pending<P: Placement>(
         MacTxQueueIndex::One => state.timeout_queue_1(),
         MacTxQueueIndex::Two => state.timeout_queue_2(),
         MacTxQueueIndex::Three => state.timeout_queue_3(),
+        MacTxQueueIndex::Four => state.timeout_queue_4(),
     }
 }
 
@@ -141,6 +147,8 @@ pub(super) fn queue_in_trigger_flow<P: Placement>(
         MacTxQueueIndex::One => state.trigger_flow_queue_1(),
         MacTxQueueIndex::Two => state.trigger_flow_queue_2(),
         MacTxQueueIndex::Three => state.trigger_flow_queue_3(),
+        // It is armed for no Trigger (`MacHeTbQueue`).
+        MacTxQueueIndex::Four => false,
     }
 }
 
@@ -151,6 +159,7 @@ const fn completion_event(queue: MacTxQueueIndex) -> AcknowledgeMacTxCompletionC
         MacTxQueueIndex::One => AcknowledgeMacTxCompletionConsumed::Queue1,
         MacTxQueueIndex::Two => AcknowledgeMacTxCompletionConsumed::Queue2,
         MacTxQueueIndex::Three => AcknowledgeMacTxCompletionConsumed::Queue3,
+        MacTxQueueIndex::Four => AcknowledgeMacTxCompletionConsumed::Queue4,
     }
 }
 
@@ -179,6 +188,7 @@ pub(super) fn acknowledge_collision<P: Placement>(
         MacTxQueueIndex::One => registers.trigger_queue_state_clear_collision_queue_1(),
         MacTxQueueIndex::Two => registers.trigger_queue_state_clear_collision_queue_2(),
         MacTxQueueIndex::Three => registers.trigger_queue_state_clear_collision_queue_3(),
+        MacTxQueueIndex::Four => registers.trigger_queue_state_clear_collision_queue_4(),
     }
 }
 
@@ -192,6 +202,7 @@ pub(super) fn acknowledge_timeout<P: Placement>(
         MacTxQueueIndex::One => registers.trigger_queue_state_clear_timeout_queue_1(),
         MacTxQueueIndex::Two => registers.trigger_queue_state_clear_timeout_queue_2(),
         MacTxQueueIndex::Three => registers.trigger_queue_state_clear_timeout_queue_3(),
+        MacTxQueueIndex::Four => registers.trigger_queue_state_clear_timeout_queue_4(),
     }
 }
 

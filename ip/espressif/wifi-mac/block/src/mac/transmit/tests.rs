@@ -88,20 +88,24 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
 fn completion_taken(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
     let (bank, event) = match queue {
         MacTxQueueIndex::Zero => (
-            Index::constant::<3>(),
+            Index::constant::<7>(),
             AcknowledgeMacTxCompletionConsumed::Queue0,
         ),
         MacTxQueueIndex::One => (
-            Index::constant::<2>(),
+            Index::constant::<6>(),
             AcknowledgeMacTxCompletionConsumed::Queue1,
         ),
         MacTxQueueIndex::Two => (
-            Index::constant::<1>(),
+            Index::constant::<5>(),
             AcknowledgeMacTxCompletionConsumed::Queue2,
         ),
         MacTxQueueIndex::Three => (
-            Index::constant::<0>(),
+            Index::constant::<4>(),
             AcknowledgeMacTxCompletionConsumed::Queue3,
+        ),
+        MacTxQueueIndex::Four => (
+            Index::constant::<3>(),
+            AcknowledgeMacTxCompletionConsumed::Queue4,
         ),
     };
     let block = &mac.block_ack;
@@ -117,6 +121,9 @@ fn completion_taken(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
         }
         MacTxQueueIndex::Three => {
             block.read_tx_queue_information_q3();
+        }
+        MacTxQueueIndex::Four => {
+            block.read_tx_queue_information_q4();
         }
     }
     mac.tx_completion.read_aux_c(bank);
@@ -186,6 +193,13 @@ fn block_ack_of(mac: &Registers<'_>, queue: MacTxQueueIndex) -> (U32<12>, u32, u
             read_tx_block_ack_bitmap_high_q3,
             read_tx_block_ack_transmitter_address_high_q3
         ),
+        MacTxQueueIndex::Four => block_ack_words!(
+            block,
+            read_tx_block_ack_control_sequence_q4,
+            read_tx_block_ack_bitmap_low_q4,
+            read_tx_block_ack_bitmap_high_q4,
+            read_tx_block_ack_transmitter_address_high_q4
+        ),
     }
 }
 
@@ -246,12 +260,14 @@ fn an_earlier_block_ack_s_words_are_none_without_the_bit() {
         tx_block_ack_transmitter_address_high_q1 as q1,
         tx_block_ack_transmitter_address_high_q2 as q2,
         tx_block_ack_transmitter_address_high_q3 as q3,
+        tx_block_ack_transmitter_address_high_q4 as q4,
     };
-    let answers: [fn(&Read) -> u32; 4] = [
+    let answers: [fn(&Read) -> u32; 5] = [
         all_but::<{ q0::OFFSET }, { q0::BLOCK_ACK_RECEIVED_MASK }>,
         all_but::<{ q1::OFFSET }, { q1::BLOCK_ACK_RECEIVED_MASK }>,
         all_but::<{ q2::OFFSET }, { q2::BLOCK_ACK_RECEIVED_MASK }>,
         all_but::<{ q3::OFFSET }, { q3::BLOCK_ACK_RECEIVED_MASK }>,
+        all_but::<{ q4::OFFSET }, { q4::BLOCK_ACK_RECEIVED_MASK }>,
     ];
     for (down, answer) in MacTxQueueIndex::ALL.into_iter().zip(answers) {
         for queue in MacTxQueueIndex::ALL {
@@ -275,12 +291,14 @@ fn a_block_ack_came_to_the_queue_whose_bit_says_so() {
         tx_block_ack_transmitter_address_high_q1 as q1,
         tx_block_ack_transmitter_address_high_q2 as q2,
         tx_block_ack_transmitter_address_high_q3 as q3,
+        tx_block_ack_transmitter_address_high_q4 as q4,
     };
-    let answers: [fn(&Read) -> u32; 4] = [
+    let answers: [fn(&Read) -> u32; 5] = [
         only::<{ q0::OFFSET }, { q0::BLOCK_ACK_RECEIVED_MASK }>,
         only::<{ q1::OFFSET }, { q1::BLOCK_ACK_RECEIVED_MASK }>,
         only::<{ q2::OFFSET }, { q2::BLOCK_ACK_RECEIVED_MASK }>,
         only::<{ q3::OFFSET }, { q3::BLOCK_ACK_RECEIVED_MASK }>,
+        only::<{ q4::OFFSET }, { q4::BLOCK_ACK_RECEIVED_MASK }>,
     ];
     for (raised, answer) in MacTxQueueIndex::ALL.into_iter().zip(answers) {
         for queue in MacTxQueueIndex::ALL {
@@ -302,7 +320,7 @@ fn a_block_ack_came_to_the_queue_whose_bit_says_so() {
 #[test]
 fn the_last_transmission_s_kind_chooses_the_result_word() {
     /// Queue one's bank.
-    const BANK: usize = 2;
+    const BANK: usize = 6;
     fn results<const INFORMATION: u32>(read: &Read) -> u32 {
         let at = usize::try_from(read.offset.get()).expect("an offset");
         if at == tx_queue_information_q1::OFFSET {
@@ -393,15 +411,6 @@ fn a_status_takes_the_detail_of_its_own_dictionary() {
     }
 }
 
-/// An ordinary queue's word of the eight HE ones: the upper four, in reverse.
-#[test]
-fn the_ordinary_queues_are_the_upper_half_of_the_he_ones() {
-    assert_eq!(
-        MacTxQueueIndex::ALL.map(|queue| queue.he_control().get()),
-        [7, 6, 5, 4]
-    );
-}
-
 /// The answer that gives `value` to the word at `OFFSET` and zero to the rest.
 fn only<const OFFSET: usize, const VALUE: u32>(read: &Read) -> u32 {
     if usize::try_from(read.offset.get()) == Ok(OFFSET) {
@@ -421,9 +430,10 @@ fn a_completion_s_flow_is_its_queue_s_bit() {
         });
         let expected = match queue {
             MacTxQueueIndex::Two => MacTxFlow::TriggerBased,
-            MacTxQueueIndex::Zero | MacTxQueueIndex::One | MacTxQueueIndex::Three => {
-                MacTxFlow::Ordinary
-            }
+            MacTxQueueIndex::Zero
+            | MacTxQueueIndex::One
+            | MacTxQueueIndex::Three
+            | MacTxQueueIndex::Four => MacTxFlow::Ordinary,
         };
         assert_eq!(completion.flow(), expected, "{queue:?}");
         assert_eq!(completion.last_transmission(), MacTxFlow::Ordinary);
@@ -433,7 +443,7 @@ fn a_completion_s_flow_is_its_queue_s_bit() {
 /// One read answers for each queue: its completion first, then its collision and its timeout
 /// edge, each given once; it writes nothing.
 #[test]
-fn what_ended_is_read_of_the_four_queues_at_once() {
+fn what_ended_is_read_of_the_queues_at_once() {
     let two = MacTxQueueIndex::Two;
     for (word, expected) in [
         (0, [None, None, None]),
@@ -486,7 +496,7 @@ fn a_collided_queue_is_disabled_before_its_bit_goes() {
 /// alone has an end, of that word's kind, and its snapshot alone the event.
 #[test]
 fn one_bit_up_ends_its_own_queue_alone() {
-    /// The four queues' answers of a word, one bit up in each.
+    /// The queues' answers of a word, one bit up in each.
     macro_rules! each {
         ($word:ident: $($bit:ident),*) => {
             [$(only::<{ $word::OFFSET }, { $word::$bit }> as fn(&Read) -> u32),*]
@@ -496,25 +506,25 @@ fn one_bit_up_ends_its_own_queue_alone() {
     fn events(pending: MacTxQueuePending) -> [bool; 3] {
         [pending.completion(), pending.timeout(), pending.collision()]
     }
-    /// A word's four answers, its end, and its event among the three.
+    /// A word's answers, its end, and its event among the three.
     type Word = (
-        [fn(&Read) -> u32; 4],
+        [fn(&Read) -> u32; 5],
         fn(MacTxQueueIndex) -> Option<MacTxEnd>,
         [bool; 3],
     );
     let words: [Word; 3] = [
         (
-            each!(complete_state: QUEUE_0_MASK, QUEUE_1_MASK, QUEUE_2_MASK, QUEUE_3_MASK),
+            each!(complete_state: QUEUE_0_MASK, QUEUE_1_MASK, QUEUE_2_MASK, QUEUE_3_MASK, QUEUE_4_MASK),
             |queue| Some(MacTxEnd::Completed(MacTxCompleted { queue })),
             [true, false, false],
         ),
         (
-            each!(queue_state: TIMEOUT_QUEUE_0_MASK, TIMEOUT_QUEUE_1_MASK, TIMEOUT_QUEUE_2_MASK, TIMEOUT_QUEUE_3_MASK),
+            each!(queue_state: TIMEOUT_QUEUE_0_MASK, TIMEOUT_QUEUE_1_MASK, TIMEOUT_QUEUE_2_MASK, TIMEOUT_QUEUE_3_MASK, TIMEOUT_QUEUE_4_MASK),
             |queue| Some(MacTxEnd::TimedOut(MacTxTimedOut { queue })),
             [false, true, false],
         ),
         (
-            each!(queue_state: COLLISION_QUEUE_0_MASK, COLLISION_QUEUE_1_MASK, COLLISION_QUEUE_2_MASK, COLLISION_QUEUE_3_MASK),
+            each!(queue_state: COLLISION_QUEUE_0_MASK, COLLISION_QUEUE_1_MASK, COLLISION_QUEUE_2_MASK, COLLISION_QUEUE_3_MASK, COLLISION_QUEUE_4_MASK),
             |queue| Some(MacTxEnd::Collided(MacTxCollided { queue })),
             [false, false, true],
         ),
@@ -621,6 +631,7 @@ fn acknowledge_collision_of(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
         MacTxQueueIndex::One => clears.trigger_queue_state_clear_collision_queue_1(),
         MacTxQueueIndex::Two => clears.trigger_queue_state_clear_collision_queue_2(),
         MacTxQueueIndex::Three => clears.trigger_queue_state_clear_collision_queue_3(),
+        MacTxQueueIndex::Four => clears.trigger_queue_state_clear_collision_queue_4(),
     }
 }
 
@@ -662,6 +673,7 @@ fn an_abort_settles_and_disables_a_queue_that_is_still_valid() {
                     MacTxQueueIndex::One => common.trigger_queue_state_clear_timeout_queue_1(),
                     MacTxQueueIndex::Two => common.trigger_queue_state_clear_timeout_queue_2(),
                     MacTxQueueIndex::Three => common.trigger_queue_state_clear_timeout_queue_3(),
+                    MacTxQueueIndex::Four => common.trigger_queue_state_clear_timeout_queue_4(),
                 }
                 common.order(Fence::All);
                 acknowledge_collision_of(mac, queue);
@@ -707,7 +719,7 @@ fn a_queue_is_taken_back_without_its_edge_while_it_waits() {
 /// The MAC has taken the PPDU once VALID is clear, whatever ENABLE says.
 #[test]
 fn a_queue_with_its_enable_alone_is_on_the_air() {
-    const AT: usize = control_n::OFFSET + 2 * control_n::STRIDE;
+    const AT: usize = control_n::OFFSET + 6 * control_n::STRIDE;
     let abort = |mac: &mut Registers<'_>| {
         mac.abort_mac_tx::<Memory, _, _>(
             MacTxTimedOut {
@@ -748,7 +760,7 @@ fn the_priorities_go_lane_by_lane_to_the_reversed_bank() {
             );
         },
         |mac| {
-            let bank = Index::constant::<0>();
+            let bank = Index::constant::<4>();
             mac.tx_queue_control.modify_config(bank, |w| {
                 w.set_scheduler_priority(U32::constant::<1>());
             });
@@ -773,17 +785,17 @@ fn the_priorities_go_lane_by_lane_to_the_reversed_bank() {
 }
 
 /// SOURCE(esp32s31): complete `libpp[hal_mac_ctl.o]::hal_he_disable_rts_threshold`:
-/// queue zero, the last bank, first.
+/// queue zero, the last bank, first, and no bank of a queue that he does not send on.
 #[test]
-fn the_he_threshold_leaves_every_queue() {
+fn the_he_threshold_leaves_every_category_s_queue() {
     same(
         |mac| mac.disable_he_rts_threshold(),
         |mac| {
             for bank in [
-                Index::constant::<3>(),
-                Index::constant::<2>(),
-                Index::constant::<1>(),
-                Index::constant::<0>(),
+                Index::constant::<7>(),
+                Index::constant::<6>(),
+                Index::constant::<5>(),
+                Index::constant::<4>(),
             ] {
                 mac.tx_queue_vector.modify_he_rts_control(bank, |w| {
                     w.set_he_rts_disabled();

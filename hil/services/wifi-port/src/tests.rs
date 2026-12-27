@@ -39,6 +39,12 @@ fn the_longest_answer_fits_one_frame() {
         copied: u16::MAX,
         earlier_key: u16::MAX,
         refused: u16::MAX,
+        taken_back: TakenBack {
+            timed_out: u32::MAX,
+            edge_missed: u32::MAX,
+            gate_closed: u32::MAX,
+            rts_unnamed: u32::MAX,
+        },
         needs_stop: true,
     };
     let mut frame = [0; oer_protocols_host_link_wire::MAX_PAYLOAD];

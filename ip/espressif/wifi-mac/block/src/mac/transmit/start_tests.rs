@@ -78,7 +78,7 @@ const fn control(protection: MacTxProtection, rate: MacLegacyRate) -> MacTxContr
 /// `hal_mac_txq_enable`.
 fn ends(
     registers: &mut Registers<'_>,
-    bank: Index<4>,
+    bank: Index<8>,
     interface: Interface,
     (cts, rts): (protection::SoftwareCts, protection::SoftwareRts),
 ) {
@@ -126,7 +126,7 @@ fn ends(
 ///
 /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_config_timeout` and
 /// `mac_tx_set_plcp0`.
-fn begins(registers: &mut Registers<'_>, bank: Index<4>, format: control_n::PlcpFormat) {
+fn begins(registers: &mut Registers<'_>, bank: Index<8>, format: control_n::PlcpFormat) {
     let control = &mut registers.tx_queue_control;
     control.modify_config(bank, |w| {
         w.set_timeout(U32::constant::<0x456>());
@@ -155,7 +155,7 @@ fn begins(registers: &mut Registers<'_>, bank: Index<4>, format: control_n::Plcp
 /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_len`.
 fn length_word(
     registers: &mut Registers<'_>,
-    bank: Index<4>,
+    bank: Index<8>,
     rate: length_control::RtsRate,
     eof: U32<2>,
 ) {
@@ -179,7 +179,7 @@ fn length_word(
 }
 
 /// `POWER`, whole: the data's two codes and the control frame's.
-fn powers(registers: &mut Registers<'_>, bank: Index<4>, primary: u8, alternate: u8) {
+fn powers(registers: &mut Registers<'_>, bank: Index<8>, primary: u8, alternate: u8) {
     registers.tx_queue_vector.store_power(
         bank,
         power::Whole {
@@ -211,7 +211,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         MacTxQueueIndex::constant::<0>(),
         MacTxProgram::Legacy(program),
         |registers| {
-            let bank = Index::constant::<3>();
+            let bank = Index::constant::<7>();
             begins(registers, bank, control_n::PlcpFormat::AckResponse);
             registers.tx_queue_vector.store_plcp1(
                 bank,
@@ -281,7 +281,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         MacTxQueueIndex::constant::<1>(),
         MacTxProgram::Ht(program),
         |registers| {
-            let bank = Index::constant::<2>();
+            let bank = Index::constant::<6>();
             begins(registers, bank, control_n::PlcpFormat::HtAmpdu);
             registers.tx_queue_vector.store_plcp1(
                 bank,
@@ -400,7 +400,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         MacTxQueueIndex::constant::<3>(),
         MacTxProgram::He(program),
         |registers| {
-            let bank = Index::constant::<0>();
+            let bank = Index::constant::<4>();
             begins(registers, bank, control_n::PlcpFormat::HeAmpdu);
             registers.tx_queue_vector.store_plcp1(
                 bank,
