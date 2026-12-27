@@ -1347,7 +1347,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                     linked.link,
                     linked.numbers.state_key(),
                     linked.generation,
-                    linked.let_go,
+                    (linked.let_go, linked.wants, linked.idle),
                     kept(&linked.kept)
                 ),
             });

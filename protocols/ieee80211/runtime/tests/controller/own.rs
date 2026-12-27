@@ -30,7 +30,7 @@ use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, 
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssEndWord, BssTickets, BssWord, ClientEndWord, ClientWord, EngineData,
     EngineOfAccessPoint, FragmentContext, FrameEnd, InterfacePolicy, QueryWord, ReceivePolicy,
-    Rest, Turn,
+    Rest, Turn, WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -66,8 +66,8 @@ use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Child, branded};
 
 use crate::both::{
-    ACCESS_POINT, CLIENTS, Lanes, OWN_SSID, On, Tickets, access_point_configuration, channels,
-    home, own_refused, own_told,
+    ACCESS_POINT, CLIENTS, Lanes, MCS7, OWN_SSID, On, Tickets, access_point_configuration,
+    channels, home, own_asks, own_ends, own_refused, own_told,
 };
 use crate::engine::{MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, Network, PMK, SSID, credential};
@@ -80,7 +80,7 @@ use crate::stand::{
 /// The clients and the group.
 const PEERS: usize = CLIENTS + 1;
 type Port<'id> = ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>;
-type Engine<'e, 'id, 'b, 'c, 'q> = EngineOfAccessPoint<
+type Engine<'e, 'id, 'b, 'c, 'q, 'w> = EngineOfAccessPoint<
     'e,
     'id,
     Port<'id>,
@@ -95,12 +95,12 @@ type Engine<'e, 'id, 'b, 'c, 'q> = EngineOfAccessPoint<
     MODEL_TX_BUFFERS,
     MODEL_PLACES,
     WINDOW,
-    Tickets<'b, 'c, 'q>,
+    Tickets<'b, 'c, 'q, 'w>,
 >;
-type Alone<'r, 'id, 'b, 'c, 'q> = AccessPointAlone<
+type Alone<'r, 'id, 'b, 'c, 'q, 'w> = AccessPointAlone<
     'r,
     'id,
-    Lanes<'b, 'c, 'q>,
+    Lanes<'b, 'c, 'q, 'w>,
     ModelCaps,
     ModelMeta,
     Child<Installation<'id>, 0>,
@@ -117,27 +117,27 @@ struct Application<'id, T, P> {
     retired: Option<Retired<'id, T, P>>,
 }
 
-impl<'r, 'id, 'b, 'c, 'q, T, P> Scripted<'id, Alone<'r, 'id, 'b, 'c, 'q>, T>
+impl<'r, 'id, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T>
     for Application<'id, T, P>
 {
-    const TICKETS: usize = BSS_COMMANDS + 2 * CLIENTS;
+    const TICKETS: usize = BSS_COMMANDS + 3 * CLIENTS;
 
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
-    fn names(_: &mut Controller<'_, 'id, Alone<'r, 'id, 'b, 'c, 'q>, T>, _: bool, _: Network) {
+    fn names(_: &mut Controller<'_, 'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T>, _: bool, _: Network) {
         panic!("no station is there");
     }
-    fn asks(_: &<Alone<'r, 'id, 'b, 'c, 'q> as Roles<'id>>::Order) -> Asks {
-        Asks::Another
+    fn asks(order: &<Alone<'r, 'id, 'b, 'c, 'q, 'w> as Roles<'id>>::Order) -> Asks {
+        own_asks(order)
     }
-    fn ends(_: &<Alone<'r, 'id, 'b, 'c, 'q> as Roles<'id>>::Ended) -> EndOf {
-        EndOf::Another
+    fn ends(ended: &<Alone<'r, 'id, 'b, 'c, 'q, 'w> as Roles<'id>>::Ended) -> EndOf {
+        own_ends(ended)
     }
 }
 
-impl<'r, 'id, 'b, 'c, 'q, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q>, T, Infallible>
-    for Application<'id, T, <Alone<'r, 'id, 'b, 'c, 'q> as Roles<'id>>::Permits>
+impl<'r, 'id, 'b, 'c, 'q, 'w, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T, Infallible>
+    for Application<'id, T, <Alone<'r, 'id, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>
 {
     fn command(&mut self) -> Option<Command<'id, AccessPointAsk<'id>>> {
         let command = match self.log.asks.front()? {
@@ -168,7 +168,7 @@ impl<'r, 'id, 'b, 'c, 'q, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q>, T, Infallibl
     }
     fn retired(
         &mut self,
-        retired: Retired<'id, T, <Alone<'r, 'id, 'b, 'c, 'q> as Roles<'id>>::Permits>,
+        retired: Retired<'id, T, <Alone<'r, 'id, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>,
     ) {
         home(&mut self.retired, retired);
         self.log.tells(Told::Retired);
@@ -176,9 +176,9 @@ impl<'r, 'id, 'b, 'c, 'q, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q>, T, Infallibl
 }
 
 passes! {
-    impl ['e, 'p, 'b, 'c, 'q, 'id] over
-        Occupied<'e, Engine<'e, 'id, 'b, 'c, 'q>>,
-        access_point::RadioEnd<'p, 'b, 'c, 'q, ModelBlock, ModelCaps, CLIENTS>;
+    impl ['e, 'p, 'b, 'c, 'q, 'w, 'id] over
+        Occupied<'e, Engine<'e, 'id, 'b, 'c, 'q, 'w>>,
+        access_point::RadioEnd<'p, 'b, 'c, 'q, 'w, ModelBlock, ModelCaps, CLIENTS>;
     takes |engine, lanes, owed, turn| access_point::take_commands(engine, lanes, owed, turn);
     gives |owed| {
         let own = access_point::give_ends(engine, lanes, owed, turn);
@@ -211,9 +211,12 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
     >::new();
     let mut query_lane =
         Circulation::<OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CLIENTS>, CLIENTS>::new();
+    let mut watch_lane =
+        Circulation::<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>::new();
     let mut unit_lane = UnitLane::<ModelLent, ModelMeta, PEERS, UNITS>::new();
     let (radio_lane, unit_lane) = (&mut radio_lane, &mut unit_lane);
     let (bss_lane, client_lane, query_lane) = (&mut bss_lane, &mut client_lane, &mut query_lane);
+    let watch_lane = &mut watch_lane;
     let test = pin!(left_as_it_stands::<AccessPointModel<CLIENTS>, _>(
         async |port_mint| {
             branded::<Pools, _>(async |mint, _grant| {
@@ -221,262 +224,285 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                     generation(async |for_bss| {
                         generation(async |for_clients| {
                             generation(async |for_queries| {
-                                generation(async |for_units| {
-                                    let radio = radio_lane.split(for_radio);
-                                    let units = unit_lane.split(for_units);
-                                    let (bss, bss_up, bss_tickets) = split!(bss_lane, for_bss);
-                                    let (clients, clients_up, [first, second]) =
-                                        split!(client_lane, for_clients);
-                                    let (queries, queries_up, [asks_first, asks_second]) =
-                                        split!(query_lane, for_queries);
-                                    let install = port_mint.into_pools();
-                                    let mut port = Port::new(install.key, port_on(1));
-                                    let free = port.buffers_free();
-                                    let mut lent = || port.lend_block().expect("so many are free");
-                                    let blocks = core::array::from_fn(|_| lent());
+                                generation(async |for_watches| {
+                                    generation(async |for_units| {
+                                        let radio = radio_lane.split(for_radio);
+                                        let units = unit_lane.split(for_units);
+                                        let (bss, bss_up, bss_tickets) = split!(bss_lane, for_bss);
+                                        let (clients, clients_up, [first, second]) =
+                                            split!(client_lane, for_clients);
+                                        let (queries, queries_up, [asks_first, asks_second]) =
+                                            split!(query_lane, for_queries);
+                                        let (watches, watches_up, [watches_first, watches_second]) =
+                                            split!(watch_lane, for_watches);
+                                        let install = port_mint.into_pools();
+                                        let mut port = Port::new(install.key, port_on(1));
+                                        let free = port.buffers_free();
+                                        let mut lent =
+                                            || port.lend_block().expect("so many are free");
+                                        let blocks = core::array::from_fn(|_| lent());
 
-                                    let mut fragments = [const { FragmentContext::new() }; 3];
-                                    let interface = || InterfacePolicy {
-                                        bss: BssData::unknown(),
-                                        rts: RtsThreshold::Off,
-                                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
-                                        rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
-                                    };
-                                    let address =
-                                        IndividualAddress::new(Eui48::new(ACCESS_POINT)).unwrap();
-                                    let mut place = MaybeUninit::uninit();
-                                    let engine = Engine::place(
-                                        &mut place,
-                                        4,
-                                        ReceivePolicy {
-                                            late: Duration::from_millis(10),
-                                            first: Duration::from_millis(60),
-                                            gap: Duration::from_millis(100),
-                                            reassembly: Duration::from_millis(500),
-                                        },
-                                        (address, interface()),
-                                        install.data,
-                                        install.gate,
-                                        &mut fragments,
-                                    );
-                                    let (mut machine, mut mover) =
-                                        (MaybeUninit::uninit(), MaybeUninit::uninit());
-                                    let (machine, live) = MachineOf::<Port<'_>>::place(
-                                        &mut machine,
-                                        install.stopped,
-                                        install.right,
-                                    );
-                                    let mut keeper = MaybeUninit::uninit();
-                                    let mut radio_end = radio::RadioEnd {
-                                        commands: radio.receive,
-                                        ends: radio.raise,
-                                    };
-                                    let mut level = Passes {
-                                        radio: radio::Level {
-                                            keeper: Keeper::place(&mut keeper, live),
-                                            mover: Mover::<PortOn>::place(&mut mover),
-                                            machine,
-                                            lane: &mut radio_end,
-                                        },
-                                        lanes: access_point::RadioEnd {
-                                            bss,
-                                            clients,
-                                            queries,
-                                        },
-                                        up: Up {
-                                            units: RadioUnits {
-                                                desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(
-                                                    units.tickets,
-                                                    Shares::constant::<2, 3, 4>(),
-                                                ),
-                                                units: units.send,
-                                                read: units.take,
+                                        let mut fragments = [const { FragmentContext::new() }; 3];
+                                        let interface = || InterfacePolicy {
+                                            bss: BssData::unknown(),
+                                            rts: RtsThreshold::Off,
+                                            agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                                            rates: match plan.talks {
+                                                0 => PhyRate::Legacy(LegacyRate::Ofdm24M),
+                                                _ => PhyRate::Ht(MCS7),
                                             },
-                                            gave: Signal::Quiet,
-                                        },
-                                        engine,
-                                        port: &mut port,
-                                        parties: Parties::default(),
-                                        network: Talks::of(0),
-                                        aggregates: 0,
-                                        air: Air::new(plan.network, plan.spacing)
-                                            .over(plan.ether.clone()),
-                                        owed: Rest::Event,
-                                        until: None,
-                                        now: Instant::from_micros(0),
-                                        woken: Arc::default(),
-                                        acted: false,
-                                    };
+                                        };
+                                        let address =
+                                            IndividualAddress::new(Eui48::new(ACCESS_POINT))
+                                                .unwrap();
+                                        let mut place = MaybeUninit::uninit();
+                                        let engine = Engine::place(
+                                            &mut place,
+                                            4,
+                                            ReceivePolicy {
+                                                late: Duration::from_millis(10),
+                                                first: Duration::from_millis(60),
+                                                gap: Duration::from_millis(100),
+                                                reassembly: Duration::from_millis(500),
+                                            },
+                                            (address, interface()),
+                                            install.data,
+                                            install.gate,
+                                            &mut fragments,
+                                        );
+                                        let (mut machine, mut mover) =
+                                            (MaybeUninit::uninit(), MaybeUninit::uninit());
+                                        let (machine, live) = MachineOf::<Port<'_>>::place(
+                                            &mut machine,
+                                            install.stopped,
+                                            install.right,
+                                        );
+                                        let mut keeper = MaybeUninit::uninit();
+                                        let mut radio_end = radio::RadioEnd {
+                                            commands: radio.receive,
+                                            ends: radio.raise,
+                                        };
+                                        let mut level = Passes {
+                                            radio: radio::Level {
+                                                keeper: Keeper::place(&mut keeper, live),
+                                                mover: Mover::<PortOn>::place(&mut mover),
+                                                machine,
+                                                lane: &mut radio_end,
+                                            },
+                                            lanes: access_point::RadioEnd {
+                                                bss,
+                                                clients,
+                                                queries,
+                                                watches,
+                                            },
+                                            up: Up {
+                                                units: RadioUnits {
+                                                    desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(
+                                                        units.tickets,
+                                                        Shares::constant::<2, 3, 4>(),
+                                                    ),
+                                                    units: units.send,
+                                                    read: units.take,
+                                                },
+                                                gave: Signal::Quiet,
+                                            },
+                                            engine,
+                                            port: &mut port,
+                                            parties: Parties::default(),
+                                            network: Talks::of(plan.talks),
+                                            aggregates: 0,
+                                            air: Air::new(plan.network, plan.spacing)
+                                                .over(plan.ether.clone()),
+                                            owed: Rest::Event,
+                                            until: None,
+                                            now: Instant::from_micros(0),
+                                            woken: Arc::default(),
+                                            acted: false,
+                                        };
 
-                                    let (authority, ()) = mint.into_pools();
-                                    let policy = ArbiterPolicy {
-                                        absence: ms(20),
-                                        quiet: Duration::ZERO,
-                                        lead: Duration::ZERO,
-                                        ..ArbiterPolicy::DEFAULT
-                                    };
-                                    let interval =
-                                        BeaconInterval::new(TimeUnits::new(100)).unwrap();
-                                    let mut place = MaybeUninit::uninit();
-                                    let (arbiter, _places) = Arbiter::<On, _>::place(
-                                        &mut place,
-                                        policy.beside(interval).unwrap(),
-                                        authority,
-                                    );
-                                    let [_, network, own] = channels();
-                                    // Another radio of ours looks for it on the station's channels.
-                                    let (own, name) = match plan.ether {
-                                        Some(_) => (network, SSID),
-                                        None => (own, OWN_SSID),
-                                    };
-                                    let mut ap_room = MaybeUninit::uninit();
-                                    let of_client = |word, query| ClientPermits {
-                                        word,
-                                        query,
-                                        link: leaked(),
-                                        key: leaked(),
-                                    };
-                                    let permits = AccessPointPermits::<
-                                        Lanes<'_, '_, '_>,
-                                        ModelCaps,
-                                        CLIENTS,
-                                    > {
-                                        tickets: BssTickets::of(bss_tickets),
-                                        blocks,
-                                        bss: leaked(),
-                                        key: leaked(),
-                                        clients: [
-                                            of_client(first, asks_first),
-                                            of_client(second, asks_second),
-                                        ],
-                                    };
-                                    let access_point =
-                                        AccessPoint::<Lanes<'_, '_, '_>, _, CLIENTS, 1>::build(
+                                        let (authority, ()) = mint.into_pools();
+                                        let policy = ArbiterPolicy {
+                                            absence: ms(20),
+                                            quiet: Duration::ZERO,
+                                            lead: Duration::ZERO,
+                                            ..ArbiterPolicy::DEFAULT
+                                        };
+                                        let interval =
+                                            BeaconInterval::new(TimeUnits::new(100)).unwrap();
+                                        let mut place = MaybeUninit::uninit();
+                                        let (arbiter, _places) = Arbiter::<On, _>::place(
+                                            &mut place,
+                                            policy.beside(interval).unwrap(),
+                                            authority,
+                                        );
+                                        let [_, network, own] = channels();
+                                        // Another radio of ours looks for it on the station's channels.
+                                        let (own, name) = match plan.ether {
+                                            Some(_) => (network, SSID),
+                                            None => (own, OWN_SSID),
+                                        };
+                                        let mut ap_room = MaybeUninit::uninit();
+                                        let of_client = |word, query, watch| ClientPermits {
+                                            word,
+                                            query,
+                                            watch,
+                                            link: leaked(),
+                                            key: leaked(),
+                                        };
+                                        let permits = AccessPointPermits::<
+                                            Lanes<'_, '_, '_, '_>,
+                                            ModelCaps,
+                                            CLIENTS,
+                                        > {
+                                            tickets: BssTickets::of(bss_tickets),
+                                            blocks,
+                                            bss: leaked(),
+                                            key: leaked(),
+                                            clients: [
+                                                of_client(first, asks_first, watches_first),
+                                                of_client(second, asks_second, watches_second),
+                                            ],
+                                        };
+                                        let access_point = AccessPoint::<
+                                            Lanes<'_, '_, '_, '_>,
+                                            _,
+                                            CLIENTS,
+                                            1,
+                                        >::build(
                                             &mut ap_room,
-                                            access_point_configuration(ACCESS_POINT),
+                                            access_point_configuration(ACCESS_POINT, plan.talks),
                                             permits,
                                         );
-                                    let roles = AccessPointParts {
-                                        machine: access_point,
-                                        policy: AccessPointPolicy {
-                                            retry: plan.policy,
-                                            on: own,
-                                        },
-                                    };
-                                    let mut place = MaybeUninit::uninit();
-                                    let (mut controller, permissions) =
-                                        Controller::<Alone<'_, '_, '_, '_, '_>, _>::place(
-                                            &mut place,
-                                            arbiter,
-                                            roles,
-                                            RadioTickets::of(radio.tickets),
-                                        );
-                                    let mut radio_up = radio::ControllerEnd {
-                                        commands: radio.send,
-                                        ends: radio.take,
-                                    };
-                                    let mut access_point_up = access_point::ControllerEnd {
-                                        bss: bss_up,
-                                        clients: clients_up,
-                                        queries: queries_up,
-                                    };
-                                    let mut units_up = ControllerUnits {
-                                        units: units.receive,
-                                        read: units.raise,
-                                    };
-                                    let Permissions { roles, shutdown } = permissions;
-                                    let mut application = Application {
-                                        start: Some(roles.start),
-                                        stop: Some(roles.stop),
-                                        shutdown: Some(shutdown),
-                                        log: Log::new(),
-                                        computed: None,
-                                        retired: None,
-                                    };
-                                    controller
-                                        .set_profile(&ApProfile {
-                                            ssid: Ssid::new(name).unwrap(),
-                                            security: match plan.network {
-                                                Network::Open => ApSecurity::Open,
-                                                Network::Wpa2 => ApSecurity::Wpa2Personal {
-                                                    pmk: Pmk::from_bytes(PMK),
-                                                },
-                                                Network::Wpa3 => ApSecurity::Wpa3Personal {
-                                                    credential: credential(),
-                                                },
+                                        let roles = AccessPointParts {
+                                            machine: access_point,
+                                            policy: AccessPointPolicy {
+                                                retry: plan.policy,
+                                                on: own,
                                             },
-                                            dtim_period: DtimPeriod::new(1).unwrap(),
-                                            limit: ApClientLimit::ALL,
-                                        })
-                                        .unwrap();
-                                    let mut lanes = AccessPointLanes {
-                                        radio: &mut radio_up,
-                                        access_point: &mut access_point_up,
-                                        units: &mut units_up,
-                                    };
-                                    let (at, runs, seen) = plays(
-                                        &mut controller,
-                                        &mut lanes,
-                                        &mut application,
-                                        &mut level,
-                                        plan,
-                                    )
-                                    .await;
-                                    let stands = level.stands();
-                                    let shown = Shown {
-                                        told: application.log.told,
-                                        at: application.log.at,
-                                        runs,
-                                        seen,
-                                        cuts: at,
-                                        linked: stands.linked,
-                                        on: stands.on,
-                                        wanted: false,
-                                        opened: None,
-                                        serves: stands.serves,
-                                        said: level.air.said,
-                                        aggregates: level.aggregates,
-                                        sent: level.air.sent,
-                                        unheard: level.up.units.desk.unheard().strangers,
-                                    };
-                                    if let Some(retired) = application.retired {
-                                        let Passes {
-                                            lanes: access_point,
-                                            mut up,
-                                            port,
-                                            ..
-                                        } = level;
-                                        up.units.take_read();
-                                        assert!(up.units.desk.is_whole());
-                                        assert_eq!(port.buffers_free(), free);
-                                        let own = retired.roles;
-                                        whole!(
-                                            radio_end.commands,
-                                            radio_up.commands,
-                                            radio_up.ends,
-                                            retired.radio.into_lane()
-                                        );
-                                        whole!(
-                                            access_point.bss.commands,
-                                            access_point_up.bss.commands,
-                                            access_point_up.bss.ends,
-                                            own.tickets.into_lane()
-                                        );
-                                        let [one, two] = own.clients;
-                                        whole!(
-                                            access_point.clients.commands,
-                                            access_point_up.clients.commands,
-                                            access_point_up.clients.ends,
-                                            [one.word, two.word]
-                                        );
-                                        whole!(
-                                            access_point.queries.commands,
-                                            access_point_up.queries.commands,
-                                            access_point_up.queries.ends,
-                                            [one.query, two.query]
-                                        );
-                                    }
-                                    shown
+                                        };
+                                        let mut place = MaybeUninit::uninit();
+                                        let (mut controller, permissions) =
+                                            Controller::<Alone<'_, '_, '_, '_, '_, '_>, _>::place(
+                                                &mut place,
+                                                arbiter,
+                                                roles,
+                                                RadioTickets::of(radio.tickets),
+                                            );
+                                        let mut radio_up = radio::ControllerEnd {
+                                            commands: radio.send,
+                                            ends: radio.take,
+                                        };
+                                        let mut access_point_up = access_point::ControllerEnd {
+                                            bss: bss_up,
+                                            clients: clients_up,
+                                            queries: queries_up,
+                                            watches: watches_up,
+                                        };
+                                        let mut units_up = ControllerUnits {
+                                            units: units.receive,
+                                            read: units.raise,
+                                        };
+                                        let Permissions { roles, shutdown } = permissions;
+                                        let mut application = Application {
+                                            start: Some(roles.start),
+                                            stop: Some(roles.stop),
+                                            shutdown: Some(shutdown),
+                                            log: Log::new(),
+                                            computed: None,
+                                            retired: None,
+                                        };
+                                        controller
+                                            .set_profile(&ApProfile {
+                                                ssid: Ssid::new(name).unwrap(),
+                                                security: match plan.network {
+                                                    Network::Open => ApSecurity::Open,
+                                                    Network::Wpa2 => ApSecurity::Wpa2Personal {
+                                                        pmk: Pmk::from_bytes(PMK),
+                                                    },
+                                                    Network::Wpa3 => ApSecurity::Wpa3Personal {
+                                                        credential: credential(),
+                                                    },
+                                                },
+                                                dtim_period: DtimPeriod::new(1).unwrap(),
+                                                limit: ApClientLimit::ALL,
+                                            })
+                                            .unwrap();
+                                        let mut lanes = AccessPointLanes {
+                                            radio: &mut radio_up,
+                                            access_point: &mut access_point_up,
+                                            units: &mut units_up,
+                                        };
+                                        let (at, runs, seen) = plays(
+                                            &mut controller,
+                                            &mut lanes,
+                                            &mut application,
+                                            &mut level,
+                                            plan,
+                                        )
+                                        .await;
+                                        let stands = level.stands();
+                                        let shown = Shown {
+                                            told: application.log.told,
+                                            at: application.log.at,
+                                            runs,
+                                            seen,
+                                            cuts: at,
+                                            linked: stands.linked,
+                                            on: stands.on,
+                                            wanted: false,
+                                            opened: None,
+                                            serves: stands.serves,
+                                            said: level.air.said,
+                                            aggregates: level.aggregates,
+                                            sent: level.air.sent,
+                                            unheard: level.up.units.desk.unheard().strangers,
+                                        };
+                                        if let Some(retired) = application.retired {
+                                            let Passes {
+                                                lanes: access_point,
+                                                mut up,
+                                                port,
+                                                ..
+                                            } = level;
+                                            up.units.take_read();
+                                            assert!(up.units.desk.is_whole());
+                                            assert_eq!(port.buffers_free(), free);
+                                            let own = retired.roles;
+                                            whole!(
+                                                radio_end.commands,
+                                                radio_up.commands,
+                                                radio_up.ends,
+                                                retired.radio.into_lane()
+                                            );
+                                            whole!(
+                                                access_point.bss.commands,
+                                                access_point_up.bss.commands,
+                                                access_point_up.bss.ends,
+                                                own.tickets.into_lane()
+                                            );
+                                            let [one, two] = own.clients;
+                                            whole!(
+                                                access_point.clients.commands,
+                                                access_point_up.clients.commands,
+                                                access_point_up.clients.ends,
+                                                [one.word, two.word]
+                                            );
+                                            whole!(
+                                                access_point.queries.commands,
+                                                access_point_up.queries.commands,
+                                                access_point_up.queries.ends,
+                                                [one.query, two.query]
+                                            );
+                                            whole!(
+                                                access_point.watches.commands,
+                                                access_point_up.watches.commands,
+                                                access_point_up.watches.ends,
+                                                [one.watch, two.watch]
+                                            );
+                                        }
+                                        shown
+                                    })
+                                    .await
                                 })
                                 .await
                             })

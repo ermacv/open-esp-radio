@@ -13,10 +13,12 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     ClientCommand, ClientEnd, ClientEndWord, ClientWord, EmptyBssKeyRoom, EmptyBssRoom,
     EmptyClientRoom, EmptyKeyRoom, EmptyRooms, FrameKeys, FrameOrder, FrameTicket, FrameTo,
     GIVEN_FRAMES, GivenFrame, Keys, NewKey, NotStarted, Permit, QueryCommand, QueryWord, Starts,
-    Then, TicketOf, bss_kind,
+    Then, TicketOf, WatchCommand, WatchWord, bss_kind,
 };
 use oer_protocols_ieee80211_core_datapath::plane::ClientLink;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::AP_FRAME_CAPACITY;
@@ -25,7 +27,7 @@ use crate::client::{Lies, Ready, Told};
 
 /// What an access point shares with its engine.
 pub trait AccessPointTypes {
-    /// The tickets of its three lanes.
+    /// The tickets of its four lanes.
     type Tickets: AccessPointTickets;
     /// The buffer that the port lent for a frame of the access point's. The longest is of
     /// [`AP_FRAME_CAPACITY`] octets; one that does not fit does not go.
@@ -38,11 +40,14 @@ pub(super) type BssTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointT
 pub(super) type ClientTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Client;
 /// Of a question.
 pub(super) type QueryTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Query;
+/// Of a watch.
+pub(super) type WatchTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Watch;
 
 /// The tickets of a client's place and the places in which its link and its key cross.
 pub struct ClientPermits<T: AccessPointTypes> {
     pub word: ClientTicket<T>,
     pub query: QueryTicket<T>,
+    pub watch: WatchTicket<T>,
     pub link: EmptyClientRoom,
     pub key: EmptyKeyRoom,
 }
@@ -192,13 +197,18 @@ type Block<T> = (FrameTicket<BssTicket<T>>, <T as AccessPointTypes>::Block);
 struct OfClient<T: AccessPointTypes> {
     word: Permit<ClientTicket<T>, ()>,
     query: Permit<QueryTicket<T>, ()>,
+    watch: Permit<WatchTicket<T>, ()>,
     link: Permit<EmptyClientRoom, ()>,
     key: Permit<EmptyKeyRoom, ()>,
 }
 
 impl<T: AccessPointTypes> OfClient<T> {
     const fn is_home(&self) -> bool {
-        self.word.is_home() && self.query.is_home() && self.link.is_home() && self.key.is_home()
+        self.word.is_home()
+            && self.query.is_home()
+            && self.watch.is_home()
+            && self.link.is_home()
+            && self.key.is_home()
     }
 
     /// Everything, of a client whose commands ended.
@@ -207,11 +217,13 @@ impl<T: AccessPointTypes> OfClient<T> {
             Self {
                 word: Permit::Home(word),
                 query: Permit::Home(query),
+                watch: Permit::Home(watch),
                 link: Permit::Home(link),
                 key: Permit::Home(key),
             } => Some(ClientPermits {
                 word,
                 query,
+                watch,
                 link,
                 key,
             }),
@@ -297,6 +309,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             clients: clients.map(|client| OfClient {
                 word: Permit::Home(client.word),
                 query: Permit::Home(client.query),
+                watch: Permit::Home(client.watch),
                 link: Permit::Home(client.link),
                 key: Permit::Home(client.key),
             }),
@@ -345,11 +358,12 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             frame: lies(quiet && client.key.is_home()),
             word: lies(client.word.is_home() && client.link.is_home()),
             query: lies(client.query.is_home()),
+            watch: lies(client.watch.is_home()),
         }
     }
 
     /// Whether a run may start: the last one's start, its stop and its protection ended, and every
-    /// word of its clients. No order holds between the lanes and their cells, so what of the last
+    /// word and watch of its clients. No order holds between the lanes and their cells, so what of the last
     /// run was read behind the start would be the new one's: a link of nobody's, a protection that
     /// no member asks for.
     pub(super) fn may_start(&self) -> bool {
@@ -360,7 +374,10 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 && has.stop.is_home()
                 && has.protection.is_home()
                 && has.switch.is_home()
-                && has.clients.iter().all(|client| client.word.is_home())
+                && has
+                    .clients
+                    .iter()
+                    .all(|client| client.word.is_home() && client.watch.is_home())
         })
     }
 
@@ -515,7 +532,32 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         self.word(place, ClientWord::Reads)
     }
 
-    /// Ask it whether it holds its association; `None` while a question is on its way.
+    /// Tell what `tid` of it has.
+    pub(super) fn agreement(
+        &mut self,
+        place: Index<CLIENTS>,
+        tid: WmmUserPriority,
+        agreed: Agreed,
+    ) -> Option<ClientCommand<ClientTicket<T>, CLIENTS>> {
+        self.word(place, ClientWord::Agreement(tid, agreed))
+    }
+
+    /// Have the TIDs `of` of it watched; `None` while they are.
+    pub(super) fn watch(
+        &mut self,
+        place: Index<CLIENTS>,
+        of: Priorities,
+    ) -> Option<WatchCommand<WatchTicket<T>, CLIENTS>> {
+        let has = self.permits_mut()?;
+        let ticket = place.slot(&mut has.clients).watch.take(())?;
+        Some(WatchCommand {
+            client: Client::of_index(place),
+            ticket,
+            word: WatchWord { of },
+        })
+    }
+
+    /// Ask it something, or tell it the end of an agreement; `None` while a question is on its way.
     pub(super) fn ask(
         &mut self,
         place: Index<CLIENTS>,
@@ -610,7 +652,9 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
                 Told::Linked(done)
             }
             ClientEndWord::Reads(reading) => Told::Read(reading),
-            ClientEndWord::Released(_) | ClientEndWord::Unlinked => Told::Nothing,
+            ClientEndWord::Released(_) | ClientEndWord::Unlinked | ClientEndWord::Agreed => {
+                Told::Nothing
+            }
         };
         Some((place, told))
     }
@@ -625,6 +669,20 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         let () = place
             .slot(&mut self.permits_mut()?.clients)
             .query
+            .back(ticket)?;
+        Some(place)
+    }
+
+    /// A watch ended: whose it was.
+    pub(super) fn watch_ended(
+        &mut self,
+        client: Client<CLIENTS>,
+        ticket: WatchTicket<T>,
+    ) -> Option<Index<CLIENTS>> {
+        let place = client.index();
+        let () = place
+            .slot(&mut self.permits_mut()?.clients)
+            .watch
             .back(ticket)?;
         Some(place)
     }

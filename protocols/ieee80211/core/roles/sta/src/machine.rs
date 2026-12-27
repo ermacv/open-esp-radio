@@ -5259,7 +5259,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         let Some(delba) = tx.delba() else {
             let ask = tx.asks(now)?;
-            let command = self.courier.ask(self.epochs.current(), ask)?;
+            let how = SaysHow {
+                plan: unicast(connected.rate),
+                until: self.lasts(now),
+            };
+            let command = self.courier.ask(self.epochs.current(), ask, how)?;
             return Some(Ok(Owed::Command(command)));
         };
         let protection = management_frame_protection(connected);

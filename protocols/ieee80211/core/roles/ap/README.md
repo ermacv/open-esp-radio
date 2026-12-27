@@ -14,7 +14,7 @@ came is handed in (`receive`, `bss_ended`, `client_ended`, `query_ended`,
 answers `None`.
 
 It speaks to the data engine (`oer-protocols-ieee80211-core-datapath`) by the
-commands of its three lanes alone, each of which has one end, and asks it nothing
+commands of its four lanes alone, each of which has one end, and asks it nothing
 between them. The composition gives it the tickets of the lanes, four blocks of the
 port, one a frame, and the places in which the BSS's facts, a client's link and its
 key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
@@ -58,7 +58,7 @@ table, run through the public calls.
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
 | Associating | the request's facts, the start (open, or the handshake), and how far the former link's end (a frame that tells of it first, if its client answered no query), the new link and the response are |
 | Handshaking | the handshake and where its present message stands; the pairwise key goes with the first Message 3, before it; from Message 2 on, a WPA3 client's management frames are protected |
-| Authorized | what the engine and the application were told, when its silence is asked after; a WPA3 client's SA Query |
+| Authorized | what the engine and the application were told, when its silence is asked after; a WPA3 client's SA Query; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
 | Leaving | the cause and what is left: the frames that tell it, and the link's end behind the last of them |
 | Left | an associated client of which nothing is left but its notice |
 
@@ -132,7 +132,7 @@ point.**
   within `association` goes through; the client is told by a Disassociation under
   its old key before that link ends.
 - The first Request goes at once: who sent an association request listens for
-  its answer. Those after it are questions of the engine's third lane, which keeps one for a client
+  its answer. Those after it are questions of the engine's, which keeps one for a client
   that sleeps, no longer than the query runs. A query of which the client
   acknowledged no Request says nothing of it and ends as if none had run: a
   client that dozes hears none, and that it dozes or listens is one bit that
@@ -140,6 +140,27 @@ point.**
   who acknowledges in the client's place.
 - The access point sends no group-addressed management frame: the IGTK, which
   each client gets in its Message 3, protects none yet.
+
+## Agreements for what is sent
+
+An authorized client with QoS and HT has a `Negotiator` of `core/upper-mac`, the same that a station has for its
+access point. The machine carries its words, in this order:
+
+| Step | By | Waits for |
+| --- | --- | --- |
+| what a TID has, at every end of a negotiation and of an agreement | `ClientWord::Agreement` | the end of the client's last word |
+| a DELBA, or a request | a question of the engine's | that word's end, the end of the last question, and of an SA Query that runs: whether the client is there is asked first |
+| which TIDs are watched | `ApAction::Watch` | the end of the last watch |
+
+- No order holds between the lanes, so a question and a watch go behind the end of the word before them, and the next
+  link of a client is made behind the end of the last one's watch.
+- The client's ADDBA Response and its DELBA as the recipient are taken as its association has them: of a client whose
+  management frames are protected what its key opened, and an open one of any other. The open one can be anybody's: a
+  Response needs the Dialog Token of the request that is out, and a DELBA costs one agreement, which the next data asks
+  for again.
+- A client that is asleep is asked nothing: a request that finds it so ends by `frame`, costs no attempt, and is made
+  again as the client is awake and data comes.
+- The agreements end with the association, the link and the network, and nobody is told: the client's end with them.
 
 ## Departures from the vendor
 
@@ -184,6 +205,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `group_window` | 4 frames: half of the air at 1 Mbit/s with a DTIM in each beacon; the figures stand at `GroupWindow` | |
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `sleep` | not looked for; how long a client may sleep, `inactivity` at the most. One that asks for longer is refused with status 51 | |
+| `agreements` | not read; how the access point negotiates agreements for what it sends (`TxBlockAckPolicy`), or that it negotiates none | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
 ## Limits
@@ -194,8 +216,6 @@ The core names none of them (`ApPolicyValues`). The vendor's:
   included.
 - Overlapping legacy networks are not observed: the protection that beacons and association
   responses announce is the members' (`AccessPoint::bss_protection`).
-- The access point asks its clients for no Block Ack agreement: a client's link has no retry of
-  aggregates.
 - A network announces its move to another channel (`AccessPoint::switch`) and
   falls silent at it until the radio has moved with it; no machine here moves the
   radio (that is the installation's `Mover`): without that a stop and a new start

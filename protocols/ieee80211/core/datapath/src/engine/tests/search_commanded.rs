@@ -10,7 +10,7 @@
 //!   order; the packet numbers rise in each row that their receiver has one counter for: the
 //!   management frames', a TID's, and all the data's of a peer without QoS;
 //! - `C5`: a TID that an agreement was asked for is sent no data of the network's until its word
-//!   comes;
+//!   comes, but where the request did not go;
 //! - `C6`: the engine names no moment that has passed;
 //! - `C7`: on a held link no frame of the engine's own goes, and the controller's do;
 //! - `C8`: a stop ends by its frame's time and its peer's silence alone, a shut gate or a held link
@@ -19,7 +19,7 @@
 //!   be asked for one, that one is idle at its time alone, and that it is over with the link;
 //! - `C9`: from the word that it rests to its release or its link's end nothing of the station's goes.
 
-use super::commanded::{ask, give, link_without_qos, order, tickets};
+use super::commanded::{give, link_without_qos, order, requests_until, tickets};
 use super::receive::{protected_action, protecting_over_qos};
 use super::search_both::{Visit, search};
 use super::*;
@@ -32,6 +32,8 @@ use std::vec;
 
 /// The world's first moment, before any frame's last.
 const NOW: u64 = 1_000;
+/// So late that no move of a search comes there: what ends then ends as the search lets all end.
+const FAR: u64 = 10_000_000;
 /// How long an agreement of a search may be idle.
 const IDLE: TimeUnits = TimeUnits::new(50);
 const UP6: WmmUserPriority = WmmUserPriority::UP6;
@@ -128,8 +130,10 @@ struct World<'w, 'id> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Asking {
     Not,
-    /// The TID rests.
+    /// The TID rests, as soon as the request may go.
     Rests,
+    /// The request did not go: the TID need not rest for its word.
+    Unsent,
     Told,
 }
 
@@ -210,7 +214,7 @@ impl World<'_, '_> {
         }
         match self.ask {
             Asking::Not if asks => moves.push(Move::Asks),
-            Asking::Rests => moves.extend([
+            Asking::Rests | Asking::Unsent => moves.extend([
                 Move::Agrees(Agreed::Window(
                     BlockAckWindow::constant::<8>(),
                     if watches {
@@ -239,7 +243,9 @@ impl World<'_, '_> {
             moves.push(Move::Shuts);
         }
         // A chain is not on the air for good: under one the time passes once.
-        if self.engine.deadline().is_some() && (self.clock == NOW || !self.on_air()) {
+        let deadline = self.engine.deadline();
+        if deadline.is_some_and(|at| at.as_micros() < FAR) && (self.clock == NOW || !self.on_air())
+        {
             moves.push(Move::TimePasses);
         }
         if self.linked {
@@ -316,7 +322,9 @@ impl World<'_, '_> {
                 }
                 self.ask = Asking::Rests;
                 self.laid_before = laid(&self.around);
-                self.commands(StationCommand::Ask(tickets().ask, ask(UP6)));
+                // Its own time is a move where no EAPOL has one.
+                let until = if self.shape.eapol { FAR } else { 100_000 };
+                self.commands(requests_until(UP6, (until, 2)));
             }
             Move::Watches => {
                 self.watch = Watching::Out;
@@ -433,6 +441,11 @@ impl World<'_, '_> {
             match self.open.checked_sub(1) {
                 Some(left) => self.open = left,
                 None => self.problems.push("C1 a command ends twice"),
+            }
+            if let StationEnd::Asked(_, FrameEnd::NotSent(_)) = &end
+                && self.ask == Asking::Rests
+            {
+                self.ask = Asking::Unsent;
             }
             if let StationEnd::Watched(_, what) = &end {
                 self.watched(*what);

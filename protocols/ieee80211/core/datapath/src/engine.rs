@@ -95,7 +95,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
-    BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
+    AgreementAsk, BankShare, OwedDelba, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage,
+    RxBlockAckTypes,
 };
 use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_core_upper_mac::duplicate::RxDuplicateFilter;
@@ -681,16 +682,29 @@ enum Watch {
     Says(Watched),
 }
 
-/// Where the SA Query Request to a client stands, which its controller asked for. It is kept for a
-/// client that sleeps as a reply of a receive agreement is: the beacon says so, and a poll or the
-/// waking brings it (IEEE Std 802.11-2024, 11.2.2).
+/// What a controller has a peer asked or told by a frame that the engine writes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Question {
+    /// Whether a client holds its association (IEEE Std 802.11-2024, 11.13): an SA Query Request. It is
+    /// kept for one that sleeps as a reply of a receive agreement is: the beacon says so, and a poll or
+    /// the waking brings it (11.2.2).
+    Association(SaQueryTransaction),
+    /// An agreement for what is sent to it: an ADDBA Request, which serves nobody that sleeps and waits
+    /// for its waking. The TID is sent nothing from the moment on at which the Request may go, until
+    /// it is told what the TID has.
+    Agreement(AgreementAsk),
+    /// The end of one: a DELBA. It is kept as the first is.
+    Ends(OwedDelba),
+}
+
+/// Where the question to a peer stands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Query {
     Nothing,
     /// It is to be written, and goes so.
-    Waits(SaQueryTransaction, SaysHow),
+    Waits(Question, SaysHow),
     /// It was written, and lies in the port.
-    Written(SaQueryTransaction, SaysHow),
+    Written(Question, SaysHow),
     /// It came to this, and its controller has not read it.
     Ended(Fate),
 }
@@ -3769,7 +3783,7 @@ impl<Pace> Kept<Pace> {
     fn key(&self) -> std::string::String {
         std::format!(
             "{:?} {:?} {:?} {:?} {:?}",
-            self.query,
+            (self.query, self.watch),
             // When it was heard last, verified or not, no section reads, and no search holds two peers, whose
             // order would tell; nor has one two that sleep.
             match self.sleep {
@@ -4054,7 +4068,7 @@ pub use access_point::{
     BssEndWord, BssFacts, BssKeyRoom, BssKeys, BssRoom, BssSwitch, BssTickets, BssWord,
     ClientCommand, ClientEnd, ClientEndWord, ClientReading, ClientRoom, ClientWord,
     EmptyBssKeyRoom, EmptyBssRoom, EmptyClientRoom, FrameTicket, FrameTo, NotStarted, QueryCommand,
-    QueryEnd, QueryWord, Starts, Switches, bss_kind,
+    QueryEnd, QueryWord, Starts, Switches, WatchCommand, WatchEnd, WatchWord, bss_kind,
 };
 pub use beacons::BssSays;
 pub use end::{AccessPointRoom, EitherEnd, GivesBack};

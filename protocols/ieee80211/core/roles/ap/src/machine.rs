@@ -17,7 +17,7 @@
 //!
 //! # The engine
 //!
-//! The access point speaks to its data engine by the commands of three lanes and hears each one's
+//! The access point speaks to its data engine by the commands of four lanes and hears each one's
 //! end (`oer-protocols-ieee80211-core-datapath`). It asks the engine nothing else: what the engine
 //! knows of a client's sleep, of the data that waits and of packet numbers the engine uses itself,
 //! and what the machine decides by comes as the end of a command
@@ -48,10 +48,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, AccessPointReceive, BssChannel, Ieee80211Capabilities,
     ReceiveRule, SupportedEdca, SupportedFilter,
 };
+use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
     BssCommand, BssEnd, BssFacts, BssSays, BssSwitch, Client as DataClient, ClientCommand,
     ClientEnd, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, NewKey, NotStarted,
-    QueryCommand, QueryEnd, QueryWord, SaysHow, Switches, Then, Unsent,
+    QueryCommand, QueryEnd, QueryWord, Question, SaysHow, Switches, Then, Unsent, WatchCommand,
+    WatchEnd,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -75,6 +77,7 @@ use oer_protocols_ieee80211_wire::ap::{
     write_ap_peer_disconnect, write_open_authentication_response, write_sae_authentication,
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber};
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
@@ -106,10 +109,10 @@ use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendSaQuery};
 use crate::client::{
     Answer, Authenticated, Authorized, Client, EapolRefused, Owes, Pairwise, Peer, Place, Proof,
-    Sending, Under,
+    Sending, Settles, Under,
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
-use crate::policy::ApPolicy;
+use crate::policy::{ApPolicy, ClientAgreements};
 use crate::profile::{ApClientLimit, ApProfile, ApSecurity, ApServes};
 use crate::security_policy::ApSecurityPolicy;
 
@@ -122,7 +125,7 @@ pub use courier::{
     AccessPointLeft, AccessPointPermits, AccessPointReturns, AccessPointTypes, BlockReturned,
     ClientPermits,
 };
-use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag};
+use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
 use run::{Air, Cleared, Curve, Goes, GroupKeys, MayStart, Phase, Run, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
@@ -368,6 +371,9 @@ pub enum ApAction<'a, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     Client(ClientCommand<ClientTicket<T>, CLIENTS>),
     /// A question to one: [`AccessPoint::query_ended`] follows.
     Query(QueryCommand<QueryTicket<T>, CLIENTS>),
+    /// Its TIDs are watched: [`AccessPoint::watch_ended`] follows as they have something to say, or as its
+    /// link ends.
+    Watch(WatchCommand<WatchTicket<T>, CLIENTS>),
     /// A client associated: the rates of its frames start from what its request made known. Its
     /// link is made next. No end follows.
     Associated {
@@ -402,8 +408,8 @@ pub enum ApDrop {
     /// It says it is protected, and it did not verify under a key of its
     /// sender, or it is a replay.
     Unverified,
-    /// It would end the association of a client whose management frames are
-    /// protected, and it is not: anybody can have sent it.
+    /// It would end the association or an agreement of a client whose management
+    /// frames are protected, or answer a request to it, and it is not: anybody can have sent it.
     Unprotected,
     /// A retransmission of the client's last frame.
     Duplicate,
@@ -1074,14 +1080,26 @@ impl<
     }
 
     /// A question to a client ended.
-    pub fn query_ended(&mut self, end: QueryEnd<QueryTicket<T>, CLIENTS>) {
+    pub fn query_ended(&mut self, end: QueryEnd<QueryTicket<T>, CLIENTS>, now: Instant) {
         let QueryEnd {
             client,
             ticket,
             end,
         } = end;
         if let Some(client) = self.courier.query_ended(client, ticket) {
-            client.slot(&mut self.places).question_ended(end);
+            client.slot(&mut self.places).question_ended(end, now);
+        }
+    }
+
+    /// The watch of a client's TIDs ended.
+    pub fn watch_ended(&mut self, end: WatchEnd<WatchTicket<T>, CLIENTS>, now: Instant) {
+        let WatchEnd {
+            client,
+            ticket,
+            what,
+        } = end;
+        if let Some(client) = self.courier.watch_ended(client, ticket) {
+            client.slot(&mut self.places).watched(what, now);
         }
     }
 
@@ -1249,11 +1267,16 @@ impl<
             }
             ApManagementRequest::Deauthentication { peer, .. } => door.departed(peer),
             ApManagementRequest::Disassociation { peer, .. } => door.disassociated(peer),
-            // An SA Query is served under its key alone; Block Ack is the holder's of the data, and
-            // the engine answers who looks for the network.
-            ApManagementRequest::BlockAck { .. }
-            | ApManagementRequest::SaQuery { .. }
-            | ApManagementRequest::Probe { .. } => ApReceived::Dropped(ApDrop::NotServed),
+            // Of a client that protects them only what its key opened is its.
+            ApManagementRequest::BlockAck { peer, .. } if door.shielded(peer) => {
+                ApReceived::Dropped(ApDrop::Unprotected)
+            }
+            ApManagementRequest::BlockAck { peer, action } => door.block_ack(peer, action),
+            // An SA Query is served under its key alone, and the engine answers who looks for the
+            // network.
+            ApManagementRequest::SaQuery { .. } | ApManagementRequest::Probe { .. } => {
+                ApReceived::Dropped(ApDrop::NotServed)
+            }
         }
     }
 
@@ -1468,6 +1491,7 @@ enum Act<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     Bss(BssCommand<BssTicket<T>, T::Block, K, CLIENTS>),
     Client(ClientCommand<ClientTicket<T>, CLIENTS>),
     Query(QueryCommand<QueryTicket<T>, CLIENTS>),
+    Watch(WatchCommand<WatchTicket<T>, CLIENTS>),
     Associated(Index<CLIENTS>, IndividualAddress, ClientFacts),
     Notify(ApNotice<CLIENTS>),
 }
@@ -1480,6 +1504,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> From<Act<T, K, CLIENTS>>
             Act::Bss(command) => Self::Bss(command),
             Act::Client(command) => Self::Client(command),
             Act::Query(command) => Self::Query(command),
+            Act::Watch(command) => Self::Watch(command),
             Act::Associated(client, address, facts) => Self::Associated {
                 client,
                 address,
@@ -1509,6 +1534,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Owed<T, K, CLIENTS> {
     /// `command`, whose ticket was seen here.
     fn command(command: Option<courier::Command<T, K, CLIENTS>>) -> Self {
         command.map_or(Self::Nothing, |command| Self::Act(Act::Bss(command)))
+    }
+
+    /// The same of a question.
+    fn question(command: Option<QueryCommand<QueryTicket<T>, CLIENTS>>) -> Self {
+        command.map_or(Self::Nothing, |command| Self::Act(Act::Query(command)))
     }
 
     /// The same of a client's.
@@ -1594,8 +1624,12 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
             Owes::Link(make) => {
                 let link = PeerLink {
                     ends: DataLinkEnds::to_client(address, desk.config.address, make.facts.qos),
-                    // The access point asks its clients for no agreement.
-                    retry: None,
+                    retry: match desk.config.policy.values().agreements {
+                        ClientAgreements::Nothing => None,
+                        ClientAgreements::By(policy) => Some(AggregateRetry {
+                            attempts: policy.member_attempts().get(),
+                        }),
+                    },
                     ht: match make.facts.format {
                         ClientFormat::NonHt => None,
                         ClientFormat::Ht(ht) => {
@@ -1674,16 +1708,33 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
             }
             Owes::SaQuery(OwedSaQuery::Question(question)) => {
                 let word = QueryWord {
-                    transaction: question.transaction,
+                    question: Question::Association(question.transaction),
                     how: SaysHow {
                         plan: unicast(desk.rate),
                         until: question.until,
                     },
                 };
                 question.went();
-                match desk.courier.ask(client, word) {
-                    Some(command) => Owed::Act(Act::Query(command)),
-                    None => Owed::Nothing,
+                Owed::question(desk.courier.ask(client, word))
+            }
+            Owes::Agreements(settles) => {
+                let how = SaysHow {
+                    plan: unicast(desk.rate),
+                    until: desk.now.saturating_add(desk.config.policy.values().frame),
+                };
+                let ask = |courier: &mut Courier<T, K, CLIENTS>, question| {
+                    Owed::question(courier.ask(client, QueryWord { question, how }))
+                };
+                match settles {
+                    Settles::Tells(tid, agreed) => {
+                        Owed::word(desk.courier.agreement(client, tid, agreed))
+                    }
+                    Settles::Ends(delba) => ask(desk.courier, Question::Ends(delba)),
+                    Settles::Asks(asked) => ask(desk.courier, Question::Agreement(asked)),
+                    Settles::Watches(of) => desk
+                        .courier
+                        .watch(client, of)
+                        .map_or(Owed::Nothing, |command| Owed::Act(Act::Watch(command))),
                 }
             }
             Owes::Unlink(end) => {
@@ -1894,11 +1945,10 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
                     Err(NoUse) => ApReceived::Dropped(ApDrop::State),
                 }
             }
-            // Block Ack is the holder's of the data; the others are never
-            // protected.
+            Some(ApManagementRequest::BlockAck { peer, action }) => self.block_ack(peer, action),
+            // The others are never protected.
             Some(
-                ApManagementRequest::BlockAck { .. }
-                | ApManagementRequest::Probe { .. }
+                ApManagementRequest::Probe { .. }
                 | ApManagementRequest::OpenAuthentication { .. }
                 | ApManagementRequest::SaeAuthentication { .. }
                 | ApManagementRequest::Association { .. },
@@ -1971,6 +2021,16 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             // is open and in anybody's name: one forged frame would end such a client's link, and a
             // client that lost it asks again. The owner's word, 2026-12-24.
             Err(refusal) => self.say(address, Say::AssociationRefused(asked, refusal)),
+        }
+    }
+
+    /// The client `address` answered a request for an agreement, or ended one. What it asks for itself the
+    /// engine took before.
+    fn block_ack(&mut self, address: IndividualAddress, action: BlockAckAction) -> ApReceived {
+        let client = client_of(self.places, address.get());
+        match client.map(|client| client.slot(self.places).on_block_ack(action)) {
+            Some(Ok(())) => ApReceived::Taken,
+            Some(Err(NoUse)) | None => ApReceived::Dropped(ApDrop::State),
         }
     }
 

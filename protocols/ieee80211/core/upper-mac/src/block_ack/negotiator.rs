@@ -195,7 +195,8 @@ pub enum RequestEnd {
     Delivered,
     /// It went, and nobody acknowledged it.
     Unanswered,
-    /// It did not go: the peer was never asked, and it costs no attempt.
+    /// It did not go: the peer was never asked. Its negotiation is over, and data asks for another, as
+    /// the peer can be asked again.
     NotSent,
 }
 
@@ -371,7 +372,10 @@ impl Negotiator {
                 self.negotiation = Negotiation::Awaits(attempt, token, until);
             }
             RequestEnd::Unanswered => self.failed(attempt, now),
-            RequestEnd::NotSent => self.again(attempt, now),
+            RequestEnd::NotSent => {
+                self.negotiation = Negotiation::Nothing;
+                self.is(attempt.tid, Stands::Open);
+            }
         }
     }
 

@@ -13,6 +13,7 @@ use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
 use oer_protocols_ieee80211_contracts_lower_mac::{EdcaParameterSet, FrameRoom, FrontLength};
+use oer_protocols_ieee80211_core_datapath::engine::Watched;
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
     FrameTicket, LastHeard, NotStarted, Starts,
@@ -30,10 +31,12 @@ use oer_protocols_ieee80211_core_security_rsn::{
         token::{SaeTokenDerivation, SaeTokenProgress},
     },
 };
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
 use oer_protocols_ieee80211_testing_model::ModelCaps;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId};
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
+use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::sae::SaeCommitValues;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
@@ -51,6 +54,7 @@ use oer_protocols_ieee80211_wire::{
     ht::HtLocalCapabilities,
 };
 
+mod agreements;
 mod golden;
 mod life;
 mod table;
@@ -152,6 +156,7 @@ fn permits(octets: usize) -> AccessPointPermits<Types, ModelCaps, CLIENTS> {
         clients: core::array::from_fn(|_| ClientPermits {
             word: (),
             query: (),
+            watch: (),
             link: leaked(),
             key: leaked(),
         }),
@@ -180,6 +185,7 @@ const POLICY: ApPolicyValues = ApPolicyValues {
         retry: Duration::from_millis(200),
         timeout: Duration::from_millis(1_024),
     },
+    agreements: ClientAgreements::Nothing,
 };
 
 const fn at(micros: u64) -> Instant {
@@ -251,6 +257,10 @@ struct Bench<'p> {
     lane: Lane,
     /// The clients that a question is on its way to.
     asked: Vec<DataClient<CLIENTS>>,
+    /// The clients whose TIDs are watched, and which.
+    watched: Vec<(DataClient<CLIENTS>, Priorities)>,
+    /// The last request for an agreement.
+    ask: Option<AgreementAsk>,
     /// Until when the last question goes.
     until: Option<Instant>,
     /// The start that is on its way.
@@ -381,8 +391,17 @@ impl<'p> Bench<'p> {
         place: &'p mut MaybeUninit<ApRoom<'p>>,
         permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
     ) -> Self {
+        Self::by(place, config(), permits)
+    }
+
+    /// The same of `config`.
+    fn by(
+        place: &'p mut MaybeUninit<ApRoom<'p>>,
+        config: ApConfig<ModelCaps>,
+        permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
+    ) -> Self {
         Self {
-            ap: AccessPoint::build(place, config(), permits),
+            ap: AccessPoint::build(place, config, permits),
             random: Random::Next(0),
             now: 0,
             group_number: 0,
@@ -393,9 +412,11 @@ impl<'p> Bench<'p> {
             order: None,
             sent: Vec::new(),
             until: None,
+            ask: None,
             out: Vec::new(),
             lane: Lane::Runs,
             asked: Vec::new(),
+            watched: Vec::new(),
             starting: None,
             made: None,
             link: None,
@@ -478,15 +499,27 @@ impl<'p> Bench<'p> {
                     let client = command.client;
                     self.asked.push(client);
                     self.until = Some(command.word.how.until);
-                    let [_, _, first, second] = SaQuery::Request {
-                        transaction: command.word.transaction,
-                    }
-                    .encode();
-                    Some(format!(
-                        "{}: question {}",
-                        client.index().get(),
-                        u16::from_le_bytes([first, second])
-                    ))
+                    let index = client.index().get();
+                    Some(match command.word.question {
+                        Question::Association(transaction) => {
+                            let request = SaQuery::Request { transaction };
+                            let [_, _, first, second] = request.encode();
+                            let identifier = u16::from_le_bytes([first, second]);
+                            format!("{index}: question {identifier}")
+                        }
+                        Question::Agreement(ask) => {
+                            self.ask = Some(ask);
+                            format!("{index}: asks for {}", ask.tid.value())
+                        }
+                        Question::Ends(delba) => {
+                            let reason = delba.reason.value();
+                            format!("{index}: ends {} by {reason}", delba.tid.value())
+                        }
+                    })
+                }
+                ApAction::Watch(command) => {
+                    self.watched.push((command.client, command.word.of));
+                    Some(format!("{}: watches", command.client.index().get()))
                 }
                 ApAction::Associated { facts, .. } => {
                     self.made = Some(facts);
@@ -591,6 +624,15 @@ impl<'p> Bench<'p> {
             ClientWord::Reads => (
                 holds.then(|| format!("{index}: asks")),
                 ClientEndWord::Reads(Some(self.reading())),
+            ),
+            ClientWord::Agreement(tid, agreed) => (
+                Some(match agreed {
+                    Agreed::Window(window, _) => {
+                        format!("{index}: {} has {}", tid.value(), window.get())
+                    }
+                    Agreed::Nothing => format!("{index}: {} has nothing", tid.value()),
+                }),
+                ClientEndWord::Agreed,
             ),
         };
         let end = ClientEnd {
@@ -697,7 +739,19 @@ impl<'p> Bench<'p> {
             ticket: (),
             end,
         };
-        self.ap.query_ended(end);
+        self.ap.query_ended(end, at(self.now));
+        self.steps()
+    }
+
+    /// The watch that is out first says `what`.
+    fn watch_says(&mut self, what: Watched) -> String {
+        let (client, _) = self.watched.remove(0);
+        let end = WatchEnd {
+            client,
+            ticket: (),
+            what,
+        };
+        self.ap.watch_ended(end, at(self.now));
         self.steps()
     }
 
@@ -820,6 +874,8 @@ struct Client {
     pmk: Pmk,
     rsn: Vec<u8>,
     rsnxe: Vec<u8>,
+    /// The other elements of its request.
+    more: Vec<u8>,
     akm: Akm,
     /// Its SAE exchanges until now, each with other random numbers.
     exchanges: u8,
@@ -841,6 +897,7 @@ impl Client {
             pmk: Pmk::from_bytes(PMK),
             rsn: RSN.to_vec(),
             rsnxe: Vec::new(),
+            more: Vec::new(),
             akm: Akm::Psk,
             exchanges: 0,
             method: SaePwe::HashToElement,
@@ -1017,7 +1074,8 @@ impl Client {
     }
 
     fn association(&mut self) -> Vec<u8> {
-        self.association_with(&Self::elements(&[&self.rsn[..], &self.rsnxe].concat()))
+        let more = [&self.rsn[..], &self.rsnxe, &self.more].concat();
+        self.association_with(&Self::elements(&more))
     }
 
     fn reassociation(&mut self) -> Vec<u8> {

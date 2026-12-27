@@ -1,7 +1,8 @@
 //! The silence of a station around a move of its network: what goes, what is heard, and what ends it.
 
 use super::commanded::{
-    Beside, EAPOL, End, Station, UP0, VOICE, answers, ask, ends, given, keys, order, sent, tickets,
+    Beside, EAPOL, End, Station, UP0, VOICE, answers, ends, given, keys, order, requests, sent,
+    tickets,
 };
 use super::receive::{beacon, ciphered, meta, on_open, protecting_over_qos, qos_data, verified};
 use super::*;
@@ -165,7 +166,7 @@ fn a_silence_keeps_no_end_back() {
         rests(engine, &mut around);
         let order = order(FrameClass::Management, OPEN);
         given(engine, &mut around, order, |frame| frame.then(Then::Unlink));
-        let asks = StationCommand::Ask(tickets().ask, ask(UP0));
+        let asks = requests(UP0);
         command(engine, &mut around, asks);
         command(engine, &mut around, StationCommand::Stop(tickets().stop));
         assert!(ends(engine, &mut around).0.is_empty());
@@ -174,7 +175,8 @@ fn a_silence_keeps_no_end_back() {
         let (ends, _) = ends(engine, &mut around);
         let over = FrameEnd::NotSent(Unsent::Over);
         assert!(ends.contains(&End::Frame(over)), "{ends:?}");
-        assert!(ends.contains(&End::Asked(over)), "{ends:?}");
+        let unlinked = FrameEnd::NotSent(Unsent::NoLink);
+        assert!(ends.contains(&End::Asked(unlinked)), "{ends:?}");
         assert_eq!(ends.last(), Some(&End::Stopped));
         assert_eq!(sent(&around).len(), 0);
     });
