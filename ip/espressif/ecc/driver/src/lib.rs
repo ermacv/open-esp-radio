@@ -16,7 +16,7 @@
 //!   end is the interrupt's, whose handler clears the status and tells it
 //!   ([`Waits::told`]). `START` says nothing: it reads what was stored.
 //! - **A map and a decompression** are the contract's procedures over the
-//!   block's multiplication modulo p, whose end is polled in a settle. After
+//!   block's multiplication modulo p, whose end is polled in looks of a settle each. After
 //!   each turn, eight of them, the driver gives its executor's other tasks
 //!   their turn ([`Waits::give_way`]).
 //! - **Every way out** of an operation, its end, a stop or a future let go,
@@ -45,27 +45,37 @@ use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::{Hertz, Ticks};
 use zeroize::{Zeroize, Zeroizing};
 
-/// The settle of one multiplication modulo p.
+/// One look for the end of a multiplication modulo p: a settle.
+const MODULAR_LOOK: SettleLimit = SettleLimit::constant::<20>();
+
+/// How many looks a multiplication modulo p has: 100 us together, twice the longest that was
+/// measured.
 ///
 /// SOURCE: `HW742_S31_ECC_20261225` (`ip/espressif/ecc/facts/sources.toml`): it
 /// takes 3.2 us from the reference and 17.3 us from the crystal, and ten chosen
 /// pairs of operands, the field's borders among them, end at one moment. So the
-/// poll tells nothing of a secret operand that these pairs would show. It holds for a clock of
-/// [`SLOWEST`] and above, which [`EccCurve::new`] asks of a chip at build.
-pub const MODULAR_SETTLE: SettleLimit = SettleLimit::constant::<20>();
+/// poll tells nothing of a secret operand that these pairs would show.
+/// `HW734_S31_ECC_LEVELS_20261227`: a chip may protect the block's clock, which slows and varies
+/// it. At the highest level it took up to 8.5 us from the reference and 49.9 us from the crystal,
+/// on one board at one temperature. The driver does not ask for the level.
+///
+/// It holds for a clock of [`SLOWEST`] and above, which [`EccCurve::new`] asks of a chip at build.
+const MODULAR_LOOKS: usize = 5;
 
-/// The slowest clock that [`MODULAR_SETTLE`] was measured from.
+/// The slowest clock that a multiplication modulo p was measured from.
 pub const SLOWEST: Hertz = Hertz::constant::<40_000_000>();
 
-/// The steps of the block's clock.
+/// The steps of the source that the block's clock comes from.
 enum Cycles {}
 
 /// The most of them that a calculation which raises the interrupt may take, about twice its
 /// longest, a product's.
 ///
 /// SOURCE: `HW718_S31_ECC_20261222`: a product takes 7.44 ms from 240 MHz and 44.66 ms from
-/// 40 MHz, which is 1.79 million of them from either.
-const LONGEST: Ticks<Cycles, u64> = Ticks::<Cycles, u64>::new(3_600_000);
+/// 40 MHz, which is 1.79 million of them from either. `HW734_S31_ECC_LEVELS_20261227`: at the
+/// highest protection level of the clock up to 19.3 ms and 122.4 ms, 4.6 and 4.9 million of them,
+/// on one board at one temperature.
+const LONGEST: Ticks<Cycles, u64> = Ticks::<Cycles, u64>::new(10_000_000);
 
 /// The longest a calculation that raises the interrupt may take from a clock of `rate`.
 const fn limit(rate: Hertz) -> Duration {
@@ -93,7 +103,7 @@ pub trait Waits: Timer {
 pub enum EccStop {
     /// The end of a calculation was not told within its limit.
     Overdue { work: WorkMode, status: RawStatus },
-    /// A multiplication modulo p did not end within its settle.
+    /// A multiplication modulo p did not end within its looks.
     Unsettled,
     /// The memories held no number of the field after an end.
     NoNumber { work: WorkMode },
@@ -126,7 +136,7 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
     pub fn new(accelerator: &'h mut Ecc<S::Place, L>, supply: S, waits: W, counter: K) -> Self {
         const {
             if S::SLOWEST.get() < SLOWEST.get() {
-                panic!("the settle of a multiplication holds for the chip's slowest clock");
+                panic!("the wait of a multiplication holds for the chip's slowest clock");
             }
         };
         let mut curve = Self {
@@ -435,10 +445,15 @@ impl<P: Placement, L, K: SettleCounter> Products<'_, P, L, K> {
         self.accelerator.load(Memory::Px, &words(value.octets()));
         self.accelerator.load(Memory::Py, &words(by.octets()));
         let polled = self.accelerator.poll(calculation(WorkMode::ModMultiply));
-        settle(Settle::new(MODULAR_SETTLE, self.counter), || {
-            polled.is_ended().then_some(())
-        })
-        .map_err(|_| EccStop::Unsettled)?;
+        let ended = (0..MODULAR_LOOKS).any(|_| {
+            settle(Settle::new(MODULAR_LOOK, self.counter), || {
+                polled.is_ended().then_some(())
+            })
+            .is_ok()
+        });
+        if !ended {
+            return Err(EccStop::Unsettled);
+        }
         let mut number = Zeroizing::new(ZERO);
         self.accelerator.read(Memory::Py, &mut number);
         element(&number).ok_or(EccStop::NoNumber {

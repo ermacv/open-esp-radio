@@ -66,6 +66,22 @@ impl Pace {
         modular: RunDuration::from_micros(17),
     };
 
+    /// The most from the reference at the highest protection level of the clock, rounded up to a
+    /// microsecond (`HW734_S31_ECC_LEVELS_20261227`: one board at one temperature).
+    pub const REFERENCE_240_PROTECTED: Self = Self {
+        product: RunDuration::from_micros(19_256),
+        sum: RunDuration::from_micros(1_439),
+        check: RunDuration::from_micros(43),
+        modular: RunDuration::from_micros(9),
+    };
+    /// The same from the crystal.
+    pub const CRYSTAL_PROTECTED: Self = Self {
+        product: RunDuration::from_micros(122_376),
+        sum: RunDuration::from_micros(9_126),
+        check: RunDuration::from_micros(265),
+        modular: RunDuration::from_micros(50),
+    };
+
     /// A mode this model does not compute takes the longest.
     const fn of(self, work: Option<WorkMode>) -> RunDuration {
         match work {

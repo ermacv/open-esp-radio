@@ -18,7 +18,9 @@ use oer_portable_crypto_contracts_engine::curve::{
     Kind, MAP_LEN, Parity, Point, Request, Scalar, Step,
 };
 use oer_portable_machine_mmio::{Block, hook::Hooked};
-use oer_portable_machine_model::{Answers, JournalLog, Read, Region, RunInstant, Write, offset};
+use oer_portable_machine_model::{
+    Answers, JournalLog, Read, Region, RunDuration, RunInstant, Write, offset,
+};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
 use oer_portable_values_address_space::Address;
@@ -220,13 +222,13 @@ impl Executor<'_> {
     fn run<T>(&self, future: impl Future<Output = T>) -> T {
         let mut future = pin!(future);
         let mut cx = Context::from_waker(Waker::noop());
-        for _ in 0..200_000 {
+        for _ in 0..300_000 {
             if let Poll::Ready(value) = future.as_mut().poll(&mut cx) {
                 return value;
             }
             self.tick();
         }
-        panic!("the engine ends within 200 ms");
+        panic!("the engine ends within 300 ms");
     }
 }
 
@@ -428,11 +430,17 @@ fn answers(executor: &Executor<'_>, curve: &mut Curve<'_, '_, '_>) {
     assert_eq!(octets(&answer), octets(&software(&step)));
 }
 
-const BOTH: [(Hertz, Pace); 2] = [(REFERENCE, Pace::REFERENCE_240), (CRYSTAL, Pace::CRYSTAL)];
+/// Either source, its clock as it is and at the highest level of its protection.
+const PACES: [(Hertz, Pace); 4] = [
+    (REFERENCE, Pace::REFERENCE_240),
+    (CRYSTAL, Pace::CRYSTAL),
+    (REFERENCE, Pace::REFERENCE_240_PROTECTED),
+    (CRYSTAL, Pace::CRYSTAL_PROTECTED),
+];
 
 #[test]
-fn every_operation_answers_as_the_software_does_from_either_source() {
-    for (rate, pace) in BOTH {
+fn every_operation_answers_as_the_software_does_at_every_pace() {
+    for (rate, pace) in PACES {
         on(rate, pace, |executor, curve| {
             let g = || Point::GENERATOR;
             answers(executor, curve);
@@ -564,7 +572,7 @@ fn a_block_that_does_not_end_stops_the_operation_alone() {
         ecc.ends(Ending::Never);
         let start = executor.log.time().now();
         assert!(ask(executor, curve, &times(LONG, Point::GENERATOR)).is_none());
-        assert!((15_000..15_100).contains(&(executor.log.time().now() - start)));
+        assert!((41_667..41_767).contains(&(executor.log.time().now() - start)));
         assert_eq!(
             curve.last_stop(),
             Some(EccStop::Overdue {
@@ -577,6 +585,39 @@ fn a_block_that_does_not_end_stops_the_operation_alone() {
         ecc.ends(Ending::InTime);
         answers(executor, curve);
     });
+}
+
+/// From either source: a calculation past its limit stops its operation, at the limit, and one
+/// within it does not. The limits lie apart from the longest that was measured, which
+/// [`every_operation_answers_as_the_software_does_at_every_pace`] runs.
+#[test]
+fn a_calculation_ends_its_operation_only_past_its_limit() {
+    let paced = |product, modular| Pace {
+        product: RunDuration::from_micros(product),
+        modular: RunDuration::from_micros(modular),
+        ..Pace::CRYSTAL_PROTECTED
+    };
+    for (rate, limit) in [(REFERENCE, 41_667), (CRYSTAL, 250_000)] {
+        for (over, stops) in [(false, false), (true, true)] {
+            let product = if over { limit + 10 } else { limit - 10 };
+            let modular = if over { 110 } else { 95 };
+            on(rate, paced(product, modular), |executor, curve| {
+                let asked = ask(executor, curve, &times(LONG, Point::GENERATOR));
+                assert_eq!(asked.is_none(), stops, "a product of {product} us");
+                let start = executor.log.time().now();
+                let map = Mapped {
+                    value: [3; MAP_LEN],
+                };
+                assert_eq!(ask(executor, curve, &map).is_none(), stops);
+                if stops {
+                    // The first multiplication, its looks alone.
+                    let took = executor.log.time().now() - start;
+                    assert!((100..130).contains(&took), "{took} us");
+                    assert_eq!(curve.last_stop(), Some(EccStop::Unsettled));
+                }
+            });
+        }
+    }
 }
 
 #[test]
@@ -623,11 +664,15 @@ fn the_engine_goes_off_with_its_value_and_comes_on_again_as_the_first_time() {
     });
 }
 
-/// Twice the longest a product was measured to take, from either clock, and never less than a
-/// product takes.
+/// More than twice the longest a product was measured to take, from either clock and at the
+/// highest level of its protection.
 #[test]
 fn a_limit_is_the_longest_calculation_s_steps_at_the_clock_s_rate() {
-    for (rate, millis) in [(REFERENCE, 15), (CRYSTAL, 90)] {
-        assert_eq!(limit(rate), Duration::from_millis(millis));
+    for (rate, micros, pace) in [
+        (REFERENCE, 41_667, Pace::REFERENCE_240_PROTECTED),
+        (CRYSTAL, 250_000, Pace::CRYSTAL_PROTECTED),
+    ] {
+        assert_eq!(limit(rate), Duration::from_micros(micros));
+        assert!(micros > 2 * u64::from(pace.product.as_micros()));
     }
 }
