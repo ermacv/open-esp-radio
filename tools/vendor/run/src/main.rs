@@ -362,6 +362,8 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::mac_quiet::PAIR.vendor,
                 pairs::chain_taken_back::WAITS.vendor,
                 pairs::tx_ended::SINGLE.vendor,
+                pairs::tx_errors::TX_ERROR.vendor,
+                pairs::tx_errors::RTS_ERROR.vendor,
                 pairs::mac_start::PAIR.vendor,
                 pairs::mac_tx_program::PAIR.vendor,
                 pairs::move_powers::PAIR.vendor,

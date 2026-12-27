@@ -211,6 +211,7 @@ pub const PAIR: Pair<Case> = Pair {
     differences: &[
         "it is evaluated as an exchange ends, not as the next frame is picked",
         "an SNR below zero gives nothing of the share back",
+        "each peer counts its own evaluations",
     ],
     expected: super::Expected::Case(expected),
 };
@@ -421,6 +422,10 @@ fn run_ours<'c>(
 ///
 /// 2. **an SNR below zero gives nothing of the share back** ([`super::rate_good`], by whose
 ///    reason and `SOURCE:`). The case's trial, which the vendor settles by it, is lowered.
+///
+/// 3. **each peer counts its own evaluations**, of which a settled record is judged at every fourth;
+///    the vendor has one count for all. No case shows it, for each has one peer. SOURCE: the
+///    owner's word, 2026-12-26.
 ///
 /// The reads of the clock are the vendor's own way to the time that ours is given.
 fn expected(case: Case, vendor: &[Step]) -> Vec<Step> {

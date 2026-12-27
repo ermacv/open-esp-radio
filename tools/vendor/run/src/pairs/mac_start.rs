@@ -97,6 +97,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "two words shared with the PHY are written by the block's reset",
         "reads whose value nothing takes are left out",
         "the two interface addresses follow, and both contexts are closed",
+        "the wait for the ready edge has a bound",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -381,6 +382,9 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 ///    them here and again behind its tuned channel (`chm_phy_change_channel`), so its first ones
 ///    are replaced before its MAC sends. SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`; the owner's word,
 ///    2026-12-26.
+/// 9. **The wait for the ready edge has a bound.** The vendor's has none, and a MAC that does not
+///    answer holds his start for good; ours fails its start with the cause. A step's bound is compared
+///    only where both sides state one, so the steps are the same. This item comes from our decision.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),

@@ -1129,7 +1129,7 @@ where
 /// before its queue is taken down. The outcome is made of it once, where it
 /// is answered.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum EndIs {
+pub enum EndIs {
     /// The MAC ended it as sent.
     Sent,
     /// It went and nothing answered.
@@ -1146,14 +1146,15 @@ enum EndIs {
 
 /// What a completion is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Read {
+pub enum Read {
     /// An end of the contract.
     End(EndIs),
     /// What the hardware must not give.
     Anomaly,
 }
 
-/// What the completion `tx` says.
+/// What the `status` of a completion says. Where it parts from the vendor: the pairs `tx-error` and
+/// `rts-error` (`tools/vendor/run`).
 ///
 /// SOURCE: `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221` and
 /// `BLOB_LMAC_TX_COMPLETE_DETAIL_DISPATCH_20261221` (the model's
@@ -1163,9 +1164,9 @@ enum Read {
 /// (`HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117`):
 /// never an ACK timeout, so never a retry, but an anomaly; 4/4 is the frame
 /// the stop cut (`HW_WIFIMAC_STOP_CUTS_TX_20261118`).
-fn read(tx: &MacTxCompletionObservation) -> Read {
+pub fn read(status: MacTxCompletionStatus) -> Read {
     use MacTxDetail::{Named, Unnamed};
-    match tx.status() {
+    match status {
         MacTxCompletionStatus::Success => Read::End(EndIs::Sent),
         MacTxCompletionStatus::RtsError(Named(RtsErrorDetail::SecurityKeyIndexError))
         | MacTxCompletionStatus::TxError(Named(TxErrorDetail::SecurityKeyIndexError)) => {
@@ -1278,7 +1279,7 @@ where
                                 (completion.tx, answered(&completion))
                             }
                         };
-                        let sent = match read(&tx) {
+                        let sent = match read(tx.status()) {
                             Read::End(is) => Some(Sent::Single {
                                 went,
                                 outcome: outcome(is, response),
@@ -1290,7 +1291,7 @@ where
                     Ppdu::Aggregate(went) => {
                         let completion = mac.take_block_ack_completion(completed);
                         let tx = completion.tx;
-                        let sent = match read(&tx) {
+                        let sent = match read(tx.status()) {
                             Read::End(is) => Some(Sent::Aggregate {
                                 went,
                                 outcome: aggregate_outcome(is, &completion),

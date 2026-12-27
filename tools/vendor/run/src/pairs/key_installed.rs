@@ -135,6 +135,7 @@ pub const PAIR: Pair<Installed> = Pair {
     differences: &[
         "the entry's ten words are zeroed first",
         "the entry is valid once its key is whole",
+        "a group's key lies in the entry of its place, not of its Key ID",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -224,6 +225,10 @@ const WORDS: [usize; 10] = [
 ///    the vendor leaves it. SOURCE: the owner's word, 2026-12-24; Blobray `function-records` of
 ///    `hal_crypto_set_key_entry` on `pin:esp32s31/libpp`, the store of the validity and the copy of
 ///    the key behind it.
+/// 3. **A group's key lies in the entry of its place.** The vendor's callers compute the entry of the
+///    Key ID, so that a group's key of Key ID 3 lands in the entry of the station's pairwise key. Both
+///    sides are given one entry here, so no step shows it: the driver's map (`transmit::entries`) says
+///    each entry with its `SOURCE:`. This item comes from our decision.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let accesses = || {
         vendor.iter().filter_map(|step| match step {
