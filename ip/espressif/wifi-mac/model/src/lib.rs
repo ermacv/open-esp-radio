@@ -1,6 +1,6 @@
 //! The devices of the MAC as the tests drive them: its receive walker, here over a list of its own and
-//! in `walker` over the memory of a ring; its four transmit queues ([`transmit`]); and its activity
-//! ([`activity`]).
+//! in `walker` over the memory of a ring; its four transmit queues ([`transmit`]); its activity
+//! ([`activity`]); its ready edge ([`edge`]); and `Mac`, which is all of them.
 //!
 //! A walker that follows links, built from the recorded facts, behind the
 //! [`Port`] the order is written against. Nothing here is a script of cursor
@@ -34,9 +34,15 @@
 #![deny(missing_docs)]
 
 pub mod activity;
+pub mod edge;
 pub mod transmit;
 #[cfg(any(test, feature = "test-support"))]
 pub mod walker;
+#[cfg(any(test, feature = "test-support"))]
+mod whole;
+
+#[cfg(any(test, feature = "test-support"))]
+pub use whole::Mac;
 
 use std::{cell::RefCell, collections::BTreeSet, vec::Vec};
 

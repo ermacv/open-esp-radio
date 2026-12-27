@@ -53,7 +53,7 @@ impl<P: Placement> WifiPowerWords<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::radio::ieee80211::registers::HostWords;
+    use crate::radio::ieee80211::registers::over::Registers;
 
     fn steps(hertz: u32) -> Option<u32> {
         let period = SlowClockPeriod::of(Hertz::new(hertz).expect("a rate"))?;
@@ -91,14 +91,11 @@ mod tests {
     #[test]
     fn the_period_is_published_and_its_word_s_other_bits_are_kept() {
         for fill in [0, u32::MAX] {
-            let mut memory = HostWords::filled(fill);
-            let mut owners = memory.owners();
+            let memory = Registers::filled(fill);
+            let mut registers = memory.owners();
             let period = SlowClockPeriod::of(Hertz::constant::<150_380>()).expect("a period");
-            owners
-                .registers
-                .power
-                .start_timer_update_by_slow_clock(period);
-            let rtc = &owners.registers.power.rtc_timer_update;
+            registers.power.start_timer_update_by_slow_clock(period);
+            let rtc = &registers.power.rtc_timer_update;
             assert!(rtc.read_rtc_timer_update_control().lp_clock_sync_enable());
             let word = rtc.read_slow_clock_calibration();
             assert_eq!(word.value(), period.0);
