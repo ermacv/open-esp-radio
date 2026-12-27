@@ -62,9 +62,9 @@ controller](../core/controller/README.md) goes to it one input at a time, and ea
 next. **It is the one place that says in which order the lanes are read**: the radio's lane whole, the other lanes' ends, a run's
 end that was read, the received frames (as many as their lane has tickets at the most, each behind what is owed of the one before it), the deadlines, one command of the
 application's, and what is owed then. The lanes are a trait (`Lanes`), so that a test may come between two reads, and
+`StationLanes`, `AccessPointLanes` and `BothLanes` are those of each set of roles. `Above` is the application with its curve engine.
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
-`StationLanes`, `AccessPointLanes` and `BothLanes` are those of each set of roles. `Above` is the application with its curve engine.
 
 `tests/controller` runs it over the real lanes and an access point of the test's own, open or with WPA2, with one of two
 levels at their other end (`Plan::by`): the test's (`scripted.rs`), which takes a command or stops by itself between any two

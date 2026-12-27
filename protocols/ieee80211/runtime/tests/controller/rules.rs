@@ -7,8 +7,8 @@
 //! - `C2`: a halt is asked of a running one, with none out and no link standing;
 //! - `C3`: a release is asked of a stopped one, with none out;
 //! - `C4`: nothing is asked behind a release;
-//! - `C6`: a turn gives a lane as many commands at the most as it has tickets, which bounds it;
 //! - `C5`: at rest every command ended, and the radio is as the controller heard;
+//! - `C6`: a turn gives a lane as many commands at the most as it has tickets, which bounds it;
 //! - `M1`: one move is out at a time, and only of a running radio;
 //! - `M2`: a linked station leaves with a move once its access point heard that it does;
 //! - `M3`: it says that it is back behind every end of such a move, one that did not begin among them, and

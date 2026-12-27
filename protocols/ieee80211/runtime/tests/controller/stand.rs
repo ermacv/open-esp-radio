@@ -756,7 +756,7 @@ where
         let most = DEADLINES + (patience.as_micros() / 10_000) as usize;
         for deadline in 0.. {
             assert!(
-                deadline < most || plan.ether.is_some(),
+                deadline < most,
                 "no rest: {:?}",
                 application.log().told
             );
