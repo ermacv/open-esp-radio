@@ -13,6 +13,7 @@ oer-ip-espressif-wifi-mac-block = { path = "../block" }
 oer-ip-espressif-wifi-mac-receive-order = { path = "../receive-order" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 

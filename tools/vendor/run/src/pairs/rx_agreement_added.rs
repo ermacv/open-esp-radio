@@ -16,7 +16,6 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
@@ -103,12 +102,7 @@ fn run_ours<'c>(
     );
     let at = Index::<8>::try_from_byte(entry).ok_or("the bank has the entry")?;
     with_mac(log, memories, |registers| {
-        writes::add_agreement(
-            &mut WifiMacHal::over(registers),
-            VifRole::Station,
-            AgreementAt::at(at),
-            &agreement,
-        );
+        writes::add_agreement(registers, VifRole::Station, AgreementAt::at(at), &agreement);
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))

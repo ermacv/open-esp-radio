@@ -1,5 +1,5 @@
 //! The pair of `hal_mac_deinit`: the MAC asked to stop around a move of the
-//! channel, against ours (`OpenMac::quiet`), which the port's run calls.
+//! channel, against ours (the unit's `Open::quiet`), which the port's run calls.
 //!
 //! The way back, `ic_mac_init` against `OpenMac::resume`, is the vendor's
 //! exactly and has no pair.
@@ -26,7 +26,7 @@ const CASES: [Idle; 1] = [Idle];
 pub const PAIR: Pair<Idle> = Pair {
     name: "mac-quiet",
     vendor: "hal_mac_deinit",
-    ours: "oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac::quiet",
+    ours: "oer_ip_espressif_wifi_mac_block::Open::quiet",
     start: Start::Mac,
     first: None,
     arguments: |_| Vec::new(),
@@ -65,7 +65,9 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     with_mac_parts(log, memories, |parts| {
         let mut open = OpenMac::for_journal(parts.access);
-        open.quiet(counter).map_err(|busy| format!("{busy:?}"))?;
+        open.mac_mut()
+            .quiet(counter)
+            .map_err(|busy| format!("{busy:?}"))?;
         // Before the MAC is let go, which stops its timers.
         Ok(Made::accesses(log))
     })

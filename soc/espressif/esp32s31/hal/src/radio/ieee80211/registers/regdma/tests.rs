@@ -6,7 +6,10 @@ use crate::radio::ieee80211::registers::HostWords;
 fn regdma_link_selects_the_no_power_save_link() {
     let mut memory = HostWords::filled(0);
     let mut owners = memory.owners();
-    owners.registers.select_wifi_no_power_save_regdma_link();
+    owners
+        .registers
+        .power
+        .select_wifi_no_power_save_regdma_link();
     assert_eq!(
         owners
             .registers

@@ -24,35 +24,36 @@ pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
 
+pub mod events;
 mod mac;
 pub mod receive;
 mod state;
 pub mod transmit;
 
 pub use state::{
-    Addresses, AtReset, Beside, Halted, Look, Open, Prepared, Ready, Starting, Unreset,
+    Addresses, AtReset, Beside, Halted, Look, MacBusy, Open, Prepared, Ready, Starting, Unreset,
 };
 
 pub use mac::{
-    ColdPriorities, DecodeErrorStatistics, DelaySlot, HangStatistics, MAC_STOP_HOLD,
+    ColdPriorities, DecodeErrorStatistics, DelaySlot, Divisions, HangStatistics, MAC_STOP_HOLD,
     MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW, Mac,
-    MacAckSnr, MacAddress, MacAifsn, MacAssociationId, MacBackoff, MacBeamformingReportRate,
-    MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble, MacHeApepLength,
-    MacHeAssociation, MacHeBssColor, MacHeDcm, MacHeDefaultPacketExtension, MacHeMcs,
-    MacHeMpduLength, MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacHeRate,
+    MacAckSnr, MacActivity, MacAddress, MacAifsn, MacAssociationId, MacBackoff,
+    MacBeamformingReportRate, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble,
+    MacHeApepLength, MacHeAssociation, MacHeBssColor, MacHeDcm, MacHeDefaultPacketExtension,
+    MacHeMcs, MacHeMpduLength, MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacHeRate,
     MacHeSpatialReuse, MacHeTbProgram, MacHeTbProgramError, MacHeTbStatistics, MacHeTbTidLimit,
     MacHeTbTxDiagnostics, MacHeTid, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength,
     MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacInterfaceCipher,
     MacInternalTxBlockAck, MacKeyEntryIndex, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters,
     MacLegacyTxProgram, MacLegacyTxResponse, MacMaxCoHostedBssidIndicator, MacMinimumMpduLength,
     MacMinimumMpduStartSpacing, MacOrdinaryTxQueueSnapshot, MacRxAgreement, MacRxAgreementIndex,
-    MacRxAgreementWindow, MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion, MacTxCollided,
-    MacTxCompleted, MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame,
-    MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes,
-    MacTxProgram, MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted,
-    MacTxQueueIndex, MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut,
-    MacTxTimeout, PartialRu, PrimaryStatistics, Priorities, Pti, ReceivePolicy, ReceiveStatistics,
-    StationAccessPointPlan, StationPolicyMode, TX_CCMP_MIC_BYTES, TX_FCS_BYTES,
-    TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES, TransmitStatistics, TxMic, TxPowerEntry, TxPowerIndex,
-    TxPowerPair, TxPowerTable, TxPsdu, interface_index,
+    MacRxAgreementWindow, MacTakenBackBit, MacTakenBackWords, MacTxAbortOutcome, MacTxBlockAck,
+    MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted, MacTxCompletionObservation,
+    MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount, MacTxDetail, MacTxEnd,
+    MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram, MacTxProtection, MacTxPtiCount,
+    MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxQueueOwnership, MacTxQueuePending,
+    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, PartialRu, PrimaryStatistics, Priorities, Pti,
+    ReceivePolicy, ReceiveStatistics, StationAccessPointPlan, StationPolicyMode, TX_CCMP_MIC_BYTES,
+    TX_FCS_BYTES, TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES, TransmitStatistics, TxMic, TxPowerEntry,
+    TxPowerIndex, TxPowerPair, TxPowerTable, TxPsdu, interface_index,
 };

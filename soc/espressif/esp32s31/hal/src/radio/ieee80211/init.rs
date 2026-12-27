@@ -5,8 +5,7 @@
 mod cold;
 
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters};
-use crate::system::owner::RadioAccess;
+use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiRxDmaRegisters};
 use crate::types::{PhyLowRate, SlowClockPeriod};
 use oer_ip_espressif_wifi_mac_block::{
     Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Ready, Starting,
@@ -60,12 +59,10 @@ impl<M: MacPlacement> RadioAccess<M, Starting<M::Mac>> {
     /// The second part: the ready edge, looked at once ([`Starting::look`]). How often and how long
     /// is its caller's.
     pub fn look(self) -> Started<M> {
-        let (mac, beside) = self.registers.part();
+        let (mac, beside) = self.part();
         match mac.look() {
-            Look::Ready(ready) => Started::Ready(RadioAccess::from_clocked(beside.with(ready))),
-            Look::Pending(starting) => {
-                Started::Pending(RadioAccess::from_clocked(beside.with(starting)))
-            }
+            Look::Ready(ready) => Started::Ready(beside.with(ready)),
+            Look::Pending(starting) => Started::Pending(beside.with(starting)),
         }
     }
 }
@@ -73,7 +70,7 @@ impl<M: MacPlacement> RadioAccess<M, Starting<M::Mac>> {
 /// What the MAC's configuration asks of what lies beside it, of this chip: the platform's answers,
 /// and Wi-Fi's words of the baseband and of the MAC's timers.
 struct Around<'c, M: MacPlacement, S> {
-    beside: &'c mut WifiRadioRegisters<M, ()>,
+    beside: &'c mut RadioAccess<M, ()>,
     platform: &'c mut S,
     slow_clock: SlowClockPeriod,
 }
@@ -87,6 +84,7 @@ impl<M: MacPlacement, S: MacColdSources> Beside for Around<'_, M, S> {
     }
     fn follow_slow_clock(&mut self) {
         self.beside
+            .power
             .start_timer_update_by_slow_clock(self.slow_clock);
     }
     fn priorities(&mut self) -> ColdPriorities {
@@ -104,14 +102,14 @@ impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
         platform: &mut S,
         config: MacColdStartConfig,
     ) -> PreparedMac<M> {
-        let (mac, mut beside) = self.registers.part();
+        let (mac, mut beside) = self.part();
         let mut around = Around {
             beside: &mut beside,
             platform,
             slow_clock: config.slow_clock,
         };
         let mac = mac.configure(walker, &mut around, config.addresses);
-        RadioAccess::from_clocked(beside.with(mac))
+        beside.with(mac)
     }
 }
 

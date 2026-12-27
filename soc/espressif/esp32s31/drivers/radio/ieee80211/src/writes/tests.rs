@@ -24,7 +24,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };
 
-type Mac<'r, 'j> = WifiMacHal<'r, JournalPlacement<'j, AsWritten, Unmarked>>;
+type Mac<'j> = OpenMac<JournalPlacement<'j, AsWritten, Unmarked>>;
 
 const OURS: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
 const BSS: Eui48 = Eui48::new([2, 0, 0, 0, 0, 9]);
@@ -35,11 +35,11 @@ fn one(address: Eui48) -> IndividualAddress {
 }
 
 /// `run` over a MAC whose words are zero, and each word it wrote by its offset.
-fn written(run: impl FnOnce(&mut Mac<'_, '_>)) -> Vec<(usize, u32)> {
+fn written(run: impl FnOnce(&mut Mac<'_>)) -> Vec<(usize, u32)> {
     let mut log = JournalLog::new(AsWritten);
     let memories = RadioMemories::new(&mut log, 0);
     with_mac(&log, memories, |registers| {
-        run(&mut WifiMacHal::over(registers));
+        run(registers);
     })
     .expect("the memory holds the block's window");
     log.accesses()
@@ -108,7 +108,7 @@ fn an_interfaces_cipher_ends_with_its_rule_and_its_last_key() {
                 writes.install_pairwise(mac, (role, PAIRWISE), one(OTHER), &key());
                 writes.install_group(mac, (role, GROUP), GroupKeyId::new(1).unwrap(), &key());
                 for at in [PAIRWISE, GROUP] {
-                    assert!(mac.ccmp_entry_is_valid(entries::entry(role, at)));
+                    assert!(mac.mac().ccmp_entry_is_valid(entries::entry(role, at)));
                 }
                 writes.remove_key(mac, role, PAIRWISE);
                 if rule_first {
@@ -122,7 +122,11 @@ fn an_interfaces_cipher_ends_with_its_rule_and_its_last_key() {
                     writes.end_receive(mac, role);
                 }
                 let every = MacKeyEntryIndex::every();
-                assert!(!every.into_iter().any(|at| mac.ccmp_entry_is_valid(at)));
+                assert!(
+                    !every
+                        .into_iter()
+                        .any(|at| mac.mac().ccmp_entry_is_valid(at))
+                );
             });
             assert_eq!(cipher_words(&made, role), [CCMP, COLD], "{role:?}");
             assert_eq!(cipher_words(&made, other), []);

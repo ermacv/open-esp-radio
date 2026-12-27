@@ -1,9 +1,11 @@
 //! What each change of state writes, in its order, against the same operations made one by one; the
 //! reset's line stands among the accesses as a mark.
 
+use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_mmio::{Block, Fence, ResetLine, hook::Hooked};
-use oer_portable_machine_model::{JournalLog, Read, compare_runs};
-use oer_portable_time_contracts_settle::{Settle, hold};
+use oer_portable_machine_model::{AsWritten, JournalLog, Read, compare_runs};
+use oer_portable_time_contracts_settle::{Settle, SettleLimit, hold};
+use oer_portable_time_values::Duration;
 
 use super::{Addresses, AtReset, Beside, Look, Open, Prepared, Ready, Starting, Unreset};
 use crate::receive::tests::region;
@@ -238,4 +240,82 @@ fn a_mac_given_up_is_reset_alone() {
             log.mark(Line::LetGo);
         },
     );
+}
+
+/// The MAC over a fresh journal whose activity stays busy as `busy` says.
+fn quieted(
+    busy: BusyFor,
+    run: impl for<'l> FnOnce(&'l Active, &mut Open<Hooked<'l, Active>>),
+) -> Active {
+    let mut log = JournalLog::marked(MacActivityModel::new(region(), busy, AsWritten));
+    let memory = log.block(region(), 0);
+    {
+        let log = &log;
+        run(log, &mut Open::of_modelled(Mac::hooked(log, memory)));
+    }
+    log
+}
+
+type Active = JournalLog<MacActivityModel<AsWritten>, Line>;
+
+fn writes(log: &Active) -> usize {
+    let write = |access: &&oer_portable_machine_model::Access| {
+        access.direction == oer_portable_machine_model::Direction::Write
+    };
+    log.accesses().iter().filter(write).count()
+}
+
+/// A quiet writes its request alone, and is over no sooner than the
+/// vendor's two waits after it, nor later than its named bound.
+#[test]
+fn a_quiet_asks_once_and_waits_until_the_mac_is_idle() {
+    for (busy, least) in [(0, 25), (12, 25), (20, 25), (30, 35), (39, 44)] {
+        quieted(BusyFor::Time(Duration::from_micros(busy)), |log, mac| {
+            assert_eq!(mac.quiet(log), Ok(()), "busy for {busy}");
+            assert_eq!(writes(log), 1);
+            let passed = log.time().now();
+            assert!(passed >= least, "busy for {busy}: over at {passed}");
+            // The bound, and the samples that begin the three settles.
+            assert!(passed <= 45 + 6, "busy for {busy}: over at {passed}");
+        });
+    }
+}
+
+/// The request the quiet makes is the vendor's whole one, and its release
+/// gives the word back.
+#[test]
+fn a_quiet_and_its_release_leave_the_control_word_as_it_was() {
+    /// A hold of `micros` on the run's time, as an expectation writes one.
+    fn held(log: &Active, micros: u64) {
+        let limit = SettleLimit::new(Duration::from_micros(micros));
+        hold(Settle::new(limit.expect("a settle's length"), log));
+    }
+    let made = quieted(BusyFor::Time(Duration::ZERO), |log, mac| {
+        mac.quiet(log).expect("the MAC goes idle");
+        mac.release_stop_without_power_save();
+    });
+    let expected = quieted(BusyFor::Time(Duration::ZERO), |log, mac| {
+        mac.request_stop_without_power_save();
+        held(log, 20);
+        // The activity read when the hold ends: a MAC idle then is not
+        // asked again.
+        let _ = mac.activity();
+        // `hal_mac_deinit`'s last wait.
+        held(log, 5);
+        mac.release_stop_without_power_save();
+    });
+    assert_eq!(made.entries(), expected.entries());
+}
+
+/// A MAC that never goes idle is told, with what it read last, in the same
+/// bound; the request stands.
+#[test]
+fn a_mac_that_stays_busy_is_told_within_the_bound() {
+    quieted(BusyFor::Ever, |log, mac| {
+        let busy = mac.quiet(log).expect_err("the MAC stays busy");
+        assert!(!busy.activity.is_idle());
+        assert_ne!(busy.activity.number(), 0);
+        assert!(log.time().now() <= 40 + 5);
+        assert_eq!(writes(log), 1);
+    });
 }

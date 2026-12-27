@@ -1,14 +1,13 @@
 //! TSF transactions serialized by the single Wi-Fi register owner.
 
 use core::num::NonZeroU16;
-use oer_ip_espressif_wifi_mac_block::Open;
 
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_time_values::{DomainDuration, DomainInstant};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::{sta_tbtt_interval, sta_tsf_control::StaTsfMode};
 
-use super::{MacPlacement, PowerWords, WifiRadioRegisters};
+use super::WifiPowerWords;
 
 /// The MAC's three timers as their words' owner knows them: the station's TSF, its TBTT and the
 /// access point's TSF.
@@ -20,7 +19,7 @@ pub(super) enum Timers {
     MayRun,
 }
 
-impl<P: Placement> PowerWords<P> {
+impl<P: Placement> WifiPowerWords<P> {
     /// Its MAC's core opens: the timers may run from here.
     pub(crate) const fn open_timers(&mut self) {
         self.timers = Timers::MayRun;
@@ -36,41 +35,11 @@ impl<P: Placement> PowerWords<P> {
         self.stop_softap_tsf();
         self.timers = Timers::Stopped;
     }
-
-    /// Stop the station's TBTT: [`WifiRadioRegisters::stop_station_tbtt`].
-    fn stop_station_tbtt(&mut self) {
-        let control = &mut self.rtc_timer_update;
-        control.modify_sta_tsf_control(|w| {
-            w.set_sta_tbtt_enable(
-                oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Stopped,
-            );
-        });
-        control.order(Fence::All);
-    }
-
-    /// Stop the station's TSF: [`WifiRadioRegisters::stop_station_tsf`].
-    fn stop_station_tsf(&mut self) {
-        let control = &mut self.rtc_timer_update;
-        control.modify_sta_tsf_control(|w| {
-            w.clear_sta_tsf_enable_low().clear_sta_tsf_enable_high();
-        });
-        control.modify_sta_tsf_control(|w| {
-            w.set_sta_tsf_mode(StaTsfMode::Disabled);
-        });
-        control.order(Fence::All);
-    }
-
-    /// Stop the access point's TSF: [`WifiRadioRegisters::stop_softap_tsf`].
-    pub(super) fn stop_softap_tsf(&mut self) {
-        self.aux_tsf_control.modify_softap_control(|w| {
-            w.clear_tsf_enable().clear_bit_30_opaque();
-        });
-    }
 }
 
 /// The words of an open MAC let go take its timers down: the reset of the MAC's block does not reach
 /// them. Of a MAC that is not open, whose words may lie behind a closed clock, nothing is written.
-impl<P: Placement> Drop for PowerWords<P> {
+impl<P: Placement> Drop for WifiPowerWords<P> {
     fn drop(&mut self) {
         match self.timers {
             Timers::MayRun => self.stop_timers(),
@@ -160,7 +129,7 @@ const fn tsf_words(at: StationTsfInstant) -> (u32, u32) {
     (value as u32, (value >> 32) as u32)
 }
 
-impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
+impl<P: Placement> WifiPowerWords<P> {
     /// Return one coherent access-point TSF snapshot.
     ///
     /// The exclusive register owner covers select, both shared readback
@@ -173,7 +142,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// selector using a fresh control read. The reviewed field is published
     /// as SNAPSHOT_SOFTAP_TSF; the words are shared with the station snapshot.
     pub fn access_point_tsf(&mut self) -> AccessPointTsfInstant {
-        let registers = &mut self.power.tsf_load;
+        let registers = &mut self.tsf_load;
         registers.modify_tsf_load_control(|w| {
             w.set_snapshot_softap_tsf(
                 oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Snapshot::Selected,
@@ -197,7 +166,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// pointers are present in this production specialization.
     pub fn station_tsf(&mut self) -> StationTsfInstant {
         use oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Snapshot;
-        let registers = &mut self.power.tsf_load;
+        let registers = &mut self.tsf_load;
         registers.modify_tsf_load_control(|w| {
             w.set_snapshot_station_tsf(Snapshot::Selected);
         });
@@ -216,7 +185,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// `0x2010_d814` through a fresh-read RMW.
     pub fn set_station_tsf(&mut self, at: StationTsfInstant) {
         let (low, high) = tsf_words(at);
-        let load = &mut self.power.tsf_load;
+        let load = &mut self.tsf_load;
         load.write_value_low(|w| {
             w.set_value(low);
         });
@@ -235,7 +204,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// performs two fresh-read RMWs at `0x2010_d858`: first it sets bits 27
     /// and 31, then it replaces bits 22:19 with one.
     pub fn enable_station_tsf(&mut self) {
-        let control = &mut self.power.rtc_timer_update;
+        let control = &mut self.rtc_timer_update;
         control.modify_sta_tsf_control(|w| {
             w.set_sta_tsf_enable_low().set_sta_tsf_enable_high();
         });
@@ -251,7 +220,14 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// fresh-read RMWs of [`Self::enable_station_tsf`] undone in its order:
     /// bits 31 and 27 at `0x2010_d858` cleared, then bits 22:19.
     pub fn stop_station_tsf(&mut self) {
-        self.power.stop_station_tsf();
+        let control = &mut self.rtc_timer_update;
+        control.modify_sta_tsf_control(|w| {
+            w.clear_sta_tsf_enable_low().clear_sta_tsf_enable_high();
+        });
+        control.modify_sta_tsf_control(|w| {
+            w.set_sta_tsf_mode(StaTsfMode::Disabled);
+        });
+        control.order(Fence::All);
     }
 
     /// Program the station TBTT schedule and enable its interrupt.
@@ -268,7 +244,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// the event.
     pub fn start_station_tbtt(&mut self, schedule: StaTbttSchedule) {
         self.stop_station_tbtt();
-        self.power.rtc_timer_update.modify_sta_tsf_control(|w| {
+        self.rtc_timer_update.modify_sta_tsf_control(|w| {
             w.set_sta_tbtt_enable(
                 oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Running,
             );
@@ -277,22 +253,22 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
         self.set_station_tbtt_interval(schedule.interval);
         // SOURCE: the masked `publish_station_tbtt_target` transaction keeps
         // bits 31:26 and replaces TSF bits 35:10 (BLOB_LIBPP_HAL_TSF).
-        self.power.sta_tbtt_target.modify_target(|w| {
+        self.sta_tbtt_target.modify_target(|w| {
             w.set_tsf_bits_35_10_window(schedule.first.as_micros());
         });
-        self.power.tsf_load.modify_tsf_load_control(|w| {
+        self.tsf_load.modify_tsf_load_control(|w| {
             w.set_load_station_tbtt_target();
         });
         self.set_station_tbtt_leads(schedule.leads);
 
-        let rtc = &mut self.power.rtc_timer_update;
+        let rtc = &mut self.rtc_timer_update;
         rtc.modify_soc_wakeup_clear(|w| {
             w.set_clear_request();
         });
-        self.power.tsf_status.modify_wakeup_signal_clear(|w| {
+        self.tsf_status.modify_wakeup_signal_clear(|w| {
             w.set_clear();
         });
-        self.power.tsf_status.order(Fence::All);
+        self.tsf_status.order(Fence::All);
     }
 
     /// Stop the station TBTT.
@@ -300,7 +276,13 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// SOURCE: complete pinned `libpp[hal_tsf.o]::hal_disable_sta_tbtt`
     /// clears bit 26 at `0x2010_d858`.
     pub fn stop_station_tbtt(&mut self) {
-        self.power.stop_station_tbtt();
+        let control = &mut self.rtc_timer_update;
+        control.modify_sta_tsf_control(|w| {
+            w.set_sta_tbtt_enable(
+                oer_soc_espressif_esp32s31_pac::modem_pwr::dictionaries::Run::Stopped,
+            );
+        });
+        control.order(Fence::All);
     }
 
     /// Replace the station TBTT lead and the light-sleep wake lead beside it.
@@ -310,7 +292,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// `0x2010_d858`, then `hal_set_sta_light_sleep_wake_ahead_time`, which
     /// replaces bits 31:16 at `0x2010_d840`.
     pub fn set_station_tbtt_leads(&mut self, StaTbttLeads { event, wake }: StaTbttLeads) {
-        let rtc = &mut self.power.rtc_timer_update;
+        let rtc = &mut self.rtc_timer_update;
         rtc.modify_sta_tsf_control(|w| {
             w.set_sta_tbtt_ahead_time(event.0);
         });
@@ -326,7 +308,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// replaces bits 25:0 at `0x2010_d85c` with the interval in microseconds
     /// shifted right by ten: the interval in time units.
     pub fn set_station_tbtt_interval(&mut self, interval: StaTbttInterval) {
-        self.power.rtc_timer_update.modify_sta_tbtt_interval(|w| {
+        self.rtc_timer_update.modify_sta_tbtt_interval(|w| {
             w.set_interval_tsf_bits_35_10(interval.field());
         });
     }

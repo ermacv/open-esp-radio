@@ -8,6 +8,7 @@ use core::{
     num::NonZeroU8,
     task::{Context, Poll, Waker},
 };
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPowerInterruptRegisters;
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
@@ -40,9 +41,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Cold, TxSide, radio::RestParts},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::system::{
-    cycles::CycleCounter, owner::MacPowerInterruptRegisters,
-};
+use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::ends::{Beside, Ends, Granted, Net, PRIORITY};

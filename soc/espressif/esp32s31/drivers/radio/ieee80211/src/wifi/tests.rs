@@ -9,6 +9,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, PortRates, Protection, SingleAt, SinglePpdu,
 };
@@ -47,9 +48,7 @@ use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters,
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
     Down, Ends, Served as KeptServed, Stop,
 };
@@ -660,7 +659,11 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     /// The MAC's counter goes on by a tick: where it stands now.
     fn ticks(&mut self) -> Reading<MacTime> {
         self.time = self.time.after(Ticks::new(1));
-        set_word(&self.session, |mac| mac.mac_local_time(), self.time.count());
+        set_word(
+            &self.session,
+            |mac| mac.mac_local_time().now(),
+            self.time.count(),
+        );
         self.time
     }
 
@@ -1238,7 +1241,7 @@ cases! {
                     writes_of(log, || {
                         let _runs = stands.start(port);
                     }),
-                    writes_of(steps, || mac.wifi_mac_hal().reset_and_start_access_point_tsf()),
+                    writes_of(steps, || mac.power_words().reset_and_start_softap_tsf()),
                 );
                 assert_eq!(place.is(), TsfIs::Running(stand.clock.now()));
                 stand.clock.advance(Duration::from_millis(5)).unwrap();
@@ -1249,7 +1252,7 @@ cases! {
                     writes_of(log, || {
                         let _stands = runs.stop(port);
                     }),
-                    writes_of(steps, || mac.wifi_mac_hal().stop_access_point_tsf()),
+                    writes_of(steps, || mac.power_words().stop_softap_tsf()),
                 );
             }
         };
@@ -1310,9 +1313,9 @@ fn started<'id, H: Dma>(
 }
 
 /// The word that `read` reads last of `session`'s MAC, written as `value`.
-fn set_word<R>(session: &Session, read: impl FnOnce(&WifiMacHal<'_, Mac>) -> R, value: u32) {
+fn set_word<R>(session: &Session, read: impl FnOnce(&OpenMac<Mac>) -> R, value: u32) {
     let log = session.log();
-    drop(read(&session.access().wifi_mac_hal()));
+    drop(read(&session.access()));
     let read = *log.accesses().last().expect("it is a read");
     let at = read.region.base().checked_add(read.offset).unwrap();
     let (block, offset) = log.block_at(at).unwrap();

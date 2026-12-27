@@ -19,7 +19,7 @@ fn held(states: &[StationHe]) -> Vec<Vec<u32>> {
     let mut held = Vec::new();
     with_mac(&log, memories, |registers| {
         for state in states {
-            set(&mut WifiMacHal::over(registers), *state);
+            set(registers, *state);
             let words = log.memories().into_iter().flat_map(|(_, words)| words);
             held.push(words.collect());
         }

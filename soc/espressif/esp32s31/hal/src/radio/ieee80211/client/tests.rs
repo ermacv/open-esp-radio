@@ -305,3 +305,4 @@ fn a_first_reset_writes_no_word_of_a_key() {
 }
 
 mod start;
+mod stop;

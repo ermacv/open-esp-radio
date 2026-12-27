@@ -5,6 +5,7 @@ use oer_portable_machine_mmio::Placement;
 use crate::registers;
 
 mod antenna_init;
+mod beacon_filter;
 mod beamforming_report;
 mod coex_init;
 mod cold_start;
@@ -22,6 +23,7 @@ mod receive_policy;
 mod receive_statistics;
 mod stop;
 mod tail;
+mod taken_back;
 mod transmit;
 mod transmit_power;
 mod transmit_statistics;
@@ -47,7 +49,8 @@ pub use receive_policy::{ReceivePolicy, StationAccessPointPlan, StationPolicyMod
 pub use receive_statistics::{
     DecodeErrorStatistics, HangStatistics, PrimaryStatistics, ReceiveStatistics,
 };
-pub use stop::MAC_STOP_HOLD;
+pub use stop::{MAC_STOP_HOLD, MacActivity};
+pub use taken_back::{MacTakenBackBit, MacTakenBackWords};
 pub use transmit::{
     MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
     MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
@@ -73,17 +76,42 @@ pub use values::{
 };
 
 macro_rules! divisions {
-    ($($name:ident: $division:ident,)*) => {
+    ($($(#[$held:meta])* $name:ident: $division:ident,)*) => {
         /// The MAC: every division of its block but the receive walker's
         /// ([`registers::RxDma`]) and the three its
         /// reset shares with the PHY's owner. Each of those has an owner of its
         /// own.
         ///
-        /// Its operations are its methods. A division is reached by name for the
-        /// operations a chip still makes itself.
+        /// Its operations are its methods, and no other code writes a word of it: a chip gives its
+        /// divisions away as the MAC is put together.
+        ///
+        /// ```compile_fail,E0616
+        /// use oer_ip_espressif_wifi_mac_block::Mac;
+        /// use oer_portable_machine_mmio::Placement;
+        /// fn word<P: Placement>(mac: &mut Mac<P>) {
+        ///     let _ = mac.control.read_control();
+        /// }
+        /// ```
         #[must_use = "dropping a register owner permanently loses its register authority"]
         pub struct Mac<P: Placement> {
-            $(pub $name: registers::$division<P>,)*
+            $($(#[$held])* pub(crate) $name: registers::$division<P>,)*
+        }
+
+        /// The divisions that a [`Mac`] is made of, as a chip has them of its registers.
+        #[must_use = "dropping a register owner permanently loses its register authority"]
+        pub struct Divisions<P: Placement> {
+            $(
+                #[doc = concat!("`", stringify!($division), "`.")]
+                pub $name: registers::$division<P>,
+            )*
+        }
+
+        impl<P: Placement> Mac<P> {
+            /// The MAC of its divisions.
+            pub fn of(divisions: Divisions<P>) -> Self {
+                let Divisions { $($name,)* } = divisions;
+                Self { $($name,)* }
+            }
         }
 
         #[cfg(test)]
@@ -105,8 +133,11 @@ macro_rules! divisions {
 
 divisions! {
     antenna_init: AntennaInit,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     beacon_ie_crc: BeaconIeCrc,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     beamforming_feedback_test: BeamformingFeedbackTest,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     beamforming_report: BeamformingReport,
     block_ack: BlockAck,
     bssid_policy: BssidPolicy,
@@ -115,9 +146,12 @@ divisions! {
     control: Control,
     core_enable: CoreEnable,
     crypto_control: CryptoControl,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     csi_dump: CsiDump,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     diagnostic_statistics: DiagnosticStatistics,
     he_buffer_status: HeBufferStatus,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     he_color_collision: HeColorCollision,
     he_init_prefix: HeInitPrefix,
     he_init_suffix: HeInitSuffix,
@@ -125,6 +159,7 @@ divisions! {
     he_obss_narrow_band_ru: HeObssNarrowBandRu,
     he_tb_diagnostics: HeTbDiagnostics,
     he_tb_statistics: HeTbStatistics,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     he_trigger_rx_diagnostics: HeTriggerRxDiagnostics,
     interface_address: InterfaceAddress,
     interrupt_enable: InterruptEnable,
@@ -134,11 +169,14 @@ divisions! {
     last_rx_buffer: LastRxBuffer,
     rx_bssid_list: RxBssidList,
     rx_csi_control: RxCsiControl,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     rx_custom_type: RxCustomType,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     rx_end_state: RxEndState,
     rx_filter: RxFilter,
     rx_hang_statistics: RxHangStatistics,
     rx_power_save: RxPowerSave,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     rx_runtime_results: RxRuntimeResults,
     rx_statistics: RxStatistics,
     second_interrupt_enable: SecondInterruptEnable,
@@ -146,6 +184,7 @@ divisions! {
     sta_beacon_filter: StaBeaconFilter,
     tx_common: TxCommon,
     tx_completion: TxCompletion,
+    #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
     tx_high_queues: TxHighQueues,
     tx_power_init: TxPowerInit,
     tx_queue_control: TxQueueControl,

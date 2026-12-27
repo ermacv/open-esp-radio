@@ -9,9 +9,8 @@
 use core::cell::Cell;
 
 use oer_ip_espressif_wifi_mac_block::registers::control;
-use oer_portable_machine_model::{Answers, Read, RunInstant, Write, offset};
+use oer_portable_machine_model::{Answers, Read, Region, RunInstant, Write, offset};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 /// How long the MAC stays busy after its stop request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,16 +26,19 @@ pub enum BusyFor {
 pub struct MacActivityModel<A> {
     busy: Cell<BusyFor>,
     requested: Cell<Option<RunInstant>>,
+    /// The block's region in the journal.
+    region: Region,
     /// The answers of the words the model does not own.
     pub rest: A,
 }
 
 impl<A> MacActivityModel<A> {
-    /// A MAC busy for `busy` after each request.
-    pub const fn new(busy: BusyFor, rest: A) -> Self {
+    /// A MAC busy for `busy` after each request, its block at `region`.
+    pub const fn new(region: Region, busy: BusyFor, rest: A) -> Self {
         Self {
             busy: Cell::new(busy),
             requested: Cell::new(None),
+            region,
             rest,
         }
     }
@@ -46,8 +48,8 @@ impl<A> MacActivityModel<A> {
         self.busy.set(busy);
     }
 
-    fn is_control(region: oer_portable_machine_model::Region, at: u32) -> bool {
-        region == regions::wifi_mac::REGION && at / 4 == offset!(control::OFFSET).get() / 4
+    fn is_control(&self, region: Region, at: u32) -> bool {
+        region == self.region && at / 4 == offset!(control::OFFSET).get() / 4
     }
 
     fn is_busy(&self, now: RunInstant) -> bool {
@@ -68,7 +70,7 @@ impl<A: Answers> Answers for MacActivityModel<A> {
     }
 
     fn written(&self, write: &Write) {
-        if Self::is_control(write.region, write.offset.get()) {
+        if self.is_control(write.region, write.offset.get()) {
             let asked = write.word & control::NO_RETENTION_STOP_REQUEST_MASK != 0;
             self.requested.set(match self.requested.get() {
                 Some(at) if asked => Some(at),
@@ -80,7 +82,7 @@ impl<A: Answers> Answers for MacActivityModel<A> {
 
     fn answer(&self, read: &Read) -> u32 {
         let word = self.rest.answer(read);
-        if !Self::is_control(read.region, read.offset.get()) {
+        if !self.is_control(read.region, read.offset.get()) {
             return word;
         }
         let idle = word & !control::ACTIVE_STATE_MASK;

@@ -436,7 +436,7 @@ left at the value a stand run found it to hold (`rx_dco::clear_control`,
 `rx_dco::leave_control`).
 The right comes back for the reunion only through that take-down. A channel operation takes the
 domain's loan and the sensor alone: the MAC is quiet around it, which is its
-own owner's to see to (`WifiMacHal::quiet`). Letting a loan go gives nothing
+own owner's to see to (the MAC's unit's `Open::quiet`). Letting a loan go gives nothing
 back, because nothing left the domain.
 
 ## The ECC accelerator

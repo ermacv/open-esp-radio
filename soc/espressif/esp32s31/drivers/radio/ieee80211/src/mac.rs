@@ -2,14 +2,13 @@
 //! saw, the first fatal word kept, the pend of whoever serves the receive ring
 //! and the pend of the port's task.
 
+use oer_ip_espressif_wifi_mac_block::events::{
+    ClearedMacInterrupts, MacInterruptSeen, MacInterruptSeenSet, MacInterruptSnapshot,
+};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, Latch, LatchRaise, LatchTake,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacInterruptSeen, MacInterruptSeenSet,
-};
-use oer_soc_espressif_esp32s31_hal::system::owner::MacInterruptEventRegisters;
-use oer_soc_espressif_esp32s31_hal::types::{ClearedMacInterrupts, MacInterruptSnapshot};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_family_interrupt_table::{
     Closed, Entry, Here, Leaves, LineByte, Open, Pend, PendLine,
 };

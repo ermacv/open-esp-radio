@@ -22,13 +22,13 @@ use core::{
 };
 
 use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
-use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
+use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, hold, settle};
 
 use crate::mac::ColdStart;
 use crate::receive::{ReceiveWalker, WalkerEdge};
 use crate::registers::{dictionaries::Interface, resets};
 use crate::transmit::{Sends, Silent};
-use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacAddress, TxPowerTable};
+use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddress, TxPowerTable};
 
 /// A MAC whose block was not reset since its clocks came on, or whose clocks are off.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -144,6 +144,23 @@ pub struct Open<P: Placement, Q = Sends>(Mac<P>, PhantomData<Q>);
 ///   published. So there is nothing to stop, and the reset ends its request.
 #[must_use = "a halted MAC's block is reset"]
 pub struct Halted<P: Placement>(Mac<P>);
+
+/// How long the MAC's activity is read for the MAC to go idle, after the
+/// request's own hold: several times the longest seen.
+const MAC_IDLE_WAIT: SettleLimit = SettleLimit::constant::<20>();
+
+/// The wait after the MAC read idle.
+///
+/// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_mac_deinit`, its last wait.
+const MAC_IDLE_HOLD: SettleLimit = SettleLimit::constant::<5>();
+
+/// The MAC did not go idle after its stop request: its request stands, and
+/// only a stop, whose end is the block's reset, leaves it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacBusy {
+    /// The activity read last.
+    pub activity: MacActivity,
+}
 
 /// The pulse of the block's reset, its clocks on.
 fn pulse(line: &impl ResetLine<resets::Mac>) {
@@ -319,6 +336,41 @@ impl<P: Placement> Open<P> {
 }
 
 impl<P: Placement, Q> Open<P, Q> {
+    /// Ask the MAC to stop and wait until it is idle: the request, the
+    /// vendor's 20 µs, the activity read until idle, the vendor's 5 µs. The
+    /// walker, the ring and the interrupt banks stay as they are, as the
+    /// vendor leaves them. The request stays until [`Mac::release_stop_without_power_save`] or a stop.
+    ///
+    /// The request cuts a chain on the air (`HW_WIFIMAC_STOP_CUTS_TX_20261118`):
+    /// that there is none is the caller's proof.
+    ///
+    /// It spins for at most 45 µs (20, 20 and 5) and masks nothing. SOURCE(esp32s31):
+    /// the activity reads idle 0.5 to 3 µs after the request
+    /// (`HW_WIFIMAC_STOP_THEN_WALKER_EDGE_20261119`), or as the first 20 µs
+    /// end (`HW_WIFIMAC_STOP_WALKER_FIRST_20261119`); the vendor polls with
+    /// no bound.
+    ///
+    /// SOURCE(esp32s31): complete pinned `libpp[hal_mac.o]::hal_mac_deinit`
+    /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
+    ///
+    /// # Errors
+    ///
+    /// [`MacBusy`]: the MAC did not go idle, which the hardware must not do.
+    pub fn quiet<K: SettleCounter + ?Sized>(&mut self, counter: &K) -> Result<(), MacBusy> {
+        self.0.request_stop_without_power_save();
+        hold(Settle::new(MAC_STOP_HOLD, counter));
+        let mut last = self.0.activity();
+        if !last.is_idle() {
+            settle(Settle::new(MAC_IDLE_WAIT, counter), || {
+                last = self.0.activity();
+                last.is_idle().then_some(())
+            })
+            .map_err(|_| MacBusy { activity: last })?;
+        }
+        hold(Settle::new(MAC_IDLE_HOLD, counter));
+        Ok(())
+    }
+
     /// Halt the MAC after the walker's `edge`: both its interrupt banks closed and what stands in
     /// them cleared, what the walker raised last among it; then its stop asked and held on `counter`
     /// for [`MAC_STOP_HOLD`]. Nothing is read: a MAC that never goes idle is halted as a healthy

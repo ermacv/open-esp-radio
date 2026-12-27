@@ -6,6 +6,8 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicU32, Ordering},
 };
+use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 
 use oer_hil_agent::lanes::{LanePlace, Lanes, Logs};
 use oer_hil_agent::lent;
@@ -36,15 +38,8 @@ use oer_soc_espressif_esp32s31_hal::{
         timg0_alarm::Timg0AlarmInterrupt,
         usb_serial_jtag::ConsoleInterrupt,
     },
-    radio::{
-        ieee80211::registers::{MacInterruptSeen, MacInterruptSeenSet},
-        phy::power_words::ModemBus,
-    },
-    system::{
-        cores::Cores,
-        owner::{MacInterruptEventRegisters, WifiInterruptBanks},
-        platform::LinePend,
-    },
+    radio::phy::power_words::ModemBus,
+    system::{cores::Cores, owner::WifiInterruptBanks, platform::LinePend},
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{

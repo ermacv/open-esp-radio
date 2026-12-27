@@ -233,7 +233,7 @@ where a pair is refused or the tool could not run.
 | `dco-rx-gain-table` | `phy_set_rx_gain_table`, the same | the same, the AGC's two limits behind it | the same |
 | `dco-one-step` | `phy_pbus_rx_dco_cal_1step_new`, the same | `ControlCleared` within | the same |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
-| `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
+| `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | the unit's `Open::quiet` | the activity is not read before the request; the poll of the activity has a bound |
 | `chain-taken-back` | libpp's `lmacStopTransmit` over a queue that waits | `TxQueues::take_back_tx` | VALID is asked first; an edge and a collision that rose meanwhile are cleared |
 | `chain-on-air` | the same over a queue whose chain the MAC has | the same | nothing is written over a chain that is on the air |
 | `single-ended` | libpp's `lmacProcessTxComplete` over a frame alone that its ACK answered, the frame's way on answered | `TxQueues::tx_ends`, `TxQueues::take_tx_completion` | the collisions and the timeouts are read with the completions; a word is read once, and one whose value nothing takes is not |
