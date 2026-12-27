@@ -89,9 +89,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint as AccessPointRole, BackoffSource, ChainLength, ClosingGate, ControlCommands,
     DataPlanePort, FrontLength, GateIs, GateNow, GroupPlace, GroupSlot, HardwareIs,
     Ieee80211Capabilities, InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole,
-    KeyStays, KeyWritten, NoBuffer, NotLaid, OpenGate, PLACES, RadioLayout, Receives as ReceivesOf,
-    RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, Running, ShutGate, Station as StationRole,
-    StationReceive, Stopped, TransmitGate, TxContender, UnitHandle, VifRole,
+    KeyStays, KeyWritten, MpduOctets, NoBuffer, NotLaid, OpenGate, PLACES, RadioLayout,
+    Receives as ReceivesOf, RingUnits, RuleNow, RuleOff, RulePlace, RuleSet, Running, ShutGate,
+    Station as StationRole, StationReceive, Stopped, TransmitGate, TxContender, UnitHandle,
+    VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     BankShare, RX_BLOCK_ACK_WINDOW, RxBlockAckRoom, RxBlockAckStorage, RxBlockAckTypes,
@@ -708,7 +709,8 @@ impl Rest {
 /// capability; the reorder's frames (the window) leave a staging place free.
 ///
 /// Of its `lent` buffers out at once and its port's `frames`: one at least, and no more than
-/// there are beside the engine's own. Of the port's `subframes` one at least: a publication takes a
+/// there are beside the engine's own. Each of them has `bytes` octets, and holds the `longest` MPDU
+/// of the capabilities: a role compares its own longest frame with that. Of the port's `subframes` one at least: a publication takes a
 /// frame.
 const fn engine_refusal(
     (staging, rows): (usize, usize),
@@ -716,9 +718,11 @@ const fn engine_refusal(
     max_window: Option<oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow>,
     subframes: ChainLength,
     (lent, own): (usize, usize),
-    frames: usize,
+    (frames, bytes, longest): (usize, usize, MpduOctets),
 ) -> Option<&'static str> {
-    if subframes.get() == 0 {
+    if bytes < longest.get() {
+        Some("a port's transmit buffer holds the longest MPDU that its capabilities name")
+    } else if subframes.get() == 0 {
         Some("a port's A-MPDU has one subframe at least")
     } else if lent == 0 || lent.saturating_add(own) > frames {
         Some(
@@ -1091,7 +1095,7 @@ impl<
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
             (LENT, own_blocks::<StationRole>()),
-            FRAMES,
+            (FRAMES, BYTES, P::Caps::CAPS.max_mpdu_length),
         ) {
             panic!("{}", refusal);
         }
@@ -1143,7 +1147,7 @@ impl<
             P::Caps::CAPS.rx_block_ack_max_window,
             P::Caps::CAPS.ampdu.max_subframes,
             (LENT, own_blocks::<AccessPointRole>()),
-            FRAMES,
+            (FRAMES, BYTES, P::Caps::CAPS.max_mpdu_length),
         ) {
             panic!("{}", refusal);
         }
@@ -3314,7 +3318,7 @@ impl<
                 LENT,
                 own_blocks::<StationRole>().wrapping_add(own_blocks::<AccessPointRole>()),
             ),
-            FRAMES,
+            (FRAMES, BYTES, P::Caps::CAPS.max_mpdu_length),
         ) {
             panic!("{}", refusal);
         }

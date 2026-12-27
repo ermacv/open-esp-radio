@@ -253,6 +253,7 @@ fn linked(body: impl for<'r, 'id> FnOnce(World<'r, 'id>)) {
                 rates: (),
             };
             let mut room = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
+            let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = Engine::place(
                 &mut room,
                 8,
@@ -260,7 +261,7 @@ fn linked(body: impl for<'r, 'id> FnOnce(World<'r, 'id>)) {
                 (address(OWN), interface),
                 install.data,
                 install.gate,
-                &mut [] as &mut [FragmentContext; 0],
+                &mut fragments,
             );
             let mut cx = Context::from_waker(Waker::noop());
             let starting = port.start(install.stopped, channel(6), Instant::EPOCH);

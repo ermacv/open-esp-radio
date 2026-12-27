@@ -165,6 +165,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     ends: take,
                 };
                 let mut slot = MaybeUninit::uninit();
+                let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut engine = StationEngine::place(
                     &mut slot,
                     8,
@@ -185,7 +186,7 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                     ),
                     install.data,
                     install.gate,
-                    &mut [] as &mut [FragmentContext; 0],
+                    &mut fragments,
                 );
                 let free = port.buffers_free().get();
                 let order = FrameOrder {

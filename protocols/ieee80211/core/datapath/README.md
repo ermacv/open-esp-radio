@@ -230,7 +230,9 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
 - **The group's window ends** as its interface begins to rest.
 - **A frame for another channel names it**, and goes while the radio stands there, whoever it came for. So a
   probe can be laid before the move that it is for, and one that is late goes on no other channel. The
-  engine asks the port where it stands. A narrower channel is on a wider one of the same primary.
+  engine asks the port where it stands. Such a frame of a controller's has a list of its own
+  (`OwnList::Elsewhere`), so what waits for home or for a third channel does not keep it back; frames for one
+  place go in the order they were given. A narrower channel is on a wider one of the same primary.
 - **A station is silent around a move of its network** (`HeldFor::Silence`): from its controller's `Rest`, and from the
   port's move for good by itself. That is a held link's state, which keeps what the link is behind it: carrying, held, or
   waiting for a frame under its key. Nothing goes on the BSS's channel, whoever wrote it, and what comes is taken. A
@@ -494,9 +496,8 @@ what it holds, so a unit's buffer goes home and a key that waits to be written i
 each fragment as an MPDU of its own, decrypted by itself. It passes the checks
 above, takes its packet number and is copied into its MSDU's context, so its
 unit goes back at the round's close. The contexts are the composition's memory
-(`FragmentContext`, given to `Engine::place`; none, and no MSDU in
-fragments is taken; the standard asks for three, `LEAST_CONTEXTS`, and fewer
-is a departure of the composition) and their rules `upper-mac`'s `fragmentation`: one
+(`FragmentContext`, given to `Engine::place`; three at least, `LEAST_CONTEXTS`, as the standard
+asks, or the engine does not build) and their rules `upper-mac`'s `fragmentation`: one
 transmitter, receiver and TID, one Sequence Number, parts in order, all protected or
 none, each packet number the last one's next. The engine adds that they are of
 one key and one link: what a peer began goes on with nothing after its link's

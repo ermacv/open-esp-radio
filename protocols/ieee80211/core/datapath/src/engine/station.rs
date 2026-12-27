@@ -22,7 +22,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
     ManagementTxPlan, NewGroup, ReceivePort, Single, Station, StationHe, StationReceive,
-    TxContender, ValueCommand,
+    ValueCommand,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
@@ -46,6 +46,7 @@ use super::{
 use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
 use crate::plane::{BssData, DataLink, NewLink};
+use crate::queues::{MANAGEMENT, OwnList};
 
 /// What a frame of a controller's is. Its access category, its answer and where its numbers come
 /// from follow.
@@ -75,9 +76,7 @@ impl FrameClass {
                 Lane::Tid(peer, WmmUserPriority::UP0)
             }
             (Self::Eapol(..), Some(_) | None) => return None,
-            (Self::Probe | Self::Management, _) => {
-                Lane::Own(TxContender::Category(WmmAccessCategory::Voice))
-            }
+            (Self::Probe | Self::Management, _) => Lane::Own(OwnList::Home(MANAGEMENT)),
         })
     }
 

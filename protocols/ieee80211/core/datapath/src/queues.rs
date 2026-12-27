@@ -20,6 +20,7 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use crate::engine::Peer;
 use crate::names::PeerSet;
 use crate::network::Priorities;
+use crate::own::GIVEN_FRAMES;
 
 /// TIDs, hence queues, of one peer.
 const TIDS: usize = 8;
@@ -88,10 +89,60 @@ impl<const PEERS: usize> QueueId<PEERS> {
 pub enum TxList<const PEERS: usize> {
     /// The data of a peer's TID, which waits behind that of its queue alone.
     Data(QueueId<PEERS>),
-    /// What the engine writes itself in the name of its interface of this role, whoever it is
-    /// for, that this contender sends.
-    Own(VifRole, TxContender),
+    /// What the engine writes itself, and what the interface's controller gives, in the name of the
+    /// interface of this role, whoever it is for.
+    Own(VifRole, OwnList),
 }
+
+/// A list of an interface's own. A list goes from its head alone, so what may lie while another goes
+/// has a list of its own.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OwnList {
+    /// What goes where the interface is, that this contender sends.
+    Home(TxContender),
+    /// The controller's frame of this line, when it is for a channel that its order names
+    /// ([`FrameGoes::On`](crate::engine::FrameGoes::On)): one at a time. What waits for home, or for
+    /// a third channel, keeps none back that is where it goes.
+    Elsewhere(Index<GIVEN_FRAMES>),
+}
+
+impl OwnList {
+    /// The lists of an interface.
+    const COUNT: usize = CONTENDERS.len() + GIVEN_FRAMES;
+
+    /// Every list of an interface, in the order of their contenders, a beacon's first.
+    pub(crate) fn every() -> impl Iterator<Item = Self> {
+        CONTENDERS.into_iter().flat_map(|contender| {
+            let elsewhere = Index::every()
+                .map(Self::Elsewhere)
+                .filter(move |list| list.contender() == contender);
+            core::iter::once(Self::Home(contender)).chain(elsewhere)
+        })
+    }
+
+    /// Whose contention its frames are sent by. A controller's frame that lies in an interface's own
+    /// list is a management frame.
+    pub(crate) const fn contender(self) -> TxContender {
+        match self {
+            Self::Home(contender) => contender,
+            Self::Elsewhere(_) => MANAGEMENT,
+        }
+    }
+
+    /// Its place among an interface's.
+    fn place(self) -> usize {
+        match self {
+            Self::Home(TxContender::Category(category)) => {
+                *category.select(const { &[0, 1, 2, 3] })
+            }
+            Self::Home(TxContender::Beacon) => WmmAccessCategory::ALL.len(),
+            Self::Elsewhere(at) => CONTENDERS.len().wrapping_add(at.get()),
+        }
+    }
+}
+
+/// The contender of a management frame.
+pub(crate) const MANAGEMENT: TxContender = TxContender::Category(WmmAccessCategory::Voice);
 
 /// The contenders of an interface's own lists, a beacon first.
 pub(crate) const CONTENDERS: [TxContender; 5] = [
@@ -103,14 +154,12 @@ pub(crate) const CONTENDERS: [TxContender; 5] = [
 ];
 
 impl<const PEERS: usize> TxList<PEERS> {
-    /// The lists of `PEERS` peers: a TID's each, and one an interface and contender behind them.
-    pub const COUNT: usize = QueueId::<PEERS>::COUNT + 2 * CONTENDERS.len();
+    /// The lists of `PEERS` peers: a TID's each, and each interface's own behind them.
+    pub const COUNT: usize = QueueId::<PEERS>::COUNT + 2 * OwnList::COUNT;
 
     /// The engine's own of the interface of `role`.
     pub(crate) fn own(role: VifRole) -> impl Iterator<Item = Self> {
-        CONTENDERS
-            .into_iter()
-            .map(move |contender| Self::Own(role, contender))
+        OwnList::every().map(move |list| Self::Own(role, list))
     }
 }
 
@@ -118,7 +167,7 @@ impl<const PEERS: usize> TxQueue for TxList<PEERS> {
     fn contender(self) -> TxContender {
         match self {
             Self::Data(queue) => TxContender::Category(queue.tid.access_category()),
-            Self::Own(_, contender) => contender,
+            Self::Own(_, list) => list.contender(),
         }
     }
 }
@@ -127,7 +176,7 @@ impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEER
     fn place(self) -> Index<LISTS> {
         const {
             if LISTS != Self::COUNT {
-                panic!("a list a peer and TID, and one an interface and contender");
+                panic!("a list a peer and TID, and each interface's own");
             }
         };
         let behind = QueueId::<PEERS>::COUNT;
@@ -135,16 +184,12 @@ impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEER
             Self::Data(queue) => usize::from(queue.peer.to_u8())
                 .wrapping_mul(TIDS)
                 .wrapping_add(queue.tid_index().get()),
-            Self::Own(role, contender) => {
+            Self::Own(role, list) => {
                 let interface = match role {
                     VifRole::Station => 0,
-                    VifRole::AccessPoint => CONTENDERS.len(),
+                    VifRole::AccessPoint => OwnList::COUNT,
                 };
-                let contender = match contender {
-                    TxContender::Category(category) => *category.select(const { &[0, 1, 2, 3] }),
-                    TxContender::Beacon => WmmAccessCategory::ALL.len(),
-                };
-                behind.wrapping_add(interface).wrapping_add(contender)
+                behind.wrapping_add(interface).wrapping_add(list.place())
             }
         })
     }

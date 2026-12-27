@@ -2927,14 +2927,14 @@ fn an_access_points_clients_are_checked_each_by_itself() {
 // contexts' own rules (`upper-mac`'s `fragmentation`): the checks before
 // them, whose contexts they are, and the way of a whole MSDU to the network.
 
-/// A station's engine with room for one MSDU in fragments, which each test
-/// so finds free again, its link protected and its key installed.
+/// A station's engine with room for three MSDUs in fragments, its link protected and its key
+/// installed.
 fn on_fragments(
     test: impl for<'e, 'id> FnOnce(&'e mut StationEngine<'e, 'id, 8>, Around<'id, StationModel>),
 ) {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+        let (engine, mut around, _) = station_with_radio(run, &mut slot, 8, 8, HOUR);
         protect(&mut *engine, &mut around);
         test(engine, around);
     });
@@ -3194,7 +3194,7 @@ fn an_msdu_is_of_one_link() {
     for ended in [false, true] {
         running::<StationModel, _>(|run| {
             let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-            let (engine, mut around, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+            let (engine, mut around, _) = station_with_radio(run, &mut slot, 8, 8, HOUR);
             let parts = cut(&data(7, IPV4, 5), 2);
             let _ = read_all(engine, &mut around, &parts[..1]);
             if ended {
@@ -3248,7 +3248,7 @@ fn a_fragment_under_an_agreement_is_refused_and_bars_nothing() {
 fn a_fragments_retry_is_a_duplicate() {
     running::<StationModel, _>(|run| {
         let mut slot = MaybeUninit::<RoomOf<StationEngine<'_, '_, 8>>>::uninit();
-        let (engine, mut around, _) = station_over(run, &mut slot, 8, 8, HOUR, contexts::<1>());
+        let (engine, mut around, _) = station_with_radio(run, &mut slot, 8, 8, HOUR);
         let parts = cut(&data(7, IPV4, 5), 3);
         let frames: Vec<Vec<u8>> = parts
             .iter()
@@ -3271,17 +3271,20 @@ fn a_fragments_retry_is_a_duplicate() {
 #[test]
 fn eapol_in_fragments_goes_nowhere() {
     on_fragments(|engine, mut around| {
-        let parts = cut_ciphered(&as_eapol(data(7, IPV4, 5)), 2, 1);
-        let _ = read_all(engine, &mut around, &parts);
+        // As many as there are contexts.
+        for (sequence, number) in [(5, 1), (6, 3), (7, 5)] {
+            let parts = cut_ciphered(&as_eapol(data(sequence, IPV4, 5)), 2, number);
+            let _ = read_all(engine, &mut around, &parts);
+        }
         assert!(around.net.received.is_empty());
         assert!(around.told.frames.is_empty());
-        assert_eq!(refusals(&mut *engine), fragment_refusals(1));
-        // Its context is free: two more MSDUs are put together at once.
-        for number in [3, 5] {
+        assert_eq!(refusals(&mut *engine), fragment_refusals(3));
+        // Their contexts are free: two more MSDUs are put together at once.
+        for number in [7, 9] {
             let parts = cut_ciphered(&data(8, IPV4, number), 2, number);
             let _ = read_all(engine, &mut around, &parts);
         }
-        assert_eq!(tags(&around), [3, 5]);
+        assert_eq!(tags(&around), [7, 9]);
     });
 }
 

@@ -169,7 +169,7 @@ fn both_of<'e, 'id, const LENT: usize, const P: usize, const W: usize>(
         own,
         rights,
         gate,
-        &mut [],
+        contexts(),
     ));
     start_data(engine, &mut around);
     start_station(engine, &mut around);
@@ -918,7 +918,7 @@ fn an_interfaces_peers_share_its_own_banks() {
             own,
             rights,
             gate,
-            &mut [],
+            contexts(),
         ));
         start_data(engine, &mut around);
         start_station(engine, &mut around);
@@ -962,7 +962,7 @@ fn the_ports_facts_are_taken_while_no_data_flows() {
             own,
             rights,
             gate,
-            &mut [],
+            contexts(),
         ));
         start_data(engine, &mut around);
         start_station(engine, &mut around);

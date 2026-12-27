@@ -439,6 +439,22 @@ fn a_question_ends_by_its_time_and_with_its_link() {
     });
 }
 
+/// The ends are looked for in the places that hold a command, and in no others: a pump asks for them
+/// behind each section. An `Unlink` ends when no link names its client any more.
+#[test]
+fn an_end_is_looked_for_where_a_command_lies() {
+    on_clients(|engine, mut around| {
+        tell(engine, &mut around, B, ClientWord::Unlink);
+        asks(engine, &mut around, B, 1_000_000);
+        let before = crate::names::tests::STEPS.with(core::cell::Cell::get);
+        let gone = End::Asked(1, FrameEnd::NotSent(Unsent::NoLink));
+        assert_eq!(ends(engine, &mut around), [End::Unlinked(1), gone]);
+        assert!(ends(engine, &mut around).is_empty());
+        let after = crate::names::tests::STEPS.with(core::cell::Cell::get);
+        assert_eq!(after, before, "no walk over the table");
+    });
+}
+
 /// What a controller reads of a client is the engine's as it takes the command: when the client was
 /// heard, and the number that the group's last frame drew. Of nobody it reads nothing.
 #[test]

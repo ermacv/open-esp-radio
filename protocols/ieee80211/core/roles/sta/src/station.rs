@@ -1,70 +1,9 @@
-//! The application's station vocabulary: lifecycle stages, fault reasons
-//! and the reconnect policy. The station itself is [`crate::machine`].
+//! The application's reconnect policy of a station. The station itself is [`crate::machine`].
 
 use oer_portable_time_values::{Duration, Monotonic, NonZeroDomainDuration};
 
 /// A time the policy may not have as none.
 type NonZeroDuration = NonZeroDomainDuration<Monotonic>;
-
-/// The stage of the station's lifecycle a fault or a report names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaLifecycleStage {
-    CandidateSelection,
-    Authentication,
-    Association,
-    Security,
-    Connected,
-    Hardware,
-}
-
-/// Station phase whose transition faulted.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaFaultPhase {
-    /// The link had not connected in this attempt: it was joining, or
-    /// entering its connection over a port it does not own.
-    Attempt,
-    /// Bringing up the connected epoch on hardware the station owns: its policy, driver, interrupts,
-    /// static resources, transmit owner and security installation.
-    Start,
-    /// The running connected epoch.
-    Connected,
-    /// Returning the connected epoch's owners to the disconnected station.
-    Teardown,
-}
-
-/// What a faulted transition could not prove.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaFaultCause {
-    /// A hardware owner or a bounded hardware transaction.
-    Hardware,
-    /// Ownership of keys, packet numbers or replay state.
-    Security,
-    /// The connected policy derived from the association.
-    Configuration,
-    /// Static memory, queues or interrupt routes the phase needs.
-    Resources,
-    /// The radio's RF power state.
-    RfState,
-    /// The lower-MAC port the station is a client of was lost: it refused a
-    /// lifecycle command, or a start or retune failed and stopped its radio.
-    /// The station held no hardware; only the port's owner restores the
-    /// port.
-    PortLost,
-}
-
-/// Portable reason of a station fault: the backend's own fault type names
-/// it, so every backend reports the same vocabulary to the application.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaFaultReason {
-    pub phase: StaFaultPhase,
-    pub cause: StaFaultCause,
-}
-
-impl StaFaultReason {
-    pub const fn new(phase: StaFaultPhase, cause: StaFaultCause) -> Self {
-        Self { phase, cause }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaReconnectPolicyError {
