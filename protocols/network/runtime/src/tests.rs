@@ -224,8 +224,7 @@ impl FramePort for WirePort {
             room = 0;
         }
         let mut buffer = std::vec![0; room];
-        let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer, None))
-        else {
+        let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) else {
             wire.unused += 1;
             return Lent::One;
         };

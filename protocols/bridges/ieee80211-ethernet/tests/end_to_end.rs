@@ -709,7 +709,7 @@ fn look(port: &mut Port<'_, Place>) -> Poll<()> {
 
 /// What a lent buffer gets: one octet of payload to everybody, and nothing waits behind it.
 fn write(_: Asked, slot: &mut Slot<'_>) -> FrameAnswer {
-    let (octets, _) = slot.open();
+    let octets = slot.octets();
     octets[..14].copy_from_slice(&[255, 255, 255, 255, 255, 255, 2, 0, 0, 0, 0, 1, 8, 0]);
     octets[14] = 7;
     FrameAnswer::Written {

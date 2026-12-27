@@ -42,6 +42,7 @@ pub mod chain_taken_back;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
+pub mod he_leave;
 pub mod he_packet_padding;
 pub mod he_rts_threshold;
 pub mod key_end;
@@ -57,6 +58,7 @@ pub mod rate_good;
 pub mod rate_highest;
 mod rates;
 mod rx_agreement_added;
+mod rx_agreement_ended;
 mod rx_agreement_moved;
 pub mod systimer_target;
 pub mod tsens;
@@ -967,6 +969,8 @@ pub enum Paired {
     /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
     /// longest ours makes.
     HeAmpduLength,
+    /// `hal_he_set_bss_color`, the last call of the vendor's leave of an HE network, against our leave.
+    HeLeave,
     /// `hal_he_set_packet_padding_us`, the packet padding of the five constellations, against ours.
     HePacketPadding,
     /// `ic_get_he_rts_threshold_bytes`, the longest PSDU without an RTS by a network's threshold
@@ -994,6 +998,8 @@ pub enum Paired {
     MacTxProgram,
     /// `hal_agreement_add_rx_ba`, a station's receive agreement in each entry of the bank.
     RxAgreementAdded,
+    /// `hal_agreement_del_rx_ba`, the end of a station's receive agreement, against ours.
+    RxAgreementEnded,
     /// `hal_agreement_clr_rx_ba`, a running receive agreement moved to another window, against our
     /// end and addition.
     RxAgreementMoved,
@@ -1012,7 +1018,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 33] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1025,6 +1031,7 @@ impl Paired {
         Self::DcoOneStep,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
+        Self::HeLeave,
         Self::HePacketPadding,
         Self::HeRtsThreshold,
         Self::MacQuiet,
@@ -1037,6 +1044,7 @@ impl Paired {
         Self::MacStop,
         Self::MacTxProgram,
         Self::RxAgreementAdded,
+        Self::RxAgreementEnded,
         Self::RxAgreementMoved,
         Self::KeyInstalled,
         Self::KeyEnd,
@@ -1061,6 +1069,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
+            Self::HeLeave => he_leave::PAIR.name,
             Self::HePacketPadding => he_packet_padding::PAIR.name,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.name,
             Self::MacQuiet => mac_quiet::PAIR.name,
@@ -1073,6 +1082,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.name,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
             Self::KeyInstalled => key_installed::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
@@ -1098,6 +1108,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
+            Self::HeLeave => he_leave::PAIR.vendor,
             Self::HePacketPadding => he_packet_padding::PAIR.vendor,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.vendor,
             Self::MacQuiet => mac_quiet::PAIR.vendor,
@@ -1110,6 +1121,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.vendor,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
             Self::KeyInstalled => key_installed::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
@@ -1137,6 +1149,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
+            Self::HeLeave => he_leave::PAIR.standing(),
             Self::HePacketPadding => he_packet_padding::PAIR.standing(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.standing(),
             Self::MacQuiet => mac_quiet::PAIR.standing(),
@@ -1149,6 +1162,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.standing(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
             Self::KeyInstalled => key_installed::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
@@ -1174,6 +1188,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
+            Self::HeLeave => he_leave::PAIR.differences.len(),
             Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
             Self::HeRtsThreshold => he_rts_threshold::PAIR.differences.len(),
             Self::MacQuiet => mac_quiet::PAIR.differences.len(),
@@ -1186,6 +1201,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.differences.len(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
             Self::KeyInstalled => key_installed::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
@@ -1211,6 +1227,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
+            Self::HeLeave => he_leave::PAIR.start,
             Self::HePacketPadding => he_packet_padding::PAIR.start,
             Self::HeRtsThreshold => he_rts_threshold::PAIR.start,
             Self::MacQuiet => mac_quiet::PAIR.start,
@@ -1223,6 +1240,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.start,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
             Self::KeyInstalled => key_installed::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
@@ -1288,6 +1306,9 @@ impl Paired {
             Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::HeLeave => report(&he_leave::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
             Self::HePacketPadding => {
                 report(&he_packet_padding::PAIR, image, functions, hold, |case| {
                     format!("{case:?}")
@@ -1331,6 +1352,11 @@ impl Paired {
             }),
             Self::RxAgreementAdded => {
                 report(&rx_agreement_added::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::RxAgreementEnded => {
+                report(&rx_agreement_ended::PAIR, image, functions, hold, |case| {
                     format!("{case:?}")
                 })
             }

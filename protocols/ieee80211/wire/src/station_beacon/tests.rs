@@ -33,7 +33,7 @@ fn decodes_dtim_group_and_partial_virtual_bitmap_for_local_aid() {
             .map(|beacon| beacon.observation),
         Ok(StaBeaconObservation {
             timestamp: crate::tsf::TsfInstant::from_micros(0x0102_0304_0506_0708),
-            interval: crate::tsf::TimeUnits::new(100),
+            interval: crate::tsf::BeaconInterval::new(crate::tsf::TimeUnits::new(100)).unwrap(),
             capability_information: crate::management::CapabilityInformation::from_bytes([
                 0x31, 0x04
             ]),

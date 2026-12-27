@@ -164,7 +164,7 @@ DS Parameter Set's channel when present (`scan::ScanRecord::ds_channel`).
 Scan results and connected beacons hand their ERP elements over as one
 checked view (`protection::ErpElements`): every ERP Information field in
 frame order, or a typed error for a damaged element. The station decides the
-rest: a scan observation's signal level as `Option<i8>` and its channel (the
+rest: a scan observation's signal level as `Option<Dbm>` and its channel with its band (the
 DS Parameter Set's or else the receiver's), and one ERP fold for scan
 results and beacons alike. Within a
 frame every asserted bit counts, damaged elements ask for Use Protection and

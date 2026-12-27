@@ -213,6 +213,7 @@ impl<
 > NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
 {
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
+    #[inline(always)]
     pub fn with_tcp(
         brand: CoreBrand<B>,
         interface: Interface<S>,

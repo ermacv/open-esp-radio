@@ -22,8 +22,6 @@ pub enum WaitSite {
     TrackingPbusClear,
     /// The PBUS clear of the cold RF-init prefix.
     ColdPbusClear,
-    /// A force test of the cold calibration (the crystal duty, RX DCO).
-    ColdForceTest,
     /// A force test of the RX gain.
     RxGain,
     /// A force test of the RX saturation detector.

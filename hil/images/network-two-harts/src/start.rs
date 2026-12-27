@@ -187,9 +187,13 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
         );
         pinned!(
             users = async {
-                let Ends { udp, tcp, counts } = ends;
-                pinned!(datagrams = echo::datagrams(udp));
-                pinned!(streams = echo::streams(tcp));
+                let Ends {
+                    mut udp,
+                    mut tcp,
+                    counts,
+                } = ends;
+                pinned!(datagrams = echo::datagrams(&mut udp));
+                pinned!(streams = echo::streams(&mut tcp));
                 pinned!(work = echo::work(asked.here(), counts));
                 pinned!(users = echo::until_the_network_ends(datagrams, streams, work));
                 // The sockets do not end with a service that nobody retires.

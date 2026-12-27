@@ -9,6 +9,7 @@
 
 use crate::channel::{Channel, ChannelWidth};
 use crate::element::ElementId;
+use crate::phy::HtMcs;
 use crate::protection::HtOperationProtection;
 
 pub const HT_CAPABILITY_IE_LEN: usize = 28;
@@ -102,10 +103,14 @@ pub const fn ht_capability_ie_for_peer(
     peer: Option<HtPeerCapabilities>,
 ) -> [u8; HT_CAPABILITY_IE_LEN] {
     // Channel geometry owns the width and short-GI bits even when the
-    // caller supplies them in the capability base.
+    // caller supplies them in the capability base. The two bits of 40 MHz beside others are of the
+    // 2.4 GHz band alone (IEEE Std 802.11-2024, 11.15.8, 11.15.11).
+    let ghz2_4 = matches!(channel.band(), crate::channel::Band::Ghz2_4);
+    let base = local_ht.capability_info;
     let width40 = !matches!(channel.width(), ChannelWidth::Mhz20);
-    let [c0, c1] = local_ht
-        .capability_info
+    let [c0, c1] = base
+        .with_dsss_cck_40(base.dsss_cck_40() && ghz2_4)
+        .with_forty_mhz_intolerant(base.forty_mhz_intolerant() && ghz2_4)
         .with_width40(width40)
         .with_short_gi20(true)
         .with_short_gi40(width40)
@@ -166,6 +171,32 @@ pub const fn ht_operation_ie(
     element
 }
 
+/// The Basic HT-MCS Set of a BSS: the MCSs that each of its HT stations receives and sends.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.55 (HT Operation element: a bitmap of MCS 0 to 76, the rest
+/// reserved).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BasicHtMcsSet([u8; 10]);
+
+impl BasicHtMcsSet {
+    /// Of a complete HT Operation element.
+    pub(crate) const fn of(operation: &[u8; HT_OPERATION_IE_LEN]) -> Self {
+        let [_, _, _, _, _, _, _, _, a, b, c, d, e, f, g, h, i, j, ..] = *operation;
+        Self([a, b, c, d, e, f, g, h, i, j & 0x1f])
+    }
+
+    /// Whether a station that has the MCSs that `has` says, and none above [`HtMcs`]'s, may be an
+    /// HT station of the BSS (6.5.4.2.4).
+    pub fn is_within(self, has: impl Fn(HtMcs) -> bool) -> bool {
+        (0..).zip(self.0).all(|(octet, bits): (u8, u8)| {
+            (0..8_u8).all(|bit| {
+                bits & 1_u8.wrapping_shl(u32::from(bit)) == 0
+                    || HtMcs::new(octet.saturating_mul(8).saturating_add(bit)).is_some_and(&has)
+            })
+        })
+    }
+}
+
 /// One peer's directly observed one-stream HT receive capabilities.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtPeerCapabilities {
@@ -191,6 +222,11 @@ impl HtPeerCapabilities {
                 self.supports_40_mhz() && self.capability_info.short_gi40()
             }
         }
+    }
+
+    /// Whether an access point lets its stations send DSSS and CCK in a 40 MHz BSS.
+    pub const fn allows_dsss_cck_in_40_mhz(self) -> bool {
+        self.capability_info.dsss_cck_40()
     }
 
     pub const fn ampdu_parameters(self) -> u8 {
@@ -247,6 +283,11 @@ oer_portable_values_wire::bitfield! {
         pub greenfield, with_greenfield: bool = 4..5;
         pub short_gi20, with_short_gi20: bool = 5..6;
         pub short_gi40, with_short_gi40: bool = 6..7;
+        /// DSSS/CCK Mode in 40 MHz: an access point's allows its stations DSSS and CCK in a 40 MHz
+        /// BSS (IEEE Std 802.11-2024, 11.15.8).
+        pub dsss_cck_40, with_dsss_cck_40: bool = 12..13;
+        /// Forty MHz Intolerant: no 40 MHz BSS is to be around the sender (11.15.11).
+        pub forty_mhz_intolerant, with_forty_mhz_intolerant: bool = 14..15;
     }
 }
 impl HtCapabilityInfo {

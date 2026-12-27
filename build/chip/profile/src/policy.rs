@@ -45,9 +45,6 @@ pub struct StackPolicy {
     /// in a function a root reaches: a larger one is a state moved, and refuses
     /// the build.
     pub max_copy_bytes: u32,
-    /// The largest such copy in a function that a hart's interrupt stack reaches:
-    /// its temporary lies in SRAM for good.
-    pub max_interrupt_copy_bytes: u32,
     /// The most octets a future may hold of its own across a wait, the futures
     /// nested in it not counted: more refuses the build.
     pub max_future_own_bytes: u32,
@@ -518,13 +515,6 @@ impl StackPolicy {
         }
         if self.max_copy_bytes == 0 {
             return Err("the copy limit must be positive".into());
-        }
-        if self.max_interrupt_copy_bytes == 0 || self.max_interrupt_copy_bytes > self.max_copy_bytes
-        {
-            return Err(
-                "the interrupt stacks' copy limit must be positive and at most the general one"
-                    .into(),
-            );
         }
         if self.max_future_own_bytes == 0 {
             return Err("the futures' limit must be positive".into());
@@ -997,7 +987,7 @@ mod tests {
         let directory = Path::new(POLICIES);
         fs.put(
             &directory.join("base.toml"),
-            b"max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nobserved_functions=['core::fmt::write']",
+            b"max_move_bytes=4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nobserved_functions=['core::fmt::write']",
         )
         .unwrap();
         let extension = directory.join("image.toml");
@@ -1287,8 +1277,7 @@ mod tests {
     fn policy() -> StackPolicy {
         StackPolicy {
             max_move_bytes: 4096,
-            max_copy_bytes: 2048,
-            max_interrupt_copy_bytes: 512,
+            max_copy_bytes: 512,
             max_future_own_bytes: 512,
             stack_margin_percent: Some(10),
             analysis_stack_bytes: Some(0x4000),
@@ -1454,7 +1443,7 @@ mod tests {
         fs.put(&path, source.as_bytes()).unwrap();
         StackPolicy::load(&fs, &path)
     }
-    const CORE_0: &str = "max_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
+    const CORE_0: &str = "max_move_bytes = 4096\nmax_copy_bytes = 512\nmax_future_own_bytes = 512\n\
         analysis_stack_bytes = 0x4000\n\
         [core.0.stack]\nroot = 'runtime_main'\n\
         [core.0.interrupt_stack]\n";
@@ -1467,7 +1456,7 @@ mod tests {
             "bottom_symbol = 'b'\ntop_symbol = 't'\n",
         ] {
             let task = format!(
-                "max_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
+                "max_move_bytes = 4096\nmax_copy_bytes = 512\nmax_future_own_bytes = 512\n\
                  analysis_stack_bytes = 0x4000\n\
                  [core.0.stack]\nroot = 'main'\n{storage}[core.0.interrupt_stack]\n"
             );
@@ -1594,7 +1583,7 @@ mod geometry_tests {
         for harts in [3, 7] {
             let last = harts - 1;
             let mut source = String::from(
-                "max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
+                "max_move_bytes=4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=65536\nisr_stack_guard_bytes={",
             );
             source.push_str(
                 &(0..harts)
@@ -1680,7 +1669,7 @@ mod geometry_tests {
 mod launch_tests {
     use super::*;
 
-    const TEMPLATE: &str = "max_move_bytes = 4096\nmax_copy_bytes = 2048\nmax_interrupt_copy_bytes = 512\nmax_future_own_bytes = 512\n\
+    const TEMPLATE: &str = "max_move_bytes = 4096\nmax_copy_bytes = 512\nmax_future_own_bytes = 512\n\
         analysis_stack_bytes = 8192\n\
         isr_stack_guard_bytes = { 0 = 4096, 1 = 1024 }\n\
         [core.0.stack]\nroot = 'runtime_main'\n\

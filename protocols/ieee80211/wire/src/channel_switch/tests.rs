@@ -210,3 +210,24 @@ fn another_action_of_the_category_is_no_announcement() {
         assert_eq!(parse_channel_switch_action(&body), Ok(None));
     }
 }
+
+/// A station's classes are those of its channels, each once and in their order, behind the one that it
+/// operates in; the element says how many they are.
+#[test]
+fn a_station_names_each_of_its_operating_classes_once() {
+    let ghz2_4 = |number, width| Channel::ghz2_4(number, width).unwrap();
+    let ghz5 = |number, width| Channel::ghz5(number, width).unwrap();
+    let channels = [
+        ghz2_4(1, ChannelWidth::Mhz40Above),
+        ghz2_4(1, ChannelWidth::Mhz20),
+        ghz2_4(6, ChannelWidth::Mhz20),
+        ghz5(36, ChannelWidth::Mhz20),
+        ghz2_4(2, ChannelWidth::Mhz40Above),
+    ];
+    let on = ghz2_4(6, ChannelWidth::Mhz20);
+    let classes = SupportedOperatingClasses::new(on, channels);
+    assert_eq!(classes.as_bytes(), [59, 4, 81, 83, 81, 115]);
+    // It knows no channel but the one that it is on.
+    let classes = SupportedOperatingClasses::new(on, []);
+    assert_eq!(classes.as_bytes(), [59, 1, 81]);
+}

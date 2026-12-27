@@ -129,8 +129,7 @@ impl FramePort for Outbox {
         }
         self.raised = Raised::Nothing;
         let mut place = vec![0; LONGEST];
-        if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut place, None))
-        {
+        if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut place)) {
             place.truncate(frame.octets());
             // The host lives as long as its core, and hears every frame.
             let _heard = self.out.send(place);

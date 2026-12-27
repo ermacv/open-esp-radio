@@ -33,6 +33,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         EXTENDED_SUPPORTED_RATES = 50,
         /// Timeout Interval.
         TIMEOUT_INTERVAL = 56,
+        /// Supported Operating Classes.
+        SUPPORTED_OPERATING_CLASSES = 59,
         /// Extended Channel Switch Announcement.
         EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT = 60,
         /// HT Operation.
@@ -41,6 +43,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         SECONDARY_CHANNEL_OFFSET = 62,
         /// Management MIC.
         MANAGEMENT_MIC = 76,
+        /// Extended Capabilities.
+        EXTENDED_CAPABILITIES = 127,
         /// Fine Timing Measurement Parameters.
         FTM_PARAMETERS = 206,
         /// TWT.

@@ -177,7 +177,7 @@ fn the_tim_is_the_canonical_bitmap_of_who_waits_and_what_follows_it_stays() {
 fn a_wpa3_beacon_carries_its_rsne_and_rsnxe_to_the_scan_record() {
     let beacon = written(&bss(&test_elements::WPA3_PERSONAL));
     assert_ne!(beacon[34] & 0x10, 0);
-    let record = parse_management(&beacon).unwrap();
+    let record = parse_management(&beacon, crate::channel::Band::Ghz2_4).unwrap();
     assert!(record.privacy());
     assert_eq!(record.rsn_ie_bytes(), test_elements::WPA3_PERSONAL_RSNE);
     assert_eq!(record.rsnxe_bytes(), test_elements::SAE_H2E_RSNXE);
@@ -188,13 +188,13 @@ fn a_wpa3_beacon_carries_its_rsne_and_rsnxe_to_the_scan_record() {
 #[test]
 fn only_a_beacon_or_a_probe_response_is_a_scan_record() {
     let mut frame = written(&bss(&test_elements::WPA3_PERSONAL));
-    assert!(parse_management(&frame).is_some());
+    assert!(parse_management(&frame, crate::channel::Band::Ghz2_4).is_some());
     // Probe Response, subtype 5.
     frame[0] = 0x50;
-    assert!(parse_management(&frame).is_some());
+    assert!(parse_management(&frame, crate::channel::Band::Ghz2_4).is_some());
     // Probe Request, subtype 4.
     frame[0] = 0x40;
-    assert!(parse_management(&frame).is_none());
+    assert!(parse_management(&frame, crate::channel::Band::Ghz2_4).is_none());
 }
 
 #[test]

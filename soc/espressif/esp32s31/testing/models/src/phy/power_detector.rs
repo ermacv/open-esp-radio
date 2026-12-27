@@ -28,6 +28,9 @@ pub enum Conversion {
     /// From the read that follows this many reads since the trigger; none
     /// started: never.
     After(u32),
+    /// At its first read for the conversions before this one, counted from
+    /// 0, and never from it on.
+    StuckFrom(u32),
     /// Never: every read finds the conversion busy.
     Never,
 }
@@ -168,7 +171,9 @@ impl Sar {
                 let since = self.since_trigger.get();
                 let ready = match (self.script.ready, since) {
                     (Conversion::After(reads), Some(since)) => since >= reads,
-                    (Conversion::After(_), None) | (Conversion::Never, _) => false,
+                    (Conversion::StuckFrom(stuck), Some(_)) => self.conversions.get() <= stuck,
+                    (Conversion::After(_) | Conversion::StuckFrom(_), None)
+                    | (Conversion::Never, _) => false,
                 };
                 self.since_trigger
                     .set(since.map(|reads| reads.saturating_add(1)));

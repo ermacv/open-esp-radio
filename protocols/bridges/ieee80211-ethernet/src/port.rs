@@ -390,7 +390,7 @@ impl<
                 let raised = at(priority).slot(&mut self.raised);
                 *raised = raised.without(this);
             }
-            match write(of, &mut Slot::new(grant.frame(), None)) {
+            match write(of, &mut Slot::new(grant.frame())) {
                 Answer::Unused => self.unused(grant),
                 Answer::Written { frame, more } => {
                     let more = match more {

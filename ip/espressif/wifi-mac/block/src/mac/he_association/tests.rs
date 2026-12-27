@@ -1,18 +1,27 @@
 //! The HE20 association's connection, installation and removal.
 
-use oer_portable_machine_model::Read;
-use oer_portable_machine_model::offset;
+use core::cell::RefCell;
+use std::collections::BTreeMap;
+
+use oer_portable_machine_mmio::hook::Hooked;
+use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write, offset};
+use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{
     MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
     MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
-use crate::mac::MacHeBssColor;
-use crate::mac::tests::{Registers, same, same_answered};
+use crate::mac::tests::{Registers, region, same, same_answered};
+use crate::mac::{Mac, MacHeBssColor};
 use crate::registers::{
+    broadcast_ru_high, broadcast_ru_low, bssid_high,
+    dictionaries::{ErsuAckRate, TriggerBasedTid},
+    ersu_ack_rate, ersu_and_vht_control,
     ersu_and_vht_control::AutoAckAllowErsu,
+    he_buffer_status_control, he_default_control, he_packet_padding, he_rts_control,
     multi_bssid_control::{self, BssColorEnable, PartialBssColorEnable},
+    rx_field_control, rx_power_save_control,
 };
 
 const COLOR: U32<6> = U32::constant::<0x2a>();
@@ -294,23 +303,97 @@ fn a_mac_of_several_bssids_keeps_its_co_hosted_fields() {
     );
 }
 
+/// The four rates of an answer in the extended-range format, each the ordinary one.
+const ORDINARY_ANSWERS: u32 = u32::from_le_bytes([ErsuAckRate::Ordinary as u8; 4]);
+
+/// The words that a station's HE changes, as the MAC's start left them on a board, by their offsets; the
+/// first with a BSSID and its check. The last reads as it was written.
+///
+/// SOURCE(esp32s31): `HW_WIFIMAC_HE_WORDS_OF_THE_START_20261227`; the answers' four rates and the color
+/// bitmap were not read there: the start writes the first ([`crate::Mac::init_he_suffix`]), and a store
+/// alone changes the second.
+const STARTED: [(Offset, u32); 15] = [
+    (offset!(bssid_high::OFFSET), 0x8000_9c79),
+    (offset!(multi_bssid_control::OFFSET), 0x1801_fe00),
+    (offset!(broadcast_ru_low::OFFSET), 0x007f_e800),
+    (offset!(broadcast_ru_high::OFFSET), 0x0080_0800),
+    (offset!(rx_power_save_control::OFFSET), 0x3a06_4000),
+    (offset!(ersu_and_vht_control::OFFSET), 0x1082_3c00),
+    (offset!(he_default_control::OFFSET), 0x3801_0be0),
+    (offset!(he_packet_padding::OFFSET), 0),
+    (offset!(he_buffer_status_control::OFFSET), 0),
+    (offset!(he_rts_control::OFFSET), 0x0002_0000),
+    (
+        offset!(he_rts_control::OFFSET + he_rts_control::STRIDE),
+        0x0002_0000,
+    ),
+    (
+        offset!(he_rts_control::OFFSET + 2 * he_rts_control::STRIDE),
+        0x0002_0000,
+    ),
+    (
+        offset!(he_rts_control::OFFSET + 3 * he_rts_control::STRIDE),
+        0x0002_0000,
+    ),
+    (offset!(ersu_ack_rate::OFFSET), ORDINARY_ANSWERS),
+    (
+        offset!(rx_field_control::OFFSET),
+        rx_field_control::COLOR_BITMAP_CLEAR_MASK,
+    ),
+];
+
+/// A MAC whose words are [`STARTED`]'s until they are written: what each holds now.
+struct Words(RefCell<BTreeMap<Offset, u32>>);
+
+impl Answers for Words {
+    fn written(&self, write: &Write) {
+        self.0.borrow_mut().insert(write.offset, write.word);
+    }
+
+    fn answer(&self, read: &Read) -> u32 {
+        let words = self.0.borrow();
+        *words
+            .get(&read.offset)
+            .expect("a word that the start is known to leave")
+    }
+}
+
+/// Whatever of an association the MAC was told, the removal leaves each word as the start did: one that
+/// is not among them fails by its first read.
 #[test]
-fn a_removal_ends_the_bssid_s_match_and_the_color() {
-    same(
-        |mac| mac.clear_he_association(),
-        |mac| {
-            mac.he_init_suffix.modify_multi_bssid_control(|w| {
-                w.clear_he_bssid_enable();
-            });
-            bitmap_cleared(mac);
-            colored(
-                mac,
-                BssColorEnable::Disabled,
-                U32::ZERO,
-                PartialBssColorEnable::Disabled,
-            );
+fn a_removal_leaves_what_the_start_left() {
+    let connected = |mac: &mut Mac<Hooked<'_, JournalLog<Words, Unmarked>>>| {
+        mac.connect_he_bss(
+            MacHeBssColor::from_bits(COLOR),
+            BssColorEnable::Enabled,
+            PartialBssColorEnable::Disabled,
+        );
+    };
+    let several = MacHeAssociation {
+        peer: MacHePeerConfig {
+            max_co_hosted_bssid_indicator: Some(Index::constant::<3>()),
+            extended_range_single_user: AutoAckAllowErsu::Disallowed,
+            ..association().peer
         },
-    );
+        ..association()
+    };
+    let none: Option<MacHeAssociation> = None;
+    for installed in [none, Some(association()), Some(several)] {
+        let started = BTreeMap::from(STARTED);
+        let mut log = JournalLog::new(Words(RefCell::new(started.clone())));
+        let memory = log.block(region(), 0);
+        let mut mac = Mac::hooked(&log, memory);
+        connected(&mut mac);
+        if let Some(association) = installed {
+            mac.install_he_association(association);
+            for tid in Index::every() {
+                mac.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);
+            }
+        }
+        assert_ne!(*log.answers().0.borrow(), started, "{installed:?}");
+        mac.clear_he_association();
+        assert_eq!(*log.answers().0.borrow(), started, "{installed:?}");
+    }
 }
 
 /// Each constellation has its own, the lowest first.

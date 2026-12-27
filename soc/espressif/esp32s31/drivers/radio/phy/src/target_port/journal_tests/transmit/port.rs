@@ -528,7 +528,7 @@ fn the_level_sets_the_fields_and_writes_them_back() {
         assert_eq!(difference, None, "{ready:?}");
         let (result, record) = wrapped.expect("the level ran");
         match ready {
-            Conversion::Never => {
+            Conversion::StuckFrom(_) | Conversion::Never => {
                 assert_eq!(result, Err(PhyFault));
                 assert_eq!(
                     record.last_cause(),

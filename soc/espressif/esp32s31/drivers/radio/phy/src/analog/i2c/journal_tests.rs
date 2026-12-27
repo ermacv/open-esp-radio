@@ -1085,6 +1085,44 @@ fn the_sdm_poll_samples_until_stable_and_goes_on_without_it() {
     }
 }
 
+/// The whole opening's steps: the registers before the delay, 100 µs, the power, and only then the
+/// SDM's sample.
+///
+/// SOURCE: `libphy.a[phy_reg.o]::phy_open_i2c_xpd_new`.
+#[test]
+fn the_opening_powers_the_supply_after_its_delay_and_before_its_sample() {
+    same_order(
+        || {
+            devices(
+                HostScript::Idle(HostIdle::AtFirstRead),
+                sdm(Lock::After(micros(0))),
+            )
+        },
+        |timer, hardware| {
+            let mut record = PhyRecord::CLEAN;
+            assert_eq!(
+                run(open_i2c_xpd::<_>(
+                    timer,
+                    hardware,
+                    &mut record,
+                    WaitSite::ColdOpenI2c
+                )),
+                Ok(SdmStability::Stable)
+            );
+        },
+        |counter, hardware| {
+            super::configure_open_i2c_pre_delay(hardware);
+            wait(counter, 100);
+            super::configure_open_i2c_power(hardware);
+            read_byte(
+                counter,
+                hardware,
+                analog_i2c::sdm::update_enable::UPDATE_ENABLE.address(),
+            );
+        },
+    );
+}
+
 #[test]
 fn a_poll_that_never_sees_the_sdm_tries_at_least_the_vendor_s_time() {
     // `phy_wait_i2c_sdm_stable` gives up past 9 999 µs.

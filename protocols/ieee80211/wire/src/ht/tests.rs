@@ -269,3 +269,43 @@ fn a_peer_s_ht_capability_bits_each_answer_alone() {
     assert!(!peer([0x40, 0]).supports_short_guard_interval(ChannelWidth::Mhz40Above));
     assert!(!peer([0x02, 0]).supports_short_guard_interval(ChannelWidth::Mhz40Below));
 }
+
+/// The two bits of 40 MHz beside others are said in the 2.4 GHz band alone.
+#[test]
+fn the_bits_of_the_2_4_ghz_band_are_not_said_at_5_ghz() {
+    let info = HtCapabilityInfo::from_bytes([0; 2])
+        .with_dsss_cck_40(true)
+        .with_forty_mhz_intolerant(true);
+    let says = |channel| {
+        let element = ht_capability_ie(HtLocalCapabilities::new(info, 3, 0xff, 1), channel);
+        let info = HtCapabilityInfo::from_bytes([element[2], element[3]]);
+        (info.dsss_cck_40(), info.forty_mhz_intolerant())
+    };
+    let twenty = ChannelWidth::Mhz20;
+    assert_eq!(says(Channel::ghz2_4(6, twenty).unwrap()), (true, true));
+    assert_eq!(says(Channel::ghz5(36, twenty).unwrap()), (false, false));
+}
+
+/// An HT station of a BSS has each of its basic MCSs; one that no station of ours can name is not had,
+/// and a reserved bit says nothing.
+#[test]
+fn a_basic_mcs_set_is_within_what_a_station_has() {
+    let set = |bits: &[usize]| {
+        let mut operation = [0; HT_OPERATION_IE_LEN];
+        operation[..2].copy_from_slice(&[61, 22]);
+        for bit in bits {
+            operation[8 + bit / 8] |= 1 << (bit % 8);
+        }
+        BasicHtMcsSet::of(&operation)
+    };
+    let one_stream = |mcs: HtMcs| mcs.index() <= 7;
+    assert!(set(&[]).is_within(|_| false));
+    assert!(set(&[0, 7]).is_within(one_stream));
+    assert!(!set(&[0, 7]).is_within(|mcs| mcs.index() < 7));
+    for other in [8, 31, 32, 33, 76] {
+        assert!(!set(&[0, other]).is_within(one_stream), "{other}");
+    }
+    assert!(set(&[31]).is_within(|_| true));
+    assert!(!set(&[32]).is_within(|_| true));
+    assert!(set(&[0, 77, 79]).is_within(one_stream));
+}

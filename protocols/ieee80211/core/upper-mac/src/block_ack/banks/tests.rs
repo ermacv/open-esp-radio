@@ -91,7 +91,8 @@ enum Call {
         window: u16,
         start: u16,
     },
-    Remove(u8),
+    /// The slot, and the traffic identifier that its agreement was added with.
+    Remove(u8, u8),
 }
 
 /// The port's calls.
@@ -148,7 +149,8 @@ impl<'id> LinkCommands<'id> for Recording {
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _: Sealed, agreement: &Agreement<'id, I>) {
-        self.0.push(Call::Remove(agreement.at().number()));
+        self.0
+            .push(Call::Remove(agreement.at().number(), agreement.tid().get()));
     }
 }
 
@@ -530,7 +532,7 @@ fn inactivity_ends_the_agreement_with_a_delba_and_returns_its_slot() {
     assert_eq!(bench.tick(), []);
     bench.at += 1;
     assert_eq!(bench.tick(), [2]);
-    assert_eq!(bench.port.0.last(), Some(&Call::Remove(0)));
+    assert_eq!(bench.port.0.last(), Some(&Call::Remove(0, 2)));
     assert_eq!(bench.replies(2), [(2, Said::Delba)]);
     assert!(bench.store.orders(lane(1, 0)), "the other runs on");
 }
@@ -632,7 +634,7 @@ fn a_peers_end_is_its_own() {
         );
     }
     bench.end(0);
-    assert_eq!(bench.port.0[3..], [Call::Remove(0), Call::Remove(2)]);
+    assert_eq!(bench.port.0[3..], [Call::Remove(0, 0), Call::Remove(2, 5)]);
     assert_eq!(bench.ready(), [(0, 101), (0, 106)]);
     assert_eq!(bench.replies(0), []);
     assert_eq!(bench.replies(1), [(9, Said::Declined(6))]);
@@ -847,7 +849,7 @@ fn a_request_with_another_dialog_replaces_its_lanes_agreement() {
     let _ = bench.offer(client(0), asks(6, 0, 4, 0));
     assert_eq!(
         bench.port.0,
-        [add(0, 0, 0, 8), Call::Remove(0), add(0, 0, 0, 4)]
+        [add(0, 0, 0, 8), Call::Remove(0, 0), add(0, 0, 0, 4)]
     );
     assert_eq!(bench.replies(0), [(0, Said::Accepted(6))]);
     assert_eq!(bench.ready(), [(0, 101)], "what the last one retained");
@@ -913,7 +915,7 @@ fn a_peers_delba_ends_its_agreement_and_an_unsent_acceptance() {
         bench.offer(client(0), delba(0, Originator)),
         RxReplyOwed::Nothing
     );
-    assert_eq!(bench.port.0, [add(0, 0, 0, 8), Call::Remove(0)]);
+    assert_eq!(bench.port.0, [add(0, 0, 0, 8), Call::Remove(0, 0)]);
     assert_eq!(bench.replies(0), []);
     bench.agreed(0, 0);
     let _ = bench.offer(client(0), asks(5, 0, 4, 0));
@@ -1252,7 +1254,7 @@ fn the_reunion_ends_each_running_agreement_and_takes_every_slot() {
     assert_eq!(slots.map(|slot| slot.at().number()), [0, 1]);
     let frames: Vec<_> = frames.into_iter().flatten().collect();
     assert_eq!(frames, [Frame { of: 0, number: 101 }]);
-    assert_eq!(bench.port.0, [add(0, 0, 0, 8), Call::Remove(0)]);
+    assert_eq!(bench.port.0, [add(0, 0, 0, 8), Call::Remove(0, 0)]);
 }
 
 /// At the radio's stop every bank rests free in place: a running agreement
@@ -1328,7 +1330,7 @@ fn a_wrong_window_begins_anew_at_its_peers_newest_frame() {
     assert_eq!(bench.arrive(0, 0, 101, Free, NEWEST), Went::Retained);
     assert_eq!(
         bench.port.0,
-        [Call::Remove(0), added_at(0, 0, 0, 8, 101)],
+        [Call::Remove(0, 0), added_at(0, 0, 0, 8, 101)],
         "the port's window goes with it"
     );
     assert_eq!(bench.ready(), [(0, 2002), (0, 101)]);

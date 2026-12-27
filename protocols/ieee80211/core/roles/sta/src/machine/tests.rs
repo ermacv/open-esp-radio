@@ -434,6 +434,7 @@ impl EventSink<StaEvent> for Losses {
             StaEvent::RsnInputDropped(_) => self.rsn += 1,
             StaEvent::ScanBssObserved(outcome) => self.scan = Some(outcome),
             StaEvent::ConnectStep { step, channel, .. } => {
+                let channel = channel.map(Channel::number);
                 if self.steps.last() != Some(&(step, channel)) {
                     self.steps.push((step, channel));
                 }
@@ -1859,7 +1860,7 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
                             .unwrap()
                     )
                     .unwrap(),
-                    channel: 6,
+                    channel: channel(6).channel(),
                     phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                 }),
             ]
@@ -2064,7 +2065,7 @@ fn a_connect_reports_each_step_and_what_its_scan_heard() {
                     own: true,
                     frame: crate::events::ScanFrame::Beacon,
                     addressing: crate::events::Addressing::Overheard,
-                    rssi: Some(-40),
+                    rssi: Some(Dbm::new(-40)),
                 }
             ))
         );
@@ -2479,7 +2480,7 @@ fn scan_without_a_ds_element_uses_the_received_channel_configuration() {
             .observations()
             .find(|observation| observation.record.bssid.get() == Eui48::new(other_bssid))
             .unwrap();
-        assert_eq!(observation.channel, received_channel);
+        assert_eq!(observation.channel, channel(received_channel).channel());
     }
     installed(|mint| {
         let mut world = World::new(mint, 3);
@@ -2821,7 +2822,7 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                                 .unwrap()
                         )
                         .unwrap(),
-                        channel: 6,
+                        channel: channel(6).channel(),
                         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                     }),
                 ]
@@ -4024,6 +4025,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                     4 => context
                         .encode_probe(
                             Asks::Everybody(channel(1).active().unwrap()),
+                            None,
                             GOING.1,
                             TxPurpose::Probe,
                         )
@@ -4939,6 +4941,7 @@ fn ht_access_point(operation_width: Option<ChannelWidth>) -> ScanRecord {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        crate::scan::tests::INTERVAL,
     );
     if let Some(width) = operation_width {
         let channel = Channel::ghz2_4(13, width).unwrap();
@@ -5004,6 +5007,53 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     assert_eq!(
         decided(&ht40, &empty, &[below]),
         Ok((scanned, PhyMode::NON_HT))
+    );
+}
+
+/// The elements of the last of `frames` that has the first octet `kind`, from its `fixed` octets on.
+fn elements(frames: &[Vec<u8>], kind: u8, fixed: usize) -> Vec<(u8, Vec<u8>)> {
+    let frame = frames.iter().rev().find(|frame| frame[0] == kind).unwrap();
+    let mut rest = &frame[fixed..];
+    let mut elements = Vec::new();
+    while let [id, length, ..] = *rest {
+        let (element, behind) = rest.split_at(2 + usize::from(length));
+        elements.push((id, element[2..].to_vec()));
+        rest = behind;
+    }
+    elements
+}
+
+/// Where the basic HT rates of the network are not the station's, it is no HT station there: it joins as
+/// a non-HT one where its request admits that, and not at all where it does not.
+#[test]
+fn an_ht_join_needs_the_basic_ht_rates_of_the_network() {
+    use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
+    let scanned = wide(13, ChannelWidth::Mhz20);
+    let below = wide(13, ChannelWidth::Mhz40Below);
+    let decided = |formats, basic: [u8; 2]| {
+        let mut offered = ht_access_point(Some(ChannelWidth::Mhz40Below));
+        let mut operation = *offered.ht_operation_ie_bytes().unwrap();
+        operation[8..10].copy_from_slice(&basic);
+        offered.set_ht_operation_ie(Some(operation));
+        negotiate(
+            &request::<WideCaps>(formats, Width::Mhz40),
+            test_he_power(),
+            &offered,
+            &[below],
+            scanned,
+        )
+        .map(|(channel, phy)| (channel, phy.mode()))
+    };
+    let ht40 = Ok((below, PhyMode::ht(Width::Mhz40)));
+    assert_eq!(decided(PHY_NON_HT_AND_HT, [0xff, 0]), ht40);
+    // MCS 8 takes two streams.
+    assert_eq!(
+        decided(PHY_NON_HT_AND_HT, [0x01, 0x01]),
+        Ok((scanned, PhyMode::NON_HT))
+    );
+    assert_eq!(
+        decided(PHY_HT, [0x01, 0x01]),
+        Err(NotNegotiated::NoAdmittedFormat)
     );
 }
 

@@ -3,13 +3,17 @@
 
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
+    Channel, Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
 };
-use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, NegotiatedPhy, PeerFormat};
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::{
+    HePeer, NegotiatedPhy, PeerFormat, PhyMode,
+};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     BasicRates, BssProtection, TxopRtsThreshold,
 };
-use oer_protocols_ieee80211_wire::phy::PhyRate;
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtRate, LegacyRate, PhyRate, PpduBandwidth,
+};
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 /// Whether `access_point` offers HE as a station needs it: HE Capabilities with
@@ -142,6 +146,40 @@ impl<K> StaPhyRequest<K> {
     }
 }
 
+impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
+    /// The width that it asks HT at.
+    const fn ht_width(self) -> Width {
+        match self.widest {
+            Width::Mhz40 if K::CAPS.formats.ht.includes(Width::Mhz40.set()) => Width::Mhz40,
+            _ => Width::Mhz20,
+        }
+    }
+
+    /// Those of `wide` that a join under it may take.
+    pub(crate) fn wide<C>(self, wide: &[C]) -> &[C] {
+        match self.ht_width() {
+            Width::Mhz40 if self.formats.includes(PhyFormat::Ht.set()) => wide,
+            _ => &[],
+        }
+    }
+
+    /// The most that a station under it is before it has a network, `wide` its 40 MHz channels: what
+    /// it says of itself to whoever it asks.
+    pub(crate) fn unassociated<C>(self, wide: &[C]) -> PhyMode {
+        if self.formats.contains(PhyFormat::Ht) {
+            PhyMode::ht(if self.wide(wide).is_empty() {
+                Width::Mhz20
+            } else {
+                Width::Mhz40
+            })
+        } else if self.formats.contains(PhyFormat::He) {
+            PhyMode::HE
+        } else {
+            PhyMode::NON_HT
+        }
+    }
+}
+
 /// The PHY and channel a join of `access_point`, scanned on `scanned`,
 /// takes under `request`, decided from its scan record before any frame.
 ///
@@ -152,7 +190,14 @@ impl<K> StaPhyRequest<K> {
 /// and whose secondary the access point's HT elements name, when the
 /// request's widest width and the widths HT is offered at allow it, else
 /// at 20 MHz; else non-HT where the request admits it. An HT Capabilities element
-/// that does not parse, or names no one-stream MCS, is none.
+/// that does not parse, or names no one-stream MCS, is none. Where the BSS's Basic HT-MCS Set names
+/// one that the station's port does not send, the station is no HT station there, and no HE one
+/// (IEEE Std 802.11-2024, 6.5.4.2.4), and joins at 40 MHz only with each of them at that width
+/// (11.15.2).
+///
+/// A station that sends at 40 MHz in the 2.4 GHz band has to have a means of noticing devices that are
+/// not IEEE 802.11 (11.15.4.1). The port's carrier sense is that means: it holds the channel busy by
+/// the energy on it, whoever sends.
 ///
 /// # Errors
 ///
@@ -166,7 +211,17 @@ pub fn negotiate<C: InstanceChannel>(
 ) -> Result<(C, NegotiatedPhy), NotNegotiated> {
     let formats = request.formats();
     let peer = access_point.ht_peer_capabilities();
-    if formats.contains(PhyFormat::He) && he_offered(access_point) {
+    let basic = access_point.basic_ht_mcs();
+    let has_basic = |on: Channel, bandwidth| {
+        basic.is_none_or(|basic| {
+            basic.is_within(|mcs| {
+                HtRate::new(mcs, bandwidth, HtGuardInterval::Normal)
+                    .is_some_and(|rate| C::Caps::CAPS.supports_rate(PhyRate::Ht(rate), on))
+            })
+        })
+    };
+    let is_ht = has_basic(scanned.channel(), PpduBandwidth::Mhz20);
+    if formats.contains(PhyFormat::He) && is_ht && he_offered(access_point) {
         return Ok((
             scanned,
             NegotiatedPhy::He {
@@ -177,16 +232,15 @@ pub fn negotiate<C: InstanceChannel>(
         ));
     }
     if formats.contains(PhyFormat::Ht)
+        && is_ht
         && let Some(peer) = peer
     {
         let primary = scanned.channel();
-        let wide = (request.widest == Width::Mhz40
-            && C::Caps::CAPS.formats.ht.contains(Width::Mhz40))
-        .then(|| access_point.wide_channel(primary))
-        .flatten()
-        .and_then(|operates| {
-            let mut wide = wide.iter().copied();
-            wide.find(|channel| channel.channel() == operates)
+        let wide = access_point.wide_channel(primary).and_then(|operates| {
+            let mut wide = request.wide(wide).iter().copied();
+            wide.find(|channel| {
+                channel.channel() == operates && has_basic(operates, PpduBandwidth::Mhz40)
+            })
         });
         return Ok(match wide {
             Some(channel) => (
@@ -252,7 +306,7 @@ pub struct StaAssociatedPeer {
     /// in a BSS without WMM.
     pub edca: oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet,
     /// How far its beacons are apart, as the scan found them; the last of them says it anew.
-    pub beacons: oer_protocols_ieee80211_wire::tsf::TimeUnits,
+    pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
 }
 
 /// Why the associated peer could not be derived.
@@ -387,7 +441,16 @@ impl StaAssociatedPeer {
             None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
             None => WmmParameterSet::WMM_DEFAULT,
         };
-        let sent = |rate| C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel());
+        // In a 40 MHz BSS DSSS and CCK go only where its access point allows them
+        // (IEEE Std 802.11-2024, 11.15.8).
+        let ofdm_alone = matches!(
+            phy,
+            NegotiatedPhy::Ht { width: Width::Mhz40, peer } if !peer.allows_dsss_cck_in_40_mhz()
+        );
+        let sent = |rate: LegacyRate| {
+            (rate.is_ofdm() || !ofdm_alone)
+                && C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel())
+        };
         Ok(Self {
             format,
             beacons: access_point.beacon_interval,

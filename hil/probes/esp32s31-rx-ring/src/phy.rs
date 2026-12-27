@@ -215,7 +215,6 @@ const fn site_of(site: WaitSite) -> service::WaitSite {
         WaitSite::WakePbusClear => S::WakePbusClear,
         WaitSite::TrackingPbusClear => S::TrackingPbusClear,
         WaitSite::ColdPbusClear => S::ColdPbusClear,
-        WaitSite::ColdForceTest => S::ColdForceTest,
         WaitSite::RxGain => S::RxGain,
         WaitSite::RxSaturation => S::RxSaturation,
         WaitSite::RxIqGain => S::RxIqGain,

@@ -159,3 +159,26 @@ fn a_wide_channel_carries_its_primary_alone() {
     assert!(there.carries(there));
     assert!(!there.carries(on(6, ChannelWidth::Mhz20)));
 }
+
+/// Every channel's primary one is itself at 20 MHz.
+#[test]
+fn a_channels_primary_is_its_number_at_20_mhz() {
+    let widths = [
+        ChannelWidth::Mhz20,
+        ChannelWidth::Mhz40Above,
+        ChannelWidth::Mhz40Below,
+    ];
+    let mut channels = 0;
+    for band in [Band::Ghz2_4, Band::Ghz5] {
+        for (number, width) in (0..=u8::MAX).flat_map(|number| widths.map(|width| (number, width)))
+        {
+            let Ok(channel) = Channel::new(band, number, width) else {
+                continue;
+            };
+            channels += 1;
+            let twenty = Channel::new(band, number, ChannelWidth::Mhz20).unwrap();
+            assert_eq!(channel.primary(), twenty);
+        }
+    }
+    assert!(channels > 28 + 25);
+}

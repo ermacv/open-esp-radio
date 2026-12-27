@@ -22,9 +22,12 @@
 //! station the ordinary bank whole, since the access point has a bank of its own.
 
 use oer_ip_espressif_wifi_mac_block::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacRxAgreementIndex,
+    MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher, MacRxAgreementIndex,
     MacRxAgreementWindow,
-    registers::{dictionaries::SppAmsdu, entry_peer_control},
+    registers::{
+        dictionaries::{SppAmsdu, TriggerBasedTid},
+        entry_peer_control,
+    },
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{Length, bits::U32};
@@ -35,6 +38,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Receives, RxCryptoStatus, RxHead, RxHeader, StationReceive, SupportedBlockAck, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
@@ -494,7 +498,15 @@ impl LinkWrites {
 /// The window that it begins with is the MAC's from here on, in either bank: it moves with the frames
 /// and with a BlockAckReq, whose BlockAck says so, and asks no write for it.
 ///
-/// SOURCE(esp32s31): HW_WIFIMAC_RX_AGREEMENT_MOVES_WITH_A_REQUEST_20261225.
+/// A station's MAC counts the traffic identifier from here on, behind the entry, so that it answers an
+/// MU-BAR for it: the Trigger asks the recipient for its BlockAck, and the recipient shall answer
+/// (IEEE Std 802.11-2024, 26.4.5). The vendor counts an identifier for the agreement by which the
+/// station transmits, on an HE link alone. A station joined by HT has no identifier of its own in the
+/// MAC and answers no Trigger with it either, so the link is not asked. An access point asks and is
+/// not asked.
+///
+/// SOURCE(esp32s31): HW_WIFIMAC_RX_AGREEMENT_MOVES_WITH_A_REQUEST_20261225;
+/// HW_WIFIMAC_TRIGGER_ANSWERS_20261224; HW_WIFIMAC_TRIGGER_TID_OF_HT_IS_SILENT_20261227.
 pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
     mac: &mut WifiMacHal<'_, M>,
     role: VifRole,
@@ -503,6 +515,7 @@ pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
 ) {
     let (peer, tid, start, _) = agreement.get();
     let peer = peer.get().octets();
+    let counted = counted(tid);
     let tid = U32::field::<0>(u32::from(tid.get()));
     let start = U32::field::<0>(u32::from(start.get()));
     let at: MacRxAgreementIndex = at.of();
@@ -510,6 +523,7 @@ pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
     match role {
         VifRole::Station => {
             mac.program_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW);
+            mac.set_he_trigger_based_tid(counted, TriggerBasedTid::Enabled);
         }
         VifRole::AccessPoint => {
             mac.program_extra_softap_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW)
@@ -517,11 +531,25 @@ pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
     }
 }
 
-/// End the agreement at the place `at` of the interface of `role`.
-pub fn end_agreement<M: MacPlacement>(mac: &mut WifiMacHal<'_, M>, role: VifRole, at: AgreementAt) {
+/// An agreement's traffic identifier among the MAC's eight, which are all that it has agreements for.
+fn counted(tid: Tid) -> MacHeTid {
+    MacHeTid::residue(usize::from(tid.get()))
+}
+
+/// End the agreement of `tid` at the place `at` of the interface of `role`: a station's MAC counts the
+/// identifier no more, then the entry goes.
+pub fn end_agreement<M: MacPlacement>(
+    mac: &mut WifiMacHal<'_, M>,
+    role: VifRole,
+    at: AgreementAt,
+    tid: Tid,
+) {
     let at: MacRxAgreementIndex = at.of();
     match role {
-        VifRole::Station => mac.delete_rx_block_ack_entry(at),
+        VifRole::Station => {
+            mac.set_he_trigger_based_tid(counted(tid), TriggerBasedTid::Disabled);
+            mac.delete_rx_block_ack_entry(at);
+        }
         VifRole::AccessPoint => mac.delete_extra_softap_rx_block_ack_entry(at),
     }
 }

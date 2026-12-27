@@ -269,11 +269,9 @@ code of all its instances together and their number, the largest first. What the
 compiler inlined is in its caller's.
 
 **One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
-size above the stack policy's `max_copy_bytes` (1024), in any function a root
+size above the stack policy's `max_copy_bytes` (512), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
-its roots. So is one above `max_interrupt_copy_bytes` (512) in a function that a
-hart's interrupt stack reaches, a level's task, a handler or the exception: its
-temporary lies in SRAM for good. The
+its roots. The
 machine code is where every move of a state shows, in a generic function of a
 library as in the image's own, and those LLVM adds. The limit tells a state from
 data by size: a frame, the largest datum an image copies, has a length that is known

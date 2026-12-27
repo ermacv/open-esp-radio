@@ -15,7 +15,7 @@ type Log = JournalLog<Answer, Unmarked>;
 /// The MAC over a test's journal.
 pub(super) type Registers<'l> = Mac<Hooked<'l, Log>>;
 
-fn region() -> Region {
+pub(super) fn region() -> Region {
     Region::new("WIFI_MAC", Address::new(0x1000), registers::SIZE).expect("the block's region")
 }
 

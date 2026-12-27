@@ -7782,6 +7782,12 @@ code = "c715fc318c29b8097c9967ddc4711f62161f7197743aae2f0ad02d2d19275722"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_linear_to_db"
+code = "9c8c03cb19e978d625a59c6e4cb644ca728d2dd6942d0c7b5da7dd7d87cf623c"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_lltf_mask_en"
 code = "b6fb3c065fc215d92783306c423179e44b361b1d9e4382fcdfa3b93d7ece2938"
 

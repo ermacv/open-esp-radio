@@ -99,6 +99,21 @@ impl<P: Placement> Mac<P> {
         });
     }
 
+    /// No identifier's frames counted, as after the MAC's start.
+    pub(super) fn clear_he_trigger_based_tids(&mut self) {
+        let none = TriggerBasedTid::Disabled;
+        self.he_buffer_status.modify_he_buffer_status_control(|w| {
+            w.set_trigger_based_tid_0_enabled(none);
+            w.set_trigger_based_tid_1_enabled(none);
+            w.set_trigger_based_tid_2_enabled(none);
+            w.set_trigger_based_tid_3_enabled(none);
+            w.set_trigger_based_tid_4_enabled(none);
+            w.set_trigger_based_tid_5_enabled(none);
+            w.set_trigger_based_tid_6_enabled(none);
+            w.set_trigger_based_tid_7_enabled(none);
+        });
+    }
+
     /// Whether an answer to a Trigger minds the channel's state and the NAV.
     ///
     /// SOURCE(esp32s31): complete pinned

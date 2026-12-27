@@ -4,7 +4,7 @@
 //! per second per destination.
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::serial::Serial;
@@ -33,7 +33,7 @@ pub(crate) enum Entry {
     },
     Known {
         address: Ipv4Address,
-        hardware: Eui48,
+        hardware: IndividualAddress,
         expires: Instant,
     },
 }
@@ -73,7 +73,7 @@ const EXHAUSTED: u32 = u32::MAX;
 /// its entry expires, as long as no known entry changed meanwhile.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Found {
-    pub(crate) hardware: Eui48,
+    pub(crate) hardware: IndividualAddress,
     known: u32,
     expires: Instant,
 }
@@ -136,7 +136,7 @@ impl<const N: usize> Neighbors<N> {
     }
 
     /// Where `address` is, while that is known.
-    pub(crate) fn hardware(&self, now: Instant, address: Ipv4Address) -> Option<Eui48> {
+    pub(crate) fn hardware(&self, now: Instant, address: Ipv4Address) -> Option<IndividualAddress> {
         self.find(now, address).map(|found| found.hardware)
     }
 
@@ -344,7 +344,7 @@ impl<const N: usize> Neighbors<N> {
         &mut self,
         now: Instant,
         address: Ipv4Address,
-        hardware: Eui48,
+        hardware: IndividualAddress,
         target: ArpTarget,
     ) -> Learned {
         let known = Entry::Known {
@@ -505,10 +505,15 @@ impl<const N: usize> Neighbors<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_protocols_ieee802_wire::Eui48;
 
     const PEER: [u8; 4] = [192, 0, 2, 2];
     const FIRST: [u8; 6] = [2, 0, 0, 0, 0, 2];
     const MOVED: [u8; 6] = [2, 0, 0, 0, 0, 3];
+
+    fn station(octets: [u8; 6]) -> IndividualAddress {
+        IndividualAddress::for_interface(Eui48::new(octets)).unwrap()
+    }
 
     fn at(seconds: u64) -> Instant {
         Instant::from_micros(seconds * 1_000_000)
@@ -521,11 +526,11 @@ mod tests {
         let (peer, other) = (Ipv4Address::new(PEER), Ipv4Address::new([192, 0, 2, 3]));
         let mut table = Neighbors::<2>::new();
         for (address, hardware) in [(peer, FIRST), (other, MOVED)] {
-            let learned = table.learn(at(0), address, Eui48::new(hardware), ArpTarget::Us);
+            let learned = table.learn(at(0), address, station(hardware), ArpTarget::Us);
             assert_eq!(learned, Learned::Neighbor);
         }
         // The first is heard again, so the second expires alone.
-        table.learn(at(30), peer, Eui48::new(FIRST), ArpTarget::Us);
+        table.learn(at(30), peer, station(FIRST), ArpTarget::Us);
         let now = at(60);
         let mut expired = table.expired(now).into_iter().flatten();
         let entry = expired.next().unwrap();
@@ -543,12 +548,7 @@ mod tests {
     fn a_finding_never_holds_again_once_the_count_is_exhausted() {
         let mut table = Neighbors::<2>::new();
         assert_eq!(
-            table.learn(
-                at(0),
-                Ipv4Address::new(PEER),
-                Eui48::new(FIRST),
-                ArpTarget::Us
-            ),
+            table.learn(at(0), Ipv4Address::new(PEER), station(FIRST), ArpTarget::Us),
             Learned::Neighbor
         );
         table.known = 0;
@@ -556,21 +556,11 @@ mod tests {
         assert!(table.holds_still(&found.holds(), at(1)));
         table.known = EXHAUSTED - 1;
         assert_eq!(
-            table.learn(
-                at(1),
-                Ipv4Address::new(PEER),
-                Eui48::new(MOVED),
-                ArpTarget::Us
-            ),
+            table.learn(at(1), Ipv4Address::new(PEER), station(MOVED), ArpTarget::Us),
             Learned::Neighbor
         );
         assert_eq!(
-            table.learn(
-                at(1),
-                Ipv4Address::new(PEER),
-                Eui48::new(MOVED),
-                ArpTarget::Us
-            ),
+            table.learn(at(1), Ipv4Address::new(PEER), station(MOVED), ArpTarget::Us),
             Learned::Neighbor,
             "a write past the end"
         );
@@ -580,7 +570,7 @@ mod tests {
         );
         assert_eq!(
             table.hardware(at(1), Ipv4Address::new(PEER)),
-            Some(Eui48::new(MOVED))
+            Some(station(MOVED))
         );
         assert_eq!(table.known, EXHAUSTED, "the count stays at its end");
     }
@@ -592,16 +582,11 @@ mod tests {
         let mut table = Neighbors::<2>::new();
         table.known = EXHAUSTED;
         assert_eq!(
-            table.learn(
-                at(0),
-                Ipv4Address::new(PEER),
-                Eui48::new(FIRST),
-                ArpTarget::Us
-            ),
+            table.learn(at(0), Ipv4Address::new(PEER), station(FIRST), ArpTarget::Us),
             Learned::Neighbor
         );
         let found = table.find(at(1), Ipv4Address::new(PEER)).unwrap();
-        assert_eq!(found.hardware, Eui48::new(FIRST));
+        assert_eq!(found.hardware, station(FIRST));
         assert!(!table.holds_still(&found.holds(), at(1)));
     }
 }

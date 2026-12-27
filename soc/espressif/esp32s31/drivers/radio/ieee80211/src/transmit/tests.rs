@@ -565,7 +565,11 @@ fn an_acked_single_is_delivered_once_at_its_publications_rate_and_frees_its_queu
         };
         assert_eq!(rate, Some(PhyRate::Legacy(LegacyRate::Ofdm6M)));
         assert!(matches!(response, SingleResponse::Ack(_)));
-        assert_eq!(bench.queues.is(MODEL_QUEUE), QueueIs::Idle, "detached");
+        assert_eq!(
+            bench.queues.is(MODEL_QUEUE),
+            QueueIs::Idle,
+            "its completion taken"
+        );
         assert_eq!(bench.air_is(QUEUE), AirIs::Free);
         assert_eq!(bench.raised.0, 0);
     });
@@ -819,16 +823,11 @@ fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
         assert_eq!(bench.end(), Ending::Unsettled);
         assert_eq!(bench.air.anomaly().unwrap().queue, QUEUE);
         bench.queues.take_on_air(MacTxQueueIndex::One);
-        bench.queues.end(MacTxQueueIndex::One);
-        bench.queues.stick(MacTxQueueIndex::One);
+        bench
+            .queues
+            .end_with(MacTxQueueIndex::One, refused.0, refused.1);
         assert_eq!(bench.end(), Ending::Unsettled);
-        assert_eq!(
-            bench.air.anomaly(),
-            Some(TxAnomalyRecord {
-                queue: second,
-                observed: TxAnomaly::DetachStuck,
-            })
-        );
+        assert_eq!(bench.air.anomaly().unwrap().queue, second);
         assert_eq!(bench.end(), Ending::Nothing, "the first is still held");
         assert_eq!(bench.raised.0, 2, "one indication each");
     });
@@ -994,7 +993,7 @@ fn a_chain_on_the_air_without_an_end_stops_the_radio() {
 }
 
 #[test]
-fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
+fn a_queue_is_disabled_by_its_abort_and_not_behind_a_completion() {
     bench!(|bench| {
         bench.send::<Station>(QUEUE, FIRST, None, ACKED, 4);
         let before = bench.queues.disables(MODEL_QUEUE);
@@ -1006,15 +1005,15 @@ fn a_timed_out_chain_settles_without_a_detach_after_its_abort() {
         assert_eq!(
             bench.queues.disables(MODEL_QUEUE) - before,
             1,
-            "the abort's disable alone: the settlement detaches nothing"
+            "the abort's disable alone"
         );
-        // A completed chain is detached at its settlement: one disable.
+        // The MAC ends a completed chain itself: no write of the queue's control.
         bench.send::<Station>(QUEUE, FIRST, None, ACKED, 5);
         let before = bench.queues.disables(MODEL_QUEUE);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end(MODEL_QUEUE);
         assert!(matches!(bench.end(), Ending::Settled(5, _)));
-        assert_eq!(bench.queues.disables(MODEL_QUEUE) - before, 1, "the detach");
+        assert_eq!(bench.queues.disables(MODEL_QUEUE) - before, 0);
     });
 }
 
@@ -1032,34 +1031,6 @@ fn a_timeout_edge_once_the_air_took_the_chain_leaves_it_to_its_completion() {
             panic!("its completion ends it")
         };
         assert!(is_acked(outcome));
-    });
-}
-
-#[test]
-fn a_detach_that_leaves_the_queue_enabled_raises_one_indication_and_holds_the_chain() {
-    bench!(|bench| {
-        bench.send::<Station>(QUEUE, FIRST, None, ACKED, 6);
-        bench.queues.take_on_air(MODEL_QUEUE);
-        bench.queues.end(MODEL_QUEUE);
-        bench.queues.stick(MODEL_QUEUE);
-        assert_eq!(bench.end(), Ending::Unsettled);
-        assert_eq!(bench.raised.0, 1);
-        assert_eq!(
-            bench.air.anomaly(),
-            Some(TxAnomalyRecord {
-                queue: QUEUE,
-                observed: TxAnomaly::DetachStuck,
-            })
-        );
-        assert_eq!(bench.air_is(QUEUE), AirIs::Sending(6));
-        assert!(bench.air.nothing_out().is_err(), "until the reset");
-        bench.air.ended_by_reset(bench.reset);
-        assert!(bench.air.nothing_out().is_ok(), "the reset ended it");
-        assert_eq!(bench.air_is(QUEUE), AirIs::Ended(6));
-        let Ending::Settled(6, outcome) = bench.end() else {
-            panic!("the reset lets it go")
-        };
-        assert!(is_acked(outcome), "the end observed before it stuck stays");
     });
 }
 

@@ -1742,7 +1742,7 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
                 let _sent = stack.transmit(
                     now,
                     demand.grant(),
-                    |_, _, data| data.repeat(0, 16).map_err(|_| crate::Declined::Unwritable),
+                    |_, _, data| data.put(&[0; 16]).map_err(|_| crate::Declined::Unwritable),
                     |_| true,
                     &(),
                 );
@@ -1758,7 +1758,7 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
             let _sent = stack.transmit(
                 now,
                 demand.grant(),
-                |_, _, data| data.repeat(0, 16).map_err(|_| crate::Declined::Unwritable),
+                |_, _, data| data.put(&[0; 16]).map_err(|_| crate::Declined::Unwritable),
                 |_| true,
                 &(),
             );

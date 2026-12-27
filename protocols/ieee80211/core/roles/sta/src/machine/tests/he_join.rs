@@ -108,6 +108,17 @@ fn request_elements(frame: &[u8]) -> Vec<(u8, Option<u8>)> {
     elements
 }
 
+/// The elements of an HT request: its rates, its operating classes, its HT Capabilities, its Extended
+/// Capabilities and WMM.
+const HT_REQUEST: [(u8, Option<u8>); 6] = [
+    (0, None),
+    (1, None),
+    (59, None),
+    (45, None),
+    (127, None),
+    (221, None),
+];
+
 /// The world asking for `request`, scanned, authenticated and its
 /// Association Request sent to the access point of `beacon`.
 fn associating<'id>(
@@ -174,6 +185,7 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
                 (0, None),
                 (1, None),
                 (33, None),
+                (59, None),
                 (45, None),
                 (255, Some(35)),
                 (255, Some(60)),
@@ -225,10 +237,7 @@ fn an_access_point_without_he_gets_the_ht_request() {
             &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht),
         );
         // HT20 without the HE elements or the HE path's Power Capability.
-        assert_eq!(
-            request_elements(&request),
-            [(0, None), (1, None), (45, None), (221, None)]
-        );
+        assert_eq!(request_elements(&request), HT_REQUEST);
         assert!(request[28..].windows(28).any(|w| w == ELEMENTS.ht.mhz20));
 
         world.receive(at(31), &response(&[]));
@@ -248,6 +257,52 @@ fn an_access_point_without_he_gets_the_ht_request() {
             )
         );
     });
+}
+
+/// A probe says what the station is: before it has a network, what its request lets it be, and while it
+/// has one, what it said to that one when it associated. It names the station's operating classes and
+/// that it follows an extended channel switch.
+#[test]
+fn a_probe_says_what_the_station_is() {
+    let every = PHY_NON_HT_AND_HT.union(PHY_HE);
+    let [mhz20, with_he] = [ELEMENTS.ht.mhz20, ELEMENTS.ht_with_he].map(|ht| ht[2..].to_vec());
+    type Says<'a> = Option<&'a Vec<u8>>;
+    let rows: [(_, _, Says<'_>, Says<'_>); 5] = [
+        (every, PhyFormat::He, Some(&mhz20), Some(&with_he)),
+        (every, PhyFormat::Ht, Some(&mhz20), Some(&mhz20)),
+        (every, PhyFormat::NonHt, Some(&mhz20), None),
+        (PHY_HE, PhyFormat::He, Some(&with_he), Some(&with_he)),
+        (PHY_NON_HT, PhyFormat::Ht, None, None),
+    ];
+    for (formats, access_point, scanning, linked) in rows {
+        installed(|mint| {
+            let beacon = match access_point {
+                PhyFormat::NonHt => beacon().to_vec(),
+                _ => access_point_beacon(access_point),
+            };
+            let (mut world, _) = associating(mint, request(formats, Width::Mhz20), &beacon);
+            let check = |world: &World<'_>, ht: Option<&Vec<u8>>| {
+                let elements = elements(&world.frames, 0x40, 24);
+                let of = |id| {
+                    let mut all = elements.iter().filter(move |(of, _)| *of == id);
+                    all.next().map(|(_, body)| body)
+                };
+                assert_eq!(of(45), ht, "{formats:?} with {access_point:?}");
+                assert_eq!(of(59), Some(&std::vec![81, 81]));
+                assert_eq!(of(127), Some(&std::vec![0x04]));
+            };
+            check(&world, scanning);
+            world.station.config.link = crate::link_monitor::tests::POLICY;
+            let granted: &[&[u8]] = &[&HE_CAPABILITY, &HE_OPERATION];
+            world.receive(at(31), &response(granted));
+            assert!(world.station.is_connected());
+            let before = world.frames.len();
+            while lost::probes(&world.frames[before..]).is_empty() {
+                world.advance();
+            }
+            check(&world, linked);
+        });
+    }
 }
 
 #[test]
@@ -387,10 +442,7 @@ fn a_station_not_asking_for_he_never_requests_it() {
             request(PHY_NON_HT_AND_HT, Width::Mhz20),
             &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
-        assert_eq!(
-            request_elements(&request),
-            [(0, None), (1, None), (45, None), (221, None)]
-        );
+        assert_eq!(request_elements(&request), HT_REQUEST);
         // The access point's HE elements in its response make no HE link.
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
         assert!(world.station.is_connected());
@@ -422,7 +474,10 @@ fn he_without_ht_is_nothing_to_a_request_without_he() {
         beacon = with_element(&beacon, &HE_OPERATION);
         let (mut world, request) =
             associating(mint, request(PHY_NON_HT_AND_HT, Width::Mhz40), &beacon);
-        assert_eq!(request_elements(&request), [(0, None), (1, None)]);
+        assert_eq!(
+            request_elements(&request),
+            [(0, None), (1, None), (59, None), (127, None)]
+        );
         world.receive(at(31), &open_association_response());
         assert!(world.station.is_connected());
         assert_eq!(
@@ -478,10 +533,7 @@ fn a_profile_whose_request_admits_no_he_gets_the_ht_request() {
             1,
             &access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::He),
         );
-        assert_eq!(
-            request_elements(&request),
-            [(0, None), (1, None), (45, None), (221, None)]
-        );
+        assert_eq!(request_elements(&request), HT_REQUEST);
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
         assert_eq!(
             connected_phy(&world),
@@ -1189,8 +1241,9 @@ fn the_width_and_the_protection_follow_every_beacon() {
         };
         ht_operation_ie(channel(width), protection)
     };
-    // The supported channel widths' bit.
-    let info = oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x02, 0x00]);
+    // DSSS and CCK are allowed at 40 MHz: the network has no other rate.
+    let info = oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0; 2])
+        .with_dsss_cck_40(true);
     let capability = ht_capability_ie(
         HtLocalCapabilities::new(info, 0, 0xff, 1),
         channel(ChannelWidth::Mhz40Above),

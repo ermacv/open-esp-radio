@@ -8,6 +8,9 @@ use super::{
     WmmParameterSet, management_header, parse_wmm_parameter_element, split_received_management,
 };
 use crate::address::OwnAddress;
+use crate::channel_switch::{
+    EXTENDED_CHANNEL_SWITCHING, ExtendedCapabilities, SupportedOperatingClasses,
+};
 use crate::element::{ElementId, ElementIdExtension};
 use crate::management::AidField;
 use crate::status::StatusCode;
@@ -130,8 +133,8 @@ pub struct AssociationCapabilities {
     pub ht_with_he: [u8; 28],
     /// The HE Capabilities element of an HE request.
     pub he: [u8; 24],
-    /// The Extended Capabilities element an HE request carries after its
-    /// WMM element; `None` sends none.
+    /// What an HE request's Extended Capabilities element says beside the extended channel switch,
+    /// which every request says; `None` says that alone.
     pub he_extended: Option<[u8; EXTENDED_CAPABILITIES_LEN]>,
     pub wmm: [u8; 9],
 }
@@ -177,6 +180,8 @@ pub struct AssociationRequest<'a> {
     pub listen_interval: crate::management::ListenInterval,
     /// The PHY elements chosen with the access point.
     pub phy: AssociationPhyElements<'a>,
+    /// The operating classes of the station, which follows an extended channel switch and says so.
+    pub operates: SupportedOperatingClasses,
     /// The security elements this station selected for the access point.
     pub security: &'a SelectedRsn,
 }
@@ -210,6 +215,7 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
         + MAX_SUPPORTED_RATES_LEN
         + super::SELECTED_SECURITY_IES_CAPACITY
         + super::POWER_CAPABILITY_IE_LEN
+        + SupportedOperatingClasses::CAPACITY
         + ht_with_he.len()
         + he.len()
         + super::HE_UL_MU_POWER_CAPABILITY_IE_LEN
@@ -314,6 +320,17 @@ impl AssociationRequest<'_> {
         ];
         let power_capability = power_capability.map(|value| value.encode());
         let he_ul_mu_power = he_ul_mu_power.map(|value| value.encode());
+        // Where an HE request has its Extended Capabilities, behind the WMM element, is the vendor's
+        // place for it; every other request has them in the standard's, before it
+        // (IEEE Std 802.11-2024, Table 9-64).
+        let extended = capabilities
+            .he_extended
+            .map(with_extended_channel_switching);
+        let (before_wmm, behind_wmm): (&[u8], &[u8]) = match (he_capability, &extended) {
+            (None, _) => (&EXTENDED_CHANNEL_SWITCHING, &[]),
+            (Some(_), None) => (&[], &EXTENDED_CHANNEL_SWITCHING),
+            (Some(_), Some(extended)) => (&[], extended),
+        };
         // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::
         // ieee80211_assoc_req_construct` appends Extended Supported Rates
         // only after the selected RSN and the HE Power Capability.
@@ -333,26 +350,36 @@ impl AssociationRequest<'_> {
                 &extended_header
             },
             extended_rates,
+            self.operates.as_bytes(),
             ht_capability.map_or(&[], |value| value.as_slice()),
             he_capability.map_or(&[], |value| value.as_slice()),
             he_ul_mu_power
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
+            before_wmm,
             if ht_capability.is_some() {
                 &capabilities.wmm
             } else {
                 &[]
             },
-            match (he_capability, &capabilities.he_extended) {
-                (Some(_), Some(extended)) => extended.as_slice(),
-                _ => &[],
-            },
+            behind_wmm,
         ])
         .write(output)
         .map_err(|required| {
             AssociationRequestError::Frame(StationFrameError::OutputTooSmall { required })
         })
     }
+}
+
+/// `element`, which says too that the station follows an extended channel switch.
+fn with_extended_channel_switching(
+    mut element: [u8; EXTENDED_CAPABILITIES_LEN],
+) -> [u8; EXTENDED_CAPABILITIES_LEN] {
+    let [_, _, first, ..] = &mut element;
+    [*first] = ExtendedCapabilities::from_bytes([*first])
+        .with_extended_channel_switching(true)
+        .to_bytes();
+    element
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

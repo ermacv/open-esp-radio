@@ -406,9 +406,7 @@ impl FramePort for LocalPort {
         }
         line.switches.off(LineSwitch::Raised);
         let mut buffer = vec![0; 1514];
-        if let Answer::Written { frame, more } =
-            write(Asked::ANY, &mut Slot::new(&mut buffer, None))
-        {
+        if let Answer::Written { frame, more } = write(Asked::ANY, &mut Slot::new(&mut buffer)) {
             buffer.truncate(frame.octets());
             line.sent.push(buffer);
             if more == More::Yes {

@@ -6,6 +6,7 @@
 //! call ([`oer_portable_records_contracts_events`]). It keeps no count of them.
 
 use oer_protocols_ieee80211_core_datapath::engine::FrameEnd;
+use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm};
 
 /// One decision of the station core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,7 +22,7 @@ pub enum StaEvent {
         at: oer_portable_time_values::Instant,
         step: ConnectStep,
         /// The channel a scan visits or a join uses.
-        channel: Option<u8>,
+        channel: Option<Channel>,
     },
     /// A beacon or probe response reached the scan at `at`.
     ScanHeard {
@@ -114,8 +115,8 @@ pub struct ScanHeard {
     pub own: bool,
     pub frame: ScanFrame,
     pub addressing: Addressing,
-    /// Its received level in dBm, when the receiver reported one.
-    pub rssi: Option<i8>,
+    /// Its received level, when the receiver reported one.
+    pub rssi: Option<Dbm>,
 }
 
 /// Which ordinary RSN input of the connected link the station dropped.
