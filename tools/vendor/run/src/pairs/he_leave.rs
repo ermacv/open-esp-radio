@@ -9,9 +9,9 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     he_default_control as defaults, he_packet_padding as padding, multi_bssid_control as control,
     rx_field_control,
 };
+use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Access, Direction, JournalLog, offset};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_unit;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::{Devices, Made, Pair, Start, Step};
@@ -56,7 +56,7 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_unit(log, memories, |mac| mac.clear_he_association())
+    with_open(log, memories.wifi_mac(), |mac| mac.clear_he_association())
         .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))
 }

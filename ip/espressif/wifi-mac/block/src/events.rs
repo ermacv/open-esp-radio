@@ -277,6 +277,24 @@ impl<P: Placement> MacInterruptEventRegisters<P> {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl<'a, H: oer_portable_machine_mmio::hook::Hook>
+    MacInterruptEventRegisters<oer_portable_machine_mmio::hook::Hooked<'a, H>>
+{
+    /// The event words over `memory` of a test's hook.
+    ///
+    /// # Errors
+    ///
+    /// A memory shorter than the block.
+    pub fn hooked(
+        hook: &'a H,
+        memory: H::Memory,
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        let events = oer_portable_machine_mmio::Block::hooked(hook, memory)?;
+        Ok(Self::new(InterruptEvents::new(events)))
+    }
+}
+
 /// What a look behind a clear found of the causes that were cleared.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Behind {

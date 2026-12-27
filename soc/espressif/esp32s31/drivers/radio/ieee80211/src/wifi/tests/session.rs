@@ -4,6 +4,7 @@
 use core::cell::{Cell, RefCell};
 use core::pin::pin;
 use core::task::{Context, Waker};
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::boxed::Box;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -25,7 +26,7 @@ use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{ResetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts, words,
+    MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
@@ -293,7 +294,7 @@ impl Reached for Nowhere {
 /// A MAC's registers at its reset.
 fn registers(memory: Rc<dyn Reached>) -> (&'static Log, RadioMemories) {
     let busy = BusyFor::Time(Duration::from_micros(3));
-    let mut log = Log::new(Model::at_reset(words::REGION, memory, busy));
+    let mut log = Log::new(Model::at_reset(regions::wifi_mac::REGION, memory, busy));
     let memories = RadioMemories::new(&mut log, 0);
     (Box::leak(Box::new(log)), memories)
 }

@@ -22,7 +22,7 @@ pub(super) fn region() -> Region {
 /// `run` over a journal whose every word is `fill`.
 fn over(log: &mut Log, fill: u32, run: impl FnOnce(&mut Registers<'_>)) {
     let memory = log.block(region(), fill);
-    run(&mut Mac::hooked(log, memory));
+    run(&mut Mac::hooked(log, memory).expect("the memory holds the block"));
 }
 
 /// A word answers what was written.

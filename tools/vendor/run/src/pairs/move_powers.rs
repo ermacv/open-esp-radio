@@ -10,8 +10,9 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step, Structures};
 
@@ -73,7 +74,7 @@ fn run_ours<'c>(
 ///    owner's word, 2026-12-24.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let mut steps = vendor.to_vec();
-    steps.extend(changed(words::REGION, CONTROL, !STOP_REQUEST));
+    steps.extend(changed(regions::wifi_mac::REGION, CONTROL, !STOP_REQUEST));
     steps.extend(changed(
         MODEM_PWR,
         REGDMA_CONTROL,

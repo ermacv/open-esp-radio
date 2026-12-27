@@ -11,10 +11,12 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_ip_espressif_wifi_mac_block::registers::status;
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{HandlerRaise, mac_entry};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
 use super::{Answers, Devices, Made, Pair, Start, Step, Structures};
@@ -134,7 +136,7 @@ fn run_ours<'c>(
 fn expected(case: Causes, vendor: &[Step]) -> Vec<Step> {
     let mut bank = vendor.iter().filter_map(|step| match step {
         Step::Access(access)
-            if access.region == words::REGION
+            if access.region == regions::wifi_mac::REGION
                 && [words::INTERRUPT_STATUS, words::INTERRUPT_CLEAR].contains(&access.offset) =>
         {
             Some(*access)

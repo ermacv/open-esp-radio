@@ -3,15 +3,17 @@
 extern crate std;
 
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_values_address_space::Offset;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use static_assertions::assert_not_impl_any;
 
 use super::*;
 use crate::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, PreparedMac, ReadyMac, ResetMac, StartingMac, UnresetMac,
 };
-use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
+use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
 use crate::radio::phy::registers::journal::RadioMemories;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled, WalkerStart};
 
@@ -92,7 +94,9 @@ fn prepared(fill: u32) -> (Came, std::vec::Vec<(Offset, u32)>) {
     let writes = log
         .accesses()
         .into_iter()
-        .filter(|access| access.region == words::REGION && access.direction == Direction::Write)
+        .filter(|access| {
+            access.region == regions::wifi_mac::REGION && access.direction == Direction::Write
+        })
         .map(|access| (access.offset, access.value))
         .collect();
     (answer, writes)

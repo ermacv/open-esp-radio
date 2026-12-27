@@ -11,12 +11,13 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Reg, Segment};
 use oer_ip_espressif_wifi_mac_block::registers::{config, dictionaries::Interface};
+use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_ip_espressif_wifi_mac_block::{MacAifsn, MacBackoff, MacTxQueueIndex};
 use oer_portable_machine_model::{Direction, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::bits::{U8, U16};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step, Structures, structure};
 
@@ -93,7 +94,7 @@ fn run_ours<'c>(
     memories: RadioMemories,
 ) -> Result<Made, String> {
     let (aifsn, backoff) = ours(interface);
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
             .configure_edca(
                 QUEUE,
@@ -126,7 +127,7 @@ fn expected(Of(interface): Of, vendor: &[Step]) -> Vec<Step> {
         .iter()
         .map(|step| match *step {
             Step::Access(mut access)
-                if access.region == words::REGION && access.offset == CONFIG =>
+                if access.region == regions::wifi_mac::REGION && access.offset == CONFIG =>
             {
                 if access.direction == Direction::Write {
                     stores = stores.saturating_add(1);
@@ -152,7 +153,7 @@ mod tests {
     fn a_field_is_the_access_point_s_from_its_store_on() {
         let step = |direction, value| {
             Step::Access(Access {
-                region: words::REGION,
+                region: regions::wifi_mac::REGION,
                 offset: CONFIG,
                 width: Width::Word,
                 direction,

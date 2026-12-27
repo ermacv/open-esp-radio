@@ -23,8 +23,9 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -241,7 +242,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let zeroed = WORDS.into_iter().filter_map(|word| {
         let within = Offset::of_usize(word)?.checked_sub(PEER_LOW)?;
         Some(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset: entry?.checked_add(within)?,
             width: Width::Word,
             direction: Direction::Write,

@@ -385,7 +385,7 @@ fn a_removal_leaves_what_the_start_left() {
         let started = BTreeMap::from(STARTED);
         let mut log = JournalLog::new(Words(RefCell::new(started.clone())));
         let memory = log.block(region(), 0);
-        let mut mac = Mac::hooked(&log, memory);
+        let mut mac = Mac::hooked(&log, memory).expect("the memory holds the block");
         connected(&mut mac);
         if let Some(association) = installed {
             mac.install_he_association(association);

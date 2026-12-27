@@ -30,6 +30,8 @@ pub mod receive;
 mod state;
 pub mod transmit;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use state::with_open;
 pub use state::{
     Addresses, AtReset, Beside, ClockedBy, Halted, Look, MacBusy, Off, Open, Prepared, Ready,
     Starting, Unreset, clocks,

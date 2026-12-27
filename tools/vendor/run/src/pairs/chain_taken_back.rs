@@ -9,9 +9,11 @@
 //! counters) is no part of them: the instance is given without a frame.
 
 use oer_analysis_journal_run::planes::Mark;
+use oer_ip_espressif_wifi_mac_block::with_open;
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step};
 
@@ -76,7 +78,7 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         let _stopped = mac
             .transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
             .take_back_tx(queue, counter);
@@ -111,7 +113,7 @@ fn asked(vendor: &[Step]) -> Option<Step> {
 fn waits(Of(queue): Of, vendor: &[Step]) -> Vec<Step> {
     let access = |offset, direction, value| {
         Step::Access(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset,
             width: Width::Word,
             direction,

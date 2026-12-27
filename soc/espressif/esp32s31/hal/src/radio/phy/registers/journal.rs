@@ -73,6 +73,11 @@ pub struct RadioMemories {
 }
 
 impl RadioMemories {
+    /// The memory of the Wi-Fi MAC's block: what the MAC's unit stands over by itself.
+    pub const fn wifi_mac(self) -> JournalBlock {
+        self.wifi_mac
+    }
+
     /// Add to `log` a memory for each block, every word `fill`.
     pub fn new<A: Answers, M: Copy>(log: &mut JournalLog<A, M>, fill: u32) -> Self {
         Self {

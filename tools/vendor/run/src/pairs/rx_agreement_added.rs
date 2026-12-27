@@ -16,8 +16,9 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
 use super::{Devices, Made, Pair, Start, Step, Structures};
@@ -147,7 +148,7 @@ pub(super) fn counts(held: u32, set: u32, cleared: u32) -> [Step; 3] {
     ]
     .map(|(direction, value)| {
         Step::Access(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset: offset!(status::OFFSET),
             width: Width::Word,
             direction,

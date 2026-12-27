@@ -15,6 +15,7 @@
 //! **What no case runs**: a queue armed for a Trigger, which the port never arms. The vendor takes
 //! such a queue's entries of the table of lengths back here.
 
+use oer_ip_espressif_wifi_mac_block::with_open;
 use std::collections::BTreeSet;
 
 use oer_analysis_journal_run::planes::Mark;
@@ -28,7 +29,6 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 use oer_ip_espressif_wifi_mac_block::{MacTxEnd, MacTxQueueIndex};
 use oer_portable_machine_model::{Access, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_unit;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
@@ -156,7 +156,7 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         let mut queues = mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>();
         let Some(MacTxEnd::Completed(completed)) = queues.tx_ends().take(QUEUE) else {
             return Err("the queue has no completion".to_owned());

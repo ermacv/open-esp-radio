@@ -1,12 +1,13 @@
 //! The pair's stated difference and its cases.
 
 use oer_portable_machine_model::{Access, Width};
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 
 fn step(offset: u32, direction: Direction) -> Step {
     Step::Access(Access {
-        region: words::REGION,
+        region: regions::wifi_mac::REGION,
         offset: Offset::new(offset),
         width: Width::Word,
         direction,

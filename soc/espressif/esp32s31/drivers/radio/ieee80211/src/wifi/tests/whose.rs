@@ -2,6 +2,7 @@
 //! agreements and its clock lie in, by the blocks' own geometry.
 
 use core::ops::RangeInclusive;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::TSF_LOAD_REQUEST;
 use std::collections::BTreeMap;
 
 use oer_ip_espressif_wifi_mac_block::interface_index;
@@ -14,7 +15,6 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 use oer_portable_machine_model::{Access, Direction, Region};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{ChainKey, GroupAt, PairwiseAt, VifRole};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::words;
 use oer_soc_espressif_esp32s31_testing_models::regions::{modem_pwr, wifi_mac};
 
 use std::vec::Vec;
@@ -123,7 +123,7 @@ pub(super) fn bits(role: VifRole, region: Region, offset: usize) -> u32 {
 /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_del_rx_ba`, size `0x72`.
 fn holds(region: Region, offset: usize, held: impl Fn(usize) -> u32) -> bool {
     if region != wifi_mac::REGION {
-        return offset != words::TSF_LOAD_REQUEST.get() as usize;
+        return offset != TSF_LOAD_REQUEST.get() as usize;
     }
     let first = rx_block_ack_entry_control::OFFSET..=rx_block_ack_entry_bitmap_high_load::OFFSET;
     let (stride, count) = (

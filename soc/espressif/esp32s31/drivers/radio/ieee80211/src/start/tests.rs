@@ -2,6 +2,8 @@ use core::cell::Cell;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_ip_espressif_wifi_mac_model::words;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write};
 use oer_portable_time_contracts_clock::Clock;
@@ -10,7 +12,7 @@ use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::radio::{
     ieee80211::{
         init::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy},
-        registers::journal::{MacParts, with_mac_parts, words},
+        registers::journal::{MacParts, with_mac_parts},
     },
     phy::registers::journal::RadioMemories,
 };
@@ -28,7 +30,7 @@ impl Answers for Edge {
     fn written(&self, _: &Write) {}
 
     fn answer(&self, read: &Read) -> u32 {
-        if read.region != words::REGION || read.offset != words::COLD_HANDSHAKE {
+        if read.region != regions::wifi_mac::REGION || read.offset != words::COLD_HANDSHAKE {
             return read.written();
         }
         // The request's own read before its write is the first.

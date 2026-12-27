@@ -116,18 +116,24 @@ macro_rules! divisions {
             }
         }
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         impl<'a, H: oer_portable_machine_mmio::hook::Hook>
             Mac<oer_portable_machine_mmio::hook::Hooked<'a, H>>
         {
             /// The MAC over `memory` of a test's hook.
-            pub(crate) fn hooked(hook: &'a H, memory: H::Memory) -> Self {
-                Self {
+            ///
+            /// # Errors
+            ///
+            /// A memory shorter than the block.
+            pub fn hooked(
+                hook: &'a H,
+                memory: H::Memory,
+            ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+                Ok(Self {
                     $($name: registers::$division::new(
-                        oer_portable_machine_mmio::Block::hooked(hook, memory)
-                            .expect("the memory holds the block"),
+                        oer_portable_machine_mmio::Block::hooked(hook, memory)?,
                     ),)*
-                }
+                })
             }
         }
     };

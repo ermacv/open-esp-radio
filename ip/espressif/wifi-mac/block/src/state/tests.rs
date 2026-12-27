@@ -52,7 +52,11 @@ fn over(
     let memory = log.block(region(), fill);
     let log = &*log;
     let walker = RxDma::new(Block::hooked(log, memory).expect("the memory holds the block"));
-    run(log, Mac::hooked(log, memory), walker);
+    run(
+        log,
+        Mac::hooked(log, memory).expect("the memory holds the block"),
+        walker,
+    );
 }
 
 /// The two runs are the same accesses, fences, asks of the time and steps of the line.
@@ -251,7 +255,10 @@ fn quieted(
     let memory = log.block(region(), 0);
     {
         let log = &log;
-        run(log, &mut Open::of_modelled(Mac::hooked(log, memory)));
+        run(
+            log,
+            &mut Open::of_modelled(Mac::hooked(log, memory).expect("the memory holds the block")),
+        );
     }
     log
 }

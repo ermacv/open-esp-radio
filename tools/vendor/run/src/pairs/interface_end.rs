@@ -13,6 +13,7 @@ use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::{
     bssid_high, bssid_low, entry_peer_low, interface_control, key_valid_bitmap,
 };
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked, offset};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
@@ -24,8 +25,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
 use super::{Devices, First, FirstSteps, Made, Pair, Start, Step, key_end};
@@ -130,7 +132,7 @@ fn run_ours<'c>(
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let of_the_key = |step: &Step| {
         matches!(step, Step::Access(access)
-            if access.region == words::REGION
+            if access.region == regions::wifi_mac::REGION
                 && (access.offset == VALIDITY || (words::KEY_TABLE..KEYS_END).contains(&access.offset)))
     };
     let (key, rule): (Vec<Step>, Vec<Step>) = vendor.iter().copied().partition(of_the_key);
@@ -154,7 +156,7 @@ pub(super) fn without_bssid(rule: &[Step], role: VifRole) -> Vec<Step> {
     };
     let left = rule.iter().rev().find_map(|step| match step {
         Step::Access(access)
-            if access.region == words::REGION
+            if access.region == regions::wifi_mac::REGION
                 && access.offset == high
                 && access.direction == Direction::Write =>
         {
@@ -189,7 +191,7 @@ mod tests {
 
     fn write(offset: Offset, value: u32) -> Step {
         Step::Access(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset,
             width: Width::Word,
             direction: Direction::Write,

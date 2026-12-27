@@ -5,6 +5,7 @@
 extern crate std;
 
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::with_open;
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -35,7 +36,7 @@ use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntry;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts, with_unit,
+    MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -507,7 +508,7 @@ fn bench<B: Brand<Window = DmaWindow>, R>(
     ));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         let mut mac = mac.transmit();
         let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
             ResetMac::for_journal(access)

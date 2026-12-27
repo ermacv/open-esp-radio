@@ -3,6 +3,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked, Width};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Index;
@@ -13,8 +14,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr;
 
 use super::dis_hw_set_freq::MAC_LOCAL_TIME;
@@ -126,7 +128,7 @@ pub(super) fn expected(vendor: &[Step], cipher: Offset) -> Vec<Step> {
             value: EVERY_ENTRY,
         })])
         .chain([Step::Access(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset: cipher,
             width: Width::Word,
             direction: Direction::Write,

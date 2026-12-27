@@ -142,10 +142,7 @@ macro_rules! mac_blocks {
             ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
                 use oer_portable_machine_mmio::Block;
                 Ok(Self {
-                    mac: Open::of_modelled(Mac::of(Divisions {
-                        $($mac: oer_ip_espressif_wifi_mac_block::registers::$mac_block::new(Block::hooked(log, memories.wifi_mac)?),)*
-                        interface_address: oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress::new(Block::hooked(log, memories.wifi_mac)?),
-                    })),
+                    mac: Open::of_modelled(Mac::hooked(log, memories.wifi_mac)?),
                     power: WifiPowerWords {
                         $($power: $power_block::new(Block::hooked(log, memories.modem_pwr)?),)*
                         timers: Timers::Stopped,
