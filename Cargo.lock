@@ -4081,6 +4081,7 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-ip-cache-model",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
