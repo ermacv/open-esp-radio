@@ -514,7 +514,7 @@ fn two_open_works_never_share_an_identity() {
             Some((first, 28, Outcome::Declined))
         );
         let reused = stack.declare(at(0), &socket, broadcast(), 8, 30).unwrap();
-        assert_eq!(reused.place(), first.place(), "the same place");
+        assert_eq!(reused.place::<2>(), first.place(), "the same place");
         assert_ne!(reused, first, "another work");
         assert_ne!(reused, second);
     });

@@ -17,7 +17,7 @@
 
 use heapless::Vec;
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Entries, Filled, Index, Length, Row, RowIndex};
 use oer_portable_values_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -146,6 +146,9 @@ pub enum TermsRefused {
     Router,
 }
 
+/// The most addresses a server leases: the longest [`Row`].
+const MOST_LEASES: usize = 64;
+
 /// Checked terms for a table of `PLACES` addresses.
 #[derive(Clone, Copy, Debug)]
 pub struct Terms<const PLACES: usize>(Serving);
@@ -157,8 +160,8 @@ impl<const PLACES: usize> Terms<PLACES> {
     /// [`TermsRefused`].
     pub const fn new(serving: Serving) -> Result<Self, TermsRefused> {
         const {
-            if PLACES == 0 || PLACES > u16::MAX as usize {
-                panic!("a server leases at least one address and at most a class B network");
+            if PLACES == 0 || PLACES > MOST_LEASES {
+                panic!("a server leases 1 to 64 addresses");
             }
         }
         let ipv4 = &serving.address;
@@ -336,11 +339,6 @@ enum Room {
     Held,
 }
 
-/// A place's number, which only the table gives: its address is the range's
-/// first and this many more.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct PlaceIndex(u16);
-
 /// What of a request its replies return, RFC 2131, Table 3.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
@@ -365,7 +363,7 @@ enum Answer {
 #[derive(Clone, Copy, Debug)]
 struct Owed {
     serial: Serial,
-    place: PlaceIndex,
+    place: RowIndex,
     answer: Answer,
     asked: Asked,
 }
@@ -374,7 +372,7 @@ struct Owed {
 #[derive(Clone, Copy, Debug)]
 struct Probing {
     serial: Serial,
-    place: PlaceIndex,
+    place: RowIndex,
     /// The client's last DISCOVER, which the OFFER answers.
     asked: Asked,
     step: ProbeStep,
@@ -404,7 +402,7 @@ struct Stray {
 /// ```
 /// use oer_portable_time_values::Duration;
 /// use oer_protocols_network_core::{
-///     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Servers, Serving, Terms,
+///     Ipv4, LeaseTable, LeaseTime, Link, Probe, Servers, Serving, Terms,
 /// };
 /// use oer_protocols_network_wire::address::Ipv4Address;
 ///
@@ -432,19 +430,19 @@ struct Stray {
 ///     };
 ///     terms
 /// };
-/// let mut table: LeaseTable<[LeasePlace; 8]> = LeaseTable::new(TERMS);
+/// let mut table: LeaseTable<8> = LeaseTable::new(TERMS);
 /// let _server = table.server();
 /// ```
 #[derive(Debug)]
-pub struct LeaseTable<P: ?Sized = [LeasePlace]> {
+pub struct LeaseTable<const PLACES: usize> {
     serving: Serving,
     owed: Vec<Owed, REPLIES>,
     probes: Vec<Probing, PROBES>,
     strays: Vec<Stray, STRAYS>,
-    places: P,
+    places: [LeasePlace; PLACES],
 }
 
-impl<const PLACES: usize> LeaseTable<[LeasePlace; PLACES]> {
+impl<const PLACES: usize> LeaseTable<PLACES> {
     /// An empty table of `terms`.
     pub const fn new(terms: Terms<PLACES>) -> Self {
         Self {
@@ -458,14 +456,41 @@ impl<const PLACES: usize> LeaseTable<[LeasePlace; PLACES]> {
 
     /// The server over this table: one at a time. What the table holds stays
     /// in it, so the next server goes on with its leases.
-    pub const fn server(&mut self) -> Server<'_> {
-        Server(self)
+    pub fn server(&mut self) -> Server<'_>
+    where
+        Entries<PLACES>: Filled<PLACES>,
+    {
+        let Self {
+            serving,
+            owed,
+            probes,
+            strays,
+            places,
+        } = self;
+        Server(Leases {
+            serving,
+            owed,
+            probes,
+            strays,
+            places: Row::new(places),
+        })
     }
 }
 
 /// A DHCP server: the handle of its table.
 #[derive(Debug)]
-pub struct Server<'m>(&'m mut LeaseTable);
+pub struct Server<'m>(Leases<'m>);
+
+/// A [`LeaseTable`] of any length, lent.
+#[derive(Debug)]
+struct Leases<'m> {
+    serving: &'m Serving,
+    owed: &'m mut Vec<Owed, REPLIES>,
+    probes: &'m mut Vec<Probing, PROBES>,
+    strays: &'m mut Vec<Stray, STRAYS>,
+    /// A place an address, from the range's first on.
+    places: Row<'m, LeasePlace>,
+}
 
 /// The server of an interface that has none: it has no value, so a core of
 /// this type holds nothing of a server.
@@ -712,38 +737,36 @@ impl ServerReply for Reply<'_> {
     }
 }
 
-impl LeaseTable {
-    fn place(&self, index: PlaceIndex) -> Option<&Lease> {
-        self.places.get(usize::from(index.0)).map(|place| &place.0)
+impl Leases<'_> {
+    fn place(&self, index: RowIndex) -> &Lease {
+        &self.places.entry(index).0
     }
 
-    fn set(&mut self, index: PlaceIndex, lease: Lease) {
-        if let Some(place) = self.places.get_mut(usize::from(index.0)) {
-            place.0 = lease;
-        }
+    fn set(&mut self, index: RowIndex, lease: Lease) {
+        self.places.slot(index).0 = lease;
     }
 
-    fn address(&self, index: PlaceIndex) -> Ipv4Address {
+    fn address(&self, index: RowIndex) -> Ipv4Address {
         // The terms were checked for the whole range: none of it wraps.
-        Ipv4Address::from_bits(self.serving.first.bits().wrapping_add(u32::from(index.0)))
+        let behind = u32::try_from(self.places.before(index)).unwrap_or(0);
+        Ipv4Address::from_bits(self.serving.first.bits().wrapping_add(behind))
     }
 
     /// The place of `address`, if the range holds it.
-    fn index_of(&self, address: Ipv4Address) -> Option<PlaceIndex> {
+    fn index_of(&self, address: Ipv4Address) -> Option<RowIndex> {
         let offset = address.bits().checked_sub(self.serving.first.bits())?;
-        let index = u16::try_from(offset).ok()?;
-        (usize::from(index) < self.places.len()).then_some(PlaceIndex(index))
+        self.places.index(usize::try_from(offset).ok()?)
     }
 
-    fn numbered(&self) -> impl Iterator<Item = (PlaceIndex, &Lease)> {
-        (0..=u16::MAX)
-            .map(PlaceIndex)
-            .zip(self.places.iter().map(|place| &place.0))
+    fn numbered(&self) -> impl Iterator<Item = (RowIndex, &Lease)> {
+        self.places
+            .indexed()
+            .map(|(index, place)| (index, &place.0))
     }
 
     /// The one place that knows `client`: every other way to a place of its
     /// own goes through this first.
-    fn known(&self, client: &Client<'_>) -> Option<(PlaceIndex, &Lease)> {
+    fn known(&self, client: &Client<'_>) -> Option<(RowIndex, &Lease)> {
         self.numbered()
             .find(|(_, lease)| lease.client().is_some_and(|identity| identity.is(client)))
     }
@@ -761,26 +784,23 @@ impl LeaseTable {
     }
 
     /// Whether `address` is of the range and nobody holds it at `now`.
-    fn free(&self, now: Instant, address: Ipv4Address) -> Option<PlaceIndex> {
+    fn free(&self, now: Instant, address: Ipv4Address) -> Option<RowIndex> {
         let index = self.index_of(address)?;
-        let room = self.room(now, self.place(index)?);
+        let room = self.room(now, self.place(index));
         (room != Room::Held).then_some(index)
     }
 
     /// The address a new client gets, RFC 2131, 4.3.1: the one it asks for
     /// when nothing remembers it, then the first such, then the one whose
     /// lease ended first.
-    fn choose(&self, now: Instant, asked: Option<Ipv4Address>) -> Option<PlaceIndex> {
+    fn choose(&self, now: Instant, asked: Option<Ipv4Address>) -> Option<RowIndex> {
         let wanted = asked
             .and_then(|address| self.index_of(address))
-            .filter(|index| {
-                self.place(*index)
-                    .is_some_and(|lease| self.room(now, lease) == Room::Free)
-            });
+            .filter(|index| self.room(now, self.place(*index)) == Room::Free);
         if wanted.is_some() {
             return wanted;
         }
-        let mut oldest: Option<(PlaceIndex, Instant)> = None;
+        let mut oldest: Option<(RowIndex, Instant)> = None;
         for (index, lease) in self.numbered() {
             match self.room(now, lease) {
                 Room::Free => return Some(index),
@@ -798,7 +818,7 @@ impl LeaseTable {
     fn owe(
         &mut self,
         serials: &mut Serials,
-        place: PlaceIndex,
+        place: RowIndex,
         answer: Answer,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
@@ -814,7 +834,7 @@ impl LeaseTable {
     }
 
     /// Forget what `place`'s client was owed, and what was asked for it.
-    fn withdraw(&mut self, place: PlaceIndex) {
+    fn withdraw(&mut self, place: RowIndex) {
         self.owed.retain(|owed| owed.place != place);
         self.probes.retain(|probe| probe.place != place);
     }
@@ -824,13 +844,11 @@ impl LeaseTable {
         &mut self,
         now: Instant,
         serials: &mut Serials,
-        index: PlaceIndex,
+        index: RowIndex,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
         let holds = now.saturating_add(self.serving.offer);
-        if let Some(LeasePlace(Lease::Offered { until, .. })) =
-            self.places.get_mut(usize::from(index.0))
-        {
+        if let LeasePlace(Lease::Offered { until, .. }) = self.places.slot(index) {
             *until = holds.max(*until);
         }
         self.owe(serials, index, Answer::Offer(self.serving.lease), asked)
@@ -842,7 +860,7 @@ impl LeaseTable {
         &mut self,
         now: Instant,
         serials: &mut Serials,
-        index: PlaceIndex,
+        index: RowIndex,
         client: Identity,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
@@ -885,13 +903,10 @@ impl LeaseTable {
         let rests = Lease::Declined {
             until: now.saturating_add(self.serving.declined),
         };
-        let held = self
-            .places
-            .get_mut(usize::from(place.0))
-            .map(|place| core::mem::replace(&mut place.0, rests));
+        let held = core::mem::replace(&mut self.places.slot(place).0, rests);
         // Its client is offered another; with none left it hears nothing now,
         // and its next DISCOVER tells of it.
-        if let Some(Lease::Offered { client, .. }) = held
+        if let Lease::Offered { client, .. } = held
             && let Some(other) = self.choose(now, None)
         {
             // The probe that ended left its room to this one.
@@ -976,7 +991,7 @@ impl LeaseTable {
         &mut self,
         now: Instant,
         serials: &mut Serials,
-        index: PlaceIndex,
+        index: RowIndex,
         client: &Client<'_>,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
@@ -1191,7 +1206,7 @@ impl LeaseTable {
         client: &Client<'_>,
         message: &DhcpMessage<'_>,
         address: Option<Ipv4Address>,
-    ) -> Option<PlaceIndex> {
+    ) -> Option<RowIndex> {
         let server = super::address_of(message.option(OptionCode::SERVER_IDENTIFIER))?;
         let (index, _) = self.known(client)?;
         (server == self.serving.address.address() && Some(self.address(index)) == address)
@@ -1273,9 +1288,7 @@ impl LeaseTable {
                 let index = self
                     .named(&client, &message, Some(fixed.ciaddr))
                     .ok_or(ServerEvent::Unexpected)?;
-                if let Some(LeasePlace(Lease::Bound { until, .. })) =
-                    self.places.get_mut(usize::from(index.0))
-                {
+                if let LeasePlace(Lease::Bound { until, .. }) = self.places.slot(index) {
                     *until = now.min(*until);
                 }
                 self.withdraw(index);
@@ -1299,7 +1312,7 @@ impl LeaseTable {
     fn reply(&self, serial: Serial) -> Option<Reply<'_>> {
         if let Some(stray) = self.strays.iter().find(|stray| stray.serial == serial) {
             return Some(Reply {
-                serving: &self.serving,
+                serving: self.serving,
                 asked: &stray.asked,
                 answer: stray.answer,
                 address: Ipv4Address::UNSPECIFIED,
@@ -1308,7 +1321,7 @@ impl LeaseTable {
         }
         let owed = self.owed.iter().find(|owed| owed.serial == serial)?;
         Some(Reply {
-            serving: &self.serving,
+            serving: self.serving,
             asked: &owed.asked,
             answer: owed.answer,
             address: match owed.answer {
@@ -1316,7 +1329,7 @@ impl LeaseTable {
                 Answer::Nak | Answer::Parameters => Ipv4Address::UNSPECIFIED,
             },
             // A change of whose place it is withdraws what is owed there.
-            client: self.place(owed.place)?.client()?,
+            client: self.place(owed.place).client()?,
         })
     }
 }
@@ -1330,8 +1343,8 @@ impl Serves for NoServer {}
 
 pub(crate) mod sealed {
     use super::{
-        Cast, Due, DueFrame, IndividualAddress, Instant, Ipv4, LeaseTable, NoServer, Probe,
-        ProbeStep, Reply, Serial, Serials, Server, ServerEvent, ServerReply, Way,
+        Cast, Due, DueFrame, IndividualAddress, Instant, Ipv4, NoServer, Probe, ProbeStep, Reply,
+        Serial, Serials, Server, ServerEvent, ServerReply, Way,
     };
     use oer_portable_values_wire::{Error, Writer};
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -1409,7 +1422,7 @@ pub(crate) mod sealed {
         }
 
         fn due_after(&self, after: Option<Serial>) -> Option<Due> {
-            let table: &LeaseTable = self.0;
+            let table = &self.0;
             let asking = table
                 .probes
                 .iter()

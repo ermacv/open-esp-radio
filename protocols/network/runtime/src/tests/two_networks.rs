@@ -7,8 +7,7 @@ use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_network_core::{
-    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Mtu, Probe, Server, Servers, Serving,
-    ServingMtu, Terms,
+    Ipv4, LeaseTable, LeaseTime, Link, Mtu, Probe, Server, Servers, Serving, ServingMtu, Terms,
 };
 
 const STATION: [u8; 6] = [2, 0, 0, 0, 0, 0x51];
@@ -77,8 +76,7 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
         link: Link::OthersMayServe,
     })
     .unwrap();
-    let table: &'static mut LeaseTable<[LeasePlace; 2]> =
-        Box::leak(Box::new(LeaseTable::new(terms)));
+    let table: &'static mut LeaseTable<2> = Box::leak(Box::new(LeaseTable::new(terms)));
     with_local_network(|first| {
         with_local_network(|second| {
             let access =

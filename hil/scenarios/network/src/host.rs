@@ -12,9 +12,9 @@ use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
 };
 use oer_protocols_network_core::{
-    BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeasePlace, LeaseTable,
-    LeaseTime, Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, ServingMtu, TcpTerms,
-    Terms, claim_with_tcp, with_local_network,
+    BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeaseTable, LeaseTime,
+    Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, ServingMtu, TcpTerms, Terms,
+    claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
@@ -178,7 +178,7 @@ pub fn with_host<D: Device, C: Case<D>>(
     case: &C,
 ) -> Result<C::Measured, D::Failure> {
     with_local_network(|right| {
-        let mut table = LeaseTable::<[LeasePlace; 1]>::new(terms());
+        let mut table = LeaseTable::<1>::new(terms());
         let mut blocks = [const { BlockPlace::<SIZE>::uninit() }; POOL];
         let mut storage = MaybeUninit::uninit();
         let table_of_tcp: &mut ConnectionStorage<'_, '_, _, SIZE, 1, GIVEN, WINDOW, 16, 1, 2, 1> =

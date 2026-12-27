@@ -8,7 +8,7 @@ use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of, replace};
 use oer_protocols_network_contracts_ethernet::{CopyPlace, NoPlace};
 
-use oer_portable_values_bounded::{Length, copy};
+use oer_portable_values_bounded::{Index, Length, copy};
 use oer_protocols_ieee802_wire::ethernet;
 use oer_protocols_network_wire::{ip::IPV4_HEADER_LEN, tcp, udp_frame::UDP_FRAME_HEADERS};
 
@@ -120,11 +120,11 @@ pub struct Placed<'m, const SIZE: usize> {
     /// How many octets the block holds, and the group it counts toward: set
     /// when it is taken, and read by the block that was.
     length: Length<SIZE>,
-    group: GroupIndex,
+    group: Index<GROUPS>,
     /// How far on the octets that the block holds begin: behind the headers of a packet that was
-    /// copied in whole, at the first otherwise. It also puts the octets where they lie in their
-    /// word.
-    begins: u8,
+    /// copied in whole, at the first otherwise. Of two octets, it also puts the block's own where
+    /// they lie in their word.
+    begins: u16,
     bytes: [u8; SIZE],
 }
 
@@ -246,7 +246,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// They pass the block; what it held stays.
     pub(crate) fn narrow(&mut self, begins: usize, length: usize) -> Result<(), BlockTooShort> {
         let end = begins.checked_add(length).filter(|end| *end <= SIZE);
-        let (Some(_), Ok(begins), Ok(length)) = (end, u8::try_from(begins), Length::new(length))
+        let (Some(_), Ok(begins), Ok(length)) = (end, u16::try_from(begins), Length::new(length))
         else {
             return Err(BlockTooShort);
         };
@@ -326,7 +326,7 @@ pub const GROUPS: usize = 8;
 /// ([`Pool::keep`]), which no other group takes while it has not taken them.
 #[derive(Debug)]
 pub struct Group<B> {
-    index: GroupIndex,
+    index: Index<GROUPS>,
     brand: Tag<B>,
 }
 
@@ -335,7 +335,7 @@ impl<B> Group<B> {
     #[must_use]
     pub const fn shared() -> Self {
         Self {
-            index: GroupIndex::SHARED,
+            index: SHARED,
             brand: PhantomData,
         }
     }
@@ -345,7 +345,7 @@ impl<B> Group<B> {
     #[must_use]
     pub const fn streams() -> Self {
         Self {
-            index: GroupIndex::STREAMS,
+            index: STREAMS,
             brand: PhantomData,
         }
     }
@@ -367,20 +367,10 @@ impl<B> PartialEq for Group<B> {
 
 impl<B> Eq for Group<B> {}
 
-/// A group's slot among its pool's accounts, which only the pool gives.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct GroupIndex(u8);
-
-impl GroupIndex {
-    /// The group every pool has for whoever names none.
-    const SHARED: Self = Self(0);
-    /// The group every pool has for its connections.
-    const STREAMS: Self = Self(1);
-
-    const fn slot(self) -> usize {
-        self.0 as usize
-    }
-}
+/// The group every pool has for whoever names none.
+const SHARED: Index<GROUPS> = Index::constant::<0>();
+/// The group every pool has for its connections.
+const STREAMS: Index<GROUPS> = Index::constant::<1>();
 
 /// A pool has as many groups as it can keep, [`GROUPS`]. A final refusal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -414,7 +404,9 @@ struct Account {
 pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     free: Chain<'m, SIZE>,
     /// By group: the shared one, the streams', and the composition's.
-    groups: heapless::Vec<Account, GROUPS>,
+    groups: [Account; GROUPS],
+    /// How many of them there are: the others admit no block.
+    made: Length<GROUPS>,
     /// Blocks of the streams' group's own.
     streams: usize,
     /// What receive loans hold of the driver's buffers. It stays here because
@@ -430,21 +422,19 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
             free.push(place.write(Placed {
                 link: Link::Off,
                 length: Length::ZERO,
-                group: GroupIndex::SHARED,
+                group: SHARED,
                 begins: 0,
                 bytes: [0; SIZE],
             }));
         }
-        // The shared group, and the streams'.
-        let groups = heapless::Vec::from_array(
-            [Account {
-                limit: usize::MAX,
-                held: 0,
-            }; 2],
-        );
+        let mut groups = [Account { limit: 0, held: 0 }; GROUPS];
+        for bound in [SHARED, STREAMS] {
+            bound.slot(&mut groups).limit = usize::MAX;
+        }
         Self {
             free,
             groups,
+            made: const { Length::constant::<2>() },
             streams: 0,
             loans: Loans::new(),
         }
@@ -461,10 +451,9 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     /// # Errors
     /// [`GroupsFull`].
     pub fn group(&mut self, limit: usize) -> Result<Group<B>, GroupsFull> {
-        let index = GroupIndex(u8::try_from(self.groups.len()).map_err(|_| GroupsFull)?);
-        self.groups
-            .push(Account { limit, held: 0 })
-            .map_err(|_| GroupsFull)?;
+        let index = Index::new(self.made.get()).map_err(|_| GroupsFull)?;
+        self.made = self.made.increment();
+        index.slot(&mut self.groups).limit = limit;
         Ok(Group {
             index,
             brand: PhantomData,
@@ -497,8 +486,8 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         self.streams.saturating_sub(self.held(Group::streams()))
     }
 
-    fn account(&self, group: Group<B>) -> Option<&Account> {
-        self.groups.get(group.index.slot())
+    fn account(&self, group: Group<B>) -> &Account {
+        group.index.entry(&self.groups)
     }
 
     /// A free block, emptied, for the shared group.
@@ -526,9 +515,8 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         place.length = Length::ZERO;
         place.begins = 0;
         place.group = group.index;
-        if let Some(account) = self.groups.get_mut(group.index.slot()) {
-            account.held = account.held.saturating_add(1);
-        }
+        let account = group.index.slot(&mut self.groups);
+        account.held = account.held.saturating_add(1);
         Ok(Block {
             place,
             brand: PhantomData,
@@ -550,12 +538,10 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         if self.below_limit(group) == 0 {
             return Err(BlockRefused::GroupLimit);
         }
-        if let Some(account) = self.groups.get_mut(block.place.group.slot()) {
-            account.held = account.held.saturating_sub(1);
-        }
-        if let Some(account) = self.groups.get_mut(group.index.slot()) {
-            account.held = account.held.saturating_add(1);
-        }
+        let account = block.place.group.slot(&mut self.groups);
+        account.held = account.held.saturating_sub(1);
+        let account = group.index.slot(&mut self.groups);
+        account.held = account.held.saturating_add(1);
         block.place.group = group.index;
         Ok(())
     }
@@ -563,9 +549,8 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     /// Take a block back: only now does it stop counting toward its group.
     pub fn give(&mut self, block: Block<'m, B, SIZE>) {
         let Block { place, .. } = block;
-        if let Some(account) = self.groups.get_mut(place.group.slot()) {
-            account.held = account.held.saturating_sub(1);
-        }
+        let account = place.group.slot(&mut self.groups);
+        account.held = account.held.saturating_sub(1);
         self.free.push(place);
     }
 
@@ -588,18 +573,17 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
 
     /// How many blocks `group` is below its limit, free or not.
     pub fn below_limit(&self, group: Group<B>) -> usize {
-        self.account(group)
-            .map_or(0, |account| account.limit.saturating_sub(account.held))
+        let account = self.account(group);
+        account.limit.saturating_sub(account.held)
     }
 
     /// The group holding the most blocks, wherever they are, with their count:
     /// of those with none of their own, since what a group keeps for itself
     /// is no pressure on the others.
     pub fn heaviest(&self) -> Option<(Group<B>, usize)> {
-        let (index, held) = (0_u8..=u8::MAX)
-            .map(GroupIndex)
+        let (index, held) = Index::every()
             .zip(self.groups.iter().map(|account| account.held))
-            .filter(|(index, _)| self.streams == 0 || *index != GroupIndex::STREAMS)
+            .filter(|(index, _)| self.streams == 0 || *index != STREAMS)
             .max_by_key(|(_, held)| *held)?;
         let group = Group {
             index,
@@ -610,7 +594,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
 
     /// Blocks out of the pool that count toward `group`.
     pub fn held(&self, group: Group<B>) -> usize {
-        self.account(group).map_or(0, |account| account.held)
+        self.account(group).held
     }
 
     /// How many blocks are free.
