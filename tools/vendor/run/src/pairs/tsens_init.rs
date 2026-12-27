@@ -55,8 +55,16 @@ pub const PAIR: Pair<Cold> = Pair {
     differences: &[
         "phy_set_tsens_power is ESP-IDF's override, from its source",
         "the override's range write is the reading's",
+        "in a whole run, it stands before the registration",
     ],
     expected: super::Expected::Call(expected),
+};
+
+/// **Ours powers the sensor before the registration and not in it**: the sensor is a device of its
+/// owner's, which holds it on over the PHY's operations (the owner's word, 2026-12-14).
+pub const BEFORE_A_REGISTRATION: super::Before = super::Before {
+    run: "register_chipv7_phy",
+    place: "before the registration",
 };
 
 /// The vendor's function takes no argument.
@@ -190,9 +198,7 @@ fn idf_tsens_power_on(before: &[Step]) -> Vec<Step> {
 ///    here: every reading writes its range's DAC before its conversion (the
 ///    pair `tsens-temp-read`).
 ///
-/// Where ours powers the sensor (before a registration, the owner's word,
-/// 2026-12-14) the pair does not hold: the image's composition does, and a
-/// stand run shows it.
+/// Where ours powers the sensor is [`BEFORE_A_REGISTRATION`]'s.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let sensor = (words::SENSOR_CONTROL.region, words::SENSOR_CONTROL.offset);
     let leaf = vendor

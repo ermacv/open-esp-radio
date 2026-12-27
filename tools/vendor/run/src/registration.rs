@@ -299,6 +299,9 @@ pub struct Compared {
     /// Each call of a pair's function, by its record entries: where the
     /// pair's expectation stands ([`crate::standing`]).
     pub vendor_paired: Vec<crate::pairs::Extent>,
+    /// What ours made before the compared part and after its last entry, as steps: where a pair's
+    /// operation stands that ours makes ahead of it.
+    pub ours_before: Vec<crate::pairs::Step>,
     /// Each declaration's mark: the operations of the vendor's ours leaves
     /// out by decision, marked by ours, and each call of a function of
     /// [`OVERRIDES`], marked by the vendor's run.
@@ -420,6 +423,16 @@ pub fn calls<'c>(
     }
 }
 
+/// The hold of the sensor's power-on, asked of `counter`, as the image's composition gives it.
+pub fn settle_the_sensor<A: oer_portable_machine_model::Answers + Models>(
+    counter: &Counting<'_, A>,
+) {
+    oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(
+        counter,
+        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE,
+    );
+}
+
 /// The vendor's functions whose calls cut the registration's record into
 /// procedures: the registration, its two procedures that call most (the
 /// RF's set-up and the baseband's), and theirs of more than a thousand
@@ -476,6 +489,7 @@ pub fn compare(
             &ours_log,
             memories,
             SensorPower::ForRegistration,
+            || settle_the_sensor(&counter),
             |hardware| {
                 part.start = ours_log.entries().len();
                 ours_start = state(&ours_log);
@@ -510,19 +524,27 @@ pub fn compare(
         &mut |_, models: &Devices| vendor_edges.push(models.analog()),
     );
     let ours_all = ours_log.entries();
+    let ours_before = crate::pairs::steps(ours_all.get(..part.start).unwrap_or_default());
     let ours_entries = ours_all.get(part).unwrap_or_default().to_vec();
     let vendor_entries = vendor_log.entries();
     let (ours_view, vendor_view) = (planes::view(&ours_entries), planes::view(&vendor_entries));
+    let vendor_paired = crate::pairs::extents(&vendor_entries, &standing, "register_chipv7_phy");
+    let vendor_end = crate::standing::reordered(
+        state(&vendor_log),
+        &crate::pairs::numbered_steps(&vendor_entries),
+        &vendor_paired,
+    );
     Compared {
         ours,
+        ours_before,
         ours_state: (ours_start, ours_end),
         vendor,
-        vendor_state: (vendor_start, state(&vendor_log)),
+        vendor_state: (vendor_start, vendor_end),
         procedures: None,
         vendor_calls: crate::blocks::calls(&vendor_entries),
         ours_bus: crate::pairs::Bus::of(&ours_entries),
         vendor_bus: crate::pairs::Bus::of(&vendor_entries),
-        vendor_paired: crate::pairs::extents(&vendor_entries, &standing),
+        vendor_paired,
         marks: crate::blocks::marks(&ours_entries, &vendor_entries, &OVERRIDES),
         spans: span.map(|_| {
             Spans::of(

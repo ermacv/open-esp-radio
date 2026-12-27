@@ -111,9 +111,12 @@ use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
+use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
-use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::channel_switch::{
+    ChannelSwitch, ChannelSwitchMode, parse_channel_switch_action,
+};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
@@ -4270,6 +4273,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         events: &mut impl EventSink<StaEvent>,
     ) -> Change<T, C> {
         let frame = management.frame();
+        let mut switch = None;
         let disconnect = match connected
             .rsn
             .as_mut()
@@ -4288,6 +4292,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         protection.received_query(query);
                         None
                     }
+                    Some(ManagementEvent::Switch(announced)) => {
+                        switch = Some(announced);
+                        None
+                    }
                     Some(ManagementEvent::BlockAck(action)) => {
                         route_block_ack(&mut self.config.tx_block_ack, connected, action, now);
                         None
@@ -4303,7 +4311,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                         | ReasonCode::INVALID_CLASS3_FRAME
                                 )
                             )
-                            && let Err(reason) = protection.start_query(now, lent.random)
+                            && let Err(reason) = protection.start_query(lent.random)
                         {
                             return leave_connected(
                                 connected,
@@ -4352,6 +4360,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if !stands.carries(meta.common().channel) {
             return Change::Keep;
         }
+        // An Action frame says it in its own right, by the interval of the beacons before it.
+        let protection = management_frame_protection(connected);
+        if let Some(switch) =
+            switch.or_else(|| open_switch(management, connected.bssid, protection))
+        {
+            self.switches(connected, switch, now);
+        }
         let beacon = parse_sta_beacon(
             frame,
             connected.bssid.get(),
@@ -4382,18 +4397,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         }
         if let Ok(beacon) = beacon {
-            // Where the station may not go it stays, and the silence there ends the link: an open beacon
-            // ends none by itself.
-            if let Some(Ok(switch)) = beacon.observation.channel_switch
-                && let Ok(target) = switch.target(stands.band())
-                && let Some(target) = self.tuned(target)
-            {
-                let interval = beacon
-                    .observation
-                    .interval
-                    .span::<oer_portable_time_values::Monotonic>();
-                let at = now.saturating_add(interval.saturating_mul(switch.count.into()));
-                connected.moves.announced(target, switch.mode, at);
+            connected.peer.associated.beacons = beacon.observation.interval;
+            if let Some(Ok(switch)) = beacon.observation.channel_switch {
+                self.switches(connected, switch, now);
             }
             // Another set enters here as the association's does; a refused
             // one leaves the set in force.
@@ -4888,21 +4894,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         aes: &mut E,
         events: &mut impl EventSink<StaEvent>,
     ) -> ActionStep<T, C> {
-        if let Some(management) = connected
-            .rsn
-            .as_mut()
-            .and_then(|rsn| rsn.management.as_mut())
-            && let Err(SaQueryUnanswered) = management.advance(now)
-        {
-            return (
-                leave_connected(
-                    connected,
-                    StaDisconnectReason::SaQueryTimeout,
-                    Some(ReasonCode::UNSPECIFIED),
-                ),
-                ActionProgress::Transition,
-            );
-        }
         if let Standing::Tells = connected.standing {
             connected.standing = Standing::Reports;
             let notice = StaNotice::Connected {
@@ -4942,6 +4933,28 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         if let Some(command) = self.owe_rest(connected, now) {
             return (Change::Keep, ActionProgress::Action(Owed::Command(command)));
+        }
+        let silent = connected.is_silent();
+        if let Some(management) = connected
+            .rsn
+            .as_mut()
+            .and_then(|rsn| rsn.management.as_mut())
+        {
+            if silent {
+                management.rests(now);
+            } else {
+                management.goes_on(now);
+            }
+            if let Err(SaQueryUnanswered) = management.advance(now) {
+                return (
+                    leave_connected(
+                        connected,
+                        StaDisconnectReason::SaQueryTimeout,
+                        Some(ReasonCode::UNSPECIFIED),
+                    ),
+                    ActionProgress::Transition,
+                );
+            }
         }
         match self.owe_link_probe(connected, now) {
             Watched::Lost => {
@@ -4983,6 +4996,18 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 leave_connected(connected, reason, Some(ReasonCode::UNSPECIFIED)),
                 ActionProgress::Transition,
             ),
+        }
+    }
+
+    /// The network says at `now` that it goes, so many of its beacons from now. Where the station may
+    /// not go it stays, and the silence there ends the link: no open word ends one by itself.
+    fn switches(&self, connected: &mut Connected<T, C>, switch: ChannelSwitch, now: Instant) {
+        if let Ok(target) = switch.target(connected.channel.channel().band())
+            && let Some(target) = self.tuned(target)
+        {
+            let interval = connected.peer.associated.beacons;
+            let at = now.saturating_add(interval.span().saturating_mul(switch.count.into()));
+            connected.moves.announced(target, switch.mode, at);
         }
     }
 
@@ -5061,11 +5086,18 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         connected: &mut Connected<T, C>,
         now: Instant,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
-        if connected.transmission != Transmission::Free || !self.link_up(connected.power) {
+        if connected.transmission != Transmission::Free
+            || !self.link_up(connected.power)
+            || !self.courier.has_block()
+        {
             return None;
         }
         let management = connected.rsn.as_mut()?.management.as_mut()?;
-        let query = management.pending()?;
+        // The procedure begins with its first Request, which goes now.
+        let query = match management.turn(now) {
+            Ok(query) => query?,
+            Err(reason) => return Some(Err(reason)),
+        };
         match self.encode_management(
             StaManagementSubtype::Action,
             connected.bssid,
@@ -6089,6 +6121,30 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             .ok()
         })
     }
+}
+
+/// The switch that an Action frame of the access point at `bssid` announces in the open. Where the link
+/// has management frames under this `protection`, only one of a category that is never protected is
+/// taken so: it is as good as an open beacon (IEEE Std 802.11-2024, 9.4.1.11).
+fn open_switch(
+    management: Management<'_>,
+    bssid: Bssid,
+    protection: FrameProtection,
+) -> Option<ChannelSwitch> {
+    let header = management.header();
+    let &[category, ..] = header.body() else {
+        return None;
+    };
+    let category = ActionCategory::new(category);
+    if management.subtype() != ManagementSubtype::Action
+        || header.control().protected()
+        || !management.is_of(bssid)
+        || category == ActionCategory::PROTECTED_DUAL_OF_PUBLIC_ACTION
+        || (protection == FrameProtection::Protected && category.is_robust())
+    {
+        return None;
+    }
+    parse_channel_switch_action(header.body()).ok()?
 }
 
 /// The rate of a frame to a network that the station has no link to yet: its band's lowest.

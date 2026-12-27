@@ -119,6 +119,17 @@ impl RunningSaQuery {
         self.next
     }
 
+    /// The same, its times put off `by` as long as nothing could go: the time in which the other side
+    /// cannot be asked is none in which it does not answer.
+    #[must_use]
+    pub const fn delayed(self, by: Duration) -> Self {
+        Self {
+            next: self.next.saturating_add(by),
+            timeout: self.timeout.saturating_add(by),
+            ..self
+        }
+    }
+
     /// Match one protected SA Query Response.
     pub fn matches(&self, response: SaQueryTransaction) -> SaQueryMatch {
         let behind = self

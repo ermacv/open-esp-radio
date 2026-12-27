@@ -229,6 +229,7 @@ const NINE: crate::pairs::Standing = crate::pairs::Standing {
             })
             .collect()
     },
+    before: None,
 };
 
 /// A registration whose sides ran `ours` and `vendor`, ours ending as
@@ -255,7 +256,8 @@ fn registration_of(
         vendor_calls: crate::blocks::calls(vendor),
         ours_bus: crate::pairs::Bus::of(ours),
         vendor_bus: crate::pairs::Bus::of(vendor),
-        vendor_paired: crate::pairs::extents(vendor, &[(CODE, NINE)]),
+        ours_before: Vec::new(),
+        vendor_paired: crate::pairs::extents(vendor, &[(CODE, NINE)], "run"),
         marks: crate::blocks::marks(ours, vendor, &OVERRIDES),
         spans: None,
     }

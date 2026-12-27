@@ -13,24 +13,24 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
     };
     // Without a number none begins, and the next that is asked for draws again.
     assert_eq!(
-        management.start_query(at(50), &mut random),
+        management.start_query(&mut random),
         Err(StaDisconnectReason::NoRandom)
     );
-    assert!(management.pending().is_none());
+    assert!(management.turn(at(50)).unwrap().is_none());
     random.gives = Gives::Octets;
     for _ in 0..2 {
-        management.start_query(at(50), &mut random).unwrap();
+        management.start_query(&mut random).unwrap();
         assert_eq!(random.draws, 2);
     }
     let Some(oer_protocols_ieee80211_wire::management_protection::SaQuery::Request { transaction }) =
-        management.pending()
+        management.turn(at(50)).unwrap()
     else {
         panic!("a new procedure owes its first request");
     };
     management.received_query(
         oer_protocols_ieee80211_wire::management_protection::SaQuery::Response { transaction },
     );
-    management.start_query(at(50), &mut random).unwrap();
+    management.start_query(&mut random).unwrap();
     assert_eq!(random.draws, 3);
 }
 
@@ -45,8 +45,11 @@ const GROUP_DEAUTH_NEXT: &str =
     "c0000000ffffffffffff30055c11223330055c112233000007004c10040006000000000009ec1021d7aa6cd8";
 const GROUP_DEAUTH_NEW_KEY: &str =
     "c0000000ffffffffffff30055c11223330055c112233000007004c1004000200000000005bf93ec9371f8139";
+/// The same key's Channel Switch Announcement and Protected Extended one, to channel 1 in one beacon.
+pub(super) const GROUP_SWITCH: &str = "d0000000ffffffffffff30055c11223330055c1122330000000425030001014c10040005000000000003f7ec2f8cc42011";
+pub(super) const GROUP_EXTENDED_SWITCH: &str = "d0000000ffffffffffff30055c11223330055c11223300000904005101014c10040005000000000013569eaff8fed859";
 
-fn wire(hex: &str) -> Vec<u8> {
+pub(super) fn wire(hex: &str) -> Vec<u8> {
     hex.as_bytes()
         .as_chunks::<2>()
         .0
@@ -57,7 +60,7 @@ fn wire(hex: &str) -> Vec<u8> {
 
 /// The access point's protected frame of `subtype`, packet number `number` and `body`, as the port
 /// gives it: opened, its CCMP header before it.
-fn opened(subtype: u8, number: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn opened(subtype: u8, number: u8, body: &[u8]) -> Vec<u8> {
     let mut frame = plain_disconnect(subtype, 0);
     frame.truncate(24);
     frame[1] = 0x40;
@@ -75,7 +78,7 @@ pub(super) fn protected_deauthentication() -> Vec<u8> {
     opened(DEAUTHENTICATION, 0x14, &[7, 0])
 }
 
-fn plain_disconnect(subtype: u8, reason: u16) -> Vec<u8> {
+pub(super) fn plain_disconnect(subtype: u8, reason: u16) -> Vec<u8> {
     let mut frame = std::vec![0; 26];
     frame[0] = subtype;
     frame[4..10].copy_from_slice(&LOCAL);
@@ -501,7 +504,7 @@ fn home(world: &mut World<'_>) -> Instant {
     at
 }
 
-fn is_sa_query_request(frame: &[u8]) -> bool {
+pub(super) fn is_sa_query_request(frame: &[u8]) -> bool {
     frame.get(..2) == Some(&[0xd0, 0x40][..]) && frame.get(32..34) == Some(&[8, 0][..])
 }
 
@@ -609,14 +612,15 @@ fn an_sa_query_without_an_answer_says_so() {
             draws: 0,
             gives: Gives::Octets,
         };
-        management.start_query(at(0), &mut random).unwrap();
+        management.start_query(&mut random).unwrap();
+        management.turn(at(0)).unwrap().unwrap();
         management
     };
     for goes in [false, true] {
         let mut management = started();
         for now in (0..1_024).step_by(100) {
             assert!(management.advance(at(now)).is_ok());
-            if goes && let Some(request) = management.pending() {
+            if goes && let Some(request) = management.turn(at(0)).unwrap() {
                 management.submitted(request);
             }
         }
@@ -624,7 +628,7 @@ fn an_sa_query_without_an_answer_says_so() {
         assert!(management.advance(at(1_024)).is_err());
     }
     let mut management = started();
-    let Some(SaQuery::Request { transaction }) = management.pending() else {
+    let Some(SaQuery::Request { transaction }) = management.turn(at(0)).unwrap() else {
         panic!("its first Request is owed");
     };
     management.received_query(SaQuery::Response { transaction });
@@ -642,11 +646,12 @@ fn an_sa_query_asks_for_a_turn_only_where_it_can_use_one() {
         draws: 0,
         gives: Gives::Octets,
     };
-    management.start_query(at(0), &mut random).unwrap();
+    management.start_query(&mut random).unwrap();
+    management.turn(at(0)).unwrap().unwrap();
     let over = Some(at(1_024));
     // Its first Request waits.
     assert_eq!(management.deadline(SendRoom::Free), over);
-    let request = management.pending().unwrap();
+    let request = management.turn(at(0)).unwrap().unwrap();
     management.submitted(request);
     assert_eq!(management.deadline(SendRoom::Blocked), over);
     let next = management.deadline(SendRoom::Free).unwrap();

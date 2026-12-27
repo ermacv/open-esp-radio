@@ -10,6 +10,10 @@
 //! steps are the bus's level ([`crate::pairs::Bus`]) with the time asked
 //! between them, its places at both borders included.
 //!
+//! A call whose operation ours makes before the compared part ([`crate::pairs::Before`]) is
+//! expected to have nothing of ours in its region; the pair's expectation over its steps is held
+//! against what ours made before that part, all of it.
+//!
 //! A region that holds leaves both views, and the planes compare the rest. A
 //! region that does not stays: its accesses part as any other, and the
 //! report names the first step where ours is not the expectation.
@@ -17,12 +21,15 @@
 use std::{collections::BTreeSet, ops::Range};
 
 use oer_analysis_journal_run::planes::{Planed, Viewed};
-use oer_portable_machine_model::EntryIndex;
+use oer_portable_machine_model::{Direction, EntryIndex};
 use oer_portable_values_address_space::{Address, Image};
+
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
 
 use crate::{
     blocks::{self, Block, Item, Plane},
     pairs::{Bus, Extent, Step},
+    registration::State,
 };
 
 /// A part of both records where calls of pairs' functions lie: its accesses
@@ -147,6 +154,7 @@ fn expected(part: &[(usize, Viewed)], bus: &Bus, calls: &[Extent]) -> Vec<Step> 
         .flat_map(|run| {
             let steps = steps(run, bus);
             match run.first().and_then(call_of).and_then(|at| calls.get(at)) {
+                Some(call) if call.before.is_some() => Vec::new(),
                 Some(call) => (call.pair.expected)(&steps),
                 None => steps,
             }
@@ -173,6 +181,8 @@ pub struct Stood {
     pub vendor: usize,
     /// Where ours is not the expectation; none where it is.
     pub departs: Option<Departure>,
+    /// Where ours makes them, if before the compared part.
+    pub place: Option<&'static crate::pairs::Before>,
 }
 
 /// The pairs' calls compared, and what of each view is left to the planes.
@@ -183,6 +193,37 @@ pub struct Standing {
 }
 
 impl Standing {
+    /// `before`, what ours made ahead of its compared part, held against the calls of `extents`
+    /// whose operation stands there, the vendor's steps read from its whole record's `steps_of` a
+    /// call; none where there is no such call.
+    pub fn made_before(
+        before: &[Step],
+        extents: &[Extent],
+        steps_of: impl Fn(&Extent) -> Vec<Step>,
+    ) -> Option<Stood> {
+        let calls: Vec<Extent> = extents
+            .iter()
+            .filter(|call| call.before.is_some())
+            .copied()
+            .collect();
+        if calls.is_empty() {
+            return None;
+        }
+        let vendor: Vec<Vec<Step>> = calls.iter().map(steps_of).collect();
+        let expected: Vec<Step> = calls
+            .iter()
+            .zip(&vendor)
+            .flat_map(|(call, steps)| (call.pair.expected)(steps))
+            .collect();
+        Some(Stood {
+            ours: before.len(),
+            vendor: vendor.iter().map(Vec::len).sum(),
+            departs: departure(before, &expected),
+            place: calls.iter().find_map(|call| call.before),
+            calls,
+        })
+    }
+
     /// Compare the calls `extents` of the vendor's record with ours, the
     /// sides' views given with their bus's levels, the vendor's cut at its
     /// `calls`.
@@ -222,6 +263,7 @@ impl Standing {
                 ours: made.len(),
                 vendor: steps(&vendor_part, vendor_bus).len(),
                 departs,
+                place: None,
             });
         }
         let left = |view: &[Viewed], done: &BTreeSet<usize>| -> Vec<Viewed> {
@@ -256,6 +298,59 @@ fn departure(ours: &[Step], expected: &[Step]) -> Option<Departure> {
         .unwrap_or_else(|| ours.len().min(expected.len()));
     let (ours, expected) = (ours.get(at).copied(), expected.get(at).copied());
     (ours.is_some() || expected.is_some()).then_some(Departure { at, ours, expected })
+}
+
+/// `state`, the vendor's at its end, as it would be had each call of `calls` whose operation ours
+/// makes before the compared part been made there in the vendor's run too: a word or an analog
+/// register that such a call wrote and another of `steps` wrote as well holds what that step wrote
+/// last. `steps` are the vendor's record's, each with its entry.
+pub fn reordered(mut state: State, steps: &[(EntryIndex, Step)], calls: &[Extent]) -> State {
+    let before = |at: EntryIndex| {
+        calls
+            .iter()
+            .any(|call| call.before.is_some() && call.holds(at))
+    };
+    // The last write of a place in the calls that stand before, or outside them.
+    let last = |moved: bool, of: &dyn Fn(&Step) -> Option<u32>| {
+        steps
+            .iter()
+            .rev()
+            .filter(|(at, _)| before(*at) == moved)
+            .find_map(|(_, step)| of(step))
+    };
+    for (region, words) in &mut state.memories {
+        for (index, word) in words.iter_mut().enumerate() {
+            let written = |step: &Step| match step {
+                Step::Access(access)
+                    if access.direction == Direction::Write
+                        && access.region == *region
+                        && access.offset.get() as usize == index.saturating_mul(4) =>
+                {
+                    Some(access.value)
+                }
+                _ => None,
+            };
+            if let (Some(moved), Some(other)) = (last(true, &written), last(false, &written)) {
+                // The bits that the word does not hold as they were written stay as it holds them.
+                let kept = moved ^ *word;
+                *word = other & !kept | *word & kept;
+            }
+        }
+    }
+    for (address, byte) in &mut state.analog {
+        let written = |step: &Step| match step {
+            Step::Command(command)
+                if command.direction == ReadWrite::Write && command.address == *address =>
+            {
+                Some(u32::from(command.byte))
+            }
+            _ => None,
+        };
+        if let (Some(_), Some(other)) = (last(true, &written), last(false, &written)) {
+            *byte = other.to_le_bytes()[0];
+        }
+    }
+    state
 }
 
 #[cfg(test)]
