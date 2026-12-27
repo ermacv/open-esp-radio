@@ -370,12 +370,17 @@ impl SupportedOperatingClasses {
     /// Of a station that operates on `current` and can on each of `channels`, which come in the order
     /// of its preference.
     pub fn new(current: Channel, channels: impl IntoIterator<Item = Channel>) -> Self {
+        Self::of(current, channels.into_iter().map(operating_class_of))
+    }
+
+    /// Of a station that operates on `current` and can in each of `every`, which come in the order of
+    /// its preference.
+    pub(crate) fn of(current: Channel, every: impl Iterator<Item = OperatingClass>) -> Self {
         let mut element = [0; Self::CAPACITY];
         let mut classes = Length::ZERO;
         let [id, length, now, listed @ ..] = &mut element;
         let current = operating_class_of(current).value();
-        for channel in channels.into_iter().map(operating_class_of) {
-            let class = channel.value();
+        for class in every.map(OperatingClass::value) {
             let known = classes.get();
             if !listed.iter().take(known).any(|other| *other == class)
                 && let Some(next) = listed.get_mut(known)
@@ -400,7 +405,7 @@ impl SupportedOperatingClasses {
 
 /// The global operating class (IEEE Std 802.11-2020 Table E-4) of a 20 or
 /// 40 MHz `channel`.
-fn operating_class_of(channel: Channel) -> OperatingClass {
+pub(crate) const fn operating_class_of(channel: Channel) -> OperatingClass {
     let number = channel.number();
     match (channel.band(), channel.width()) {
         (Band::Ghz2_4, ChannelWidth::Mhz20) => match number {

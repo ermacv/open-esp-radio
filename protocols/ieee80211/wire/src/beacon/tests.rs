@@ -31,6 +31,7 @@ pub(crate) fn bss(security: &BssSecurityElements) -> ApBss<'static> {
         access_point: Eui48::new(AP),
         ssid: &SSID,
         channel: channel(ChannelWidth::Mhz20),
+        country: &crate::country::tests::TEST_COUNTRY,
         interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
         security: *security,
         protection: ApBssProtection::default(),
@@ -103,7 +104,12 @@ fn builds_the_bounded_wpa2_ht20_beacon() {
     );
     assert_eq!(beacon[32..34], [100, 0]);
     let ids: Vec<u8> = elements(&beacon).iter().map(|element| element[0]).collect();
-    assert_eq!(ids, [0, 1, 3, 5, 42, 50, 48, 45, 61, 221]);
+    assert_eq!(ids, [0, 1, 3, 5, 7, 42, 50, 48, 59, 45, 61, 221]);
+    assert_eq!(
+        element(&beacon, 7),
+        Some(vec![b'X', b'Y', 4, 201, 81, 0, 1, 13, 20, 0])
+    );
+    assert_eq!(element(&beacon, 59), Some(vec![81, 81]));
     assert_eq!(element(&beacon, 3), Some(vec![6]));
     assert_eq!(element(&beacon, 42), Some(vec![0]));
     assert_eq!(
@@ -350,11 +356,11 @@ fn a_probe_response_is_the_beacon_without_its_tim_to_one_peer_with_the_tsf() {
 /// vendor's own last, whatever the band, the security and the announcement.
 #[test]
 fn the_elements_go_in_the_order_of_their_frames_table() {
-    // The SSID, the rates, the DSSS Parameter Set, the TIM, the Channel
+    // The SSID, the rates, the DSSS Parameter Set, the TIM, the Country, the Channel
     // Switch Announcement with its Secondary Channel Offset, the ERP, the
     // Extended Supported Rates, the RSNE, the Extended Channel Switch
-    // Announcement, the HT Capabilities and Operation, the RSNXE, WMM.
-    const ORDER: [u8; 14] = [0, 1, 3, 5, 37, 62, 42, 50, 48, 60, 45, 61, 244, 221];
+    // Announcement, the Supported Operating Classes, the HT Capabilities and Operation, the RSNXE, WMM.
+    const ORDER: [u8; 16] = [0, 1, 3, 5, 7, 37, 62, 42, 50, 48, 60, 59, 45, 61, 244, 221];
     let to = Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap();
     let plain = ChannelSwitch::to(to, ChannelSwitchMode::Continue, 3);
     let extended = ChannelSwitch::extended_to(to, ChannelSwitchMode::Continue, 3);
@@ -401,8 +407,34 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
     }
 }
 
-/// The capacity is the longest beacon's own length: every element at its
-/// type's bound.
+/// The class is that of the channel that the network is on: a move that is announced changes nothing
+/// of it, and the beacons behind the move say the new one.
+#[test]
+fn the_class_goes_with_the_channel() {
+    let class = |bss: &ApBss<'_>| OperatingClass::new(element(&written(bss), 59).unwrap()[0]);
+    let before = ApBss {
+        switch: Some(ChannelSwitch::to(
+            channel(ChannelWidth::Mhz40Above).get(),
+            ChannelSwitchMode::Continue,
+            3,
+        )),
+        ..bss(&BssSecurityElements::OPEN)
+    };
+    assert_eq!(class(&before), OperatingClass::GHZ2_4_MHZ20);
+    for (width, expected) in [
+        (ChannelWidth::Mhz40Above, OperatingClass::GHZ2_4_MHZ40_ABOVE),
+        (ChannelWidth::Mhz40Below, OperatingClass::GHZ2_4_MHZ40_BELOW),
+    ] {
+        let behind = ApBss {
+            channel: channel(width),
+            ..bss(&BssSecurityElements::OPEN)
+        };
+        assert_eq!(class(&behind), expected);
+    }
+}
+
+/// The capacity is the longest beacon's own length, every element at its type's bound: but the
+/// country's and the classes', which 5 GHz has more of.
 #[test]
 fn the_longest_beacon_fills_its_capacity() {
     const RSNE: [u8; RSNE_CAPACITY] = [48; RSNE_CAPACITY];
@@ -410,6 +442,7 @@ fn the_longest_beacon_fills_its_capacity() {
     let ssid = Ssid::new(&[b'a'; MAX_SSID_LEN]).unwrap();
     let longest = ApBss {
         ssid: &ssid,
+        country: &crate::country::tests::LONGEST_OF_2_4_GHZ,
         security: BssSecurityElements::new(&RSNE, &RSNXE).unwrap(),
         switch: Some(ChannelSwitch::to(
             Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap(),
@@ -419,7 +452,11 @@ fn the_longest_beacon_fills_its_capacity() {
         ..bss(&BssSecurityElements::OPEN)
     };
     let beacon = beacon_at(&longest, 0, GroupTraffic::Nothing, &[0, 255]);
-    assert_eq!(beacon.len(), AP_BEACON_CAPACITY);
+    // At 2.4 GHz they are 36 triplets, and 4 classes of the 16.
+    let country = longest.country.as_bytes().len();
+    assert_eq!(country, (5 + 3 * 36_usize).next_multiple_of(2));
+    let shorter = COUNTRY_ELEMENT_CAPACITY - country + 16 - 4;
+    assert_eq!(beacon.len(), AP_BEACON_CAPACITY - shorter);
     // An extended announcement is no longer.
     assert_eq!(
         ChannelSwitch {

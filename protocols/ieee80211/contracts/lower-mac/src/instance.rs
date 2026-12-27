@@ -17,6 +17,7 @@
 //! # use oer_protocols_ieee80211_contracts_lower_mac::*;
 //! # use oer_protocols_radio_regulatory::*;
 //! # use oer_protocols_ieee80211_wire::ap::profile::*;
+//! # use oer_protocols_ieee80211_wire::country::BssCountry;
 //! # use oer_protocols_ieee80211_wire::extensions::wmm::*;
 //! # use oer_protocols_ieee80211_wire::ht::*;
 //! # const ADVERTISEMENT: Advertisement = Advertisement::new(
@@ -94,6 +95,9 @@
 //!     Err(_) => panic!("a channel is refused"),
 //! };
 //! assert_eq!(BOTH[0].channel(), number(1));
+//! // Its access point says that country, whose channel 1 is of the class 81, with its 20 dBm.
+//! const SAYS: BssCountry = BssChannel::country(&BOTH);
+//! assert_eq!(SAYS.as_bytes(), [7, 10, b'X', b'X', 4, 201, 81, 0, 1, 1, 20, 0]);
 //! // What is refused says why.
 //! let bss = |channel| BssChannel::<Chip>::all(&COUNTRY, &ADVERTISEMENT, [channel]);
 //! assert_eq!(bss(number(13)), Err(ChannelRefused::ListenOnly));
@@ -206,6 +210,8 @@ use oer_protocols_radio_regulatory::{Initiate, Refused, RegulatoryDomain};
 
 use crate::{Band, Channel, Ieee80211Capabilities, RegulatedChannel, SupportedChannel};
 use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, ApChannel};
+use oer_protocols_ieee80211_wire::country::BssCountry;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 /// Why a channel is none of an instance's.
@@ -360,6 +366,30 @@ impl<K: Ieee80211Capabilities> BssChannel<K> {
             Some(says) => Ok(Self { active, says }),
             None => Err(ChannelRefused::Advertisement),
         }
+    }
+
+    /// What the access point of an instance of `channels` says of its country: the country that permitted
+    /// them, each of them, and the most power that it allows there. A constant is made of a constant list.
+    ///
+    /// A list of none does not build.
+    pub const fn country<const N: usize>(channels: &[Self; N]) -> BssCountry {
+        const {
+            if N == 0 {
+                panic!("an instance has a channel");
+            }
+        }
+        let mut ceilings = [None; Channel::COUNT];
+        let (mut letters, mut band) = ([0; 2], Band::Ghz2_4);
+        let mut rest = channels.as_slice();
+        while let [channel, others @ ..] = rest {
+            rest = others;
+            let permitted = channel.supported().permitted();
+            letters = permitted.country().code();
+            band = channel.channel().band();
+            *channel.channel().select_mut(&mut ceilings) =
+                Some(Dbm::new(permitted.eirp_limit().dbm()));
+        }
+        BssCountry::new(letters, band, &ceilings)
     }
 
     /// The channel as the access point's frames name it.

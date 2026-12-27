@@ -1,5 +1,6 @@
 //! The octets of a beacon and a probe response as recorded before their writers were typed. The
-//! elements stand in their tables' order, their octets as recorded.
+//! elements stand in their tables' order, their octets as recorded. The record has no Country and no
+//! Supported Operating Classes element: they are taken out of what is compared.
 
 use super::*;
 use crate::ap::profile::{Advertisement, WmmParameters};
@@ -56,6 +57,18 @@ const SWITCHING: [u8; 176] = [
     0x03, 0xa4, 0x00, 0x00, 0x23, 0xa4, 0x00, 0x00, 0x43, 0xa4, 0x00, 0x00, 0x63, 0xa4, 0x00, 0x00,
 ];
 
+/// `frame` as the record has it: without the two elements that came since.
+fn recorded(frame: &[u8]) -> Vec<u8> {
+    let mut recorded = frame[..FIXED_LEN].to_vec();
+    for element in elements(frame) {
+        if ![7, 59].contains(&element[0]) {
+            recorded.extend_from_slice(element);
+        }
+    }
+    assert!(recorded.len() < frame.len());
+    recorded
+}
+
 #[test]
 fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
     let ssid = Ssid::new(b"ap").unwrap();
@@ -80,7 +93,10 @@ fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
         ssid: &ssid,
         ..bss(&test_elements::WPA2_PERSONAL)
     };
-    assert_eq!(beacon_at(&plain, 0, GroupTraffic::Waits, &[0, 8]), BEACON);
+    assert_eq!(
+        recorded(&beacon_at(&plain, 0, GroupTraffic::Waits, &[0, 8])),
+        BEACON
+    );
     let mut frame = [0; AP_BEACON_CAPACITY];
     let length = plain.write_probe_response(
         &mut frame,
@@ -88,7 +104,7 @@ fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
         seq(7),
         TsfInstant::from_micros(0x0102_0304),
     );
-    assert_eq!(length.prefix(&frame), PROBE_RESPONSE);
+    assert_eq!(recorded(length.prefix(&frame)), PROBE_RESPONSE);
     let switch = ChannelSwitch::to(
         Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap(),
         ChannelSwitchMode::Continue,
@@ -99,7 +115,7 @@ fn the_beacon_and_the_probe_response_are_the_recorded_ones() {
         ..plain
     };
     assert_eq!(
-        beacon_at(&switching, 1, GroupTraffic::Nothing, &[0]),
+        recorded(&beacon_at(&switching, 1, GroupTraffic::Nothing, &[0])),
         SWITCHING
     );
 }

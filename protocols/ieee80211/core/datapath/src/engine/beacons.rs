@@ -24,6 +24,7 @@ use oer_protocols_ieee80211_wire::beacon::{
     AP_BEACON_CAPACITY, ApBss, ApWaiting, DtimPeriod, GroupTraffic,
 };
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, ChannelSwitchMode};
+use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::BssSecurityElements;
@@ -45,6 +46,8 @@ pub struct BssSays {
     pub advertisement: Advertisement,
     pub ssid: Ssid,
     pub channel: ApChannel,
+    /// Where the network may be.
+    pub country: &'static BssCountry,
     pub interval: BeaconInterval,
     /// Every how many beacons one is a DTIM beacon.
     pub dtim: DtimPeriod,
@@ -313,6 +316,7 @@ fn bss_of(
         access_point: access_point.get(),
         ssid: &says.ssid,
         channel: says.channel,
+        country: says.country,
         interval: says.interval,
         security: says.security,
         protection,
