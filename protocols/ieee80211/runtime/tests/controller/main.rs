@@ -1,21 +1,10 @@
 //! The radio's controller over the real lanes, with a level at their other end that takes one command,
 //! or stops by itself, between any two reads of a turn.
 //!
-//! The level is one of two (`Radio`): the test's own (`scripted`), which does one thing at a time, or the data
+//! The radio is `oer-protocols-ieee80211-testing-radios`. The level is one of two (`Radio`): the test's own (`scripted`), which does one thing at a time, or the data
 //! engine with the installation's machine over the model of a port (`engine`), a pass at a time. The network is
 //! the test's: an access point on one channel, open or with WPA2. What is real in both is the order in which a
 //! turn reads, the lanes and all that the controller is made of.
-
-#[macro_use]
-mod passes;
-mod both;
-mod engine;
-mod ether;
-mod network;
-mod own;
-mod rules;
-mod scripted;
-mod stand;
 
 use core::num::NonZeroU16;
 
@@ -28,11 +17,15 @@ use oer_protocols_ieee80211_core_controller::station::{StationFailure, StationRe
 use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
 
-use both::OWN_ON;
-use ether::Trouble;
-use network::{NETWORK_ON, Network, REPEATS};
-use rules::Seen;
-use stand::{Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, Shown, Told, ms, retry, shows};
+use oer_protocols_ieee80211_testing_radios::both::{self, OWN_ON};
+use oer_protocols_ieee80211_testing_radios::engine::Talks;
+use oer_protocols_ieee80211_testing_radios::ether::{self, Trouble};
+use oer_protocols_ieee80211_testing_radios::network::{NETWORK_ON, Network, REPEATS};
+use oer_protocols_ieee80211_testing_radios::own;
+use oer_protocols_ieee80211_testing_radios::rules::Seen;
+use oer_protocols_ieee80211_testing_radios::stand::{
+    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, Shown, Told, ms, retry, shows,
+};
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
 /// More than the failures that a search makes: each spends one attempt.
@@ -816,8 +809,8 @@ fn talking(
     }
     ether::meet(
         trouble,
-        async |end| both::lives(&plan(network, policy, joins, talks, end)).await,
-        async |end| own::lives(&plan(network, policy, serves, talks, end)).await,
+        async |end| both::lives(&plan(network, policy, joins, talks, end), Talks::of(talks)).await,
+        async |end| own::lives(&plan(network, policy, serves, talks, end), Talks::of(talks)).await,
     )
 }
 

@@ -69,16 +69,16 @@ use crate::both::{
     ACCESS_POINT, CLIENTS, Lanes, MCS7, OWN_SSID, On, Tickets, access_point_configuration,
     channels, home, own_asks, own_ends, own_refused, own_told,
 };
-use crate::engine::{MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
+use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, Network, PMK, SSID, credential};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     Act, Do, Installation, Level, Log, Pace, Plan, Pools, PortOn, Scripted, Shown, Stands, Told,
-    UNITS, WINDOW, at_once, leaked, ms, plays, port_on,
+    UNITS, WINDOW, at_once, did, leaked, ms, plays, port_on,
 };
 
 /// The clients and the group.
-const PEERS: usize = CLIENTS + 1;
+pub const PEERS: usize = CLIENTS + 1;
 type Port<'id> = ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>;
 type Engine<'e, 'id, 'b, 'c, 'q, 'w> = EngineOfAccessPoint<
     'e,
@@ -193,11 +193,11 @@ passes! {
 /// Run `plan` from a stopped radio on, the network named, and say what it showed. Each lane is whole behind
 /// a shutdown. The plan's level is the engine's, whatever it says.
 pub fn shows(plan: &Plan<'_>) -> Shown {
-    at_once(lives(plan))
+    at_once(lives(plan, Talks::of(plan.talks)))
 }
 
 /// The same of a radio that may be on one air with another.
-pub async fn lives(plan: &Plan<'_>) -> Shown {
+pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
     let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut bss_lane = Circulation::<
         BssWord<ModelBlock, ModelCaps, CLIENTS>,
@@ -246,7 +246,9 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                         let interface = || InterfacePolicy {
                                             bss: BssData::unknown(),
                                             rts: RtsThreshold::Off,
-                                            agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                                            agreements: BankShare::new(
+                                                u8::try_from(MODEL_AGREEMENTS).unwrap(),
+                                            ),
                                             rates: match plan.talks {
                                                 0 => PhyRate::Legacy(LegacyRate::Ofdm24M),
                                                 _ => PhyRate::Ht(MCS7),
@@ -309,7 +311,7 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                             engine,
                                             port: &mut port,
                                             parties: Parties::default(),
-                                            network: Talks::of(plan.talks),
+                                            network: behind,
                                             aggregates: 0,
                                             air: Air::new(plan.network, plan.spacing)
                                                 .over(plan.ether.clone()),

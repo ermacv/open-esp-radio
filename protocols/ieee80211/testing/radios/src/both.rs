@@ -88,18 +88,18 @@ use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
-use crate::engine::{MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
+use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, NETWORK_ON, Network, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     AGREEMENTS, Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted,
-    Shown, Stands, Told, Types, UNITS, WINDOW, at_once, configuration, leaked, ms, plays, port_on,
-    profile, resources, station_asks, station_ends,
+    Shown, Stands, Told, Types, UNITS, WINDOW, at_once, configuration, did, leaked, ms, plays,
+    port_on, profile, resources, station_asks, station_ends,
 };
 
 pub const CLIENTS: usize = 2;
 /// The station's access point, the clients and the group.
-const PEERS: usize = CLIENTS + 2;
+pub const PEERS: usize = CLIENTS + 2;
 pub const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
 const ANOTHER: [u8; 6] = [2, 0, 0, 0, 0, 0x98];
 /// The rate of a station whose data goes in aggregates.
@@ -471,11 +471,11 @@ passes! {
 /// Run `plan` from a stopped radio on, both networks named, and say what it showed. Each lane is whole behind
 /// a shutdown. The plan's level is the engine's, whatever it says.
 pub fn shows(plan: &Plan<'_>) -> Shown {
-    at_once(lives(plan))
+    at_once(lives(plan, Talks::of(plan.talks)))
 }
 
 /// The same of a radio that may be on one air with another.
-pub async fn lives(plan: &Plan<'_>) -> Shown {
+pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
     let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut station_lane = Circulation::<
         StationWord<ModelBlock, ModelCaps>,
@@ -538,7 +538,9 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                             let interface = |rates| InterfacePolicy {
                                                 bss: BssData::unknown(),
                                                 rts: RtsThreshold::Off,
-                                                agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                                                agreements: BankShare::new(
+                                                    u8::try_from(MODEL_AGREEMENTS).unwrap(),
+                                                ),
                                                 rates,
                                             };
                                             let slow = PhyRate::Legacy(LegacyRate::Ofdm24M);
@@ -618,7 +620,7 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                                 engine,
                                                 port: &mut port,
                                                 parties: Parties::default(),
-                                                network: Talks::of(plan.talks),
+                                                network: behind,
                                                 aggregates: 0,
                                                 air: Air::new(plan.network, plan.spacing)
                                                     .over(plan.ether.clone()),

@@ -20,6 +20,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ArbiterPool, Channel, ChannelWidth, FrameRoom, InstanceChannel, PhyFormat, RegulatedChannel,
     StationChannel, SupportedChannel, Width,
@@ -330,12 +331,17 @@ pub struct Shown {
     pub unheard: u16,
 }
 
+/// What a level says that did something, or did not.
+pub(crate) const fn did(acted: bool) -> Signal {
+    if acted { Signal::Raised } else { Signal::Quiet }
+}
+
 /// The radio's level, as the test drives it.
 pub trait Level {
     /// It does `act` between two reads of a turn.
     fn acts(&mut self, act: Act);
-    /// It does what it has to, behind a turn: whether it did something.
-    fn serves(&mut self, pace: Pace) -> bool;
+    /// It does what it has to, behind a turn: raised when it did something.
+    fn serves(&mut self, pace: Pace) -> Signal;
     /// When it wants its turn though nobody asks.
     fn until(&mut self) -> Option<Instant>;
     fn is_now(&mut self, now: Instant);
@@ -465,7 +471,7 @@ where
 }
 
 /// What a script has of an application: what it asks next, and what it was told and when.
-pub struct Log {
+pub(crate) struct Log {
     pub asks: VecDeque<Do>,
     pub told: Vec<Told>,
     pub at: Vec<Duration>,
@@ -492,7 +498,7 @@ impl Log {
 }
 
 /// An application that a script drives.
-pub trait Scripted<'id, R: Roles<'id>, T> {
+pub(crate) trait Scripted<'id, R: Roles<'id>, T> {
     /// Those of the roles' lanes.
     const TICKETS: usize;
 
@@ -665,7 +671,7 @@ impl RandomSource for Draws {
             *state ^= *state << 13;
             *state ^= *state >> 7;
             *state ^= *state << 17;
-            *octet = (*state >> 32) as u8;
+            *octet = state.to_be_bytes()[3];
         }
         Ok(())
     }
@@ -711,7 +717,7 @@ fn passes(level: &mut dyn Level, now: Instant, late: Duration) -> Instant {
         assert!(passes < TURNS, "the level's time does not come");
         now = at.max(now);
         level.is_now(now);
-        level.serves(Pace::Whole);
+        let _: Signal = level.serves(Pace::Whole);
     }
     level.is_now(end);
     end
@@ -719,7 +725,7 @@ fn passes(level: &mut dyn Level, now: Instant, late: Duration) -> Instant {
 
 /// Have `controller` and its `application` play the script of `plan` over `level`, a turn over `lanes` after a
 /// turn: how many cuts there were, and the runs that the radio was asked for by their channel.
-pub async fn plays<'id, R, T, L, A>(
+pub(crate) async fn plays<'id, R, T, L, A>(
     controller: &mut Controller<'_, 'id, R, T>,
     lanes: &mut L,
     application: &mut A,
@@ -804,7 +810,7 @@ where
                 );
                 until = turned.until;
                 let acted = level.serves(plan.pace);
-                if !acted
+                if !acted.is_raised()
                     && !turned.radio.is_raised()
                     && !turned.again.is_raised()
                     && application.log().asks.is_empty()

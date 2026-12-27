@@ -381,6 +381,7 @@ mod tests {
             "ip/espressif/ecc/model",
             "soc/espressif/esp32s31/testing/models",
             "protocols/ieee80211/testing/conformance",
+            "protocols/ieee80211/testing/radios",
             "portable/time/model",
         ] {
             assert!(!image_code(path), "{path}");

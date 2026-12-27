@@ -1069,12 +1069,12 @@ fn a_deviation_list_fails_on_a_new_edge_and_on_an_edge_that_is_gone() {
     );
 }
 
-/// Whether `role` is a testing package: a backend conformance suite or a
-/// reference model.
+/// Whether `role` is a testing package: a backend conformance suite, a
+/// reference model or the radios of a test.
 fn testing_role(role: Role) -> bool {
     matches!(
         role,
-        Role::Protocol(ProtocolRole::Conformance | ProtocolRole::Model)
+        Role::Protocol(ProtocolRole::Conformance | ProtocolRole::Model | ProtocolRole::Radios)
     )
 }
 
