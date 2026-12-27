@@ -273,7 +273,7 @@ impl<N: QueueNotify> Questions<N> {
 /// station is taken and acknowledged whatever its BSSID: the HAL's scan
 /// transition with the broadcast BSSID.
 fn station_policy<Q>(access: &mut OpenAccess<Chip, Q>) {
-    let broadcast = [0xff; 6];
+    let broadcast = oer_ip_espressif_wifi_mac_block::MacBssid::new([0xff; 6]);
     access
         .wifi_mac_hal()
         .configure_station_receive_policy(broadcast);

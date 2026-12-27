@@ -148,3 +148,52 @@ pub(crate) const fn interface_bssid_select(
 
 #[cfg(test)]
 mod tests;
+
+/// The low word and the two high octets of six in the air's order, as the MAC's words hold them.
+const fn split([a, b, c, d, e, f]: [u8; 6]) -> (u32, u16) {
+    (u32::from_le_bytes([a, b, c, d]), u16::from_le_bytes([e, f]))
+}
+
+/// A MAC address in the air's order: an interface's own, a peer's or a group's. A network's name is
+/// a [`MacBssid`], and the one is not taken for the other:
+///
+/// ```compile_fail,E0308
+/// use oer_ip_espressif_wifi_mac_block::{MacAddress, MacBssid, ReceivePolicy, StationPolicyMode};
+///
+/// let address = MacAddress::new([2, 0, 0, 0, 0, 1]);
+/// ReceivePolicy::Station { bssid: address, mode: StationPolicyMode::Mode1 };
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacAddress([u8; 6]);
+
+impl MacAddress {
+    /// The address of `octets`.
+    pub const fn new(octets: [u8; 6]) -> Self {
+        Self(octets)
+    }
+
+    pub(super) const fn words(self) -> (u32, u16) {
+        split(self.0)
+    }
+}
+
+/// The BSSID that an interface receives of, in the air's order: an access point's address, or the
+/// broadcast one, which is every network's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacBssid([u8; 6]);
+
+impl MacBssid {
+    /// The BSSID of `octets`.
+    pub const fn new(octets: [u8; 6]) -> Self {
+        Self(octets)
+    }
+
+    /// That of the network whose access point has `address`.
+    pub const fn of_access_point(address: MacAddress) -> Self {
+        Self(address.0)
+    }
+
+    pub(super) const fn words(self) -> (u32, u16) {
+        split(self.0)
+    }
+}

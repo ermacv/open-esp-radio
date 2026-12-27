@@ -6,9 +6,9 @@
 
 pub use crate::types::MacInterface;
 use oer_ip_espressif_wifi_mac_block::{
-    MacBeamformingReportRate, MacCcmpKeyIdentity, MacCryptoInterface, MacHeAssociation,
-    MacHeBssColor, MacHeTbProgram, MacHeTbStatistics, MacHeTbTxDiagnostics, MacHeTid,
-    MacInterfaceCipher, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacRxAgreement,
+    MacAddress, MacBeamformingReportRate, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface,
+    MacHeAssociation, MacHeBssColor, MacHeTbProgram, MacHeTbStatistics, MacHeTbTxDiagnostics,
+    MacHeTid, MacInterfaceCipher, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacRxAgreement,
     MacRxAgreementIndex, MacRxAgreementWindow, MacTxPtiProgram, MacTxQueueIndex, Pti,
 };
 use oer_ip_espressif_wifi_mac_block::{Open, transmit::Sends};
@@ -40,8 +40,8 @@ use crate::radio::ieee80211::registers::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacInterfaceIdentity {
     pub interface: MacInterface,
-    pub address: [u8; 6],
-    pub bssid: [u8; 6],
+    pub address: MacAddress,
+    pub bssid: MacBssid,
 }
 
 /// How long the MAC's activity is read for the MAC to go idle, after the
@@ -204,12 +204,12 @@ impl<M: MacPlacement, Q> WifiMacHal<'_, M, Q> {
     /// Publish one interface receive address through the complete register
     /// transaction. The typed interface selector prevents accidental bank
     /// aliasing while keeping register encoding private to the PAC.
-    pub fn program_interface_address(&mut self, interface: MacInterface, address: [u8; 6]) {
+    pub fn program_interface_address(&mut self, interface: MacInterface, address: MacAddress) {
         self.pac_mut().mac.publish_address(interface, address);
     }
 
     /// Publish one interface BSSID through the complete register transaction.
-    pub fn program_interface_bssid(&mut self, interface: MacInterface, bssid: [u8; 6]) {
+    pub fn program_interface_bssid(&mut self, interface: MacInterface, bssid: MacBssid) {
         self.pac_mut().mac.publish_bssid(interface, bssid);
     }
 
@@ -224,23 +224,23 @@ impl<M: MacPlacement, Q> WifiMacHal<'_, M, Q> {
         self.pac_mut().mac.set_receive_policy(policy);
     }
 
-    pub fn configure_station_receive_policy(&mut self, bssid: [u8; 6]) {
+    pub fn configure_station_receive_policy(&mut self, bssid: MacBssid) {
         self.pac_mut().mac.receive_as_station(bssid);
     }
 
     /// Apply only the exact vendor policy-six register transaction.
     /// Connected-STA entry normally uses [`Self::configure_station_receive_policy`]
     /// so the open scan/sniffer frontier is closed first.
-    pub fn configure_station_policy_six(&mut self, bssid: [u8; 6], mode: StationPolicyMode) {
+    pub fn configure_station_policy_six(&mut self, bssid: MacBssid, mode: StationPolicyMode) {
         self.configure_role_receive_policy(ReceivePolicy::Station { bssid, mode });
     }
 
     /// Apply the scan's station policy: Mode2 without the unicast BSSID check.
-    pub fn configure_station_scan_policy(&mut self, bssid: [u8; 6]) {
+    pub fn configure_station_scan_policy(&mut self, bssid: MacBssid) {
         self.pac_mut().mac.receive_as_scanning_station(bssid);
     }
 
-    pub fn configure_access_point_receive_policy(&mut self, address: [u8; 6]) {
+    pub fn configure_access_point_receive_policy(&mut self, address: MacAddress) {
         self.configure_role_receive_policy(ReceivePolicy::AccessPoint { address });
     }
 
@@ -438,7 +438,7 @@ impl<M: MacPlacement, Q> WifiMacHal<'_, M, Q> {
         &mut self,
         index: MacRxAgreementIndex,
         interface: MacInterface,
-        peer: [u8; 6],
+        peer: MacAddress,
         tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
         starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
         window: MacRxAgreementWindow,
@@ -465,7 +465,7 @@ impl<M: MacPlacement, Q> WifiMacHal<'_, M, Q> {
         &mut self,
         index: MacRxAgreementIndex,
         interface: MacInterface,
-        peer: [u8; 6],
+        peer: MacAddress,
         tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
         starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
         window: MacRxAgreementWindow,

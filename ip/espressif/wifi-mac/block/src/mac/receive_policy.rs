@@ -6,7 +6,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
 
-use super::{Mac, interface_index};
+use super::{Mac, MacAddress, MacBssid, interface_index};
 use crate::registers::{
     address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, bssid_low,
     dictionaries::Interface, policy,
@@ -51,11 +51,11 @@ pub enum StationPolicyMode {
 pub enum ReceivePolicy {
     /// The station's, of one BSS.
     Station {
-        bssid: [u8; 6],
+        bssid: MacBssid,
         mode: StationPolicyMode,
     },
     /// The access point's, whose address is its BSSID.
-    AccessPoint { address: [u8; 6] },
+    AccessPoint { address: MacAddress },
     /// The station receives nothing. The access point's policy and both addresses
     /// stay.
     StationDisabled,
@@ -72,9 +72,9 @@ pub enum ReceivePolicy {
 /// beside an access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StationAccessPointPlan {
-    pub station_address: [u8; 6],
-    pub station_bssid: [u8; 6],
-    pub access_point_address: [u8; 6],
+    pub station_address: MacAddress,
+    pub station_bssid: MacBssid,
+    pub access_point_address: MacAddress,
 }
 
 impl<P: Placement> Mac<P> {
@@ -82,21 +82,16 @@ impl<P: Placement> Mac<P> {
     /// low word, the two high octets, matching on.
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_mac_set_bssid`, size `0x5a`.
-    pub fn publish_bssid(&mut self, interface: Interface, bssid: [u8; 6]) {
+    pub fn publish_bssid(&mut self, interface: Interface, bssid: MacBssid) {
         let bank = interface_index(interface);
         let bssids = &mut self.bssid_policy;
-        let [b0, b1, b2, b3, b4, b5] = bssid;
+        let (bytes_0_3, high) = bssid.words();
         bssids.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(AddressCheckEnable::Disabled);
         });
-        bssids.store_bssid_low(
-            bank,
-            bssid_low::Whole {
-                bytes_0_3: u32::from_le_bytes([b0, b1, b2, b3]),
-            },
-        );
+        bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3 });
         bssids.modify_bssid_high(bank, |w| {
-            w.set_bssid_high(u16::from_le_bytes([b4, b5]));
+            w.set_bssid_high(high);
         });
         bssids.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(AddressCheckEnable::Enabled);
@@ -168,7 +163,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case six, which the
     /// vendor runs right before its first Authentication frame.
-    pub fn receive_as_station(&mut self, bssid: [u8; 6]) {
+    pub fn receive_as_station(&mut self, bssid: MacBssid) {
         self.close_promiscuous_receive();
         self.set_station_policy(bssid, StationPolicyMode::Mode1);
     }
@@ -179,7 +174,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): `libnet80211.a[ieee80211_supplicant.o]::wifi_set_rx_policy`, case six
     /// at `.L272` through `.L279`; a station's authentication captured on hardware
     /// has the filter `0x0001_c387`.
-    fn set_station_policy(&mut self, bssid: [u8; 6], mode: StationPolicyMode) {
+    fn set_station_policy(&mut self, bssid: MacBssid, mode: StationPolicyMode) {
         self.publish_bssid(Interface::Station, bssid);
         self.set_receive_context(Interface::Station, mode, Admission::Admitted);
         self.check_station_unicast_bssid(UnicastBssidCheck::On);
@@ -194,7 +189,7 @@ impl<P: Placement> Mac<P> {
     /// `wifi_set_rx_policy(3)`, whose case runs `ic_set_rx_policy(0, 2, 1, 1)` and
     /// `ic_set_rx_policy_ubssid_check(0, false)`. A stand run confirmed that the
     /// Probe Response reaches memory only with the dump check clear.
-    pub fn receive_as_scanning_station(&mut self, bssid: [u8; 6]) {
+    pub fn receive_as_scanning_station(&mut self, bssid: MacBssid) {
         self.set_station_policy(bssid, StationPolicyMode::Mode2);
         self.check_station_unicast_bssid(UnicastBssidCheck::Off);
     }
@@ -205,9 +200,9 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case eight, executed
     /// with `a0 = 8`: `ic_set_mac(1, ap)`, `ic_set_bssid(1, ap)` and
     /// `ic_set_rx_policy(1, 0, 1, 1)`.
-    fn set_access_point_policy(&mut self, address: [u8; 6]) {
+    fn set_access_point_policy(&mut self, address: MacAddress) {
         self.publish_address(Interface::AccessPoint, address);
-        self.publish_bssid(Interface::AccessPoint, address);
+        self.publish_bssid(Interface::AccessPoint, MacBssid::of_access_point(address));
         self.set_receive_context(
             Interface::AccessPoint,
             StationPolicyMode::Mode1,

@@ -1,6 +1,7 @@
 //! The receive agreements' two banks. The whole words are what the vendor's functions store for the
 //! same arguments.
 
+use crate::MacAddress;
 use oer_portable_machine_model::Read;
 use oer_portable_values_bounded::{Index, bits::U32};
 
@@ -35,7 +36,7 @@ fn each_entry_is_written_in_its_own_place() {
                 mac.program_rx_block_ack_entry(
                     Index::new(number).unwrap(),
                     Interface::AccessPoint,
-                    PEER,
+                    MacAddress::new(PEER),
                     U32::constant::<9>(),
                     U32::constant::<0xabc>(),
                     window::<0x55>(),
@@ -89,7 +90,7 @@ fn an_added_agreement_s_words_are_the_vendor_s() {
         stored(0, |mac| mac.program_rx_block_ack_entry(
             Index::constant::<6>(),
             Interface::Station,
-            PEER,
+            MacAddress::new(PEER),
             U32::constant::<7>(),
             U32::constant::<0xabc>(),
             window::<0x55>(),
@@ -100,7 +101,7 @@ fn an_added_agreement_s_words_are_the_vendor_s() {
         stored(u32::MAX, |mac| mac.program_rx_block_ack_entry(
             Index::constant::<1>(),
             Interface::AccessPoint,
-            PEER,
+            MacAddress::new(PEER),
             U32::constant::<8>(),
             U32::constant::<0xfff>(),
             window::<0x7f>(),
@@ -211,7 +212,7 @@ fn an_agreement_of_the_second_bank_is_staged_committed_and_read_back() {
                 mac.program_extra_softap_rx_block_ack_entry(
                     Index::new(number.try_into().unwrap()).unwrap(),
                     Interface::AccessPoint,
-                    PEER,
+                    MacAddress::new(PEER),
                     U32::constant::<9>(),
                     U32::constant::<0xabc>(),
                     window::<0x55>(),
@@ -259,7 +260,7 @@ fn an_agreement_of_the_second_bank_is_staged_committed_and_read_back() {
         stored(0, |mac| mac.program_extra_softap_rx_block_ack_entry(
             Index::constant::<6>(),
             Interface::AccessPoint,
-            PEER,
+            MacAddress::new(PEER),
             U32::constant::<7>(),
             U32::constant::<0xabc>(),
             window::<0x55>(),
@@ -338,7 +339,7 @@ fn an_entry_is_read_as_its_words_say_it() {
             MacRxAgreement {
                 enabled: control.enable(),
                 tid: control.tid(),
-                peer: [a, b, c, d, e, f],
+                peer: MacAddress::new([a, b, c, d, e, f]),
                 interface: tail.interface(),
                 window: tail.window(),
                 current_sequence: block

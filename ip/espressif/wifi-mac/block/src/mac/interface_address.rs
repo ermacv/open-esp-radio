@@ -3,7 +3,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::Mac;
+use super::{Mac, MacAddress};
 use crate::registers::{
     address_high::{self, RxPolicyEnable},
     address_low, config,
@@ -28,20 +28,15 @@ impl<P: Placement> Mac<P> {
     /// address's low four octets, the store from zero of its high two, neither
     /// read before, and the fresh-read RMW that sets the receive-policy enable.
     /// That last edge must not be folded into the store before it.
-    pub fn publish_address(&mut self, interface: Interface, address: [u8; 6]) {
+    pub fn publish_address(&mut self, interface: Interface, address: MacAddress) {
         let index = interface_index(interface);
-        let [a0, a1, a2, a3, a4, a5] = address;
+        let (bytes_0_3, bytes_4_5) = address.words();
         let block = &mut self.interface_address;
-        block.store_address_low(
-            index,
-            address_low::Whole {
-                bytes_0_3: u32::from_le_bytes([a0, a1, a2, a3]),
-            },
-        );
+        block.store_address_low(index, address_low::Whole { bytes_0_3 });
         block.store_address_high(
             index,
             address_high::Whole {
-                bytes_4_5: u16::from_le_bytes([a4, a5]),
+                bytes_4_5,
                 rx_policy_enable: RxPolicyEnable::Disabled,
                 bits_17_31_opaque: U32::ZERO,
             },
