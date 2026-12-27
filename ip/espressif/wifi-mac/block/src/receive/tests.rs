@@ -13,7 +13,7 @@ use std::vec;
 use std::vec::Vec;
 
 use oer_portable_memory_dma::{
-    arena::{Arena, ArenaPlace, Brand, Handle, Span},
+    arena::{Arena, ArenaPlace, Brand, Device, Handle, Span},
     placed::SharedPlaced,
 };
 use oer_portable_memory_placement::{Occupied, OfOneTest};
@@ -84,7 +84,7 @@ use crate::registers::layouts::{WifiRxDmaDescriptor, WifiRxDmaDescriptorControl}
 use crate::{AtReset, Mac, Open};
 use oer_portable_machine_mmio::{Addresses, At, Instance, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Read, Region, Unmarked};
-use oer_portable_memory_dma::{DmaRef, DmaWindow};
+use oer_portable_memory_dma::{DmaRef, DmaWindow, DmaWindowAddress};
 use oer_portable_values_address_space::Address;
 
 /// The memory the tests' ring lies in.
@@ -206,7 +206,7 @@ impl Operations<Memory> for ModelWalker {
 /// HW_RX_ADDRESSED_TAIL_REFUSED_20261127).
 pub(crate) struct Links {
     /// The hardware's own way to the descriptors the ring's table holds.
-    descriptors: core::ptr::NonNull<RxDescriptors<Memory, RING>>,
+    descriptors: &'static RxDescriptors<Memory, RING>,
     base: u32,
     last: Option<usize>,
     next: Option<usize>,
@@ -233,17 +233,6 @@ enum Landed {
 }
 
 impl Links {
-    /// The descriptors, as the walker reaches them beside the ring's table.
-    fn descriptors(&self) -> &RxDescriptors<Memory, RING> {
-        #[expect(unsafe_code, reason = "the test is the hardware")]
-        // SAFETY: the table's descriptors lie in a static for the test's
-        // length; the walker's model reads and writes them only through
-        // their volatile words, as the hardware does beside the ring.
-        unsafe {
-            self.descriptors.as_ref()
-        }
-    }
-
     fn address(&self, index: usize) -> u32 {
         self.base + 12 * index as u32
     }
@@ -254,7 +243,7 @@ impl Links {
         }
     }
     fn link(&self, index: usize) -> Option<usize> {
-        match RxDescriptor::of(&self.descriptors()[index]).next_address() {
+        match RxDescriptor::of(&self.descriptors[index]).next_address() {
             0 => None,
             address => self.index(address),
         }
@@ -303,7 +292,7 @@ impl Links {
             self.written[*index] = true;
             let terminal = position + 1 == count;
             let bytes = if terminal { length } else { SIZE };
-            RxDescriptor::of(&self.descriptors()[*index])
+            RxDescriptor::of(&self.descriptors[*index])
                 .write_word0(rx_landed_word(SIZE, bytes, terminal));
         }
         let last = *path.last().unwrap();
@@ -357,8 +346,8 @@ macro_rules! test_static {
 /// The table's model address, apart from the arena's.
 const TABLE_BASE: u32 = ARENA_BASE + 0x1_0000;
 
-/// Where the host model places the arena, as each placed static.
-const ARENA_BASE: u32 = oer_portable_memory_dma::placed::host_base::<Memory>();
+/// Where the hardware finds the arena.
+const ARENA_BASE: u32 = 0x2f00_1000;
 
 const SIZE: usize = 128;
 const RING: usize = 4;
@@ -390,13 +379,14 @@ impl<B: Brand<Window = Memory>> Ring<B> {
 }
 
 /// The ring over its own brand, built cold, with the spares the arena has
-/// beyond the ring, the walker's start and the first byte of the
-/// arena's place.
+/// beyond the ring, the walker's start, and the hardware's own way to the
+/// buffers and to the descriptors.
 struct Bench<B: Brand<Window = Memory> + 'static> {
     ring: Occupied<'static, Ring<B>>,
     start: Option<WalkerStart<Placed>>,
     spares: Vec<Handle<B>>,
-    place: *mut u8,
+    device: Device<B, BYTES>,
+    descriptors: &'static RxDescriptors<Memory, RING>,
 }
 
 /// The placement of the model walker's MAC.
@@ -410,12 +400,13 @@ fn mac() -> Mac<Placed> {
 }
 
 fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B> {
-    let (arena, fresh) = Arena::<B, BYTES>::claim(B::Right::right());
+    let (arena, fresh) = Arena::<B, BYTES>::claim_at(B::Right::right(), ARENA_BASE);
     let mut fresh: Vec<_> = fresh.collect();
     let spares = fresh.split_off(RING);
     let ring: [Handle<B>; RING] = fresh.try_into().ok().unwrap();
     let table = Box::leak(Box::new(bytemuck::Zeroable::zeroed()));
-    let table = RxTable::new(SharedPlaced::host(table, TABLE_BASE));
+    let (table, descriptors) = SharedPlaced::host_beside(table, TABLE_BASE);
+    let table = RxTable::new(table);
     let place: &'static mut MaybeUninit<Ring<B>> = Box::leak(Box::new(MaybeUninit::uninit()));
     let parts = RxRingParts {
         table,
@@ -429,7 +420,8 @@ fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTes
         ring,
         start: Some(start),
         spares,
-        place: arena.hardware(),
+        device: arena.device(),
+        descriptors,
     }
 }
 
@@ -454,13 +446,8 @@ impl<B: Brand<Window = Memory> + 'static> Bench<B> {
 
     /// The walker writes `bytes` from the first byte of arena buffer `buffer`.
     fn write_buffer(&self, buffer: usize, bytes: &[u8]) {
-        for (offset, byte) in bytes.iter().enumerate() {
-            #[expect(unsafe_code, reason = "the test is the hardware")]
-            // SAFETY: inside the place; no slice of these bytes is live.
-            unsafe {
-                self.place.wrapping_add(buffer * SIZE + offset).write(*byte);
-            }
-        }
+        let at = DmaWindowAddress::model(ARENA_BASE + (buffer * SIZE) as u32);
+        assert_eq!(self.device.write(at, bytes), Ok(()), "buffer {buffer}");
     }
 
     /// The walker reports LAST at descriptor `last` (or nothing) and NEXT at
@@ -475,7 +462,7 @@ impl<B: Brand<Window = Memory> + 'static> Bench<B> {
     /// start.
     fn follow_links(&mut self) {
         let links = Links {
-            descriptors: core::ptr::NonNull::from(&*self.ring.table.descriptors),
+            descriptors: self.descriptors,
             base: self.ring.table.base().get(),
             last: None,
             next: None,
@@ -704,11 +691,7 @@ fn a_chain_is_copied_from_its_unit_s_first_octet_and_re_armed_after() {
     bench.cursor(Some(2), Some(3));
     let expected: Vec<u8> = [first, second, third].concat();
     // The hardware's view of the descriptors beside the ring's service.
-    let table = core::ptr::NonNull::from(&*bench.ring.table.descriptors);
-    #[expect(unsafe_code, reason = "the test is the hardware")]
-    // SAFETY: the descriptors lie in a static for the test's length and are
-    // read only through their volatile words.
-    let table: &RxDescriptors<Memory, RING> = unsafe { table.as_ref() };
+    let table = bench.descriptors;
     let clock = VirtualCounter::new(0, 0);
     let copied = serve(&mut bench.ring, &clock, |view| match view.next_unit() {
         Some(Offered::Chain(chain)) => {

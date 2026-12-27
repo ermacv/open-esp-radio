@@ -1599,8 +1599,8 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
     }
 }
 
-/// **What rises wakes whoever polled last**: the caller that polled the quiet facts and waits is
-/// woken as a unit lands, as a chain ends, as a lent unit comes home and as each anomaly is
+/// **What rises asks whoever polled last to run**: the caller that polled the quiet facts and waits is
+/// asked as a unit lands, as a chain ends, as a lent unit comes home and as each anomaly is
 /// seen, and the fact stands when it asks. A caller that polled before it is owed nothing.
 pub fn what_rises_asks_whoever_polled_last_to_run<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
@@ -1655,9 +1655,9 @@ pub fn what_rises_asks_whoever_polled_last_to_run<'id, H, const G: usize, const 
     let _released = retire_whole(harness, rights);
 }
 
-/// **A start, a move and a stop wake before they go on**: each answers "not yet" while the
-/// hardware holds it, however often it is asked, and wakes nobody meanwhile; as the hardware
-/// ends, whoever polled is woken, and the next poll goes on.
+/// **A start, a move and a stop ask before they go on**: each answers "not yet" while the
+/// hardware holds it, however often it is asked, and asks nobody meanwhile; as the hardware
+/// ends, whoever polled is asked to run, and the next poll goes on.
 pub fn a_start_a_move_and_a_stop_ask_before_they_go_on<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,

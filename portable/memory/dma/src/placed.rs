@@ -153,6 +153,19 @@ impl<T: DmaLayout> SharedPlaced<T> {
         (self.value, self.at)
     }
 
+    /// [`Self::host`], and the same value for the model of the hardware, which writes it too.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn host_beside(value: &'static T, at: u32) -> (Self, &'static T)
+    where
+        T: Sync,
+    {
+        let here = Self {
+            value: Sole::beside(value),
+            at: DmaRef::within_placed(at),
+        };
+        (here, value)
+    }
+
     /// A host model's value, as if placed at `at`.
     #[cfg(any(test, feature = "test-support"))]
     pub fn host(value: &'static mut T, at: u32) -> Self {

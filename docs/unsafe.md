@@ -305,7 +305,12 @@ with it.
   shared from then on (`SharedPlaced`, an arena's place): an exclusive
   reference would promise that nobody else writes it.
 - `VolatileCell` is a word of a layout the hardware shares for good: it is read
-  and written by its accessors and lies under no slice.
+  and written by its accessors and lies under no slice. On a host it is an atomic,
+  so that a model of the hardware has the layout by a shared reference of its own.
+- In tests a place says of each buffer who has it (`Holders`): the operations that
+  lend a buffer, take it back and read it where it lies change that word, and nothing
+  else does. A model of the hardware writes and reads by a `Device`, which refuses a
+  buffer that is not lent, so a release made too early is seen. An image has neither.
 
 The HAL also promises, of a task's line, that after its disable the line is
 entered no more, but for an entry the controller took before the store reached

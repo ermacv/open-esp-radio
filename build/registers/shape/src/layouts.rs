@@ -1710,7 +1710,7 @@ fn render_word(
             "/// The `{}.{}` word as the hardware may change it: volatile access only.\n\
          #[repr(transparent)]\n\
          #[derive(bytemuck::Zeroable)]\n\
-         {zeroable}pub struct {value}Cell{declared}(oer_portable_memory_dma::VolatileCell<u32>{marked});\n\n\
+         {zeroable}pub struct {value}Cell{declared}(oer_portable_memory_dma::VolatileCell{marked});\n\n\
          impl{bound} {value}Cell{used} {{\n\
          /// One volatile read of the word.\n\
          #[inline]\n\

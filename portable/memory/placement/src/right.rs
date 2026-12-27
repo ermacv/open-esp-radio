@@ -213,13 +213,23 @@ pub struct Sole<T: 'static>(&'static T);
 // exclusive reference given up for it (`host`), and is neither
 // `Clone` nor `Copy`; `deref` lends no longer than it is borrowed, and
 // `into_ref` ends it. So the value has no other reference on the thread it
-// leaves, and sending it is sending the value.
+// leaves, and sending it is sending the value. A test's `beside` leaves others,
+// of a value that is `Sync`.
 unsafe impl<T: Send> Send for Sole<T> {}
 
 impl<T> Sole<T> {
     /// A test's own value, whose exclusive reference is given up.
     #[cfg(any(test, feature = "test-support"))]
     pub const fn host(value: &'static mut T) -> Self {
+        Self(value)
+    }
+
+    /// A test's own value, which its model of a device has beside the holder.
+    #[cfg(any(test, feature = "test-support"))]
+    pub const fn beside(value: &'static T) -> Self
+    where
+        T: Sync,
+    {
         Self(value)
     }
 

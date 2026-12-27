@@ -34,10 +34,14 @@
 //! floor, as a [`Whole`], and the hardware is told where it lies ([`Arena::read_at`]).
 
 mod at_rest;
+#[cfg(any(test, feature = "test-support"))]
+mod device;
 mod loan;
 mod whole;
 
 pub use at_rest::HandleSet;
+#[cfg(any(test, feature = "test-support"))]
+pub use device::{Device, Refused};
 pub use loan::{Beyond, Held, Home, Loan};
 pub use whole::{Keeps, Whole};
 
@@ -109,6 +113,9 @@ pub const fn geometry_refusal<B: Brand, const BYTES: usize>() -> Option<&'static
 #[repr(C, align(4))]
 pub struct ArenaPlace<B: Brand, const BYTES: usize> {
     bytes: UnsafeCell<[u8; BYTES]>,
+    /// Who has each buffer, for a test's model of the hardware.
+    #[cfg(any(test, feature = "test-support"))]
+    holders: device::Holders,
     brand: PhantomData<fn() -> B>,
 }
 
@@ -200,6 +207,15 @@ where
         let place = place.into_ref();
         (Self { place, at }, Fresh::new())
     }
+
+    /// [`Self::claim`], for a test that says where its hardware finds the place: apart from what
+    /// else it places, so that an address of the one is none of the other.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claim_at(right: Right<B::Right>, at: u32) -> (Self, Fresh<B>) {
+        let (Self { place, at: _ }, fresh) = Self::claim(right);
+        let at = DmaRef::within_placed(at);
+        (Self { place, at }, fresh)
+    }
 }
 
 impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
@@ -248,6 +264,8 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// publish.
     pub fn lend(&self, handle: Handle<B>) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
         let offset = buffer_offset::<B>(handle.index);
+        #[cfg(any(test, feature = "test-support"))]
+        self.place.holders.lend(handle.index);
         (
             BufferIndex {
                 index: handle.index,
@@ -259,6 +277,8 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
 
     /// The handle of a released buffer, with the release's span.
     pub fn reclaim(&self, released: Released<B>) -> Handle<B> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.place.holders.reclaim(released.index);
         Handle {
             index: released.index,
             span: released.span,
@@ -287,14 +307,18 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
             index: quiet.index.index,
             span: quiet.span,
         };
-        f(&handle)
+        #[cfg(any(test, feature = "test-support"))]
+        self.place.holders.reads(handle.index);
+        let read = f(&handle);
+        #[cfg(any(test, feature = "test-support"))]
+        self.place.holders.read(handle.index);
+        read
     }
 
-    /// The place's first byte, for a test that writes a lent buffer as the
-    /// hardware does.
+    /// The hardware's way to the buffers lent to it, for a test's model of the hardware.
     #[cfg(any(test, feature = "test-support"))]
-    pub const fn hardware(&self) -> *mut u8 {
-        self.place.bytes.get().cast()
+    pub const fn device(&self) -> Device<B, BYTES> {
+        Device::of(*self)
     }
 }
 
