@@ -26,6 +26,7 @@ frames: the host names the boards to each other. Every case boots all three afre
 | `both-roles` | `b` built `both`: a station of `ap`'s network and the access point of `c`'s; 200 frames each way of each link, then `ap` and `c` sending to it at once; open, then under two different keys | each way as below; at once, the frames of each sender whole under its own peer |
 | `probe-requests` | 50 Probe Requests of `c` to everybody for the network of `ap`, then for that of `b`, each an access point that does not know it | `c` gets 45 Probe Responses of each at the least, and no more than it asked |
 | `one-key-id` | `b` holds two group keys of one Key ID, `ap`'s and its own: 50 frames of `ap`'s group, with the first key alone, written first and written second; then 50 of `b`'s own group to `c`, and 200 each way between the two | 45 of each group's frames come whole at the least, none mismatched; each way as below |
+| `one-interface-ends` | `b` as in `both-roles`, sealed, its own BSS running; each interface in its turn ends whole five times and begins again under a new key, while the other's peer sends 200 frames, one in 4 ms, and `b` sends that peer 40, half of them before the end; behind each turn 200 frames each way of each link | the end is told; the other's stream comes whole and in its order both ways, some of it before the new beginning and some behind, no frame refused; each way as below |
 
 One way passes when every chain settled behind an end that the MAC's handler had counted
 (`by_interrupt`), at least half of the frames were acknowledged, each acknowledged one was given
@@ -33,12 +34,13 @@ whole to the receiver's network as the right peer's, none came with another head
 another peer's or as an earlier key's, and the port asks for no stop.
 
 The measures: `port-octets` and `engine-octets`, the port and the engine's room; `<case>/sent-to-…`
-and `<case>/received-from-…`, the counts of the service; `moved-to-…`, from a move's request to the shut gate and from there to the
+and `<case>/received-from-…`, the counts of the service; `<interface>-ends-…/ended`, the time of an
+interface's end from its command; `moved-to-…`, from a move's request to the shut gate and from there to the
 open one; `relay/moved/round-…`, what each station's frames came to under a move; `lines-…/cost`, the cycles of a call of
 `log!` by what came of it, its clock's read among them, and of that read alone. Each line is made
 right behind the one before it, but the first, whose code is the coldest: a value's price is the
 difference of the least.
 
 Run it with `cargo hil run wifi-port --board ap=<board> --board b=<board> --board c=<board>
---features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests` and `one-key-id` run too, and the
-other cases run over that image's station.
+--features ap=access-point` under a lease. With `--features b=both` besides, `both-roles`, `probe-requests`,
+`one-key-id` and `one-interface-ends` run too, and the other cases run over that image's station.
