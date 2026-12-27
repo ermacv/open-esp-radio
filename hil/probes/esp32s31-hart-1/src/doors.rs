@@ -407,7 +407,11 @@ impl<const H: u8> Lines<H> {
             self.enables.disable_line(line, on);
         }
         self.lower_all();
+        // Closed as the hart's start wired them: a run after this one is as the first.
         for line in EDGES {
+            self.set.modify_attr(line, |attributes| {
+                attributes.set_trig(attr::Trig::PositiveLevel);
+            });
             self.pends.clear_line(line, on);
         }
     }
