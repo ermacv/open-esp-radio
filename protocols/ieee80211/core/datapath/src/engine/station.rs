@@ -41,7 +41,7 @@ use super::part::{Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, Station
 use super::radio::FrameGoes;
 use super::{
     Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Parts, PeerPlace, ReceiveRule,
-    Rest, StationLink, Surrounds, Turn, withdraw_own,
+    Rest, Silence, StationLink, Surrounds, Turn, withdraw_own,
 };
 use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
@@ -276,7 +276,10 @@ impl<B: FrameRoom> GivenFrame<B> {
 /// When the data of a held link goes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LetGo {
+    /// At once, whatever held it.
     Now,
+    /// As far as a [`StationCommand::Rest`] held it. A silence that the port's move for good began goes on.
+    FromRest,
     /// As the access point's first frame under the key shows that it has the Message 4 which went with
     /// [`Then::Release`], or as anything else opens the link.
     AsShown,
@@ -489,10 +492,20 @@ station_commands! {
     Unlink unlink () ->
         /// The link ended, and none of its keys is installed.
         Unlinked ();
-    /// The link's data goes, at once or as the access point shows that it has our Message 4.
+    /// The link's data goes, at once, which ends a silence too, or as the access point shows that it has
+    /// our Message 4.
     Release release (when: LetGo) ->
         /// The link is open, whatever opened it; or it ended, or there was none.
         Released (done: Done);
+    /// The network leaves its channel, and asked its stations for silence until then (IEEE Std
+    /// 802.11-2024, 11.8.9): from its taking on nothing of the station's goes there, the link's data and
+    /// the controller's own frames as little as the engine's, which rest, and end by their time. What
+    /// comes is taken. It lasts until its [`Self::Release`], the link's end, or a frame of the access
+    /// point's behind the port's move for good. The engine is silent by itself from such a move to that
+    /// frame, whether it was asked to or not.
+    Rest rest () ->
+        /// The station is silent; or there was no link.
+        Rested (done: Done);
     /// The interface receives this.
     Receive receive (rule: StationReceive<K>, protection: InterfaceProtection)
         -> Receives (done: Done);
@@ -522,6 +535,7 @@ pub struct StationLane<T, B, K: 'static> {
     link: Place<(TicketOf<kind::Link, T>, Done, EmptyLinkRoom<K>)>,
     unlink: Place<TicketOf<kind::Unlink, T>>,
     release: Place<(TicketOf<kind::Release, T>, Released)>,
+    rest: Place<(TicketOf<kind::Rest, T>, Done)>,
     receive: Place<(TicketOf<kind::Receive, T>, Done)>,
     he: Place<(TicketOf<kind::He, T>, Done)>,
     is: Place<TicketOf<kind::Is, T>>,
@@ -624,6 +638,7 @@ impl<T, B, K> StationLane<T, B, K> {
             && free(&self.link)
             && free(&self.unlink)
             && free(&self.release)
+            && free(&self.rest)
             && free(&self.receive)
             && free(&self.he)
             && free(&self.is)
@@ -688,6 +703,7 @@ impl<T, B, K: 'static> StationLane<T, B, K> {
             link: Place::Free,
             unlink: Place::Free,
             release: Place::Free,
+            rest: Place::Free,
             receive: Place::Free,
             he: Place::Free,
             is: Place::Free,
@@ -915,7 +931,7 @@ where
                             StaPowerManagement::PowerSave
                         }
                         StationIs::Home => {
-                            linked.carries(turn.now);
+                            linked.is_home(turn.now);
                             StaPowerManagement::Active
                         }
                     };
@@ -948,8 +964,31 @@ where
             engine.parts.lane().release = Place::Taken((ticket, Released::Ended(done)));
             return rest;
         }
+        StationCommand::Release(ticket, LetGo::FromRest) => {
+            let plane = &mut part(&mut engine.parts).plane;
+            let done = match plane.linked_mut(PeerOf::ACCESS_POINT) {
+                Some(linked) => {
+                    linked.is_over(Silence::Rests, turn.now);
+                    Done::Done
+                }
+                None => Done::Stopped,
+            };
+            engine.parts.lane().release = Place::Taken((ticket, Released::Ended(done)));
+        }
         StationCommand::Release(ticket, LetGo::AsShown) => {
             engine.parts.lane().release = Place::Taken((ticket, Released::Waits));
+        }
+        StationCommand::Rest(ticket) => {
+            let flows = engine.data == Data::Flowing;
+            let plane = &mut part(&mut engine.parts).plane;
+            let done = match plane.linked_mut(PeerOf::ACCESS_POINT) {
+                Some(linked) if flows => {
+                    linked.kept.carriage.is_silenced(Silence::Rests, turn.now);
+                    Done::Done
+                }
+                Some(_) | None => Done::Stopped,
+            };
+            engine.parts.lane().rest = Place::Taken((ticket, done));
         }
         StationCommand::Receive(ticket, rule, protection) => {
             let done = receives(engine, &rule, protection, turn.port);
@@ -1403,6 +1442,9 @@ pub(super) fn station_ends<
         };
         end(StationEnd::Released(ticket, done));
     }
+    if let Some((ticket, done)) = lane.rest.give() {
+        end(StationEnd::Rested(ticket, done));
+    }
     if let Some((ticket, done)) = lane.receive.give() {
         end(StationEnd::Receives(ticket, done));
     }
@@ -1478,6 +1520,9 @@ where
         && let Some((ticket, _)) = lane.release.give()
     {
         return Some(StationEnd::Released(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.rest.give() {
+        return Some(StationEnd::Rested(ticket, done));
     }
     if let Some((ticket, done)) = lane.receive.give() {
         return Some(StationEnd::Receives(ticket, done));
