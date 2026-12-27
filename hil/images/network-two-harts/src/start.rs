@@ -3,8 +3,8 @@
 use core::{convert::Infallible, mem::MaybeUninit};
 
 use oer::esp32s31::{
-    Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault, Time, Waits,
-    console, name, program_fault,
+    Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time, Waits,
+    console,
     secondary::{self, OnHart1},
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
@@ -13,7 +13,7 @@ use oer_hil_images_network::{
     cable::{self, Cable},
     channel::{Channel, Half, Notify},
     echo,
-    place::{self, Ends, Made, NotPlaced, Places, SEED},
+    place::{self, Ends, Made, Places, SEED},
     port::HostPort,
     services,
 };
@@ -40,14 +40,12 @@ type Memory = Next<Network>;
 /// The network, in memory the boot zeroes. Hart 1 alone reaches it.
 static NETWORK: Place<Memory, Places<ImageNetwork<Network>, Port, Cycles>> = Place::new(zeroed());
 
-/// What hart 1 is lent, and gives back.
+/// What hart 1 is lent.
 enum Errand {
     /// Make the network and run it.
     Network(Parts),
-    /// It runs there for good.
+    /// It has the network, and gives nothing back.
     Runs,
-    /// It was not made.
-    NotPlaced(NotPlaced),
 }
 
 /// What the network is made of.
@@ -102,16 +100,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut carrier = Carrier::new(services::Host(host.here()));
     let mut asks = services::Asks(asks.here());
 
-    let running = hart1.run(errand);
-    pinned!(
-        network = async {
-            // The image has nothing to do without its network, so that is its own end. One that
-            // was made gives nothing back.
-            if let (_hart1, Errand::NotPlaced(refused)) = running.ended().await {
-                program_fault(chip.cores, named(*refused))
-            }
-        }
-    );
+    // The network runs there for good, so the end of the run is nobody's to wait for.
+    let _running = hart1.run(errand);
     let console_timer = own.timer();
     // The future is pinned where it is made; the root holds a pointer to it,
     // and ends in `()` by its type, though `serve` never ends.
@@ -140,29 +130,20 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.line0,
         wake,
         lines.irq0,
-        (Root::new(network), Root::new(host)),
+        Root::new(host),
     )
 }
 
 /// Hart 1: the network is made here, where its task runs, and runs for good.
 fn second(hart: &mut OnHart1<'_, Second>, errand: &'static mut Errand) -> &'static mut Errand {
-    // The parts go to the network, and a refusal takes their place.
-    match core::mem::replace(errand, Errand::Runs) {
-        Errand::Network(parts) => {
-            if let Err(refused) = network(hart, parts) {
-                *errand = Errand::NotPlaced(refused);
-            }
-        }
-        other @ (Errand::Runs | Errand::NotPlaced(_)) => *errand = other,
+    if let Errand::Network(parts) = core::mem::replace(errand, Errand::Runs) {
+        network(hart, parts);
     }
     errand
 }
 
 /// Make the network of `parts` and run it with its users.
-///
-/// # Errors
-/// [`NotPlaced`]: it was not made.
-fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Result<(), NotPlaced> {
+fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
     let Parts {
         wire,
         asked,
@@ -175,7 +156,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Result<(), NotPlaced
         NETWORK.take(memory),
         Cycles,
         SEED,
-    )?;
+    );
     let waits = Waits::new();
     let own = alarm.waits(&waits);
     let timer = own.timer();
@@ -203,14 +184,5 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Result<(), NotPlaced
             }
         );
         let _alarm = hart.run(own, (Root::new(network), Root::new(users)));
-    }
-    Ok(())
-}
-
-/// The name of the refusal, by which the next start tells it.
-const fn named(refused: NotPlaced) -> Name<32> {
-    match refused {
-        NotPlaced::Listen => name!("network-listen"; 32),
-        NotPlaced::Bind => name!("network-bind"; 32),
     }
 }

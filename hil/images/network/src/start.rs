@@ -3,8 +3,8 @@
 use core::convert::Infallible;
 
 use oer::esp32s31::{
-    Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault, Time, Waits,
-    console, name,
+    Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time, Waits,
+    console,
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer_hil_agent::{Mount, Writer};
@@ -13,7 +13,7 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_network::cable::Cable;
 use oer_hil_images_network::channel::{Channel, Notify};
-use oer_hil_images_network::place::{self, Ends, Made, NotPlaced, Places, SEED};
+use oer_hil_images_network::place::{self, Ends, Made, Places, SEED};
 use oer_hil_images_network::port::HostPort;
 use oer_hil_images_network::{echo, services};
 
@@ -64,8 +64,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         NETWORK.take(memory),
         Cycles,
         SEED,
-    )
-    .map_err(reason)?;
+    );
     let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
@@ -125,12 +124,4 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.irq0,
         (Root::new(network), (Root::new(users), Root::new(host))),
     )
-}
-
-/// Why the image did not start, by which the next start tells it.
-const fn reason(refused: NotPlaced) -> Name<32> {
-    match refused {
-        NotPlaced::Listen => name!("network-listen"; 32),
-        NotPlaced::Bind => name!("network-bind"; 32),
-    }
 }

@@ -16,8 +16,8 @@ use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Arrival, CommandId, CommandState, Configuration, Core, DatagramSize, Declined, Demand, Ends,
-    Evicted, Eviction, FillFailed, Flow, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote,
-    SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
+    Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, NetEvent, OpenRefused, Outcome,
+    Queued, Remote, SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
 };
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
@@ -170,6 +170,24 @@ impl<
     ) -> Self {
         Self {
             core: Core::with_tcp(brand, interface, tcp),
+            pool,
+        }
+    }
+
+    /// [`Self::with_tcp`], with a socket that is open from here on: the brand's
+    /// ([`CoreBrand::socket`]). No socket is open before it, so its port is free, and that there is
+    /// a place for it is known when this compiles. Whether a DHCP server of the interface's has the
+    /// port is the caller's to know ([`Serves::PORT`]).
+    #[inline(always)]
+    pub fn with_first(
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+        pool: Pool<'m, B, SIZE, BLOCKS>,
+        tcp: X,
+        first: FirstSocket<B>,
+    ) -> Self {
+        Self {
+            core: Core::with_first(brand, interface, tcp, first),
             pool,
         }
     }

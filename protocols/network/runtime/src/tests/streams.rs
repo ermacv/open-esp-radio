@@ -2,6 +2,7 @@
 //! whose every segment the test says.
 
 mod again;
+mod birth;
 mod ends;
 mod image;
 mod memory;
