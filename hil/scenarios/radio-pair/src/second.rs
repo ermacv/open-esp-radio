@@ -258,3 +258,253 @@ pub(crate) fn threshold(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, SENDER, "threshold", &table);
     stop_receiver(cx)
 }
+
+/// The states of a turn, in order.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Third {
+    Silent,
+    On(u8),
+    /// At 40 MHz on 13 with 9 below, by its own power.
+    Wide,
+}
+
+fn while_so<T>(
+    cx: &mut Cx<'_>,
+    third: Third,
+    rows: impl FnOnce(&mut Cx<'_>) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    match third {
+        Third::Silent => rows(cx),
+        Third::On(_) => jam(cx, rows),
+        Third::Wide => {
+            let posted = cx.device(JAMMER)?.post(service::Replay {
+                to: crate::eight::on(1),
+                repeats: 250,
+                ..crate::eight::PLAIN
+            })?;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let taken = rows(cx)?;
+            let _ran: service::Replayed = cx.device(JAMMER)?.wait(posted, within(8_000))?;
+            Ok(taken)
+        }
+    }
+}
+
+const NEAR: Option<i8> = Some(-8);
+
+/// Every unnamed word in `third`, four bursts long.
+fn surveyed(
+    cx: &mut Cx<'_>,
+    third: Third,
+    window: bool,
+) -> Result<Vec<(Of, u16, service::Seen)>, Failure> {
+    if let Third::On(channel) = third {
+        aside(cx, NEAR, Some(channel))?;
+    }
+    let mut all = Vec::new();
+    for part in crate::unnamed::UNNAMED.chunks(16) {
+        while_so(cx, third, |cx| {
+            if window {
+                let request = CcaWindow {
+                    window: 0x07ff_ffff,
+                    control: 3,
+                    bound_micros: 0,
+                };
+                let _begun: CcaCounted = cx.device(SENDER)?.call(request, STEP)?;
+            }
+            for (of, first, mask) in part {
+                let request = service::Survey {
+                    of: *of,
+                    first: *first,
+                    mask: *mask,
+                    rounds: 300,
+                    pause_micros: 20,
+                };
+                let service::Surveyed::Read(seen) = cx.device(SENDER)?.call(request, STEP)? else {
+                    return Err(Failure::Fail(format!("{of:?}+{first:03x}: no survey")));
+                };
+                let places = (0..32_u16).filter(|word| mask >> word & 1 != 0);
+                all.extend(
+                    places
+                        .zip(&seen)
+                        .map(|(word, seen)| (*of, first + 4 * word, *seen)),
+                );
+            }
+            Ok(())
+        })?;
+    }
+    Ok(all)
+}
+
+/// Every unnamed word under the third board on the primary, on the second channel and on neither.
+pub(crate) fn unnamed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    let jammer = three(cx)?;
+    cx.device(RECEIVER)?
+        .call(service::Expect { sender: jammer }, STEP)?;
+    aside(cx, NEAR, Some(13))?;
+    heard(cx, &mut table, "on 13".into())?;
+    aside(cx, NEAR, Some(9))?;
+    heard(cx, &mut table, "on 9".into())?;
+    let mut runs = Vec::new();
+    for window in [false, true] {
+        for turn in 0..3 {
+            for third in [
+                Third::Silent,
+                Third::On(13),
+                Third::Silent,
+                Third::On(9),
+                Third::On(5),
+            ] {
+                let seen = surveyed(cx, third, window)?;
+                println!("surveyed {window} {turn} {third:?}: {} words", seen.len());
+                runs.push((window, turn, third, seen));
+            }
+        }
+    }
+    // Only what is not one constant through all of them is kept whole.
+    let words = runs.first().map_or(0, |run| run.3.len());
+    let mut watched = Vec::new();
+    for word in 0..words {
+        let rows: Vec<_> = runs.iter().map(|run| (run, run.3[word])).collect();
+        let (of, at, first) = rows[0].1;
+        if rows
+            .iter()
+            .all(|(_, (_, _, seen))| seen.changes == 0 && seen.first == first.first)
+        {
+            continue;
+        }
+        watched.push((of, at));
+        told(
+            &mut table,
+            serde_json::json!({
+                "word": format!("{of:?}+{at:03x}"),
+                "rows": rows.iter().map(|((window, turn, third, _), (_, _, seen))| serde_json::json!([
+                    window, turn, format!("{third:?}"), format!("{:08x}", seen.first),
+                    format!("{:08x}", seen.and), format!("{:08x}", seen.or), seen.changes,
+                ])).collect::<Vec<_>>(),
+            }),
+        );
+    }
+    told(
+        &mut table,
+        serde_json::json!({ "surveyed": words, "moved": watched.len() }),
+    );
+    // Then each that moved, bit by bit, 2 000 times.
+    for turn in 0..3 {
+        for third in [Third::Silent, Third::On(13), Third::On(9), Third::On(5)] {
+            if let Third::On(channel) = third {
+                aside(cx, NEAR, Some(channel))?;
+            }
+            for part in watched.chunks(16) {
+                let lines = while_so(cx, third, |cx| {
+                    let mut lines = Vec::new();
+                    for (of, at) in part {
+                        let request = service::Watch {
+                            of: *of,
+                            at: *at,
+                            rounds: 1_000,
+                            pause_micros: 20,
+                        };
+                        let seen: service::Watched = cx.device(SENDER)?.call(request, STEP)?;
+                        let service::Watched::Read {
+                            ones,
+                            min,
+                            max,
+                            changes,
+                        } = seen
+                        else {
+                            return Err(Failure::Fail(format!("{of:?}+{at:03x}: not watched")));
+                        };
+                        lines.push(serde_json::json!({
+                            "watched": format!("{of:?}+{at:03x}"), "turn": turn,
+                            "third": format!("{third:?}"), "ones": ones,
+                            "min": format!("{min:08x}"), "max": format!("{max:08x}"),
+                            "changes": changes,
+                        }));
+                    }
+                    Ok(lines)
+                })?;
+                table.extend(lines);
+            }
+        }
+    }
+    // The reads changed nothing that a frame needs.
+    let sent: Bursted = cx.device(SENDER)?.call(
+        Burst {
+            to: To::Receiver { length: 100 },
+            frames: 100,
+            gap_micros: 1_000,
+            rate: Rate::Ofdm6M,
+        },
+        STEP,
+    )?;
+    told(
+        &mut table,
+        serde_json::json!({ "behind": format!("{sent:?}") }),
+    );
+    // The third board at 40 MHz, on both: it never leaves its channel here.
+    let jammer = three(cx)?;
+    cx.device(RECEIVER)?
+        .call(service::Expect { sender: jammer }, STEP)?;
+    let sent = wide(cx)?;
+    told(&mut table, serde_json::json!({ "wide template": sent }));
+    for turn in 0..3 {
+        for third in [Third::Silent, Third::Wide] {
+            let seen = surveyed(cx, third, false)?;
+            for (of, at, seen) in seen {
+                if watched.contains(&(of, at)) {
+                    table.push(serde_json::json!({
+                        "at 40": format!("{of:?}+{at:03x}"), "turn": turn, "third": format!("{third:?}"),
+                        "first": format!("{:08x}", seen.first), "and": format!("{:08x}", seen.and),
+                        "or": format!("{:08x}", seen.or), "changes": seen.changes,
+                    }));
+                }
+            }
+        }
+    }
+    keep(cx, SENDER, "unnamed-words", &table);
+    stop_receiver(cx)
+}
+
+/// One aggregate of the third board at 40 MHz: the template of its queue.
+fn wide(cx: &mut Cx<'_>) -> Result<String, Failure> {
+    use service::{
+        Agreement, AmpduAir, Category, Disturb, Guard, HtAir, RtsThreshold, Spacing, Stream,
+        StreamBss, StreamCipher, StreamPpdu, Streamed, Width,
+    };
+    cx.device(RECEIVER)?.call(
+        Agreement::Open {
+            entry: 0,
+            tid: 0,
+            start: 0,
+            window: 64,
+        },
+        STEP,
+    )?;
+    let sent: Streamed = cx.device(JAMMER)?.call(
+        Stream {
+            frames: 4,
+            length: 1_500,
+            start: 0,
+            category: Category::BestEffort,
+            cipher: StreamCipher::Open,
+            ppdu: StreamPpdu::Aggregates {
+                window: 64,
+                spacing: Spacing::NoRestriction,
+                rate: AmpduAir::Ht(HtAir {
+                    mcs: 0,
+                    guard: Guard::Long,
+                    width: Width::Mhz40,
+                }),
+            },
+            bss: StreamBss {
+                color: 0,
+                threshold: RtsThreshold::Off,
+            },
+            disturb: Disturb::Nothing,
+        },
+        within(1_000),
+    )?;
+    Ok(format!("{:?}", sent.ended))
+}

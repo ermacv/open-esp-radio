@@ -67,6 +67,10 @@ oer_protocols_host_link_wire::messages! {
     topic QueueRan = "radio-pair/queue-ran";
     endpoint Words = "radio-pair/words" => WordsAre;
     topic WordsAre = "radio-pair/words-are";
+    endpoint Survey = "radio-pair/survey" => Surveyed;
+    topic Surveyed = "radio-pair/surveyed";
+    endpoint Watch = "radio-pair/watch" => Watched;
+    topic Watched = "radio-pair/watched";
     endpoint Aside = "radio-pair/aside" => AsideIs;
     topic AsideIs = "radio-pair/aside-is";
     endpoint CcaWindow = "radio-pair/cca-window" => CcaCounted;
@@ -1764,6 +1768,58 @@ pub enum WordsAre {
     Refused(Refusal),
 }
 
+/// The words of a [`Survey`].
+pub const SURVEYED: usize = 32;
+
+/// MEASURE (768/3): the words of `mask` from `first` on, read `rounds` times with a pause between.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Survey {
+    pub of: Of,
+    pub first: u16,
+    pub mask: u32,
+    pub rounds: u16,
+    pub pause_micros: u16,
+}
+
+/// What a word was.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Seen {
+    pub first: u32,
+    pub and: u32,
+    pub or: u32,
+    pub changes: u16,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Surveyed {
+    /// Those of the mask, in order.
+    Read(heapless::Vec<Seen, SURVEYED>),
+    NoSuchWord,
+    Refused(Refusal),
+}
+
+/// MEASURE (768/3): one word read `rounds` times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Watch {
+    pub of: Of,
+    pub at: u16,
+    pub rounds: u16,
+    pub pause_micros: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Watched {
+    Read {
+        /// How often each bit was up.
+        ones: [u16; 32],
+        min: u32,
+        max: u32,
+        changes: u16,
+    },
+    NoSuchWord,
+    Refused(Refusal),
+}
+
 /// MEASURE (768): the power index of the sender's legacy frames from now on, and the channel of
 /// 20 MHz that it goes to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -2670,6 +2726,8 @@ oer_protocols_host_link_device::service! {
         Stream(Stream) => command stream,
         QueueRun(QueueRun) => command queue_run,
         Words(Words) => command words,
+        Survey(Survey) => command survey,
+        Watch(Watch) => command watch,
         Aside(Aside) => command aside,
         CcaWindow(CcaWindow) => command cca_window,
         Template(Template) => command template,

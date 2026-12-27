@@ -1,7 +1,10 @@
 //! MEASURE (768): words that the host names, and the baseband's CCA counter.
 use super::{Timer, service, wait_micros};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
-use service::{BankEnds, CcaCounted, CcaWindow, Of, Replay, Replayed, Words, WordsAre};
+use service::{
+    BankEnds, CcaCounted, CcaWindow, Of, Replay, Replayed, Seen, Survey, Surveyed, Watch, Watched,
+    Words, WordsAre,
+};
 
 fn at(of: Of, offset: u16) -> Option<usize> {
     let (base, octets) = match of {
@@ -58,6 +61,66 @@ pub(super) fn words(request: &Words) -> WordsAre {
         let _fits = words.push(read(at));
     }
     WordsAre::Read(words)
+}
+
+/// The words of `request`'s mask, read again and again; nothing is written.
+pub(super) async fn survey(timer: &impl Timer, request: Survey) -> Surveyed {
+    let mut places = heapless::Vec::<usize, { service::SURVEYED }>::new();
+    for word in (0..32_u16).filter(|word| request.mask >> word & 1 != 0) {
+        let Some(place) = at(request.of, request.first.saturating_add(4 * word)) else {
+            return Surveyed::NoSuchWord;
+        };
+        // As many words fit as the mask has bits.
+        let _fits = places.push(place);
+    }
+    let mut seen = heapless::Vec::<(Seen, u32), { service::SURVEYED }>::new();
+    for place in &places {
+        let first = read(*place);
+        let one = Seen {
+            first,
+            and: first,
+            or: first,
+            changes: 0,
+        };
+        let _fits = seen.push((one, first));
+    }
+    for _ in 1..request.rounds {
+        wait_micros(timer, request.pause_micros.into()).await;
+        for (place, (seen, last)) in places.iter().zip(&mut seen) {
+            let is = read(*place);
+            seen.and &= is;
+            seen.or |= is;
+            seen.changes = seen.changes.saturating_add(u16::from(is != *last));
+            *last = is;
+        }
+    }
+    Surveyed::Read(seen.iter().map(|(seen, _)| *seen).collect())
+}
+
+/// One word, its bits counted; nothing is written.
+pub(super) async fn watch(timer: &impl Timer, request: Watch) -> Watched {
+    let Some(place) = at(request.of, request.at) else {
+        return Watched::NoSuchWord;
+    };
+    let (mut ones, mut min, mut max, mut changes) = ([0_u16; 32], u32::MAX, 0, 0_u16);
+    let mut last = read(place);
+    for _ in 0..request.rounds {
+        wait_micros(timer, request.pause_micros.into()).await;
+        let is = read(place);
+        for (bit, ones) in ones.iter_mut().enumerate() {
+            *ones = ones.saturating_add((is >> bit & 1) as u16);
+        }
+        min = min.min(is);
+        max = max.max(is);
+        changes = changes.saturating_add(u16::from(is != last));
+        last = is;
+    }
+    Watched::Read {
+        ones,
+        min,
+        max,
+        changes,
+    }
 }
 
 const CONTROL: usize = 0x2010_7c58;

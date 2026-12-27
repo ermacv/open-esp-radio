@@ -258,7 +258,11 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 4] = [
+const HT40: [Case; 5] = [
+    Case {
+        name: "unnamed-words",
+        run: second::unnamed,
+    },
     Case {
         name: "eight-wide",
         run: eight::wide,
@@ -413,6 +417,7 @@ mod silent;
 mod stream;
 mod take_down;
 mod tracked;
+mod unnamed;
 mod whole_list;
 
 /// The case of the receiver built with `restore-fields`: the restore

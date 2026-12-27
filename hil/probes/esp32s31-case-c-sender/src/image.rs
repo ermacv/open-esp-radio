@@ -405,6 +405,8 @@ pub(crate) enum Answer {
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
     WordsAre(service::WordsAre),
+    Surveyed(service::Surveyed),
+    Watched(service::Watched),
     AsideIs(service::AsideIs),
     CcaCounted(service::CcaCounted),
     TemplateSent(service::TemplateSent),
@@ -426,6 +428,18 @@ impl From<service::Replayed> for Answer {
 impl From<service::WordsAre> for Answer {
     fn from(answer: service::WordsAre) -> Self {
         Self::WordsAre(answer)
+    }
+}
+
+impl From<service::Surveyed> for Answer {
+    fn from(answer: service::Surveyed) -> Self {
+        Self::Surveyed(answer)
+    }
+}
+
+impl From<service::Watched> for Answer {
+    fn from(answer: service::Watched) -> Self {
+        Self::Watched(answer)
     }
 }
 
@@ -552,6 +566,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
             Self::WordsAre(answer) => frame.write(answer),
+            Self::Surveyed(answer) => frame.write(answer),
+            Self::Watched(answer) => frame.write(answer),
             Self::AsideIs(answer) => frame.write(answer),
             Self::CcaCounted(answer) => frame.write(answer),
             Self::TemplateSent(answer) => frame.write(answer),
@@ -851,6 +867,8 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
         }),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
         SenderCommand::Words(_) => answer(identity, || service::WordsAre::Refused(refusal)),
+        SenderCommand::Survey(_) => answer(identity, || service::Surveyed::Refused(refusal)),
+        SenderCommand::Watch(_) => answer(identity, || service::Watched::Refused(refusal)),
         SenderCommand::Aside(_) => answer(identity, || service::AsideIs::Refused(refusal)),
         SenderCommand::Template(_) => answer(identity, || service::TemplateSent::Refused(refusal)),
         SenderCommand::Replay(_) => answer(identity, || service::Replayed::Refused(refusal)),
@@ -1196,6 +1214,16 @@ async fn serving<'e, 'id>(
                 let _open: &mut _ = run.open();
                 let counted = words::cca_window(timer, request).await;
                 inbox = answer(id, || counted);
+            }
+            SenderCommand::Survey(request) => {
+                let _open: &mut _ = run.open();
+                let seen = words::survey(timer, request).await;
+                inbox = answer(id, || seen);
+            }
+            SenderCommand::Watch(request) => {
+                let _open: &mut _ = run.open();
+                let seen = words::watch(timer, request).await;
+                inbox = answer(id, || seen);
             }
             SenderCommand::Aside(request) => {
                 oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::MEASURE_POWER.store(
