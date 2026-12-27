@@ -1180,7 +1180,16 @@ async fn serving<'e, 'id>(
                     hal.reset_and_start_access_point_tsf();
                     hal.enable_station_tsf();
                 }
+                if request.keys
+                    && let Some(peer) = receiver
+                {
+                    transmit::install_key(run.open(), peer);
+                    transmit::install_group_key(run.open(), peer);
+                }
                 let ran = apart!(words::replay(timer, &request));
+                if request.keys {
+                    transmit::remove_key(run.open());
+                }
                 inbox = answer(id, || ran);
             }
             SenderCommand::CcaWindow(request) => {

@@ -1823,6 +1823,8 @@ pub struct Replay {
     /// PLCP1 and POWER in place of the template's, by a mask and its bits.
     pub plcp1: (u32, u32),
     pub power: (u32, u32),
+    /// The pair's pairwise key and its group key are in their entries meanwhile.
+    pub keys: bool,
     /// Start both TSFs first.
     pub start_tsfs: bool,
 }
@@ -1856,7 +1858,8 @@ pub enum Replayed {
     Refused(Refusal),
 }
 
-/// MEASURE (768): what the last window kept of the sender's Beacons and Probe Responses.
+/// MEASURE (768): what the last window kept of the sender's Beacons and Probe Responses, and of its
+/// protected frames, whose first eight sealed octets stand in the Timestamp's place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Stamps {
     pub page: u8,

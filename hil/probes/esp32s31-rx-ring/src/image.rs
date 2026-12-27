@@ -682,12 +682,19 @@ impl AirMarks {
     /// MEASURE (768).
     fn stamp(&mut self, header: &[u8; FRAME_AT], frame: &[u8]) {
         let kind = frame.first().copied().unwrap_or(0);
-        if !matches!(kind, 0x80 | 0x50) || frame.get(10..16) != Some(self.sender.as_slice()) {
+        // A protected QoS Data frame's body, behind its header of 26 octets and the CCMP header.
+        let sealed = kind == 0x88 && frame.get(1).is_some_and(|second| second & 0x40 != 0);
+        let at = if sealed { 34 } else { 24 };
+        if !(matches!(kind, 0x80 | 0x50) || sealed)
+            || frame.get(10..16) != Some(self.sender.as_slice())
+        {
             return;
         }
         let (Some(sequence), Some(timestamp), Some(local)) = (
             frame.get(22..24).and_then(|two| two.first_chunk::<2>()),
-            frame.get(24..32).and_then(|eight| eight.first_chunk::<8>()),
+            frame
+                .get(at..at + 8)
+                .and_then(|eight| eight.first_chunk::<8>()),
             header.get(12..16).and_then(|four| four.first_chunk::<4>()),
         ) else {
             return;

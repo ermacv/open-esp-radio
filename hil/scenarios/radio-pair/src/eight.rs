@@ -114,6 +114,7 @@ pub(crate) const PLAIN: Replay = Replay {
     interface: None,
     plcp1: (0, 0),
     power: (0, 0),
+    keys: false,
     start_tsfs: false,
 };
 

@@ -993,7 +993,7 @@ const GROUP_KEY: ChainKey = ChainKey::Group(GroupAt::at(Index::<1>::FIRST));
 
 /// A group key in its place's entry, of other octets than the pairwise one: a frame that went
 /// under it would be neither open nor the peer's.
-fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
+pub(super) fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
     access.wifi_mac_hal().install_ccmp_entry(
         MacCryptoInterface::Station,
         entries::entry(VifRole::Station, GROUP_KEY),
