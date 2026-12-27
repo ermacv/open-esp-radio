@@ -64,7 +64,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."WORD_001C_OPAQUE.CCA_THRESHOLD"]
-sources = ["S31_MMIO_DECLARED_2010701C"]
+sources = ["S31_MMIO_DECLARED_2010701C", "HW_WIFIBB_CCA_COUNTER_20261227"]
 accuracy = "unknown"
 completeness = "unknown"
 
@@ -929,13 +929,13 @@ accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."CCA_COUNTER_CONTROL.WINDOW"]
-sources = ["ROM_REV0_PHY_CCA_COUNTER"]
+sources = ["ROM_REV0_PHY_CCA_COUNTER", "HW_WIFIBB_CCA_COUNTER_20261227"]
 provenance = "derived"
 accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."CCA_COUNTER_CONTROL.CONTROL"]
-sources = ["ROM_REV0_PHY_CCA_COUNTER"]
+sources = ["ROM_REV0_PHY_CCA_COUNTER", "HW_WIFIBB_CCA_COUNTER_20261227"]
 provenance = "derived"
 accuracy = "unknown"
 completeness = "unknown"
@@ -947,13 +947,13 @@ accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."CCA_COUNTER_RESULT_0.RESULT"]
-sources = ["ROM_REV0_PHY_CCA_COUNTER"]
+sources = ["ROM_REV0_PHY_CCA_COUNTER", "HW_WIFIBB_CCA_COUNTER_20261227"]
 provenance = "derived"
 accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."CCA_COUNTER_RESULT_0.FLAG"]
-sources = ["ROM_REV0_PHY_CCA_COUNTER"]
+sources = ["ROM_REV0_PHY_CCA_COUNTER", "HW_WIFIBB_CCA_COUNTER_20261227"]
 provenance = "derived"
 accuracy = "unknown"
 completeness = "unknown"
@@ -965,7 +965,7 @@ accuracy = "unknown"
 completeness = "unknown"
 
 [review.entity."CCA_COUNTER_RESULT_1.RESULT"]
-sources = ["ROM_REV0_PHY_CCA_COUNTER"]
+sources = ["ROM_REV0_PHY_CCA_COUNTER", "HW_WIFIBB_CCA_COUNTER_20261227"]
 provenance = "derived"
 accuracy = "unknown"
 completeness = "unknown"
@@ -1144,13 +1144,13 @@ description = "Read and written by complete CCA accessors and saved/restored by 
 name = "CCA_THRESHOLD"
 bits = "7:0"
 class = "plain"
-description = "Signed clear-channel-assessment threshold that complete phy_set_cca publishes (0xbf, -65, by default) and complete phy_get_cca returns."
+description = "Signed clear-channel-assessment threshold that complete phy_set_cca publishes (0xbf, -65, by default) and complete phy_get_cca returns. The counter goes by it: at -90 the noise alone is busy. SOURCE: HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers.fields]]
 name = "BITS_8_31_OPAQUE"
 bits = "31:8"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Observed source use; the individual hardware meaning is unknown. Each octet at -20 and at -90 left the CCA counter as it was. SOURCE: HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers]]
 name = "AGC_SHARED_CONTROL"
@@ -2484,13 +2484,13 @@ description = "CCA measurement window and control. SOURCE: complete rev0 ROM phy
 name = "WINDOW"
 bits = "26:0"
 class = "plain"
-description = "Measurement window length; physical units unknown. SOURCE: complete rev0 ROM phy_set_cca_cnt arg0."
+description = "The window's length in ticks of 80 MHz. SOURCE: complete rev0 ROM phy_set_cca_cnt arg0; HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers.fields]]
 name = "CONTROL"
 bits = "28:27"
 class = "plain"
-description = "Counter control; individual bit roles unknown. SOURCE: complete rev0 ROM phy_set_cca_cnt sets both bits when arg1 is nonzero."
+description = "Counter control. SOURCE: complete rev0 ROM phy_set_cca_cnt sets both bits when arg1 is nonzero. Bit 27 written up from zero starts a window, and without it the last one's results are read; bit 28 up as well, the second result reads zero right behind the start. SOURCE: HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers]]
 name = "CCA_COUNTER_RESULT_0"
@@ -2501,13 +2501,13 @@ description = "First CCA window result and flag. SOURCE: complete rev0 ROM phy_g
 name = "RESULT"
 bits = "26:0"
 class = "read-only"
-description = "First window measurement result. SOURCE: complete rev0 ROM phy_get_cca_cnt out[0]."
+description = "How far the window has run: its length at the end. SOURCE: complete rev0 ROM phy_get_cca_cnt out[0]; HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers.fields]]
 name = "FLAG"
 bits = "27"
 class = "read-only"
-description = "Counter flag returned as 0/1; physical meaning unknown. SOURCE: complete rev0 ROM phy_get_cca_cnt return value."
+description = "The window has ended. SOURCE: complete rev0 ROM phy_get_cca_cnt return value; HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers]]
 name = "CCA_COUNTER_RESULT_1"
@@ -2518,7 +2518,7 @@ description = "Second CCA window result. SOURCE: complete rev0 ROM phy_get_cca_c
 name = "RESULT"
 bits = "26:0"
 class = "read-only"
-description = "Second window measurement result. SOURCE: complete rev0 ROM phy_get_cca_cnt out[1]."
+description = "How long of the window the primary channel was busy, in the same ticks; a sender on the second channel of 40 MHz does not move it. SOURCE: complete rev0 ROM phy_get_cca_cnt out[1]; HW_WIFIBB_CCA_COUNTER_20261227."
 
 [[registers]]
 name = "WORD_0C6C_OPAQUE"
