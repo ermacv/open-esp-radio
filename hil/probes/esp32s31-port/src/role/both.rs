@@ -3,7 +3,7 @@
 
 use core::mem::MaybeUninit;
 
-use oer_hil_services_wifi_port::{Join, Refusal, Renew};
+use oer_hil_services_wifi_port::{Interface, Join, Refusal, Renew};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, InterfaceRights, Retired, RoomsHome, Running, Station, TransmitGate,
@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_wire::{block_ack::frame::BlockAckWindow, sequence::SequenceNumber};
 
 use super::{
-    BUDGET, CLIENTS, LENT, MSDU, On, RECEIVE, WINDOW, as_access_point,
+    BUDGET, CLIENTS, InterfaceNow, LENT, MSDU, On, RECEIVE, WINDOW, as_access_point,
     as_access_point::AGREEMENTS,
     as_station::{self, AGREEMENTS as STATION_AGREEMENTS, GROUPS as STATION_GROUPS},
     policy,
@@ -86,6 +86,22 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
         gate,
         fragments,
     ))
+}
+
+/// End one of the interfaces, whatever else goes on with the radio.
+pub(crate) fn ends_interface(on: On<'_, '_, '_, '_, '_>, of: Interface) -> Result<Rest, Refusal> {
+    Ok(match of {
+        Interface::Station => as_station::ends_interface(on),
+        Interface::AccessPoint => as_access_point::ends_interface(on),
+    })
+}
+
+/// Whether that interface ended, and what is left to do.
+pub(crate) fn interface_now(on: On<'_, '_, '_, '_, '_>, of: Interface) -> (Rest, InterfaceNow) {
+    match of {
+        Interface::Station => as_station::interface_now(on),
+        Interface::AccessPoint => as_access_point::interface_now(on),
+    }
 }
 
 /// The gate is the radio's: either interface's data lends it.

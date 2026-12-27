@@ -147,6 +147,15 @@ pub(crate) fn stops(on: On<'_, '_, '_, '_, '_>) -> Option<Rest> {
     }
 }
 
+/// How far the command that ends an interface came.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum InterfaceNow {
+    /// Something of it is in the port or on the air still.
+    Ends,
+    /// It is empty.
+    Ended,
+}
+
 /// The radio stopped: the places of the data rest.
 pub(crate) fn rests<'id>(on: On<'_, '_, '_, '_, 'id>, stopped: &Stopped<'id>) {
     if let EngineData::Stopped(data) = on.engine.data() {
