@@ -1,6 +1,6 @@
 //! The two pairs of `lmacProcessTxComplete`: a chain's completion taken, against ours
-//! (`Mac::mac_tx_ends`, `Mac::take_mac_tx_completion` or `Mac::take_mac_block_ack_completion`,
-//! `Mac::detach_completed_mac_tx`), which the port calls as a chain ends. One pair is of a frame
+//! (`Mac::mac_tx_ends`, then `Mac::take_mac_tx_completion` or
+//! `Mac::take_mac_block_ack_completion`), which the port calls as a chain ends. One pair is of a frame
 //! alone that its ACK answered, the other of an aggregate that a BlockAck answered.
 //!
 //! **The frame.** The vendor's function takes its queue's structure in the ROM's data, and reads the
@@ -26,9 +26,9 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     tx_block_ack_transmitter_address_high_q2,
 };
 use oer_ip_espressif_wifi_mac_block::{MacTxEnd, MacTxQueueIndex};
-use oer_portable_machine_model::{Access, Direction, JournalLog, Width, offset};
+use oer_portable_machine_model::{Access, JournalLog, offset};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_unit;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
@@ -75,11 +75,7 @@ const fn instance(offset: u32, value: u32) -> Datum {
 pub const SINGLE: Pair<Ended> = Pair {
     name: "single-ended",
     cases: &[Ended::Single],
-    differences: &[
-        ENDS_READ_TOGETHER,
-        EACH_WORD_ONCE,
-        "the queue is disabled, and read that it is",
-    ],
+    differences: &[ENDS_READ_TOGETHER, EACH_WORD_ONCE],
     ..BASE
 };
 
@@ -91,7 +87,6 @@ pub const ENDED_AGGREGATE: Pair<Ended> = Pair {
         ENDS_READ_TOGETHER,
         "the BlockAck is read before the completion is acknowledged, with whether it came",
         EACH_WORD_ONCE,
-        "the queue is disabled, and read that it is",
     ],
     ..BASE
 };
@@ -102,7 +97,7 @@ const EACH_WORD_ONCE: &str = "a word is read once, and one whose value nothing t
 const BASE: Pair<Ended> = Pair {
     name: "",
     vendor: "lmacProcessTxComplete",
-    ours: "oer_ip_espressif_wifi_mac_block::Mac::detach_completed_mac_tx",
+    ours: "oer_ip_espressif_wifi_mac_block::Mac::take_mac_tx_completion",
     start: Start::MacInstalled,
     first: None,
     arguments: |_| Vec::new(),
@@ -173,8 +168,7 @@ fn run_ours<'c>(
                 let _tx = mac.take_mac_block_ack_completion(completed);
             }
         }
-        mac.detach_completed_mac_tx::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>(QUEUE)
-            .map_err(|error| format!("{error:?}"))
+        Ok(())
     })
     .map_err(|error| format!("{error:?}"))??;
     Ok(Made::accesses(log))
@@ -189,9 +183,8 @@ const BLOCK_ACK: [Offset; 3] = [
     offset!(tx_block_ack_bitmap_high_q2::OFFSET),
 ];
 const ANSWERED: Offset = offset!(tx_block_ack_transmitter_address_high_q2::OFFSET);
-/// The queue's control word, and the word of its configuration two before it, by which the vendor
+/// The word of the queue's configuration, two before its control word, by which the vendor
 /// asks whether the queue is armed for a Trigger. The queues' words go down from the first queue's.
-const CONTROL: Offset = offset!(control_n::OFFSET + control_n::STRIDE);
 const ARMED: Offset = offset!(control_n::OFFSET + control_n::STRIDE - 8);
 
 /// How ours differs from the vendor's `lmacProcessTxComplete`, computed from the vendor's steps:
@@ -209,13 +202,10 @@ const ARMED: Offset = offset!(control_n::OFFSET + control_n::STRIDE - 8);
 ///    for each field of it; it asks for a queue armed for a Trigger, which ours never arms
 ///    (`hal_mac_tx_clr_mplen`), and behind the acknowledgement for the frames of a TXOP
 ///    (`hal_mac_get_txq_pmd`) and for the aggregate's width (`hal_mac_tx_is_cbw40`).
-/// 4. **The queue is disabled, and read that it is.** The vendor has no such step at a
-///    completion: `hal_mac_txq_disable` is called by its three ends without one
-///    (`lmacProcessCollisions_task`, `lmacDisableTransmit`, `lmacStopTransmit`). Ours makes the
-///    release of the chain's memory an observed fact. This item is ours and not of the steps that
-///    were run; its value is the word's fill, whose ENABLE and VALID are clear. SOURCE:
-///    `HW_WIFIMAC_TX_DETACH_RELEASES_20261218`; Blobray `callers` of `hal_mac_txq_disable` on
-///    `pin:esp32s31/libpp`.
+///
+/// Neither side writes the queue's control word behind a completion: the MAC has cleared it and let the
+/// chain go. SOURCE: `HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`; Blobray `callers` of
+/// `hal_mac_txq_disable` on `pin:esp32s31/libpp`, its three ends without a completion.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let accesses: Vec<Access> = vendor
         .iter()
@@ -248,20 +238,5 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     ours.extend(answered);
     ours.extend(once);
     ours.extend(of(&[ACKNOWLEDGE], behind));
-    ours.extend(
-        [
-            Direction::Read,
-            Direction::Write,
-            Direction::Read,
-            Direction::Read,
-        ]
-        .map(|direction| Access {
-            region: words::REGION,
-            offset: CONTROL,
-            width: Width::Word,
-            direction,
-            value: FILL,
-        }),
-    );
     ours.into_iter().map(Step::Access).collect()
 }

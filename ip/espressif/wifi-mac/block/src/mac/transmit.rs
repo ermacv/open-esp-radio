@@ -1726,33 +1726,6 @@ impl<P: Placement> Mac<P> {
         queue::publish_queue::<M, P>(&mut self.tx_queue_control, queue);
         self.tx_queue_control.order(Fence::All);
     }
-
-    /// Detach `queue` after its completion was taken: disable it, then read
-    /// that ENABLE and VALID are clear.
-    ///
-    /// The vendor has no such step: `libpp[lmac.o]::lmacProcessTxopQComplete` makes
-    /// no write of the queue's CONTROL after a completion. Ours makes the release of
-    /// the chain's memory an observed fact (`HW_WIFIMAC_TX_DETACH_RELEASES_20261218`).
-    ///
-    /// # Errors
-    ///
-    /// [`MacTxDetachStuck`]: a bit still set after the disable, which the
-    /// hardware must not do; the queue keeps its chain.
-    pub fn detach_completed_mac_tx<M: DmaWindow>(
-        &mut self,
-        queue: MacTxQueueIndex,
-    ) -> Result<(), MacTxDetachStuck>
-    where
-        P: Reaches<M>,
-    {
-        let queue_control = &mut self.tx_queue_control;
-        queue::disable_queue::<M, P>(queue_control, queue);
-        queue_control.order(Fence::All);
-        if queue::queue_enabled(queue_control, queue) || queue::queue_valid(queue_control, queue) {
-            return Err(MacTxDetachStuck);
-        }
-        Ok(())
-    }
 }
 
 /// The program of one chain's PPDU, by its format.
@@ -1782,11 +1755,6 @@ impl MacTxProgram {
         }
     }
 }
-
-/// A queue whose ENABLE or VALID still read set after its disable: what the
-/// hardware must not do. The queue keeps its chain.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacTxDetachStuck;
 
 /// The fields of one PLCP1%s publication.
 #[derive(Clone, Copy)]

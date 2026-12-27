@@ -57,7 +57,7 @@ const WIFI_MAC_WORDS: usize = instances::wifi_mac::SIZE / 4;
 /// Where one queue's chain stands, as the hardware holds it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum QueueIs {
-    /// Not published, or disabled.
+    /// Not published, disabled, or its chain's completion acknowledged.
     #[default]
     Idle,
     /// Published: ENABLE and VALID set, the chain not yet on the air.
@@ -107,8 +107,6 @@ struct Queue {
     timeout: Cell<bool>,
     /// The collision raised and not cleared.
     collision: Cell<bool>,
-    /// ENABLE and VALID read set whatever is written.
-    stuck: Cell<bool>,
     /// The publications counted.
     publications: Cell<usize>,
     /// The writes that cleared ENABLE, counted.
@@ -230,18 +228,17 @@ impl<A> MacTransmitQueues<A> {
         }
     }
 
-    /// `queue` reads ENABLE and VALID set from now on, whatever is written.
-    pub fn stick(&self, queue: MacTxQueueIndex) {
-        self.queue(queue).stuck.set(true);
-    }
-
     /// The queues told of `write`, a write of `WIFI_MAC`.
     fn written(&self, write: &Write) {
         let word = write.offset.get() / 4;
         if word == offset!(complete_clear::OFFSET).get() / 4 {
             for (queue, mask) in each_queue(COMPLETE_CLEAR_MASKS) {
                 if write.value & mask != 0 {
-                    self.queue(queue).completion.set(false);
+                    let held = self.queue(queue);
+                    held.completion.set(false);
+                    if held.is.get() == QueueIs::Ended {
+                        held.is.set(QueueIs::Idle);
+                    }
                 }
             }
             return;
@@ -326,12 +323,11 @@ impl<A> MacTransmitQueues<A> {
         }
         let queue = control_queue(read.offset.get())?;
         let held = self.queue(queue);
-        let (enable, valid) = if held.stuck.get() {
-            (true, true)
-        } else {
-            let (enable, _) = control_fields(queue, read.written())?;
-            (enable, held.is.get() == QueueIs::Published)
-        };
+        let (enable, _) = control_fields(queue, read.written())?;
+        // The MAC clears both as the chain ends
+        // (`HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227`).
+        let enable = enable && !matches!(held.is.get(), QueueIs::Ended | QueueIs::Idle);
+        let valid = held.is.get() == QueueIs::Published;
         with_control(queue, read.written(), enable, valid)
     }
 
