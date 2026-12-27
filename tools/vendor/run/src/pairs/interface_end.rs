@@ -10,10 +10,8 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_ip_espressif_wifi_mac_block::interface_index;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    bssid_high, bssid_low, dictionaries::Interface, entry_peer_low, interface_control,
-    key_valid_bitmap,
+    bssid_high, bssid_low, entry_peer_low, interface_control, key_valid_bitmap,
 };
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Unmarked, offset};
 use oer_portable_values_address_space::Offset;
@@ -137,18 +135,23 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     };
     let (key, rule): (Vec<Step>, Vec<Step>) = vendor.iter().copied().partition(of_the_key);
     let mut ours = rule;
-    ours.extend(without_bssid(&ours, Interface::AccessPoint));
+    ours.extend(without_bssid(&ours, VifRole::AccessPoint));
     ours.extend(key_end::expected(&key, CIPHER));
     ours
 }
 
-/// What ours adds behind `rule`, the vendor's steps by which the interface's rule ends: the words of its
+/// What ours adds behind `rule`, the vendor's steps by which the rule of the interface of `role` ends: the words of its
 /// BSSID are zeros, as a start finds them, where the vendor leaves the last one. The high word keeps
 /// what the rule's end left in its other bits. SOURCE: the owner's word, 2026-12-27.
-pub(super) fn without_bssid(rule: &[Step], interface: Interface) -> Vec<Step> {
-    let at = Offset::new(interface_index(interface).to_u32() * bssid_low::STRIDE as u32);
-    let low = offset!(bssid_low::OFFSET).get() + at.get();
-    let high = Offset::new(offset!(bssid_high::OFFSET).get() + at.get());
+pub(super) fn without_bssid(rule: &[Step], role: VifRole) -> Vec<Step> {
+    // The station's bank is the first and the access point's the second.
+    let (low, high) = match role {
+        VifRole::Station => (offset!(bssid_low::OFFSET), offset!(bssid_high::OFFSET)),
+        VifRole::AccessPoint => (
+            offset!(bssid_low::OFFSET + bssid_low::STRIDE),
+            offset!(bssid_high::OFFSET + bssid_high::STRIDE),
+        ),
+    };
     let left = rule.iter().rev().find_map(|step| match step {
         Step::Access(access)
             if access.region == words::REGION
@@ -169,7 +172,7 @@ pub(super) fn without_bssid(rule: &[Step], interface: Interface) -> Vec<Step> {
         ..left
     };
     vec![
-        Step::Access(write(Offset::new(low), 0)),
+        Step::Access(write(low, 0)),
         Step::Access(Access {
             direction: Direction::Read,
             ..left

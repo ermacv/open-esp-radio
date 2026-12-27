@@ -8,7 +8,6 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -91,6 +90,6 @@ fn run_ours<'c>(
 /// zeros behind its closed match** ([`interface_end::without_bssid`]).
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let mut ours = vendor.to_vec();
-    ours.extend(interface_end::without_bssid(vendor, Interface::Station));
+    ours.extend(interface_end::without_bssid(vendor, VifRole::Station));
     ours
 }
