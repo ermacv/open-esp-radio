@@ -520,6 +520,24 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
         )
     }
 
+    /// [`Self::open`] over a table that `listener` listens at, for which `waiting` may wait: each
+    /// seat serves it.
+    pub(super) fn serving<W: Plan<SEATS>, const SEATS: usize>(
+        kept: Kept<B, W, SEATS>,
+        storage: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS>,
+        listener: ListenerId<B>,
+        waiting: u8,
+    ) -> (Self, [Server<'a, 'm, B, SIZE>; SEATS]) {
+        storage.listeners = Vec::from_array([Some(Listener {
+            id: listener,
+            waiting,
+        })]);
+        // The rest are free, as many as there are seats.
+        while storage.listeners.push(None).is_ok() {}
+        let (this, seats) = Self::open(kept, storage);
+        (this, seats.map(|seat| seat.serves(ListenerNumber(0))))
+    }
+
     /// A seat that its application dropped, as new.
     pub(crate) fn take_seat(&mut self) -> Option<Seat<'a, 'm, B, SIZE>> {
         self.ends().find_map(|end| {

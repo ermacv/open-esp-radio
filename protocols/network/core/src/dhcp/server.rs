@@ -1334,10 +1334,17 @@ impl Leases<'_> {
 
 /// The server an interface may have, for the core that holds it: a closed
 /// set, [`Server`] and [`NoServer`].
-pub trait Serves: sealed::Serves {}
+pub trait Serves: sealed::Serves {
+    /// The port that such a server has before any socket.
+    const PORT: Option<u16>;
+}
 
-impl Serves for Server<'_> {}
-impl Serves for NoServer {}
+impl Serves for Server<'_> {
+    const PORT: Option<u16> = Some(oer_protocols_network_wire::dhcp::SERVER_PORT);
+}
+impl Serves for NoServer {
+    const PORT: Option<u16> = None;
+}
 
 pub(crate) mod sealed {
     use super::{

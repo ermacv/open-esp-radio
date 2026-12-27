@@ -6,6 +6,7 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::num::NonZeroU16;
 
 use heapless::{Deque, Vec, VecView};
 use oer_portable_time_values::{Duration, Instant};
@@ -307,6 +308,99 @@ where
     Entries<PLACES>: Filled<PLACES>,
 {
     (claim(right, blocks), storage.open(terms, secret))
+}
+
+/// What a table listens on from its birth. It has a port, so nothing of it is refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct FirstListener {
+    pub port: NonZeroU16,
+    pub options: ListenOptions,
+}
+
+/// [`claim_with_tcp`], and `first` is listened on. Nobody listens at a new table, so its port is
+/// free, and that there is a place for a listener is known when this compiles. Without, it does not:
+///
+/// ```compile_fail,E0080
+/// # use oer_protocols_network_core::{BlockStorage, ConnectionStorage, FirstListener, ImageNetwork, NetworkClaim, Secret, TcpTerms, claim_listening};
+/// type Table = ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 1, 1, 1, 1, 1, 1, 0>;
+/// fn made(
+///     right: NetworkClaim<ImageNetwork<()>>,
+///     blocks: &'static mut BlockStorage<'static, 64, 1>,
+///     table: &'static mut Table,
+///     (terms, secret, first): (TcpTerms, Secret, FirstListener),
+/// ) {
+///     let _made = claim_listening(right, blocks, table, terms, secret, first);
+/// }
+/// # let _: fn(_, _, _, _) = made;
+/// ```
+///
+/// With one it does:
+///
+/// ```
+/// # use oer_protocols_network_core::{BlockStorage, ConnectionStorage, FirstListener, ImageNetwork, NetworkClaim, Secret, TcpTerms, claim_listening};
+/// type Table = ConnectionStorage<'static, 'static, ImageNetwork<()>, 64, 1, 1, 1, 1, 1, 1, 1>;
+/// fn made(
+///     right: NetworkClaim<ImageNetwork<()>>,
+///     blocks: &'static mut BlockStorage<'static, 64, 1>,
+///     table: &'static mut Table,
+///     (terms, secret, first): (TcpTerms, Secret, FirstListener),
+/// ) {
+///     let _made = claim_listening(right, blocks, table, terms, secret, first);
+/// }
+/// # let _: fn(_, _, _, _) = made;
+/// ```
+pub fn claim_listening<
+    't,
+    'm,
+    B: Brand,
+    const SIZE: usize,
+    const POOL: usize,
+    const PLACES: usize,
+    const BLOCKS: usize,
+    const CELLS: usize,
+    const SEGMENTS: usize,
+    const WAITS: usize,
+    const ANSWERS: usize,
+    const LISTENERS: usize,
+>(
+    right: NetworkClaim<B>,
+    blocks: &'m mut BlockStorage<'m, SIZE, POOL>,
+    storage: &'t mut ConnectionStorage<
+        't,
+        'm,
+        B,
+        SIZE,
+        PLACES,
+        BLOCKS,
+        CELLS,
+        SEGMENTS,
+        WAITS,
+        ANSWERS,
+        LISTENERS,
+    >,
+    terms: TcpTerms,
+    secret: Secret,
+    first: FirstListener,
+) -> (
+    Claimed<'m, B, SIZE, POOL>,
+    Opened<'t, 'm, B, SIZE, PLACES, BLOCKS, CELLS>,
+    ListenerId<B>,
+)
+where
+    Entries<PLACES>: Filled<PLACES>,
+{
+    let (pool, mut brand) = claim(right, blocks);
+    let serial = brand.serial.next();
+    storage.listeners = Vec::from_array([Listening {
+        serial,
+        port: first.port.get(),
+        options: first.options,
+    }]);
+    let listener = ListenerId {
+        serial,
+        brand: PhantomData,
+    };
+    ((pool, brand), storage.open(terms, secret), listener)
 }
 
 /// The proof that the table of brand `B` has `PLACES` places, each with

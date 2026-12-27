@@ -261,6 +261,14 @@ at run time.
 The blocks stay kept for the seats across the ends of the network: the next run's connections have
 them as the first's had.
 
+### What a network has from its birth
+
+A composition that knows its first listener and its first socket says them in `Birth`, beside its
+`Plan`. `born` claims a network whose table listens already, and `Service::place_with` makes the
+service with its socket open; both give the application's ends and refuse nothing, as nobody was there
+before and the build compares the numbers. An end closes them as any other: the next run listens and
+binds by `listen` and `bind`.
+
 ### When the network ends
 
 `Service::end` says each connection's end, `Retired` with the octets its peer has if

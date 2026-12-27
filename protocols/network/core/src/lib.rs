@@ -131,18 +131,18 @@ pub use interface::{Age, Interface, Ipv4, Ipv4Refused, Mtu, PrefixLength, Servin
 pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, Datagram,
-    DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, Flow, Grant, LendTo,
-    NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused, SocketId,
-    StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
+    DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant,
+    LendTo, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused,
+    SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
 };
 pub use owner::{Intake, LentDatagram, NetworkOwner, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{
     Accepted, Asking, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,
-    ConnectionStorage, Connections, Connects, Delivery, Dropped, End, Ending, Holds, KeepAlive,
-    ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, NotEnded, Opened, Progress,
-    Read, ReceivedText, Secret, Stored, StreamLength, Streams, TcpTerms, TcpTermsRefused,
-    WindowBlocks, WriteRefusal, WriteRefused, claim_with_tcp,
+    ConnectionStorage, Connections, Connects, Delivery, Dropped, End, Ending, FirstListener, Holds,
+    KeepAlive, ListenOptions, ListenRefused, ListenerId, NoConnections, NoTcp, NotEnded, Opened,
+    Progress, Read, ReceivedText, Secret, Stored, StreamLength, Streams, TcpTerms, TcpTermsRefused,
+    WindowBlocks, WriteRefusal, WriteRefused, claim_listening, claim_with_tcp,
 };
 
 #[cfg(test)]

@@ -166,7 +166,7 @@ fn in_memory_with<R>(
     let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
     let right = NetworkClaim::of(right);
     let mut port = HostPort::new(port);
-    let Made { service, ends } = network(right, place, Ticking(0), 7).unwrap();
+    let Made { service, ends } = network(right, place, Ticking(0), 7);
     let Ends {
         mut udp,
         mut tcp,
