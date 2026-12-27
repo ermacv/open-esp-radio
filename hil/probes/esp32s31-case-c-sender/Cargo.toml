@@ -64,7 +64,7 @@ oer-build-chip-render = { path = "../../../build/chip/render" }
 # Cell E: case C's QoS cases protected under CCMP, sealed in
 # software, in place of case C's rounds.
 ccmp = []
-# The channel of 40 MHz (9 and 13), for streams at HT40 rates; the receiver
+# The channel of 40 MHz (13, with 9 below it), for streams at HT40 rates; the receiver
 # is built with its own.
 ht40 = []
 # Sixty-four transmit buffers in place of eight: an aggregate of 64 frames.

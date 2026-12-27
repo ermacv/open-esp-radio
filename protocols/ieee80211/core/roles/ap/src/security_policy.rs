@@ -8,11 +8,11 @@ use oer_protocols_ieee80211_core_security_rsn::{
 use oer_protocols_ieee80211_wire::ap::ApAssociationSecurityObservation;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ElementOccurrence, ElementPresence};
 use oer_protocols_ieee80211_wire::security::{
-    BssSecurityElements, LinkProtection, SppCapability,
+    BssSecurityElements, LinkProtection,
     rsn::{
         Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSN_SINGLE_SUITE_ELEMENT_LEN,
-        RSNXE_ONE_OCTET_LEN, RsnCapabilities, RsnExtendedCapabilities,
-        rsn_group_management_element, rsn_single_suite_element, rsnx_element,
+        RsnCapabilities, RsnExtendedCapabilities, RsnxElement, rsn_group_management_element,
+        rsn_single_suite_element, rsnx_capabilities, rsnx_element,
     },
 };
 
@@ -38,8 +38,9 @@ pub enum ApSecurityPolicy {
 }
 
 /// RSN element of the WPA2-Personal access point: CCMP group and pairwise
-/// ciphers, PSK, no capabilities. It advertises no SPP A-MSDU, so a client
-/// that requires it is refused and a merely capable one takes ordinary CCMP.
+/// ciphers, PSK, no capabilities. It advertises no SPP A-MSDU, neither here nor by an RSNXE, so
+/// a capable client takes ordinary CCMP. The hardware opens and seals every protected frame of an
+/// interface alike: an access point that advertised it would need one mode for all of its clients.
 pub const AP_WPA2_PERSONAL_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] =
     rsn_single_suite_element(
         CipherSuite::CCMP_128,
@@ -66,14 +67,16 @@ pub const AP_WPA3_PERSONAL_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
     );
 
 /// RSNXE of an access point that offers SAE hash to element.
-pub const AP_SAE_H2E_RSNX_ELEMENT: [u8; RSNXE_ONE_OCTET_LEN] =
-    rsnx_element(RsnExtendedCapabilities::from_bytes([0]).with_sae_h2e(true));
+pub const AP_SAE_H2E_RSNX_ELEMENT: RsnxElement =
+    rsnx_element(RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true));
 
-const WPA3_PERSONAL_ELEMENTS: BssSecurityElements =
-    match BssSecurityElements::new(&AP_WPA3_PERSONAL_RSN_ELEMENT, &AP_SAE_H2E_RSNX_ELEMENT) {
-        Some(elements) => elements,
-        None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
-    };
+const WPA3_PERSONAL_ELEMENTS: BssSecurityElements = match BssSecurityElements::new(
+    &AP_WPA3_PERSONAL_RSN_ELEMENT,
+    AP_SAE_H2E_RSNX_ELEMENT.as_bytes(),
+) {
+    Some(elements) => elements,
+    None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
+};
 
 /// The request asks for a security this access point does not offer, or
 /// says it in elements that are none.
@@ -140,14 +143,6 @@ impl<'a> RsnRequest<'a> {
             ElementOccurrence::Repeated => return Err(NotOffered),
         };
         let rsn = validate_rsn_element(rsn_ie).map_err(|_| NotOffered)?;
-        // The BSS announces no SPP: a client that requires it, or contradicts
-        // itself about it, has no mode here.
-        if !matches!(
-            SppCapability::from_rsn(rsn.capabilities()),
-            Ok(SppCapability::NotCapable | SppCapability::Capable)
-        ) {
-            return Err(NotOffered);
-        }
         Ok(Self { rsn, rsnxe })
     }
 
@@ -195,10 +190,8 @@ pub(crate) fn admit_sae(
     }
     Ok(SaeRequest {
         ies: request.elements()?,
-        sae_h2e: match *request.rsnxe {
-            [_, _, first, ..] => RsnExtendedCapabilities::from_bytes([first]).sae_h2e(),
-            _ => false,
-        },
+        sae_h2e: rsnx_capabilities(request.rsnxe)
+            .is_some_and(|capabilities| capabilities.sae_h2e()),
         rsn: request.rsn,
     })
 }

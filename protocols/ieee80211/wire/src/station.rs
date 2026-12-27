@@ -38,7 +38,8 @@ const SUPPORTED_RATES_ELEMENT_CAPACITY: usize = 8;
 const SELECTED_RSN_IE_LEN: usize = 22;
 /// The RSN element, a PMKID's list, the group management cipher and, under SAE, an RSNXE of one
 /// capability octet.
-const SELECTED_SECURITY_IES_CAPACITY: usize = SELECTED_RSN_IE_LEN + PMKID_LIST_LEN + 4 + 3;
+const SELECTED_SECURITY_IES_CAPACITY: usize =
+    SELECTED_RSN_IE_LEN + PMKID_LIST_LEN + 4 + crate::security::RSNXE_CAPACITY;
 /// A PMKID list naming one PMKID.
 const PMKID_LIST_LEN: usize = 2 + 16;
 const HE_UL_MU_POWER_CAPABILITY_IE_LEN: usize = 14;

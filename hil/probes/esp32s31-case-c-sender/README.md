@@ -24,8 +24,8 @@ The radio is two tasks, as the product's:
   in `src/radio.rs`, shared with the receiver. Every way out after the MAC's
   start goes through the one stop.
 
-The channel is 13 at 20 MHz; with the feature `ht40`, channels 9
-and 13 at 40 MHz, the primary 9.
+The channel is 13 at 20 MHz; with the feature `ht40` it is 40 MHz
+wide, the primary 13 with 9 below it.
 
 It transmits at the product's per-rate targets
 (`PhyTxTargetPowerProfile::PRODUCTION`) under the regulatory ceiling: the

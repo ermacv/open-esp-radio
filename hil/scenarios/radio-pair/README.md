@@ -110,7 +110,7 @@ measurement `air` keeps its table beside the boards' counts.
 | Case | Streams, build | The router listens |
 |---|---|---|
 | `heard-short` | `stream-short`'s, `--features receiver=buffers-1664` | on the pair's channel, 13 at 20 MHz |
-| `heard-short-ht40` | `stream-short-ht40`'s, and its build | on the pair's, 9 with 13 above, whose answers go at 20 MHz on 9 |
+| `heard-short-ht40` | `stream-short-ht40`'s, and its build | on the pair's, 13 with 9 below, whose answers go at 20 MHz on 13 |
 
 Such a case fails where a stream of it fails, and where the air holds what
 the boards do not say: more frames than the sender laid, a rate or a length

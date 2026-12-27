@@ -4635,29 +4635,35 @@ fn each_receive_rule_names_the_associations_spp() {
         Spp,
         rsn::{Akm, RsnCapabilities},
     };
-    for (capabilities, expected) in [
-        (RsnCapabilities::NONE, Spp::NotNegotiated),
+    let nothing: &[u8] = &[];
+    for (capabilities, rsnxe, expected) in [
+        (RsnCapabilities::NONE, nothing, Spp::NotNegotiated),
         (
             RsnCapabilities::NONE.with_spp_capable(true),
+            nothing,
             Spp::Negotiated,
         ),
         (
-            RsnCapabilities::NONE
-                .with_spp_capable(true)
-                .with_spp_required(true),
+            RsnCapabilities::NONE,
+            &[244, 2, 0x01, 0x40],
             Spp::Negotiated,
         ),
     ] {
         installed(|mint| {
             let mut rsn = RSN;
             rsn[20..22].copy_from_slice(&capabilities.to_bytes());
-            let mut beacon = wpa2_beacon();
-            beacon[55..].copy_from_slice(&rsn);
+            let mut beacon = wpa2_beacon().to_vec();
+            beacon.truncate(55);
+            beacon.extend_from_slice(&rsn);
+            beacon.extend_from_slice(rsnxe);
             let (mut world, ptk) = wpa2_associated_by::<2>(mint, &beacon);
             let mut plain = rsn.to_vec();
+            plain.extend_from_slice(rsnxe);
             plain.extend_from_slice(&[0xdd, 22, 0, 0x0f, 0xac, 1, 1, 0]);
             plain.extend_from_slice(&[0x99; 16]);
             plain.extend_from_slice(&[0xdd, 0]);
+            // Its padding goes to the wrap's blocks.
+            plain.resize(plain.len().next_multiple_of(8), 0);
             let wrapped = software_wrap(ptk.kek(), &plain).unwrap();
             let message3 = RsnTxFrame::<512>::message3(
                 Akm::Psk,

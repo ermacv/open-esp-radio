@@ -54,6 +54,16 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set(),
     formats: FormatWidths {
         non_ht: Width::Mhz20.set(),
+        // DEPARTURE: IEEE Std 802.11-2024, 11.15.9: before a PPDU of 40 MHz a station shall sense both
+        // channels. The MAC sends it into a busy second channel, neither narrower nor later, with one
+        // end marked in the chain or with two. No setting that was tried makes it wait for that channel
+        // alone, and the one word that is named for it (`hal_cca_set_snd20_cfg`) has no caller in the
+        // vendor's `libpp`, `libnet80211` and `libphy`. By the owner's word (2026-12-27) HT goes at
+        // 40 MHz all the same, where the access point allows it. The price: beside a neighbour that
+        // fills the second channel without a gap, heard at -26 to -28 dBm, two chains of three had no
+        // answer, and none was lost at 20 MHz.
+        // SOURCE(esp32s31): HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224,
+        // HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227, BLOB_MAC_CCA_SND20_20261103.
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
         he: Width::Mhz20.set(),
     },

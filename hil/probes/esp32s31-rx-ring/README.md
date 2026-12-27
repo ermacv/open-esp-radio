@@ -25,7 +25,7 @@ of 1 150 octets spans the five.
 
 Built with the feature `buffers-1664`, the ring is 32 descriptors of 1 664
 octets, one ordinary MPDU a buffer, with 24 spares. With `ht40` the channel
-is 9 and 13 at 40 MHz, the primary 9, as the sender's built with its own.
+is 40 MHz wide, the primary 13 with 9 below it, as the sender's built with its own.
 
 Built with the feature `restore-fields`, the receiver reads the fields
 the PHY's calibrations change and write back (the RX DCO control, TX-DC PWDET's two fields and the
