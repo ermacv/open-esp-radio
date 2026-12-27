@@ -42,11 +42,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_contracts_lower_mac::RemainingLifetime;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, SnrSample};
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RxMetadata, SignalMetadata};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ReceiveFilter, ReceiveRule, Receives, StationReceive,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, TxResponse};
 use oer_protocols_ieee80211_wire::channel::Band;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
@@ -1040,7 +1042,7 @@ enum Passes {
 /// the place now.
 #[derive(Debug)]
 struct Place {
-    staged: Staged<RxMeta>,
+    staged: Staged<ModelMeta>,
     /// The memory of the place's one buffer, whoever owns it now.
     bytes: Vec<u8>,
     lies: Lies,
@@ -1096,6 +1098,23 @@ pub struct ModelHeld {
 impl Drop for ModelHeld {
     fn drop(&mut self) {
         self.out.set(self.out.get().without(self.buffer));
+    }
+}
+
+/// The metadata of a received MPDU: the model measures every frame's signal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ModelMeta(pub RxMeta);
+
+impl RxMetadata for ModelMeta {
+    fn common(&self) -> &RxMeta {
+        &self.0
+    }
+}
+
+impl SignalMetadata for ModelMeta {
+    /// Every frame is heard as well as the next.
+    fn link_metric(&self) -> LinkMetric {
+        LinkMetric::new(Dbm::new(-40), Dbm::new(-95))
     }
 }
 
@@ -1296,7 +1315,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             ring: VecDeque::new(),
             running: None,
             places: core::array::from_fn(|_| Place {
-                staged: Staged::vacant(RxMeta::unavailable(channel.channel())),
+                staged: Staged::vacant(ModelMeta(RxMeta::unavailable(channel.channel()))),
                 bytes: Vec::new(),
                 lies: Lies::InABuffer,
                 is: PlaceIs::Free,
@@ -3122,7 +3141,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
     for ModelPort<'id, L, PLACES, R, Q>
 {
-    type Meta = RxMeta;
+    type Meta = ModelMeta;
     type Held = ModelHeld;
     type Lent = ModelLent;
     const STAGING: usize = PLACES;
@@ -3193,7 +3212,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
                 continue;
             };
             *free.slot(&mut self.places) = Place {
-                staged: Staged { head, meta },
+                staged: Staged {
+                    head,
+                    meta: ModelMeta(meta),
+                },
                 bytes,
                 lies,
                 is: PlaceIs::Staged,
