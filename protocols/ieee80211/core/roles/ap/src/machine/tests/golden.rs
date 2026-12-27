@@ -1,6 +1,7 @@
 //! The association response's octets as recorded before the writer was typed. The elements stand in
 //! their table's order, their octets as recorded. The record has no Supported Operating Classes
-//! element, which stands before the HT ones: the test puts it there.
+//! element, which stands before the HT ones, and no Extended Capabilities, which stand behind them: the
+//! test puts them there.
 
 use super::*;
 use oer_protocols_ieee80211_wire::ap::{ApAssociationKind, WmmInformation};
@@ -58,22 +59,23 @@ fn the_association_response_is_the_recorded_one() {
     };
     let accepted = ApAssociationAnswer::Accepted(AssociationId::new(3).unwrap());
     // On a channel of the class 83, of a network that can be in the class 81.
-    let with_classes = |recorded: [u8; 127]| {
+    let with_the_new = |recorded: [u8; 127]| {
         let (before, ht) = recorded.split_at(49);
-        [before, &[59, 2, 83, 81], ht].concat()
+        let (ht, wmm) = ht.split_at(28 + 24);
+        [before, &[59, 2, 83, 81], ht, &[127, 1, 4], wmm].concat()
     };
     assert_eq!(
         written(LinkProtection::Ccmp, accepted),
-        with_classes(ACCEPTED)
+        with_the_new(ACCEPTED)
     );
     // An open network's differs in Privacy alone, a refusal in its status and
     // identifier.
     let mut open = ACCEPTED;
     open[24] &= !0x10;
-    assert_eq!(written(LinkProtection::Open, accepted), with_classes(open));
+    assert_eq!(written(LinkProtection::Open, accepted), with_the_new(open));
     let mut refused = ACCEPTED;
     refused[26..30].copy_from_slice(&[18, 0, 0, 0]);
     let answer =
         ApAssociationAnswer::Refused(ApAssociationRefusal::Status(StatusCode::DENIED_RATES));
-    assert_eq!(written(LinkProtection::Ccmp, answer), with_classes(refused));
+    assert_eq!(written(LinkProtection::Ccmp, answer), with_the_new(refused));
 }

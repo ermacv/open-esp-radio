@@ -14,7 +14,10 @@ use oer_protocols_ieee802_wire::Eui48;
 use crate::{
     ap::profile::{Advertisement, ApChannel, LegacyRates},
     channel::Band,
-    channel_switch::{CHANNEL_SWITCH_ELEMENTS_CAPACITY, ChannelSwitch, SupportedOperatingClasses},
+    channel_switch::{
+        CHANNEL_SWITCH_ELEMENTS_CAPACITY, ChannelSwitch, EXTENDED_CHANNEL_SWITCHING,
+        SupportedOperatingClasses,
+    },
     country::{BssCountry, COUNTRY_ELEMENT_CAPACITY},
     element::ElementId,
     encoding::FrameParts,
@@ -61,6 +64,7 @@ pub const AP_PROBE_RESPONSE_CAPACITY: usize = FIXED_LEN
     + WMM_PARAMETER_ELEMENT_LEN
     + HT_CAPABILITY_IE_LEN
     + HT_OPERATION_IE_LEN
+    + EXTENDED_CHANNEL_SWITCHING.len()
     + RSNXE_CAPACITY;
 
 /// The longest beacon: a probe response and the TIM.
@@ -386,7 +390,7 @@ impl ApBss<'_> {
     /// An access point of HT, of any width, has operating classes (IEEE Std 802.11-2024, 11.15.3.1),
     /// and says the one that it is in by a Country and a Supported Operating Classes element
     /// (10.22.3). That is the class of the channel the network is on: one that it moves to is said
-    /// there.
+    /// there. It announces extended channel switches, and its Extended Capabilities say so (11.9.1).
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
     /// specified), 9.3.3.2, Table 9-32 (Beacon) and 9.3.3.10, Table 9-39
@@ -430,6 +434,7 @@ impl ApBss<'_> {
             SupportedOperatingClasses::of(channel, self.country.classes()).as_bytes(),
             &ht_capability_ie(self.advertisement.ht, channel),
             &ht_operation_ie(channel, self.protection.ht),
+            &EXTENDED_CHANNEL_SWITCHING,
             self.security.rsnxe(),
             &self.advertisement.wmm.element(),
         ])

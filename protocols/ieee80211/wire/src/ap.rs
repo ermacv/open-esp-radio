@@ -25,7 +25,7 @@ use crate::{
     block_ack::{BlockAckAction, parse_block_ack_action},
     ccmp::CCMP_HEADER_LEN,
     channel::{Band, Channel},
-    channel_switch::SupportedOperatingClasses,
+    channel_switch::{EXTENDED_CHANNEL_SWITCHING, SupportedOperatingClasses},
     country::BssCountry,
     data::{DataInterfaceRole, plan_data_encapsulation},
     ht::{
@@ -53,6 +53,7 @@ pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24
     + AP_ASSOCIATION_RESPONSE_BODY_LEN
     + TIMEOUT_INTERVAL_ELEMENT_LEN
     + SupportedOperatingClasses::CAPACITY
+    + EXTENDED_CHANNEL_SWITCHING.len()
     + crate::security::RSNXE_CAPACITY;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
@@ -738,7 +739,8 @@ impl ApAssociationResponse<'_> {
     /// request's Information element: a request without one gets none. The Supported Operating Classes
     /// element is in neither table too, and is asked of the frame all the same (IEEE Std 802.11-2024,
     /// 10.22.3): it goes where the request has it, before the HT ones. A Country element is asked of
-    /// the beacon and the Probe Response alone.
+    /// the beacon and the Probe Response alone. The Extended Capabilities say that the access point
+    /// announces extended channel switches (11.9.1).
     ///
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
     /// specified), 9.3.3.6, Table 9-35 (Association Response) and 9.3.3.8,
@@ -817,6 +819,7 @@ impl ApAssociationResponse<'_> {
             SupportedOperatingClasses::of(self.channel, self.country.classes()).as_bytes(),
             &ht_capability_ie_for_peer(self.advertisement.ht, self.channel, self.peer_ht),
             &ht_operation_ie(self.channel, self.protection.ht),
+            &EXTENDED_CHANNEL_SWITCHING,
             self.elements.rsnxe(),
             match self.asked.wmm {
                 WmmInformation::Present => wmm.as_slice(),

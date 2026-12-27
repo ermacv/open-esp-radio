@@ -104,7 +104,8 @@ fn builds_the_bounded_wpa2_ht20_beacon() {
     );
     assert_eq!(beacon[32..34], [100, 0]);
     let ids: Vec<u8> = elements(&beacon).iter().map(|element| element[0]).collect();
-    assert_eq!(ids, [0, 1, 3, 5, 7, 42, 50, 48, 59, 45, 61, 221]);
+    assert_eq!(ids, [0, 1, 3, 5, 7, 42, 50, 48, 59, 45, 61, 127, 221]);
+    assert_eq!(element(&beacon, 127), Some(vec![0x04]));
     assert_eq!(
         element(&beacon, 7),
         Some(vec![b'X', b'Y', 4, 201, 81, 0, 1, 13, 20, 0])
@@ -359,8 +360,11 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
     // The SSID, the rates, the DSSS Parameter Set, the TIM, the Country, the Channel
     // Switch Announcement with its Secondary Channel Offset, the ERP, the
     // Extended Supported Rates, the RSNE, the Extended Channel Switch
-    // Announcement, the Supported Operating Classes, the HT Capabilities and Operation, the RSNXE, WMM.
-    const ORDER: [u8; 16] = [0, 1, 3, 5, 7, 37, 62, 42, 50, 48, 60, 59, 45, 61, 244, 221];
+    // Announcement, the Supported Operating Classes, the HT Capabilities and Operation, the Extended
+    // Capabilities, the RSNXE, WMM.
+    const ORDER: [u8; 17] = [
+        0, 1, 3, 5, 7, 37, 62, 42, 50, 48, 60, 59, 45, 61, 127, 244, 221,
+    ];
     let to = Channel::ghz2_4(1, ChannelWidth::Mhz40Above).unwrap();
     let plain = ChannelSwitch::to(to, ChannelSwitchMode::Continue, 3);
     let extended = ChannelSwitch::extended_to(to, ChannelSwitchMode::Continue, 3);
