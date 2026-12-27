@@ -13,7 +13,6 @@ use std::vec::Vec;
 use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_ip_espressif_wifi_mac_model::transmit::MacTransmitQueues;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Read, Unmarked, Write};
-use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{Reading, Ticks};
@@ -29,6 +28,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };
 
+use super::asks::Asks;
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
 
 pub(super) type Model = MacTransmitQueues<MacActivityModel<Edge>>;
@@ -83,7 +83,7 @@ pub(super) enum Went {
 }
 
 pub(super) struct Session {
-    link: RefCell<SessionLink<AtomicWaker, Mac>>,
+    link: RefCell<SessionLink<Asks, Mac>>,
     /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
     log: &'static Cell<&'static Log>,
     memories: Cell<RadioMemories>,
@@ -123,8 +123,8 @@ impl Wake for Asked {
 
 impl Session {
     /// The session and the port's ends of its link.
-    pub(super) fn new() -> (Rc<Self>, PortLink<AtomicWaker, Mac>) {
-        let link = Box::leak(Box::new(Link::new(AtomicWaker::new)));
+    pub(super) fn new() -> (Rc<Self>, PortLink<Asks, Mac>) {
+        let link = Box::leak(Box::new(Link::new(|| Asks)));
         let (port, session) = link.split();
         let ready = Rc::new(Cell::new(true));
         let (log, memories) = registers(&ready);

@@ -25,7 +25,7 @@ use oer_ip_espressif_wifi_mac_model::transmit::QueueIs;
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
 use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
-use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise, Lending};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
@@ -55,9 +55,12 @@ use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
 
 use super::*;
+use crate::mac_hand_over;
+use asks::Asks;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix;
 use session::{Log, Mac, Model, OfNow, Session};
 
+pub(crate) mod asks;
 mod session;
 use crate::received::HEADER;
 use crate::server::TaskServer;
@@ -97,7 +100,7 @@ impl<L: Layout> PortTypes for Types<L> {
     type Clock = &'static VirtualClock;
     type Mac = Mac;
     type Line = TestLine;
-    type Notify = AtomicWaker;
+    type Notify = Asks;
     type Platform = Sources;
     type Targets = Ceiling;
 }
@@ -467,7 +470,6 @@ struct Bench<H: Dma, L: Layout + 'static> {
     lingers: Rc<Cell<bool>>,
     landing: Rc<RefCell<Landing>>,
     clock: &'static VirtualClock,
-    handler: LatchRaise<MacInterruptSeenSet>,
 }
 
 /// The port under the suite, with what its hardware does.
@@ -479,7 +481,6 @@ struct Stand<'p, 'id, H: Dma, L: Layout> {
     lingers: Rc<Cell<bool>>,
     landing: Rc<RefCell<Landing>>,
     clock: &'static VirtualClock,
-    handler: &'p LatchRaise<MacInterruptSeenSet>,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
     /// The MAC's time.
@@ -551,8 +552,13 @@ where
             Box::leak(Box::new(Staging::new())),
             Receive::new(TaskServer::new(), PortEnds { down, spares }),
         );
-        let (handler, seen) = Box::leak(Box::new(Latch::new())).split();
-        let (_, fatal) = Box::leak(Box::new(AffineSpscQueue::new())).split();
+        let (raise, seen) = mac_hand_over(
+            Box::leak(Box::new(Latch::new())),
+            Box::leak(Box::new(AffineSpscQueue::new())),
+            Asks,
+            Asks,
+        );
+        asks::listens(raise);
         Self {
             parts: PortParts::build(
                 Box::leak(Box::new(MaybeUninit::uninit())),
@@ -565,7 +571,7 @@ where
                     rest,
                 ),
                 (cold, Ceiling, LIMITS),
-                (MacSeen { seen, fatal }, link),
+                (seen, link),
                 (session.counter(), clock, ()),
                 channel(),
             ),
@@ -576,7 +582,6 @@ where
             lingers,
             landing,
             clock,
-            handler,
         }
     }
 }
@@ -593,7 +598,6 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             lingers,
             landing,
             clock,
-            handler,
         } = bench;
         let tx = TxSide {
             book,
@@ -607,7 +611,6 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             lingers: Rc::clone(lingers),
             landing: Rc::clone(landing),
             clock,
-            handler,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
             // Some events before its turn.
             time: Reading::new(u32::MAX - 4),
@@ -656,6 +659,14 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         self.session.keeps.set(true);
     }
 
+    /// The MAC raises `seen`: its handler enters while its line is open.
+    fn rises(&self, seen: MacInterruptSeen) {
+        let open = matches!(self.lines.borrow().last(), Some((LineStore::Opened, _)));
+        if open {
+            asks::rises(seen.set());
+        }
+    }
+
     /// The MAC's counter goes on by a tick: where it stands now.
     fn ticks(&mut self) -> Reading<MacTime> {
         self.time = self.time.after(Ticks::new(1));
@@ -673,8 +684,9 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
             }
         }
         if self.holds == Holds::Nothing {
-            for queue in self.on.drain(..) {
+            for queue in core::mem::take(&mut self.on) {
                 queues.end(queue);
+                self.rises(MacInterruptSeen::TxComplete);
             }
         }
     }
@@ -750,6 +762,13 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         self.air();
         &mut self.port
     }
+    fn task(&mut self) -> Waker {
+        // The port's task polls at every entry of its line, and its waker is nobody's.
+        Waker::noop().clone()
+    }
+    fn asked_to_run(&mut self) -> bool {
+        Asks::taken()
+    }
     fn channel(&self) -> SupportedChannel<Caps> {
         channel()
     }
@@ -760,6 +779,8 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
                 .frames
                 .push_back((bytes.to_vec(), header(bytes.len())));
         }
+        drop(landing);
+        self.rises(MacInterruptSeen::RxSuccess);
     }
     fn land_sealed(&mut self, bytes: &[u8]) {
         // The header that it is served with says that no MIC was checked.
@@ -775,6 +796,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         if self.port.parts.radio.run().is_some() {
             let header = opened(bytes.len(), began);
             self.landing.borrow_mut().frames.push_back((bytes, header));
+            self.rises(MacInterruptSeen::RxSuccess);
         }
     }
     type Anomaly = Wrong;
@@ -783,8 +805,11 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     }
     fn raise(&mut self, anomaly: Wrong) {
         match anomaly {
-            Wrong::Walk => self.landing.borrow_mut().anomaly = true,
-            Wrong::Fatal => self.handler.raise(MacInterruptSeen::FatalAssertion.set()),
+            Wrong::Walk => {
+                self.landing.borrow_mut().anomaly = true;
+                self.rises(MacInterruptSeen::RxSuccess);
+            }
+            Wrong::Fatal => self.rises(MacInterruptSeen::FatalAssertion),
             Wrong::Phy => self.session.needs_stop(),
         }
     }
@@ -813,6 +838,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     }
     fn release_air(&mut self) {
         self.holds = Holds::Nothing;
+        self.air();
     }
     fn send<I: InterfaceRole>(&mut self, category: WmmAccessCategory) {
         let room = self
@@ -981,7 +1007,9 @@ macro_rules! home {
                     static SET: HandleSet<Rx> = HandleSet::new();
                     &SET
                 };
-                fn came() {}
+                fn came() {
+                    Asks::ask();
+                }
             }
     };
 }
@@ -1102,8 +1130,8 @@ cases! {
         |stand, rights| suite::the_indication_holds_until_the_stop(&mut stand, rights);
     a_failed_start_answers_its_indication: StationModel, "wifi_test_failed",
         |stand, rights| {
-            // No ring is walked before the radio runs.
-            stand.wrongs = [Wrong::Fatal, Wrong::Phy].to_vec();
+            // No ring is walked before the radio runs, and the handler's line opens as its last step.
+            stand.wrongs = [Wrong::Phy].to_vec();
             suite::a_failed_start_answers_its_indication(&mut stand, rights);
         };
     what_an_anomaly_leaves_is_given_or_quiet: StationModel, "wifi_test_leaves",
@@ -1113,10 +1141,12 @@ cases! {
             &mut stand, rights, address(), StationReceive::OtherBssManagement);
     a_stop_begins_from_each_of_its_places: StationModel, "wifi_test_begins",
         |stand, rights| suite::a_stop_begins_from_each_of_its_places(&mut stand, rights);
-    a_start_a_move_and_a_stop_wake_before_they_go_on: StationModel, "wifi_test_life_wakes",
+    a_start_a_move_and_a_stop_ask_before_they_go_on: StationModel, "wifi_test_life_wakes",
         |stand, rights| {
-            suite::a_start_a_move_and_a_stop_wake_before_they_go_on(&mut stand, rights);
+            suite::a_start_a_move_and_a_stop_ask_before_they_go_on(&mut stand, rights);
         };
+    what_rises_asks_whoever_polled_last_to_run: StationModel, "wifi_test_asks",
+        |stand, rights| suite::what_rises_asks_whoever_polled_last_to_run(&mut stand, rights);
     a_deadline_ends_as_it_comes: StationModel, "wifi_test_deadline",
         |stand, rights| suite::a_deadline_ends_as_it_comes(&mut stand, rights);
     the_transmit_side_passes_the_suite: StationModel, "wifi_test_transmit",
@@ -1176,7 +1206,10 @@ fn the_line_over_two_runs<'id, H: Dma>(
         let started = log.accesses().len();
         assert_eq!(stores(), [(LineStore::Opened, started)]);
         let mut hears = |seen: MacInterruptSeen| {
-            seated.stand.handler.raise(seen.set());
+            asks::rises(match seen {
+                MacInterruptSeen::Nothing => MacInterruptSeenSet::EMPTY,
+                seen => seen.set(),
+            });
             let mut cx = Context::from_waker(Waker::noop());
             let port = &mut seated.stand.port;
             let needs = port.poll_facts(&mut cx, Instant::EPOCH).needs_stop;

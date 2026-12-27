@@ -8,11 +8,13 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use std::boxed::Box;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::vec::Vec;
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, PendLine, Router, WithPend};
+
+use crate::wifi::tests::asks;
 
 use super::{Behind, LOOKS, MacEvents, MacRaise, OpenLine, mac_hand_over, wifi_interrupt};
 
@@ -132,6 +134,44 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     mac: MacToken = MacPart => on_mac, with here, line 21, context mac, hart 0, Hardware;
     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
     port: PortToken = PortPart => on_port, line 35, context port, hart 0, LevelTask;
+    whole: WholeToken = WholePart => on_whole, with here, line 22, context mac, hart 0, Hardware;
+}
+
+/// The part of the MAC's line under the port whole, whose bank and raise are the test's own
+/// ([`asks`]).
+pub struct WholePart;
+
+impl oer_soc_espressif_family_interrupt_table::InterruptSource for WholePart {
+    const SOURCE: oer_soc_espressif_family_interrupt_table::SourceNumber =
+        oer_soc_espressif_family_interrupt_table::SourceNumber::new(6);
+}
+
+pub fn on_whole(_: &mut WholePart, here: Here<'_, WholeToken>) -> Leaves {
+    asks::entered(here)
+}
+
+/// The tokens of the table's lines, for the test that takes each: a program has one table, and its
+/// tokens come once.
+pub(crate) struct Tokens {
+    pub(crate) keeper: Option<KeeperToken>,
+    pub(crate) port: Option<PortToken>,
+    pub(crate) mac: Option<MacToken>,
+    pub(crate) whole: Option<WholeToken>,
+}
+
+/// `take` over the tokens that nobody took yet.
+pub(crate) fn tokens<T>(take: impl FnOnce(&mut Tokens) -> T) -> T {
+    static TOKENS: Mutex<Option<Tokens>> = Mutex::new(None);
+    let mut tokens = TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
+    take(tokens.get_or_insert_with(|| {
+        let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
+        Tokens {
+            keeper: Some(tokens.keeper),
+            port: Some(tokens.port),
+            mac: Some(tokens.mac),
+            whole: Some(tokens.whole),
+        }
+    }))
 }
 
 /// The stores of the MAC line's enable byte: whether each opened it.
@@ -160,9 +200,12 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
     let controller = FakeController::<0>::new();
     let bytes: Bytes = Arc::clone(&controller.bytes.log);
     let router = Router::<_, 0, _>::install(controller, InterruptTable);
-    let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
-    let keeper = router.bind(tokens.keeper, KeeperPart::default());
-    let port = router.bind(tokens.port, PortPart);
+    let (keeper, port, mac) = tokens(|tokens| {
+        let taken = (tokens.keeper.take(), tokens.port.take(), tokens.mac.take());
+        (taken.0.unwrap(), taken.1.unwrap(), taken.2.unwrap())
+    });
+    let keeper = router.bind(keeper, KeeperPart::default());
+    let port = router.bind(port, PortPart);
     let (raise, mut seen) = mac_hand_over(
         Box::leak(Box::new(Latch::new())),
         Box::leak(Box::new(AffineSpscQueue::new())),
@@ -170,7 +213,7 @@ fn each_kind_of_sample_is_latched_acknowledged_and_pends_whom_it_names() {
         Pend::new(&port, PortLine),
     );
     let mut mac = router.bind(
-        tokens.mac,
+        mac,
         WithPend {
             part: Bank,
             pend: raise,
