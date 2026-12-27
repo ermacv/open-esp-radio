@@ -19,13 +19,13 @@ macro_rules! test_static {
     };
 }
 
-oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; pub(super) OfWh; }
+oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; OfDe; pub(super) OfWh; }
 
 /// The tests' brands. In this crate the macro's own expansion is linted;
 /// in another crate it is not.
 #[expect(unsafe_code, reason = "this crate's own expansion of `arena!`")]
 mod brands {
-    use super::{DmaStatic, OfFl, OfIn, OfLn, OfRx, OfTx, OfWh, Own, Window};
+    use super::{DmaStatic, OfDe, OfFl, OfIn, OfLn, OfRx, OfTx, OfWh, Own, Window};
 
     crate::arena! {
         pub(in crate::arena) Rx: window Window, count 40, size 64, floor 8,
@@ -56,9 +56,14 @@ mod brands {
         pub(super) In: window Window, count 3, size 16, floor 0,
             placed by test_static in ".dma.bss.test_inspect", for Own<OfIn>;
     }
+
+    crate::arena! {
+        pub(super) De: window Window, count 3, size 16, floor 0,
+            placed by test_static in ".dma.bss.test_device", for Own<OfDe>;
+    }
 }
 pub(super) use brands::Rx;
-use brands::{Fl, In, Tx};
+use brands::{De, Fl, In, Tx};
 #[cfg(not(feature = "loom"))]
 pub(super) use brands::{Ln, Wh};
 
@@ -97,17 +102,8 @@ fn custody_moves_from_the_cpu_to_the_hardware_and_back_by_a_release() {
 
     // The hardware writes its metadata and a unit; the release names where
     // the unit begins and how long it is, and the handle gives exactly that.
-    let place = arena.place.bytes.get().cast::<u8>();
-    for offset in 0..64 {
-        #[expect(unsafe_code, reason = "the test is the hardware")]
-        // SAFETY: the buffer is lent, inside the place; the test is the
-        // hardware.
-        unsafe {
-            place
-                .wrapping_add(3 * 64 + offset)
-                .write(0xA0 | (offset as u8 & 0xF));
-        }
-    }
+    let written: [u8; 64] = core::array::from_fn(|offset| 0xA0 | (offset as u8 & 0xF));
+    assert_eq!(arena.device().write(address, &written), Ok(()));
     let handle = arena.reclaim(release(lent, 12, 5));
     assert_eq!((handle.span().start(), handle.span().len()), (12, 5));
     assert_eq!(arena.bytes(&handle), &[0xAC, 0xAD, 0xAE, 0xAF, 0xA0]);
@@ -218,16 +214,13 @@ fn a_held_buffer_s_floor_copies_out_exactly_its_bytes_below_the_floor() {
     let mut handles: Vec<_> = fresh.collect();
     // The hardware's header in each buffer: buffer `b`'s byte `k` is
     // `b * 64 + k`, below the floor and above it.
-    let place = arena.place.bytes.get().cast::<u8>();
-    for offset in 0..3 * 32 {
-        #[expect(unsafe_code, reason = "the test is the hardware")]
-        // SAFETY: inside the place; no slice of these bytes is live.
-        unsafe {
-            place
-                .wrapping_add(offset)
-                .write((offset / 32 * 64 + offset % 32) as u8);
-        }
-    }
+    let handles_back = handles.drain(..).enumerate().map(|(buffer, handle)| {
+        let (lent, address) = arena.lend(handle);
+        let written: [u8; 32] = core::array::from_fn(|k| (buffer * 64 + k) as u8);
+        assert_eq!(arena.device().write(address, &written), Ok(()));
+        arena.reclaim(release(lent, 16, 16))
+    });
+    let mut handles: Vec<_> = handles_back.collect();
     let middle = handles.remove(1);
     let copy: [u8; 16] = arena.floor(&middle).copy();
     assert_eq!(
@@ -252,20 +245,20 @@ fn a_borrowed_release_reads_the_lent_buffer_s_bytes_in_place() {
     let (arena, fresh) = Arena::<In, { 3 * 16 }>::claim(Own::right());
     let mut handles: Vec<_> = fresh.collect();
     let second = handles.remove(1);
-    let (lent, _) = arena.lend(second);
-    let place = arena.place.bytes.get().cast::<u8>();
-    for offset in 0..16 {
-        #[expect(unsafe_code, reason = "the test is the hardware")]
-        // SAFETY: the buffer is lent, inside the place; the test is the
-        // hardware.
-        unsafe {
-            place.wrapping_add(16 + offset).write(offset as u8 + 1);
-        }
-    }
+    let (lent, at) = arena.lend(second);
+    let written: [u8; 16] = core::array::from_fn(|offset| offset as u8 + 1);
+    assert_eq!(arena.device().write(at, &written), Ok(()));
     #[expect(unsafe_code, reason = "the test is the hardware, which is done")]
     // SAFETY: no hardware touches the model's buffers.
     let quiet = unsafe { Quiet::assume(&lent, Span::new(4, 8).expect("within the buffer")) };
-    let bytes = arena.inspect(&quiet, |handle| arena.bytes(handle).to_vec());
+    let bytes = arena.inspect(&quiet, |handle| {
+        // The hardware stands off for as long as anybody reads, a second reader within the first
+        // too.
+        arena.inspect(&quiet, |_| ());
+        assert_eq!(arena.device().write(at, &[0]), Err(Refused::NotLent));
+        arena.bytes(handle).to_vec()
+    });
+    assert_eq!(arena.device().write(at, &[1]), Ok(()), "lent as before");
     assert_eq!(
         bytes,
         (5..13).collect::<Vec<u8>>(),
@@ -274,4 +267,40 @@ fn a_borrowed_release_reads_the_lent_buffer_s_bytes_in_place() {
     // The buffer is still lent: its release gives it back.
     let handle = arena.reclaim(release(lent, 0, 16));
     assert_eq!(arena.bytes(&handle), &(1..17).collect::<Vec<u8>>()[..]);
+}
+
+// The `De` brand's place: the hardware's way to the buffers.
+#[test]
+fn the_hardware_has_the_lent_buffers_alone_by_their_addresses() {
+    const AT: u32 = 0x4000_8000;
+    let (arena, fresh) = Arena::<De, { 3 * 16 }>::claim_at(Own::right(), AT);
+    let device = arena.device();
+    let mut handles: Vec<_> = fresh.collect();
+    let model = |inside: u32| DmaWindowAddress::model(AT + inside);
+    assert_eq!(
+        device.write(model(16), &[1]),
+        Err(Refused::NotLent),
+        "a buffer nobody lent"
+    );
+    let (lent, address) = arena.lend(handles.remove(1));
+    assert_eq!(address, model(16), "where the test says that the place is");
+    assert_eq!(device.write(model(20), &[7; 12]), Ok(()), "to its end");
+    let mut read = [0; 2];
+    assert_eq!(device.read(model(19), &mut read), Ok(()));
+    assert_eq!(read, [0, 7]);
+    // One buffer at a time, and the place's alone.
+    assert_eq!(device.write(model(20), &[8; 13]), Err(Refused::Outside));
+    assert_eq!(device.read(model(3 * 16), &mut read), Err(Refused::Outside));
+    let before = DmaWindowAddress::model(AT - 1);
+    assert_eq!(device.write(before, &[8]), Err(Refused::Outside));
+    // Of its neighbours nothing was lent.
+    assert_eq!(device.write(model(0), &[8]), Err(Refused::NotLent));
+    assert_eq!(device.write(model(32), &[8]), Err(Refused::NotLent));
+    let handle = arena.reclaim(release(lent, 0, 16));
+    assert_eq!(
+        device.write(model(16), &[9]),
+        Err(Refused::NotLent),
+        "it was taken back"
+    );
+    assert_eq!(arena.bytes(&handle)[..5], [0, 0, 0, 0, 7]);
 }
