@@ -16,10 +16,10 @@
 //! | *next-level read* | the reads of the L2 cache | the lines filled, so the misses |
 //! | *next-level write* | the write-backs | the lines written back |
 //!
-//! An instruction bus's *miss* is no count of misses either: it read 209
-//! and 127 beside two and one *next-level reads*. That it is the cycles
-//! waited is a guess from those two windows. Its other counters are taken
-//! by the header's word: no run has asked them.
+//! An instruction bus's differ (SOURCE: HW_S31_CODE_CACHE_LINE_WAIT_20261227,
+//! instruction bus 0 with its code in PSRAM): its *next-level read* counts the
+//! lines filled, its *miss* the cycles waited, some 132 a line, and its
+//! *conflict* read 0. What its *hit* counts is taken by the header's word.
 //!
 //! Each count is 32 bits wide. Overflow of any count of a bus sets that
 //! bus's raw overflow bit (`L1_CACHE_ACS_CNT_INT_RAW`); whether a count
@@ -75,10 +75,11 @@ pub type Buses = Set<Bus>;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct InstructionBus {
     pub hits: u32,
-    /// No count of misses: the module's page.
+    /// The cycles its fetches waited, no count of misses.
     pub misses: u32,
+    /// Read as 0 so far: the module's page.
     pub conflicts: u32,
-    /// Reads of the L2 cache its accesses caused.
+    /// The lines filled for its fetches: its misses.
     pub next_level_reads: u32,
     /// A count of the bus overflowed: the counts are not exact.
     pub overflowed: bool,
