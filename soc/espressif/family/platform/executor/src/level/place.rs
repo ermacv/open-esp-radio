@@ -38,7 +38,6 @@ use super::LevelHost;
 use crate::task::Wakes;
 use crate::turn::{Slot, turn};
 use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingSpscSender};
-use oer_portable_memory_placement::ClaimCell;
 
 /// The most of a start or of an output that crosses a level: two machine words.
 const CROSSES: usize = 2 * size_of::<usize>();
@@ -64,9 +63,16 @@ enum Stage<S> {
 pub struct LevelPlace<H: LevelHost> {
     stage: Cell<Stage<H::Start>>,
     future: UnsafeCell<MaybeUninit<H::Future>>,
-    pend: UnsafeCell<MaybeUninit<PendOf<H>>>,
+    bound: UnsafeCell<MaybeUninit<BoundLine<H>>>,
     end: UnsafeCell<WakingSpscQueue<H::Output, 1>>,
-    sender: ClaimCell<WakingSpscSender<'static, H::Output, 1>>,
+}
+
+/// What the bind writes, once. The pend is the first: its address is a level waker's word.
+#[repr(C)]
+struct BoundLine<H: LevelHost> {
+    pend: PendOf<H>,
+    /// The entry's end of the end's hand-over.
+    sender: WakingSpscSender<'static, H::Output, 1>,
 }
 
 /// The pend of host `H`'s line.
@@ -75,9 +81,10 @@ type PendOf<H> = <<H as LevelHost>::Binding as Wakes>::LevelPend;
 // SAFETY: the parts are entered only through the operations of this module,
 // each under its contract (module docs): the stage and the future by the
 // entry while the line is enabled and by the owner's handle while it is
-// disabled, never both; the pend's slot written by the bind once, before any
-// other use, and only read after it, from any context (`P: Sync`); the end
-// split once by the bind, its sender the entry's, its receiver the owner's.
+// disabled, never both; the bound line written by the bind once, before any
+// other use: its pend is only read after that, from any context (`P: Sync`), its
+// sender is the entry's alone; the end
+// split once by the bind, its receiver the owner's.
 // The start and the output cross between the entry and the owner (`Send`, by
 // `LevelHost`), the pend is shared (`Sync`, by `TaskLinePend`); the future is
 // made, polled and dropped by the entry alone.
@@ -119,8 +126,8 @@ impl<H: LevelHost> LevelPlace<H> {
     /// The empty place.
     pub const fn new() -> Self {
         const {
-            if align_of::<MaybeUninit<PendOf<H>>>() < 2 {
-                panic!("a pend's slot is aligned to two: a level waker's word is even")
+            if align_of::<BoundLine<H>>() < 2 {
+                panic!("a bound line is aligned to two: a level waker's word is even")
             }
             if size_of::<H::Start>() > CROSSES || size_of::<H::Output>() > CROSSES {
                 panic!(
@@ -132,38 +139,35 @@ impl<H: LevelHost> LevelPlace<H> {
         Self {
             stage: Cell::new(Stage::Empty),
             future: UnsafeCell::new(MaybeUninit::uninit()),
-            pend: UnsafeCell::new(MaybeUninit::uninit()),
+            bound: UnsafeCell::new(MaybeUninit::uninit()),
             end: UnsafeCell::new(WakingSpscQueue::new()),
-            sender: ClaimCell::new(),
         }
     }
 
-    /// Bind the place: the line's pend into its slot, the end's hand-over
-    /// split; the owner's handle, and the proof of its rest.
+    /// Bind the place: the end's hand-over split, its sender and the line's pend into their
+    /// slot; the owner's handle, and the proof of its rest.
     ///
     /// # Safety
     ///
     /// Called once an image, before any other operation on the place.
     pub(super) unsafe fn bind(&'static self, pend: PendOf<H>) -> Bound<H> {
         // SAFETY: the caller's contract: no other access to the place exists
-        // or has existed, so this is the only reference to the pend's slot.
-        let pend_slot = unsafe { &mut *self.pend.get() };
-        pend_slot.write(pend);
+        // or has existed, so this is the only reference to the bound line's slot.
+        let bound = unsafe { &mut *self.bound.get() };
         // SAFETY: the same, for the end's channel.
         let channel = unsafe { &mut *self.end.get() };
         let (sender, end) = channel.split();
-        // The bind is the place's one: the cell was empty.
-        let _installed = self.sender.install(sender);
+        bound.write(BoundLine { pend, sender });
         (
             LevelOwner { place: self, end },
             Resting { _host: PhantomData },
         )
     }
 
-    /// The word of a level waker of this place: the pend slot's address,
-    /// even by the slot's alignment.
+    /// The word of a level waker of this place: the bound line's address,
+    /// even by its alignment.
     pub(super) const fn wake_data(&'static self) -> *const () {
-        self.pend.get().cast_const().cast::<()>()
+        self.bound.get().cast_const().cast::<()>()
     }
 
     /// One entry of the task's line: a start made into the future in the
@@ -187,6 +191,10 @@ impl<H: LevelHost> LevelPlace<H> {
                 return;
             }
         };
+        let bound = self.bound.get().cast::<BoundLine<H>>();
+        // SAFETY: the place is bound (the caller's contract), and the entry's call alone
+        // reaches the sender; a level waker reads the pend beside it and no more.
+        let sender = unsafe { &mut (*bound).sender };
         // SAFETY: the entry's call alone reaches the storage, and at `Running` it holds
         // the future that an earlier entry made.
         unsafe {
@@ -196,11 +204,9 @@ impl<H: LevelHost> LevelPlace<H> {
                 // output a start, and the next start needs the proof of rest,
                 // which the return to rest gives only for the proof of the
                 // end, made only with the output received.
-                self.sender.visit(|sender| {
-                    if let Some(permit) = sender.try_reserve() {
-                        permit.send(output);
-                    }
-                });
+                if let Some(permit) = sender.try_reserve() {
+                    permit.send(output);
+                }
             })
         };
     }
@@ -248,9 +254,7 @@ impl<H: LevelHost> LevelOwner<H> {
 ///
 /// `data` is [`LevelPlace::wake_data`] of a bound place whose pend is a `P`.
 pub unsafe fn level_pend_at<P>(data: *const ()) -> &'static P {
-    // SAFETY: the caller's contract: `data` is the pend slot of a `'static`
-    // bound place, never written again after its bind.
-    let slot = unsafe { &*data.cast::<MaybeUninit<P>>() };
-    // SAFETY: the bind wrote the pend.
-    unsafe { slot.assume_init_ref() }
+    // SAFETY: the caller's contract: `data` is the bound line of a `'static` place, whose first
+    // part the pend is; the bind wrote it, and nothing writes it again.
+    unsafe { &*data.cast::<P>() }
 }

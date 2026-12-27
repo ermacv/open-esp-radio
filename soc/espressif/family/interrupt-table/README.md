@@ -209,16 +209,13 @@ entry and all raising contexts at construction:
 
 ```text
 IrqSignal::<AppExecutor>::new::<
-    (FromHandler<WifiToken>, FromOwnTask<AppExecutor, WakeToken>),
+    FromHandler<WifiToken>,
     WakeToken,
 >()
 ```
 
 `FromHandler<Entry>` is a handler of the receiving executor's hart, above it as every
-handler is. `FromOwnTask<X, Entry>` is a
-task of the receiving executor itself: it cannot preempt the executor's
-round, so its raise publishes facts and pends the next round, which services them. A task on
-another hart raises no signal: it wakes the receiving task.
+handler is. A task raises no signal, on whatever hart: it wakes the receiving task.
 
 A wait (`IrqSignal::wait`, `poll_take`) registers the task whose waker polls it. One that names
 no task of the executor, a combinator's own waker or a poll outside the executor, cannot be

@@ -201,7 +201,7 @@ levels and timers are counted against every radio and both harts.
   vector and the runtime's hand-off know theirs by construction.
 - **A signal names its raisers** at compile time, and the build checks them against the
   table: a handler of the woken executor's hart, above it as every handler is
-  (`FromHandler`), or a task of that executor itself (`FromOwnTask`). A raise does not
+  (`FromHandler`). A task raises none: it wakes a task as any other does. A raise does not
   check its caller: the composition keeps it in the contexts the signal declares.
 - **The other hart is asked.** A program that wants to know that its second hart lives
   asks it something each period, through an exchange, and ends by its own word when no

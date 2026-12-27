@@ -7,11 +7,16 @@ use core::{
     sync::atomic::{AtomicU8, Ordering},
 };
 
-use crate::{Asked, Single};
+use crate::Single;
 
 const EMPTY: u8 = 0;
 const WRITING: u8 = 1;
 const READY: u8 = 2;
+
+/// A cell that names no right: whoever sets it asks, and may be refused
+/// ([`OnceValue::set`]).
+#[derive(Debug)]
+pub enum Asked {}
 
 /// One value retained by the first writer: by whoever sets it first
 /// ([`Self::set`]), or by the one right `G` the cell names ([`Self::fill`]).

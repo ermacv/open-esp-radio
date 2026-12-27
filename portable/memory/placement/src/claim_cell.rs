@@ -1,9 +1,8 @@
 //! One value its holders take turns with, without waiting, until one keeps
 //! it for good.
 //!
-//! A [`ClaimCell`] holds a value put in once: by the one right its type names
-//! ([`ClaimCell::fill`]), or, where it names none, by a call that may be refused
-//! ([`ClaimCell::install`]).
+//! A [`ClaimCell`] holds a value put in once, by the one right its type names
+//! ([`ClaimCell::fill`]).
 //! While it is free, a caller borrows it for one call ([`ClaimCell::lend`]),
 //! moves it out for good ([`ClaimCell::take`]) or keeps it for good in the
 //! cell and borrows it for one last call ([`ClaimCell::seal`]), or keeps it
@@ -32,9 +31,7 @@ mod tests;
 
 /// No value yet; the zero state.
 const EMPTY: u8 = 0;
-/// An install is storing the value.
-const INSTALLING: u8 = 1;
-/// The value is installed and no one holds it.
+/// The value is in the cell and no one holds it.
 const FREE: u8 = 2;
 /// The value is lent to one [`ClaimCell::lend`] call.
 const LENT: u8 = 3;
@@ -96,7 +93,7 @@ impl HoldKey {
 /// Why a cell refused a caller.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Claim {
-    /// Nothing was installed yet.
+    /// Nothing was put in yet.
     Empty,
     /// One lend holds the value now: it is free again when that call ends.
     Lent,
@@ -114,60 +111,37 @@ pub struct Held<R> {
     pub first: bool,
 }
 
-/// A cell that names no right: whoever fills it asks, and may be refused
-/// ([`ClaimCell::install`]).
-#[derive(Debug)]
-pub enum Asked {}
-
 /// One value, put in once, lent to one call at a time until it is taken
 /// out or sealed for good. `G` is the right that fills it.
 ///
-/// The value may reach another context than the one that installed it:
+/// The value may reach another context than the one that filled it:
 ///
 /// ```compile_fail,E0277
 /// extern crate std;
-/// use oer_portable_memory_placement::ClaimCell;
+/// use oer_portable_memory_placement::{ClaimCell, Program, Right};
 /// // `Rc` cannot leave the context that made it.
-/// static CELL: ClaimCell<std::rc::Rc<()>> = ClaimCell::new();
+/// static CELL: ClaimCell<std::rc::Rc<()>, Right<Program>> = ClaimCell::new();
 /// ```
-pub struct ClaimCell<T, G = Asked> {
+pub struct ClaimCell<T, G> {
     state: AtomicU8,
     value: UnsafeCell<MaybeUninit<T>>,
     right: PhantomData<fn(G)>,
 }
 
 // SAFETY: every reference to the value comes from one exchange of `state`
-// that admits a single caller (INSTALLING, LENT, TAKEN or SEALED), or is the
+// that admits a single caller (LENT, TAKEN or SEALED), or is the
 // one right's to an empty cell, on any core, and the value moves between contexts only as `T: Send` permits.
 unsafe impl<T: Send, G> Sync for ClaimCell<T, G> {}
 
-impl<T> ClaimCell<T> {
-    /// Move `value` into the cell; it is free from now on.
-    ///
-    /// # Errors
-    ///
-    /// The cell had a value (or one is being installed): `value` comes
-    /// back unchanged.
-    pub fn install(&self, value: T) -> Result<(), T> {
-        // ORDERING: Acquire on success, stronger than it needs: nothing is
-        // published before an install, and no other caller reaches the place
-        // before FREE is stored with `Release`. Relaxed on failure: a refused
-        // install reads nothing.
-        if self
-            .state
-            .compare_exchange(EMPTY, INSTALLING, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            return Err(value);
+#[cfg(any(test, feature = "test-support"))]
+impl<T, G> ClaimCell<T, G> {
+    /// A cell that holds `value`, free: a test's own, which needs no right.
+    pub const fn holding(value: T) -> Self {
+        Self {
+            state: AtomicU8::new(FREE),
+            value: UnsafeCell::new(MaybeUninit::new(value)),
+            right: PhantomData,
         }
-        // SAFETY: the exchange to INSTALLING succeeded for this call alone,
-        // and no other exchange admits a caller before FREE is stored below,
-        // so no reference to the slot exists.
-        unsafe { (*self.value.get()).write(value) };
-        // ORDERING: Release: the value written above is seen by the claim
-        // that takes FREE with `Acquire`.
-        self.state.store(FREE, Ordering::Release);
-        Ok(())
     }
 }
 
@@ -182,14 +156,6 @@ impl<T, G: Single> ClaimCell<T, G> {
     ///     CELL.fill(right, 1);
     ///     CELL.fill(right, 2);
     /// }
-    /// ```
-    ///
-    /// A cell that names a right is filled by it alone:
-    ///
-    /// ```compile_fail,E0599
-    /// use oer_portable_memory_placement::{ClaimCell, Program, Right};
-    /// static CELL: ClaimCell<u32, Right<Program>> = ClaimCell::new();
-    /// CELL.install(1);
     /// ```
     ///
     /// ```
@@ -318,7 +284,7 @@ impl<T, G> ClaimCell<T, G> {
     pub fn hold<R>(&self, key: HoldKey, f: impl FnOnce(&mut T) -> R) -> Result<Held<R>, Claim> {
         let ours = held(key);
         // ORDERING: Acquire on success: pairs with the `Release` store of FREE
-        // (the install's write, a lend's end) or of `ours` (this key's last
+        // (the fill's write, a lend's end) or of `ours` (this key's last
         // call), so the value is the one written. Acquire on failure, stronger
         // than it needs: the state found decides only the refusal or the
         // second exchange, which takes its own `Acquire`.
@@ -343,7 +309,7 @@ impl<T, G> ClaimCell<T, G> {
                         Err(_) => return Err(Claim::Kept),
                     }
                 }
-                Err(EMPTY | INSTALLING) => return Err(Claim::Empty),
+                Err(EMPTY) => return Err(Claim::Empty),
                 Err(found) if found == LENT || found == ours + 1 => return Err(Claim::Lent),
                 Err(_) => return Err(Claim::Kept),
             };
@@ -372,7 +338,7 @@ impl<T, G> ClaimCell<T, G> {
             .compare_exchange(FREE, next, Ordering::Acquire, Ordering::Acquire)
         {
             Ok(_) => Ok(()),
-            Err(EMPTY | INSTALLING) => Err(Claim::Empty),
+            Err(EMPTY) => Err(Claim::Empty),
             Err(LENT) => Err(Claim::Lent),
             Err(_) => Err(Claim::Kept),
         }

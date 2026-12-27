@@ -76,10 +76,8 @@ impl Memory {
     }
 
     /// A cell with the words installed.
-    fn cell(&mut self) -> ClaimCell<HostRegisters<'_>> {
-        let cell = ClaimCell::new();
-        assert!(cell.install(self.registers()).is_ok());
-        cell
+    fn cell(&mut self) -> ClaimCell<HostRegisters<'_>, ()> {
+        ClaimCell::holding(self.registers())
     }
 }
 
@@ -117,7 +115,7 @@ fn a_lock_up_s_reset_goes_off_for_both_harts_and_nothing_else_of_their_words() {
     {
         let cell = memory.cell();
         let resets =
-            |cell: &ClaimCell<HostRegisters<'_>>| operate(cell, |words| words.lock_up_resets());
+            |cell: &ClaimCell<HostRegisters<'_>, ()>| operate(cell, |words| words.lock_up_resets());
         assert_eq!(resets(&cell), Ok([true; 2]));
         assert_eq!(operate(&cell, |words| words.clear_lock_up_resets()), Ok(()));
         assert_eq!(resets(&cell), Ok([false; 2]));
@@ -291,7 +289,7 @@ fn a_reset_after_the_stop_keeps_its_words_and_one_without_them_touches_nothing()
 
 #[test]
 fn a_reset_without_installed_words_is_left_to_the_watchdog() {
-    let cell = ClaimCell::<HostRegisters<'_>>::new();
+    let cell = ClaimCell::<HostRegisters<'_>, ()>::new();
     assert_eq!(
         reset_with(&cell, crate::system::platform::BOOT_HART),
         Err(StopError::NotInstalled)
@@ -313,11 +311,8 @@ fn a_reset_that_cannot_hold_the_core_control_words_still_restores_uart0() {
     let mut cores = Memory::new(0);
     let core_cell = cores.cell();
     let mut words = uart0_memory();
-    let uart0 = ClaimCell::new();
-    assert!(
-        uart0
-            .install(Uart0ClockRegisters::host(&mut words).expect("host memory holds the block"))
-            .is_ok()
+    let uart0 = ClaimCell::<_, ()>::holding(
+        Uart0ClockRegisters::host(&mut words).expect("host memory holds the block"),
     );
     // The cores' owner runs an operation the fatal path interrupted.
     let during = operate(&core_cell, |_| {
@@ -334,11 +329,8 @@ fn a_reset_that_cannot_hold_the_core_control_words_still_restores_uart0() {
 #[test]
 fn uart0_is_restored_by_the_first_fatal_hart_and_again_only_on_that_hart() {
     let mut words = uart0_memory();
-    let uart0 = ClaimCell::new();
-    assert!(
-        uart0
-            .install(Uart0ClockRegisters::host(&mut words).expect("host memory holds the block"))
-            .is_ok()
+    let uart0 = ClaimCell::<_, ()>::holding(
+        Uart0ClockRegisters::host(&mut words).expect("host memory holds the block"),
     );
     assert!(restore_uart0_with(&uart0, Hart::SECONDARIES[0].hart()));
     assert!(
@@ -519,11 +511,11 @@ mod launch {
         memory
     }
 
-    fn boot_word(cell: &ClaimCell<HostRegisters<'_>>) -> u32 {
+    fn boot_word(cell: &ClaimCell<HostRegisters<'_>, ()>) -> u32 {
         operate(cell, |words| words.boot_address(HART)).expect("installed words")
     }
 
-    fn hart_state(cell: &ClaimCell<HostRegisters<'_>>) -> CoreState {
+    fn hart_state(cell: &ClaimCell<HostRegisters<'_>, ()>) -> CoreState {
         operate(cell, |words| state(words, HART)).expect("installed words")
     }
 
