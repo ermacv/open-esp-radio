@@ -73,7 +73,7 @@ pub use owner::{
     AccessPoint, AggregateRate, AmpduPhy, AmpduRate, HeSu, Ieee80211Capabilities, InterfaceRole,
     LegacyPortRate, MinimumSubframe, PortRate, PpduRate, Receives, SinglePhy, SingleRate, Station,
     StationReceive, SupportedBlockAck, SupportedChannel, SupportedEdca, SupportedFilter,
-    SupportedPower, SupportedTid,
+    SupportedTid,
 };
 pub use rx::{
     Aggregation, LinkMetric, RxCryptoStatus, RxEvidence, RxMeta, RxMetadata, SignalMetadata,
@@ -81,7 +81,7 @@ pub use rx::{
 pub use tx::{
     AckSnr, AggregateEnd, AggregateOutcome, BlockAckReport, BlockAckSnr, IndeterminateCause,
     Protection, RETRY_STAGES, RetryPlan, RetryStage, Single, SingleAt, SingleEnd, SingleOutcome,
-    SingleResponse, SnrSample, TxEstimate, TxOutcome, TxPower, TxResponse,
+    SingleResponse, SnrSample, TxEstimate, TxOutcome, TxResponse,
 };
 pub use types::{ArbiterAuthority, ArbiterPool};
 

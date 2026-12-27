@@ -19,22 +19,6 @@
 #[cfg(test)]
 extern crate std;
 
-/// The calibrated power every attempt takes, which its port must offer:
-/// checked when the caller's type is built, so a port without it builds no
-/// caller.
-pub const fn calibrated_power<
-    K: oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities,
->() -> oer_protocols_ieee80211_contracts_lower_mac::SupportedPower<K> {
-    const {
-        match oer_protocols_ieee80211_contracts_lower_mac::SupportedPower::new(
-            oer_protocols_ieee80211_contracts_lower_mac::TxPower::Calibrated,
-        ) {
-            Some(power) => power,
-            None => panic!("a port sends an attempt at its calibrated power"),
-        }
-    }
-}
-
 mod aggregate;
 mod own;
 pub use aggregate::AggregateRetry;

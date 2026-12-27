@@ -50,17 +50,6 @@ impl Protection {
     }
 }
 
-/// Transmit power of one attempt.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum TxPower {
-    /// The backend's calibrated target power for the rate.
-    Calibrated,
-    /// At most this many dBm: the backend sends the calibrated target when
-    /// that is lower. Accepted down to
-    /// [`tx_power_ceiling_min_dbm`](crate::LowerMacCapabilities::tx_power_ceiling_min_dbm).
-    MaxDbm(oer_protocols_ieee80211_wire::power::Dbm),
-}
-
 /// The BlockAck the recipient answered an A-MPDU or BlockAckReq with.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct BlockAckReport {
