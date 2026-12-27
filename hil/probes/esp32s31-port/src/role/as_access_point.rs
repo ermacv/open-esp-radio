@@ -145,7 +145,7 @@ fn says() -> Option<BssSays> {
         ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
         channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT)?,
         country: &COUNTRY,
-        interval: BeaconInterval::new(TimeUnits::new(100))?,
+        interval: BeaconInterval::new(TimeUnits::new(oer_hil_services_wifi_port::BEACON_UNITS))?,
         dtim: DtimPeriod::new(2)?,
         security: BssSecurityElements::OPEN,
         answers: Duration::from_millis(4),
