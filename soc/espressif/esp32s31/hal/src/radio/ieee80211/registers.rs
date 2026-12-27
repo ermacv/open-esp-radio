@@ -527,7 +527,9 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
 impl<M: MacPlacement> RadioAccess<M, Off<M::Mac>> {
     /// Wi-Fi's registers with its clocks on and its power gate open, as `powered` shows. The WDEVPWR
     /// bank is closed here, at each coming up: its enable lies outside the reset of the MAC's block,
-    /// and an earlier program or an earlier run may have left a cause open.
+    /// and that of Wi-Fi's power, so a cause that a run before left open would still stand.
+    ///
+    /// SOURCE: HW_S31_WDEVPWR_ENABLE_OUTLIVES_WIFI_POWER_20261227.
     pub(crate) fn clocked(
         self,
         powered: &WifiPowered<'_, M::Radio>,
