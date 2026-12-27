@@ -48,6 +48,7 @@ use oer_portable_memory_dma::DmaRef;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -256,10 +257,10 @@ impl Case {
         }
     }
 
-    /// The queue that the port gives it.
-    const fn our_queue(self) -> MacTxQueueIndex {
+    /// The queue that the port gives it: a beacon's is the driver's own.
+    fn our_queue(self) -> MacTxQueueIndex {
         match self {
-            Self::Beacon => MacTxQueueIndex::Four,
+            Self::Beacon => CONTENDER_QUEUES.beacon.read(&MacTxQueueIndex::ALL),
             _ => MacTxQueueIndex::One,
         }
     }
