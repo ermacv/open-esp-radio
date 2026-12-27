@@ -143,7 +143,12 @@ impl<'a> Dut<'a> {
         }
     }
 
-    /// The device, whose examination names its addresses by `images`.
+    /// The functions of its image's ELF files.
+    pub(crate) const fn images(&self) -> &'a [crate::examine::Image] {
+        self.images
+    }
+
+    /// The device, whose addresses of code are named by `images`.
     pub(crate) fn with_images(self, images: &'a [crate::examine::Image]) -> Self {
         Self { images, ..self }
     }

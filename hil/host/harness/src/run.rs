@@ -449,7 +449,7 @@ fn run_cases(
                         );
                         break 'cases;
                     }
-                    print_previous_boot(link, &next, out);
+                    print_previous_boot(link, &next, dut.images(), out);
                     *boot = next;
                     if let Some(slot) = unconfirmed.get_mut(index) {
                         *slot = None;
@@ -666,21 +666,34 @@ pub(crate) fn print_link_probe(
 }
 
 /// Print to `out` how the boot before `next` ended: its reset reason, what
-/// it left for the next boot, and how many starts came in a row.
-fn print_previous_boot(link: &Link, next: &Boot, out: &mut dyn Write) {
-    let line = match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
-        Ok(evidence) => format!(
-            "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}, the harts {:x?}; starts in a row: {}",
-            next.boot_id,
-            evidence.reset_reason,
-            evidence.raw_reset_reason,
-            evidence.end,
-            evidence.stood,
-            evidence.starts
-        ),
-        Err(error) => format!("boot {:016x}: no boot status: {error}", next.boot_id),
-    };
-    let _ = writeln!(out, "{line}");
+/// it left for the next boot, how many starts came in a row, and the
+/// functions of `images` that hold the addresses it tells.
+fn print_previous_boot(
+    link: &Link,
+    next: &Boot,
+    images: &[crate::examine::Image],
+    out: &mut dyn Write,
+) {
+    match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
+        Ok(evidence) => {
+            let _ = writeln!(
+                out,
+                "boot {:016x}: the previous boot ended with reset {:?} (raw {}), {:?}, the harts {:x?}; starts in a row: {}",
+                next.boot_id,
+                evidence.reset_reason,
+                evidence.raw_reset_reason,
+                evidence.end,
+                evidence.stood,
+                evidence.starts
+            );
+            for line in crate::examine::told_by(&evidence, images) {
+                let _ = writeln!(out, "  {line}");
+            }
+        }
+        Err(error) => {
+            let _ = writeln!(out, "boot {:016x}: no boot status: {error}", next.boot_id);
+        }
+    }
     let _ = out.flush();
 }
 
