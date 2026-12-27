@@ -631,6 +631,16 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         self.session.keeps.set(true);
     }
 
+    /// Every word.
+    fn every_word(&self) -> Vec<((Region, u32), u32)> {
+        let memories = self.session.log().memories();
+        let words = memories.into_iter().flat_map(|(region, words)| {
+            let at = (0..).step_by(4).zip(words);
+            at.map(move |(offset, word)| ((region, offset), word))
+        });
+        words.collect()
+    }
+
     /// The words that hold something.
     fn words(&self) -> Vec<((Region, u32), u32)> {
         let memories = self.session.log().memories();
@@ -1150,6 +1160,21 @@ impl<'p, 'id, H: Dma> Seat for Seated<'p, 'id, H> {
 }
 
 cases! {
+    the_words_of_a_second_run: StationModel, "wifi_test_words",
+        |stand, rights| {
+            stand.landed = 0;
+            let mut seated = Seated::new(stand, rights);
+            for run in 1..=2 {
+                if run > 1 {
+                    Seat::stop(&mut seated);
+                }
+                for ((region, offset), word) in seated.stand.every_word() {
+                    if region.name() == "wifi_mac" {
+                        std::println!("WORD {run} {offset:#x} {word:#010x}");
+                    }
+                }
+            }
+        };
     every_right_is_in_exactly_one_place: StationModel, "wifi_test_rights",
         |stand, rights| suite::every_right_is_in_exactly_one_place(&mut stand, rights);
     the_hardware_holds_what_it_is_given: StationModel, "wifi_test_holds",

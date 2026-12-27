@@ -86,6 +86,8 @@ oer_protocols_host_link_wire::messages! {
     topic Taken = "port/taken";
     endpoint AskLines = "port/lines" => LinesTaken;
     topic LinesTaken = "port/lines-taken";
+    endpoint AskWords = "port/words" => WordsRead;
+    topic WordsRead = "port/words-read";
     endpoint Move = "port/move" => Moved;
     topic Moved = "port/moved";
     endpoint Stop = "port/stop" => Stopped;
@@ -593,6 +595,134 @@ pub enum LinesTaken {
     Refused(Refusal),
 }
 
+/// The runs of the MAC's words that a read changes nothing of, the keys' left out: an offset and how
+/// many words lie behind one another from it.
+pub const WORDS: &[(u32, u32)] = &[
+    (0x0, 9),
+    (0x28, 2),
+    (0x38, 5),
+    (0x5c, 21),
+    (0xd8, 6),
+    (0xf4, 1),
+    (0xfc, 16),
+    (0x140, 6),
+    (0x15c, 6),
+    (0x178, 81),
+    (0x2fc, 2),
+    (0x308, 19),
+    (0x35c, 20),
+    (0x3b4, 4),
+    (0x400, 26),
+    (0x47c, 2),
+    (0x48c, 1),
+    (0x494, 1),
+    (0x4c4, 5),
+    (0x4e0, 4),
+    (0x4f4, 4),
+    (0x508, 10),
+    (0x800, 6),
+    (0xc00, 1),
+    (0xc1c, 3),
+    (0xc2c, 1),
+    (0xc34, 2),
+    (0xc40, 1),
+    (0xc48, 21),
+    (0xca0, 9),
+    (0xcc8, 1),
+    (0xcd8, 1),
+    (0xce8, 1),
+    (0xcf4, 48),
+    (0xdb8, 5),
+    (0xdd4, 5),
+    (0xdf0, 12),
+    (0xe28, 4),
+    (0xe3c, 1),
+    (0xe50, 3),
+    (0xe60, 2),
+    (0xe74, 1),
+    (0xe7c, 4),
+    (0xe9c, 8),
+    (0xef0, 1),
+    (0xef8, 4),
+    (0xf6c, 1),
+    (0xf74, 4),
+    (0xfe8, 1),
+    (0xff0, 4),
+    (0x1064, 1),
+    (0x106c, 4),
+    (0x10e0, 1),
+    (0x10e8, 4),
+    (0x115c, 1),
+    (0x1164, 16),
+    (0x11a8, 2),
+    (0x11b4, 1),
+    (0x11c0, 24),
+    (0x1224, 2),
+    (0x1230, 1),
+    (0x123c, 24),
+    (0x12a0, 2),
+    (0x12ac, 1),
+    (0x12b8, 24),
+    (0x131c, 2),
+    (0x1328, 1),
+    (0x1334, 24),
+    (0x1398, 2),
+    (0x13a4, 1),
+    (0x13b0, 24),
+    (0x1414, 2),
+    (0x1420, 1),
+    (0x142c, 24),
+    (0x1490, 2),
+    (0x149c, 1),
+    (0x14a8, 24),
+    (0x150c, 2),
+    (0x1518, 1),
+    (0x1524, 12),
+    (0x15f0, 120),
+    (0x1800, 2),
+    (0x1828, 2),
+    (0x1850, 2),
+    (0x1878, 2),
+    (0x18a0, 2),
+    (0x18c8, 2),
+    (0x18f0, 2),
+    (0x1918, 2),
+    (0x1940, 2),
+    (0x1968, 2),
+    (0x1990, 2),
+    (0x19b8, 2),
+    (0x19e0, 2),
+    (0x1a08, 2),
+    (0x1a30, 2),
+    (0x1a58, 2),
+    (0x1a80, 2),
+    (0x1aa8, 2),
+    (0x1ad0, 2),
+    (0x1af8, 2),
+    (0x1b20, 2),
+    (0x1b48, 2),
+    (0x1b70, 2),
+    (0x1b98, 2),
+    (0x1bc0, 2),
+    (0x1f94, 1),
+];
+
+/// The words of a page: [`WORDS`] in their order, page behind page.
+pub const PAGE: usize = 3 * 32;
+
+/// Read page `page` of the MAC's words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskWords {
+    pub page: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsRead {
+    /// Zeros stand behind the last word.
+    Read([[u32; 32]; 3]),
+    Refused(Refusal),
+}
+
 /// Take the counts of what was received, which begin anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Take {}
@@ -942,6 +1072,7 @@ oer_protocols_host_link_device::service! {
         EndRelay(EndRelay) => command end_relay,
         Take(Take) => command take,
         AskLines(AskLines) => command ask_lines,
+        AskWords(AskWords) => command ask_words,
         Move(Move) => command move_radio,
         Stop(Stop) => command stop,
         Reinstall(Reinstall) => command reinstall,

@@ -295,6 +295,9 @@ impl Reached for Nowhere {
 fn registers(memory: Rc<dyn Reached>) -> (&'static Log, RadioMemories) {
     let busy = BusyFor::Time(Duration::from_micros(3));
     let mut log = Log::new(Model::at_reset(regions::wifi_mac::REGION, memory, busy));
-    let memories = RadioMemories::new(&mut log, 0);
+    let memories = RadioMemories::new(
+        &mut log,
+        std::env::var("FILL").map_or(0, |fill| fill.parse().unwrap()),
+    );
     (Box::leak(Box::new(log)), memories)
 }

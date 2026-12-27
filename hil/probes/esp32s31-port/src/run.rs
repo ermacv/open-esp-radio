@@ -14,7 +14,7 @@ use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent,
     InterfaceEnded, Join, Joined, Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed,
     Queues, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent,
-    Settled, Stay, Stopped, Taken, TakenBack,
+    Settled, Stay, Stopped, Taken, TakenBack, WordsRead,
 };
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_portable_machine_riscv::OnHart;
@@ -379,6 +379,9 @@ async fn live<'id, 'w>(
                     }
                     Command::Take(_) => Answer::Taken(Taken::Taken(radio.taken())),
                     Command::AskLines(_) => Answer::Lines(LinesTaken::Taken(radio.lines.take())),
+                    Command::AskWords(asked) => {
+                        Answer::Words(WordsRead::Read(crate::words::page(asked.page)))
+                    }
                 };
                 commands = reply.answer(answer);
             }
@@ -1254,6 +1257,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::EndRelay(_) => Answer::Relayed(Relayed::Refused(refusal)),
         Command::Take(_) => Answer::Taken(Taken::Refused(refusal)),
         Command::AskLines(_) => Answer::Lines(LinesTaken::Refused(refusal)),
+        Command::AskWords(_) => Answer::Words(WordsRead::Refused(refusal)),
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
         Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),

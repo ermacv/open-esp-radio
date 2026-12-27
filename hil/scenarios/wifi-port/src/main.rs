@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
-    Category, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup,
-    Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move, MoveUnder,
-    Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal,
-    Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
-    SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, TakenBack, Traffic,
-    Way as Ends,
+    Agree, Agreed, AskLines, AskStart, AskWords, BEACON_MICROS, Beacons, BringUp, BroughtUp,
+    BssStarted, Category, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent,
+    HearGroup, Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move,
+    MoveUnder, Moved, MovedUnder, PAGE, Pace, Probe, Probed, Protection, Queues, Rate, RateSet,
+    Received, Refusal, Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request,
+    Send, SendGroup, Sent, SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken,
+    TakenBack, Traffic, WORDS, Way as Ends, WordsRead,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -29,7 +29,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 18] = [
+const CASES: [Case; 19] = [
+    Case {
+        name: "words",
+        run: words,
+    },
     Case {
         name: "bring-up",
         run: bring_up,
@@ -1722,6 +1726,83 @@ fn second_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
     all_stop(cx)?;
     meet(cx, Protection::Open)?;
     every_way(cx, 0, "second-run")
+}
+
+/// Every word of `role`'s MAC that a read leaves as it is, twice, as `name`.
+fn dump(cx: &mut Cx<'_>, role: &str, name: &str) -> Result<(), Failure> {
+    let count: u32 = WORDS.iter().map(|&(_, count)| count).sum();
+    let count = count as usize;
+    for pass in ["a", "b"] {
+        let mut all = Vec::new();
+        for page in 0..count.div_ceil(PAGE) as u16 {
+            match cx.device(role)?.call(AskWords { page }, STEP)? {
+                WordsRead::Read(read) => all.extend(read.into_iter().flatten()),
+                other => return Err(Failure::Fail(format!("{role}: words: {other:?}"))),
+            }
+        }
+        all.truncate(count);
+        keep(cx, role, &format!("words/{name}/{pass}"), &all);
+    }
+    Ok(())
+}
+
+/// The MAC's words of three runs in one boot, each of the same program: the bare start, the links
+/// with their keys, the agreements, the frames, the links' end.
+fn words(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    boot(cx)?;
+    for run in 1..=3 {
+        let ap = start(cx, AP)?.access_point;
+        dump(cx, AP, &format!("{run}/up"))?;
+        let peer = start(cx, station)?.station;
+        dump(cx, station, &format!("{run}/up"))?;
+        start(cx, "c")?;
+        dump(cx, "c", &format!("{run}/up"))?;
+        start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+        for (role, peer) in [(AP, peer), (station, ap)] {
+            let link = Join {
+                at: 0,
+                peer,
+                protection: Protection::Sealed(Key::First),
+                traffic: Traffic::Qos,
+            };
+            join(cx, role, link)?;
+            dump(cx, role, &format!("{run}/linked"))?;
+        }
+        for role in [station, AP] {
+            let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+            check(
+                matches!(agreed, Agreed::Agreed { window } if window > 1),
+                format!("words: {role} asked: {agreed:?}"),
+            )?;
+            let rate = Rate::HtMcs7;
+            let set = cx.device(role)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("words: {role}: {set:?}"))?;
+        }
+        for role in [AP, station] {
+            dump(cx, role, &format!("{run}/agreed"))?;
+        }
+        for (from, to) in [(station, AP), (AP, station)] {
+            aggregated(cx, (from, to), 0, &format!("words-{run}"))?;
+        }
+        for role in [AP, station] {
+            dump(cx, role, &format!("{run}/sent"))?;
+        }
+        for role in [station, AP] {
+            let left = cx.device(role)?.call(
+                Leave {
+                    at: 0,
+                    first: 0,
+                    frames: 1,
+                },
+                STEP,
+            )?;
+            keep(cx, role, &format!("words-{run}/left"), &left);
+            dump(cx, role, &format!("{run}/left"))?;
+        }
+        all_stop(cx)?;
+    }
+    Ok(())
 }
 
 /// Every board's radio stopped, everything home.
