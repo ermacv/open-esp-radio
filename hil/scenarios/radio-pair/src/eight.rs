@@ -12,34 +12,31 @@ use crate::{RECEIVER, SENDER, STEP, keep, within};
 
 type Table = Vec<serde_json::Value>;
 
-/// The queue on which the port sent the last chain: the one of 0 to 3 whose CONTROL alone names a
-/// descriptor other than before, as `heads` were.
-fn sent_on(cx: &mut Cx<'_>, heads: &mut [u32; 4]) -> Result<u8, Failure> {
+/// The queue on which the port sent: the one of 0 to 3 whose CONTROL names a descriptor, all four
+/// zero before ([`fresh`]).
+fn sent_on(cx: &mut Cx<'_>) -> Result<u8, Failure> {
     let at: Vec<u16> = (0..4).map(|queue| control(queue) + 12).collect();
     let now = read(cx, &at)?;
-    let now: [u32; 4] = now
-        .try_into()
-        .map_err(|_| Failure::Fail("four words were asked".into()))?;
-    let moved: Vec<u8> = (0..4_u8)
-        .zip(now.iter().zip(heads.iter()))
-        .filter(|(_, (now, was))| now != was)
+    let sent: Vec<u8> = (0..4_u8)
+        .zip(&now)
+        .filter(|(_, now)| **now & 0xf_ffff != 0)
         .map(|(queue, _)| queue)
         .collect();
-    *heads = now;
-    // One that did not move is the last one's.
-    println!(
-        "measure768 {{\"heads\": {:?}, \"moved\": {moved:?}}}",
-        hex(&now)
-    );
-    match moved.as_slice() {
+    match sent.as_slice() {
         [one] => Ok(*one),
-        [] => (0..4_u8)
-            .zip(now)
-            .find(|(_, now)| *now != 0)
-            .map(|(queue, _)| queue)
-            .ok_or_else(|| Failure::Fail("no queue sent".into())),
-        more => Err(Failure::Fail(format!("queues {more:?} sent"))),
+        other => Err(Failure::Fail(format!(
+            "queues {other:?} sent: {:?}",
+            hex(&now)
+        ))),
     }
+}
+
+/// No queue of 0 to 3 names a descriptor: before a template.
+fn fresh(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let writes: Vec<_> = (0..4)
+        .map(|queue| (Of::Mac, control(queue) + 12, 0))
+        .collect();
+    words(cx, &writes, &[]).map(drop)
 }
 
 fn hex(words: &[u32]) -> Vec<String> {
@@ -115,6 +112,7 @@ pub(crate) fn template(
     answered: bool,
     rate: Rate,
 ) -> Result<String, Failure> {
+    fresh(cx)?;
     let request = Template {
         octets: octets.iter().copied().collect(),
         answered,
@@ -213,7 +211,6 @@ pub(crate) fn beacon(kind: u8, to: [u8; 6], from: [u8; 6]) -> Vec<u8> {
 fn beacons(
     cx: &mut Cx<'_>,
     table: &mut Table,
-    heads: &mut [u32; 4],
     (sender, receiver): ([u8; 6], [u8; 6]),
 ) -> Result<(), Failure> {
     let rows = [
@@ -249,7 +246,7 @@ fn beacons(
     let mut start = true;
     for (name, frame, answered, rate, interface) in rows {
         let sent = template(cx, &frame, answered, rate)?;
-        let from = sent_on(cx, heads)?;
+        let from = sent_on(cx)?;
         told(
             table,
             serde_json::json!({ "template": name, "ended": sent, "from": from }),
@@ -336,15 +333,14 @@ pub(crate) fn first(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let receiver = fresh_receiver(cx, sender)?;
     target(cx, receiver)?;
-    let mut heads = [0; 4];
     let frame = beacon(0x80, [0xff; 6], sender);
     let sent = template(cx, &frame, false, Rate::Ofdm6M)?;
     told(&mut table, serde_json::json!({ "control": sent }));
-    let from = sent_on(cx, &mut heads)?;
+    let from = sent_on(cx)?;
     itself(cx, &mut table, from)?;
-    beacons(cx, &mut table, &mut heads, (sender, receiver))?;
+    beacons(cx, &mut table, (sender, receiver))?;
     template(cx, &frame, false, Rate::Ofdm6M)?;
-    let from = sent_on(cx, &mut heads)?;
+    let from = sent_on(cx)?;
     ties(cx, &mut table, from)?;
     // Behind them, since the port's first frame behind the words' row was withdrawn by its lifetime.
     banks(cx, &mut table)?;
@@ -434,7 +430,6 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sender = fresh_sender(cx, None)?;
     let receiver = fresh_receiver(cx, sender)?;
     target(cx, receiver)?;
-    let mut heads = [0; 4];
     let twenty = Replay {
         repeats: 20,
         gap_micros: 1_000,
@@ -442,12 +437,11 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
     };
     let to_us = pattern(receiver, sender);
     let sent = template(cx, &to_us, true, Rate::Ofdm6M)?;
-    let from = sent_on(cx, &mut heads)?;
+    let from = sent_on(cx)?;
     told(
         &mut table,
         serde_json::json!({ "template": sent, "from": from }),
     );
-    itself(cx, &mut table, from)?;
     let answered = Replay { from, ..twenty };
     each(cx, &mut table, "answered", answered)?;
     // POWER's first octet, the data's index.
@@ -474,7 +468,7 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ("answered at 54M", Rate::Ofdm54M),
     ] {
         template(cx, &to_us, true, rate)?;
-        let from = sent_on(cx, &mut heads)?;
+        let from = sent_on(cx)?;
         each(cx, &mut table, name, Replay { from, ..twenty })?;
     }
     let sent = template(
@@ -487,7 +481,7 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
         &mut table,
         serde_json::json!({ "template to nobody": sent }),
     );
-    let from = sent_on(cx, &mut heads)?;
+    let from = sent_on(cx)?;
     each(cx, &mut table, "to nobody", Replay { from, ..twenty })?;
 
     let he = HeAir {
@@ -548,6 +542,7 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 STEP,
             )?;
         }
+        fresh(cx)?;
         let sent: Streamed = cx.device(SENDER)?.call(
             Stream {
                 frames,
@@ -564,7 +559,7 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
             within(1_000),
         )?;
-        let from = sent_on(cx, &mut heads)?;
+        let from = sent_on(cx)?;
         told(
             &mut table,
             serde_json::json!({ "template": name, "from": from, "ended": sent.ended, "tally": sent.tally }),
