@@ -442,8 +442,8 @@ impl State {
                 Ok(syn) => syn,
                 Err(reaction) => return Ok(reaction),
             };
-            let open = opening.settles(arrival, syn, stores, pool);
-            *self = Self::Open(open);
+            let settled = opening.settles(arrival, syn, stores, pool);
+            *self = Self::Open(Open::of(settled));
             // A SYN's own text is not taken: its sender repeats it.
             if matches!(arrival.segment.fields.control, Control::Synchronize(_)) {
                 return Ok(Reaction::Stays);
@@ -811,7 +811,7 @@ impl Opening {
         syn: PeerSyn,
         stores: &mut Stores<'t, 'm, B, SIZE>,
         pool: &mut Pool<'m, B, SIZE, N>,
-    ) -> Open {
+    ) -> SettledOpening {
         let now = arrival.now;
         let first = self.number.plus(Span::ONE);
         let mut rto = Rto::new();
@@ -857,30 +857,37 @@ impl Opening {
         let promised = syn_window(self.room.most).span();
         let room = stores.receive.room(pool.free_for(Group::streams()));
         stores.receive.open(promised.max(room));
-        Open {
-            ours: Ours::Sending(Sending::new(
-                now,
-                &Settled {
-                    first,
-                    window: syn.window.window(WindowScale::NONE),
-                    from: Said {
-                        sequence: syn.number,
-                        acknowledgement: first,
-                    },
-                    segment,
-                    rto,
-                    syn: went,
+        SettledOpening {
+            now,
+            sending: Settled {
+                first,
+                window: syn.window.window(WindowScale::NONE),
+                from: Said {
+                    sequence: syn.number,
+                    acknowledgement: first,
                 },
-            )),
-            theirs: Theirs::Open,
+                segment,
+                rto,
+                syn: went,
+            },
             scale,
             peer_scale,
             owed,
             told,
-            challenged: Challenged::Never,
             finds,
         }
     }
+}
+
+/// What a handshake came to: all that its connection begins with and no constant says.
+pub(crate) struct SettledOpening {
+    now: Instant,
+    sending: Settled,
+    scale: WindowScale,
+    peer_scale: WindowScale,
+    owed: Owed,
+    told: SequenceNumber,
+    finds: Finds,
 }
 
 impl Syn {
@@ -894,6 +901,31 @@ impl Syn {
 }
 
 impl Open {
+    /// The connection that `settled` begins. Inlined where it goes: it is written there and
+    /// not made in a frame, which the image's report of copies shows.
+    #[inline(always)]
+    pub(crate) const fn of(settled: SettledOpening) -> Self {
+        let SettledOpening {
+            now,
+            sending,
+            scale,
+            peer_scale,
+            owed,
+            told,
+            finds,
+        } = settled;
+        Self {
+            ours: Ours::Sending(Sending::new(now, &sending)),
+            theirs: Theirs::Open,
+            scale,
+            peer_scale,
+            owed,
+            told,
+            challenged: Challenged::Never,
+            finds,
+        }
+    }
+
     /// SND.NXT.
     pub(crate) fn next<B, const SIZE: usize>(
         &self,

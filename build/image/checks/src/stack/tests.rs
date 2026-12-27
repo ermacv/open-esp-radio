@@ -562,8 +562,7 @@ const TASK_ROOT: &str = "root = \"runtime_main\"\n\n[core.0.interrupt_stack]";
 
 const BASE: &str = r#"
 max_move_bytes = 4096
-max_copy_bytes = 2048
-max_interrupt_copy_bytes = 512
+max_copy_bytes = 512
 max_future_own_bytes = 512
 analysis_stack_bytes = 1024
 
@@ -786,6 +785,10 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
                 "placed".to_owned()
             ),
             (
+                oer_build_chip_profile::policy::STACK_PAINT_ENV.to_owned(),
+                "plain".to_owned()
+            ),
+            (
                 oer_build_chip_profile::policy::USED_HARTS_ENV.to_owned(),
                 "1".to_owned()
             ),
@@ -808,7 +811,7 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
     // An extension adds nothing of its own.
     fs.put(
         &nested.join("stack.toml"),
-        b"extends = \"../stack.toml\"\nmax_move_bytes = 1\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\n",
+        b"extends = \"../stack.toml\"\nmax_move_bytes = 1\nmax_copy_bytes=512\nmax_future_own_bytes=512\n",
     )
     .unwrap();
     assert!(StackPolicy::load(&fs, &nested.join("stack.toml")).is_err());
@@ -860,7 +863,7 @@ fn a_policy_with_what_it_does_not_hold_fails() {
     let compiler = StackPolicy::load(&fs, {
         fs.put(
             &path,
-            b"max_move_bytes = 4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
+            b"max_move_bytes = 4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
         )
         .unwrap();
         &path
@@ -1408,7 +1411,7 @@ fn the_reviews_are_the_chips_whatever_harts_an_image_runs() {
 #[test]
 fn an_audit_refuses_a_policy_without_every_harts_stacks() {
     let (reviews, policy) = policy_with(
-        "max_move_bytes = 4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
+        "max_move_bytes = 4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
         "",
     );
     let error = StackAudit::of(&reviews, &image_with_stack(1024), &policy, &[])
@@ -1426,8 +1429,7 @@ mod cores {
 
     const POLICY: &str = r#"
 max_move_bytes = 4096
-max_copy_bytes = 2048
-max_interrupt_copy_bytes = 512
+max_copy_bytes = 512
 max_future_own_bytes = 512
 analysis_stack_bytes = 1024
 
@@ -1445,8 +1447,7 @@ unused = true
 
     const USED: &str = r#"
 max_move_bytes = 4096
-max_copy_bytes = 2048
-max_interrupt_copy_bytes = 512
+max_copy_bytes = 512
 max_future_own_bytes = 512
 analysis_stack_bytes = 1024
 
@@ -1748,7 +1749,7 @@ fn a_root_that_reaches_the_rom_s_code_fails() {
 fn every_hart_has_its_own_root_bound_and_nonoverlapping_task_storage() {
     for harts in [1, 3, 7] {
         let mut source = String::from(
-            "max_move_bytes=4096\nmax_copy_bytes=2048\nmax_interrupt_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=1024\n",
+            "max_move_bytes=4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes=1024\n",
         );
         for hart in 0..harts {
             source.push_str(&format!(

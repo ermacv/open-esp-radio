@@ -679,10 +679,12 @@ fn session_future(
     _own: oer_soc_espressif_family_platform_executor::OwnLevel,
 ) -> SessionRun {
     async move {
-        // Out of its place, which stays empty until the end fills it again. Kept whole between the
-        // waits: taken apart here, it would cross this poll's frame.
-        let (mut start, place) = start.vacate();
+        // Out of its place, which stays empty until the end fills it again. Whole: taken apart
+        // here, all of it would cross this poll's frame.
+        let (start, place) = start.vacate();
         let clock = start.clock;
+        // Out of the start, whose other parts are the worker's: none of it lies here behind them.
+        let mut alarm = start.alarm;
         let timer = TaskTimer::new(clock);
         // Made in this future's own state, once: each poll counted. Its
         // borrow of the alarm ends with the block.
@@ -699,7 +701,7 @@ fn session_future(
             );
             pinned!(mut driven = oer_soc_espressif_family_platform_executor::level::drive(
                 &timer,
-                &mut start.alarm,
+                &mut alarm,
                 body,
             ));
             core::future::poll_fn(|cx| {
@@ -717,7 +719,7 @@ fn session_future(
                     link,
                     work,
                     kept,
-                    alarm: start.alarm,
+                    alarm,
                     clock,
                 },
             ),

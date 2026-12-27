@@ -422,7 +422,10 @@ impl Serving {
             asking,
         } = self;
         let asking = asking.end(timer, deadline).await?;
-        harts::before(running.arrived(), timer, deadline).await;
+        {
+            pinned!(arrived = running.arrived());
+            harts::before(arrived, timer, deadline).await;
+        }
         let (hart1, lent) = running.try_ended().map_err(|_running| Late)?;
         Ok(Resting {
             hart1,
@@ -636,7 +639,10 @@ impl Bench<'_> {
     /// The host's next order, or none within a period.
     async fn next(&mut self) -> Option<Order> {
         let period = self.after(PERIOD);
-        harts::before(self.ordered.ready(), &self.timer, period).await;
+        {
+            pinned!(ready = self.ordered.ready());
+            harts::before(ready, &self.timer, period).await;
+        }
         self.ordered.try_receive()
     }
 

@@ -25,7 +25,7 @@ pub async fn until_the_network_ends(
 }
 
 /// Send each datagram back to whom it came from, until the network ends.
-pub async fn datagrams<B: Brand>(mut udp: Udp<B>) {
+pub async fn datagrams<B: Brand>(udp: &mut Udp<B>) {
     while let Ok(arrival) = udp.receive().await {
         // What we sent and did not arrive is its peer's to miss.
         let Arrival::Datagram(asked) = arrival else {
@@ -44,7 +44,7 @@ pub async fn datagrams<B: Brand>(mut udp: Udp<B>) {
 
 /// Send each stream back as it comes, one connection after another, until the
 /// network ends.
-pub async fn streams<B: Brand>(mut tcp: Tcp<B>) {
+pub async fn streams<B: Brand>(tcp: &mut Tcp<B>) {
     while let Ok(mut connection) = tcp.accept().await {
         let (mut writer, mut reader) = connection.halves();
         while let Said::Text(text) = reader.received().await {
