@@ -46,6 +46,8 @@ fn asked(kind: ApAssociationKind) -> ApAssociationAsked {
 
 /// The octets of the classes' element of a network that can be in one.
 const CLASSES: usize = 4;
+/// Those of the Extended Capabilities.
+const EXTENDED: usize = 3;
 
 /// The body of `response`: what follows its header.
 fn body(response: &ApAssociationResponse<'_>) -> std::vec::Vec<u8> {
@@ -87,12 +89,27 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
     // The rates, the ERP, the Timeout Interval, the HT Capabilities and
     // Operation, the RSNXE of a BSS that advertises one, WMM.
     for (answer, channel, elements_of, order) in [
-        (accepted, ghz2_4, open, &[1, 50, 42, 59, 45, 61, 221][..]),
-        (refused, ghz2_4, open, &[1, 50, 42, 59, 45, 61, 221]),
-        (later, ghz2_4, open, &[1, 50, 42, 56, 59, 45, 61, 221]),
-        (later, ghz5, open, &[1, 50, 56, 59, 45, 61, 221]),
-        (accepted, ghz2_4, sae, &[1, 50, 42, 59, 45, 61, 244, 221]),
-        (later, ghz2_4, sae, &[1, 50, 42, 56, 59, 45, 61, 244, 221]),
+        (
+            accepted,
+            ghz2_4,
+            open,
+            &[1, 50, 42, 59, 45, 61, 127, 221][..],
+        ),
+        (refused, ghz2_4, open, &[1, 50, 42, 59, 45, 61, 127, 221]),
+        (later, ghz2_4, open, &[1, 50, 42, 56, 59, 45, 61, 127, 221]),
+        (later, ghz5, open, &[1, 50, 56, 59, 45, 61, 127, 221]),
+        (
+            accepted,
+            ghz2_4,
+            sae,
+            &[1, 50, 42, 59, 45, 61, 127, 244, 221],
+        ),
+        (
+            later,
+            ghz2_4,
+            sae,
+            &[1, 50, 42, 56, 59, 45, 61, 127, 244, 221],
+        ),
     ] {
         for kind in [
             ApAssociationKind::Association,
@@ -184,7 +201,10 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
         AssociationId::new(1).unwrap(),
     ));
     let ht20 = body(&accepted);
-    assert_eq!(ht20.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN + CLASSES);
+    assert_eq!(
+        ht20.len(),
+        AP_ASSOCIATION_RESPONSE_BODY_LEN + CLASSES + EXTENDED
+    );
     assert_eq!(&ht20[4..6], &0xc001_u16.to_le_bytes());
     assert!(ht20.windows(2).any(|window| window == [45, 26]));
     assert!(ht20.windows(3).any(|window| window == [61, 22, 6]));
@@ -237,7 +257,10 @@ fn a_5_ghz_association_response_carries_no_erp_element() {
         channel: Channel::ghz5(36, crate::channel::ChannelWidth::Mhz20).unwrap(),
         ..accepted
     });
-    assert_eq!(ghz5.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN + CLASSES - 3);
+    assert_eq!(
+        ghz5.len(),
+        AP_ASSOCIATION_RESPONSE_BODY_LEN + CLASSES + EXTENDED - 3
+    );
     assert!(elements(&ghz5).iter().all(|element| element[0] != 42));
     assert!(ghz5.windows(3).any(|window| window == [61, 22, 36]));
 }

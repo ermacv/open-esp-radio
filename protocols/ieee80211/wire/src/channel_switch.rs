@@ -355,7 +355,7 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
-/// The Extended Capabilities element of a station that follows an extended channel switch and says
+/// The Extended Capabilities element of who follows or announces an extended channel switch and says
 /// nothing else in it: the octets behind the last bit that is set are left out.
 ///
 /// Who sets the bit says too that it is enabled for more than one regulatory domain

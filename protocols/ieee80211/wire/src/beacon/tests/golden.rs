@@ -1,6 +1,6 @@
 //! The octets of a beacon and a probe response as recorded before their writers were typed. The
-//! elements stand in their tables' order, their octets as recorded. The record has no Country and no
-//! Supported Operating Classes element: they are taken out of what is compared.
+//! elements stand in their tables' order, their octets as recorded. The record has no Country, no
+//! Supported Operating Classes and no Extended Capabilities element: they are taken out of what is compared.
 
 use super::*;
 use crate::ap::profile::{Advertisement, WmmParameters};
@@ -57,11 +57,11 @@ const SWITCHING: [u8; 176] = [
     0x03, 0xa4, 0x00, 0x00, 0x23, 0xa4, 0x00, 0x00, 0x43, 0xa4, 0x00, 0x00, 0x63, 0xa4, 0x00, 0x00,
 ];
 
-/// `frame` as the record has it: without the two elements that came since.
+/// `frame` as the record has it: without the three elements that came since.
 fn recorded(frame: &[u8]) -> Vec<u8> {
     let mut recorded = frame[..FIXED_LEN].to_vec();
     for element in elements(frame) {
-        if ![7, 59].contains(&element[0]) {
+        if ![7, 59, 127].contains(&element[0]) {
             recorded.extend_from_slice(element);
         }
     }
