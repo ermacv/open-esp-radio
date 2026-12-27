@@ -613,7 +613,7 @@ fn cfg_wide(_: &mut Cx<'_>) -> Result<bool, Failure> {
 }
 
 /// The third board up.
-fn three_behind(cx: &mut Cx<'_>, _sender: [u8; 6]) -> Result<[u8; 6], Failure> {
+pub(crate) fn three_behind(cx: &mut Cx<'_>, _sender: [u8; 6]) -> Result<[u8; 6], Failure> {
     let device = cx.device(JAMMER)?;
     device.reset()?;
     match device.call(service::BringUp, crate::BRING_UP)? {

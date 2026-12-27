@@ -1752,6 +1752,8 @@ pub enum Of {
     Mac,
     /// `WIFI_BB`.
     Bb,
+    /// `MODEM_SYSCON`.
+    Syscon,
 }
 
 /// MEASURE (768): words by their offsets, written in order, then read in order.

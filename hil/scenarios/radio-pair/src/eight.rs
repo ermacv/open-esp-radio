@@ -14,7 +14,7 @@ type Table = Vec<serde_json::Value>;
 
 /// The queue on which the port sent: the one of 0 to 3 whose CONTROL names a descriptor, all four
 /// zero before ([`fresh`]).
-fn sent_on(cx: &mut Cx<'_>) -> Result<u8, Failure> {
+pub(crate) fn sent_on(cx: &mut Cx<'_>) -> Result<u8, Failure> {
     let at: Vec<u16> = (0..4).map(|queue| control(queue) + 12).collect();
     let now = read(cx, &at)?;
     let sent: Vec<u8> = (0..4_u8)

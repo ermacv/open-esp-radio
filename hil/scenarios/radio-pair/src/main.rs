@@ -262,7 +262,11 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 6] = [
+const HT40: [Case; 7] = [
+    Case {
+        name: "bits",
+        run: bits::bits,
+    },
     Case {
         name: "both-channels",
         run: second::both,
@@ -409,6 +413,7 @@ static ADDRESSES: Mutex<Option<Addresses>> = Mutex::new(None);
 /// run began after a power cycle.
 static FIRST_COLD: Mutex<Option<Vec<service::Reading>>> = Mutex::new(None);
 
+mod bits;
 mod eight;
 mod figures;
 mod first_frame;

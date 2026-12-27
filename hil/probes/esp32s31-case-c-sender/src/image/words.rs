@@ -10,6 +10,7 @@ fn at(of: Of, offset: u16) -> Option<usize> {
     let (base, octets) = match of {
         Of::Mac => (0x2010_4000, 0x2000),
         Of::Bb => (0x2010_7000, 0x1000),
+        Of::Syscon => (0x2010_9c00, 0x34),
     };
     (offset < octets && offset.is_multiple_of(4)).then(|| base + usize::from(offset))
 }
