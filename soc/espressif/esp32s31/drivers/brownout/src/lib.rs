@@ -79,11 +79,9 @@ pub const OFF: Mode0Settings = Mode0Settings {
 /// The threshold is not compared. The bootstrap wrote it once, over the analog bus, which is the
 /// PHY's from here on, and nothing else in either stage writes it.
 pub fn taken<P: Placement>(running: &mut BrownoutOn<P>) -> Found {
-    let detector = running.detector();
-    let found = detector.found(SETTINGS);
+    let found = running.detector().found(SETTINGS);
     if found == Found::Differs {
-        detector.configure_mode0(SETTINGS);
-        detector.enable_event();
+        running.set_up_anew(SETTINGS);
     }
     found
 }
@@ -96,10 +94,7 @@ pub fn taken<P: Placement>(running: &mut BrownoutOn<P>) -> Found {
 ///
 /// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`.
 pub fn off<P: Placement>(running: BrownoutOn<P>) -> BrownoutDetector<P> {
-    let mut detector = running.into_detector();
-    detector.configure_mode0(OFF);
-    detector.disable_event();
-    detector
+    running.switched_off(OFF)
 }
 
 /// Switch the detector on again, by the threshold that the bootstrap wrote.

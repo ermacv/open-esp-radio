@@ -206,13 +206,23 @@ impl<P: Placement> BrownoutOn<P> {
         Self { detector }
     }
 
-    /// The device, for its driver.
-    pub const fn detector(&mut self) -> &mut BrownoutDetector<P> {
-        &mut self.detector
+    /// The device's words, to be read: what is on is switched off by [`Self::switched_off`] alone.
+    pub const fn detector(&self) -> &BrownoutDetector<P> {
+        &self.detector
     }
 
-    /// The device back, for its driver, which switched it off.
-    pub fn into_detector(self) -> BrownoutDetector<P> {
-        self.detector
+    /// Write every control word anew: mode 0 as `settings` say, then its event armed.
+    pub fn set_up_anew(&mut self, settings: Mode0Settings) {
+        self.detector.configure_mode0(settings);
+        self.detector.enable_event();
+    }
+
+    /// Switch it off: mode 0 as `settings` say, then its event disarmed. The device that is off is
+    /// had by nothing else.
+    pub fn switched_off(self, settings: Mode0Settings) -> BrownoutDetector<P> {
+        let Self { mut detector } = self;
+        detector.configure_mode0(settings);
+        detector.disable_event();
+        detector
     }
 }

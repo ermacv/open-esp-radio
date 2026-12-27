@@ -196,11 +196,10 @@ fn switched(running: BrownoutOn) -> service::Brownout {
             service::Detector::Neither
         }
     };
-    let mut running = running;
     let started = read(running.detector());
     let detector = brownout::off(running);
     let off = read(&detector);
-    let mut running = brownout::on(detector);
+    let running = brownout::on(detector);
     let on = read(running.detector());
     service::Brownout { started, off, on }
 }

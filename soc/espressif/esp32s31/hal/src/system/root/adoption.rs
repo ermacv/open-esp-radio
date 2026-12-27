@@ -150,10 +150,10 @@ pub struct Hardware {
     /// The owner of the cores: a secondary hart's state, park and start. It stays
     /// on the boot hart.
     pub cores: Cores,
-    /// The CPU AES block.
     /// The brownout detector, which watches the supply since the bootstrap set it up. Its driver
     /// switches it off and on (`drivers/brownout`); let go, it watches on.
     pub brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn,
+    /// The CPU AES block.
     pub aes: crate::peripherals::aes::AesParts,
     /// The gates, the resets and the source of the crypto blocks.
     pub crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks,

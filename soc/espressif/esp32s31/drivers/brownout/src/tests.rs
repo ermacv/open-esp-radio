@@ -497,7 +497,7 @@ fn a_detector_that_is_switched_on_again_stands_as_at_the_start() {
     let (log, _) = driven(
         |_| {},
         |detector| {
-            let mut again = on(off(BrownoutOn::handed_over(detector)));
+            let again = on(off(BrownoutOn::handed_over(detector)));
             assert_eq!(again.detector().found(SETTINGS), Found::AsWanted);
         },
     );
