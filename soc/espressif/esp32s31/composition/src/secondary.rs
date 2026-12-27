@@ -39,10 +39,10 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::Place;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{software_interrupt::FromCpu1Irq, system_timer},
+    peripherals::{bus_monitor::Counters, software_interrupt::FromCpu1Irq, system_timer},
     system::{
         cores::{Cores, CoresError},
-        platform::{Hart1Controller, Hart1Grant, LineEnable, Port},
+        platform::{Hart, Hart1Controller, Hart1Grant, LineEnable, Port},
         root::{Hart1Mail, Hart1Parts, Hart1Work},
     },
 };
@@ -201,6 +201,12 @@ impl<S: Second> Hart1<S> {
         &self.rows
     }
 
+    /// Where the hart is while it lives, by its recorder, which its launch switched on: for a
+    /// sampler on hart 0.
+    pub const fn counter(&self, counters: Counters) -> Hart1Counter {
+        Hart1Counter(counters)
+    }
+
     /// The alarm of the hart's executor, by a comparator of the started time, whose row of the
     /// table is `token`'s: bound here, on hart 0, once, and lent to the runs.
     pub fn alarm<A, P>(
@@ -237,6 +243,18 @@ impl<S: Second> Hart1<S> {
             asked: asking.ask(lent),
             rows,
         }
+    }
+}
+
+/// The program counter of hart 1, which is up ([`Hart1::counter`]), read from hart 0.
+#[cfg(target_arch = "riscv32")]
+pub struct Hart1Counter(Counters);
+
+#[cfg(target_arch = "riscv32")]
+impl Hart1Counter {
+    /// Where the hart is now, in a run or at rest.
+    pub fn now(&self) -> u32 {
+        self.0.of(Hart::H1)
     }
 }
 

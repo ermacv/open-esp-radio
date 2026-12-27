@@ -1,10 +1,13 @@
 //! The profile of each case: which functions the device's hart was in while
 //! the case ran, for an image that serves `profile/sampler`.
 //!
+//! A tick tells of hart 0, and of hart 1 beside it in an image that runs it: a table each.
+//!
 //! The image tells its ticks by a stream while the case runs, and the link keeps them
 //! ([`WINDOW`]) until the case has ended. Ticks that find no room on the device are counted by
 //! the image, and the table says them.
 
+use std::fmt;
 use std::num::NonZeroU16;
 use std::time::Duration;
 
@@ -35,8 +38,42 @@ enum Taking {
     Lost(String),
 }
 
-/// What a case's profile came to: the table, or why there is none.
-pub(crate) type Report = Result<Table, String>;
+/// The profile of one case: a table a hart.
+#[derive(Debug)]
+pub struct Profiled {
+    pub hart0: Table,
+    /// In an image that runs hart 1: its functions alone, with no level and no caller.
+    pub hart1: Option<Table>,
+}
+
+impl fmt::Display for Profiled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.hart0)?;
+        match &self.hart1 {
+            Some(hart1) => write!(f, "hart 1: {hart1}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Profiled {
+    /// The tables of `ticks`.
+    fn of(account: Account, ticks: &[Tick], code: &dyn Code) -> Result<Self, String> {
+        let table =
+            |samples: Vec<_>| Table::of(account, &samples, code).map_err(|error| error.to_string());
+        let beside: Vec<_> = ticks.iter().filter_map(beside).collect();
+        Ok(Self {
+            hart0: table(ticks.iter().map(own).collect())?,
+            hart1: match beside.as_slice() {
+                [] => None,
+                [_, ..] => Some(table(beside)?),
+            },
+        })
+    }
+}
+
+/// What a case's profile came to: the tables, or why there are none.
+pub(crate) type Report = Result<Profiled, String>;
 
 impl<'a> Profile<'a> {
     /// A session of one tick every `period` a case, its addresses named
@@ -73,8 +110,8 @@ impl<'a> Profile<'a> {
     pub(crate) fn end(&mut self, link: &Link, boot: &Boot) -> Report {
         match core::mem::replace(&mut self.session, Taking::None) {
             Taking::Runs(ticks) => {
-                let (account, samples) = last(link, boot, ticks)?;
-                Table::of(account, &samples, self.code).map_err(|error| error.to_string())
+                let (account, ticks) = last(link, boot, ticks)?;
+                Profiled::of(account, &ticks, self.code)
             }
             Taking::Lost(why) => Err(why),
             Taking::None => Err("no session was started".to_owned()),
@@ -92,31 +129,41 @@ fn last(
     link: &Link,
     boot: &Boot,
     mut ticks: Stream<Start>,
-) -> Result<(Account, Vec<Sample>), String> {
+) -> Result<(Account, Vec<Tick>), String> {
     let said = |error: oer_board_host_link::CallError| error.to_string();
     // One that ran out by itself has its account in the stream as well.
     let (Stopping::Asked | Stopping::NoSession) = link.call(boot, Stop, ANSWER).map_err(said)?;
-    let mut samples = Vec::new();
+    let mut all = Vec::new();
     while let Some(event) = link.next(boot, &mut ticks, ANSWER).map_err(said)? {
         let Told { ticks, session } = event.read().map_err(said)?;
-        samples.extend(ticks.iter().map(sample));
+        all.extend(ticks);
         if let Session::Ended(account) = session {
             let account = Account {
                 ticks: account.ticks,
                 missed: account.missed,
             };
-            return Ok((account, samples));
+            return Ok((account, all));
         }
     }
     Err("the session did not end".to_owned())
 }
 
-fn sample(tick: &Tick) -> Sample {
+/// Of hart 0, which the tick interrupted.
+fn own(tick: &Tick) -> Sample {
     Sample {
         pc: Address::new(tick.pc),
         caller: tick.caller.map(Address::new),
-        level: tick.level,
+        level: Some(tick.level),
     }
+}
+
+/// Of hart 1, if the image runs it.
+fn beside(tick: &Tick) -> Option<Sample> {
+    tick.beside.map(|pc| Sample {
+        pc: Address::new(pc),
+        caller: None,
+        level: None,
+    })
 }
 
 /// The code a device runs: its image's two ELF files `elfs`, by their names,

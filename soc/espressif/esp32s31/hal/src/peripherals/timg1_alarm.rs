@@ -1,17 +1,12 @@
-//! TIMG1 T0's and T1's relative one-shot alarms with disjoint program and
-//! IRQ owners, the same operations as [`timg0_alarm`](super::timg0_alarm) on
-//! timer group one's words. No product timer uses them; a HIL image's PC
-//! samplers do, one per hart. A program part moves with whoever arms it; a
-//! handler retains its interrupt part for the image's lifetime. No state or
-//! lock is shared.
+//! TIMG1 T0's relative one-shot alarm with disjoint program and IRQ owners,
+//! the same operations as [`timg0_alarm`](super::timg0_alarm) on timer group
+//! one's words. No product timer uses it; a HIL image's PC sampler does. The
+//! program part moves with whoever arms it; the handler retains its interrupt
+//! part for the image's lifetime. No state or lock is shared.
 //!
-//! The group has one enable word. T0's program part owns it whole and opens
-//! T1's lane once ([`Timg1AlarmProgram::open_timer1`]), before T1's handler
-//! is bound; T1's program stops its alarm rather than masking it, so no two
-//! owners ever write that word. The two interrupt parts are copies of the
-//! group's shared status and clear words; each strobes its own timer's clear.
+//! T0's program part owns the group's one enable word. Nobody has T1.
 //!
-//! Runtime startup selects/enables XTAL for T0 and T1 through the
+//! Runtime startup selects/enables XTAL for the group's timers through the
 //! watchdog's retained clock/reset word (group one's watchdog is the system
 //! deadline's). Adopting these parts performs no hardware writes.
 //!
@@ -24,12 +19,9 @@ use super::timg0_alarm::{
     InterruptRegisters, InvalidDelay, MAX_DELAY_MICROS, MICROSECOND, Observation, Program,
     acknowledge, arm_after, disarm,
 };
-use oer_ip_espressif_timg_block::registers::{
-    InterruptEvents, Outputs, Timer1, int_ena_timers::T0IntEna,
-};
+use oer_ip_espressif_timg_block::registers::{InterruptEvents, Outputs, int_ena_timers::T0IntEna};
 use oer_portable_machine_mmio::{At, Fence, InterruptSource, Placement};
 use oer_portable_time_values::Duration;
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::TimerGroup1Peripherals};
 
 /// Where timer group one lies.
@@ -43,136 +35,15 @@ pub struct Timg1AlarmParts {
 }
 
 impl Timg1AlarmParts {
-    /// Adopt the root's parts, T0's and T1's, without enabling, arming or
-    /// acknowledging either timer.
-    pub(crate) fn new(parts: TimerGroup1Peripherals) -> (Self, Timg1Timer1Parts) {
-        (
-            Self {
-                program: Timg1AlarmProgram(Program {
-                    timer: parts.timg1_timer0,
-                    enable: parts.timg1_interrupt_enable,
-                }),
-                interrupt: Timg1AlarmInterrupt(parts.timg1_interrupt_events),
-            },
-            Timg1Timer1Parts {
-                program: Timg1Timer1Program(parts.timg1_timer1),
-                interrupt: Timg1Timer1Interrupt(parts.timg1_interrupt_events),
-            },
-        )
-    }
-}
-
-/// T1's independent owners: the program part moves with whoever arms the
-/// alarm; the interrupt part is bound to the handler.
-pub struct Timg1Timer1Parts {
-    pub program: Timg1Timer1Program,
-    pub interrupt: Timg1Timer1Interrupt,
-}
-
-/// T1's configuration, counter, alarm and load words, without its enable
-/// lane, which [`Timg1AlarmProgram::open_timer1`] opens once.
-#[must_use = "dropping the program part permanently loses its register authority"]
-pub struct Timg1Timer1Program<P: Placement = TimerPlacement>(Timer1<P>);
-
-/// The group's status and clear words, of which it strobes T1's clear alone.
-/// This affine owner stays in the handler for the image's lifetime; it cannot
-/// program or enable.
-#[must_use = "the interrupt table retains this owner for the image's lifetime"]
-pub struct Timg1Timer1Interrupt<P: Placement = TimerPlacement>(InterruptEvents<P>);
-
-impl InterruptSource for Timg1Timer1Interrupt {
-    // SOURCE: generated TIMERGRP1_T1/source29 interrupt facts in the
-    // register model.
-    const SOURCE: oer_portable_machine_mmio::SourceNumber = <instances::Timg1 as Outputs>::T1;
-}
-
-impl Timg1Timer1Program {
-    /// Replace the old target with a positive interval counted from a fresh
-    /// zero: stop, load zero and the target, then start with the alarm on.
-    /// T1's enable lane stays as [`Timg1AlarmProgram::open_timer1`] left it.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL (T0's sourced sequence on
-    /// hw_timer[1]).
-    ///
-    /// # Errors
-    /// [`InvalidDelay`] before any mutation, preserving the previous alarm.
-    pub fn arm_after(&mut self, delay: Duration) -> Result<(), InvalidDelay> {
-        self.arm(delay)
-    }
-
-    /// Move the alarm of the counter [`arm_after`](Self::arm_after) started
-    /// to `target` microseconds from that zero and enable it again, without
-    /// stopping, reloading or resetting the divider. A target the counter
-    /// already passed fires at once.
-    ///
-    /// # Errors
-    /// [`InvalidDelay`] for a target past the counter's range, before any
-    /// write.
-    pub fn alarm_at(&mut self, target: Duration) -> Result<(), InvalidDelay> {
-        self.move_alarm(target)
-    }
-}
-
-impl<P: Placement> Timg1Timer1Program<P> {
-    fn arm(&mut self, delay: Duration) -> Result<(), InvalidDelay> {
-        let micros = delay.as_micros();
-        if micros == 0 || micros > MAX_DELAY_MICROS {
-            return Err(InvalidDelay { requested: delay });
+    /// Adopt the root's parts without enabling, arming or acknowledging the timer.
+    pub(crate) const fn new(parts: TimerGroup1Peripherals) -> Self {
+        Self {
+            program: Timg1AlarmProgram(Program {
+                timer: parts.timg1_timer0,
+                enable: parts.timg1_interrupt_enable,
+            }),
+            interrupt: Timg1AlarmInterrupt(parts.timg1_interrupt_events),
         }
-        self.disarm();
-        self.set_alarm(micros);
-        self.0.modify_t1loadlo(|w| {
-            w.set_t_load_lo(0);
-        });
-        self.0.modify_t1loadhi(|w| {
-            w.set_t_load_hi(U32::constant::<0>());
-        });
-        self.0.trigger_t1load_t_load(1);
-        self.0.arm(MICROSECOND);
-        self.0.order(Fence::All);
-        Ok(())
-    }
-
-    fn move_alarm(&mut self, target: Duration) -> Result<(), InvalidDelay> {
-        let micros = target.as_micros();
-        if micros > MAX_DELAY_MICROS {
-            return Err(InvalidDelay { requested: target });
-        }
-        self.set_alarm(micros);
-        self.0.enable_alarm(MICROSECOND);
-        self.0.order(Fence::All);
-        Ok(())
-    }
-
-    /// Stop T1 with its alarm off. Its enable lane stays open; an alarm
-    /// that fired before the stop stays pending for the handler.
-    pub fn disarm(&mut self) {
-        self.0.stop(MICROSECOND);
-        self.0.order(Fence::All);
-    }
-
-    /// The alarm words, the vendor's stores; the caller proved `micros`
-    /// fits them.
-    fn set_alarm(&mut self, micros: u64) {
-        self.0.modify_t1alarmlo(|w| {
-            w.set_t_alarm_lo_window(micros);
-        });
-        self.0.modify_t1alarmhi(|w| {
-            w.set_t_alarm_hi_window(micros);
-        });
-    }
-}
-
-impl<P: Placement> Timg1Timer1Interrupt<P> {
-    /// Acknowledge T1 through its CLR strobe, zero in the other lanes. T1's
-    /// line asserts only for T1's pending alarm, so the handler's entry is
-    /// the observation; a strobe with nothing pending changes nothing.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL (`timer_ll_clear_intr_status`
-    /// stores the mask to INT_CLR_TIMERS).
-    pub fn acknowledge(&mut self) {
-        self.0.trigger_int_clr_timers_t1_int_clr();
-        self.0.order(Fence::All);
     }
 }
 
@@ -235,24 +106,6 @@ impl<P: Placement> Timg1AlarmProgram<P> {
             T0IntEna::Enabled
         )
     }
-
-    /// Open T1's delivery lane in the group's enable word, which this
-    /// owner holds whole, preserving T0's and the other lanes; T1's own
-    /// program never writes the word. Open it before T1's handler is bound.
-    ///
-    /// SOURCE: ESP_IDF_4D80C1B2_S31_TIMER1_LL (`timer_ll_enable_intr`
-    /// read-modify-writes INT_ENA_TIMERS with TIMER_LL_EVENT_ALARM(1)).
-    pub fn open_timer1(&mut self) {
-        self.0.enable.modify_int_ena_timers(|w| {
-            w.set_t1_int_ena();
-        });
-        self.0.enable.order(Fence::All);
-    }
-
-    /// Whether T1's delivery lane is open.
-    pub fn timer1_open(&self) -> bool {
-        self.0.enable.read_int_ena_timers().t1_int_ena()
-    }
 }
 
 impl<P: Placement> Timg1AlarmInterrupt<P> {
@@ -299,8 +152,7 @@ impl<P: Placement> Timg1AlarmProgram<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::peripherals::timg0_alarm::ProgramRegisters;
-    use oer_ip_espressif_timg_block::registers::{InterruptEnable, Timer0, t0config, t1config};
+    use oer_ip_espressif_timg_block::registers::{InterruptEnable, Timer0, t0config};
 
     const WORDS: usize = instances::timg1::SIZE / 4;
 
@@ -338,76 +190,6 @@ mod tests {
             7,
             "no reload value is written"
         );
-    }
-
-    fn timer1(words: &mut [u32]) -> Timg1Timer1Program<oer_portable_machine_mmio::Host<'_>> {
-        Timg1Timer1Program(Timer1::host(words).expect("host memory holds the block"))
-    }
-
-    #[test]
-    fn timer1_arms_from_zero_moves_its_alarm_and_stops_without_touching_the_enable_word() {
-        let mut words = [0; WORDS];
-        {
-            let mut timer = timer1(&mut words);
-            timer
-                .arm(Duration::from_micros(1000))
-                .expect("a positive delay fits");
-            assert_eq!(timer.0.read_t1alarmlo().t_alarm_lo(), 1000);
-            let config = timer.0.read_t1config();
-            assert_eq!(config.t_en(), t1config::TEn::Enabled);
-            assert_eq!(config.t_increase(), t1config::TIncrease::Increment);
-            assert_eq!(config.t_alarm_en(), t1config::TAlarmEn::Enabled);
-            assert_eq!(config.t_divider(), 40);
-            timer
-                .move_alarm(Duration::from_micros(3000))
-                .expect("the target fits");
-            assert_eq!(timer.0.read_t1alarmlo().t_alarm_lo(), 3000);
-            assert_eq!(
-                timer.0.read_t1config().t_alarm_en(),
-                t1config::TAlarmEn::Enabled
-            );
-            timer.disarm();
-            let config = timer.0.read_t1config();
-            assert_eq!(config.t_en(), t1config::TEn::Disabled);
-            assert_eq!(config.t_alarm_en(), t1config::TAlarmEn::Disabled);
-        }
-        assert_eq!(words.get(0x70 / 4), Some(&0), "the group's enable word");
-    }
-
-    #[test]
-    fn timer1_s_alarm_above_32_bits_keeps_its_high_word() {
-        let mut words = [0; WORDS];
-        let mut timer = timer1(&mut words);
-        timer
-            .arm(Duration::from_micros(0x2_0000_0003))
-            .expect("the target fits");
-        assert_eq!(timer.0.read_t1alarmlo().t_alarm_lo(), 3);
-        assert_eq!(timer.0.read_t1alarmhi().t_alarm_hi().get(), 2);
-    }
-
-    #[test]
-    fn timer0_s_owner_opens_timer1_s_lane_and_keeps_it_across_its_own_arming() {
-        let mut words = [0; WORDS];
-        let mut enables = [0; WORDS];
-        let mut program = program(&mut words, &mut enables);
-        program.open_timer1();
-        assert!(program.timer1_open() && !program.enabled());
-        ProgramRegisters::enable(&mut program.0, T0IntEna::Enabled);
-        ProgramRegisters::enable(&mut program.0, T0IntEna::Disabled);
-        assert!(program.timer1_open(), "T0's lane writes keep T1's");
-    }
-
-    #[test]
-    fn a_zero_or_too_long_timer1_delay_writes_nothing() {
-        let mut words = [0; WORDS];
-        let before = words;
-        let mut timer = timer1(&mut words);
-        assert!(timer.arm(Duration::from_micros(0)).is_err());
-        let target = Duration::from_micros(MAX_DELAY_MICROS + 1);
-        assert!(timer.arm(target).is_err());
-        assert!(timer.move_alarm(target).is_err());
-        drop(timer);
-        assert_eq!(words, before);
     }
 
     #[test]

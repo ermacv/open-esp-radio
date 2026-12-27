@@ -130,17 +130,17 @@ it lost, and the number of its next frame, go with it to the first stream
 (`Endpoint::take_before`), whose link goes on in the same sequence. A start that refuses
 says nothing itself, whether it still had the writer or not: the next one says it.
 
-`sampler::Storage<N, T>` is a sampler of the program counter on a TIMG1 timer
-`T` (`Timer0` on hart 0, `Timer1` on hart 1) for an image that binds its
-entry above the levels it wants to see. T1's handler takes its entry
-as the event: its interrupt part strobes T1's acknowledgement and cannot
-read the group's status words. Between `start`
+`sampler::Storage<N>` is a sampler of the program counter on TIMG1 T0 for an image that binds
+its entry above the levels it wants to see. A tick interrupts hart 0. Of hart 1, in an image
+that runs it and says so (`Harts::Both`), it reads the program counter that the bus monitor
+shows (`Hart1::counter`): hart 1 is not disturbed, its masked code is seen as any other, and
+neither its level nor a caller is known. Between `start`
 and the tick after `stop` the timer runs an absolute schedule: tick `k` is due
 `(k + 1) * period` after the start on the timer's own counter, and each
 tick moves the alarm one period on without a reload, so handler latency
 shifts no later tick; a tick due under masked interrupts fires where they
-open. Each tick sends one `Sample`, three words: the interrupted `mepc`, the
-tick with `mcause.mpil`, and in an image of the class `profile` the
+open. Each tick sends one `Sample`, four words: the interrupted `mepc`, hart 1's
+program counter, the tick with `mcause.mpil`, and in an image of the class `profile` the
 interrupted `ra`, which the staged runtime's interrupt entry recorded
 (`stacks::interrupted_ra`; the sampler's level is the hart's highest, so no
 entry runs between); in a function that calls nothing it names the caller.
@@ -148,14 +148,13 @@ entry runs between); in a function that calls nothing it names the caller.
 The handler and the task share four queues of `portable/memory/hand-over` and no
 flag: the session (the timer's program with the schedule and the account)
 goes to the handler at the start and back at its end; a stop is found at the
-next tick; and the samples, `N` of 12 octets each, are taken by the task
+next tick; and the samples, `N` of 16 octets each, are taken by the task
 (`Sampler::sample`). A sample that finds its queue full is left out, and the
 session's `Account` (`Sampler::ended`) counts it as missed: it falls into the busiest
 stretches, so a reader with many missed gives no shares. A tick that finds a
 stop sends none, stops the timer and hands the session back. The handler wakes the task by the
-storage's signal (`Signal`) as the 32nd sample waits (`BATCH`) and as it hands a session back, and at no
-other tick; the signal is the executor's of the hart that it samples (`SamplerTimer::Executor`), so the
-task runs there. The right to
+storage's signal (`Signal`) as the 30th sample waits (`BATCH`) and as it hands a session back, and at no
+other tick; the signal is hart 0's executor's, so the task runs there. The right to
 start is a value (`Idle`), which a start takes and the end gives back, so one
 session runs at a time. A start gives `Runs`, with which the session is
 stopped and its account asked for. A stop names its session: one that comes

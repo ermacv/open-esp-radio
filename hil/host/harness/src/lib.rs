@@ -59,6 +59,7 @@ pub use oer_analysis_profile::{Permille, Table};
 pub use oer_build_image_bundle::BuildChoice;
 pub use oer_lab_client::protocol::Operation;
 pub use operate::{Operated, Operating};
+pub use profile::Profiled;
 pub use run::{Outcome, Verdict};
 
 /// What a scenario's `main` returns: this process as the scenario's tool,
@@ -368,7 +369,7 @@ impl<'a> Cx<'a> {
     }
 
     /// [`DeviceCx::profile`] on the device.
-    pub fn profile(&mut self) -> Result<Table, Failure> {
+    pub fn profile(&mut self) -> Result<Profiled, Failure> {
         self.only_mut()?.profile()
     }
 
@@ -467,11 +468,11 @@ impl<'a> DeviceCx<'a> {
     /// that judges it; nothing of the case after it is profiled. Without one the case is
     /// incomplete: the run's `--profile` or the scenario's own period
     /// ([`Scenario::profiled`]) asks for it.
-    pub fn profile(&mut self) -> Result<Table, Failure> {
+    pub fn profile(&mut self) -> Result<Profiled, Failure> {
         self.dut
             .profile(&self.boot)
             .unwrap_or_else(|| Err("the case has no profile".to_owned()))
-            .inspect(|table| println!("{table}"))
+            .inspect(|profiled| println!("{profiled}"))
             .map_err(Failure::Incomplete)
     }
 

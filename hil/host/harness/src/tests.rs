@@ -1133,6 +1133,8 @@ fn serve_sampled(mut device: Device, started: sampler::Started, last: sampler::S
                 pc: *pc,
                 caller: None,
                 level: 0,
+                // The device runs hart 1, which waits at one place.
+                beside: Some(5000),
             })
             .collect(),
         session,
@@ -1225,6 +1227,8 @@ fn a_profile_has_the_ticks_told_beside_the_case_s_requests_and_to_its_account() 
         " 57.1 %   57.1 %  f0",
         " 28.6 %   28.6 %  f1",
         " 14.3 %   14.3 %  f2",
+        "hart 1: 100 ticks, 1 missed, 7 samples",
+        "    -  100.0 %  100.0 %  f5",
         "case asks: pass",
     ] {
         assert!(out.contains(line), "{line}: {out}");

@@ -56,6 +56,7 @@ fn at(pc: u32) -> Interrupted {
         pc,
         caller: None,
         level: HartLevel::of_byte(3),
+        beside: None,
     }
 }
 
@@ -138,19 +139,28 @@ fn a_sample_keeps_its_address_its_caller_and_its_level() {
             pc: u32::MAX,
             caller: Some(0x4000_2004),
             level: HartLevel::of_byte(0xf7),
+            beside: Some(0x4000_3000),
         },
     );
     assert_eq!(
-        (known.tick(), known.pc(), known.caller(), known.level()),
+        (
+            known.tick(),
+            known.pc(),
+            known.caller(),
+            known.level(),
+            known.beside()
+        ),
         (
             0x00ff_ffff,
             u32::MAX,
             Some(0x4000_2004),
-            HartLevel::of_byte(0xf7)
+            HartLevel::of_byte(0xf7),
+            Some(0x4000_3000)
         )
     );
-    assert_eq!(Sample::new(TickNumber::ONES, at(1)).caller(), None);
-    assert_eq!(size_of::<Sample>(), 12);
+    let alone = Sample::new(TickNumber::ONES, at(1));
+    assert_eq!((alone.caller(), alone.beside()), (None, None));
+    assert_eq!(size_of::<Sample>(), 16);
 }
 
 #[test]

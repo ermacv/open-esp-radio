@@ -1,8 +1,13 @@
-//! The two functions, and what calls each.
+//! The functions of each hart, and what calls them.
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::{
+    hint::black_box,
+    sync::atomic::{AtomicU32, Ordering},
+};
 
-use oer_hil_services_profile_shares::{HANDLER_MICROS, Spin, Spun, THREAD_MICROS, TURN_MICROS};
+use oer_hil_services_profile_shares::{
+    HANDLER_MICROS, LONG_MICROS, Spin, Spun, THREAD_MICROS, TURN_MICROS,
+};
 use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
@@ -39,6 +44,33 @@ fn thread_spins(cycles: Ticks<HartCycles>) -> u32 {
 fn handler_spins(cycles: Ticks<HartCycles>) {
     let start = cycle32();
     while cycle32().since(start) < cycles {}
+}
+
+/// Spend `cycles` of hart 1. Its own function in the image: the value it hides keeps its code
+/// from being the same as another's, which would leave one function of the two.
+#[inline(never)]
+fn long_spins(cycles: Ticks<HartCycles>) {
+    let start = cycle32();
+    while cycle32().since(start) < cycles {
+        black_box(1_u32);
+    }
+}
+
+/// Spend `cycles` of hart 1, the rest of its turn. As the other, its own.
+#[inline(never)]
+fn short_spins(cycles: Ticks<HartCycles>) {
+    let start = cycle32();
+    while cycle32().since(start) < cycles {
+        black_box(2_u32);
+    }
+}
+
+/// Hart 1's turns, for good: its interrupts are masked all the while.
+pub(crate) fn turns(per_micro: Ticks<HartCycles>) -> ! {
+    loop {
+        long_spins(per_micro.saturating_mul(LONG_MICROS));
+        short_spins(per_micro.saturating_mul(TURN_MICROS.saturating_sub(LONG_MICROS)));
+    }
 }
 
 /// The timer's handler.

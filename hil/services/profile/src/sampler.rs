@@ -16,7 +16,7 @@ use serde::ser::{Error as _, SerializeSeq as _, SerializeStruct as _};
 use serde::{Deserialize, Serialize, Serializer};
 
 /// The most ticks of one event.
-pub const MOST: usize = 32;
+pub const MOST: usize = 30;
 
 oer_protocols_host_link_wire::messages! {
     stream Start = "profile/sampler/start" => Started, Told;
@@ -60,7 +60,7 @@ pub struct Told {
     pub session: Session,
 }
 
-/// Where a tick interrupted the hart.
+/// Where a tick interrupted the hart, and where the other one was.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Tick {
     pub pc: u32,
@@ -68,6 +68,9 @@ pub struct Tick {
     pub caller: Option<u32>,
     /// The interrupted code's raw level.
     pub level: u8,
+    /// Hart 1's program counter at the tick, in an image that runs it: neither its level nor a
+    /// caller is known.
+    pub beside: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

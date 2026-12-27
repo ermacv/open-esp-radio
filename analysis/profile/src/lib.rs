@@ -1,7 +1,8 @@
 //! Which functions a hart was in: `(samples, ELF files) -> table`.
 //!
 //! A sampler interrupts a hart on a fixed schedule and tells the address it
-//! interrupted, the level, and the interrupted return address. [`Images`]
+//! interrupted, the level, and the interrupted return address; or it sees the
+//! hart from another one, and tells the address alone. [`Images`]
 //! names the functions of the addresses, and [`Table::of`] counts them: one
 //! row a function and level, with what was inlined into it and who called it.
 //!
@@ -37,8 +38,9 @@ pub struct Sample {
     pub pc: Address<Image>,
     /// The interrupted return address register, where the sampler tells it.
     pub caller: Option<Address<Image>>,
-    /// The interrupted code's level.
-    pub level: u8,
+    /// The interrupted code's level, where the sampler knows it: of a hart that it sees from
+    /// another one it does not.
+    pub level: Option<u8>,
 }
 
 /// What the sampler says of its session.

@@ -6,13 +6,13 @@ use core::task::{Context, Poll};
 use oer_hil_services_profile::sampler::{Account, End, MOST, Sampler as Service, Served, Tick};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::sampler::{
-    self as chip, BATCH, Idle, Opened, Period, Runs, SamplerTimer, Signal, Timer,
+    self as chip, BATCH, Idle, Opened, Period, Runs, Signal, Timer,
 };
 
-/// The chip's sampler on the timer `T`, with room for `N` ticks.
-pub struct Sampler<T: SamplerTimer, const N: usize> {
-    sampler: chip::Sampler<'static, Timer<T>, N>,
-    signal: &'static Signal<T>,
+/// The chip's sampler, with room for `N` ticks.
+pub struct Sampler<const N: usize> {
+    sampler: chip::Sampler<'static, Timer, N>,
+    signal: &'static Signal,
 }
 
 const _: () = {
@@ -22,18 +22,16 @@ const _: () = {
 };
 
 /// What [`served`] gives: the image's sampler as its service.
-pub type Serving<T, const N: usize> = Served<Sampler<T, N>>;
+pub type Serving<const N: usize> = Served<Sampler<N>>;
 
 /// The service over a sampler the image opened (`sampler::Storage::init`): an
 /// observing value of the image's console.
-pub fn served<T: SamplerTimer, const N: usize>(
-    (sampler, idle, signal): Opened<T, N>,
-) -> Served<Sampler<T, N>> {
+pub fn served<const N: usize>((sampler, idle, signal): Opened<N>) -> Served<Sampler<N>> {
     Served::new(Sampler { sampler, signal }, idle)
 }
 
-impl<T: SamplerTimer, const N: usize> Service for Sampler<T, N> {
-    type Idle = Idle<Timer<T>>;
+impl<const N: usize> Service for Sampler<N> {
+    type Idle = Idle<Timer>;
     type Runs = Runs;
 
     fn start(&mut self, idle: Self::Idle, period: Duration) -> Result<Runs, Self::Idle> {
@@ -84,6 +82,7 @@ impl<T: SamplerTimer, const N: usize> Service for Sampler<T, N> {
             pc: sample.pc(),
             caller: sample.caller(),
             level: sample.level().byte(),
+            beside: sample.beside(),
         })
     }
 }

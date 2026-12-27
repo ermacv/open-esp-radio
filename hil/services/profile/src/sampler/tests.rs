@@ -62,6 +62,7 @@ const fn tick(pc: u32) -> Tick {
         pc,
         caller: None,
         level: 0,
+        beside: None,
     }
 }
 
@@ -93,18 +94,18 @@ fn a_session_s_ticks_are_all_told_before_its_account() {
     let mut served = Served::new(Fake::default(), Idle);
     assert_eq!(told(&mut served), None);
     assert_eq!(served.start(START), Opened::Stream(Started::Started));
-    lay(&served, 0..31);
+    lay(&served, 0..29);
     assert_eq!(told(&mut served), None, "no event of its own for a few");
-    lay(&served, 31..40);
-    assert_eq!(told(&mut served), Some(((0..32).collect(), Session::Runs)));
+    lay(&served, 29..40);
+    assert_eq!(told(&mut served), Some(((0..30).collect(), Session::Runs)));
     assert_eq!(told(&mut served), None);
     assert_eq!(served.stop(Stop), Stopping::Asked);
     assert_eq!(served.sampler.stops, 1);
     // The end comes with more ticks than one event holds.
     lay(&served, 40..70);
     served.sampler.ended = Some(ACCOUNT);
-    assert_eq!(told(&mut served), Some(((32..64).collect(), Session::Runs)));
-    let last = (64..70).collect();
+    assert_eq!(told(&mut served), Some(((30..60).collect(), Session::Runs)));
+    let last = (60..70).collect();
     assert_eq!(told(&mut served), Some((last, Session::Ended(ACCOUNT))));
     assert_eq!(told(&mut served), None);
     assert_eq!(served.start(START), Opened::Stream(Started::Started));
@@ -114,9 +115,9 @@ fn a_session_s_ticks_are_all_told_before_its_account() {
 fn a_last_event_that_is_full_has_the_account_too() {
     let mut served = Served::new(Fake::default(), Idle);
     assert_eq!(served.start(START), Opened::Stream(Started::Started));
-    lay(&served, 0..32);
+    lay(&served, 0..30);
     served.sampler.ended = Some(ACCOUNT);
-    let all = (0..32).collect();
+    let all = (0..30).collect();
     assert_eq!(told(&mut served), Some((all, Session::Ended(ACCOUNT))));
     assert_eq!(told(&mut served), None);
 }
@@ -155,6 +156,7 @@ fn a_full_event_fits_one_frame() {
             pc: u32::MAX,
             caller: Some(u32::MAX),
             level: u8::MAX,
+            beside: Some(u32::MAX),
         },
         MOST,
     )

@@ -8,8 +8,8 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
 use oer_soc_espressif_esp32s31_pac::bus_monitor::{
-    trace_lockup_cause_0, trace_lockup_cause_1, trace_lockup_iaddr_0, trace_lockup_iaddr_1,
-    trace_lockup_tval_0, trace_lockup_tval_1,
+    rcd_pdebugpc, trace_lockup_cause_0, trace_lockup_cause_1, trace_lockup_iaddr_0,
+    trace_lockup_iaddr_1, trace_lockup_tval_0, trace_lockup_tval_1,
 };
 
 /// The hardware keeps the later exception in the words `_0`, and each hart's in its own
@@ -69,4 +69,18 @@ fn a_hart_is_recorded_beside_what_else_its_words_hold() {
             .collect();
         assert_eq!(written, [0x2000_0004; 2]);
     }
+}
+
+/// Each hart has its own word: one read for the other's would profile the reader.
+#[test]
+fn a_hart_s_counter_is_read_from_its_own_word() {
+    let mut memory = std::vec![0; instances::bus_monitor::SIZE / 4];
+    for (hart, counter) in [(0, 0x4000_1000), (1, 0x4000_2000)] {
+        memory[(rcd_pdebugpc::OFFSET + hart * rcd_pdebugpc::STRIDE) / 4] = counter;
+    }
+    let counters = Counters::new(BusMonitorCounters::host(&mut memory).expect("the words"));
+    assert_eq!(
+        [Hart::H0, Hart::H1].map(|hart| counters.of(hart)),
+        [0x4000_1000, 0x4000_2000]
+    );
 }
