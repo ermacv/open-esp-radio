@@ -76,16 +76,16 @@ impl Observed {
         })
     }
 
-    /// Read them on the hart that the code runs on, whose peer is `stopped` or not. A hart
+    /// Read them on the hart that the code runs on, whose peer `stop` stopped or did not. A hart
     /// outside the chip's geometry has no bank to read.
     #[cfg(target_arch = "riscv32")]
     #[inline(always)]
-    pub(super) fn read(stopped: bool) -> Self {
+    pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>) -> Self {
         Self {
-            stopped,
-            mtvec: oer_portable_machine_riscv::read_mtvec() as u32,
-            mtvt: oer_portable_machine_riscv::read_mtvt() as u32,
-            pending: Hart::new(oer_portable_machine_riscv::hart_id() as u32)
+            stopped: stop.is_ok(),
+            mtvec: super::word(oer_portable_machine_riscv::read_mtvec()),
+            mtvt: super::word(oer_portable_machine_riscv::read_mtvt()),
+            pending: Hart::new(super::word(oer_portable_machine_riscv::hart_id()))
                 .map_or([0; SOURCE_WORDS], |hart| {
                     pending(|source| is_pending(hart, source))
                 }),
@@ -94,9 +94,9 @@ impl Observed {
 
     /// A host has no such registers.
     #[cfg(not(target_arch = "riscv32"))]
-    pub(super) fn read(stopped: bool) -> Self {
+    pub(super) fn read<Stop, Refused>(stop: &Result<Stop, Refused>) -> Self {
         Self {
-            stopped,
+            stopped: stop.is_ok(),
             mtvec: 0,
             mtvt: 0,
             pending: pending(|source| is_pending(Hart::H0, source)),

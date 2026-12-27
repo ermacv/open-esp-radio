@@ -368,10 +368,6 @@ const fn power_interrupt_bank(partition: WifiInterruptPeripherals) -> MacPowerIn
     )
 }
 
-/// The MAC interface selector: the model's `INTERFACE` dictionary, which
-/// every interface field of the MAC takes.
-pub use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
-
 /// The words of the MAC's first interrupt bank that its handler has, of this chip.
 pub type MacInterruptEventRegisters<M = Chip> =
     oer_ip_espressif_wifi_mac_block::events::MacInterruptEventRegisters<<M as MacPlacement>::Mac>;

@@ -1,20 +1,6 @@
-#![expect(
-    clippy::fn_params_excessive_bools,
-    clippy::struct_excessive_bools,
-    reason = "the Wi-Fi MAC as a unit"
-)]
-#![expect(clippy::cast_possible_truncation, reason = "the Wi-Fi MAC as a unit")]
-#![expect(clippy::cast_possible_wrap, reason = "the Wi-Fi MAC as a unit")]
-#![expect(clippy::cast_sign_loss, reason = "the Wi-Fi MAC as a unit")]
 #![no_std]
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
-#![expect(
-    clippy::arithmetic_side_effects,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "the Wi-Fi MAC as a unit"
-)]
 
 //! ESP32-S31 register transactions and affine radio ownership.
 //!

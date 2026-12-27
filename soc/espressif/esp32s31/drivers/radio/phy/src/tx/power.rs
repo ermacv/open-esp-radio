@@ -16,11 +16,11 @@ use crate::{
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, phy_tx_power_db},
 };
-use oer_portable_values_bounded::Index;
-use oer_protocols_radio_regulatory::QuarterDbm;
-use oer_soc_espressif_esp32s31_hal::types::{
+use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
 };
+use oer_portable_values_bounded::Index;
+use oer_protocols_radio_regulatory::QuarterDbm;
 
 /// Number of signed quarter-unit targets consumed by the rev0 rate mapping.
 pub const PHY_TX_TARGET_POWER_COUNT: usize = 18;

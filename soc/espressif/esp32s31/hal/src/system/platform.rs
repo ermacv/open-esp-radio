@@ -19,3 +19,10 @@ pub mod observed;
 pub(crate) mod port;
 
 pub use oer_soc_espressif_esp32s31_pac::{BOOT_HART, HARTS, Hart, SecondaryHart};
+
+/// A hart's own register as a word: of one size where this code compiles.
+#[cfg(target_arch = "riscv32")]
+#[inline(always)]
+pub(crate) const fn word(register: usize) -> u32 {
+    u32::from_le_bytes(register.to_le_bytes())
+}

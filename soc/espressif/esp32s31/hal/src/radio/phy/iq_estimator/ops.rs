@@ -38,7 +38,10 @@ pub(crate) fn sample_indications<P: Placement>(
     estimator: &PhyIqEstimatorOracle<P>,
 ) -> super::Indications {
     let ready = estimator.read_estimator_ready_status().ready();
-    let opaque_pair = estimator.read_word_08d0_opaque().bits_20_21_opaque().get() as u8;
+    let opaque_pair = estimator
+        .read_word_08d0_opaque()
+        .bits_20_21_opaque()
+        .to_u8();
     super::Indications { ready, opaque_pair }
 }
 

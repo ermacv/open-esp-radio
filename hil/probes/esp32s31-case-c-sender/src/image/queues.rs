@@ -15,6 +15,7 @@ use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::registers::{
     dictionaries::HtChannelWidth,
     length_control::TxopListSelect,
@@ -40,7 +41,6 @@ use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiTxDmaDescriptor};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
 /// A frame's octets, without its FCS: as many as its buffer holds.

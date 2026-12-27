@@ -8,7 +8,7 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
     Count, Outcome, SleepClocks, SleepError, SleepRequest, now, sleep_until,
 };
 
-use super::{MIN_SLEEP, Sleep, SleepRegisters, SlowWaits};
+use super::{MIN_SLEEP, RawStatus, Sleep, SleepRegisters, SlowWaits};
 use oer_portable_values_counter::Hertz;
 
 type HostSleep<'a> = Sleep<
@@ -132,7 +132,10 @@ fn a_record_reads_what_the_last_request_left_without_acknowledging() {
     // Every control and timer word reads ones.
     with_owner(u32::MAX, u32::MAX, |owner| {
         let record = owner.registers.record();
-        assert!(record.woke && record.rejected && record.target_fired);
+        assert_eq!(
+            (record.woke, record.rejected, record.target_fired),
+            (RawStatus::Raised, RawStatus::Raised, RawStatus::Raised)
+        );
         assert_eq!(
             record.wake_causes.0,
             owner

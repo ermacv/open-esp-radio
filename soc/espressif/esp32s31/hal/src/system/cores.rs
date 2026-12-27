@@ -79,19 +79,11 @@ type ThisHart = PhantomData<*const ()>;
 /// constructor that refuses an index not below the cells' keys: a hart
 /// without a key does not build.
 const HART_KEYS: [HoldKey; HARTS] = {
-    let Ok(boot) = HoldKey::new(BOOT_HART.get() as u8) else {
-        panic!("every hart has a fatal election key")
-    };
-    let mut keys = [boot; HARTS];
-    let mut at = 0;
-    while at < HARTS {
-        let Ok(key) = HoldKey::new(Hart::ALL[at].get() as u8) else {
-            panic!("every hart has a fatal election key")
-        };
-        keys[at] = key;
-        at += 1;
+    let [first, second] = Hart::ALL;
+    match (HoldKey::new(first as u8), HoldKey::new(second as u8)) {
+        (Ok(first), Ok(second)) => [first, second],
+        _ => panic!("every hart has a fatal election key"),
     }
-    keys
 };
 
 /// A fatal path's key of its hart in the cells.
@@ -125,9 +117,9 @@ pub enum Fault {
 
 fn current_hart() -> Result<Hart, Fault> {
     #[cfg(target_arch = "riscv32")]
-    let raw = oer_portable_machine_riscv::hart_id() as u32;
+    let raw = crate::system::platform::word(oer_portable_machine_riscv::hart_id());
     #[cfg(not(target_arch = "riscv32"))]
-    let raw = BOOT_HART.get() as u32;
+    let raw = BOOT_HART as u32;
     Hart::new(raw).map_err(|invalid| Fault::InvalidHart { raw: invalid.raw })
 }
 

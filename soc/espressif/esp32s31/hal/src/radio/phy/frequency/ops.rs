@@ -45,15 +45,16 @@ pub fn restore_read_configuration<P: PhyPlacement>(
 
 // This lookup is evaluated only in the inline const below; both offsets and
 // image geometry are generated from the register model, never a local address map.
-const fn image_index(offsets: &[u32], offset: usize) -> usize {
-    let mut index = 0;
-    while index < offsets.len() {
-        if offsets[index] as usize == offset {
-            return index;
+const fn image_index(mut offsets: &[u32], offset: usize) -> Option<usize> {
+    let mut index: usize = 0;
+    while let [first, rest @ ..] = offsets {
+        if *first as usize == offset {
+            return Some(index);
         }
-        index += 1;
+        index = index.saturating_add(1);
+        offsets = rest;
     }
-    panic!("frequency word must belong to its owner's diagnostic image")
+    None
 }
 
 /// Ordered, side-effect-free whole-word observations from the generated image.
@@ -61,22 +62,27 @@ pub fn observe<P: PhyPlacement>(frequency: &FrequencyRegisters<P>) -> Option<sup
     use oer_soc_espressif_esp32s31_pac::fe::{self, PhyFrequencyChannelOracleFe};
     let control_image = frequency.fe.radio_phy_register_image(
         const {
-            image_index(
+            match image_index(
                 &PhyFrequencyChannelOracleFe::<P::Fe>::RADIO_PHY_REGISTER_IMAGE_OFFSETS,
                 fe::frequency_control::OFFSET,
-            )
+            ) {
+                Some(index) => index,
+                None => panic!("the control word belongs to its owner's diagnostic image"),
+            }
         },
     )?;
     let parameter_image = frequency.fe.radio_phy_register_image(
         const {
-            image_index(
+            match image_index(
                 &PhyFrequencyChannelOracleFe::<P::Fe>::RADIO_PHY_REGISTER_IMAGE_OFFSETS,
                 fe::frequency_parameter_1_status::OFFSET,
-            )
+            ) {
+                Some(index) => index,
+                None => panic!("the parameter word belongs to its owner's diagnostic image"),
+            }
         },
     )?;
     let result = frequency.fe.read_frequency_memory_read_result().value();
-    let control = frequency.fe.read_frequency_control();
     let ready = frequency
         .fe
         .read_frequency_parameter_1_status()
@@ -85,7 +91,6 @@ pub fn observe<P: PhyPlacement>(frequency: &FrequencyRegisters<P>) -> Option<sup
         control_image,
         parameter_image,
         result,
-        high_address_or_reset: control.memory_address_high(),
         ready,
     })
 }
@@ -115,19 +120,9 @@ pub struct PhyFrequencyI2cNumberAddresses {
 }
 
 impl PhyFrequencyI2cNumberAddresses {
-    /// Bind the complete recovered address sequence to its five-bit hardware
-    /// domain.
-    pub const fn new(values: [u8; 11]) -> Option<Self> {
-        let mut bits = [U32::<5>::constant::<0>(); 11];
-        let mut index = 0;
-        while index != values.len() {
-            match U32::new(values[index] as u32) {
-                Ok(value) => bits[index] = value,
-                Err(_) => return None,
-            }
-            index += 1;
-        }
-        Some(Self { values: bits })
+    /// The complete recovered address sequence.
+    pub const fn new(values: [U32<5>; 11]) -> Self {
+        Self { values }
     }
 }
 
@@ -199,12 +194,11 @@ const fn bss_filter_selection(width: PhyChannelWidth) -> U32<2> {
 }
 
 pub(crate) const fn rv32_signed_div(dividend: i32, divisor: i32) -> i32 {
-    if divisor == 0 {
-        -1
-    } else if dividend == i32::MIN && divisor == -1 {
-        i32::MIN
-    } else {
-        dividend / divisor
+    match dividend.checked_div(divisor) {
+        Some(quotient) => quotient,
+        None if divisor == 0 => -1,
+        // The one quotient past the word, -2^31 over -1, is the dividend.
+        None => dividend,
     }
 }
 
@@ -213,8 +207,10 @@ pub(crate) const fn rv32_signed_div(dividend: i32, divisor: i32) -> i32 {
 ///
 /// SOURCE: ROM_REV0_PHY_FREQUENCY_CHANNEL.
 pub(crate) fn nrx_frequency_quotient(shift: u32, frequency: u32) -> u32 {
-    let numerator = 0x50_u32.wrapping_mul(2_u32.wrapping_pow(shift % 32)) as i32;
-    rv32_signed_div(numerator, frequency as i32) as u32
+    let numerator = 0x50_u32
+        .wrapping_mul(2_u32.wrapping_pow(shift % 32))
+        .cast_signed();
+    rv32_signed_div(numerator, frequency.cast_signed()).cast_unsigned()
 }
 
 /// One address of frequency memory: eleven bits, of which the low ten and
@@ -246,7 +242,7 @@ impl FrequencyMemoryAddress {
 
     /// The address as a number.
     pub const fn get(self) -> u16 {
-        self.0.get() as u16
+        self.0.to_u16()
     }
 
     /// The address's low ten bits and its top bit, the register's two
@@ -519,7 +515,7 @@ pub(crate) fn configure_nrx_frequency_between_samples<P: PhyPlacement>(
     between: impl FnOnce(&mut FrequencyRegisters<P>),
 ) {
     let first = frequency_registers.wifi_bb.read_nrx_frequency_control();
-    let shift = first.frequency_numerator_shift().get() + first.bits_29_31_opaque().get() * 0x20;
+    let shift = first.frequency_numerator_shift().get() | (first.bits_29_31_opaque().get() << 5);
     between(frequency_registers);
     let quotient = nrx_frequency_quotient(shift, frequency);
     frequency_registers

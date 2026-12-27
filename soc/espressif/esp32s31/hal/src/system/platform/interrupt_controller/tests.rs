@@ -539,7 +539,7 @@ fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
                 .map(|(after, _)| after)
                 .collect::<Vec<_>>();
             if index != way {
-                assert_eq!(changed, [], "the other way's place");
+                assert_eq!(changed, [0_u8; 0], "the other way's place");
                 continue;
             }
             assert_eq!(changed, [0x01], "one byte changed, to the pended image");

@@ -16,6 +16,8 @@ pub use commands::{
     PhyI2cConfigurationOperation, PhyI2cInitializationStageOneInputs, RoutedCommand,
 };
 
+use commands::byte;
+
 use crate::system::owner::{SharedPhyAccess, analog_bus as bus, analog_bus_mut as bus_mut};
 use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
@@ -52,19 +54,10 @@ const _: () = if !analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POW
     panic!("the two high fields share their lanes");
 };
 
-/// `address` as the analog bus routes it, built in a const item: the build
-/// refuses a byte of a block no host serves.
-const fn routed(address: Address) -> analog_bus::Request {
-    match analog_bus::routed(address) {
-        Some(byte) => byte,
-        None => panic!("a host serves the BBTOP block"),
-    }
-}
-
-const LOW_0: analog_bus::Request = routed(BluetoothTxPowerControlRegister::Low0.address());
-const LOW_1: analog_bus::Request = routed(BluetoothTxPowerControlRegister::Low1.address());
-const HIGH_0: analog_bus::Request = routed(BluetoothTxPowerControlRegister::High0.address());
-const HIGH_1: analog_bus::Request = routed(BluetoothTxPowerControlRegister::High1.address());
+const LOW_0: analog_bus::Request = byte!(BluetoothTxPowerControlRegister::Low0.address());
+const LOW_1: analog_bus::Request = byte!(BluetoothTxPowerControlRegister::Low1.address());
+const HIGH_0: analog_bus::Request = byte!(BluetoothTxPowerControlRegister::High0.address());
+const HIGH_1: analog_bus::Request = byte!(BluetoothTxPowerControlRegister::High1.address());
 
 impl BluetoothTxPowerControlRegister {
     /// The register's byte as the analog bus routes it, each routed in its

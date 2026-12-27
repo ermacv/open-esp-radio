@@ -327,17 +327,19 @@ const DAC: ByteField<Request> = match analog_bus::routed_field(
 
 /// `range`'s number in its field.
 const fn placed(range: Range) -> FieldValue<Request> {
-    const fn fits(range: Range) -> FieldValue<Request> {
-        match DAC.place(range.dac()) {
-            Some(placed) => placed,
-            None => panic!("a range's number fits its field"),
-        }
+    macro_rules! fits {
+        ($range:expr) => {
+            match DAC.place($range.dac()) {
+                Some(placed) => placed,
+                None => panic!("a range's number fits its field"),
+            }
+        };
     }
-    const TO_125: FieldValue<Request> = fits(Range::To125);
-    const TO_100: FieldValue<Request> = fits(Range::To100);
-    const TO_80: FieldValue<Request> = fits(Range::To80);
-    const TO_50: FieldValue<Request> = fits(Range::To50);
-    const TO_20: FieldValue<Request> = fits(Range::To20);
+    const TO_125: FieldValue<Request> = fits!(Range::To125);
+    const TO_100: FieldValue<Request> = fits!(Range::To100);
+    const TO_80: FieldValue<Request> = fits!(Range::To80);
+    const TO_50: FieldValue<Request> = fits!(Range::To50);
+    const TO_20: FieldValue<Request> = fits!(Range::To20);
     match range {
         Range::To125 => TO_125,
         Range::To100 => TO_100,
