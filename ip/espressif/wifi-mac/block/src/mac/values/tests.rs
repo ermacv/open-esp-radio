@@ -1,16 +1,14 @@
 //! What the shared values admit, and a queue's place in the arrays.
 
+use oer_portable_values_bounded::Index;
+
 use super::MacTxQueueIndex;
 
 #[test]
-fn a_queue_s_number_is_below_five_and_its_banks_lie_in_reverse() {
-    for number in 0..=u8::MAX {
-        let queue = MacTxQueueIndex::new(number.into());
-        assert_eq!(queue.is_some(), number < 5, "{number}");
-        if let Some(queue) = queue {
-            assert_eq!(queue.get(), number.into());
-            assert_eq!(queue.bank().get(), usize::from(7 - number));
-        }
+fn a_queue_and_its_number_name_each_other_and_its_banks_lie_in_reverse() {
+    for (number, queue) in Index::<5>::every().zip(MacTxQueueIndex::ALL) {
+        assert_eq!(MacTxQueueIndex::of(number), queue);
+        assert_eq!(queue.index(), number);
+        assert_eq!(queue.bank().get(), 7 - number.get());
     }
-    assert!(MacTxQueueIndex::new(u32::MAX).is_none());
 }

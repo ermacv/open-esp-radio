@@ -39,7 +39,7 @@ pub use he_association::{
     MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
     MacHePacketPaddings, MacHePeerConfig, MacMaxCoHostedBssidIndicator, MacMinimumMpduStartSpacing,
 };
-pub use he_init_suffix::{MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
+pub use he_init_suffix::{MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
 pub use interface_address::interface_index;
 pub use keys::{MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher};
 pub use receive_agreements::{
@@ -53,16 +53,16 @@ pub use stop::{MAC_STOP_HOLD, MacActivity};
 pub use taken_back::{MacTakenBackBit, MacTakenBackWords};
 pub use transmit::{
     MAC_TX_ABORT_SETTLE, MacAckLevel, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
-    MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
-    MacHeTxProgram, MacHtLength, MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters,
-    MacHtTxProgram, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,
-    MacLegacyTxResponse, MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome,
-    MacTxBlockAck, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
-    MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
-    MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram,
-    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
-    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, TX_CCMP_MIC_BYTES, TX_FCS_BYTES,
-    TX_TAIL_BYTES, TxMic, TxPsdu,
+    MacHeControl, MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat,
+    MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs, MacHtRate, MacHtTxFormat,
+    MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters,
+    MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot,
+    MacTriggerBasedPackets, MacTxAbortOutcome, MacTxBlockAck, MacTxBlockAckCompletion,
+    MacTxCollided, MacTxCompleted, MacTxCompletionObservation, MacTxCompletionStatus,
+    MacTxControlFrame, MacTxDescriptorCount, MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey,
+    MacTxPowerCodes, MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted,
+    MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout,
+    TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 pub use transmit_power::{
     PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,

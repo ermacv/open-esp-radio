@@ -19,8 +19,8 @@ use crate::registers::{
 /// called with -11 by `libpp.a[hal_mac_ctl.o]::hal_he_init`; complete
 /// `libnet80211.a[ieee80211_he.o]::ieee80211_add_power_cap` writes the
 /// result of `hal_get_tx_min_pwr` as the element's minimum.
-pub const MINIMUM_TX_POWER_DBM: i8 = -11;
-/// [`MINIMUM_TX_POWER_DBM`] as the word of the channel's offset holds it: the
+const MINIMUM_TX_POWER_DBM: i8 = -11;
+/// The minimum transmit power, -11 dBm, as the word of the channel's offset holds it: the
 /// signed six-bit number's low four bits and its high two. The chip's owner of
 /// that word writes them.
 pub const MINIMUM_TX_POWER_LOW: U32<4> =

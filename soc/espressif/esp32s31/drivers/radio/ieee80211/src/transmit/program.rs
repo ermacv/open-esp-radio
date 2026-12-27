@@ -16,7 +16,7 @@ use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{
     FecCoding, GuardInterval, HtChannelWidth,
 };
 use oer_ip_espressif_wifi_mac_block::{
-    MacDsssPreamble, MacHeApepLength, MacHeBssColor, MacHeDcm, MacHeMcs, MacHeRate,
+    MacDsssPreamble, MacHeApepLength, MacHeBssColor, MacHeControl, MacHeDcm, MacHeMcs, MacHeRate,
     MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs,
     MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacLegacyLength, MacLegacyRate,
     MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacMinimumMpduLength,
@@ -186,7 +186,7 @@ const SPATIAL_REUSE: MacHeSpatialReuse = MacHeSpatialReuse::code(U32::ZERO);
 /// entry of this port does.
 ///
 /// SOURCE: `HIL_OPEN_HE_CONTROL_METADATA_2026_07_30`.
-const HE_CONTROL: Option<u32> = None;
+const HE_CONTROL: Option<MacHeControl> = None;
 
 /// An HE SU PPDU's program.
 fn he(

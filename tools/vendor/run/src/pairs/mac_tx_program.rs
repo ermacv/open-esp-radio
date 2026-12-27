@@ -37,10 +37,10 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     pti::Txop,
 };
 use oer_ip_espressif_wifi_mac_block::{
-    MacAifsn, MacBackoff, MacHeApepLength, MacHeBssColor, MacHeDcm, MacHeMcs, MacHeRate,
-    MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength, MacHtMcs,
-    MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacKeyEntryIndex, MacLegacyLength,
-    MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
+    MacAifsn, MacBackoff, MacHeApepLength, MacHeBssColor, MacHeControl, MacHeDcm, MacHeMcs,
+    MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters, MacHeTxProgram, MacHtLength,
+    MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters, MacHtTxProgram, MacKeyEntryIndex,
+    MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse,
     MacMinimumMpduLength, MacTxControlFrame, MacTxDescriptorCount, MacTxKey,
     MacTxProgram as Program, MacTxProtection, MacTxPtiCount, MacTxQueueIndex, MacTxQueueSettings,
     MacTxTimeout, Pti, TxMic, TxPowerIndex, TxPsdu,
@@ -450,7 +450,9 @@ fn program(case: Case) -> Result<Program, String> {
             // The lesser of the packet's six and the coexistence's one.
             scheduler_priority: Pti::from_bits(U32::constant::<1>()),
             packet_priority: Pti::from_bits(U32::constant::<6>()),
-            priority_count: MacTxPtiCount::new(PRIORITY_COUNT.into()).ok_or("the count")?,
+            priority_count: MacTxPtiCount::from_bits(
+                U32::new(PRIORITY_COUNT.into()).map_err(|_| "the count")?,
+            ),
             aifsn: MacAifsn::slots(U8::<4>::constant::<2>()),
             backoff: MacBackoff::slots(U16::<10>::constant::<1>()),
             interface,
@@ -562,7 +564,7 @@ fn program(case: Case) -> Result<Program, String> {
                 spatial_reuse: MacHeSpatialReuse::code(U32::ZERO),
                 software_he_control: match case {
                     Case::HeWithoutControl { .. } => None,
-                    _ => Some(HE_CONTROL),
+                    _ => Some(MacHeControl(HE_CONTROL)),
                 },
                 data_power_primary,
                 data_power_alternate,
