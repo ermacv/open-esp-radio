@@ -283,7 +283,13 @@ fn row(
         let (counter, beside) = filled(cx, |cx| Ok((window(cx)?, chains(cx, from)?)))?;
         line[format!("counter 9, {key}")] = serde_json::json!(counter);
         line[format!("beside 9, {key}")] = told_of(&beside);
-        if trial.is_none_or(|trial| trial.primary) {
+        if again().is_some() {
+            stand(cx, 5)?;
+            let (counter, beside) = filled(cx, |cx| Ok((window(cx)?, chains(cx, from)?)))?;
+            line[format!("counter 5, {key}")] = serde_json::json!(counter);
+            line[format!("beside 5, {key}")] = told_of(&beside);
+            stand(cx, 9)?;
+        } else if trial.is_none_or(|trial| trial.primary) {
             stand(cx, 13)?;
             let (counter, beside) = filled(cx, |cx| Ok((window(cx)?, chains(cx, from)?)))?;
             line[format!("counter 13, {key}")] = serde_json::json!(counter);
@@ -331,6 +337,16 @@ fn loudest(line: &serde_json::Value) -> Option<i64> {
         .max()
 }
 
+/// The rows looked at again, by their numbers: the control is then the third board on 5.
+fn again() -> Option<Vec<usize>> {
+    let list = std::env::var("OER_ONLY").ok()?;
+    Some(
+        list.split(',')
+            .filter_map(|number| number.parse().ok())
+            .collect(),
+    )
+}
+
 pub(crate) fn bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut table = Table::new();
     // A session takes a part of the list, `from..to`, by its numbers.
@@ -343,10 +359,14 @@ pub(crate) fn bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let all = trials();
     let (from, to) = (of("OER_FROM", 0), of("OER_TO", all.len()).min(all.len()));
     let turns = of("OER_TURNS", 1);
+    let only = again();
     up(cx)?;
     for turn in 0..turns as u32 {
         let first = row(cx, &mut table, "reference", None, turn)?;
         for (number, trial) in all.iter().enumerate().take(to).skip(from) {
+            if only.as_ref().is_some_and(|only| !only.contains(&number)) {
+                continue;
+            }
             let name = format!("{number} {}", trial.name);
             let line = row(cx, &mut table, &name, Some(*trial), turn);
             let line = match line {
@@ -375,7 +395,7 @@ pub(crate) fn bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 )));
             }
             let whole = sound(&line);
-            if !whole || number % 5 == 4 {
+            if !whole || only.is_some() || number % 5 == 4 {
                 let reference = row(cx, &mut table, "reference", None, turn);
                 if !reference.is_ok_and(|line| sound(&line)) {
                     told(&mut table, serde_json::json!({ "anew behind": name }));
