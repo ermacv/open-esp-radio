@@ -388,7 +388,7 @@ macro_rules! __commander {
                     = Answer<'c>
                 where
                     C: 'c;
-                    async fn run(
+                async fn run(
                     self,
                     commander: &mut C,
                 ) -> $crate::serve::Ran<Answer<'_>> {

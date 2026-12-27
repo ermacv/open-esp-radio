@@ -435,8 +435,7 @@ async fn tell<R: Serve<O>, O>(
     }
 }
 
-/// What a command came to: its answer's frame and what follows the frame's write; none of a
-/// command that gave no answer.
+/// What a command came to: its answer's frame; none of a command that gave no answer.
 fn made<'f, A: crate::serve::Answer>(
     ran: Ran<A>,
     frames: &'f mut Frames,
