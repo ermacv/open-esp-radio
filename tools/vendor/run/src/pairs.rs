@@ -67,6 +67,7 @@ pub mod systimer_target;
 pub mod tsens;
 pub mod tsens_init;
 pub mod tx_ended;
+pub mod tx_errors;
 pub mod txdc_pwdet;
 pub mod txdc_search;
 
@@ -1002,6 +1003,10 @@ pub enum Paired {
     SingleEnded,
     /// The same of an aggregate.
     AggregateEnded,
+    /// `lmacProcessTxError`, what each detail of a transmission's error is, against ours.
+    TxError,
+    /// `lmacProcessTxRtsError`, the same of an RTS's error.
+    RtsError,
     /// `hal_init`, the MAC's cold start in one call, against our preparation.
     MacStart,
     /// `hal_init_tx_pwr`, the powers of the channel the MAC was moved to, against ours, which its
@@ -1046,7 +1051,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1067,6 +1072,8 @@ impl Paired {
         Self::ChainOnAir,
         Self::SingleEnded,
         Self::AggregateEnded,
+        Self::TxError,
+        Self::RtsError,
         Self::MacStart,
         Self::MovePowers,
         Self::MacStop,
@@ -1109,6 +1116,8 @@ impl Paired {
             Self::ChainOnAir => chain_taken_back::ON_AIR.name,
             Self::SingleEnded => tx_ended::SINGLE.name,
             Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.name,
+            Self::TxError => tx_errors::TX_ERROR.name,
+            Self::RtsError => tx_errors::RTS_ERROR.name,
             Self::MacStart => mac_start::PAIR.name,
             Self::MovePowers => move_powers::PAIR.name,
             Self::MacStop => mac_stop::PAIR.name,
@@ -1152,6 +1161,8 @@ impl Paired {
             Self::ChainOnAir => chain_taken_back::ON_AIR.vendor,
             Self::SingleEnded => tx_ended::SINGLE.vendor,
             Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.vendor,
+            Self::TxError => tx_errors::TX_ERROR.vendor,
+            Self::RtsError => tx_errors::RTS_ERROR.vendor,
             Self::MacStart => mac_start::PAIR.vendor,
             Self::MovePowers => move_powers::PAIR.vendor,
             Self::MacStop => mac_stop::PAIR.vendor,
@@ -1197,6 +1208,8 @@ impl Paired {
             Self::ChainOnAir => chain_taken_back::ON_AIR.standing(),
             Self::SingleEnded => tx_ended::SINGLE.standing(),
             Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.standing(),
+            Self::TxError => tx_errors::TX_ERROR.standing(),
+            Self::RtsError => tx_errors::RTS_ERROR.standing(),
             Self::MacStart => mac_start::PAIR.standing(),
             Self::MovePowers => move_powers::PAIR.standing(),
             Self::MacStop => mac_stop::PAIR.standing(),
@@ -1240,6 +1253,8 @@ impl Paired {
             Self::ChainOnAir => chain_taken_back::ON_AIR.differences.len(),
             Self::SingleEnded => tx_ended::SINGLE.differences.len(),
             Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.differences.len(),
+            Self::TxError => tx_errors::TX_ERROR.differences.len(),
+            Self::RtsError => tx_errors::RTS_ERROR.differences.len(),
             Self::MacStart => mac_start::PAIR.differences.len(),
             Self::MovePowers => move_powers::PAIR.differences.len(),
             Self::MacStop => mac_stop::PAIR.differences.len(),
@@ -1283,6 +1298,8 @@ impl Paired {
             Self::ChainOnAir => chain_taken_back::ON_AIR.start,
             Self::SingleEnded => tx_ended::SINGLE.start,
             Self::AggregateEnded => tx_ended::ENDED_AGGREGATE.start,
+            Self::TxError => tx_errors::TX_ERROR.start,
+            Self::RtsError => tx_errors::RTS_ERROR.start,
             Self::MacStart => mac_start::PAIR.start,
             Self::MovePowers => move_powers::PAIR.start,
             Self::MacStop => mac_stop::PAIR.start,
@@ -1390,6 +1407,12 @@ impl Paired {
                     format!("{case:?}")
                 })
             }
+            Self::TxError => report(&tx_errors::TX_ERROR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::RtsError => report(&tx_errors::RTS_ERROR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
             Self::MacStart => report(&mac_start::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

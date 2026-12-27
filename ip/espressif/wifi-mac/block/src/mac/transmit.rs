@@ -684,7 +684,7 @@ pub enum MacTxCompletionStatus {
 
 impl MacTxCompletionStatus {
     /// What the result word's two fields say.
-    const fn observed(
+    pub const fn observed(
         status: U32<{ primary::STATUS_WIDTH }>,
         detail: U32<{ primary::DETAIL_WIDTH }>,
     ) -> Self {

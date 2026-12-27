@@ -840,7 +840,7 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
     let snr = MacAckLevel::from_bits_model(27);
     let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::Success)
         .with_ack_level_model(snr);
-    assert_eq!(read(&tx), Read::End(EndIs::Sent));
+    assert_eq!(read(tx.status()), Read::End(EndIs::Sent));
     let end = |block_ack| {
         outcome(
             EndIs::Sent,
