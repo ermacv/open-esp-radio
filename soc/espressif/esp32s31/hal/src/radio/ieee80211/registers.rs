@@ -266,16 +266,16 @@ macro_rules! mac_blocks {
                             .expect("the part's host words"),
                         baseband_rx: WifiPhyRateOracleWifiBbBrx::host(&mut self.wifi_phy_rate_oracle_wifi_bb_brx)
                             .expect("the part's host words"),
-                    power_interrupts: MacPowerInterruptRegisters::new(
-                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::host(
-                            &mut self.power_interrupt_enable,
-                        )
-                            .expect("the part's host words"),
-                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::host(
-                            &mut self.power_interrupt_events,
-                        )
-                            .expect("the part's host words"),
-                    ),
+                        power_interrupts: MacPowerInterruptRegisters::new(
+                            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::host(
+                                &mut self.power_interrupt_enable,
+                            )
+                                .expect("the part's host words"),
+                            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::host(
+                                &mut self.power_interrupt_events,
+                            )
+                                .expect("the part's host words"),
+                        ),
                         local_time: MacLocalTime(
                             WifiMacLocalTime::host(&mut self.local_time)
                                 .expect("the part's host words"),

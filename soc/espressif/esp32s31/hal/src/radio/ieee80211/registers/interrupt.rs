@@ -107,7 +107,9 @@ fn mask_mac_power_interrupts<P: Placement>(enable: &mut WifiMacPowerInterruptEna
 
 /// The WDEVPWR interrupt bank: its enable, status and clear words.
 ///
-/// The receive port holds it; no other owner of these words exists.
+/// The MAC's registers hold it and lend it while the MAC is open
+/// ([`RadioAccess::power_interrupts`](super::RadioAccess::power_interrupts)); no other owner of these
+/// words exists.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
     enable: WifiMacPowerInterruptEnable<M::Power>,

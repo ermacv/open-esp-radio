@@ -63,7 +63,6 @@ pub struct SessionParts {
 pub struct PortParts {
     /// The receive walker's registers.
     pub(crate) walker: WifiRxDmaRegisters,
-    /// The power bank: a run of the MAC opens it.
     pub(crate) identity: Identity,
     /// The settle counter at the adopted CPU rate.
     pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,

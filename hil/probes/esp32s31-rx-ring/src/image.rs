@@ -2274,7 +2274,6 @@ fn begun<'e, 'a: 'e>(
         },
         lies,
     ) = rest.vacate();
-    // Nobody of this image opens the power bank.
     let (run, ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST, _>(
         (prepared, &powers),
         OpenMac::without_transmit,
@@ -2378,7 +2377,7 @@ fn worker<'a>(
         handles,
         place,
         seen,
-        wifi_line,
+        mut wifi_line,
         receive,
         keeper,
         question,
@@ -2387,8 +2386,6 @@ fn worker<'a>(
     } = ring;
     // What an earlier start kept is another's.
     *stored = PortStored::default();
-    // The right to the MAC's handler, which a run opens.
-    let mut wifi_line = wifi_line;
     let mut kept = Kept {
         timer: RadioTimer::new(waits, cycles),
         cycles,
