@@ -124,8 +124,10 @@ its MAC, so an edge of one halts no other:
 | Step | Takes | Gives |
 |---|---|---|
 | `Unreset::first_reset` | itself, the line that holds this block | `AtReset` |
-| `AtReset::prepared` | itself, the walker's registers lent, whose enable it clears | `Prepared` |
-| `Prepared::give_up` | itself | `Halted` |
+| `AtReset::start` | itself, the walker's registers lent, whose enable it clears | `Starting` |
+| `Starting::look` | itself | `Look`: `Ready`, or `Starting` again |
+| `Ready::configure` | itself, the walker's registers lent, what lies beside it (`Beside`), the two addresses | `Prepared` |
+| `Starting::give_up`, `Prepared::give_up` | itself | `Halted` |
 | `Prepared::open` | itself, the tuned channel's powers | `Open` |
 | `RxRing::publish_cold` | `RxRingParts`, `&mut Open` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |
