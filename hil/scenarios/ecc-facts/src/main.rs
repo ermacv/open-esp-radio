@@ -310,7 +310,7 @@ fn times(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// MEASURE: the times at each level of the clock's protection.
 fn levels(cx: &mut Cx<'_>) -> Result<(), Failure> {
     use oer_hil_services_ecc_facts::{LevelNow, SetLevel};
-    let mut words = |cx: &mut Cx<'_>, name: String, level: u8| -> Result<(), Failure> {
+    let words = |cx: &mut Cx<'_>, name: String, level: u8| -> Result<(), Failure> {
         let LevelNow { register, fused } = cx.call(SetLevel(level), ANSWER)?;
         println!("LEVEL {name}: register {register:?}, fused {fused}");
         cx.measure(
