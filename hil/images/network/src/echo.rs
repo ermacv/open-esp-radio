@@ -4,11 +4,13 @@
 use core::future::Future;
 use core::pin::Pin;
 
-use embassy_futures::select::select3;
+use embassy_futures::select::{Either, select, select3};
 use oer::network::core::{Arrival, Brand};
 use oer::network::runtime::{CountsReader, Diagnosis, Said, Stage};
 use oer_hil_services_ethernet::{Cycles, Work, Worked};
 use oer_portable_memory_hand_over::QueueNotify;
+use oer_portable_time_contracts_clock::Timer;
+use oer_portable_time_values::Duration;
 
 use crate::channel::End;
 use crate::place::{Tcp, Udp};
@@ -42,13 +44,26 @@ pub async fn datagrams<B: Brand>(udp: &mut Udp<B>) {
     }
 }
 
+/// How long a peer may do nothing while the echo waits for it: for its next text, for the
+/// acknowledgement that frees a room, or for its end. TCP does not notice a peer that is gone and
+/// owes nothing, and the image has one seat.
+pub const IDLE: Duration = Duration::from_secs(60);
+
+/// What `wait` gives, unless the peer does nothing for [`IDLE`].
+async fn soon<T>(timer: &impl Timer, wait: impl Future<Output = T>) -> Option<T> {
+    match select(wait, timer.wait_until(timer.now().saturating_add(IDLE))).await {
+        Either::First(given) => Some(given),
+        Either::Second(()) => None,
+    }
+}
+
 /// Send each stream back as it comes, one connection after another, until the
-/// network ends.
-pub async fn streams<B: Brand>(tcp: &mut Tcp<B>) {
+/// network ends. A connection whose peer is idle too long is let go, which resets it.
+pub async fn streams<B: Brand>(tcp: &mut Tcp<B>, timer: &impl Timer) {
     while let Ok(mut connection) = tcp.accept().await {
         let (mut writer, mut reader) = connection.halves();
-        while let Said::Text(text) = reader.received().await {
-            let Ok(mut room) = writer.reserve().await else {
+        while let Some(Said::Text(text)) = soon(timer, reader.received()).await {
+            let Some(Ok(mut room)) = soon(timer, writer.reserve()).await else {
                 break;
             };
             // A text lies in a block, and the room is one as large.
@@ -58,7 +73,7 @@ pub async fn streams<B: Brand>(tcp: &mut Tcp<B>) {
         }
         writer.finish();
         // Its peer has all of it once the connection ended by itself.
-        while let Said::Text(_) | Said::Finished = reader.received().await {}
+        while let Some(Said::Text(_) | Said::Finished) = soon(timer, reader.received()).await {}
     }
 }
 

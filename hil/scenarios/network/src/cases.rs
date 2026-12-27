@@ -4,8 +4,8 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_core::{
-    Arrival, Brand, ClosedWindow, Coalesce, ConnectionOptions, Ending, Progress, Read, Remote,
-    SocketId, WindowBlocks,
+    Arrival, Brand, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, Ending, Progress,
+    Read, Remote, SocketId, WindowBlocks,
 };
 use oer_protocols_network_wire::icmp::{Echo, IcmpCode, MessageType};
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Fields, Ipv4Header};
@@ -22,6 +22,8 @@ const PORT: u16 = 40_000;
 /// Long enough for a lease and its questions; a round trip takes some
 /// milliseconds.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Longer than an acknowledgement waits (RFC 9293, 3.8.6.3: less than half a second).
+const ACKNOWLEDGED: Duration = Duration::from_millis(500);
 
 /// `length` octets that differ, and from one `salt` to another.
 fn octets(length: usize, salt: usize) -> Vec<u8> {
@@ -221,19 +223,7 @@ impl<D: Device> Case<D> for Stream {
         let _answers = echoes(host, &socket, &[(8, 1)])?;
         let sent = octets(self.octets, 0);
         let begun = host.now();
-        let options = ConnectionOptions {
-            dscp: BEST_EFFORT,
-            coalesce: Coalesce::Never,
-            user_timeout: PATIENCE,
-            closed_window: ClosedWindow::Forever,
-        };
-        const OURS: WindowBlocks = match WindowBlocks::new(WINDOW) {
-            Some(window) => window,
-            None => panic!("a window has a block"),
-        };
-        let Ok(connection) = host.net.connect(begun, ECHO, options, OURS) else {
-            return Err(host.broke("the host has no connection".to_owned()));
-        };
+        let connection = opened(host)?;
         let mut stream = Echoed {
             sent: &sent,
             written: 0,
@@ -253,6 +243,56 @@ impl<D: Device> Case<D> for Stream {
         // Its place in the host's core goes with the core.
         drop(host.net.take_end(connection));
         Ok(host.now().saturating_duration_since(begun))
+    }
+}
+
+/// Open a connection to the echo of streams.
+fn opened<'s, B: Brand + 's, D: Device>(
+    host: &mut Host<'_, 's, B, D>,
+) -> Result<ConnectionId<B>, D::Failure> {
+    let now = host.now();
+    let options = ConnectionOptions {
+        dscp: BEST_EFFORT,
+        coalesce: Coalesce::Never,
+        user_timeout: PATIENCE,
+        closed_window: ClosedWindow::Forever,
+    };
+    const OURS: WindowBlocks = match WindowBlocks::new(WINDOW) {
+        Some(window) => window,
+        None => panic!("a window has a block"),
+    };
+    host.net
+        .connect(now, ECHO, options, OURS)
+        .map_err(|_| host.broke("the host has no connection".to_owned()))
+}
+
+/// A host opens a stream, has a little of it back, acknowledges that, and is gone without a word.
+pub struct Vanishes;
+
+impl<D: Device> Case<D> for Vanishes {
+    type Measured = ();
+
+    fn run<'s, B: Brand + 's>(&self, host: &mut Host<'_, 's, B, D>) -> Result<(), D::Failure> {
+        let socket = echo_socket(host)?;
+        let _answers = echoes(host, &socket, &[(8, 1)])?;
+        let sent = octets(16, 0);
+        let connection = opened(host)?;
+        let mut stream = Echoed {
+            sent: &sent,
+            written: 0,
+            read: 0,
+            // Its end is never said.
+            half: Half::Finished,
+        };
+        host.until("a little of a stream", PATIENCE, |host, now| {
+            let ended = stream.step(host, now, &connection);
+            (ended.is_some() || stream.read == sent.len()).then_some(())
+        })?;
+        // It acknowledges what it has, so the device waits for nothing that TCP would miss.
+        let told = host.now().saturating_add(ACKNOWLEDGED);
+        host.until("time to acknowledge", PATIENCE, |_, now| {
+            (now >= told).then_some(())
+        })
     }
 }
 
@@ -279,7 +319,7 @@ impl Echoed<'_> {
         &mut self,
         host: &mut Host<'_, 's, B, D>,
         now: Instant,
-        connection: &oer_protocols_network_core::ConnectionId<B>,
+        connection: &ConnectionId<B>,
     ) -> Option<Result<Ending, String>> {
         while let Ok(Read::Text(text)) = host.net.read(connection) {
             let came = text.octets();
@@ -313,7 +353,7 @@ impl Echoed<'_> {
         &mut self,
         host: &mut Host<'_, 's, B, D>,
         now: Instant,
-        connection: &oer_protocols_network_core::ConnectionId<B>,
+        connection: &ConnectionId<B>,
     ) {
         while let Some(left) = self
             .sent

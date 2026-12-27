@@ -11,8 +11,8 @@ use std::vec::Vec;
 
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::{Reading, ReadingClock, Said};
-use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream};
-use oer_hil_scenarios_network::{Case, Device, ON_THE_WAY, with_host};
+use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream, Vanishes};
+use oer_hil_scenarios_network::{Case, Device, ON_THE_WAY, with_host, with_host_of};
 use oer_hil_services_ethernet::{
     Carrier, Commander as _, Frames, Give, Given, Observer as _, Part, Work, Worked,
 };
@@ -139,12 +139,12 @@ type Tcp = crate::place::Tcp<ImageNetwork<Test<ThisImage>>>;
 
 /// Run `test` with the image's composition.
 fn in_memory<R>(test: impl FnOnce(&mut InMemory<'_>) -> R) -> R {
-    in_memory_with(echo::streams, test)
+    in_memory_with(async |tcp, clock| echo::streams(tcp, clock).await, test)
 }
 
 /// Run `test` with the image's composition, and `streams` for its echo of streams.
 fn in_memory_with<R>(
-    streams: impl AsyncFnOnce(&mut Tcp),
+    streams: impl AsyncFnOnce(&mut Tcp, &'static VirtualClock),
     test: impl FnOnce(&mut InMemory<'_>) -> R,
 ) -> R {
     let wire: &'static mut Cable = Box::leak(Box::new(Cable::empty()));
@@ -178,7 +178,7 @@ fn in_memory_with<R>(
     let echoes = pin!(async move {
         echo::until_the_network_ends(
             pin!(echo::datagrams(&mut udp)),
-            pin!(streams(&mut tcp)),
+            pin!(streams(&mut tcp, clock)),
             pin!(echo::work(asked, counts)),
         )
         .await;
@@ -245,7 +245,7 @@ fn the_image_keeps_a_burst() {
 /// The scenario tells a wrong octet from a right one.
 #[test]
 fn a_stream_that_comes_back_otherwise_fails_the_case() {
-    let wrong = async |tcp: &mut Tcp| {
+    let wrong = async |tcp: &mut Tcp, _: &'static VirtualClock| {
         let mut connection = tcp.accept().await.unwrap();
         let (mut writer, mut reader) = connection.halves();
         while let Said::Text(text) = reader.received().await {
@@ -284,6 +284,28 @@ fn the_image_takes_one_host_after_another() {
             image.open();
             with_host(image, &Stream { octets: 5000 }).unwrap();
         }
+    });
+}
+
+/// A host that is gone without a word keeps the one seat for as long as it may be idle, and the
+/// next has it then.
+#[test]
+fn a_host_that_vanished_leaves_its_seat_to_the_next() {
+    in_memory(|image| {
+        with_host(image, &Leases).unwrap();
+        image.open();
+        // Another port than the next one's, whose first segment would end the connection.
+        with_host_of([1, 2], image, &Vanishes).unwrap();
+        // Nothing of ours is on its way to it, so TCP has nothing to miss.
+        let most = echo::IDLE.checked_sub(Duration::from_secs(25)).unwrap();
+        image.clock.advance(most).unwrap();
+        image.run();
+        image.open();
+        with_host(image, &Stream { octets: 5000 }).unwrap_err();
+        image.clock.advance(Duration::from_secs(25)).unwrap();
+        image.run();
+        image.open();
+        with_host(image, &Stream { octets: 5000 }).unwrap();
     });
 }
 

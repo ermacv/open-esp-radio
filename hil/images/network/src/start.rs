@@ -88,7 +88,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 counts,
             } = ends;
             pinned!(datagrams = echo::datagrams(&mut udp));
-            pinned!(streams = echo::streams(&mut tcp));
+            pinned!(streams = echo::streams(&mut tcp, &timer));
             pinned!(work = echo::work(asked.here(), counts));
             echo::until_the_network_ends(datagrams, streams, work).await;
         }
