@@ -6,7 +6,6 @@
 #![expect(clippy::cast_possible_truncation, reason = "the Wi-Fi MAC as a unit")]
 #![expect(clippy::cast_possible_wrap, reason = "the Wi-Fi MAC as a unit")]
 #![expect(clippy::cast_sign_loss, reason = "the Wi-Fi MAC as a unit")]
-#![expect(clippy::let_underscore_must_use, reason = "the Wi-Fi MAC as a unit")]
 #![no_std]
 // A forgotten owner never releases what it holds, such as a modem clock lease,
 // so radio ownership must end in `Drop`.
