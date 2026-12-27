@@ -1,6 +1,7 @@
 //! A station alone.
 
 use core::mem::MaybeUninit;
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_hil_services_wifi_port::{Interface, Protection, Refusal};
 use oer_portable_memory_placement::Occupied;
@@ -39,8 +40,8 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfStation<
 >;
 
 /// The board's address towards its peer.
-pub(crate) const fn own(identity: &Identity, _at: u8) -> [u8; 6] {
-    identity.station.get().octets()
+pub(crate) const fn own(identity: &Identity, _at: u8) -> IndividualAddress {
+    identity.station
 }
 
 /// The engine in its room, with its places for MSDUs in fragments.

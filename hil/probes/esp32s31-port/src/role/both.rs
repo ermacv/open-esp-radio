@@ -2,6 +2,7 @@
 //! station's access point, and its clients come behind it.
 
 use core::mem::MaybeUninit;
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_hil_services_wifi_port::{Interface, Join, Refusal, Renew};
 use oer_portable_memory_placement::Occupied;
@@ -53,10 +54,10 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfBoth<
 >;
 
 /// The board's address towards peer `at`.
-pub(crate) const fn own(identity: &Identity, at: u8) -> [u8; 6] {
+pub(crate) const fn own(identity: &Identity, at: u8) -> IndividualAddress {
     match at {
-        0 => identity.station.get().octets(),
-        _ => identity.ap.get().octets(),
+        0 => identity.station,
+        _ => identity.ap,
     }
 }
 

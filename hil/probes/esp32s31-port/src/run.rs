@@ -785,7 +785,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     async fn agrees(&mut self, at: u8, timer: &RadioTimer<'_>) -> Result<Agreed, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
-        let own = role::own(&self.identity, at);
+        let own = role::own(&self.identity, at).get().octets();
         let peer = self
             .ends
             .net
