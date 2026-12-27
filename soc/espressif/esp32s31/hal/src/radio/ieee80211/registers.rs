@@ -259,6 +259,11 @@ pub struct RadioAccess<M: MacPlacement = Chip, S = Open<<M as MacPlacement>::Mac
 }
 
 impl<M: MacPlacement, S> RadioAccess<M, S> {
+    /// Measure branch: the power domain's words.
+    pub fn power_words_modelled(&mut self) -> &mut WifiPowerWords<M::Power> {
+        &mut self.power
+    }
+
     /// The same registers with the MAC in the state `into` brings it to.
     pub(crate) fn bring<T>(self, into: impl FnOnce(S) -> T) -> RadioAccess<M, T> {
         let (mac, beside) = self.part();

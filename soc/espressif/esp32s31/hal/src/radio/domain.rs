@@ -172,6 +172,13 @@ impl<P: RadioPlacement> RadioDomain<P> {
         );
     }
 
+    /// Measure branch: the words of others in the MAC's block, behind its reset.
+    pub fn foreign_modelled(&mut self, width: crate::radio::phy::frequency::PhyChannelWidth) {
+        self.state_mut()
+            .registers
+            .write_back_wifi_mac_foreign_words(width);
+    }
+
     /// Wi-Fi's modem clock module held (`modem_clock_module_enable(PERIPH_WIFI_MODULE)`), and with
     /// it the modem's register bus open. A hold of what is held already writes nothing.
     pub(crate) fn wifi_clocked(&mut self) -> WifiClocked<'_, P> {

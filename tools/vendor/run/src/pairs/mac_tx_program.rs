@@ -98,7 +98,7 @@ pub enum Case {
 
 /// The pair's cases: HE's twice, so that the same steps show that nothing uses
 /// the unwritten octets.
-const CASES: [Case; 11] = [
+pub const CASES: [Case; 11] = [
     Case::NonHt(Answer::Ack),
     Case::NonHt(Answer::None),
     Case::NonHt(Answer::BlockAck),
@@ -137,6 +137,22 @@ const fn powers(rate: u32, first: [u8; 2], second: [u8; 2]) -> Datum {
     }
 }
 
+/// The vendor's data.
+pub const DATA: &[Datum] = &[
+    powers(8, [0; 2], CONTROL_POWER),
+    powers(12, NON_HT_POWER, [0; 2]),
+    powers(20, [0; 2], HT_POWER),
+    powers(22, [0; 2], HE_POWER),
+    // The vendor's certification switch: zero asks for LDPC in HE. The ROM starts
+    // it as one, for BCC (its data at 0x2f07fc50), and the certification's call
+    // alone writes it.
+    Datum {
+        object: "esp_wifi_cert_tx_bcc",
+        offset: Offset::new(0),
+        value: 0,
+    },
+];
+
 /// The pair.
 pub const PAIR: Pair<Case> = Pair {
     name: "mac-tx-program",
@@ -150,20 +166,7 @@ pub const PAIR: Pair<Case> = Pair {
         left: |_| Vec::new(),
     }),
     pointers: &OPERATING_SYSTEM,
-    data: &[
-        powers(8, [0; 2], CONTROL_POWER),
-        powers(12, NON_HT_POWER, [0; 2]),
-        powers(20, [0; 2], HT_POWER),
-        powers(22, [0; 2], HE_POWER),
-        // The vendor's certification switch: zero asks for LDPC in HE. The ROM starts
-        // it as one, for BCC (its data at 0x2f07fc50), and the certification's call
-        // alone writes it.
-        Datum {
-            object: "esp_wifi_cert_tx_bcc",
-            offset: Offset::new(0),
-            value: 0,
-        },
-    ],
+    data: DATA,
     stack: |case| match case {
         Case::NonHt(_) | Case::Beacon | Case::Ht | Case::HtAlone | Case::HtUnderRts => {
             Unwritten::Refused
@@ -198,14 +201,14 @@ pub const BEACON: Pair<Case> = Pair {
 /// Where the vendor's structures lie: the queue's, the frame's, its flags, its
 /// peer, the table of TXOPs, the DMA descriptor and the buffer it points to. The
 /// descriptor's low twenty bits are [`HEAD`]'s, which CONTROL takes.
-const QUEUE: Address<Space> = Address::new(0xfffd_0000);
-const FRAME: Address<Space> = Address::new(0xfffd_1000);
-const FLAGS: Address<Space> = Address::new(0xfffd_2000);
+pub const QUEUE: Address<Space> = Address::new(0xfffd_0000);
+pub const FRAME: Address<Space> = Address::new(0xfffd_1000);
+pub const FLAGS: Address<Space> = Address::new(0xfffd_2000);
 const PEER: Address<Space> = Address::new(0xfffd_3000);
-const TXOPS: Address<Space> = Address::new(0xfffd_4000);
+pub const TXOPS: Address<Space> = Address::new(0xfffd_4000);
 const BUFFER: Address<Space> = Address::new(0xfffd_5000);
 const DESCRIPTOR: Address<Space> = Address::new(0xffe1_2344);
-const HEAD: u32 = 0x2f01_2344;
+pub const HEAD: u32 = 0x2f01_2344;
 /// The firmware's configuration, which the vendor reads through a pointer that the
 /// installation leaves at zero.
 const CONFIGURATION: Address<Space> = Address::new(0);
@@ -373,7 +376,7 @@ const HE_CONTROL: u32 = 0x1234_5678;
 /// - the last descriptor's end of a frame, bit 30 of its first word;
 /// - the configuration's: how many traffic identifiers an answer to a Trigger may
 ///   hold, at +92.
-fn given(case: Case) -> Vec<Segment> {
+pub fn given(case: Case) -> Vec<Segment> {
     let frame = case.frame();
     let [low, high, ..] = AGGREGATE_OCTETS.to_le_bytes();
     let mut segments = operating_system();
@@ -443,7 +446,7 @@ const ONE: TxPsdu<2304> = TxPsdu::of(Length::<2304>::constant::<287>(), TxMic::N
 
 /// Ours for `case`. The queue's timeout and its contention are other procedures'
 /// on both sides, and ours leaves a protection to the start (3 of [`expected`]).
-fn program(case: Case) -> Result<Program, String> {
+pub fn program(case: Case) -> Result<Program, String> {
     let queue = |interface| {
         Ok::<_, String>(MacTxQueueSettings {
             timeout: MacTxTimeout::time_units(U16::<11>::constant::<1>()),
@@ -693,7 +696,7 @@ fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
 ///
 /// Of the first, two reads and no other: a third would stay expected, and the pair
 /// parts. Of the second, the eleven steps in their order, or none.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+pub fn expected(vendor: &[Step]) -> Vec<Step> {
     let at = |step: &Step, place: (Offset, Direction)| {
         matches!(step, Step::Access(access)
             if access.region == regions::wifi_mac::REGION && (access.offset, access.direction) == place)

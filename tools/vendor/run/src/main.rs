@@ -24,6 +24,7 @@ mod pbus_clear;
 mod procedures;
 mod registration;
 mod report;
+mod seven;
 mod standing;
 mod table;
 mod time;
@@ -139,6 +140,8 @@ enum Command {
     /// The pinned artifacts the comparisons read, one id a line (for
     /// `cargo pins fetch --chip esp32s31`).
     Pins,
+    /// The seven groups of 752/18, over words of zeros and of ones.
+    Seven,
     /// A pair, or every pair: the vendor's function against ours from a
     /// stated start, each case read at the bus's level with its time, and
     /// whether both ended well and ours is what the pair's expectation
@@ -376,6 +379,29 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::he_packet_padding::PAIR.vendor,
                 pairs::he_rts_threshold::PAIR.vendor,
                 pairs::he_rts_threshold::FILLS,
+                "hal_he_bssid_init",
+                "hal_mac_color_clr_bitmap",
+                "hal_he_set_default_pe",
+                "hal_he_set_co_hosted_bss",
+                "hal_he_disable_rts_threshold",
+                "hal_he_set_ersu",
+                "hal_he_set_mmss_and_aid",
+                "hal_he_bsr_init",
+                "hal_mac_tx_config_timeout",
+                "hal_mac_txq_enable",
+                "mac_rxbuf_init",
+                "hal_mac_rx_set_base",
+                "hal_mac_rx_enable",
+                "hal_mac_rx_disable",
+                "hal_mac_rx_set_dscr_reload",
+                "hal_mac_rx_is_dscr_reload",
+                "ic_set_mac",
+                "ic_set_bssid",
+                "hal_agreement_add_extra_softap_rx_ba",
+                "hal_agreement_del_extra_softap_rx_ba",
+                "hal_mac_tsf_reset",
+                "hal_he_init",
+                "mac_txrx_init",
             ][..],
             "target/vendor-run/mac",
             link::Missing::AtZero,
@@ -744,6 +770,11 @@ fn run(cli: &Cli) -> Result<(String, u8), String> {
             ),
             0,
         )),
+        Command::Seven => {
+            let checkout = Checkout::discover("vendor-run").map_err(|error| error.to_string())?;
+            let (image, pins) = linked(&checkout.root, Library::Mac)?;
+            seven::run(&image).map(|(text, code)| (format!("{pins}{text}"), code))
+        }
         Command::Pair { pair } => pair_reports(cli.root.as_deref(), *pair),
     }
 }

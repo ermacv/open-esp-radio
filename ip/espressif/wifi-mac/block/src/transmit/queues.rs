@@ -118,6 +118,27 @@ impl<M: DmaWindow, P: Reaches<M>> TxQueues<'_, P, M> {
             .start_chain_mac_tx(queue, installation.head(head), program);
     }
 
+    /// Measure branch: the start of a chain whose head a test gives.
+    pub fn start_modelled(
+        &mut self,
+        queue: MacTxQueueIndex,
+        head: oer_portable_memory_dma::DmaRef<crate::registers::layouts::WifiTxDmaDescriptor<M>>,
+        program: MacTxProgram,
+    ) {
+        self.mac.start_chain_mac_tx(queue, head, program);
+    }
+    /// Measure branch: a queue's timeout alone.
+    pub fn timeout_modelled(&mut self, queue: MacTxQueueIndex, timeout: u32) {
+        self.mac.write_mac_tx_timeout(
+            queue,
+            oer_portable_values_bounded::bits::U32::new(timeout).expect("twelve bits"),
+        );
+    }
+    /// Measure branch: ENABLE and VALID alone.
+    pub fn publish_modelled(&mut self, queue: MacTxQueueIndex) {
+        self.mac.publish_modelled::<M>(queue);
+    }
+
     /// What ended on the queues, each of the MAC's two words read once.
     pub fn tx_ends(&self) -> MacTxEnds {
         self.mac.mac_tx_ends()

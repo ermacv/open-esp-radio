@@ -49,7 +49,7 @@ pub const PAIR: Pair<Idle> = Pair {
 };
 
 /// The models: no device answers for the MAC, whose words are as written.
-pub(super) fn models<C>(_case: C) -> Devices {
+pub fn models<C>(_case: C) -> Devices {
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,

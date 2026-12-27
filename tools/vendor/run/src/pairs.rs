@@ -505,7 +505,7 @@ const STATE_BYTES: usize = 64;
 ///
 /// The image names no such object in its data, or its memory cannot be
 /// placed again.
-fn stored(mut image: Image, name: &str, offset: Offset, value: u32) -> Result<Image, String> {
+pub fn stored(mut image: Image, name: &str, offset: Offset, value: u32) -> Result<Image, String> {
     let word = image
         .object(name)
         .and_then(|object| object.checked_add(offset))
@@ -599,7 +599,7 @@ const STRUCTURE_BYTES: usize = 256;
 
 /// A structure at `base`, zero but each of `written`, an offset and its
 /// octets.
-fn structure(base: Address<Space>, written: &[(usize, &[u8])]) -> Segment {
+pub fn structure(base: Address<Space>, written: &[(usize, &[u8])]) -> Segment {
     let mut bytes = vec![0; STRUCTURE_BYTES];
     for &(offset, octets) in written {
         for (to, from) in bytes.iter_mut().skip(offset).zip(octets) {

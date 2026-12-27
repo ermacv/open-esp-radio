@@ -62,7 +62,7 @@ const STATION: [u8; 6] = [0x02, 0x11, 0x22, 0x33, 0x44, 0x55];
 const ACCESS_POINT: [u8; 6] = [0x02, 0x66, 0x77, 0x88, 0x99, 0xaa];
 
 /// The pointers of the library's data to what [`operating_system`] gives.
-pub(super) const OPERATING_SYSTEM: [(&str, Pointee); 2] = [
+pub const OPERATING_SYSTEM: [(&str, Pointee); 2] = [
     ("g_osi_funcs_p", Pointee::Given(TABLE)),
     ("ptr_beacon_offset_funcs", Pointee::Given(EMPTY)),
 ];
@@ -205,7 +205,7 @@ const CALLED: [(usize, Member); 5] = [
 ];
 
 /// The structures: the table, the members' code, and the two memories.
-pub(super) fn operating_system() -> Vec<Segment> {
+pub fn operating_system() -> Vec<Segment> {
     let mut table = vec![0_u8; TABLE_BYTES];
     for (offset, member) in CALLED {
         if let Some(word) = table.get_mut(offset..offset.saturating_add(4)) {

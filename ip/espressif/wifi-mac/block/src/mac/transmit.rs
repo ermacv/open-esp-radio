@@ -1002,7 +1002,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete hal_mac_tx_config_timeout. This precedes every
     /// vector write in the recovered libpp[lmac.o]::lmacSetTxFrame parent.
-    fn write_mac_tx_timeout(
+    pub(crate) fn write_mac_tx_timeout(
         &mut self,
         queue: MacTxQueueIndex,
         timeout: U32<{ crate::registers::config::TIMEOUT_WIDTH }>,
@@ -1726,6 +1726,12 @@ impl<P: Placement> Mac<P> {
     /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`. No old event of the queue is cleared: in this
     /// order the first chain of each queue behind the MAC's start had its own end
     /// (`HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227`).
+    pub(crate) fn publish_modelled<M: DmaWindow>(&mut self, queue: MacTxQueueIndex)
+    where
+        P: Reaches<M>,
+    {
+        queue::publish_queue::<M, P>(&mut self.words, queue);
+    }
     pub(crate) fn start_chain_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,

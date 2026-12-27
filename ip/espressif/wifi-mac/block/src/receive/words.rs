@@ -72,6 +72,26 @@ const fn offset(address: usize) -> AddressLow {
 }
 
 impl<P: Placement> ReceiveWalker<P> {
+    /// Measure branch: the walker's operations, by number.
+    pub fn modelled<M: DmaWindow>(&mut self, which: u8, head: DmaRef<WifiRxDmaDescriptor<M>>)
+    where
+        P: Reaches<M>,
+    {
+        match which {
+            0 => {
+                self.initialize_mac_rx_buffer_prefix::<M>();
+                self.write_mac_rx_descriptor_base(head);
+            }
+            1 => self.write_mac_rx_descriptor_base(head),
+            2 => self.publish_mac_rx_walker_enable(),
+            3 => self.request_mac_rx_descriptor_reload(),
+            4 => {
+                let _ = self.mac_rx_reload_pending();
+            }
+            _ => self.clear_mac_rx_walker_enable(),
+        }
+    }
+
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
     pub(super) fn order_device_accesses(&mut self) {
         self.0.order(Fence::All);
