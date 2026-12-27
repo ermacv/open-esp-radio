@@ -248,7 +248,7 @@ impl Case {
     /// The queue that the vendor gives the frame. A beacon has the TID 7, whose queue is voice's.
     ///
     /// SOURCE: complete `libnet80211[ieee80211_output.o]::ieee80211_set_tx_desc` +0x96..0xa6 and
-    /// `ieee80211_beacon_alloc` +0x260 on `pin:esp32s31/libnet80211`.
+    /// `libnet80211[ieee80211_output.o]::ieee80211_beacon_alloc` +0x260 on `pin:esp32s31/libnet80211`.
     const fn vendor_queue(self) -> MacTxQueueIndex {
         match self {
             Self::Beacon => MacTxQueueIndex::Zero,

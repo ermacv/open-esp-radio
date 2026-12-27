@@ -107,11 +107,14 @@ pub const CONTENDER_QUEUES: ByContender<Index<TX_QUEUES>> = ByContender {
         video: Index::constant::<1>(),
         voice: Index::constant::<0>(),
     },
-    // A queue of its own, so that a beacon waits for no chain of voice's in it; the vendor gives it
-    // voice's (complete `libnet80211.a[ieee80211_output.o]::ieee80211_set_tx_desc` +0x96..0xa6, for
-    // the TID 7 of `ieee80211_beacon_alloc` +0x260). A tie it loses to every category, and goes
-    // again behind that exchange. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227,
+    // A queue of its own, so that a beacon waits for no chain of voice's in it. A tie it loses to
+    // every category, and goes again behind that exchange. SOURCE:
+    // HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227, HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227,
     // HW_WIFIMAC_TX_TIE_OF_TWO_QUEUES_20261225.
+    //
+    // The vendor gives it voice's queue. SOURCE(esp32s31): complete
+    // `libnet80211.a[ieee80211_output.o]::ieee80211_set_tx_desc` +0x96..0xa6 gives a beacon, whose
+    // TID is 7 (`ieee80211_beacon_alloc` +0x260), the first access category's queue.
     beacon: Index::constant::<4>(),
 };
 

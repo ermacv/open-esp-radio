@@ -1705,7 +1705,9 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): the recovered `libpp[lmac.o]::lmacSetTxFrame` parent's order
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
     /// protection writes), then the publication prefix of
-    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`.
+    /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`. No old event of the queue is cleared: in this
+    /// order the first chain of each queue behind the MAC's start had its own end
+    /// (`HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227`).
     pub(crate) fn start_chain_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
