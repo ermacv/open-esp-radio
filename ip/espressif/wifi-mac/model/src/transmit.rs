@@ -129,8 +129,8 @@ struct Queue {
     captured: Cell<Option<Captured>>,
 }
 
-/// The MAC's five transmit queues that a chain of ours goes on,, routed by `WIFI_MAC`, over `rest`, the
-/// answers of every other region.
+/// The MAC's five transmit queues that a chain of ours goes on, routed by `WIFI_MAC`, over `rest`,
+/// the answers of every other region.
 #[derive(Debug)]
 pub struct MacTransmitQueues<A> {
     /// By their banks.
