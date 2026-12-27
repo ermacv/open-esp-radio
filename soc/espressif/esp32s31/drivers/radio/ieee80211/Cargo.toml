@@ -34,7 +34,7 @@ oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/reg
 oer-protocols-ieee802-wire = { path = "../../../../../../protocols/ieee802/wire" }
 
 [dev-dependencies]
-oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model" }
+oer-ip-espressif-wifi-mac-model = { path = "../../../../../../ip/espressif/wifi-mac/model", features = ["test-support"] }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../testing/models" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac", features = ["test-support"] }
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal", features = ["test-support"] }
@@ -43,6 +43,7 @@ oer-protocols-ieee80211-core-upper-mac = { path = "../../../../../../protocols/i
 oer-protocols-ieee80211-testing-conformance = { path = "../../../../../../protocols/ieee80211/testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../../../../../../protocols/ieee80211/testing/model" }
 oer-protocols-radio-contracts-installation = { path = "../../../../../../protocols/radio/contracts/installation" }
+oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma", features = ["test-support"] }
 oer-portable-time-model = { path = "../../../../../../portable/time/model" }
 oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../../../portable/machine/model" }

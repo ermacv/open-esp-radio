@@ -1,5 +1,6 @@
-//! Three devices of the MAC as the tests drive them: its receive walker, here, its four transmit
-//! queues ([`transmit`]), and its activity ([`activity`]).
+//! The devices of the MAC as the tests drive them: its receive walker, here over a list of its own and
+//! in `walker` over the memory of a ring; its four transmit queues ([`transmit`]); and its activity
+//! ([`activity`]).
 //!
 //! A walker that follows links, built from the recorded facts, behind the
 //! [`Port`] the order is written against. Nothing here is a script of cursor
@@ -34,6 +35,8 @@
 
 pub mod activity;
 pub mod transmit;
+#[cfg(any(test, feature = "test-support"))]
+pub mod walker;
 
 use std::{cell::RefCell, collections::BTreeSet, vec::Vec};
 

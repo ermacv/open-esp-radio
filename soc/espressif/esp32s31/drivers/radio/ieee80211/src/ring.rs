@@ -7,6 +7,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{
 };
 use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
@@ -50,19 +51,17 @@ pub struct HalRing<
     const BYTES: usize,
     const N: usize,
     K: 'static,
+    C = CycleCounter,
 > {
     ring: Occupied<'static, RxRing<B, BYTES, N, K>>,
-    cycles: CycleCounter,
+    cycles: C,
 }
 
-impl<B: Brand<Window = DmaWindow> + 'static, const BYTES: usize, const N: usize, K: 'static>
-    HalRing<B, BYTES, N, K>
+impl<B: Brand<Window = DmaWindow> + 'static, const BYTES: usize, const N: usize, K: 'static, C>
+    HalRing<B, BYTES, N, K, C>
 {
     /// The ring in its place, with its settle counter.
-    pub const fn new(
-        ring: Occupied<'static, RxRing<B, BYTES, N, K>>,
-        cycles: CycleCounter,
-    ) -> Self {
+    pub const fn new(ring: Occupied<'static, RxRing<B, BYTES, N, K>>, cycles: C) -> Self {
         Self { ring, cycles }
     }
 
@@ -78,10 +77,11 @@ impl<B: Brand<Window = DmaWindow> + 'static, const BYTES: usize, const N: usize,
     }
 }
 
-impl<B, const BYTES: usize, const N: usize, K> KeeperRing for HalRing<B, BYTES, N, K>
+impl<B, const BYTES: usize, const N: usize, K, C> KeeperRing for HalRing<B, BYTES, N, K, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
     K: Walker<DmaWindow> + 'static,
+    C: SettleCounter + Copy,
 {
     type Enabled = WalkerEnabled<K::Placement>;
     type Edge = WalkerEdge<K::Placement>;
@@ -124,13 +124,14 @@ pub struct RingRest<
     const BYTES: usize,
     const N: usize,
     M: MacPlacement + 'static,
+    C = CycleCounter,
 > {
     /// Its parts.
     pub parts: Occupied<'static, Parts<B, BYTES, N, M>>,
     /// Its place while it is published.
     pub place: &'static mut MaybeUninit<Ring<B, BYTES, N, M>>,
     /// What its doorbell's settles count on.
-    pub cycles: CycleCounter,
+    pub cycles: C,
 }
 
 /// The HAL's ring as a port publishes and releases it: beside it the empty place of its parts.
@@ -139,15 +140,17 @@ pub struct OwnRing<
     const BYTES: usize,
     const N: usize,
     M: MacPlacement + 'static,
+    C = CycleCounter,
 > {
-    ring: HalRing<B, BYTES, N, WifiRxDmaRegisters<M>>,
+    ring: HalRing<B, BYTES, N, WifiRxDmaRegisters<M>, C>,
     parts: &'static mut MaybeUninit<Parts<B, BYTES, N, M>>,
 }
 
-impl<B, const BYTES: usize, const N: usize, M> KeeperRing for OwnRing<B, BYTES, N, M>
+impl<B, const BYTES: usize, const N: usize, M, C> KeeperRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
     M: MacPlacement + 'static,
+    C: SettleCounter + Copy,
 {
     type Enabled = Enabled<M>;
     type Edge = WalkerEdge<M::Mac>;
@@ -169,13 +172,14 @@ where
     }
 }
 
-impl<B, const BYTES: usize, const N: usize, M> PublishedRing for OwnRing<B, BYTES, N, M>
+impl<B, const BYTES: usize, const N: usize, M, C> PublishedRing for OwnRing<B, BYTES, N, M, C>
 where
     B: Brand<Window = DmaWindow> + 'static,
     M: MacPlacement + 'static,
+    C: SettleCounter + Copy,
 {
     type Mac = M;
-    type Rest = RingRest<B, BYTES, N, M>;
+    type Rest = RingRest<B, BYTES, N, M, C>;
 
     fn walker(rest: &mut Self::Rest) -> &mut WifiRxDmaRegisters<M> {
         &mut rest.parts.walker

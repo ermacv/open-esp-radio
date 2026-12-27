@@ -211,7 +211,9 @@ is quiet, nor that the order of memory suffices on the chip. That the MAC lets a
 stand's records above show; of the order of memory there is no record.
 
 The tests run the installation over its memory alone. The queues as a device
-(`oer-ip-espressif-wifi-mac-model`'s `transmit`) are under the tests of the port's driver.
+(`oer-ip-espressif-wifi-mac-model`'s `transmit`) are under the tests of the port's driver, and so is
+the receive walker (its `walker`), which follows the descriptors of the driver's own ring and writes
+into the buffers that are lent to it.
 
 ## A queue's identity
 
