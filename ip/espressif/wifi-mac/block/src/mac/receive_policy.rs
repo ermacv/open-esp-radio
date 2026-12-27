@@ -56,11 +56,11 @@ pub enum ReceivePolicy {
     },
     /// The access point's, whose address is its BSSID.
     AccessPoint { address: MacAddress },
-    /// The station receives nothing. The access point's policy and both addresses
-    /// stay.
+    /// The station receives nothing and has no BSSID. The access point's policy and
+    /// both addresses stay.
     StationDisabled,
-    /// The access point receives nothing. The station's policy and both addresses
-    /// stay.
+    /// The access point receives nothing and has no BSSID. The station's policy and
+    /// both addresses stay.
     AccessPointDisabled,
 }
 
@@ -155,16 +155,11 @@ impl<P: Placement> Mac<P> {
         }
     }
 
-    /// Receive as a station of `bssid`, after a scan or a monitor: promiscuous
-    /// reception ended, then the station's policy.
-    ///
-    /// The vendor scans without promiscuous reception, and ours may use it, so this
-    /// transition ends it first.
+    /// Receive as a station of `bssid`: the station's policy.
     ///
     /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case six, which the
     /// vendor runs right before its first Authentication frame.
     pub fn receive_as_station(&mut self, bssid: MacBssid) {
-        self.close_promiscuous_receive();
         self.set_station_policy(bssid, StationPolicyMode::Mode1);
     }
 
@@ -214,7 +209,8 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, cases six, eight, two
     /// (`ic_set_rx_policy(0, 0, 0, 0)`, then `ic_set_rx_policy_ubssid_check(0,
-    /// false)`) and nine (`ic_set_rx_policy(1, 0, 0, 0)` alone).
+    /// false)`) and nine (`ic_set_rx_policy(1, 0, 0, 0)` alone). An end takes the BSSID
+    /// too, which is ours alone ([`Self::end_bssid`]).
     pub fn set_receive_policy(&mut self, policy: ReceivePolicy) {
         match policy {
             ReceivePolicy::Station { bssid, mode } => self.set_station_policy(bssid, mode),
@@ -222,11 +218,28 @@ impl<P: Placement> Mac<P> {
             ReceivePolicy::StationDisabled => {
                 self.close_receive_context(Interface::Station);
                 self.check_station_unicast_bssid(UnicastBssidCheck::Off);
+                self.end_bssid(Interface::Station);
             }
             ReceivePolicy::AccessPointDisabled => {
                 self.close_receive_context(Interface::AccessPoint);
+                self.end_bssid(Interface::AccessPoint);
             }
         }
+    }
+
+    /// The BSSID of `interface` is none again, as the cold start leaves it. Its match is off already.
+    ///
+    /// The vendor leaves the last BSSID there, in both cases of
+    /// [`Self::set_receive_policy`]; the end of a rule of ours leaves the words that a start begins
+    /// from, by the owner's word of 2026-12-27.
+    fn end_bssid(&mut self, interface: Interface) {
+        let bank = interface_index(interface);
+        let bssids = &mut self.bssid_policy;
+        let (bytes_0_3, high) = MacBssid::new([0; 6]).words();
+        bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3 });
+        bssids.modify_bssid_high(bank, |w| {
+            w.set_bssid_high(high);
+        });
     }
 
     /// Neither interface receives: what policy zero does after its two addresses.
