@@ -29,6 +29,9 @@ pub(crate) enum ProtocolRole {
     /// checks over the port, which backends and models run.
     Conformance,
     Model,
+    /// Whole radios of the cores and the runtime over the model, under
+    /// `testing/`: what the tests of the runtime and of a bridge run.
+    Radios,
     Runtime,
 }
 
@@ -44,6 +47,7 @@ fn protocol_role(path: &str) -> Option<ProtocolRole> {
         (Some("contracts"), "lower-mac") => return Some(ProtocolRole::Port),
         (Some("contracts"), _) => return Some(ProtocolRole::Contract),
         (Some("testing"), "conformance") => return Some(ProtocolRole::Conformance),
+        (Some("testing"), "radios") => return Some(ProtocolRole::Radios),
         _ => {}
     }
     Some(match leaf {
@@ -620,6 +624,7 @@ fn a_role_follows_from_the_path_alone() {
             ("contracts/lower-mac", ProtocolRole::Port),
             ("testing/conformance", ProtocolRole::Conformance),
             ("testing/model", ProtocolRole::Model),
+            ("testing/radios", ProtocolRole::Radios),
             ("core/upper-mac", ProtocolRole::Core),
             ("core/security/cipher", ProtocolRole::Cipher),
         ] {

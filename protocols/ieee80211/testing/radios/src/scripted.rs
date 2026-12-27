@@ -5,6 +5,7 @@ use std::vec::Vec;
 
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, FrameRoom, FrontLength, RetuneCause, RxHead, RxMeta, StartFailure, VifRole,
 };
@@ -22,7 +23,7 @@ use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_testing_model::ModelMeta;
 
 use crate::network::{Air, BSSID, Network};
-use crate::stand::{Act, Level, Pace, Radio, RadioSide, Stands};
+use crate::stand::{Act, Level, Pace, Radio, RadioSide, Stands, did};
 
 /// A frame's room, of no port.
 pub struct Block(Vec<u8>);
@@ -117,7 +118,7 @@ impl Level for Scripted<'_, '_, '_, '_> {
         };
     }
 
-    fn serves(&mut self, pace: Pace) -> bool {
+    fn serves(&mut self, pace: Pace) -> Signal {
         let mut acted = core::mem::take(&mut self.woke);
         while self.takes_radio() || self.takes_station() {
             acted = true;
@@ -125,7 +126,7 @@ impl Level for Scripted<'_, '_, '_, '_> {
                 break;
             }
         }
-        acted
+        did(acted)
     }
 
     /// It does everything as it is asked.

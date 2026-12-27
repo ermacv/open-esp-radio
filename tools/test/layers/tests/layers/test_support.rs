@@ -1,6 +1,6 @@
 //! What is for tests alone reaches tests alone.
 
-use crate::roles::{Role, role, role_allows, role_by_package};
+use crate::roles::{ProtocolRole, Role, role, role_allows, role_by_package};
 use crate::tree::{
     dependency_entries, feature_enables_test_support, feature_names_dependency, packages,
     read_toml, root,
@@ -82,10 +82,17 @@ fn test_support_breaches(
             breaches.push(format!("{path}: {TEST_SUPPORT} does not name dep:{alias}"));
         }
     }
+    // The radios of a test are a test's own code, which no product package
+    // reaches (`no_product_package_depends_on_a_conformance_suite_or_a_model`).
     if matches!(
         role(path),
         Some(
-            Role::Tool | Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel
+            Role::Tool
+                | Role::TestSupport
+                | Role::ChipModels
+                | Role::BlockModel
+                | Role::UnitModel
+                | Role::Protocol(ProtocolRole::Radios)
         )
     ) {
         return breaches;
@@ -204,6 +211,12 @@ support = { path = "s" }
 below = { path = "b", features = ["test-support"] }
 "#;
     assert!(breaches("tools/vendor/run", tool).is_empty());
+    // The radios of a test take a dependency's test-support, and no
+    // test support of the chip.
+    let radios = "protocols/ieee80211/testing/radios";
+    let found = breaches(radios, tool);
+    assert!(found.contains(&format!("{radios}: only the HAL takes support")));
+    assert!(!found.contains(&format!("{radios}: below is taken with test-support")));
     assert_eq!(
         breaches("soc/espressif/esp32s31/drivers/radio/phy", tool),
         [
@@ -392,9 +405,10 @@ fn a_right_is_forged_only_by_tests() {
         let mut found = Vec::new();
         let mut tests = 0;
         for (path, manifest) in &packages {
+            let radios = role(path) == Some(Role::Protocol(ProtocolRole::Radios));
             for (package, feature) in &reaching {
                 for table in ["dependencies", "build-dependencies"] {
-                    if enables_feature(manifest, workspace, table, package, feature) {
+                    if !radios && enables_feature(manifest, workspace, table, package, feature) {
                         found.push(format!("{path} [{table}] {package}/{feature}"));
                     }
                 }

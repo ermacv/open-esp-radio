@@ -2,6 +2,7 @@
 
 use crate::debts::NO_ATTRIBUTE;
 use crate::edges::on_the_developers_machine;
+use crate::roles::{ProtocolRole, Role, role};
 use crate::source::{
     count_differences, group_at, ident_at, marker_counts, production_file_markers, punct_at,
     scan_hits,
@@ -219,8 +220,12 @@ fn a_hashed_container_is_found_by_its_name_alone() {
 /// Whether a package's production sources are library code an image may
 /// reach, for the `dyn` scan: every package under `portable/`, `ip/`,
 /// `protocols/`, `soc/`, `hil/images`, `hil/services` and `hil/agent`, and
-/// the entry `oer`.
+/// the entry `oer`, but for the radios of a test, on which no product package
+/// depends (`no_product_package_depends_on_a_conformance_suite_or_a_model`).
 fn reaches_images(path: &str) -> bool {
+    if role(path) == Some(Role::Protocol(ProtocolRole::Radios)) {
+        return false;
+    }
     [
         "portable/",
         "ip/",
@@ -262,6 +267,7 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
         "hil/scenarios/example",
         "hil/probes/esp32s31-rx-ring",
         "examples/example",
+        "protocols/ieee80211/testing/radios",
     ] {
         assert!(!reaches_images(other), "{other}");
     }
