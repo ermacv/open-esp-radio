@@ -65,6 +65,12 @@ oer_protocols_host_link_wire::messages! {
     topic Streamed = "radio-pair/streamed";
     endpoint QueueRun = "radio-pair/queue-run" => QueueRan;
     topic QueueRan = "radio-pair/queue-ran";
+    endpoint Words = "radio-pair/words" => WordsAre;
+    topic WordsAre = "radio-pair/words-are";
+    endpoint Aside = "radio-pair/aside" => AsideIs;
+    topic AsideIs = "radio-pair/aside-is";
+    endpoint CcaWindow = "radio-pair/cca-window" => CcaCounted;
+    topic CcaCounted = "radio-pair/cca-counted";
     endpoint Marks = "radio-pair/marks" => Marked;
     topic Marked = "radio-pair/marked";
     endpoint Agreement = "radio-pair/agreement" => Agreed;
@@ -1725,6 +1731,66 @@ pub const MARK_AT: usize = PROBE_LENGTH + 2;
 /// its two elements.
 pub const PROBE_LENGTH: usize = 24 + 2 + PROBE_SSID.len() + 3;
 
+/// MEASURE (768): a block whose words are asked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Of {
+    /// `WIFI_MAC`.
+    Mac,
+    /// `WIFI_BB`.
+    Bb,
+}
+
+/// MEASURE (768): words by their offsets, written in order, then read in order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Words {
+    pub writes: heapless::Vec<(Of, u16, u32), 8>,
+    pub reads: heapless::Vec<(Of, u16), 16>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum WordsAre {
+    Read(heapless::Vec<u32, 16>),
+    NoSuchWord,
+    Refused(Refusal),
+}
+
+/// MEASURE (768): the power index of the sender's legacy frames from now on, and the channel of
+/// 20 MHz that it goes to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Aside {
+    pub power: Option<i8>,
+    pub channel: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum AsideIs {
+    There,
+    Failed(Failure),
+    Refused(Refusal),
+}
+
+/// MEASURE (768): one window of the baseband's CCA counter, its length and its two control bits, as
+/// the ROM's `phy_set_cca_cnt` sets them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct CcaWindow {
+    pub window: u32,
+    pub control: u8,
+    /// How long its flag is awaited.
+    pub bound_micros: u32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum CcaCounted {
+    Counted {
+        /// Until the flag was seen, or none within the bound.
+        micros: Option<u32>,
+        /// The two result words right behind the start, and at the end, as they are.
+        begun: [u32; 2],
+        ended: [u32; 2],
+    },
+    Refused(Refusal),
+}
+
 /// The answer to [`QueueRun`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum QueueRan {
@@ -2454,6 +2520,9 @@ oer_protocols_host_link_device::service! {
         Keyed(Keyed) => command keyed,
         Stream(Stream) => command stream,
         QueueRun(QueueRun) => command queue_run,
+        Words(Words) => command words,
+        Aside(Aside) => command aside,
+        CcaWindow(CcaWindow) => command cca_window,
         LevelRestart(LevelRestart) => command level_restart,
     }
 }

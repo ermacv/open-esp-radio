@@ -404,6 +404,27 @@ pub(crate) enum Answer {
     KeyedSent(service::KeyedSent),
     Streamed(service::Streamed),
     QueueRan(service::QueueRan),
+    WordsAre(service::WordsAre),
+    AsideIs(service::AsideIs),
+    CcaCounted(service::CcaCounted),
+}
+
+impl From<service::WordsAre> for Answer {
+    fn from(answer: service::WordsAre) -> Self {
+        Self::WordsAre(answer)
+    }
+}
+
+impl From<service::AsideIs> for Answer {
+    fn from(answer: service::AsideIs) -> Self {
+        Self::AsideIs(answer)
+    }
+}
+
+impl From<service::CcaCounted> for Answer {
+    fn from(answer: service::CcaCounted) -> Self {
+        Self::CcaCounted(answer)
+    }
 }
 
 impl From<service::QueueRan> for Answer {
@@ -516,6 +537,9 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::KeyedSent(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::QueueRan(answer) => frame.write(answer),
+            Self::WordsAre(answer) => frame.write(answer),
+            Self::AsideIs(answer) => frame.write(answer),
+            Self::CcaCounted(answer) => frame.write(answer),
             Self::Bursted(answer) => frame.write(answer),
         }
     }
@@ -660,6 +684,7 @@ mod queues;
 mod rates;
 mod stream;
 mod transmit;
+mod words;
 
 /// The link of the port and the session, for the image's life.
 static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUninit::uninit());
@@ -735,6 +760,34 @@ pub(crate) async fn wait_micros(timer: &impl Timer, micros: u64) {
     }
 }
 
+/// MEASURE (768): the MAC quiet around the way to `channel` at 20 MHz, asked of the session. Nothing of
+/// the image's is out between two commands.
+async fn aside(
+    run: &mut crate::own_run::MacRun,
+    questions: &mut Questions<RadioNotify>,
+    cycles: &impl oer_portable_time_contracts_settle::SettleCounter,
+    powers: &oer_ip_espressif_wifi_mac_block::TxPowerTable,
+    channel: u8,
+) -> Result<(), Failure> {
+    use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::{NothingOut, Run};
+    const PHASE: u32 = 0x77;
+    let there = Ghz2_4Channel::mhz20(channel).map_err(|_| (PHASE, 0))?;
+    let Run::Up(running) = run.now() else {
+        return Err((PHASE, 1));
+    };
+    let quiet = running
+        .quiet(NothingOut::proved(), cycles)
+        .map_err(|busy| (PHASE, 0x10 | u32::from(busy.activity.number())))?;
+    questions
+        .channel
+        .call(there)
+        .await
+        .map_err(|_| (PHASE, 2))?;
+    let _up = quiet.resume(powers);
+    Ok(())
+}
+
 /// The first `N` items of `items`, or `None` when it has fewer.
 fn first_of<T, const N: usize>(items: impl Iterator<Item = T>) -> Option<[T; N]> {
     let mut collected = heapless::Vec::<T, N>::new();
@@ -781,6 +834,9 @@ fn refuse<'e>(identity: Reply<'e>, request: SenderCommand, refusal: Refusal) -> 
             service::Streamed::of(service::StreamEnded::Refused(refusal))
         }),
         SenderCommand::QueueRun(_) => answer(identity, || service::QueueRan::Refused(refusal)),
+        SenderCommand::Words(_) => answer(identity, || service::WordsAre::Refused(refusal)),
+        SenderCommand::Aside(_) => answer(identity, || service::AsideIs::Refused(refusal)),
+        SenderCommand::CcaWindow(_) => answer(identity, || service::CcaCounted::Refused(refusal)),
         SenderCommand::LevelRestart(_) => {
             answer(identity, || service::LevelRestarted::Refused(refusal))
         }
@@ -1082,6 +1138,31 @@ async fn serving<'e, 'id>(
             SenderCommand::Stream(_) if matches!(steps, Steps::Failed) => {
                 inbox = answer(id, || {
                     service::Streamed::of(service::StreamEnded::Refused(Refusal::StepFailed))
+                });
+            }
+            SenderCommand::Words(request) => {
+                let _open: &mut _ = run.open();
+                inbox = answer(id, || words::words(&request));
+            }
+            SenderCommand::CcaWindow(request) => {
+                let _open: &mut _ = run.open();
+                let counted = words::cca_window(timer, request).await;
+                inbox = answer(id, || counted);
+            }
+            SenderCommand::Aside(request) => {
+                oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::MEASURE_POWER.store(
+                    request.power.map_or(i32::MAX, i32::from),
+                    core::sync::atomic::Ordering::SeqCst,
+                );
+                let went = match request.channel {
+                    None => Ok(()),
+                    Some(to) => aside(&mut run, questions, &cycles, cold.powers.table(), to).await,
+                };
+                inbox = answer(id, || match went {
+                    Ok(()) => service::AsideIs::There,
+                    Err((phase, index)) => {
+                        service::AsideIs::Failed(service::Failure { phase, index })
+                    }
                 });
             }
             SenderCommand::QueueRun(_) if matches!(steps, Steps::Failed) => {

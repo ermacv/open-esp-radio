@@ -26,10 +26,13 @@ use oer_protocols_host_link_wire::Service as _;
 
 const RECEIVER: &str = "receiver";
 const SENDER: &str = "sender";
+/// MEASURE (768): a third board that sends without a gap.
+const JAMMER: &str = "jammer";
 
 const ROLES: &[Role] = &[
     Role::new(RECEIVER, "esp32s31-rx-ring", &[ReceiverRequest::KEYS]),
     Role::new(SENDER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
+    Role::new(JAMMER, "esp32s31-case-c-sender", &[SenderRequest::KEYS]),
 ];
 
 const SCENARIO: Scenario = Scenario::with_roles("radio-pair", ROLES).using_air_exclusively();
@@ -135,7 +138,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 19] = [
+const DECIDED: [Case; 20] = [
+    Case {
+        name: "second-channel-at-20",
+        run: second::counter,
+    },
     Case {
         name: "top-rate",
         run: figures::top_rate_figures,
@@ -224,10 +231,16 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 1] = [Case {
-    name: "stream-short-ht40",
-    run: stream::short_ht40,
-}];
+const HT40: [Case; 2] = [
+    Case {
+        name: "second-channel",
+        run: second::counter,
+    },
+    Case {
+        name: "stream-short-ht40",
+        run: stream::short_ht40,
+    },
+];
 
 /// The streams that the stand's router hears, each for the build of its like without an ear.
 const HEARD: [Case; 1] = [Case {
@@ -359,6 +372,7 @@ mod move_channel;
 mod queues;
 mod restore_fields;
 mod ring_full;
+mod second;
 mod silent;
 mod stream;
 mod take_down;

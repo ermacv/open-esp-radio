@@ -83,6 +83,7 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 use bound::Bound;
 pub use bound::TxTime;
 use program::Ampdu;
+pub use program::MEASURE_POWER;
 
 mod bound;
 pub mod entries;

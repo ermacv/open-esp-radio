@@ -59,7 +59,7 @@ pub struct NothingOut<'p> {
 }
 
 impl NothingOut<'_> {
-    pub(crate) const fn proved() -> Self {
+    pub const fn proved() -> Self {
         Self { of: PhantomData }
     }
 }

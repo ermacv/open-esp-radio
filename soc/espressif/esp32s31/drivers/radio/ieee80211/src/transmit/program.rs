@@ -53,7 +53,11 @@ pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
             control: control(protection, legacy_control(rate), powers),
             rate,
             length: MacLegacyLength::of_psdu(psdu),
-            data_power: powers.at(rate.power_entry()).primary,
+            data_power: i8::try_from(MEASURE_POWER.load(core::sync::atomic::Ordering::SeqCst))
+                .map_or(
+                    powers.at(rate.power_entry()).primary,
+                    oer_ip_espressif_wifi_mac_block::TxPowerIndex::new,
+                ),
             response,
             queue: settings,
         }))
@@ -334,6 +338,10 @@ const fn dsss(preamble: DsssPreamble) -> MacDsssPreamble {
         DsssPreamble::Short => MacDsssPreamble::Short,
     }
 }
+
+/// MEASURE (768): the index that a legacy frame's power has in place of its rate's, where it is an `i8`.
+pub static MEASURE_POWER: core::sync::atomic::AtomicI32 =
+    core::sync::atomic::AtomicI32::new(i32::MAX);
 
 /// The HT rates of the capabilities `K`, each of which the MAC sends.
 struct HtRates<K>(PhantomData<K>);
