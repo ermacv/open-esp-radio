@@ -10,6 +10,8 @@
 //! chain settled after its own end was counted is [`Settled::by_interrupt`], one settled by another
 //! look at the port is [`Settled::otherwise`].
 
+use core::num::NonZeroU64;
+
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +23,10 @@ pub const ETHERTYPE: [u8; 2] = [0x88, 0xb5];
 pub const GROUP_KEY_ID: u8 = 1;
 /// The name of an access point's network.
 pub const SSID: &[u8] = b"oer-wifi-port";
+/// The time units from one beacon of it to the next.
+pub const BEACON_UNITS: u16 = 100;
+/// The same in microseconds.
+pub const BEACON_MICROS: u32 = BEACON_UNITS as u32 * 1_024;
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
 pub const MOST_FRAMES: u16 = 200;
 /// The clients that an access point has places for.
@@ -463,6 +469,8 @@ pub enum Rate {
     Ofdm24M,
     /// HT at MCS 7, 20 MHz, the long guard interval.
     HtMcs7,
+    /// HT at MCS 0, else the same.
+    HtMcs0,
     /// DSSS at 1 Mb/s, the slowest: a frame of [`PAYLOAD`] octets takes 2 ms.
     Dsss1M,
 }
@@ -619,6 +627,13 @@ pub struct Beacons {
     pub risen: u16,
     /// The first one's Timestamp, in microseconds, and the last one's.
     pub stamps: Option<(u64, u64)>,
+    /// How far behind the time that it was due at each one's Timestamp was, in microseconds: the least
+    /// and the most, and the sum of all. An access point's clock begins with a beacon due.
+    pub late: Option<(u32, u32)>,
+    pub late_sum: u32,
+    /// How many were late by less than one millisecond, by one to two, and so on; the last of all that
+    /// were later.
+    pub late_by: [u16; 12],
     /// The least and the most signal over the noise that the port said of one, in dB.
     pub over_noise: Option<(i8, i8)>,
     /// The least and the most rate that it said of one, in kb/s.
@@ -633,6 +648,9 @@ impl Beacons {
         heard: 0,
         risen: 0,
         stamps: None,
+        late: None,
+        late_sum: 0,
+        late_by: [0; 12],
         over_noise: None,
         kbps: None,
         untold: 0,
@@ -646,6 +664,17 @@ impl Beacons {
             None => self.untold = self.untold.saturating_add(1),
         }
         self.heard = self.heard.saturating_add(1);
+        // Less than the interval, so it fits.
+        let late = micros % const { NonZeroU64::new(BEACON_MICROS as u64).unwrap() };
+        let late = u32::try_from(late).unwrap_or(u32::MAX);
+        self.late = Some(widened(self.late, late));
+        self.late_sum = self.late_sum.saturating_add(late);
+        // The place of its millisecond, or the last one.
+        let whole = usize::try_from(late / 1_000).unwrap_or(usize::MAX);
+        let last = const { Self::NONE.late_by.len() - 1 };
+        if let Some(count) = self.late_by.get_mut(whole.min(last)) {
+            *count = count.saturating_add(1);
+        }
         self.stamps = Some(match self.stamps {
             None => (micros, micros),
             Some((first, last)) => {

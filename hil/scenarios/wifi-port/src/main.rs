@@ -7,10 +7,10 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Role, Scenario, check};
 use oer_hil_services_wifi_port::{
-    Agree, Agreed, AskLines, AskStart, Beacons, BringUp, BroughtUp, BssStarted, Category, End,
-    EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup, Interface,
-    InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move, MoveUnder, Moved,
-    MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal,
+    Agree, Agreed, AskLines, AskStart, BEACON_MICROS, Beacons, BringUp, BroughtUp, BssStarted,
+    Category, End, EndInterface, EndRelay, Ending, FromPeer, GroupHeard, GroupSent, HearGroup,
+    Interface, InterfaceEnded, Join, Joined, Key, Leave, Left, Lines, LinesTaken, Move, MoveUnder,
+    Moved, MovedUnder, Pace, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal,
     Reinstall, Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent,
     SetRate, Settled, StartBss, Started, Stay, Stop, Stopped, Take, Taken, TakenBack, Traffic,
     Way as Ends,
@@ -29,7 +29,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 17] = [
+const CASES: [Case; 18] = [
     Case {
         name: "bring-up",
         run: bring_up,
@@ -53,6 +53,10 @@ const CASES: [Case; 17] = [
     Case {
         name: "beacons",
         run: beacons,
+    },
+    Case {
+        name: "beacons-under-load",
+        run: beacons_under_load,
     },
     Case {
         name: "first-chains",
@@ -172,6 +176,17 @@ const FIRST_BEACONS: Duration = Duration::from_millis(300);
 const BEACONING: Duration = Duration::from_millis(1_500);
 /// How many of them a station hears at the least.
 const BEACONS_HEARD: u16 = 8;
+/// How long each load of an access point lasts, some forty beacons, and how many fall due in it at the
+/// least.
+const LOADED: Duration = Duration::from_secs(4);
+const LOADED_DUE: u64 = 35;
+/// How much later a beacon may go in the mean than one of an access point that sends nothing, in
+/// microseconds: a frame of voice of some 2.2 ms at 1 Mb/s, an aggregate of the window's sixteen frames
+/// of some 0.31 ms each at HT MCS 0, each with its answer. The probe lends buffers for five of them,
+/// so the second is loose. The latest of each row is a measure alone: the stand's neighbours use the
+/// channel too.
+const LATER_BY_VOICE: u32 = 2_700;
+const LATER_BY_AGGREGATES: u32 = 5_500;
 /// A pause behind a stop, far above the time that the probe's RF stays open with nobody needing it,
 /// five milliseconds: the PHY lets the modem's clocks go in it.
 const RF_CLOSED: Duration = Duration::from_millis(500);
@@ -1203,6 +1218,10 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             over_noise,
             kbps,
             untold,
+            // The neighbours of the channel say how late: `beacons_under_load` compares it.
+            late: _,
+            late_sum: _,
+            late_by: _,
         } = received.beacons;
         check(
             matches!(stopped, Stopped::Stopped { home: true, .. })
@@ -1219,6 +1238,131 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("beacons: the {run} run: {station} heard {received:?}, {AP} {stopped:?}"),
         )?;
         std::thread::sleep(RF_CLOSED);
+    }
+    Ok(())
+}
+
+/// What an access point sends while its beacons fall due.
+#[derive(Clone, Copy)]
+enum Load {
+    Nothing,
+    /// Voice alone, a frame a chain, at the slowest rate: the category that contends as a beacon does.
+    Voice,
+    /// Aggregates of best effort at the slowest rate of theirs.
+    Aggregates,
+}
+
+/// An access point's beacons all go, and in the mean no later than by the chain on the air, whatever
+/// it sends. A station of no network hears them, and reads of
+/// each Timestamp how late it was.
+fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [client, listener] = STATIONS;
+    boot(cx)?;
+    let ap = start(cx, AP)?.access_point;
+    let peer = start(cx, client)?.station;
+    start(cx, listener)?;
+    let asked = cx.device(listener)?.call(Probe { frames: 1 }, STEP)?;
+    check(
+        asked == Probed::Sent(1),
+        format!("beacons-under-load: {listener} asked: {asked:?}"),
+    )?;
+    start_bss(cx, AP, Protection::Open)?;
+    for (role, peer) in [(AP, peer), (client, ap)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Open,
+            traffic: Traffic::Qos,
+        };
+        join(cx, role, link)?;
+    }
+    let agreed = cx.device(AP)?.call(Agree { at: 0 }, STEP)?;
+    check(
+        matches!(agreed, Agreed::Agreed { window } if window > 1),
+        format!("beacons-under-load: {AP} asked: {agreed:?}"),
+    )?;
+    let mut alone = None;
+    for (load, name) in [
+        (Load::Nothing, "nothing"),
+        (Load::Voice, "voice"),
+        (Load::Aggregates, "aggregates"),
+        (Load::Nothing, "nothing-again"),
+    ] {
+        let (rate, category, later) = match load {
+            Load::Nothing => (Rate::Ofdm24M, Category::BestEffort, 0),
+            Load::Voice => (Rate::Dsss1M, Category::Voice, LATER_BY_VOICE),
+            Load::Aggregates => (Rate::HtMcs0, Category::BestEffort, LATER_BY_AGGREGATES),
+        };
+        let set = cx.device(AP)?.call(SetRate { rate }, STEP)?;
+        check(
+            set == RateSet::Set,
+            format!("beacons-under-load: {AP}: {set:?}"),
+        )?;
+        for role in [client, listener] {
+            take(cx, role)?;
+        }
+        let began = std::time::Instant::now();
+        let mut sends = Vec::new();
+        while began.elapsed() < LOADED {
+            if let Load::Nothing = load {
+                std::thread::sleep(LOADED);
+                break;
+            }
+            let send = Send {
+                to: 0,
+                first: 0,
+                frames: FRAMES,
+                pace: Pace::AtOnce,
+                category,
+            };
+            sends.push(settled(AP, cx.device(AP)?.call(send, STEP)?)?);
+        }
+        let received = take(cx, listener)?;
+        keep(cx, AP, &format!("beacons-under-load/{name}/sent"), &sends);
+        keep(
+            cx,
+            listener,
+            &format!("beacons-under-load/{name}/received"),
+            &received,
+        );
+        let Beacons {
+            heard,
+            stamps,
+            late_sum,
+            ..
+        } = received.beacons;
+        // As many as fell due between the first heard and the last, both counted.
+        let number = |stamp: u64| stamp.div_euclid(u64::from(BEACON_MICROS));
+        let due = stamps.map_or(0, |(first, last)| {
+            number(last).saturating_sub(number(first)).saturating_add(1)
+        });
+        let mean = late_sum.checked_div(u32::from(heard)).unwrap_or(u32::MAX);
+        // The first row's, which the last one tells for the air's own.
+        let alone = *alone.get_or_insert(mean);
+        keep(
+            cx,
+            listener,
+            &format!("beacons-under-load/{name}/mean-late"),
+            &mean,
+        );
+        check(
+            due >= LOADED_DUE
+                && u64::from(heard).saturating_mul(10) >= due.saturating_mul(9)
+                && match load {
+                    Load::Nothing => true,
+                    Load::Voice | Load::Aggregates => mean <= alone.saturating_add(later),
+                }
+                && sends.iter().all(|sent| sent.otherwise == 0)
+                && match load {
+                    Load::Nothing => true,
+                    Load::Voice => sends.iter().all(|sent| sent.aggregates == 0),
+                    Load::Aggregates => sends.iter().all(|sent| sent.longest > 1),
+                }
+                && !received.needs_stop,
+            format!(
+                "beacons-under-load: {name}: {due} fell due, {mean} us late in the mean, {alone} alone, {listener} heard {received:?}; {AP} sent {sends:?}"
+            ),
+        )?;
     }
     Ok(())
 }
