@@ -341,8 +341,6 @@ pub const RSN_SINGLE_SUITE_ELEMENT_LEN: usize = 22;
 /// [`RSN_SINGLE_SUITE_ELEMENT_LEN`] followed by an empty PMKID list and a
 /// group management cipher suite.
 pub const RSN_GROUP_MANAGEMENT_ELEMENT_LEN: usize = 28;
-/// Length of an RSNXE with one Extended RSN Capabilities octet.
-pub const RSNXE_ONE_OCTET_LEN: usize = 3;
 
 /// The RSN element of one group data cipher, one pairwise cipher, one AKM
 /// and `capabilities`.
@@ -436,23 +434,42 @@ pub const fn rsn_group_management_element(
     ]
 }
 
-/// An RSNXE carrying one Extended RSN Capabilities octet whose Field Length
-/// subfield is zero.
+/// An RSNXE of the capabilities of this module: as short as they allow.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RsnxElement([u8; super::RSNXE_CAPACITY]);
+
+impl RsnxElement {
+    /// The element: its second octet of capabilities is there where it says something.
+    pub const fn as_bytes(&self) -> &[u8] {
+        match self.0.as_slice() {
+            [short @ .., 0] => short,
+            whole => whole,
+        }
+    }
+}
+
+/// The RSNXE that says `capabilities`.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.241 (RSN Extension element: the
-/// low four bits of the first octet are the field length minus one).
-pub const fn rsnx_element(capabilities: RsnExtendedCapabilities) -> [u8; RSNXE_ONE_OCTET_LEN] {
-    const BODY_LEN: u8 = crate::encoding::octet::<{ RSNXE_ONE_OCTET_LEN - 2 }>();
-    let [octet] = capabilities.to_bytes();
-    [ElementId::RSNX.value(), BODY_LEN, octet]
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.240 (RSNXE: the low four bits of the first octet are the
+/// field's length minus one).
+pub const fn rsnx_element(capabilities: RsnExtendedCapabilities) -> RsnxElement {
+    let [_, second] = capabilities.to_bytes();
+    let (body, length) = match second {
+        0 => (1, oer_portable_values_bounded::bits::U8::constant::<0>()),
+        _ => (2, oer_portable_values_bounded::bits::U8::constant::<1>()),
+    };
+    let [first, second] = capabilities.with_field_length(length).to_bytes();
+    RsnxElement([ElementId::RSNX.value(), body, first, second])
 }
 
 /// The Extended RSN Capabilities of an RSNXE, or `None` for an element
-/// shorter than its first capability octet.
+/// shorter than its first capability octet. An octet that the element has not says nothing.
 pub fn rsnx_capabilities(element: &[u8]) -> Option<RsnExtendedCapabilities> {
-    let mut reader = oer_portable_values_wire::Reader::new(element);
-    let [_, _, octet] = *reader.array::<RSNXE_ONE_OCTET_LEN>().ok()?;
-    Some(RsnExtendedCapabilities::from_bytes([octet]))
+    let [_, _, first, ref more @ ..] = *element else {
+        return None;
+    };
+    let second = more.first().copied().unwrap_or(0);
+    Some(RsnExtendedCapabilities::from_bytes([first, second]))
 }
 
 oer_portable_values_wire::bitfield! {
@@ -460,8 +477,10 @@ oer_portable_values_wire::bitfield! {
     pub struct RsnCapabilities[2] (little) {
         pub mfpr, with_mfpr: bool = 6..7;
         pub mfpc, with_mfpc: bool = 7..8;
+        /// SPP A-MSDU Capable by the edition of 2020. That of 2024 reserves this bit and the next one,
+        /// SPP A-MSDU Required, and has the capability in the RSNXE
+        /// ([`RsnExtendedCapabilities::spp_capable`]).
         pub spp_capable, with_spp_capable: bool = 10..11;
-        pub spp_required, with_spp_required: bool = 11..12;
     }
 }
 oer_portable_values_wire::bitfield! {
@@ -486,9 +505,12 @@ impl RsnField {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.241 (RSN Extension element).
-    pub struct RsnExtendedCapabilities[1] (little) {
+    /// The first two octets of the field.
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.240, Table 9-373 (Extended RSN Capabilities field).
+    pub struct RsnExtendedCapabilities[2] (little) {
+        field_length, with_field_length: (u8) = 0..4;
         pub sae_h2e, with_sae_h2e: bool = 5..6;
+        pub spp_capable, with_spp_capable: bool = 14..15;
     }
 }
 

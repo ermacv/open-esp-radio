@@ -4,7 +4,7 @@
 use oer_protocols_ieee80211_wire::{
     scan::ScanRecord,
     security::{
-        AssociationAkm, LinkProtection, ManagementProtection, SaePwe, SppCapability, SppError,
+        AssociationAkm, LinkProtection, ManagementProtection, SaePwe, Spp,
         rsn::{
             AkmSuite, CipherSuite, RsnCapabilities, RsnElement, RsnSyntaxError, rsnx_capabilities,
         },
@@ -59,8 +59,6 @@ pub enum StaSecurityError {
     /// The access point protects management frames with a group management
     /// cipher other than BIP-CMAC-128.
     UnsupportedGroupManagementCipher,
-    /// The peer's SPP requirement or capability encoding is incompatible.
-    Spp(SppError),
 }
 
 /// Whether `record` matches one exact requested security mode.
@@ -130,9 +128,15 @@ fn select_personal_rsn(
     }
     // An advertised PMKID list is ignored.
     let capabilities = rsn.capabilities().unwrap_or(RsnCapabilities::NONE);
-    let spp = SppCapability::Capable
-        .negotiate(SppCapability::from_rsn(capabilities).map_err(StaSecurityError::Spp)?)
-        .map_err(StaSecurityError::Spp)?;
+    let extended = rsnx_capabilities(access_point.rsnxe_bytes());
+    // Ours shows it in both places, so the two show it in the same one wherever the access point does.
+    let shows_spp =
+        capabilities.spp_capable() || extended.is_some_and(|extended| extended.spp_capable());
+    let spp = if shows_spp {
+        Spp::Negotiated
+    } else {
+        Spp::NotNegotiated
+    };
     let management = if capabilities.mfpc() {
         policy.management_protection()
     } else {
@@ -150,15 +154,13 @@ fn select_personal_rsn(
     }
     let sae = management.capable() && rsn.akm_suites().contains(AkmSuite::SAE);
     let akm = match policy {
-        _ if sae && policy != StaSecurityPolicy::Wpa2Psk => AssociationAkm::Sae(
-            if rsnx_capabilities(access_point.rsnxe_bytes())
-                .is_some_and(|capabilities| capabilities.sae_h2e())
-            {
+        _ if sae && policy != StaSecurityPolicy::Wpa2Psk => {
+            AssociationAkm::Sae(if extended.is_some_and(|extended| extended.sae_h2e()) {
                 SaePwe::HashToElement
             } else {
                 SaePwe::HuntingAndPecking
-            },
-        ),
+            })
+        }
         StaSecurityPolicy::Wpa3Personal | StaSecurityPolicy::Open => {
             return Err(StaSecurityError::UnsupportedAkm);
         }
@@ -191,24 +193,27 @@ fn select_personal_rsn(
     ))
 }
 
-/// The RSN element of a personal association negotiating `akm`, and under
-/// SAE an RSNXE announcing hash to element.
+/// The RSN element and the RSNXE of a personal association negotiating `akm`. `suite` says whether
+/// the RSN element names the group management cipher.
 ///
-/// Its RSN Capabilities advertise SPP A-MSDU capability and what `management` says; `suite` says
-/// whether it names the group management cipher.
+/// SPP A-MSDUs are shown in both, under each AKM. The RSNXE is their place by IEEE Std 802.11-2024
+/// (9.4.2.240, 10.11), and the RSN Capabilities by the edition of 2020: an access point that knows
+/// one of them alone finds it.
+///
+/// DEPARTURE: the edition of 2024 reserves the bit of the RSN Capabilities (9.4.2.23), and a reserved
+/// bit is sent as zero. Ours is set: an access point of the edition before has no other to go by. The
+/// owner's word, 2026-12-24.
 pub fn personal_rsn(
     akm: AssociationAkm,
-    spp: oer_protocols_ieee80211_wire::security::Spp,
+    spp: Spp,
     management: ManagementProtection,
     suite: GroupManagementSuite,
 ) -> SelectedRsn {
     use oer_protocols_ieee80211_wire::security::rsn::RsnExtendedCapabilities;
-    use oer_protocols_ieee80211_wire::security::{
-        GroupManagementCipher, RsnAssociation, SppCapability,
-    };
+    use oer_protocols_ieee80211_wire::security::{GroupManagementCipher, RsnAssociation};
     let sae = matches!(akm, AssociationAkm::Sae(_));
-    let capabilities = SppCapability::Capable
-        .rsn_capabilities()
+    let capabilities = RsnCapabilities::NONE
+        .with_spp_capable(true)
         .with_mfpc(management.capable())
         .with_mfpr(management.required());
     SelectedRsn::rsn(
@@ -221,7 +226,11 @@ pub fn personal_rsn(
             pmkid: None,
         },
         capabilities,
-        sae.then(|| RsnExtendedCapabilities::from_bytes([0]).with_sae_h2e(true)),
+        Some(
+            RsnExtendedCapabilities::from_bytes([0; 2])
+                .with_sae_h2e(sae)
+                .with_spp_capable(true),
+        ),
         suite,
     )
 }

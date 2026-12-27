@@ -36,7 +36,7 @@ fn wpa2(rsn_ie: &[u8]) -> bool {
 fn the_personal_profile_advertises_its_recorded_element() {
     assert_eq!(AP_WPA2_PERSONAL_RSN_ELEMENT, PSK);
     assert_eq!(AP_WPA3_PERSONAL_RSN_ELEMENT, SAE);
-    assert_eq!(AP_SAE_H2E_RSNX_ELEMENT, [244, 1, 0x20]);
+    assert_eq!(AP_SAE_H2E_RSNX_ELEMENT.as_bytes(), [244, 1, 0x20]);
     for policy in [
         ApSecurityPolicy::Open,
         ApSecurityPolicy::Wpa2Personal,
@@ -62,15 +62,15 @@ fn wpa2_admits_a_psk_client_and_keeps_its_exact_elements() {
     // takes the ordinary profile.
     assert!(wpa2(&with_capabilities([0x80, 0])));
     assert!(wpa2(&with_capabilities([0, 0x04])));
+    // The bits that asked for SPP by the edition of 2020 are reserved.
+    assert!(wpa2(&with_capabilities([0, 0x0c])));
+    assert!(wpa2(&with_capabilities([0, 0x08])));
 }
 
 #[test]
 fn wpa2_refuses_what_it_does_not_offer() {
-    // Required management protection, required SPP, SPP required of nobody
-    // capable.
+    // Required management protection.
     assert!(!wpa2(&with_capabilities([0xc0, 0])));
-    assert!(!wpa2(&with_capabilities([0, 0x0c])));
-    assert!(!wpa2(&with_capabilities([0, 0x08])));
     // SAE alone, a PMKID, a cut element.
     let mut sae = with_capabilities([0x80, 0]);
     sae[19] = 8;
@@ -122,15 +122,13 @@ fn wpa3_admits_sae_that_protects_its_management_and_nothing_else() {
         };
         assert_eq!(admit_sae(&request).map(|sae| sae.sae_h2e).ok(), Some(h2e));
     }
-    // PSK, SAE beside PSK without protected management, SPP required, a cut
-    // element and no Privacy.
+    // PSK, SAE beside PSK without protected management, a cut element and no
+    // Privacy.
     let mixed = [
         0x30, 24, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 2, 0, 0, 0x0f, 0xac, 2, 0, 0x0f,
         0xac, 8, 0, 0,
     ];
-    let mut spp = SAE;
-    spp[21] = 0x0c;
-    for refused in [&PSK[..], &mixed, &spp, &SAE[..27]] {
+    for refused in [&PSK[..], &mixed, &SAE[..27]] {
         assert_eq!(
             admit_sae(&request(ElementOccurrence::Once(refused))).err(),
             Some(NotOffered)

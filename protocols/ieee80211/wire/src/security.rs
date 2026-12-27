@@ -1,7 +1,5 @@
 //! Link-security selection shared by station and access-point protocol code.
 
-pub mod spp;
-
 /// Data protection of one infrastructure link: what the data path, the
 /// hardware key slots and replay admission follow.
 ///
@@ -107,55 +105,6 @@ pub enum GroupManagementCipher {
 pub enum Spp {
     Negotiated,
     NotNegotiated,
-}
-
-/// SPP A-MSDU capability advertised in an RSN element.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SppCapability {
-    NotCapable,
-    Capable,
-    Required,
-}
-
-/// An RSN element or capability pair cannot establish a consistent SPP mode.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SppError {
-    RequiredWithoutCapability,
-    LocalRequiresSupport,
-    PeerRequiresSupport,
-    /// An interface-wide AP cannot advertise optional SPP and admit mixed modes.
-    InterfaceRequiresUniformMode,
-}
-
-impl SppCapability {
-    pub const fn from_rsn(capabilities: rsn::RsnCapabilities) -> Result<Self, SppError> {
-        match (capabilities.spp_capable(), capabilities.spp_required()) {
-            (false, false) => Ok(Self::NotCapable),
-            (true, false) => Ok(Self::Capable),
-            (true, true) => Ok(Self::Required),
-            (false, true) => Err(SppError::RequiredWithoutCapability),
-        }
-    }
-
-    /// RSN Capabilities that say it alone.
-    pub const fn rsn_capabilities(self) -> rsn::RsnCapabilities {
-        let none = rsn::RsnCapabilities::NONE;
-        match self {
-            Self::NotCapable => none,
-            Self::Capable => none.with_spp_capable(true),
-            Self::Required => none.with_spp_capable(true).with_spp_required(true),
-        }
-    }
-
-    /// Both sides must be capable. A requirement never silently downgrades.
-    pub const fn negotiate(self, peer: Self) -> Result<Spp, SppError> {
-        match (self, peer) {
-            (Self::Required, Self::NotCapable) => Err(SppError::LocalRequiresSupport),
-            (Self::NotCapable, Self::Required) => Err(SppError::PeerRequiresSupport),
-            (Self::NotCapable, _) | (_, Self::NotCapable) => Ok(Spp::NotNegotiated),
-            _ => Ok(Spp::Negotiated),
-        }
-    }
 }
 
 /// What an RSN association negotiated: its authentication, its management
