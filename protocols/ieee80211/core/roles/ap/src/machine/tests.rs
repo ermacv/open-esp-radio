@@ -226,10 +226,11 @@ impl oer_portable_crypto_contracts_engine::block::BlockEngine for Stopped {
 impl Aes128Engine for Stopped {
     type Stop = EngineStopped;
     type Keyed<'a> = Self;
-    fn load(
-        &mut self,
+    fn with_key<'a, T>(
+        &'a mut self,
         _: &oer_portable_crypto_contracts_engine::Aes128Key,
-    ) -> Result<Self, EngineStopped> {
+        _: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, EngineStopped> {
         Err(EngineStopped)
     }
 }

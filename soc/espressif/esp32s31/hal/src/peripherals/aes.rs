@@ -1,43 +1,20 @@
-//! CPU Typical AES atoms. Sequencing, completion waits and error policy are
-//! the chip crypto driver's responsibility. The owner polls: it enables no
+//! AES as the root gives it: the unit's accelerator (`ip/espressif/aes`), whose driver
+//! sequences it, its interrupt's part, which a polling owner leaves unbound, and what it runs on
+//! here, its view of the crypto clocks ([`AesSupply`]). The owner polls: it enables no
 //! AES IRQ and no transfer by DMA.
-//! The atoms are the unit's (`ip/espressif/aes`), with its sources; its gate
-//! and its reset are the crypto clocks'.
 
-use super::crypto_clocks::AesClock;
-use oer_ip_espressif_aes_block::{Accelerator, registers::Interrupt};
+use super::crypto_clocks::{AesClock, CryptoClocksPlacement};
+use oer_ip_espressif_aes_block::{Supply, registers::Interrupt};
 use oer_portable_machine_mmio::{At, InterruptSource};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::AesLine;
 use oer_soc_espressif_esp32s31_pac::{instances, ownership::AesPeripherals};
 
-/// The accelerator's named states and its words; a state without a name is
+/// The accelerator, its named states and its words; a state without a name is
 /// none the driver accepts.
-pub use oer_ip_espressif_aes_block::{BlockWords, KeyWords, State};
-/// The `STATE` field as read: a code of [`State`] or an unnamed one.
-pub type AesStateField = oer_portable_values_bounded::bits::U32<2>;
+pub use oer_ip_espressif_aes_block::{Accelerator, BlockWords, KeyWords, State};
 
 /// Where the accelerator lies.
-type AesPlacement = At<instances::Aes>;
-
-/// Hardware atoms used by the S31 driver and its fake register port.
-pub trait Registers {
-    /// The accelerator's gate open and the accelerator run from its reset.
-    fn run_from_reset(&mut self);
-    /// Its reset set and released, its gate open.
-    fn reset(&mut self);
-    /// Its gate closed.
-    fn close_gate(&mut self);
-    fn disable_interrupt(&mut self);
-    fn disable_dma(&mut self);
-    fn decrypt128(&mut self);
-    fn encrypt128(&mut self);
-    fn disable_pseudo_rounds(&mut self);
-    fn hold(&mut self);
-    fn write_key(&mut self, words: &KeyWords);
-    fn write_block(&mut self, words: &BlockWords);
-    fn start(&mut self);
-    fn state(&self) -> AesStateField;
-    fn read_block(&self) -> BlockWords;
-}
+pub type AesPlacement = At<instances::Aes>;
 
 /// AES, split once from Root. The image's composition places it: the boot
 /// hart keeps it in `Hardware`, or the image moves it to a secondary hart
@@ -77,12 +54,9 @@ pub struct AesPolled {
 }
 
 impl AesPolled {
-    /// The accelerator on its clock.
-    pub const fn on<'a>(&'a mut self, clock: AesClock<'a>) -> AesRegisters<'a> {
-        AesRegisters {
-            accelerator: &mut self.accelerator,
-            clock,
-        }
+    /// The accelerator, lent to the driver that polls it.
+    pub const fn accelerator(&mut self) -> &mut Accelerator<AesPlacement> {
+        &mut self.accelerator
     }
 }
 
@@ -97,54 +71,30 @@ impl InterruptSource for AesInterrupt {
         <Interrupt<AesPlacement> as InterruptSource>::SOURCE;
 }
 
-/// The accelerator on its clock, in the context that lends both.
-pub struct AesRegisters<'a> {
-    accelerator: &'a mut Accelerator<AesPlacement>,
-    clock: AesClock<'a>,
+/// What the accelerator runs on here: its view of the crypto clocks, lent.
+pub struct AesSupply<'h>(AesClock<'h>);
+
+impl<'h> AesSupply<'h> {
+    /// Over its view. Nothing is written.
+    pub const fn new(clock: AesClock<'h>) -> Self {
+        Self(clock)
+    }
 }
 
-impl Registers for AesRegisters<'_> {
-    fn run_from_reset(&mut self) {
-        self.clock.run_from_reset();
+impl<'h> Supply for AesSupply<'h> {
+    type Place = AesPlacement;
+    type Reset = AesLine<'h, CryptoClocksPlacement>;
+
+    fn reset_line(&self) -> &Self::Reset {
+        self.0.reset_line()
     }
-    fn reset(&mut self) {
-        self.clock.reset();
+
+    fn switch_on(&mut self) {
+        self.0.run_from_reset();
     }
-    fn close_gate(&mut self) {
-        self.clock.close();
-    }
-    fn disable_interrupt(&mut self) {
-        self.accelerator.disable_interrupt();
-    }
-    fn disable_dma(&mut self) {
-        self.accelerator.disable_dma();
-    }
-    fn decrypt128(&mut self) {
-        self.accelerator.decrypt128();
-    }
-    fn encrypt128(&mut self) {
-        self.accelerator.encrypt128();
-    }
-    fn disable_pseudo_rounds(&mut self) {
-        self.accelerator.disable_pseudo_rounds();
-    }
-    fn hold(&mut self) {
-        self.accelerator.hold();
-    }
-    fn write_key(&mut self, words: &KeyWords) {
-        self.accelerator.write_key(words);
-    }
-    fn write_block(&mut self, words: &BlockWords) {
-        self.accelerator.write_block(words);
-    }
-    fn start(&mut self) {
-        self.accelerator.start();
-    }
-    fn state(&self) -> AesStateField {
-        self.accelerator.state()
-    }
-    fn read_block(&self) -> BlockWords {
-        self.accelerator.read_block()
+
+    fn switch_off(&mut self) {
+        self.0.close();
     }
 }
 

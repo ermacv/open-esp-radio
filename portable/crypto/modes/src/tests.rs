@@ -32,10 +32,13 @@ impl BlockEngine for RustKeyed {
 impl Aes128Engine for Rust {
     type Stop = core::convert::Infallible;
     type Keyed<'a> = RustKeyed;
-    fn load(&mut self, key: &Aes128Key) -> Result<RustKeyed, Self::Stop> {
-        Ok(RustKeyed(aes::Aes128::new(&GenericArray::from(
-            *key.as_bytes(),
-        ))))
+    fn with_key<'a, T>(
+        &'a mut self,
+        key: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
+        let mut keyed = RustKeyed(aes::Aes128::new(&GenericArray::from(*key.as_bytes())));
+        Ok(body(&mut keyed))
     }
 }
 
@@ -120,15 +123,17 @@ impl Counted {
 impl Aes128Engine for Counted {
     type Stop = EngineStopped;
     type Keyed<'a> = test_engine::Engine;
-    fn load(&mut self, key: &Aes128Key) -> Result<test_engine::Engine, EngineStopped> {
+    fn with_key<'a, T>(
+        &'a mut self,
+        key: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
         self.loads += 1;
         if self.refuse_key {
             return Err(EngineStopped);
         }
-        Ok(test_engine::Engine::refusing_from(
-            key.as_bytes(),
-            self.refuse_from,
-        ))
+        let mut keyed = test_engine::Engine::refusing_from(key.as_bytes(), self.refuse_from);
+        Ok(body(&mut keyed))
     }
 }
 
@@ -237,8 +242,12 @@ impl BlockEngine for &mut RecordingRefusal {
 impl Aes128Engine for RecordingRefusal {
     type Stop = EngineStopped;
     type Keyed<'a> = &'a mut RecordingRefusal;
-    fn load(&mut self, _key: &Aes128Key) -> Result<&mut RecordingRefusal, EngineStopped> {
-        Ok(self)
+    fn with_key<'a, T>(
+        &'a mut self,
+        _: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
+        Ok(body(&mut { self }))
     }
 }
 
@@ -289,8 +298,12 @@ impl BlockEngine for Identity {
 impl Aes128Engine for Identity {
     type Stop = core::convert::Infallible;
     type Keyed<'a> = Identity;
-    fn load(&mut self, _: &Aes128Key) -> Result<Identity, Self::Stop> {
-        Ok(Identity)
+    fn with_key<'a, T>(
+        &'a mut self,
+        _: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
+        Ok(body(&mut Identity))
     }
 }
 

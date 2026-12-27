@@ -151,7 +151,7 @@ struct Refusing {
 }
 
 struct RefusingKeyed {
-    blocks: oer_portable_crypto_software_aes::SoftwareAes128Keyed,
+    key: oer_portable_crypto_contracts_engine::Aes128Key,
     left: usize,
 }
 
@@ -159,15 +159,15 @@ impl Aes128Engine for Refusing {
     type Stop = EngineStopped;
     type Keyed<'a> = RefusingKeyed;
 
-    fn load(
-        &mut self,
+    fn with_key<'a, T>(
+        &'a mut self,
         key: &oer_portable_crypto_contracts_engine::Aes128Key,
-    ) -> Result<RefusingKeyed, EngineStopped> {
-        let Ok(blocks) = SoftwareAes128.load(key);
-        Ok(RefusingKeyed {
-            blocks,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, EngineStopped> {
+        Ok(body(&mut RefusingKeyed {
+            key: oer_portable_crypto_contracts_engine::Aes128Key::copy_from(key.as_bytes()),
             left: self.refuse_from,
-        })
+        }))
     }
 }
 
@@ -179,7 +179,7 @@ impl BlockEngine for RefusingKeyed {
         block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), EngineStopped> {
         self.left = self.left.checked_sub(1).ok_or(EngineStopped)?;
-        let Ok(()) = self.blocks.encrypt(block);
+        let Ok(Ok(())) = SoftwareAes128.with_key(&self.key, |keyed| keyed.encrypt(block));
         Ok(())
     }
 
@@ -188,7 +188,7 @@ impl BlockEngine for RefusingKeyed {
         block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), EngineStopped> {
         self.left = self.left.checked_sub(1).ok_or(EngineStopped)?;
-        let Ok(()) = self.blocks.decrypt(block);
+        let Ok(Ok(())) = SoftwareAes128.with_key(&self.key, |keyed| keyed.decrypt(block));
         Ok(())
     }
 }

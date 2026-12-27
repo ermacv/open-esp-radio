@@ -27,16 +27,27 @@ pub trait BlockEngine {
     fn decrypt(&mut self, block: &mut Block) -> Result<(), Self::Stop>;
 }
 
-/// An AES-128 block engine that loads a key for a run of blocks.
+/// An AES-128 block engine that is given a key for a run of blocks.
+///
+/// The key is in the engine for as long as [`Self::with_key`] runs and no longer. Its caller has
+/// the keyed engine by reference alone, so there is nothing it could forget.
 pub trait Aes128Engine {
-    /// What loading a key or a block may answer besides its result.
+    /// What a key or a block may answer besides its result.
     type Stop: Copy;
 
-    /// The engine with its key loaded. Dropping it erases the key from the
-    /// engine.
+    /// The engine with its key.
     type Keyed<'a>: BlockEngine<Stop = Self::Stop>
     where
         Self: 'a;
 
-    fn load(&mut self, key: &Aes128Key) -> Result<Self::Keyed<'_>, Self::Stop>;
+    /// Run `body` over the engine with `key` in it, and erase the key: what `body` answers.
+    ///
+    /// # Errors
+    ///
+    /// The engine takes no key, and `body` did not run. What a block answers is `body`'s to say.
+    fn with_key<'a, T>(
+        &'a mut self,
+        key: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop>;
 }

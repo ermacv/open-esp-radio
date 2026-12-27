@@ -66,13 +66,13 @@
 use oer_portable_machine_mmio::{At, Placement};
 
 use crate::shares::{Share, holder, node};
+/// The line of AES's gate and reset, lent with [`AesClock`].
+pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::CryptoClockAes as AesLine;
 /// The line of ECC's gate and reset, lent with [`EccClock`].
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::CryptoClockEcc as EccLine;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
-    hp_sys_clkrst::{
-        CryptoClock, CryptoClockAes, Reference240 as Reference240Word, crypto_ctrl0, ref_240m_ctrl0,
-    },
+    hp_sys_clkrst::{CryptoClock, Reference240 as Reference240Word, crypto_ctrl0, ref_240m_ctrl0},
     instances,
 };
 
@@ -252,9 +252,14 @@ pub struct CryptoViews<'a, P: Placement = At<instances::HpSysClkrst>> {
 }
 
 /// AES's gate and reset, on the crypto clocks that are on.
-pub struct AesClock<'a, P: Placement = At<instances::HpSysClkrst>>(CryptoClockAes<'a, P>);
+pub struct AesClock<'a, P: Placement = At<instances::HpSysClkrst>>(AesLine<'a, P>);
 
-impl<P: Placement> AesClock<'_, P> {
+impl<'a, P: Placement> AesClock<'a, P> {
+    /// The line that holds AES in its reset, for the block's driver.
+    pub const fn reset_line(&self) -> &AesLine<'a, P> {
+        &self.0
+    }
+
     /// Open AES's gate and run it from its reset, set and released.
     ///
     /// The driver does so at each key. The reset erases the output words,

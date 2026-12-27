@@ -237,23 +237,25 @@ struct CountingBlocks {
     loads: usize,
     refuse: bool,
 }
-/// [`CountingBlocks`] with a key loaded: the software block, which may
+/// [`CountingBlocks`] with its key: the software block, which may
 /// stop only because its engine may.
-struct CountingKeyed(oer_portable_crypto_software_aes::SoftwareAes128Keyed);
+struct CountingKeyed(oer_portable_crypto_contracts_engine::Aes128Key);
 impl oer_portable_crypto_contracts_engine::block::BlockEngine for CountingKeyed {
     type Stop = oer_portable_crypto_contracts_engine::block::EngineStopped;
     fn encrypt(
         &mut self,
         block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), Self::Stop> {
-        let Ok(()) = self.0.encrypt(block);
+        let Ok(Ok(())) = oer_portable_crypto_software_aes::SoftwareAes128
+            .with_key(&self.0, |keyed| keyed.encrypt(block));
         Ok(())
     }
     fn decrypt(
         &mut self,
         block: &mut oer_portable_crypto_contracts_engine::block::Block,
     ) -> Result<(), Self::Stop> {
-        let Ok(()) = self.0.decrypt(block);
+        let Ok(Ok(())) = oer_portable_crypto_software_aes::SoftwareAes128
+            .with_key(&self.0, |keyed| keyed.decrypt(block));
         Ok(())
     }
 }
@@ -263,19 +265,18 @@ impl oer_portable_crypto_contracts_engine::block::Aes128Engine for CountingBlock
         = CountingKeyed
     where
         Self: 'a;
-    fn load(
-        &mut self,
+    fn with_key<'a, T>(
+        &'a mut self,
         key: &oer_portable_crypto_contracts_engine::Aes128Key,
-    ) -> Result<Self::Keyed<'_>, Self::Stop> {
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
         self.loads += 1;
         if self.refuse {
             return Err(oer_portable_crypto_contracts_engine::block::EngineStopped);
         }
-        let Ok(keyed) = oer_portable_crypto_contracts_engine::block::Aes128Engine::load(
-            &mut oer_portable_crypto_software_aes::SoftwareAes128,
-            key,
-        );
-        Ok(CountingKeyed(keyed))
+        Ok(body(&mut CountingKeyed(
+            oer_portable_crypto_contracts_engine::Aes128Key::copy_from(key.as_bytes()),
+        )))
     }
 }
 

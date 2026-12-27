@@ -12,7 +12,11 @@ impl Aes128Engine for Refusing {
     type Stop = EngineStopped;
     type Keyed<'a> = NeverKeyed;
 
-    fn load(&mut self, _key: &Aes128Key) -> Result<Self::Keyed<'_>, EngineStopped> {
+    fn with_key<'a, T>(
+        &'a mut self,
+        _key: &Aes128Key,
+        _body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, EngineStopped> {
         Err(EngineStopped)
     }
 }

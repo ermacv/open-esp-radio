@@ -39,8 +39,8 @@ network's Ethernet contract its two codecs.
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
-| `IpDriver` | a chip's `drivers/*` but `drivers/aes` and `drivers/temperature-sensor` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
-| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/aes` and `drivers/temperature-sensor` | HAL, blocks, units and their orders, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
+| `IpDriver` | a chip's `drivers/*` but `drivers/temperature-sensor` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
+| `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/phy`; beside the path: a chip's `drivers/temperature-sensor` | HAL, blocks, units and their orders, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
 | `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units and their orders, and chip adapters |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |

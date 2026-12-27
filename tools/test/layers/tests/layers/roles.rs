@@ -159,11 +159,6 @@ pub(crate) enum Role {
 /// The packages whose path does not say their role yet, with what ends it.
 /// The list only shrinks.
 const ROLES_BESIDE_THE_PATH: &[(&str, Role, &str)] = &[
-    (
-        "soc/espressif/esp32s31/drivers/aes",
-        Role::HardwareDriver,
-        "734/P8",
-    ),
     // It holds the sensor's time, which the HAL may not, over the HAL's device.
     (
         "soc/espressif/esp32s31/drivers/temperature-sensor",

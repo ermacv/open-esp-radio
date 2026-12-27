@@ -8,7 +8,7 @@ use oer_ip_espressif_ecc_driver::Waits;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesRegisters};
+use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesSupply};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::AesClock;
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement, EccSupply, Right};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
@@ -17,12 +17,11 @@ use oer_soc_espressif_family_interrupt_table::{Entry, Holds, Line, LineByte, Ope
 
 /// The accelerator as a synchronous AES-128 engine, its block settles
 /// counted on the adopted CPU rate's counter.
-pub type AesEngine<'a> =
-    oer_soc_espressif_esp32s31_drivers_aes::AesBlocks<AesRegisters<'a>, CycleCounter>;
+pub type AesEngine<'a> = oer_ip_espressif_aes_driver::AesBlocks<'a, AesSupply<'a>, CycleCounter>;
 
 /// What the engine's last stop observed, its driver's record
 /// ([`AesEngine`]'s `last_stop`).
-pub use oer_soc_espressif_esp32s31_drivers_aes::AesStop;
+pub use oer_ip_espressif_aes_driver::AesStop;
 
 /// AES as its one engine, on the clock that the owner of the crypto clocks
 /// lends. The engine is made and lives in that owner's task.
@@ -31,7 +30,11 @@ pub const fn aes_engine<'a>(
     clock: AesClock<'a>,
     counter: CycleCounter,
 ) -> AesEngine<'a> {
-    oer_soc_espressif_esp32s31_drivers_aes::AesBlocks::new(accelerator.on(clock), counter)
+    oer_ip_espressif_aes_driver::AesBlocks::new(
+        accelerator.accelerator(),
+        AesSupply::new(clock),
+        counter,
+    )
 }
 
 /// The curve's engine: the ECC accelerator, on, whose handler is entry `I`'s of

@@ -125,12 +125,10 @@ fn unwrap_semiblocks<E: Aes128Engine>(
     kek: &Aes128Key,
     semiblocks: &mut Semiblocks<'_>,
 ) -> Result<(), KeyUnwrapError<E::Stop>> {
-    let mut cipher = engine.load(kek).map_err(KeyUnwrapError::Engine)?;
     let mut block = [0; 16];
-    let blocks = unwrap_blocks(&mut cipher, semiblocks, &mut block);
-    drop(cipher);
+    let blocks = engine.with_key(kek, |cipher| unwrap_blocks(cipher, semiblocks, &mut block));
     block.zeroize();
-    blocks.map_err(KeyUnwrapError::Engine)?;
+    blocks.flatten().map_err(KeyUnwrapError::Engine)?;
     if crate::compare::constant_time_eq(semiblocks.first.iter(), IV.iter()) {
         Ok(())
     } else {
@@ -211,12 +209,10 @@ fn wrap_semiblocks<E: Aes128Engine>(
     kek: &Aes128Key,
     semiblocks: &mut Semiblocks<'_>,
 ) -> Result<(), KeyWrapError<E::Stop>> {
-    let mut cipher = engine.load(kek).map_err(KeyWrapError::Engine)?;
     let mut block = [0; 16];
-    let blocks = wrap_blocks(&mut cipher, semiblocks, &mut block);
-    drop(cipher);
+    let blocks = engine.with_key(kek, |cipher| wrap_blocks(cipher, semiblocks, &mut block));
     block.zeroize();
-    blocks.map_err(KeyWrapError::Engine)
+    blocks.flatten().map_err(KeyWrapError::Engine)
 }
 
 /// The six passes: for `j` from 0 to 5 and `i` from 1 to `n`,

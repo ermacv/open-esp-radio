@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccFact, EccRight, EccWaits, ecc_interrupt};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{
-    AesPolled, AesRegisters, KeyWords, Registers as _, State,
+    Accelerator, AesPlacement, AesPolled, KeyWords, State,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{CryptoClocks, EccClock};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
@@ -357,9 +357,9 @@ impl<'t> Bench<'t> {
     pub(crate) fn encrypt(&mut self, request: &Encrypt) -> Encrypted {
         let (cycles, per_micro) = (self.curve.cycles, self.curve.per_micro);
         let mut on = self.clocks.on(source(request.source));
-        let aes = &mut self.aes.on(on.lend().aes);
+        let (clock, aes) = (&on.lend().aes, self.aes.accelerator());
         // The AES driver's order (`AesBlocks::initialize`).
-        aes.run_from_reset();
+        clock.run_from_reset();
         aes.disable_interrupt();
         aes.disable_dma();
         aes.disable_pseudo_rounds();
@@ -381,7 +381,7 @@ impl<'t> Bench<'t> {
             most = most.max(cycles);
             block = aes.read_block();
         }
-        aes.close_gate();
+        clock.close();
         Encrypted::Ended {
             least: least.count(),
             most: most.count(),
@@ -417,7 +417,7 @@ const fn calculation(work: Work) -> Calculation {
 
 /// One AES block from its start to the read that saw its end.
 fn one_block(
-    aes: &mut AesRegisters<'_>,
+    aes: &mut Accelerator<AesPlacement>,
     cycles: CycleCounter,
     per_micro: Ticks<HartCycles>,
 ) -> Option<Ticks<HartCycles>> {

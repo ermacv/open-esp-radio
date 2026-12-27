@@ -79,7 +79,7 @@ pause = { package = "oer-portable-time-contracts-settle", version = "1", optiona
         "ip/espressif/wifi-mac/block",
         "ip/espressif/ecc/driver",
         "soc/espressif/esp32s31/hal",
-        "soc/espressif/esp32s31/drivers/aes",
+        "ip/espressif/aes/driver",
         "soc/espressif/esp32s31/drivers/radio/phy",
         "soc/espressif/esp32s31/drivers/watchdog",
         "soc/espressif/family/radio/power",

@@ -9,7 +9,8 @@
 //! - [`registers`] is rendered from the unit's facts (`../facts/`): each
 //!   register's fields and each division's type with its accessors.
 //! - [`Accelerator`] has the atoms of a calculation. Their order, the wait
-//!   for its end and what to do when it does not come are a driver's.
+//!   for its end and what to do when it does not come are a driver's
+//!   (`../driver/`), which switches it on and off by what its chip gives ([`Supply`]).
 //! - The interrupt's clear, [`registers::Interrupt`], is the owner's and its
 //!   handler's, reached through `&self`; its enable is the engine's. The
 //!   Typical mode raises none.
@@ -36,7 +37,7 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
 use oer_portable_values_bounded::{Index, bits::U32};
 
 pub use registers::state::State;
@@ -47,6 +48,7 @@ use registers::{
     int_ena::IntEna,
     mode::{Mode, UseHardwareKey},
     pseudo::PseudoEn,
+    resets,
 };
 
 /// The registers and the divisions, rendered from the unit's facts.
@@ -65,6 +67,24 @@ pub type KeyWords = [u32; registers::key::COUNT];
 const _: () = if registers::text_out::COUNT != registers::text_in::COUNT {
     panic!("a block comes out as it goes in");
 };
+
+/// What an instance runs on, which its chip gives: its gate and its reset lie in a word of another
+/// block. The driver takes it and switches the accelerator on and off by it.
+pub trait Supply {
+    /// Where the instance lies.
+    type Place: Placement + ResetBy<resets::Block, Self::Reset>;
+    /// The line that holds it in its reset.
+    type Reset: ResetLine<resets::Block>;
+
+    /// The line that holds it in its reset.
+    fn reset_line(&self) -> &Self::Reset;
+
+    /// Its gate, then its reset, set and released.
+    fn switch_on(&mut self);
+
+    /// Its gate closed.
+    fn switch_off(&mut self);
+}
 
 /// The driver's part of the accelerator.
 #[must_use = "dropping a register owner permanently loses its register authority"]
