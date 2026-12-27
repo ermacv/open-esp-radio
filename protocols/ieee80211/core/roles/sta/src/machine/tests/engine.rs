@@ -13,8 +13,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_lower_mac::{RetunePoll, Running};
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EmptyLinkRoom, EngineData, EngineOfStation, FlowingData, FragmentContext,
-    InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, ReceivePolicy, Rest, Room,
-    RxRefusals, StationCommanded, Told, Turn,
+    InterfacePolicy, LendPermit, Part, Peer as At, PeerPlace, ReceivePolicy,
+    ReceiveRule as EngineRule, Rest, Room, RxRefusals, StationCommanded, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
@@ -460,6 +460,21 @@ impl DataEngine for Meeting<'_, '_> {
         };
         self.running = Some(running);
         self.settles(now);
+    }
+
+    fn receives(&mut self, rule: &StationReceive<Caps>, protection: InterfaceProtection) {
+        // The same rule at the model's capabilities.
+        let rule: StationReceive<ModelCaps> = match rule {
+            StationReceive::OtherBssManagement => StationReceive::OtherBssManagement,
+            StationReceive::Bss { bssid, filter } => StationReceive::Bss {
+                bssid: *bssid,
+                filter: SupportedFilter::new(filter.get()).expect("the model receives it"),
+            },
+        };
+        match flowing(&mut self.engine).rule() {
+            EngineRule::Off(off) => off.set(&rule, protection, &mut self.port),
+            EngineRule::Set(mut set) => set.change(&rule, protection, &mut self.port),
+        }
     }
 
     fn told(&mut self) -> Option<EngineTold> {

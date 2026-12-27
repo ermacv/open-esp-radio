@@ -40,7 +40,7 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::phy::DsssPreamble;
-use oer_protocols_ieee80211_wire::security::{LinkProtection, rsn::Akm};
+use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
@@ -582,7 +582,6 @@ impl Announce<'_> {
 
 /// The link of an accepted association.
 pub(crate) struct MakeLink<'p> {
-    pub protection: LinkProtection,
     /// Whether the client's robust management frames are protected.
     pub management: FrameProtection,
     pub facts: ClientFacts,
@@ -1290,18 +1289,14 @@ impl Associating {
             // The last link's end comes first, as the rates are of the link that is.
             Accepting::Announce if ready.word() => Some(Owes::Announce(Announce { facts, step })),
             Accepting::Link if ready.word() => {
-                let (protection, management) = match start {
-                    Start::Open => (LinkProtection::Open, FrameProtection::Unprotected),
-                    Start::Rsn(handshake) => (
-                        LinkProtection::Ccmp,
-                        match handshake.akm() {
-                            Akm::Sae => FrameProtection::Protected,
-                            Akm::Psk | Akm::PskSha256 => FrameProtection::Unprotected,
-                        },
-                    ),
+                let management = match start {
+                    Start::Open => FrameProtection::Unprotected,
+                    Start::Rsn(handshake) => match handshake.akm() {
+                        Akm::Sae => FrameProtection::Protected,
+                        Akm::Psk | Akm::PskSha256 => FrameProtection::Unprotected,
+                    },
                 };
                 Some(Owes::Link(MakeLink {
-                    protection,
                     management,
                     facts,
                     step,

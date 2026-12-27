@@ -23,6 +23,18 @@ fn sends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, number: u8) {
     let _ = engine.received(&mut around.turn());
 }
 
+/// Client B, whose link is up, has its key.
+fn key_b<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+    let mut data = ap_flowing(&mut *engine);
+    let PeerPlace::Linked(mut peer) = data.client(Client::new(1).unwrap()) else {
+        panic!("the client is linked");
+    };
+    let KeyPlace::Empty(empty) = peer.key() else {
+        panic!("it has no key");
+    };
+    let _ = empty.install(super::client_keys::key_for(CLIENT_B, 6), &mut around.turn());
+}
+
 fn held(engine: &mut Two<'_, '_>) -> u16 {
     engine.rx_refusals().link_held
 }
@@ -33,6 +45,7 @@ fn held(engine: &mut Two<'_, '_>) -> u16 {
 fn the_first_data_of_a_client_waits_for_its_release() {
     on_clients(|engine, mut around| {
         a_handshake(engine, &mut around);
+        key_b(engine, &mut around);
         sends(engine, &mut around, 1);
         assert_eq!((held(engine), tags(&around)), (1, Vec::new()));
         message4(engine, &mut around);
@@ -40,9 +53,10 @@ fn the_first_data_of_a_client_waits_for_its_release() {
             sends(engine, &mut around, number);
         }
         assert_eq!((held(engine), tags(&around)), (2, Vec::new()));
-        around
-            .port
-            .land(&from_client(CLIENT_B, qos_data(1, 50)), meta());
+        around.port.land(
+            &ciphered(&from_client(CLIENT_B, qos_data(1, 50)), 1),
+            verified(),
+        );
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [50]);
         tell(engine, &mut around, A, ClientWord::Release);

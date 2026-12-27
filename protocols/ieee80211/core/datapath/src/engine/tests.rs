@@ -22,7 +22,9 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ChainLength, EdcaParameterSet, FrameSet, PairwiseAt, Protection, RetryStage, SupportedEdca,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{HardwareIs, TxPort, VifRole};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    HardwareIs, InterfaceProtection, TxPort, VifRole,
+};
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Width};
 use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, RetryPlan, TxTypes};
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
@@ -42,14 +44,14 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckAction, parse_block_ack_action, parse_compressed_block_ack_request,
 };
 use oer_protocols_ieee80211_wire::data::MsduParts;
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::power::Snr;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 use std::collections::VecDeque;
 use std::vec::Vec;
@@ -1001,12 +1003,11 @@ pub(super) fn station_link(attempts: u8, lifetime: Duration) -> StationLink<Mode
         },
         link: NewLink {
             data: PeerLink {
-                header: DataHeaderTemplate::to_access_point(
+                ends: DataLinkEnds::to_access_point(
                     OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
                     Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap())
                         .unwrap(),
                     PeerQos::Qos,
-                    LinkProtection::Open,
                 ),
                 retry: Some(AggregateRetry { attempts }),
                 ht: Some(ht_limits()),
@@ -1043,11 +1044,10 @@ const CLIENT_NAP: Duration = Duration::from_millis(1_024);
 pub(super) fn client_link(client: [u8; 6]) -> ClientLink {
     ClientLink {
         link: PeerLink {
-            header: DataHeaderTemplate::to_client(
+            ends: DataLinkEnds::to_client(
                 IndividualAddress::new(Eui48::new(client)).unwrap(),
                 IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap(),
                 PeerQos::Qos,
-                LinkProtection::Open,
             ),
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(ht_limits()),
@@ -1156,6 +1156,43 @@ pub(super) type ApPart<'r, 'id, const CLIENTS: usize, const PEERS: usize> = supe
     MODEL_PLACES,
     MODEL_WINDOW,
 >;
+
+/// The interface of `$data`, a station's or an access point's, has a receive rule with `$protection`, as
+/// its controller gives it before any link. The rule names no BSS.
+macro_rules! rule_is {
+    ($data:expr, $of:ident, $protection:expr, $around:expr) => {{
+        let rule = crate::engine::tests::rules::$of();
+        match $data.rule() {
+            crate::engine::ReceiveRule::Off(off) => off.set(&rule, $protection, &mut $around.port),
+            crate::engine::ReceiveRule::Set(mut set) => {
+                set.change(&rule, $protection, &mut $around.port);
+            }
+        }
+    }};
+}
+pub(super) use rule_is;
+
+/// The rules of [`rule_is`].
+pub(super) mod rules {
+    use super::ModelCaps;
+    use oer_protocols_ieee80211_contracts_lower_mac::{
+        AccessPointReceive, ReceiveRule, StationReceive, SupportedFilter,
+    };
+
+    pub fn station() -> StationReceive<ModelCaps> {
+        StationReceive::OtherBssManagement
+    }
+
+    pub fn access_point() -> AccessPointReceive<ModelCaps> {
+        let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER);
+        AccessPointReceive {
+            filter: filter.expect("the model receives its members"),
+        }
+    }
+}
+
+/// The protection of an interface whose links go under keys.
+pub(super) const CCMP: InterfaceProtection = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
 
 /// The data of `$engine` stops, before its radio does.
 macro_rules! stop_data {
@@ -1296,6 +1333,7 @@ pub(super) fn station_over<
     let mut all = data.flows(around.live());
     let mut flowing = all.interface();
     let _ = open_gate!(flowing, around);
+    rule_is!(flowing, station, InterfaceProtection::Open, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer is free");
     };
@@ -2017,11 +2055,10 @@ fn a_link_without_qos_names_no_tid() {
             let _ = peer.unlink(&mut around.turn());
         }
         let mut link = station_link(2, HOUR);
-        link.link.data.header = DataHeaderTemplate::to_access_point(
+        link.link.data.ends = DataLinkEnds::to_access_point(
             OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
             Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
             PeerQos::NonQos,
-            LinkProtection::Open,
         );
         {
             let mut data = station_flowing(&mut *engine);
@@ -2604,6 +2641,7 @@ fn a_halt_with_a_chain_on_the_air_reports_it_unknown_once_at_the_radio_s_stop() 
         let mut all = data.flows(around.live());
         let mut flowing = all.interface();
         let _ = open_gate!(flowing, around);
+        rule_is!(flowing, station, InterfaceProtection::Open, around);
         let PeerPlace::Free(free) = flowing.access_point() else {
             panic!("the peer rests free");
         };
@@ -2654,6 +2692,7 @@ fn flow_again<'id>(engine: &mut StationEngine<'_, 'id, 8>, around: &mut Around<'
     let mut all = data.flows(around.live());
     let mut flowing = all.interface();
     let _ = open_gate!(flowing, around);
+    rule_is!(flowing, station, InterfaceProtection::Open, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer rests free");
     };
@@ -2758,6 +2797,7 @@ where
     let mut all = data.flows(around.live());
     let mut flowing = all.interface();
     let _ = open_gate!(flowing, around);
+    rule_is!(flowing, access_point, InterfaceProtection::Open, around);
     for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
         let PeerPlace::Free(free) = flowing.client(Client::new(peer).unwrap()) else {
             panic!("the peer is free");

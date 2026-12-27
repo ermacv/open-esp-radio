@@ -218,11 +218,10 @@ pub(super) fn keys() -> BssKeys {
 /// The link of `client`, protected.
 pub(super) fn protected(client: [u8; 6]) -> ClientRoom {
     let mut link = client_link(client);
-    link.link.header = DataHeaderTemplate::to_client(
+    link.link.ends = DataLinkEnds::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
         access_point_address(),
         PeerQos::Qos,
-        LinkProtection::Ccmp,
     );
     link.link.management = SEALED;
     Occupied::fill(leaked(), link)
@@ -233,6 +232,7 @@ pub(super) fn protected(client: [u8; 6]) -> ClientRoom {
 pub(super) fn a_handshake<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
     tell(engine, around, A, ClientWord::Unlink);
     assert_eq!(ends(engine, around), [End::Unlinked(0)]);
+    rule_is!(ap_flowing(&mut *engine), access_point, CCMP, around);
     tell(engine, around, A, ClientWord::Link(protected(CLIENT_A)));
     assert_eq!(ends(engine, around), [End::Linked(0, Done::Done)]);
     let message3 = frame(around, order(EAPOL, OPEN), 3).behind(FrameKeys {
@@ -444,7 +444,7 @@ fn a_question_ends_by_its_time_and_with_its_link() {
 #[test]
 fn a_client_is_read_with_the_groups_number() {
     on_clients(|engine, mut around| {
-        super::group::link(engine, &mut around, LinkProtection::Ccmp);
+        super::group::link(engine, &mut around, CCMP);
         super::group::install(engine, &mut around, 1);
         around.micros = 700;
         let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);

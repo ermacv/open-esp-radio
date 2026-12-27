@@ -4,7 +4,7 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
-use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Channel};
+use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Channel, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
@@ -822,7 +822,7 @@ macro_rules! of_one_part {
                 peer,
                 |part, own| part.goes(own),
                 |ap, group| match ap.radio.air {
-                    Air::Here => group.goes(ap.sleeper()),
+                    Air::Here => group.goes(ap.rule.is(), ap.sleeper()),
                     Air::Rests | Air::Away => Goes::Nothing,
                 }
             )
@@ -871,7 +871,7 @@ macro_rules! of_one_part {
                     self,
                     queue.peer(),
                     |part, own| part.takes_grants(own.queue(queue.tid())),
-                    |ap, group| group.goes(ap.sleeper()) != Goes::Nothing
+                    |ap, group| group.goes(ap.rule.is(), ap.sleeper()) != Goes::Nothing
                 ) {
                     takes.insert(queue);
                 }
@@ -895,9 +895,9 @@ macro_rules! of_one_part {
                 queue.peer(),
                 |part, own| part
                     .plane
-                    .may_lend(port, rivals, own.queue(queue.tid()))
+                    .may_lend(port, rivals, own.queue(queue.tid()), part.rule.is())
                     .ok(),
-                |_ap, group| group.may_lend(port, rivals, queue)
+                |ap, group| group.may_lend(port, rivals, queue, ap.rule.is())
             )
         }
 
@@ -913,12 +913,24 @@ macro_rules! of_one_part {
                 self,
                 peer,
                 |part, own| {
-                    let Part { plane, keys, .. } = &mut **part;
+                    let Part {
+                        plane, keys, rule, ..
+                    } = &mut **part;
                     let key = own.index().slot(keys);
                     let place = key.at();
-                    plane.lay(port, own, room, payload, now, (place, || key.transmit()))
+                    plane.lay(
+                        port,
+                        own,
+                        room,
+                        payload,
+                        now,
+                        (place, rule.is(), || key.transmit()),
+                    )
                 },
-                |ap, group| group.lay(port, &mut ap.plane.own, room, payload, now)
+                |ap, group| {
+                    let rule = ap.rule.is();
+                    group.lay(port, &mut ap.plane.own, room, payload, (rule, now))
+                }
             )
         }
 
@@ -953,7 +965,8 @@ macro_rules! of_one_part {
                 |part, own| {
                     let queue = own.queue(queue.tid());
                     let key = own.index().entry(&part.keys).installed();
-                    let order = Order { form, key };
+                    let rule = part.rule.is();
+                    let order = Order { form, rule, key };
                     let (did, came) = port.on_channel(|port, on| {
                         let mut given = part.goes_behind(on, queue);
                         let mut starting = Starting {
@@ -991,7 +1004,14 @@ macro_rules! of_one_part {
                         Form::Fits | Form::Given => BufferedTraffic::Clear,
                     };
                     let air = ap.plane.air(GROUP_CATEGORY);
-                    group.attempt(port, gate, air, (queue, more), starting, events)
+                    group.attempt(
+                        port,
+                        gate,
+                        air,
+                        (queue, ap.rule.is(), more),
+                        starting,
+                        events,
+                    )
                 }
             )
         }
@@ -1134,7 +1154,8 @@ macro_rules! of_the_group {
             // A group that has no buffer, or no key, lets the clients go: their frames may have
             // every buffer, and a key comes when its controller brings one.
             let on_air = port.queue(queue.list()).out.get() != 0;
-            let may_go = here(port, queue) != 0 && $group.goes($ap.sleeper()) == Goes::First;
+            let may_go =
+                here(port, queue) != 0 && $group.goes($ap.rule.is(), $ap.sleeper()) == Goes::First;
             if $group.window() == WindowIs::Open && (on_air || may_go) {
                 for client in PeerOf::<AccessPoint, CLIENTS>::every() {
                     behind.insert_all(client.peer());
@@ -1269,7 +1290,11 @@ fn beat_of<
     let announced =
         |part: &Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
          port: &P| {
-            announces.traffic(part.sleeper(), more_than(queues, port, group.peer(), 0))
+            announces.traffic(
+                part.rule.is(),
+                part.sleeper(),
+                more_than(queues, port, group.peer(), 0),
+            )
         };
     match access_point.beats(port, bss, (waits, announced), now) {
         Beat::Opens => of_the_group.open(group, port, bss.facts.window, now),
@@ -2326,6 +2351,7 @@ impl<
             keys,
             groups,
             agreements,
+            rule,
             names_bss,
             ..
         } = self;
@@ -2334,6 +2360,7 @@ impl<
                 at: At {
                     own: *own,
                     bss: *names_bss,
+                    rule: rule.is(),
                 },
                 plane,
                 keys,
@@ -2348,6 +2375,7 @@ impl<
         At {
             own: self.own,
             bss: self.names_bss,
+            rule: self.rule.is(),
         }
     }
 
@@ -2424,7 +2452,7 @@ impl<
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         if let Some(link) = self.plane.link_of(peer) {
-            receive.forget_fragments(self.own.get(), link.header.receiver());
+            receive.forget_fragments(self.own.get(), link.ends.receiver());
         }
         self.plane.stop(peer, port, events);
         for tid in WmmUserPriority::ALL {
@@ -2728,15 +2756,19 @@ impl<
         linked.is_some_and(|linked| linked.kept.hold.tid() == Some(queue.tid()))
     }
 
-    /// Whether `queue` is one that buffers are granted for: its TID is not named, a
-    /// protected link has its key, and no answer to its client's poll is on its way.
+    /// Whether `queue` is one that buffers are granted for: its TID is not named, the interface has
+    /// its receive rule, a protected link has its key, and no answer to its client's poll is on its way.
     fn takes_grants(&self, queue: QueueOf<I, COUNT>) -> bool {
         let peer = queue.peer();
         // A TID that is named is lent nothing: its list empties.
-        let keyed = self.plane.link_of(peer).is_some_and(|link| {
-            link.header.protection() != LinkProtection::Ccmp
-                || peer.index().entry(&self.keys).is() == KeyIs::Installed
-        });
+        let keyed = self.plane.link_of(peer).is_some()
+            && match (self.rule.is(), self.rule.is().protection()) {
+                (RuleIs::Off, _) => false,
+                (RuleIs::Set(_), LinkProtection::Open) => true,
+                (RuleIs::Set(_), LinkProtection::Ccmp) => {
+                    peer.index().entry(&self.keys).is() == KeyIs::Installed
+                }
+            };
         !self.named(queue) && keyed && !matches!(self.goes(peer), Goes::Again(_) | Goes::Reply)
     }
 

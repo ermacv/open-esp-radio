@@ -35,7 +35,7 @@ pub(super) fn bring(bench: &mut Bench<'_>, client: &mut Client, state: &str) {
     if last >= 2 {
         assert_eq!(
             bench.hear(&client.association()),
-            "0: link made Ccmp, 0: association 0"
+            "0: link made, 0: association 0"
         );
     }
     if last >= 3 {
@@ -132,7 +132,7 @@ fn authentication_changes_no_associated_client() {
 #[test]
 fn an_association_request_begins_the_association_anew_in_every_state() {
     for (kind, response) in [(0, "association"), (2, "reassociation")] {
-        let first = format!("0: link made Ccmp, 0: {response} 0 -> associating");
+        let first = format!("0: link made, 0: {response} 0 -> associating");
         let again = format!("0: link ended, {first}");
         check(
             response,
@@ -140,7 +140,7 @@ fn an_association_request_begins_the_association_anew_in_every_state() {
                 "reply: deauthentication 9",
                 &first,
                 // The response is out: the new one waits for its end.
-                "0: link ended, 0: link made Ccmp",
+                "0: link ended, 0: link made",
                 &again,
                 // The question is out: its end comes first.
                 "-> associating",
@@ -167,7 +167,7 @@ fn the_response_has_wmms_parameters_when_the_request_had_its_element() {
     const INFORMATION: [u8; 9] = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
     const PARAMETERS: [u8; 7] = [221, 24, 0, 0x50, 0xf2, 2, 1];
     for (rsn, did) in [
-        (&RSN[..], "0: link made Ccmp, 0: association 0"),
+        (&RSN[..], "0: link made, 0: association 0"),
         (&[], "reply: association 40"),
     ] {
         for (asked, told) in [(&[][..], 0), (&INFORMATION, 1)] {
@@ -208,12 +208,12 @@ fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
         let elements = Client::elements(&[&RSN[..], ht, wmm].concat());
         assert_eq!(
             bench.hear(&client.association_with(&elements)),
-            "0: link made Ccmp, 0: association 0"
+            "0: link made, 0: association 0"
         );
         let facts = bench.made.expect("its link was made");
         assert_eq!(facts.qos, qos);
         let link = bench.link.expect("and told to the engine");
-        assert_eq!(link.link.header.peer_qos(), qos);
+        assert_eq!(link.link.ends.peer_qos(), qos);
         assert_eq!(link.link.ht.is_some(), !ht.is_empty());
         assert_eq!(link.link.management, FrameProtection::Unprotected);
         // The rates of its link start from what the request said and how it was heard.
@@ -591,7 +591,7 @@ fn a_client_that_would_sleep_too_long_is_refused_and_left_as_it_is() {
     let mut client = Client::new(1);
     bring(&mut bench, &mut client, "authenticated");
     let request = listens(client.association(), 20);
-    assert_eq!(bench.hear(&request), "0: link made Ccmp, 0: association 0");
+    assert_eq!(bench.hear(&request), "0: link made, 0: association 0");
     let link = bench.link.expect("the engine was told");
     assert_eq!(link.link.sleeps, POLICY.sleep);
     for beacons in [21, u16::MAX] {

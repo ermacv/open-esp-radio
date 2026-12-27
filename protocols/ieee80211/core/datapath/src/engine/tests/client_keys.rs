@@ -33,11 +33,10 @@ pub(super) use {key, linked};
 /// A link of `client`, whose data and management are protected.
 fn protected_link(client: [u8; 6]) -> ClientLink {
     let mut link = client_link(client);
-    link.link.header = DataHeaderTemplate::to_client(
+    link.link.ends = DataLinkEnds::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
         access_point_address(),
         PeerQos::Qos,
-        LinkProtection::Ccmp,
     );
     link.link.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
     link
@@ -57,6 +56,7 @@ fn on_protected_clients(
         for (peer, client) in [(0, CLIENT_A), (1, CLIENT_B)] {
             let _ = linked!(engine, peer).unlink(&mut around.turn());
             let mut data = ap_flowing(&mut *engine);
+            rule_is!(data, access_point, CCMP, around);
             let PeerPlace::Free(free) = data.client(Client::new(peer).unwrap()) else {
                 panic!("the client left");
             };

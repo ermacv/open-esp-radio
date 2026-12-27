@@ -19,10 +19,10 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, BackoffDraw, BackoffSource, BlockAckReport, FrameRoom, FrontLength, HardwareIs,
-    InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel, OpenGate, PhyRate, PortBase,
-    PortRate, PortRates, Publish, Published, QueueNow, RetryPlan, RetryStage, Sent, SentOf,
-    Settlement, SingleEnd, Station, SupportedEdca, TxContender, TxOutcome, TxPort, TxTypes,
-    Waiting,
+    InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
+    OpenGate, PhyRate, PortBase, PortRate, PortRates, Publish, Published, QueueNow, RetryPlan,
+    RetryStage, RuleIs, Sent, SentOf, Settlement, SingleEnd, Station, SupportedEdca, TxContender,
+    TxOutcome, TxPort, TxTypes, Waiting,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent};
@@ -40,12 +40,12 @@ use oer_protocols_ieee80211_core_upper_mac::protection::{
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataLinkEnds, PeerQos};
 use oer_protocols_ieee80211_wire::he::{BssColor, TxopRtsSaid};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
-use oer_protocols_ieee80211_wire::security::LinkProtection;
+use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::ResponseSnr;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{NoDenial, TxSent};
@@ -272,6 +272,8 @@ struct Source<'f> {
     /// Every MSDU of the stream, one and the same.
     frame: &'f [u8],
     queue: QueueOf<Station, 1>,
+    /// How the stream's data is protected, in the words of an interface's rule.
+    rule: RuleIs,
     key: Option<KeyNumbers>,
     cycles: &'f mut service::CycleSpans,
 }
@@ -292,7 +294,10 @@ impl Source<'_> {
         tx: &mut Transmit<'_, '_, '_, '_, '_, '_, K>,
         now: oer_portable_time_values::Instant,
     ) -> Took {
-        let Ok(front) = self.plane.may_lend(tx, &QueueSet::ALL, self.queue) else {
+        let Ok(front) = self
+            .plane
+            .may_lend(tx, &QueueSet::ALL, self.queue, self.rule)
+        else {
             return Took::Waits;
         };
         let Ok(mut room) = tx.lend(self.queue.id().list(), front) else {
@@ -313,9 +318,14 @@ impl Source<'_> {
         };
         oer_portable_values_bounded::copy(place, self.frame);
         let key = self.key.as_mut();
-        let laid = self
-            .plane
-            .lay(tx, self.queue.peer(), room, payload, now, (KEY, || key));
+        let laid = self.plane.lay(
+            tx,
+            self.queue.peer(),
+            room,
+            payload,
+            now,
+            (KEY, self.rule, || key),
+        );
         match laid {
             Ok(()) => Took::Laid,
             Err(_) => Took::Refused,
@@ -463,22 +473,13 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
         }
     };
     let individual = |address: [u8; 6]| IndividualAddress::new(Eui48::new(address));
-    let header = individual(to.transmitter)
+    let ends = individual(to.transmitter)
         .zip(individual(to.bssid).and_then(Bssid::new))
         .map(|(own, bssid)| {
-            DataHeaderTemplate::to_access_point(
-                OwnAddress::new(own),
-                bssid,
-                PeerQos::Qos,
-                match request.cipher {
-                    StreamCipher::Open => LinkProtection::Open,
-                    StreamCipher::Ccmp128 => LinkProtection::Ccmp,
-                },
-            )
+            DataLinkEnds::to_access_point(OwnAddress::new(own), bssid, PeerQos::Qos)
         });
-    header
-        .zip(WmmUserPriority::new(request.category.tid()))
-        .map(|(header, tid)| Linked {
+    ends.zip(WmmUserPriority::new(request.category.tid()))
+        .map(|(ends, tid)| Linked {
             bss: BssData {
                 edca: EDCA,
                 protection: BssProtection {
@@ -497,7 +498,7 @@ fn linked(to: &Addresses, request: &service::Stream) -> Result<Linked, service::
                 own: unicast(LegacyRate::Ofdm6M),
             },
             peer: PeerLink {
-                header,
+                ends,
                 retry: window.map(|_| AggregateRetry {
                     attempts: ATTEMPTS.get(),
                 }),
@@ -653,9 +654,14 @@ impl<'id> Sender<'_, 'id> {
             StreamCipher::Open => None,
             StreamCipher::Ccmp128 => Some(KeyNumbers::of_new_key(KeySerial::BEFORE_ANY)),
         };
+        let rule = RuleIs::Set(match request.cipher {
+            StreamCipher::Open => InterfaceProtection::Open,
+            StreamCipher::Ccmp128 => InterfaceProtection::Ccmp128(Spp::NotNegotiated),
+        });
         // Everything of the stream goes, under the one key.
         let order = Order {
             form: Form::Fits,
+            rule,
             key: key.as_ref().map(KeyNumbers::serial),
         };
         let Streamed {
@@ -675,6 +681,7 @@ impl<'id> Sender<'_, 'id> {
             plane: DataPlane::new(&mut kept.peers, bss, RtsThreshold::Off),
             frame,
             queue,
+            rule,
             key,
             cycles: intake,
         };

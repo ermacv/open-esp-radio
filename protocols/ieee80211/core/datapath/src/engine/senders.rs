@@ -7,7 +7,7 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     GroupPlace, Ieee80211Capabilities, InterfaceRole, KeyStays, KeyWritten, LinkCommands, Received,
-    RxHead, RxHeader, VifRole,
+    RuleIs, RxHead, RxHeader, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::RxAgreements;
 use oer_protocols_ieee80211_core_upper_mac::ccmp::{CcmpReplayFrontier, CcmpRxReplayState};
@@ -345,6 +345,8 @@ pub(super) struct At {
     pub(super) own: IndividualAddress,
     /// The BSS that a station's receive rule names.
     pub(super) bss: NamedBss,
+    /// What that rule is, which says how the interface's links are protected.
+    pub(super) rule: RuleIs,
 }
 
 impl At {
@@ -368,18 +370,19 @@ impl At {
 fn rx_peer<I: InterfaceRole, Pace: RateControl, const COUNT: usize>(
     peer: PeerOf<I, COUNT>,
     linked: &Linked<Kept<Pace>>,
-    own: Eui48,
+    at: At,
 ) -> Option<RxPeer<I, COUNT>> {
     let link = &linked.link;
+    let protection = at.rule.protection();
     Some(RxPeer {
         peer,
-        address: IndividualAddress::new(link.header.receiver())?,
-        own,
-        protection: link.header.protection(),
+        address: IndividualAddress::new(link.ends.receiver())?,
+        own: at.own(),
+        protection,
         management: link.management,
         carrying: linked.kept.carriage.is(),
-        held: HeldData::of::<I>(linked.kept.carriage, link.header.protection()),
-        agreements: match link.header.peer_qos() {
+        held: HeldData::of::<I>(linked.kept.carriage, protection),
+        agreements: match link.ends.peer_qos() {
             PeerQos::Qos => RxAgreements::Admitted,
             PeerQos::NonQos => RxAgreements::Declined,
         },
@@ -399,13 +402,13 @@ where
         receiver: Eui48,
         transmitter: Eui48,
     ) -> Option<Sender<'_, 'r, 'id, I, COUNT, GROUPS>> {
-        let own = self.at.own();
+        let at = self.at;
         if !self.at.addressed::<I>(receiver) {
             return None;
         }
         let (peer, linked) = self.plane.at_mut(transmitter)?;
         Some(Sender {
-            from: rx_peer(peer, linked, own)?,
+            from: rx_peer(peer, linked, at)?,
             accepted: &mut linked.kept.accepted,
             verified: &mut linked.kept.verified,
             carriage: &mut linked.kept.carriage,

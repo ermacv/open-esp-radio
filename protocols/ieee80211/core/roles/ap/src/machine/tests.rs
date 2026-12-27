@@ -572,10 +572,7 @@ impl<'p> Bench<'p> {
                 let (link, room) = room.vacate();
                 self.link = Some(link);
                 (
-                    Some(format!(
-                        "{index}: link made {:?}",
-                        link.link.header.protection()
-                    )),
+                    Some(format!("{index}: link made")),
                     ClientEndWord::Linked(Done::Done, room),
                 )
             }

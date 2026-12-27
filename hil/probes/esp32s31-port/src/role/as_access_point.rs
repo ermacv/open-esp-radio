@@ -26,12 +26,12 @@ use oer_protocols_ieee80211_wire::{
     ccmp::GroupKeyId,
     channel::Channel,
     country::BssCountry,
-    data::{DataHeaderTemplate, PeerQos},
+    data::{DataLinkEnds, PeerQos},
     extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters},
     ht::{HtCapabilityInfo, HtLocalCapabilities},
     management::CapabilityInformation,
     phy::LegacyRate,
-    security::{BssSecurityElements, LinkProtection},
+    security::BssSecurityElements,
     ssid::Ssid,
     tsf::{BeaconInterval, TimeUnits},
 };
@@ -81,13 +81,13 @@ fn rule(_peer: IndividualAddress) -> Option<AccessPointReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    (protection, qos): (LinkProtection, PeerQos),
+    qos: PeerQos,
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let header = DataHeaderTemplate::to_client(peer, own, qos, protection);
+    let ends = DataLinkEnds::to_client(peer, own, qos);
     Some(free.link(
         ClientLink {
-            link: new_link(header),
+            link: new_link(ends),
             rates: link_rates()?,
         },
         Carrying::Carrying,

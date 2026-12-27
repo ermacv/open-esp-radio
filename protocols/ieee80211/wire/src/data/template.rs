@@ -1,4 +1,4 @@
-//! A data MPDU's prefix, built once per link.
+//! A data MPDU's prefix, of its link's ends and its interface's protection.
 
 use super::{
     IEEE80211_LEGACY_DATA_HEADER_LEN, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
@@ -14,9 +14,9 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 
 /// The prefix of every data MPDU of one link: the MAC header, the CCMP
-/// header's room on a protected link and the LLC/SNAP header. It is built
-/// once from what stays the same on the link (its two addresses, its
-/// direction, QoS, protection); [`Self::write_before`] fills in what changes
+/// header's room on a protected link and the LLC/SNAP header. It is made
+/// of the link's ends and of how its interface's data is protected as a frame is written
+/// ([`DataLinkEnds::under`]); [`Self::write_before`] fills in what changes
 /// from one MPDU to the next ([`DataHeaderFields`]). A station's written
 /// prefix is the one [`StaOpenDataFrame`](crate::station::StaOpenDataFrame)
 /// and [`StaProtectedDataFrame`](crate::station::StaProtectedDataFrame)
@@ -57,17 +57,36 @@ pub struct DataHeaderFields {
     pub priority: WmmUserPriority,
 }
 
-impl DataHeaderTemplate {
+/// The two ends of a link and whether it has QoS: what its controller knows of its data's headers. How
+/// the data is protected is its interface's to say and no controller's, and there is no place for it
+/// here:
+///
+/// ```compile_fail,E0061
+/// use oer_protocols_ieee80211_wire::data::{DataLinkEnds, PeerQos};
+/// use oer_protocols_ieee80211_wire::security::LinkProtection;
+/// use oer_protocols_ieee802_wire::IndividualAddress;
+/// fn protected(client: IndividualAddress, bssid: IndividualAddress) -> DataLinkEnds {
+///     DataLinkEnds::to_client(client, bssid, PeerQos::Qos, LinkProtection::Ccmp)
+/// }
+/// ```
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DataLinkEnds {
+    receiver: Eui48,
+    transmitter: Eui48,
+    end: LinkEnd,
+    qos: PeerQos,
+}
+
+impl DataLinkEnds {
     /// What a station sends its access point: the association of `source`
     /// with `bssid`, QoS data when the access point negotiated QoS.
-    pub const fn to_access_point(
-        source: OwnAddress,
-        bssid: Bssid,
-        peer_qos: PeerQos,
-        protection: LinkProtection,
-    ) -> Self {
-        let addresses = [bssid.get(), source.get()];
-        Self::of(LinkEnd::Station, addresses, peer_qos, protection)
+    pub const fn to_access_point(source: OwnAddress, bssid: Bssid, peer_qos: PeerQos) -> Self {
+        Self {
+            receiver: bssid.get(),
+            transmitter: source.get(),
+            end: LinkEnd::Station,
+            qos: peer_qos,
+        }
     }
 
     /// What the access point of `bssid` sends its `client`, QoS data when the
@@ -76,10 +95,13 @@ impl DataHeaderTemplate {
         client: IndividualAddress,
         bssid: IndividualAddress,
         peer_qos: PeerQos,
-        protection: LinkProtection,
     ) -> Self {
-        let addresses = [client.get(), bssid.get()];
-        Self::of(LinkEnd::AccessPoint, addresses, peer_qos, protection)
+        Self {
+            receiver: client.get(),
+            transmitter: bssid.get(),
+            end: LinkEnd::AccessPoint,
+            qos: peer_qos,
+        }
     }
 
     /// What the access point of `bssid` sends its group: without QoS, as a receiver may have
@@ -91,11 +113,59 @@ impl DataHeaderTemplate {
     /// which each receiver counts in a lane of the frame's TID or of none, and a header that changed
     /// with the members would part what lies in the port already into two.
     /// The owner's word, 2026-12-26.
-    pub const fn to_group(bssid: IndividualAddress, protection: LinkProtection) -> Self {
-        let addresses = [Eui48::BROADCAST, bssid.get()];
-        Self::of(LinkEnd::Group, addresses, PeerQos::NonQos, protection)
+    pub const fn to_group(bssid: IndividualAddress) -> Self {
+        Self {
+            receiver: Eui48::BROADCAST,
+            transmitter: bssid.get(),
+            end: LinkEnd::Group,
+            qos: PeerQos::NonQos,
+        }
     }
 
+    /// The template of the link's headers while its data is protected so.
+    pub const fn under(self, protection: LinkProtection) -> DataHeaderTemplate {
+        let Self {
+            receiver,
+            transmitter,
+            end,
+            qos,
+        } = self;
+        DataHeaderTemplate::of(end, [receiver, transmitter], qos, protection)
+    }
+
+    /// Write `ccmp` over the CCMP header of `mpdu`, one of the link's that was written under CCMP:
+    /// the MPDU goes under another key and keeps the rest, its Sequence Number
+    /// among it.
+    pub fn renumber(self, mpdu: &mut [u8], ccmp: CcmpHeader) {
+        // The CCMP header lies between the MAC header and LLC/SNAP.
+        let at = self
+            .under(LinkProtection::Ccmp)
+            .prefix_len()
+            .get()
+            .saturating_sub(CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN);
+        for (place, octet) in mpdu.iter_mut().skip(at).zip(ccmp.encode()) {
+            *place = octet;
+        }
+    }
+
+    /// Whether the peer negotiated QoS: QoS Data with a TID.
+    pub const fn peer_qos(&self) -> PeerQos {
+        self.qos
+    }
+
+    /// The peer the data goes to. Of a group's the broadcast address, though each MPDU has its MSDU's
+    /// destination.
+    pub const fn receiver(&self) -> Eui48 {
+        self.receiver
+    }
+
+    /// This end's own address.
+    pub const fn transmitter(&self) -> Eui48 {
+        self.transmitter
+    }
+}
+
+impl DataHeaderTemplate {
     const fn of(
         end: LinkEnd,
         [receiver, transmitter]: [Eui48; 2],
@@ -132,17 +202,6 @@ impl DataHeaderTemplate {
     /// How the link's data is protected.
     pub const fn protection(&self) -> LinkProtection {
         self.protection
-    }
-
-    /// The peer the data goes to: Address 1. Of a group's the broadcast address, though each
-    /// MPDU has its MSDU's destination.
-    pub const fn receiver(&self) -> Eui48 {
-        self.header.address1()
-    }
-
-    /// This end's own address: Address 2.
-    pub const fn transmitter(&self) -> Eui48 {
-        self.header.address2()
     }
 
     /// The longest prefix a template writes: a QoS data header, the CCMP
@@ -234,23 +293,6 @@ impl DataHeaderTemplate {
         }
         header
     }
-
-    /// Write `ccmp` over the CCMP header of `mpdu`, which this template began:
-    /// the MPDU goes under another key and keeps the rest, its Sequence Number
-    /// among it. An MPDU of an open link has no CCMP header and stays.
-    pub fn renumber(&self, mpdu: &mut [u8], ccmp: CcmpHeader) {
-        if self.protection == LinkProtection::Open {
-            return;
-        }
-        // The CCMP header lies between the MAC header and LLC/SNAP.
-        let at = self
-            .prefix_len()
-            .get()
-            .saturating_sub(CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN);
-        for (place, octet) in mpdu.iter_mut().skip(at).zip(ccmp.encode()) {
-            *place = octet;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -283,7 +325,7 @@ mod tests {
     fn a_frame_to_a_group_has_its_msdus_destination_for_address_1() {
         let access_point = IndividualAddress::new(Eui48::new(BSSID)).unwrap();
         for (protection, length) in [(LinkProtection::Open, 32), (LinkProtection::Ccmp, 40)] {
-            let template = DataHeaderTemplate::to_group(access_point, protection);
+            let template = DataLinkEnds::to_group(access_point).under(protection);
             let group = Eui48::new([1, 0, 0x5e, 0, 0, 0xfb]);
             let mut front = [0; DataHeaderTemplate::MAX_PREFIX_LEN];
             let fields = DataHeaderFields {
@@ -349,8 +391,7 @@ mod tests {
         (PeerQos::Qos, LinkProtection::Ccmp),
     ];
 
-    /// An MPDU put under another key differs in its CCMP header alone; an open
-    /// link's differs in nothing.
+    /// An MPDU put under another key differs in its CCMP header alone.
     #[test]
     fn a_renumbered_mpdu_differs_in_its_ccmp_header_alone() {
         use crate::ccmp::{CcmpKeyId, CcmpPacketNumber};
@@ -358,20 +399,10 @@ mod tests {
             CcmpPacketNumber::new(0x0605_0403_0201).unwrap(),
             CcmpKeyId::PAIRWISE,
         );
-        for (peer_qos, protection) in MODES {
-            let template =
-                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
+        for (peer_qos, at) in [(PeerQos::NonQos, 24), (PeerQos::Qos, 26)] {
             let before = [0xee; 64];
             let mut mpdu = before;
-            template.renumber(&mut mpdu, ccmp);
-            let at = match (peer_qos, protection) {
-                (_, LinkProtection::Open) => {
-                    assert_eq!(mpdu, before);
-                    continue;
-                }
-                (PeerQos::NonQos, LinkProtection::Ccmp) => 24,
-                (PeerQos::Qos, LinkProtection::Ccmp) => 26,
-            };
+            DataLinkEnds::to_access_point(source(), bssid(), peer_qos).renumber(&mut mpdu, ccmp);
             assert_eq!(mpdu[at..at + 8], ccmp.encode());
             assert_eq!(mpdu[..at], before[..at]);
             assert_eq!(mpdu[at + 8..], before[at + 8..]);
@@ -379,22 +410,17 @@ mod tests {
     }
 
     #[test]
-    fn a_template_names_its_bssid_and_its_source() {
-        let template = DataHeaderTemplate::to_access_point(
-            source(),
-            bssid(),
-            PeerQos::Qos,
-            LinkProtection::Open,
-        );
-        assert_eq!(template.receiver(), Eui48::new(BSSID));
-        assert_eq!(template.transmitter(), Eui48::new(LOCAL));
+    fn a_links_ends_are_its_bssid_and_its_source() {
+        let ends = DataLinkEnds::to_access_point(source(), bssid(), PeerQos::Qos);
+        assert_eq!(ends.receiver(), Eui48::new(BSSID));
+        assert_eq!(ends.transmitter(), Eui48::new(LOCAL));
     }
 
     #[test]
     fn the_template_writes_the_bytes_and_header_of_the_full_encode_in_every_mode() {
         for (peer_qos, protection) in MODES {
             let template =
-                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
+                DataLinkEnds::to_access_point(source(), bssid(), peer_qos).under(protection);
             for priority in 0..8 {
                 for sequence in [0, 1, 42, 2_048, 4_095] {
                     for (destination, ether_type) in [
@@ -428,7 +454,7 @@ mod tests {
     fn each_write_replaces_the_sequence_tid_and_msdu_fields_of_the_last() {
         for (peer_qos, protection) in MODES {
             let template =
-                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
+                DataLinkEnds::to_access_point(source(), bssid(), peer_qos).under(protection);
             let first = DataHeaderFields {
                 msdu: msdu(Eui48::new([2, 0, 0, 0, 0, 3]), EtherType::new(0x86dd)),
                 sequence_number: SequenceNumber::new(4_095).unwrap(),
@@ -465,7 +491,7 @@ mod tests {
     fn a_write_before_puts_the_written_prefix_flush_against_the_body_in_every_mode() {
         for (peer_qos, protection) in MODES {
             let template =
-                DataHeaderTemplate::to_access_point(source(), bssid(), peer_qos, protection);
+                DataLinkEnds::to_access_point(source(), bssid(), peer_qos).under(protection);
             let length = template.prefix_len().get();
             assert!(length <= DataHeaderTemplate::MAX_PREFIX_LEN);
             let fields = DataHeaderFields {
@@ -497,9 +523,10 @@ mod tests {
         let bssid = IndividualAddress::new(Eui48::new(BSSID)).unwrap();
         let client = IndividualAddress::new(Eui48::new(LOCAL)).unwrap();
         for (peer_qos, protection) in MODES {
-            let template = DataHeaderTemplate::to_client(client, bssid, peer_qos, protection);
-            assert_eq!(template.receiver(), client.get());
-            assert_eq!(template.transmitter(), bssid.get());
+            let ends = DataLinkEnds::to_client(client, bssid, peer_qos);
+            let template = ends.under(protection);
+            assert_eq!(ends.receiver(), client.get());
+            assert_eq!(ends.transmitter(), bssid.get());
             for priority in [WmmUserPriority::UP0, WmmUserPriority::UP6] {
                 let msdu = MsduHeader {
                     destination: client.get(),

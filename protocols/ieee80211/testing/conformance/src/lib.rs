@@ -813,7 +813,11 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
     let off_state = harness.state();
     let mut place = RulePlace::new(station.receive);
     set_rule(harness.port(), &mut place, address, &rule);
-    assert_eq!(place.is(), RuleIs::Set, "the place holds the rule set");
+    assert_eq!(
+        place.is(),
+        RuleIs::Set(SEALED),
+        "the place holds the rule set"
+    );
     assert_ne!(
         harness.state(),
         off_state,
@@ -842,7 +846,9 @@ pub fn the_receive_rule_is_a_right<'id, H, const G: usize, const A: usize>(
     set.change(harness.port(), &other, InterfaceProtection::Open);
     assert_ne!(harness.state(), held, "the hardware holds the other rule");
     set.change(harness.port(), &other, SEALED);
-    assert_eq!(place.is(), RuleIs::Set, "a change keeps the rule set");
+    set.change(harness.port(), &other, InterfaceProtection::Open);
+    let changed = RuleIs::Set(InterfaceProtection::Open);
+    assert_eq!(place.is(), changed, "a change keeps the rule set");
     end_rule(harness.port(), &mut place);
     assert_eq!(place.is(), RuleIs::Off, "the place holds the right off");
     assert_eq!(

@@ -736,10 +736,6 @@ enum CurveUse {
 }
 
 /// Where the station's link with its access point is.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it stays in the station's place, and what the engine is told waits there once an association"
-)]
 enum LinkCustody<K> {
     None,
     /// The station associated: the engine is to be told of the link.
@@ -1637,7 +1633,7 @@ fn ruled<C: InstanceChannel>(
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
 /// operational yet.
 fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
-    header: oer_protocols_ieee80211_wire::data::DataHeaderTemplate,
+    ends: oer_protocols_ieee80211_wire::data::DataLinkEnds,
     peer: &Peer<M>,
     channel: Channel,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
@@ -1648,7 +1644,7 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
         bss: bss_data(peer, channel, (edca, rate)),
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
-            header,
+            ends,
             retry: tx.map(StaTxBlockAck::retry_members),
             ht: associated.format.ht().map(|ht| {
                 let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
@@ -5952,26 +5948,19 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         } else {
             PeerQos::Qos
         };
-        // A protected network's link is protected from the first moment:
-        // open data has no way through it before its key.
-        let protection = match key {
-            AssociationKey::Protected(_) => {
-                oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
-            }
-            AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-        };
-        let header = oer_protocols_ieee80211_wire::data::DataHeaderTemplate::to_access_point(
+        // How its data is protected is the interface's to say, by the receive rule that the join set before
+        // its Authentication: open data has no way through a protected one before its key.
+        let ends = oer_protocols_ieee80211_wire::data::DataLinkEnds::to_access_point(
             self.config.address,
             bssid,
             qos,
-            protection,
         );
         let tx = self.config.tx_block_ack.as_ref();
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk.duplicate(),
             AssociationKey::Open => {
                 *self.link = LinkCustody::Made(link_data(
-                    header,
+                    ends,
                     &peer,
                     channel.channel(),
                     (edca, rate),
@@ -6032,7 +6021,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     None => FrameProtection::Unprotected,
                 };
                 *self.link = LinkCustody::Made(link_data(
-                    header,
+                    ends,
                     &peer,
                     channel.channel(),
                     (edca, rate),

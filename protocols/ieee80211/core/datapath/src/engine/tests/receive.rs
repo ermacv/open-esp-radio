@@ -125,12 +125,12 @@ pub(super) fn link_protected<'id, const LENT: usize, const P: usize, const W: us
 ) {
     let mut data = station_flowing(&mut *engine);
     let mut link = station_link(2, HOUR);
-    link.link.data.header = DataHeaderTemplate::to_access_point(
+    link.link.data.ends = DataLinkEnds::to_access_point(
         OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
         Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
         PeerQos::Qos,
-        LinkProtection::Ccmp,
     );
+    rule_is!(data, station, CCMP, around);
     let PeerPlace::Free(free) = data.access_point() else {
         panic!("the access point is free");
     };
@@ -1628,6 +1628,7 @@ pub(super) fn protecting_over_qos<'e, 'id>(
         panic!("the peer is linked");
     };
     let _ = linked.unlink(&mut around.turn());
+    rule_is!(flowing, station, CCMP, around);
     let PeerPlace::Free(free) = flowing.access_point() else {
         panic!("the peer is free");
     };
@@ -1635,11 +1636,10 @@ pub(super) fn protecting_over_qos<'e, 'id>(
     // What the engine writes goes twice at most.
     link.bss.own = ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::new(2).unwrap());
     link.link.data.management = oer_protocols_ieee80211_wire::frame::FrameProtection::Protected;
-    link.link.data.header = DataHeaderTemplate::to_access_point(
+    link.link.data.ends = DataLinkEnds::to_access_point(
         OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
         Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()).unwrap(),
         PeerQos::Qos,
-        LinkProtection::Ccmp,
     );
     let _ = free.link(link, Carrying::Carrying, &mut around.turn());
     let _ = install_key(&mut *engine, &mut around, 1);
@@ -3845,11 +3845,10 @@ fn a_client_without_qos_is_declined() {
         let (engine, mut around) = access_point(run, &mut slot, 4);
         unlink(engine, &mut around);
         let mut plain = client_link(CLIENT_A);
-        plain.link.header = DataHeaderTemplate::to_client(
+        plain.link.ends = DataLinkEnds::to_client(
             IndividualAddress::new(Eui48::new(CLIENT_A)).unwrap(),
             access_point_address(),
             PeerQos::NonQos,
-            LinkProtection::Open,
         );
         relink(engine, &mut around, plain);
         around.port.land(&asks(CLIENT_A, 0), meta());
@@ -3971,8 +3970,8 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
                 let _ = peer.unlink(&mut around.turn());
             }
             if named {
-                let ReceiveRule::Off(off) = flowing.rule() else {
-                    panic!("no rule is set");
+                let ReceiveRule::Set(mut set) = flowing.rule() else {
+                    panic!("the rule is set");
                 };
                 let rule = StationReceive::Bss {
                     bssid: access_point_address(),
@@ -3981,7 +3980,7 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
                     )
                     .unwrap(),
                 };
-                off.set(&rule, InterfaceProtection::Open, &mut around.port);
+                set.change(&rule, InterfaceProtection::Open, &mut around.port);
             }
             around.told.classes.clear();
             for frame in &frames {

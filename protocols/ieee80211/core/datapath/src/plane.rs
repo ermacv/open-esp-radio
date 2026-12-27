@@ -72,7 +72,6 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
-use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, AggregatePpdu, AmpduRate, BackoffSource, ByCategory, ChainKey, Contention,
     EdcaParameterSet, FrontLength, Ieee80211Capabilities, InterfaceRole, Joins, Laying,
@@ -80,6 +79,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu, Station, SupportedEdca,
     TxResponse, VifRole, Waiting, WindowExponent,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
@@ -98,7 +98,7 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId},
-    data::{DataHeaderFields, DataHeaderTemplate, PeerQos},
+    data::{DataHeaderFields, DataHeaderTemplate, DataLinkEnds, PeerQos},
     frame::FrameProtection,
     security::LinkProtection,
     sequence::SequenceNumber,
@@ -398,8 +398,9 @@ impl<K> core::fmt::Debug for BssData<K> {
 /// ([`DataPlane::link`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PeerLink {
-    /// The prefix of every data MPDU of the link.
-    pub header: DataHeaderTemplate,
+    /// The link's two ends, of which each data MPDU's header is made. How the link's data is protected is
+    /// the interface's to say ([`RuleIs::protection`]).
+    pub ends: DataLinkEnds,
     /// How often a frame a BlockAck missed is retried; `None` for a link
     /// without transmit agreements, whose frames never aggregate.
     pub retry: Option<AggregateRetry>,
@@ -502,7 +503,7 @@ impl<X> Linked<X> {
     pub(crate) fn new(link: NewLink, generation: LinkSerial, kept: X) -> Self {
         let NewLink { data, first } = link;
         Self {
-            numbers: LinkNumbers::new(data.header.peer_qos(), first),
+            numbers: LinkNumbers::new(data.ends.peer_qos(), first),
             link: data,
             kept,
             generation,
@@ -554,6 +555,7 @@ impl<X> Linked<X> {
         port: &P,
         rivals: &QueueSet<PEERS>,
         queue: QueueId<PEERS>,
+        rule: RuleIs,
     ) -> Result<FrontLength, Waits>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
@@ -579,7 +581,7 @@ impl<X> Linked<X> {
         {
             return Err(Waits::Window);
         }
-        Ok(self.link.header.prefix_len())
+        Ok(self.link.ends.under(rule.protection()).prefix_len())
     }
 
     /// Lay the frame the network wrote in `room` as one MPDU of the link ([`DataPlane::lay`]).
@@ -604,8 +606,9 @@ impl<X> Linked<X> {
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
-        (place, number): (
+        (place, rule, number): (
             ChainKey,
+            RuleIs,
             impl FnOnce(&DataHeaderTemplate, &EthernetHeader) -> Result<Option<Drawn>, IntakeRefusal>,
         ),
     ) -> Result<(), NotLaid<IntakeRefusal>>
@@ -624,7 +627,12 @@ impl<X> Linked<X> {
                 return Err(IntakeRefusal::NoLink);
             };
             let tid = queue.tid();
-            let header = self.link.header;
+            // Without a rule nobody said how the interface's data is protected, and none of it is written: as
+            // that of a protected link without its key.
+            let header = match rule {
+                RuleIs::Off => return Err(IntakeRefusal::NoKey),
+                RuleIs::Set(_) => self.link.ends.under(rule.protection()),
+            };
             // The Ethernet header lies at the end of the front's octets.
             let Some(ethernet) = octets.last_chunk::<ETHERNET_HEADER_LEN>() else {
                 return Err(IntakeRefusal::ShortFront);
@@ -692,7 +700,7 @@ impl<X> Linked<X> {
         port: &mut P,
         air: Air<'_, K>,
         queue: QueueId<PEERS>,
-        (Order { form, key }, given): (Order, Option<&mut Given<'c, K>>),
+        (Order { form, rule, key }, given): (Order, Option<&mut Given<'c, K>>),
         starting: &mut Starting<'_, R, D>,
         events: &mut E,
     ) -> Attempt
@@ -716,6 +724,7 @@ impl<X> Linked<X> {
             queue,
             rates,
             form,
+            rule,
             key,
             going,
             now,
@@ -797,42 +806,42 @@ impl<X> Linked<X> {
         queue: QueueId<PEERS>,
         port: &mut P,
         events: &mut E,
-        write: impl FnOnce(&DataHeaderTemplate, &mut Frame, &mut [u8]),
+        write: impl FnOnce(DataLinkEnds, &mut Frame, &mut [u8]),
     ) -> Rewritten
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
         E: EventSink<DataEvent>,
     {
         let mut write = Some(write);
-        self.rewrite(queue, port, events, |header, record, mpdu| {
+        self.rewrite(queue, port, events, |ends, record, mpdu| {
             if let Some(write) = write.take() {
-                write(header, record, mpdu);
+                write(ends, record, mpdu);
             }
         })
     }
 
     /// Lend each frame that waits in `queue` to `write`, oldest first, with its record and the
-    /// link's template.
+    /// link's ends.
     /// One without its buffer is lost, and the TID's window moves past it.
     fn rewrite<'id, P, E, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         queue: QueueId<PEERS>,
         port: &mut P,
         events: &mut E,
-        mut write: impl FnMut(&DataHeaderTemplate, &mut Frame, &mut [u8]),
+        mut write: impl FnMut(DataLinkEnds, &mut Frame, &mut [u8]),
     ) -> Rewritten
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
         E: EventSink<DataEvent>,
     {
-        let header = &self.link.header;
+        let ends = self.link.ends;
         // The oldest that still waits.
         let mut oldest = None;
         let mut rewritten = Rewritten::All;
         port.rewrite(queue.list(), |record, found| match found {
             Waiting::Mpdu(mpdu) => {
                 oldest = oldest.or(Some(record.sequence));
-                write(header, record, mpdu);
+                write(ends, record, mpdu);
             }
             Waiting::Lost => {
                 report(events, || DataEvent::DataLost(DataLoss::BufferLost));
@@ -933,7 +942,8 @@ pub enum IntakeRefusal {
     /// has.
     ShortFront,
     /// The protected link holds no key: a buffer is lent only while it does, and a key's
-    /// removal disowns them.
+    /// removal disowns them. So it is of an interface whose receive rule is not set, which nobody
+    /// said the protection of.
     NoKey,
     /// An EAPOL frame from an access point's network: what a client is sent
     /// of EAPOL is the controller's alone (Wi-Fi Alliance WPA3 Specification
@@ -1072,6 +1082,8 @@ pub enum RateLesson<A, B, D> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Order {
     pub form: Form,
+    /// What the interface's receive rule is, which says how its links are protected.
+    pub rule: RuleIs,
     /// The key of its link that is installed now; none of an open link's. A sealed frame of
     /// another installation does not go.
     pub key: Option<KeySerial>,
@@ -1229,7 +1241,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub(crate) fn at(&self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &PeerLink)> {
         self.links().find_map(|peer| {
             let link = self.link_of(peer)?;
-            (link.header.receiver() == address).then_some((peer, link))
+            (link.ends.receiver() == address).then_some((peer, link))
         })
     }
 
@@ -1279,7 +1291,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         peer: PeerOf<I, COUNT>,
         priority: WmmUserPriority,
     ) -> Option<WmmUserPriority> {
-        match self.link_of(peer)?.header.peer_qos() {
+        match self.link_of(peer)?.ends.peer_qos() {
             PeerQos::Qos => {
                 AcAdmission::from_edca(self.bss.edca.get().wmm()).admitted_user_priority(priority)
             }
@@ -1483,11 +1495,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                 queue.id(),
                 port,
                 events,
-                |header, record, mpdu| match record.number {
+                |ends, record, mpdu| match record.number {
                     PacketNumberOf::Nobody => {}
                     PacketNumberOf::Key(_) => match numbers.draw(CcmpKeyId::PAIRWISE) {
                         Ok(drawn) => {
-                            header.renumber(mpdu, drawn.ccmp);
+                            ends.renumber(mpdu, drawn.ccmp);
                             record.number = PacketNumberOf::Key(drawn.under);
                         }
                         Err(_) => spent = Err(NotRenumbered),
@@ -1597,12 +1609,13 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         port: &P,
         rivals: &QueueSet<PEERS>,
         queue: QueueOf<I, COUNT>,
+        rule: RuleIs,
     ) -> Result<FrontLength, Waits>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let linked = self.linked(queue.peer()).ok_or(Waits::Link)?;
-        linked.may_lend(port, rivals, queue.id())
+        linked.may_lend(port, rivals, queue.id(), rule)
     }
 
     /// Lay the frame the network wrote in `room`, of `payload` octets behind its
@@ -1631,7 +1644,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         room: P::Room,
         payload: Length<MSDU>,
         now: Instant,
-        (place, keyed): (ChainKey, impl FnOnce() -> Option<&'k mut KeyNumbers>),
+        (place, rule, keyed): (
+            ChainKey,
+            RuleIs,
+            impl FnOnce() -> Option<&'k mut KeyNumbers>,
+        ),
     ) -> Result<(), NotLaid<IntakeRefusal>>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
@@ -1651,7 +1668,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
                     .map_err(|_| IntakeRefusal::PacketNumberExhausted)
             }
         };
-        linked.lay::<I, _, MSDU, _, _, _>(port, own, room, payload, now, (place, number))
+        linked.lay::<I, _, MSDU, _, _, _>(port, own, room, payload, now, (place, rule, number))
     }
 
     /// Publish the frames at the head of `queue` as `order` says, behind the open gate, or
@@ -1979,6 +1996,7 @@ struct Publication<'p, 'r, 'c, K, X, R, D, const PEERS: usize> {
     queue: QueueId<PEERS>,
     rates: &'r mut R,
     form: Form,
+    rule: RuleIs,
     /// The installation of the link's key now.
     key: Option<KeySerial>,
     /// How the frame that the controller has in this queue goes.
@@ -2173,7 +2191,7 @@ where
         // A frame of the controller's says itself whether it is protected: the first handshake is
         // not, on a link that is (12.7.6).
         let given = matches!(head.what, What::Own(..));
-        let sealed = match (head.number, link.header.protection()) {
+        let sealed = match (head.number, self.rule.protection()) {
             (PacketNumberOf::Nobody, LinkProtection::Open) => true,
             (PacketNumberOf::Nobody, LinkProtection::Ccmp) => given,
             (PacketNumberOf::Key(_), LinkProtection::Open) => false,
