@@ -126,6 +126,25 @@ pub fn owner_at<'n, B: Brand + 'n>(
     station: [u8; 6],
     address: [u8; 4],
 ) -> (OneOwner<'n, B>, WirePort, Holds<B, PLACES, GIVEN, CELLS>) {
+    let (owner, wire, holds, []) = grouped_owner_at(right, station, address, []);
+    (owner, wire, holds)
+}
+
+/// What [`grouped_owner_at`] gives.
+type GroupedOwner<'n, B, const NAMED: usize> = (
+    OneOwner<'n, B>,
+    WirePort,
+    Holds<B, PLACES, GIVEN, CELLS>,
+    [Group<B>; NAMED],
+);
+
+/// [`owner_at`], with a group of its pool for each of `limits`.
+pub fn grouped_owner_at<'n, B: Brand + 'n, const NAMED: usize>(
+    right: NetworkClaim<B>,
+    station: [u8; 6],
+    address: [u8; 4],
+    limits: [usize; NAMED],
+) -> GroupedOwner<'n, B, NAMED> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let wire = WirePort::default();
     let interface = Interface::new(
@@ -144,8 +163,9 @@ pub fn owner_at<'n, B: Brand + 'n>(
         ConnectionStorage::place(Box::leak(Box::new_uninit()));
     let ((pool, brand), (table, holds)) =
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
+    let (pool, groups) = pool.groups(limits);
     let owner = NetworkOwner::with_tcp(brand, interface, pool.plain(), wire.clone(), table);
-    (owner, wire, holds)
+    (owner, wire, holds, groups)
 }
 
 pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {

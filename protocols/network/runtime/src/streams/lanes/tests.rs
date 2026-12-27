@@ -28,6 +28,7 @@ fn with_ends(test: impl for<'n> FnOnce(Ends<'n, LocalNetwork<'n>>)) {
     fn make<'n, B: Brand + 'n>(right: oer_protocols_network_core::NetworkClaim<B>) -> Ends<'n, B> {
         let places = Box::leak(Box::new(BlockStorage::<SIZE, 4>::uninit()));
         let (pool, _) = claim(right, places);
+        let pool = pool.plain();
         let (seat, ears, mouth) = split(Box::leak(Box::new(StreamLanes::empty())));
         Ends {
             seat,

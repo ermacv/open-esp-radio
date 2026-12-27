@@ -530,6 +530,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
 ) -> Bench<'n, B, C> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let line = LocalPort::default();
     let owner = NetworkOwner::new(brand, interface, pool, line.clone());
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

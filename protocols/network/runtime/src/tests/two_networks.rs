@@ -40,6 +40,7 @@ fn network<'n, B: Brand + 'n>(
 ) -> (Board<'n, B>, WirePort, Sender<'n, (), 1>) {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let wire = WirePort::default();
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());

@@ -258,7 +258,8 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
 #[test]
 fn blocks_kept_for_the_streams_relieve_no_pressure() {
     with_local_network(|right| {
-        let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
+        let (mut owner, wire, holds, [heavy, light]) =
+            grouped_owner_at(right, LOCAL, OUR_IP, [DATAGRAMS; 2]);
         let kept = Kept::<_, Shares, SEATS>::again(owner.pool(), holds).unwrap();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
@@ -267,10 +268,6 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
         };
         let (mut service, seats): (Net<'_, _>, _) =
             Service::with_streams(owner, policy, stopping, kept, seats());
-        let (heavy, light) = (
-            service.group(DATAGRAMS).unwrap(),
-            service.group(DATAGRAMS).unwrap(),
-        );
         let [mut one, mut two] = [(5000, heavy), (5001, light)].map(|(port, group)| {
             let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
             service

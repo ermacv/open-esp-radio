@@ -500,6 +500,7 @@ struct Bench<'n, B> {
 fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let interface = Interface::new(
@@ -1272,6 +1273,7 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -1577,6 +1579,7 @@ fn sockets_waiting_for_blocks_take_turns() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 1>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -1628,6 +1631,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -1702,6 +1706,8 @@ fn pair<'n, B: Brand + 'n>(
 ) {
     let storage_of_blocks = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
     let (pool, brand) = claim(right, storage_of_blocks);
+    let (pool, [group]) = pool.groups([limit]);
+    let pool = pool.plain();
     let interface = Interface::new(
         Eui48::new(LOCAL),
         Ipv4::new(
@@ -1723,7 +1729,6 @@ fn pair<'n, B: Brand + 'n>(
         .bind(5000, dscp, Group::shared(), storage::<B>())
         .ok()
         .unwrap();
-    let group = service.group(limit).unwrap();
     let second = service
         .bind(5001, dscp, group, storage::<B>())
         .ok()
@@ -1887,6 +1892,8 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 3>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let (pool, groups) = pool.groups([usize::MAX; 2]);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -1908,10 +1915,6 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
         };
         let mut service = Service::new(owner, evict, stopping);
         let dscp = Dscp::default();
-        let groups = [
-            service.group(usize::MAX).unwrap(),
-            service.group(usize::MAX).unwrap(),
-        ];
         let mut few = service
             .bind(5000, dscp, Group::shared(), storage())
             .ok()
@@ -2020,6 +2023,8 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let (pool, [group]) = pool.groups([1]);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -2037,7 +2042,6 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
-        let group = service.group(1).unwrap();
         let mut first = service.bind(5000, dscp, group, storage()).ok().unwrap();
         let mut second = service.bind(5001, dscp, group, storage()).ok().unwrap();
         let clock = Box::leak(Box::new(VirtualClock::new()));
@@ -2088,6 +2092,8 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let (pool, [group]) = pool.groups([1]);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -2104,7 +2110,6 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let mut service = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let dscp = Dscp::default();
-        let group = service.group(1).unwrap();
         let mut first = service.bind(5000, dscp, group, storage()).ok().unwrap();
         let mut second = service.bind(5001, dscp, group, storage()).ok().unwrap();
         let clock = Box::leak(Box::new(VirtualClock::new()));
@@ -2137,8 +2142,9 @@ fn before_the_service<'n, B: Brand + 'n>(
     held: usize,
 ) -> BeforeTheService<'n, B> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, 3>::uninit()));
-    let (mut pool, brand) = claim(right, memory);
-    let absent = pool.group(usize::MAX).unwrap();
+    let (pool, brand) = claim(right, memory);
+    let (pool, [absent, group]) = pool.groups([usize::MAX; 2]);
+    let mut pool = pool.plain();
     let blocks = (0..held).map(|_| pool.take_as(absent).unwrap()).collect();
     let interface = Interface::new(
         Eui48::new(LOCAL),
@@ -2164,7 +2170,6 @@ fn before_the_service<'n, B: Brand + 'n>(
         .bind(5000, dscp, Group::shared(), storage::<B>())
         .ok()
         .unwrap();
-    let group = service.group(usize::MAX).unwrap();
     let waiter = service
         .bind(5001, dscp, group, storage::<B>())
         .ok()
@@ -2257,7 +2262,8 @@ fn pressure_leaves_a_lighter_group_alone_when_the_heaviest_is_in_hands() {
 fn a_receive_loan_stays_owed_across_a_retired_service() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
-        let (mut pool, brand) = claim(right, memory);
+        let (pool, brand) = claim(right, memory);
+        let mut pool = pool.plain();
         pool.loans().pool(2, 0).unwrap();
         pool.loans().grant(0, 1).unwrap();
         let held = pool.loans().lend(0).unwrap();
@@ -2308,6 +2314,7 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, 4>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let pool = pool.plain();
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -2700,6 +2707,7 @@ fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
     with_local_network(|right| {
         let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
         let (pool, brand) = claim(right, memory);
+        let pool = pool.plain();
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 3);

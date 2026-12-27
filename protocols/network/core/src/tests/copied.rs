@@ -37,10 +37,9 @@ impl EventSink<NetEvent> for Heard {
 #[test]
 fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
     with_local_network(|right| {
-        let (mut pool, brand) = claimed(right);
+        let (mut pool, brand, [ports, sockets]) = grouped(right, [2, 1]);
         let mut core: crate::Core<'static, _, SIZE, 2, 2, 2, 2> =
             crate::Core::new(brand, interface(OUR_IP, 24, None));
-        let (ports, sockets) = (pool.group(2).unwrap(), pool.group(1).unwrap());
         let socket = core.open_in(5000, best_effort(), sockets).unwrap();
         let frame = udp_frame(7, 5000, b"in place");
         let mut events = Heard::default();
@@ -80,10 +79,9 @@ fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
 #[test]
 fn a_block_of_the_sockets_own_group_is_no_second_one() {
     with_local_network(|right| {
-        let (mut pool, brand) = claimed(right);
+        let (mut pool, brand, [group]) = grouped(right, [1]);
         let mut core: crate::Core<'static, _, SIZE, 2, 2, 2, 2> =
             crate::Core::new(brand, interface(OUR_IP, 24, None));
-        let group = pool.group(1).unwrap();
         let socket = core.open_in(5000, best_effort(), group).unwrap();
         let place = pool.take_as(group).unwrap();
         let frame = copy(place, &udp_frame(7, 5000, b"in place"));

@@ -29,7 +29,7 @@ pub struct CoreBrand<B> {
 
 /// What a brand's claim gives: its one pool and the right to its core.
 pub type Claimed<'m, B, const SIZE: usize, const BLOCKS: usize> =
-    (Pool<'m, B, SIZE, BLOCKS>, CoreBrand<B>);
+    (NewPool<'m, B, SIZE, BLOCKS>, CoreBrand<B>);
 
 /// Give `storage` to the brand `right` was made for, and take the right: it
 /// is the brand's only one, and only `claim` and a retired core make a
@@ -63,7 +63,7 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
 ) -> Claimed<'m, B, SIZE, BLOCKS> {
     let NetworkClaim { brand } = right;
     (
-        Pool::new(storage),
+        NewPool(Pool::new(storage)),
         CoreBrand {
             brand,
             serial: Serials::new(),
@@ -71,18 +71,70 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
     )
 }
 
-/// A brand's pool as [`claim_with_tcp`] gives it: every block of it is home.
-///
-/// [`claim_with_tcp`]: crate::claim_with_tcp
+/// A brand's pool as [`claim`] gives it: every block of it is home, and `NAMED` of its groups have
+/// their names.
 #[derive(Debug)]
 #[must_use = "a brand has one pool"]
-pub struct NewPool<'m, B, const SIZE: usize, const BLOCKS: usize>(Pool<'m, B, SIZE, BLOCKS>);
+pub struct NewPool<'m, B, const SIZE: usize, const BLOCKS: usize, const NAMED: usize = 0>(
+    Pool<'m, B, SIZE, BLOCKS>,
+);
 
 impl<'m, B, const SIZE: usize, const BLOCKS: usize> NewPool<'m, B, SIZE, BLOCKS> {
-    pub(crate) const fn of(pool: Pool<'m, B, SIZE, BLOCKS>) -> Self {
-        Self(pool)
+    /// The pool, with a group for each of `limits`, of at most so many blocks. They are the
+    /// composition's for as long as the pool is, whichever core has it, and here is where they are
+    /// named, once:
+    ///
+    /// ```compile_fail,E0599
+    /// # use oer_protocols_network_core::NewPool;
+    /// fn twice(pool: NewPool<'_, (), 64, 8>) {
+    ///     let (pool, _) = pool.groups([2]);
+    ///     let _more = pool.groups([1]);
+    /// }
+    /// ```
+    ///
+    /// A pool keeps [`GROUPS`], two of which are every pool's, so more than the rest do not build:
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_protocols_network_core::NewPool;
+    /// fn seven(pool: NewPool<'_, (), 64, 8>) {
+    ///     let _seven = pool.groups([1; 7]);
+    /// }
+    /// # let _: fn(NewPool<'_, (), 64, 8>) = seven;
+    /// ```
+    ///
+    /// Six do:
+    ///
+    /// ```
+    /// # use oer_protocols_network_core::NewPool;
+    /// fn six(pool: NewPool<'_, (), 64, 8>) {
+    ///     let _six = pool.groups([1; 6]);
+    /// }
+    /// # let _: fn(NewPool<'_, (), 64, 8>) = six;
+    /// ```
+    pub fn groups<const NAMED: usize>(
+        self,
+        limits: [usize; NAMED],
+    ) -> (NewPool<'m, B, SIZE, BLOCKS, NAMED>, [Group<B>; NAMED]) {
+        const {
+            if NAMED > SHARED.get() {
+                panic!("a pool has no more groups than it can keep");
+            }
+        };
+        let Self(mut pool) = self;
+        let groups = Index::<NAMED>::array().map(|named| Group {
+            index: named.widen(),
+            brand: PhantomData,
+        });
+        for (group, limit) in groups.iter().zip(limits) {
+            group.index.slot(&mut pool.groups).limit = limit;
+        }
+        (NewPool(pool), groups)
     }
+}
 
+impl<'m, B, const SIZE: usize, const BLOCKS: usize, const NAMED: usize>
+    NewPool<'m, B, SIZE, BLOCKS, NAMED>
+{
     /// The pool, which keeps no block for streams.
     pub fn plain(self) -> Pool<'m, B, SIZE, BLOCKS> {
         self.0
@@ -493,14 +545,11 @@ impl<B> PartialEq for Group<B> {
 
 impl<B> Eq for Group<B> {}
 
+// The composition's come before these two, from the first on.
 /// The group every pool has for whoever names none.
-const SHARED: Index<GROUPS> = Index::constant::<0>();
+const SHARED: Index<GROUPS> = Index::constant::<{ GROUPS - 2 }>();
 /// The group every pool has for its connections.
-const STREAMS: Index<GROUPS> = Index::constant::<1>();
-
-/// A pool has as many groups as it can keep, [`GROUPS`]. A final refusal.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct GroupsFull;
+const STREAMS: Index<GROUPS> = Index::constant::<{ GROUPS - 1 }>();
 
 /// Why the pool gave no block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -530,10 +579,9 @@ struct Account {
 pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     free: Chain<'m, SIZE>,
     home: &'m Homeward<'m, SIZE>,
-    /// By group: the shared one, the streams', and the composition's.
+    /// By group: the composition's, the shared one and the streams'. One that has no name has no
+    /// block.
     groups: [Account; GROUPS],
-    /// How many of them there are: the others admit no block.
-    made: Length<GROUPS>,
     /// Blocks of the streams' group's own.
     streams: usize,
     /// What receive loans hold of the driver's buffers. It stays here because
@@ -564,7 +612,6 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
             free,
             home,
             groups,
-            made: const { Length::constant::<2>() },
             streams: 0,
             loans: Loans::new(&home.loans),
         }
@@ -574,20 +621,6 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     /// here below [`GROUPS`].
     pub const fn loans(&mut self) -> &mut Loans<'m, B> {
         &mut self.loans
-    }
-
-    /// A new group of at most `limit` blocks. A group has one limit, here.
-    ///
-    /// # Errors
-    /// [`GroupsFull`].
-    pub fn group(&mut self, limit: usize) -> Result<Group<B>, GroupsFull> {
-        let index = Index::new(self.made.get()).map_err(|_| GroupsFull)?;
-        self.made = self.made.increment();
-        index.slot(&mut self.groups).limit = limit;
-        Ok(Group {
-            index,
-            brand: PhantomData,
-        })
     }
 
     /// Keep `blocks` for the streams' group, whoever asks first: another group
@@ -737,10 +770,11 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
 
     /// The group holding the most blocks, wherever they are, with their count:
     /// of those with none of their own, since what a group keeps for itself
-    /// is no pressure on the others.
+    /// is no pressure on the others. Of two that hold as many, one with a name.
     pub fn heaviest(&self) -> Option<(Group<B>, usize)> {
         let (index, held) = Index::every()
             .zip(self.groups.iter().map(|account| account.held))
+            .rev()
             .filter(|(index, _)| self.streams == 0 || *index != STREAMS)
             .max_by_key(|(_, held)| *held)?;
         let group = Group {

@@ -97,6 +97,7 @@ fn plan_bench_on<'n, B: Brand + 'n, D: crate::Diagnostics>(
 ) -> PlanBench<'n, B, D> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, PLAN_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let owner = NetworkOwner::new(brand, interface, pool, wire.clone());

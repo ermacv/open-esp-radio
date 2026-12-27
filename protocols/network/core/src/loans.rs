@@ -21,8 +21,9 @@
 //! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
-//!         let (mut first, _) = claim(first, a);
-//!         let (mut second, _) = claim(second, b);
+//!         let (first, _) = claim(first, a);
+//!         let (second, _) = claim(second, b);
+//!         let (mut first, mut second) = (first.plain(), second.plain());
 //!         let loan = second.loans().lend(0).unwrap();
 //!         first.loans().give_back(loan);
 //!     });

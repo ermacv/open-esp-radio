@@ -142,8 +142,8 @@ waits. A block a received datagram cannot have is dropped, and counted as an eve
 A block goes home whichever service has its pool by then, or none. A charge lifts when the pool
 takes the block, at its next look: in a turn, in a pass of the wait, or before it says that it has
 none. Groups belong to the pool and
-outlive services: a next service binds the same `Group` values, as a pool keeps
-`GROUPS` of them and never frees one.
+outlive services: the composition names them where it claims the pool (`NewPool::groups`), each
+with its limit, and every service over that pool binds the same `Group` values.
 
 A turn first reads the port's link into the core, then takes commands (four a
 lane), the returns and received frames (eight), then, once it has

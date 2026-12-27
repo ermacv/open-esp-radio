@@ -510,6 +510,8 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             let mut cx = Context::from_waker(Waker::noop());
             let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
             let (pool, brand) = claim(right, memory);
+            let (pool, [group, copies]) = pool.groups([BLOCKS, COPIES]);
+            let pool = pool.plain();
             let interface = Address::new(
                 Eui48::new(OWN),
                 Ipv4::new(
@@ -524,8 +526,6 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             let owner = NetworkOwner::new(brand, interface, pool, port);
             let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
             let mut service: Net<'_, '_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-            let group = service.group(BLOCKS).unwrap();
-            let copies = service.group(COPIES).unwrap();
             service.copy_into(copies, PLACES);
             let storage = SocketLanes::place(Box::leak(Box::new_uninit()));
             let mut socket = service

@@ -49,7 +49,7 @@ type TestPool<B> = Pool<'static, B, 64, 1>;
 
 fn pool_of<B: Brand>(right: NetworkClaim<B>) -> TestPool<B> {
     let memory = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
-    claim(right, memory).0
+    claim(right, memory).0.plain()
 }
 
 struct Radio<B> {

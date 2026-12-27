@@ -256,6 +256,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
     let clock = clock();
     let memory = Box::leak(Box::new(BlockStorage::<LOAD_SIZE, LOAD_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
+    let pool = pool.plain();
     let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool, medium.clone());
     let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
     let asked = Rc::new(RefCell::new(Asked::default()));
