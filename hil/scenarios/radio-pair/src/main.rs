@@ -145,7 +145,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 24] = [
+const DECIDED: [Case; 25] = [
+    Case {
+        name: "seals",
+        run: eight::seals,
+    },
     Case {
         name: "eight-third",
         run: eight::third,

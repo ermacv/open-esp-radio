@@ -1851,6 +1851,8 @@ pub enum Clears {
 pub enum HoldKey {
     Pairwise,
     Group,
+    /// The entry cleared.
+    None,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]

@@ -759,3 +759,77 @@ pub(crate) fn wide(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, SENDER, "eight-wide", &table);
     stop_receiver(cx)
 }
+
+/// Which sealed frames a receiver opens whose one entry is written, written over and cleared.
+pub(crate) fn seals(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_radio_pair::{
+        Category, Disturb, HoldKey, KeyHeld, RtsThreshold, SingleAir, Stream, StreamBss,
+        StreamCipher, StreamPpdu, Streamed,
+    };
+    let mut table = Table::new();
+    let sender = fresh_sender(cx, None)?;
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    fresh(cx)?;
+    let _sent: Streamed = cx.device(SENDER)?.call(
+        Stream {
+            frames: 1,
+            length: 200,
+            start: 0,
+            category: Category::BestEffort,
+            cipher: StreamCipher::Ccmp128,
+            ppdu: StreamPpdu::Singles {
+                rate: SingleAir::Legacy(Rate::Ofdm6M),
+            },
+            bss: StreamBss {
+                color: 0,
+                threshold: RtsThreshold::Off,
+            },
+            disturb: Disturb::Nothing,
+        },
+        within(1_000),
+    )?;
+    let from = sent_on(cx)?;
+    for (step, key) in [
+        HoldKey::Group,
+        HoldKey::None,
+        HoldKey::Pairwise,
+        HoldKey::Group,
+        HoldKey::None,
+        HoldKey::Group,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match cx.device(RECEIVER)?.call(key, STEP)? {
+            KeyHeld::Held => {}
+            other @ KeyHeld::Refused(_) => return Err(Failure::Fail(format!("key: {other:?}"))),
+        }
+        for (name, plcp1) in [("pairwise", (0, 0)), ("group", (0x3f << 17, 0))] {
+            let (to, seen, stamps) = stamped(
+                cx,
+                Replay {
+                    from,
+                    to: on(0),
+                    repeats: 10,
+                    gap_micros: 1_000,
+                    keys: true,
+                    plcp1,
+                    ..PLAIN
+                },
+            )?;
+            let mut bodies: Vec<String> = stamps
+                .iter()
+                .map(|one| format!("{:016x}", one.timestamp))
+                .collect();
+            bodies.sort();
+            bodies.dedup();
+            told(
+                &mut table,
+                serde_json::json!({ "step": step, "receiver holds": format!("{key:?}"), "sealed by": name, "completed": to.completed, "opened": seen, "bodies": bodies }),
+            );
+        }
+    }
+    keep(cx, SENDER, "seals", &table);
+    stop_receiver(cx)
+}

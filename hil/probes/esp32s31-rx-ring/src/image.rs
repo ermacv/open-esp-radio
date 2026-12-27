@@ -2668,27 +2668,32 @@ async fn running<'x>(
                 use oer_protocols_ieee80211_contracts_lower_mac::{ChainKey, PairwiseAt, VifRole};
                 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::entries;
                 let key = match request {
-                    service::HoldKey::Pairwise => crate::case_c::TEMPORAL_KEY,
-                    service::HoldKey::Group => [0x6b; 16],
+                    service::HoldKey::Pairwise => Some(crate::case_c::TEMPORAL_KEY),
+                    service::HoldKey::Group => Some([0x6b; 16]),
+                    service::HoldKey::None => None,
                 };
                 let entry = entries::entry(
                     VifRole::Station,
                     ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
                 );
                 let mut hal = up.run.access().wifi_mac_hal();
-                hal.configure_ccmp_association(
-                    MacCryptoInterface::Station,
-                    SppAmsdu::Unauthenticated,
-                );
-                hal.install_ccmp_entry(
-                    MacCryptoInterface::Station,
-                    entry,
-                    MacCcmpKeyIdentity::Pairwise {
-                        peer: kept.stored.sender.unwrap_or_default(),
-                    },
-                    &key,
-                    MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
-                );
+                if let Some(key) = key {
+                    hal.configure_ccmp_association(
+                        MacCryptoInterface::Station,
+                        SppAmsdu::Unauthenticated,
+                    );
+                    hal.install_ccmp_entry(
+                        MacCryptoInterface::Station,
+                        entry,
+                        MacCcmpKeyIdentity::Pairwise {
+                            peer: kept.stored.sender.unwrap_or_default(),
+                        },
+                        &key,
+                        MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
+                    );
+                } else {
+                    hal.clear_ccmp_entry(entry);
+                }
                 answer(id, || service::KeyHeld::Held)
             }
             ReceiverCommand::Stamps(request) => {
