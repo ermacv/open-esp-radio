@@ -608,6 +608,10 @@ impl MacHeTxFormat {
     }
 }
 
+/// The HT Control field of an HE variant, whole, as the MAC's word takes it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacHeControl(pub u32);
+
 /// Semantic inputs for one bounded HE SU queue publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxParameters {
@@ -617,7 +621,8 @@ pub struct MacHeTxParameters {
     pub apep_length: MacHeApepLength,
     pub bss_color: MacHeBssColor,
     pub spatial_reuse: MacHeSpatialReuse,
-    pub software_he_control: Option<u32>,
+    /// The HT Control field that software gives the PPDU's frames.
+    pub software_he_control: Option<MacHeControl>,
     pub data_power_primary: TxPowerIndex,
     pub data_power_alternate: TxPowerIndex,
     pub minimum_mpdu_length: MacMinimumMpduLength,
@@ -729,6 +734,10 @@ impl MacAckLevel {
     }
 }
 
+/// How many packets of a hardware Trigger-based flow a queue's word counts.
+pub type MacTriggerBasedPackets =
+    U32<{ crate::registers::tx_queue_information_q0::TRIGGER_BASED_PACKET_COUNT_WIDTH }>;
+
 /// What the MAC says of a queue's completion. It goes by value, as one report a
 /// chain does: made here once and read by the chain's settlement at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -741,9 +750,9 @@ pub struct MacTxCompletionObservation {
     /// `QUEUE_STATE[31:24]` as one bitmap; the completion dispatcher selects
     /// the completed queue's bit.
     flow: MacTxFlow,
-    trigger_based_packet_count: u8,
+    trigger_based_packet_count: MacTriggerBasedPackets,
     last_transmission: MacTxFlow,
-    secondary_trigger_based_packet_count: u8,
+    secondary_trigger_based_packet_count: MacTriggerBasedPackets,
     ack_level: MacAckLevel,
 }
 
@@ -757,7 +766,7 @@ impl MacTxCompletionObservation {
         self.flow
     }
 
-    pub const fn trigger_based_packet_count(self) -> u8 {
+    pub const fn trigger_based_packet_count(self) -> MacTriggerBasedPackets {
         self.trigger_based_packet_count
     }
 
@@ -767,7 +776,7 @@ impl MacTxCompletionObservation {
         self.last_transmission
     }
 
-    pub const fn secondary_trigger_based_packet_count(self) -> u8 {
+    pub const fn secondary_trigger_based_packet_count(self) -> MacTriggerBasedPackets {
         self.secondary_trigger_based_packet_count
     }
 
@@ -782,9 +791,9 @@ impl MacTxCompletionObservation {
         Self {
             status,
             flow: MacTxFlow::Ordinary,
-            trigger_based_packet_count: 0,
+            trigger_based_packet_count: U32::ZERO,
             last_transmission: MacTxFlow::Ordinary,
-            secondary_trigger_based_packet_count: 0,
+            secondary_trigger_based_packet_count: U32::ZERO,
             ack_level: MacAckLevel(0),
         }
     }
@@ -1416,7 +1425,7 @@ impl<P: Placement> Mac<P> {
         // hardware-generated BSR path selected.
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
-            .map_or((0, false), |image| (image, true));
+            .map_or((0, false), |MacHeControl(image)| (image, true));
         self.words
             .store_he_control(bank, he_control::Whole { value: he_control });
         self.words.modify_he_control_config(bank, |w| {
@@ -1459,43 +1468,42 @@ impl<P: Placement> Mac<P> {
             MacTxQueueIndex::Zero => {
                 let information = words.read_tx_queue_information_q0();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::One => {
                 let information = words.read_tx_queue_information_q1();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Two => {
                 let information = words.read_tx_queue_information_q2();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Three => {
                 let information = words.read_tx_queue_information_q3();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Four => {
                 let information = words.read_tx_queue_information_q4();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
         };
-        let secondary_trigger_based_packet_count = (words
+        let secondary_trigger_based_packet_count = words
             .read_aux_c(bank)
-            .secondary_trigger_based_packet_count())
-        .to_u8();
+            .secondary_trigger_based_packet_count();
         let primary = words.read_primary(bank);
         let alternate = words.read_alternate(bank);
         let last_transmission = if last_tx_was_trigger_based {

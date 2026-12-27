@@ -3,7 +3,10 @@
 
 use oer_ip_espressif_wifi_mac_block::Pti;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
+
+use super::RxBeaconSpan;
 
 use crate::radio::ieee80211::registers::RadioAccess;
 use crate::radio::ieee80211::registers::journal::with_mac;
@@ -53,7 +56,14 @@ fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
 #[test]
 fn the_beacon_s_time_is_its_window_then_the_time_s_second_octet() {
     same(
-        |registers| registers.power.set_rx_beacon_time(0x1234, 0x89ab_cdef),
+        |registers| {
+            let span = |micros| {
+                RxBeaconSpan::new(Duration::from_micros(micros)).expect("sixteen bits hold it")
+            };
+            registers
+                .power
+                .set_rx_beacon_time(span(0x1234), span(0xcdef));
+        },
         |registers| {
             let power = &mut registers.power;
             power.rtc_timer_update.modify_rx_beacon_time_low(|w| {

@@ -516,9 +516,9 @@ impl Frames {
         let psdu = self.installation.lay(buffer, room, TxMic::None, whole);
         room.publish(TxPublication::default());
         self.installation.link(buffer, None);
-        let queue = u32::try_from(running.lane.queue.get())
+        let queue = Index::new(running.lane.queue.get())
             .ok()
-            .and_then(MacTxQueueIndex::new);
+            .map(MacTxQueueIndex::of);
         match queue {
             Some(queue) => access.transmit().start_chain_tx(
                 queue,

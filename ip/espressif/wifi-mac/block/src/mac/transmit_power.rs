@@ -153,20 +153,19 @@ impl TxPowerTable {
         entry.0.read(&self.entries)
     }
 
-    /// The primary byte of entry `ENTRY`, which a word of the cold start
+    /// The primary index of entry `ENTRY`, which a word of the cold start
     /// takes. An entry the table does not hold does not build.
-    fn primary<const ENTRY: usize>(&self) -> u8 {
+    fn primary<const ENTRY: usize>(&self) -> TxPowerIndex {
         Index::<TX_POWER_ENTRY_COUNT>::constant::<ENTRY>()
             .read(&self.entries)
             .primary
-            .code()
     }
 }
 
-/// What `base` has above `floor`, nothing below it, as the vendor's byte; the
-/// field's vendor cut keeps its low six bits.
-const fn above(base: u8, floor: u8) -> u8 {
-    base.saturating_sub(floor)
+/// `base` less `steps` as the vendor takes it: from the byte's unsigned value, nothing below
+/// zero; the field's vendor cut keeps its low six bits.
+const fn below(base: TxPowerIndex, steps: u8) -> TxPowerIndex {
+    TxPowerIndex::of_code(base.code().saturating_sub(steps))
 }
 
 impl<P: Placement> Mac<P> {
@@ -176,7 +175,6 @@ impl<P: Placement> Mac<P> {
     /// fresh-read edge of the six-bit field.
     pub fn set_partial_ru_power(&mut self, ru: PartialRu, power: TxPowerIndex) {
         let words = &mut self.words;
-        let power = power.code();
         // The packed words hold the 26-, the 52- and the 106-tone RUs in the
         // order of their encodings, five to a word.
         let place: Index<15> = match ru {
@@ -185,18 +183,18 @@ impl<P: Placement> Mac<P> {
             PartialRu::Tones106(at) => at.widen().advance(13),
             PartialRu::Tones242 => {
                 words.modify_tb_ru_power_tail(|w| {
-                    w.set_tail_power_index_low_bits(power);
+                    w.set_tail_power_index_low_bits(power.code());
                 });
                 return;
             }
         };
         words.modify_tb_ru_power(place.coarse(), |w| {
             match Index::<5>::residue(place.get()).get() {
-                0 => w.set_tb_ru_power_0_low_bits(power),
-                1 => w.set_tb_ru_power_1_low_bits(power),
-                2 => w.set_tb_ru_power_2_low_bits(power),
-                3 => w.set_tb_ru_power_3_low_bits(power),
-                _ => w.set_tb_ru_power_4_low_bits(power),
+                0 => w.set_tb_ru_power_0_low_bits(power.code()),
+                1 => w.set_tb_ru_power_1_low_bits(power.code()),
+                2 => w.set_tb_ru_power_2_low_bits(power.code()),
+                3 => w.set_tb_ru_power_3_low_bits(power.code()),
+                _ => w.set_tb_ru_power_4_low_bits(power.code()),
             };
         });
     }
@@ -217,36 +215,36 @@ impl<P: Placement> Mac<P> {
         let words = &mut self.words;
         let first = Index::constant::<0>();
         words.modify_tb_power(first, |w| {
-            w.set_tb_power_0_low_bits(table.primary::<16>());
+            w.set_tb_power_0_low_bits(table.primary::<16>().code());
         });
         words.modify_tb_power(first, |w| {
-            w.set_tb_power_1_low_bits(table.primary::<17>());
+            w.set_tb_power_1_low_bits(table.primary::<17>().code());
         });
         words.modify_tb_power(first, |w| {
-            w.set_tb_power_2_low_bits(table.primary::<18>());
+            w.set_tb_power_2_low_bits(table.primary::<18>().code());
         });
         words.modify_tb_power(first, |w| {
-            w.set_tb_power_3_low_bits(table.primary::<19>());
+            w.set_tb_power_3_low_bits(table.primary::<19>().code());
         });
         let second = Index::constant::<1>();
         words.modify_tb_power(second, |w| {
-            w.set_tb_power_0_low_bits(table.primary::<20>());
+            w.set_tb_power_0_low_bits(table.primary::<20>().code());
         });
         words.modify_tb_power(second, |w| {
-            w.set_tb_power_1_low_bits(table.primary::<21>());
+            w.set_tb_power_1_low_bits(table.primary::<21>().code());
         });
         words.modify_tb_power(second, |w| {
-            w.set_tb_power_2_low_bits(table.primary::<22>());
+            w.set_tb_power_2_low_bits(table.primary::<22>().code());
         });
         words.modify_tb_power(second, |w| {
-            w.set_tb_power_3_low_bits(table.primary::<23>());
+            w.set_tb_power_3_low_bits(table.primary::<23>().code());
         });
         let third = Index::constant::<2>();
         words.modify_tb_power(third, |w| {
-            w.set_tb_power_0_low_bits(table.primary::<24>());
+            w.set_tb_power_0_low_bits(table.primary::<24>().code());
         });
         words.modify_tb_power(third, |w| {
-            w.set_tb_power_1_low_bits(table.primary::<25>());
+            w.set_tb_power_1_low_bits(table.primary::<25>().code());
         });
     }
 
@@ -274,7 +272,7 @@ impl<P: Placement> Mac<P> {
                 w.set_rate_index(rate.into());
             });
             words.modify_immediate_response(word, |w| {
-                w.set_response_power_index_low_bits(power);
+                w.set_response_power_index_low_bits(power.code());
             });
         }
     }
@@ -288,62 +286,62 @@ impl<P: Placement> Mac<P> {
     fn init_partial_ru_power(&mut self, table: &TxPowerTable) {
         let words = &mut self.words;
         let base = table.primary::<16>();
-        let tones_26 = above(base, 10);
-        let tones_52 = above(base, 7);
-        let tones_106 = above(base, 4);
+        let tones_26 = below(base, 10);
+        let tones_52 = below(base, 7);
+        let tones_106 = below(base, 4);
 
         let first = Index::constant::<0>();
         words.modify_tb_ru_power(first, |w| {
-            w.set_tb_ru_power_0_low_bits(tones_26);
+            w.set_tb_ru_power_0_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(first, |w| {
-            w.set_tb_ru_power_1_low_bits(tones_26);
+            w.set_tb_ru_power_1_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(first, |w| {
-            w.set_tb_ru_power_2_low_bits(tones_26);
+            w.set_tb_ru_power_2_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(first, |w| {
-            w.set_tb_ru_power_3_low_bits(tones_26);
+            w.set_tb_ru_power_3_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(first, |w| {
-            w.set_tb_ru_power_4_low_bits(tones_26);
+            w.set_tb_ru_power_4_low_bits(tones_26.code());
         });
         let second = Index::constant::<1>();
         words.modify_tb_ru_power(second, |w| {
-            w.set_tb_ru_power_0_low_bits(tones_26);
+            w.set_tb_ru_power_0_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(second, |w| {
-            w.set_tb_ru_power_1_low_bits(tones_26);
+            w.set_tb_ru_power_1_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(second, |w| {
-            w.set_tb_ru_power_2_low_bits(tones_26);
+            w.set_tb_ru_power_2_low_bits(tones_26.code());
         });
         words.modify_tb_ru_power(second, |w| {
-            w.set_tb_ru_power_3_low_bits(tones_26);
+            w.set_tb_ru_power_3_low_bits(tones_26.code());
         });
 
         words.modify_tb_ru_power(second, |w| {
-            w.set_tb_ru_power_4_low_bits(tones_52);
+            w.set_tb_ru_power_4_low_bits(tones_52.code());
         });
         let third = Index::constant::<2>();
         words.modify_tb_ru_power(third, |w| {
-            w.set_tb_ru_power_0_low_bits(tones_52);
+            w.set_tb_ru_power_0_low_bits(tones_52.code());
         });
         words.modify_tb_ru_power(third, |w| {
-            w.set_tb_ru_power_1_low_bits(tones_52);
+            w.set_tb_ru_power_1_low_bits(tones_52.code());
         });
         words.modify_tb_ru_power(third, |w| {
-            w.set_tb_ru_power_2_low_bits(tones_52);
+            w.set_tb_ru_power_2_low_bits(tones_52.code());
         });
 
         words.modify_tb_ru_power(third, |w| {
-            w.set_tb_ru_power_3_low_bits(tones_106);
+            w.set_tb_ru_power_3_low_bits(tones_106.code());
         });
         words.modify_tb_ru_power(third, |w| {
-            w.set_tb_ru_power_4_low_bits(tones_106);
+            w.set_tb_ru_power_4_low_bits(tones_106.code());
         });
         words.modify_tb_ru_power_tail(|w| {
-            w.set_tail_power_index_low_bits(base);
+            w.set_tail_power_index_low_bits(base.code());
         });
     }
 }

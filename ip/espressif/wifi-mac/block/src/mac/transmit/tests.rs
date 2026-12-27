@@ -78,8 +78,11 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
             detail: U32::constant::<0xff>(),
         }
     );
-    assert_eq!(completion.trigger_based_packet_count(), 0x7f);
-    assert_eq!(completion.secondary_trigger_based_packet_count(), 0x7f);
+    assert_eq!(completion.trigger_based_packet_count().get(), 0x7f);
+    assert_eq!(
+        completion.secondary_trigger_based_packet_count().get(),
+        0x7f
+    );
 }
 
 /// What a completion's taking does for `queue`: the packet count, the three
@@ -751,7 +754,7 @@ fn the_priorities_go_lane_by_lane_to_the_reversed_bank() {
                     pti_1: pti(3),
                     pti_0: pti(4),
                     pti_3: pti(5),
-                    count: MacTxPtiCount::new(0xabc).expect("a twelve-bit count"),
+                    count: MacTxPtiCount::from_bits(U32::constant::<0xabc>()),
                 },
             );
         },

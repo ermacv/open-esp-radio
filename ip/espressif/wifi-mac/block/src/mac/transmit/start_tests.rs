@@ -389,7 +389,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         apep_length: MacHeApepLength::octets(NonZeroU16::new(0x1234).expect("not zero")),
         bss_color: MacHeBssColor::from_bits(U32::constant::<0x15>()),
         spatial_reuse: MacHeSpatialReuse::code(U32::constant::<0xa>()),
-        software_he_control: Some(0x1234_5678),
+        software_he_control: Some(MacHeControl(0x1234_5678)),
         data_power_primary: TxPowerIndex::of_code(0x31),
         data_power_alternate: TxPowerIndex::of_code(0x32),
         minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<13>()),
