@@ -289,7 +289,6 @@ Module map:
 - `association`: association capability selection from the scan record;
 - `power_save`: what the access point knows of the station's power state and
   the TIM's decision;
-- `station`: the application's reconnect policy;
 - `link_monitor`: how long a silent access point is waited for (`StaLinkPolicy`);
 - the station's SAE PMKSA cache, `oer_protocols_ieee80211_core_security_rsn::pmksa::PmksaCache` keyed
   by BSSID and SSID, owned by the station across connections;

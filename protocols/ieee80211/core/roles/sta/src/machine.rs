@@ -2694,6 +2694,23 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         )
     }
 
+    /// The channel that the scan of the next Connect begins on: where a radio that does not run is to
+    /// begin for it.
+    pub fn begins_on(&self) -> C {
+        ScanVisit::from(self.config.channels, self.past.linked).channel
+    }
+
+    /// Whether a profile names the network that a Connect joins.
+    pub const fn has_profile(&self) -> bool {
+        self.profile.is_some()
+    }
+
+    /// Where the permits of its commands to the engine are: none is on its way unless they are
+    /// [`PermitsAt::Out`].
+    pub const fn permits_at(&self) -> PermitsAt {
+        self.courier.whereabouts()
+    }
+
     /// Whether the station is connected.
     pub const fn is_connected(&self) -> bool {
         match &self.state {

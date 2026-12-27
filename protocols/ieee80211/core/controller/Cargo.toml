@@ -1,0 +1,30 @@
+[package]
+name = "oer-protocols-ieee80211-core-controller"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The radio's controller: what every role of it wants, one decision at a time, sans-IO"
+readme = "README.md"
+
+[dependencies]
+oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
+oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
+oer-protocols-ieee80211-core-arbiter = { path = "../arbiter" }
+oer-protocols-ieee80211-core-datapath = { path = "../datapath" }
+oer-protocols-ieee80211-core-installation = { path = "../installation" }
+oer-protocols-ieee80211-core-roles-sta = { path = "../roles/sta" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../security/rsn" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac" }
+oer-protocols-ieee80211-wire = { path = "../../wire" }
+oer-protocols-radio-contracts-installation = { path = "../../../radio/contracts/installation" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

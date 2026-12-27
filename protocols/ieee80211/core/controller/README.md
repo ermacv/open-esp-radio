@@ -1,0 +1,57 @@
+# The radio's controller
+
+`oer-protocols-ieee80211-core-controller`: one sans-IO machine a radio, on the application's level. It composes the
+[arbiter](../arbiter/README.md), the machines of the radio's roles and the application's policies, and decides what has no
+deadline of the air: whether the radio runs and for whom, what is tried again and when, and what the application is
+told. It holds no right of the radio. What it wants goes down as a command in a lane, and its end comes back in the same
+lane. Its pump is [`runtime::controller`](../../runtime/README.md), which alone says in which order the lanes are read.
+
+## The roles
+
+`Controller<R, T>` is over the roles `R`, a closed set (`Roles` is sealed), and the tickets `T` of the radio's lane. A role that a
+radio has not is no field of its controller. `station::StationAlone` is the station's; an access point alone and both
+come with their code.
+
+## The radio
+
+`radio.rs` holds what the controller knows of the radio and where the lane's two tickets are, in one state. A run takes both
+tickets, so none is asked before the end of the last one was read.
+
+| | Asked | When |
+|---|---|---|
+| run | on the channel that the role's machine begins on | somebody is tried now, and no command of a role's is out |
+| move | as the arbiter orders | while a run lasts and nothing else is asked of the radio; else the arbiter hears that it did not begin |
+| halt | | nobody wants a role, and no command of a role's is out |
+| release | with the network's stop | the application shuts down, and the roles gave their permits |
+
+**The end of a run is acted on last** (`Controller::ends_read`): what a role's command achieved in a run was given before
+that run's end. The arbiter ends the run, each machine is finished, tells what it owes of it and gives its permits, and begins anew
+by them.
+
+## A station
+
+The application's Connect is not the machine's: each attempt is a Connect of the machine's, and the application's ends once.
+
+| Connect ends | |
+|---|---|
+| `Linked` | a link stands |
+| `GivenUp` | the policy has no attempt left, with the cause of the last one |
+| `Replaced` | a Disconnect or a shutdown took its place |
+
+- A Disconnect and a shutdown are taken in every state, under an attempt and in the pause between two. A Disconnect ends as the
+  station has no link, at once where it had none.
+- A Connect of a station whose attempts run by the policy begins them anew.
+- A link that is over is told as `Interrupted`, with the instant of the next attempt, and one that the policy brought back
+  as `Linked`. A station that is given up with no Connect waiting is `Down`.
+- The network is named by `set_profile`, before the first Connect or in a pause.
+- The credits of the machine's commands lie in the state in which the machine is asked nothing.
+
+## What is tried again
+
+`retry::RetryPolicy` is the application's value, one a role, checked in a const item and lent `&'static`: how many attempts
+(`Attempts::Endless` or `AtMost`), the first pause, which doubles, and the longest. The library has no value of its own.
+
+- **One failure spends one attempt**: an attempt that failed, a link that is over, a start that was refused and a run that ended by
+  itself are one each, and what comes of a failure while its pause runs is counted no more.
+- A link makes the attempts whole again. What the application asked for is no failure.
+- Behind a link that stood the pause is the station's own (`StationPolicy::behind_a_link`).

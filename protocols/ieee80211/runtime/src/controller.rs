@@ -1,0 +1,260 @@
+//! The pump of the radio's controller: what lies in its lanes goes to it one input at a time, and what
+//! it decides is carried out one step at a time.
+//!
+//! **The order in which a turn reads is said here and nowhere else** ([`turn`]). The radio's level comes
+//! between any two reads, and what a role's command achieved in a run is given before that run's end:
+//!
+//! 1. the radio's lane, all that lies in it;
+//! 2. the other lanes' ends;
+//! 3. a run's end that was read in the first step is acted on;
+//! 4. the received frames, as many as their lane has tickets at the most, each behind what the controller
+//!    owes of the one before it;
+//! 5. the deadlines;
+//! 6. one command of the application's;
+//! 7. what the controller owes then, until nothing is left.
+//!
+//! An end that comes behind the first step waits for the next turn. Frames come from the air, and anybody
+//! sends them: with their bound every turn comes to the deadlines and to the application.
+
+use oer_portable_crypto_contracts_engine::block::Aes128Engine;
+use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_records_contracts_events::EventSink;
+use oer_portable_time_values::Instant;
+use oer_protocols_ieee80211_contracts_lower_mac::{InstanceChannel, Signal, SupportedChannel};
+use oer_protocols_ieee80211_core_controller::station::{StationAlone, StationUnit};
+use oer_protocols_ieee80211_core_controller::{
+    Action, Command, Controller, Lent, PortChannel, Retired, Roles,
+};
+use oer_protocols_ieee80211_core_installation::keeper::{RadioCommand, RadioEnded};
+use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
+use oer_protocols_ieee80211_core_roles_sta::machine::StaTypes;
+
+use crate::heard::ControllerUnits;
+use crate::radio::{self, RadioTicket};
+use crate::station::{self, StationTicket};
+
+/// The controller's ends of all its lanes, over tickets `T` of the radio's. None of them can refuse,
+/// and nobody waits here.
+pub trait Lanes<'id, R: Roles<'id>, T> {
+    /// How many received frames may lie in their lane.
+    const UNITS: usize;
+
+    fn radio_ended(&mut self) -> Option<RadioEnded<T>>;
+    fn role_ended(&mut self) -> Option<R::Ended>;
+    /// Lend the next received frame to `read`; it goes home then.
+    fn unit(&mut self, read: impl FnOnce(R::Unit<'_>)) -> UnitLane;
+    fn ask_radio(&mut self, command: RadioCommand<T, PortChannel<R::Channel>>);
+    fn order(&mut self, order: R::Order);
+}
+
+/// What the lane of received frames had.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum UnitLane {
+    /// One, which was read.
+    WasRead,
+    Empty,
+}
+
+/// The application's level around the controller, whose AES engine stops with `S`.
+pub trait Above<'id, R: Roles<'id>, T, S> {
+    /// The application's next command.
+    fn command(&mut self) -> Option<Command<'id, R::Ask>>;
+    /// The controller did not take it.
+    fn refused(&mut self, refused: R::Refused);
+    fn told(&mut self, told: R::Told);
+    /// A received frame was dropped, for the diagnostics.
+    fn dropped(&mut self, why: R::Dropped<S>);
+    /// The curve engine is to compute this; [`Self::completion`] brings the answer, in a later turn.
+    fn compute(&mut self, operation: R::Operation<'_>);
+    fn completion(&mut self) -> Option<R::Completion>;
+    /// The installation is released, and nothing comes behind it.
+    fn retired(&mut self, retired: Retired<'id, T, R::Permits>);
+}
+
+/// What a turn is lent beside the controller, its lanes and the application.
+pub struct Beside<'t, E, N, V> {
+    pub aes: &'t mut E,
+    pub random: &'t mut N,
+    pub events: &'t mut V,
+    pub now: Instant,
+}
+
+/// What a turn leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use = "who has something to do is to be woken"]
+pub struct Turned {
+    /// When the controller wants its turn though nothing came.
+    pub until: Option<Instant>,
+    /// Raised when a command was given, or a frame went home: the radio's level is to be woken.
+    pub radio: Signal,
+    /// Raised when frames or commands of the application's may be left: the next turn is owed at once.
+    pub again: Signal,
+}
+
+/// A turn of the controller.
+///
+/// Longest run: a computation of a handshake in software a received frame, of as many as their lane has
+/// tickets, and what the machines owe behind it.
+pub fn turn<'id, R, T, L, E, N, V>(
+    controller: &mut Controller<'_, 'id, R, T>,
+    lanes: &mut L,
+    above: &mut impl Above<'id, R, T, E::Stop>,
+    beside: &mut Beside<'_, E, N, V>,
+) -> Turned
+where
+    R: Roles<'id>,
+    L: Lanes<'id, R, T>,
+    E: Aes128Engine,
+    N: RandomSource,
+    V: EventSink<StaEvent>,
+{
+    let now = beside.now;
+    let mut radio = Signal::Quiet;
+    while let Some(ended) = lanes.radio_ended() {
+        controller.radio_ended(now, ended);
+    }
+    while let Some(ended) = lanes.role_ended() {
+        controller.role_ended(now, ended, beside.events);
+    }
+    controller.ends_read(now);
+    if let Some(completion) = above.completion() {
+        controller.computed(now, completion, beside.random, beside.events);
+    }
+    let mut again = Signal::Raised;
+    for _ in 0..L::UNITS {
+        // What came before this one is done first, that of the last frame with it: a frame is judged by
+        // what the one before it made of the station.
+        radio = either(radio, carries_out(controller, lanes, above, beside));
+        let was_read = lanes.unit(|unit| {
+            let lent = Lent {
+                aes: &mut *beside.aes,
+                random: &mut *beside.random,
+            };
+            if let Err(why) = controller.receive(now, unit, lent, beside.events) {
+                above.dropped(why);
+            }
+        });
+        if was_read == UnitLane::Empty {
+            again = Signal::Quiet;
+            break;
+        }
+        radio = Signal::Raised;
+    }
+    controller.due(now, beside.events);
+    if let Some(command) = above.command() {
+        // Another may lie behind it, which nobody will tell of again.
+        again = Signal::Raised;
+        if let Err(refused) = controller.command(command) {
+            above.refused(refused);
+        }
+    }
+    radio = either(radio, carries_out(controller, lanes, above, beside));
+    Turned {
+        until: controller.deadline(),
+        radio,
+        again,
+    }
+}
+
+const fn either(one: Signal, other: Signal) -> Signal {
+    match (one, other) {
+        (Signal::Quiet, Signal::Quiet) => Signal::Quiet,
+        (Signal::Raised, _) | (_, Signal::Raised) => Signal::Raised,
+    }
+}
+
+/// Carry out what the controller owes, until nothing is left: raised when a lane was given a command.
+fn carries_out<'id, R, T, L, E, N, V>(
+    controller: &mut Controller<'_, 'id, R, T>,
+    lanes: &mut L,
+    above: &mut impl Above<'id, R, T, E::Stop>,
+    beside: &mut Beside<'_, E, N, V>,
+) -> Signal
+where
+    R: Roles<'id>,
+    L: Lanes<'id, R, T>,
+    E: Aes128Engine,
+    N: RandomSource,
+    V: EventSink<StaEvent>,
+{
+    let mut radio = Signal::Quiet;
+    loop {
+        let lent = Lent {
+            aes: &mut *beside.aes,
+            random: &mut *beside.random,
+        };
+        match controller.step(beside.now, lent, beside.events) {
+            None => return radio,
+            Some(Action::Again) => {}
+            Some(Action::Radio(command)) => {
+                lanes.ask_radio(command);
+                radio = Signal::Raised;
+            }
+            Some(Action::Role(order)) => {
+                lanes.order(order);
+                radio = Signal::Raised;
+            }
+            Some(Action::Compute(operation)) => above.compute(operation),
+            Some(Action::Tell(told)) => above.told(told),
+            Some(Action::Retired(retired)) => above.retired(retired),
+        }
+    }
+}
+
+/// The controller's ends of the three lanes of a station alone.
+pub struct StationLanes<
+    'x,
+    'place,
+    'radio,
+    'station,
+    'units,
+    B,
+    K: 'static,
+    L,
+    M,
+    const UNITS: usize,
+> {
+    pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
+    pub station: &'x mut station::ControllerEnd<'place, 'station, B, K>,
+    pub units: &'x mut ControllerUnits<'place, 'units, L, M, 1, UNITS>,
+}
+
+impl<'radio, 'station, 'r, 'id, T, C, L, const UNITS: usize>
+    Lanes<'id, StationAlone<'r, 'id, T, C>, RadioTicket<'radio>>
+    for StationLanes<'_, '_, 'radio, 'station, '_, T::Block, C::Caps, L, T::RxMeta, UNITS>
+where
+    T: StaTypes<Ticket = StationTicket<'station>>,
+    C: InstanceChannel,
+    L: AsRef<[u8]>,
+{
+    const UNITS: usize = UNITS;
+
+    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<'radio>>> {
+        self.radio.take()
+    }
+
+    fn role_ended(&mut self) -> Option<<StationAlone<'r, 'id, T, C> as Roles<'id>>::Ended> {
+        self.station.take()
+    }
+
+    fn unit(&mut self, read: impl FnOnce(StationUnit<'_, T::RxMeta>)) -> UnitLane {
+        let Some(unit) = self.units.next_unit() else {
+            return UnitLane::Empty;
+        };
+        let frame = unit.frame();
+        read(StationUnit {
+            frame: frame.bytes,
+            meta: *frame.meta,
+        });
+        self.units.was_read(unit);
+        UnitLane::WasRead
+    }
+
+    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<'radio>, PortChannel<C>>) {
+        self.radio.send(command);
+    }
+
+    fn order(&mut self, order: <StationAlone<'r, 'id, T, C> as Roles<'id>>::Order) {
+        self.station.send(order);
+    }
+}

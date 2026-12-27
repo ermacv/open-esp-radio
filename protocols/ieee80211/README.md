@@ -44,6 +44,7 @@ and the runtime's `drive` carries its steps out on the port.
 | `core/upper-mac/src/qos.rs` | Admission-control downgrade of an access category |
 | `core/upper-mac/src/monitor.rs` | The frames a monitor keeps |
 | `core/arbiter/src/working.rs` | The leases of the station's and the one move of the radio that is out |
+| `core/controller/src/lib.rs` | The radio's controller over its roles and the application's policies |
 | `core/roles/sta/src/port.rs` | The station's tokens on a lower-MAC port and its numbered pairwise key |
 | `wire/src/channel.rs` | Validated 2.4/5 GHz channels and 20/40 MHz geometry |
 | `contracts/lower-mac/src/regulated.rs` | The regulatory view of a channel: the frequencies it occupies (`RegulatedChannel`) |
@@ -90,6 +91,9 @@ instance's channels are made once of the regulatory domain and the chip (`contra
 coordinator turns upstream channel switches into AP announcements and one
 port retune. Its search policy schedules upstream searches between AP TBTTs.
 It takes facts and returns actions for the port owner to execute.
+
+[`core/controller`](core/controller/README.md) composes the arbiter and the roles' machines, one a radio: it
+decides whether the radio runs, what is tried again and when, and what the application is told.
 
 [`contracts/lower-mac`](contracts/lower-mac/README.md) holds only the peripheral boundary: the radio's life,
 the rights of an installation's places, the receive rules, the transmit side, the port's facts and its
