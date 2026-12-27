@@ -50,11 +50,11 @@ const ENDS: [EndsBy; 10] = [
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum LastEnds {
     /// It was on the air, and the MAC completes it.
-    ByTheAir,
+    OnAir,
     /// It waited for the air, and its queue's timeout came.
-    ByItsTimeout,
+    TimedOut,
     /// It waited, and no edge came: the port looks by itself.
-    ByItsBound,
+    Unsaid,
 }
 
 const NOW: Instant = Instant::EPOCH;
@@ -474,12 +474,12 @@ cases! {
     // the port says the fact, or names the instant at which it does.
     a_move_waits_for_the_last_chain: StationModel, "wifi_life_behind", |stand, rights| {
         let mut life = Life::new(&mut stand, rights);
-        for end in [LastEnds::ByTheAir, LastEnds::ByItsTimeout, LastEnds::ByItsBound] {
+        for end in [LastEnds::OnAir, LastEnds::TimedOut, LastEnds::Unsaid] {
             let running = life.runs();
             let log = life.stand.session.log();
             match end {
-                LastEnds::ByTheAir => life.stand.hold_air(),
-                LastEnds::ByItsTimeout | LastEnds::ByItsBound => life.stand.hold_medium(),
+                LastEnds::OnAir => life.stand.hold_air(),
+                LastEnds::TimedOut | LastEnds::Unsaid => life.stand.hold_medium(),
             }
             life.stand.send::<Station>(WmmAccessCategory::BestEffort);
             let before = log.accesses().len();
@@ -495,20 +495,20 @@ cases! {
             assert_eq!(log.accesses().len(), before, "{end:?}: the MAC is let alone");
             assert_eq!(life.sent(), Signal::Quiet, "{end:?}");
             match end {
-                LastEnds::ByTheAir => {}
-                LastEnds::ByItsTimeout => {
+                LastEnds::OnAir => {}
+                LastEnds::TimedOut => {
                     let queue = CONTENDER_QUEUES.categories.at(WmmAccessCategory::BestEffort);
                     let queue =
                         queue.read(&oer_ip_espressif_wifi_mac_block::MacTxQueueIndex::ALL);
                     life.stand.queues().time_out(queue);
                 }
-                LastEnds::ByItsBound => {
+                LastEnds::Unsaid => {
                     let due = life.stand.port.deadline().expect("the chain has a bound");
                     life.stand.clock.advance_to(due);
                 }
             }
             life.stand.release_air();
-            if end == LastEnds::ByTheAir {
+            if end == LastEnds::OnAir {
                 life.stand.air();
             }
             assert_eq!(life.sent(), Signal::Raised, "{end:?}: the port says that it ended");

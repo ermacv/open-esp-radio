@@ -147,14 +147,14 @@ pub(super) enum Falling<C: PortTypes, W: ReceiveSide> {
         ring: Behind<W::Ring>,
         at: W::Resting,
         line: C::Line,
-        reset: link::ResetAsked<C::Notify, C::Mac>,
+        reset: link::InWork<HaltedMac<C::Mac>, ResetMac<C::Mac>, C::Notify>,
         home: link::Ask<Home<C::Mac>, (), C::Notify>,
         why: Why,
     },
     Homing {
         parts: RestParts<C, W>,
         reset: link::Ask<HaltedMac<C::Mac>, ResetMac<C::Mac>, C::Notify>,
-        home: link::HomeTold<C::Notify, C::Mac>,
+        home: link::InWork<Home<C::Mac>, (), C::Notify>,
         down: Down,
         why: Why,
     },
@@ -191,14 +191,14 @@ enum Came {
     Down(Down, Option<StartFailure>),
 }
 
-/// What a step came to.
-enum Step<C: PortTypes, W: ReceiveSide> {
+/// What a step came to, the position behind it in its place.
+enum Step {
     /// To the next one.
-    On(Radio<C, W>),
+    On,
     /// It waits where it is.
-    Waits(Radio<C, W>),
-    /// To rest.
-    Down(AtRest<C, W>, Why),
+    Waits,
+    /// To rest, by the proof of it.
+    Down(Why, Down),
 }
 
 /// What was served in the last run that ended, and how its service ended: a record, by which nothing
@@ -255,34 +255,32 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     /// Move the radio on towards `goal`, as far as it goes now.
     fn advance(&mut self, goal: Goal, cx: &mut Context<'_>, now: Instant) -> Poll<Came> {
         loop {
-            let step = match self.take() {
+            match (&self.parts.radio, goal) {
                 // Where a start finds it so, it did not come up.
-                Radio::Rests(rest) => {
-                    let down = rest.down.shown();
-                    self.parts.radio = Radio::Rests(rest);
-                    return Poll::Ready(Came::Down(down, None));
+                (Radio::Rests(rest), _) => {
+                    return Poll::Ready(Came::Down(rest.down.shown(), None));
                 }
-                Radio::Runs(runs, stands) => match goal {
-                    Goal::Run => {
-                        self.parts.radio = Radio::Runs(runs, stands);
-                        return Poll::Ready(Came::Runs);
-                    }
-                    Goal::Rest => Step::On(Radio::Falls(self.falls(runs, stands))),
-                },
+                (Radio::Runs(..), Goal::Run) => return Poll::Ready(Came::Runs),
+                (Radio::Runs(..), Goal::Rest)
+                | (Radio::Rises(..) | Radio::Falls(_) | Radio::Taken, _) => {}
+            }
+            let step = match self.take() {
                 Radio::Rises(parts, way, rising) => self.rises((parts, way), rising, goal, cx, now),
                 Radio::Falls(falling) => self.falls_on(falling, cx),
-                // Nobody sees it: whoever takes the position puts the next one in its place.
-                Radio::Taken => Step::Waits(Radio::Taken),
+                Radio::Runs(runs, stands) => {
+                    self.parts.radio = Radio::Falls(self.falls(runs, stands));
+                    Step::On
+                }
+                // Nobody sees the last: whoever takes the position puts the next one in its place.
+                rest @ (Radio::Rests(_) | Radio::Taken) => {
+                    self.parts.radio = rest;
+                    Step::Waits
+                }
             };
             match step {
-                Step::On(radio) => self.parts.radio = radio,
-                Step::Waits(radio) => {
-                    self.parts.radio = radio;
-                    return Poll::Pending;
-                }
-                Step::Down(rest, why) => {
-                    let down = rest.down.shown();
-                    self.parts.radio = Radio::Rests(rest);
+                Step::On => {}
+                Step::Waits => return Poll::Pending,
+                Step::Down(why, down) => {
                     let failed = match why {
                         Why::Stop => None,
                         Why::Failed(at) => Some(at),
@@ -293,6 +291,25 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         }
     }
 
+    /// The position is `radio`, and the way goes on from it.
+    fn on(&mut self, radio: Radio<C, W>) -> Step {
+        self.parts.radio = radio;
+        Step::On
+    }
+
+    /// The position is `radio`, which waits.
+    fn waits(&mut self, radio: Radio<C, W>) -> Step {
+        self.parts.radio = radio;
+        Step::Waits
+    }
+
+    /// The radio is at rest.
+    fn rests(&mut self, rest: AtRest<C, W>, why: Why) -> Step {
+        let down = rest.down.shown();
+        self.parts.radio = Radio::Rests(rest);
+        Step::Down(why, down)
+    }
+
     /// A step of the way up; towards rest, it gives up what was begun.
     fn rises(
         &mut self,
@@ -301,62 +318,67 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         goal: Goal,
         cx: &mut Context<'_>,
         now: Instant,
-    ) -> Step<C, W> {
+    ) -> Step {
         match (rising, goal) {
             (Rising::Asked, _) => match self.parts.asks.mac.poll(NeedsMac, cx) {
-                Poll::Pending => Step::Waits(Radio::Rises(parts, way, Rising::Asked)),
+                Poll::Pending => self.waits(Radio::Rises(parts, way, Rising::Asked)),
                 Poll::Ready(Err(none)) => {
                     let rest = AtRest::new(parts, way, Down::no_mac(none));
-                    Step::Down(rest, Why::Failed(StartFailure::Radio))
+                    self.rests(rest, Why::Failed(StartFailure::Radio))
                 }
                 Poll::Ready(Ok(mac)) => match goal {
-                    Goal::Run => Step::On(self.prepares(parts, way, mac, now)),
+                    Goal::Run => {
+                        let radio = self.prepares(parts, way, mac, now);
+                        self.on(radio)
+                    }
                     // Nothing was asked of it: it goes home as it came.
                     Goal::Rest => {
                         let down = Down::by_reset(&mac);
                         let mac = Home::Ended(mac.into());
-                        Step::On(Radio::Falls(homes(parts, way, mac, down, Why::Stop)))
+                        self.on(Radio::Falls(homes(parts, way, mac, down, Why::Stop)))
                     }
                 },
             },
             (Rising::Preparing(mac), Goal::Rest) => {
-                Step::On(given_up(parts, way, mac.give_up(), Why::Stop))
+                self.on(given_up(parts, way, mac.give_up(), Why::Stop))
             }
             (Rising::Preparing(mac), Goal::Run) => match mac.look(now) {
-                Looked::Later(mac) => Step::Waits(Radio::Rises(parts, way, Rising::Preparing(mac))),
+                Looked::Later(mac) => self.waits(Radio::Rises(parts, way, Rising::Preparing(mac))),
                 Looked::Never(mac) => {
-                    Step::On(given_up(parts, way, mac, Why::Failed(StartFailure::Mac)))
+                    self.on(given_up(parts, way, mac, Why::Failed(StartFailure::Mac)))
                 }
                 Looked::Ready(ready) => {
                     let walker = W::Ring::walker(&mut parts.ring);
                     let mac =
                         ready.configure(walker, &mut self.parts.cold.platform, self.parts.cold.mac);
-                    Step::On(match self.parts.channel.channel().ghz2_4_channel() {
+                    let radio = match self.parts.channel.channel().ghz2_4_channel() {
                         Some(channel) => Radio::Rises(parts, way, Rising::Tuning(mac, channel)),
                         // Of a band that this radio does not have.
                         None => {
                             let why = Why::Failed(StartFailure::Channel);
                             given_up(parts, way, mac.give_up(), why)
                         }
-                    })
+                    };
+                    self.on(radio)
                 }
             },
             (Rising::Tuning(mac, asked), _) => {
                 match (self.parts.asks.channel.poll(asked, cx), goal) {
                     (Poll::Pending, _) => {
-                        Step::Waits(Radio::Rises(parts, way, Rising::Tuning(mac, asked)))
+                        self.waits(Radio::Rises(parts, way, Rising::Tuning(mac, asked)))
                     }
                     (Poll::Ready(Ok(cap)), Goal::Run) => {
                         let channel = self.parts.channel.permitted();
                         self.parts.powers.tuned(channel, cap);
-                        Step::On(Radio::Runs(self.opens(parts, way, mac), Stands::OnChannel))
+                        let runs = self.opens(parts, way, mac);
+                        self.on(Radio::Runs(runs, Stands::OnChannel))
                     }
                     (Poll::Ready(Ok(_)), Goal::Rest) => {
-                        Step::On(given_up(parts, way, mac.give_up(), Why::Stop))
+                        self.on(given_up(parts, way, mac.give_up(), Why::Stop))
                     }
                     (Poll::Ready(Err(TuneFailed)), _) => {
                         let why = Why::Failed(StartFailure::Channel);
-                        Step::On(given_up(parts, way, mac.give_up(), why))
+                        self.on(given_up(parts, way, mac.give_up(), why))
                     }
                 }
             }
@@ -364,7 +386,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     }
 
     /// A step of the way down.
-    fn falls_on(&mut self, falling: Falling<C, W>, cx: &mut Context<'_>) -> Step<C, W> {
+    fn falls_on(&mut self, falling: Falling<C, W>, cx: &mut Context<'_>) -> Step {
         let falling = match falling {
             Falling::Leaving {
                 line,
@@ -374,7 +396,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 asked,
             } => match self.parts.asks.channel.poll(asked, cx) {
                 Poll::Pending => {
-                    return Step::Waits(Radio::Falls(Falling::Leaving {
+                    return self.waits(Radio::Falls(Falling::Leaving {
                         line,
                         mac,
                         served,
@@ -392,7 +414,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 way,
             } => match self.parts.rx.poll_ended(&stops, &self.parts.hart, cx) {
                 Poll::Pending => {
-                    return Step::Waits(Radio::Falls(Falling::Ending {
+                    return self.waits(Radio::Falls(Falling::Ending {
                         line,
                         mac,
                         stops,
@@ -410,7 +432,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 why,
             } => match reset.poll(cx) {
                 Err(reset) => {
-                    return Step::Waits(Radio::Falls(Falling::Resetting {
+                    return self.waits(Radio::Falls(Falling::Resetting {
                         ring,
                         at,
                         line,
@@ -449,7 +471,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 why,
             } => {
                 return match home.poll(cx) {
-                    Err(home) => Step::Waits(Radio::Falls(Falling::Homing {
+                    Err(home) => self.waits(Radio::Falls(Falling::Homing {
                         parts,
                         reset,
                         home,
@@ -457,12 +479,12 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                         why,
                     })),
                     Ok(((), home)) => {
-                        Step::Down(AtRest::new(parts, link::WayHome { reset, home }, down), why)
+                        self.rests(AtRest::new(parts, link::WayHome { reset, home }, down), why)
                     }
                 };
             }
         };
-        Step::On(Radio::Falls(falling))
+        self.on(Radio::Falls(falling))
     }
 
     /// The lent MAC asked to start, its ready edge looked at from now on.

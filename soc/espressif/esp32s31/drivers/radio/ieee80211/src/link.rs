@@ -148,6 +148,8 @@ impl<N: QueueNotify, M: MacPlacement> Link<N, M> {
 
 /// The port's end of question `Q`, answered `A`.
 pub type Ask<Q, A, N> = Asking<'static, Q, A, AtomicWaker, N>;
+/// The port's end while question `Q` is in work.
+pub(crate) type InWork<Q, A, N> = Asked<'static, Q, A, AtomicWaker, N>;
 /// The session's end of question `Q`, answered `A`.
 pub type Answers<Q, A, N> = Answering<'static, Q, A, AtomicWaker, N>;
 
@@ -162,7 +164,7 @@ enum End<Q: 'static, A: 'static, N: 'static> {
     /// Nothing is asked.
     Free(Ask<Q, A, N>),
     /// The answer is waited for.
-    Asked(Asked<'static, Q, A, AtomicWaker, N>),
+    Asked(InWork<Q, A, N>),
     /// A call of this place has it. A poll gives the end away through `&mut self`, and puts it back
     /// before it returns.
     Taken,
@@ -210,11 +212,6 @@ pub(crate) struct WayHome<N: 'static, M: MacPlacement + 'static> {
     pub(crate) reset: Ask<HaltedMac<M>, Reset<M>, N>,
     pub(crate) home: Ask<Home<M>, (), N>,
 }
-
-/// The halted MAC's reset, asked.
-pub(crate) type ResetAsked<N, M> = Asked<'static, HaltedMac<M>, Reset<M>, AtomicWaker, N>;
-/// The MAC's coming home, told.
-pub(crate) type HomeTold<N, M> = Asked<'static, Home<M>, (), AtomicWaker, N>;
 
 impl<N: QueueNotify, M: MacPlacement> PortLink<N, M> {
     /// The questions in their places, the way home, and the session's word that a stop is needed.
