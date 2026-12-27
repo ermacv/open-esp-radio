@@ -946,6 +946,78 @@ fn undisabled(cx: &mut Cx<'_>, case: &str, ways: &[Way]) -> Result<(), Failure> 
     }
 }
 
+/// MEASURE: an RTS ahead of each chain, to an address that nobody has: every end is a CTS timeout.
+pub(crate) fn without_disable_cts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const NOBODY: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x02];
+    brought_up(cx)?;
+    target(cx, NOBODY)?;
+    let mut failed = Vec::new();
+    let mut before = (0_u32, 0_u32, 0_u32);
+    let single = StreamPpdu::Singles {
+        rate: SingleAir::He(he(0)),
+    };
+    for turn in 0..5 {
+        for (name, ppdu, frames) in [
+            ("he-single", single, 30),
+            (
+                "he-aggregates",
+                he_aggregates(Spacing::NoRestriction, he(3)),
+                80,
+            ),
+        ] {
+            let row = stream(frames, 1_000, ppdu);
+            let row = Stream {
+                bss: StreamBss {
+                    threshold: RtsThreshold::Every,
+                    ..row.bss
+                },
+                ..row
+            };
+            let (sent, received) = run(cx, &row)?;
+            let tally = &sent.tally;
+            let ends = tally.ends.wrapping_sub(before.0);
+            let enable = tally.enable_stood.wrapping_sub(before.1);
+            let valid = tally.valid_stood.wrapping_sub(before.2);
+            before = (tally.ends, tally.enable_stood, tally.valid_stood);
+            let chains = u32::from(tally.singles) + u32::from(tally.aggregates);
+            let holds = sent.ended == StreamEnded::Sent
+                && chains != 0
+                && ends == chains
+                && u32::from(tally.watched) == chains
+                && u32::from(tally.other) == chains
+                && (enable, valid) == (0, 0)
+                && (tally.changed, tally.risen) == (0, 0)
+                && tally.patterned != 0
+                && tally.acknowledged == 0
+                && tally.raised == 0
+                && received.stream.frames == 0
+                && received.indications == 0;
+            keep(
+                cx,
+                SENDER,
+                &format!("without-disable-cts/{turn}-{name}"),
+                &serde_json::json!({
+                    "stream": row, "sent": sent, "received": received,
+                    "ends": ends, "enable_stood": enable, "valid_stood": valid,
+                    "failed": if holds { vec![] } else { vec!["otherwise"] },
+                }),
+            );
+            if !holds {
+                failed.push(format!(
+                    "{turn} {name}: {enable} {valid} {ends} {tally:?} {} heard",
+                    received.stream.frames
+                ));
+            }
+        }
+    }
+    stop_receiver(cx)?;
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(failed.join("; ")))
+    }
+}
+
 /// MEASURE: singles of each constellation's first MCS beside an association with other paddings.
 pub(crate) fn he_constellations(cx: &mut Cx<'_>, when: &str) -> Result<Vec<String>, Failure> {
     let mut failed = Vec::new();
