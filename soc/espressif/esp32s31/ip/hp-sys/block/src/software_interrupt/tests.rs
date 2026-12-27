@@ -19,14 +19,18 @@ fn memory(fill: u32) -> Vec<u32> {
 fn a_raise_stores_one_and_a_lower_stores_zero_in_the_line_s_word_alone() {
     let mut words = memory(0xa5a5_a5a4);
     let before = words.clone();
-    let line = FromCpu0::host(&mut words).expect("host memory holds the block");
+    let line =
+        FromCpu0::new(hp_system::FromCpu0::host(&mut words).expect("host memory holds the block"))
+            .0;
     line.raise();
     assert!(line.raised());
     drop(line);
     let mut expected = before.clone();
     expected[0x10 / 4] = 1;
     assert_eq!(words, expected);
-    let line = FromCpu0::host(&mut words).expect("host memory holds the block");
+    let line =
+        FromCpu0::new(hp_system::FromCpu0::host(&mut words).expect("host memory holds the block"))
+            .0;
     line.lower();
     assert!(!line.raised());
     drop(line);
@@ -37,8 +41,8 @@ fn a_raise_stores_one_and_a_lower_stores_zero_in_the_line_s_word_alone() {
 #[test]
 fn line_three_reaches_its_own_word() {
     let mut words = memory(0);
-    FromCpu3::host(&mut words)
-        .expect("host memory holds the block")
+    FromCpu3::new(hp_system::FromCpu3::host(&mut words).expect("host memory holds the block"))
+        .0
         .raise();
     let raised: Vec<usize> = (0..words.len())
         .filter(|index| words[*index] != 0)
@@ -64,24 +68,23 @@ fn each_interrupt_part_names_its_line_s_source() {
     );
 }
 
-/// The executor's line fences on both sides: what a raise announces is in
+/// The line a hart is woken by fences on both sides: what a raise announces is in
 /// memory before the store, and what a lower is followed by is read after it.
 #[test]
 fn a_line_raises_behind_its_fence_and_lowers_before_it() {
     use oer_portable_machine_mmio::{Block, Fence};
     use oer_portable_machine_model::{AsWritten, Direction, Entry, JournalLog};
-    use oer_soc_espressif_family_contracts_platform::SoftwareLine;
 
     let mut log = JournalLog::new(AsWritten);
     let memory = log.block(
         oer_soc_espressif_esp32s31_testing_models::regions::hp_sys::REGION,
         0,
     );
-    let line = FromCpu0(hp_system::FromCpu0::new(
+    let (line, _) = FromCpu0::new(hp_system::FromCpu0::new(
         Block::hooked(&log, memory).expect("the memory holds the block"),
     ));
-    SoftwareLine::raise(&line);
-    SoftwareLine::lower(&line);
+    line.raise_behind_memory();
+    line.lower_before_memory();
     let steps: Vec<_> = log
         .entries()
         .into_iter()

@@ -26,6 +26,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::GateNow;
 use oer_protocols_ieee80211_wire::{qos::Tid, sequence::SequenceNumber};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
+    addresses::Addresses,
     console::Binding,
     platform::Entropy,
     start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer as AppTimer, Wake0},
@@ -37,7 +38,6 @@ use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
     peripherals::{
-        efuse::{FactoryIdentity, Interface},
         system_timer::SystimerAlarm1,
         timer_group::{AlarmInterrupt, Group0},
     },
@@ -184,9 +184,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, interrupts, hart) = chip.adopt(InterruptTable)?;
     let on_hart = hart.on_hart();
-    let factory = FactoryIdentity::read(chip.efuse);
-    let station = factory.address(Interface::Station);
-    let ap = factory.address(Interface::AccessPoint);
+    let Addresses {
+        station,
+        access_point: ap,
+    } = Addresses::read(chip.efuse).map_err(|_| name!("factory-address"; 32))?;
     let (radio_place, rights) = chip.rights.next();
     let (host, rights) = rights.next();
     let (link, rights) = rights.next();
@@ -944,7 +945,7 @@ async fn serving<'e, 'id>(
     } = parts;
     let installed::Installed { port, mut gate } = installed;
     let gate = &mut gate;
-    let (station, ap) = (identity.station, identity.ap);
+    let (station, ap) = (identity.station.get().octets(), identity.ap.get().octets());
     // The sender's frame number, one a frame it sends to the receiver or
     // broadcasts, so that each frame is told apart.
     let mut sequence: u16 = 0;

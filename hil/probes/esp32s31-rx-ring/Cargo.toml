@@ -33,6 +33,7 @@ static_cell = { workspace = true }
 oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }

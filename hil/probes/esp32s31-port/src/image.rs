@@ -22,6 +22,7 @@ use oer_portable_time_values::Duration;
 use oer_protocols_host_link_line::text;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
+    addresses::Addresses,
     level_alarm::Timg0LevelAlarm,
     platform::Entropy,
     start::{Alarm0, Chip, First, StartFault, Time, Timer, Wake0, restart_chip},
@@ -33,7 +34,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace, wa
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
-        efuse::{FactoryIdentity, Interface},
         system_timer::SystimerAlarm1,
         timer_group::{AlarmInterrupt, Group0},
         usb_serial_jtag::ConsoleInterrupt,
@@ -368,11 +368,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let seed = entropy
         .random()
         .map_err(|_| oer_soc_espressif_family_platform_runtime::name!("entropy"; 32))?;
-    let factory = FactoryIdentity::read(chip.efuse);
+    let addresses = Addresses::read(chip.efuse)
+        .map_err(|_| oer_soc_espressif_family_platform_runtime::name!("factory-address"; 32))?;
     let identity = Identity {
         seed,
-        station: factory.address(Interface::Station),
-        ap: factory.address(Interface::AccessPoint),
+        station: addresses.station,
+        ap: addresses.access_point,
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
 

@@ -15,6 +15,8 @@
 //! the last lock-up, however long ago. Its reader has to tell an old one from this end's: where
 //! the hart's counter at its reset is the later exception's address, it stood there locked.
 //!
+//! **A debugger** ([`Debugger`]) is seen here too: whether each hart's debug module is active.
+//!
 //! **No reset at its take**, therefore, as the block's other users would expect: the pulse
 //! clears its enables alone, and what is kept is what it is taken for. Its known state is
 //! written by [`BusMonitor::record`], a constant.
@@ -31,7 +33,7 @@ extern crate std;
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
     Hart,
-    bus_monitor::{BusMonitorCounters, BusMonitorHarts},
+    bus_monitor::{BusMonitorCounters, BusMonitorHarts, DebugModeStatus},
     instances,
 };
 
@@ -137,5 +139,28 @@ impl<P: Placement> Counters<P> {
     /// disturbs nothing of it.
     pub fn of(&self, hart: Hart) -> u32 {
         self.words.read_rcd_pdebugpc(hart.index()).rcd_pdebugpc()
+    }
+}
+
+/// Whether a debugger is at each hart. Its words have no writable field, and every context reads
+/// them.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct Debugger<P: Placement = At<instances::BusMonitor>>(DebugModeStatus<P>);
+
+impl<P: Placement> Debugger<P> {
+    /// The device over its part.
+    pub const fn new(words: DebugModeStatus<P>) -> Self {
+        Self(words)
+    }
+
+    /// Whether `hart`'s debug module is active.
+    ///
+    /// SOURCE: esp-hal 1f646c5 `esp-hal/src/debugger.rs`
+    /// (`debugger_connected`: `ASSIST_DEBUG` core 0's
+    /// `DEBUG_MODULE_ACTIVE`) and ESP-IDF 4d59230d
+    /// `components/soc/esp32s31/include/soc/assist_debug_reg.h:11-14`.
+    #[inline(always)]
+    pub fn attached(&self, hart: Hart) -> bool {
+        self.0.read_debug_mode(hart.index()).debug_module_active()
     }
 }

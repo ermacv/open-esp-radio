@@ -40,7 +40,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfStation<
 
 /// The board's address towards its peer.
 pub(crate) const fn own(identity: &Identity, _at: u8) -> [u8; 6] {
-    identity.station
+    identity.station.get().octets()
 }
 
 /// The engine in its room, with its places for MSDUs in fragments.
@@ -53,7 +53,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     rights: Rights<'id>,
     gate: TransmitGate<'id>,
 ) -> Option<Occupied<'r, Engine<'r, 'e, 'p, 'id>>> {
-    let own = super::individual(identity.station)?;
+    let own = identity.station;
     Some(Engine::place(
         room,
         BUDGET,

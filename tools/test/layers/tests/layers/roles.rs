@@ -840,7 +840,11 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
     assert_role_cases(
         Role::Facts,
         &[
-            (Role::Facts, "soc/espressif/family/drivers/efuse", true),
+            (
+                Role::Facts,
+                "soc/espressif/family/registers/analog-i2c",
+                true,
+            ),
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory/placement", true),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),

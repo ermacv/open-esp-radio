@@ -55,8 +55,8 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfBoth<
 /// The board's address towards peer `at`.
 pub(crate) const fn own(identity: &Identity, at: u8) -> [u8; 6] {
     match at {
-        0 => identity.station,
-        _ => identity.ap,
+        0 => identity.station.get().octets(),
+        _ => identity.ap.get().octets(),
     }
 }
 
@@ -73,10 +73,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     rights: Rights<'id>,
     gate: TransmitGate<'id>,
 ) -> Option<Occupied<'r, Engine<'r, 'e, 'p, 'id>>> {
-    let own = BothAddresses::new(
-        super::individual(identity.station)?,
-        super::individual(identity.ap)?,
-    )?;
+    let own = BothAddresses::new(identity.station, identity.ap)?;
     Some(Engine::place(
         room,
         BUDGET,

@@ -5,13 +5,21 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "ESP32-S31 IP block: the CPU PLL's divider pair and LP-fast's source selector of LP_AON_CLKRST"
+description = "ESP32-S31 IP block: the PLLs' dividers, LP-fast's source selector and each hart's reset cause, words of LP_AON_CLKRST"
+
+[features]
+default = []
+# The words over host memory, for the tests of who reads them.
+test-support = ["oer-portable-machine-mmio/test-support"]
 
 [dependencies]
 oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
 
 [lints]
 workspace = true
