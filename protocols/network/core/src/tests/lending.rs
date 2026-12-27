@@ -4,10 +4,12 @@ use oer_protocols_network_contracts_ethernet::{CopyReason, EthernetFrame, Holdin
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::{
-    Dropped, OUR_IP, PEER_IP, PortFault, Stack, at, best_effort, datagram, interface,
-    run_with_group, udp_frame,
+    BLOCKS, Dropped, OUR_IP, PEER_IP, Port, PortFault, SIZE, Stack, at, best_effort, claimed,
+    datagram, interface, run_with_group, udp_frame,
 };
-use crate::{Intake, LoansRefused, NetEvent, NotLent, OpenRefused, Remote};
+use crate::{
+    Group, Intake, LoansRefused, NetEvent, NotLent, OpenRefused, Remote, with_local_network,
+};
 
 const PORT: u16 = 9;
 
@@ -196,5 +198,43 @@ fn a_port_that_keeps_no_buffer_ends_the_loan_at_once() {
             Intake::Read
         ));
         assert!(stack.pool().loans().released());
+    });
+}
+
+/// A lending socket behind more sockets than the account has places has its credit and its loan.
+#[test]
+fn a_lender_s_place_is_no_socket_s_number() {
+    with_local_network(|right| {
+        let (mut pool, brand) = claimed(right);
+        pool.loans().pool(crate::LENDERS, 0).unwrap();
+        let mut stack: crate::NetworkOwner<'static, _, SIZE, 20, 1, 1, 2, BLOCKS, Port> =
+            crate::NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        for port in 0..10 {
+            stack.open(5000 + port, best_effort()).unwrap();
+        }
+        let first = stack
+            .open_lending(PORT, best_effort(), Group::shared(), 1)
+            .unwrap();
+        stack
+            .port_mut()
+            .received
+            .push_back((udp_frame(7, PORT, b"lent"), Holding::Lendable));
+        let Intake::Lent(lent) = stack.take_frame(at(0), &mut (), &()) else {
+            panic!("a lendable datagram is lent");
+        };
+        assert_eq!(lent.flow, first.flow());
+        // As many lend as the account has places, and no more.
+        stack.pool().loans().give_back(lent.loan);
+        stack.pool().loans().pool(2 * crate::LENDERS, 0).unwrap();
+        for port in 1..=crate::LENDERS {
+            let port = PORT + u16::try_from(port).unwrap();
+            let opened = stack.open_lending(port, best_effort(), Group::shared(), 1);
+            if usize::from(port - PORT) < crate::LENDERS {
+                opened.unwrap();
+            } else {
+                let full = OpenRefused::Loans(LoansRefused::NoPlace);
+                assert_eq!(opened, Err(full));
+            }
+        }
     });
 }

@@ -917,7 +917,10 @@ fn copied(port: &mut Port<'_, Place>) -> (u8, Vec<u8>) {
         Taken::Copied(frame) => {
             assert_eq!(frame.source, Eui48::new(ACCESS_POINT));
             assert_eq!(frame.ether_type.octets(), [8, 6]);
-            (frame.place.0, frame.place.1[..frame.length].to_vec())
+            (
+                frame.place.0,
+                frame.place.1[..frame.length.octets()].to_vec(),
+            )
         }
         other => panic!("{other:?}"),
     }

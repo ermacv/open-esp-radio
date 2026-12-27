@@ -12,12 +12,14 @@ fn copy<B>(
     let (ethernet, payload) = EthernetHeader::parse(frame).unwrap();
     // What lay there before is no part of the frame.
     block.space().fill(0xEE);
-    block.space()[..payload.len()].copy_from_slice(payload);
+    let mut room = Slot::new(block.space());
+    let length = room.filled(payload.len()).unwrap();
+    room.octets()[..payload.len()].copy_from_slice(payload);
     CopiedFrame {
         destination: ethernet.destination,
         source: ethernet.source,
         ether_type: ethernet.ether_type,
-        length: payload.len(),
+        length,
         place: block,
     }
 }
@@ -111,7 +113,7 @@ fn a_block_of_no_sockets_goes_home() {
         // A length that the block cannot hold is no frame.
         let place = pool.take().unwrap();
         let mut frame = copy(place, &udp_frame(7, 5000, b"x"));
-        frame.length = SIZE + 1;
+        frame.length = Slot::new(&mut [0; SIZE + 1]).filled(SIZE + 1).unwrap();
         let mut events = Heard::default();
         core.input_block(at(1), frame, &mut pool, &mut events);
         assert_eq!(events.0, [NetEvent::TooLong]);

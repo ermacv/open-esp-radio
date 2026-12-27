@@ -28,6 +28,24 @@ pub struct Lent<'m, B, H> {
     _loan: Loan<'m, B>,
 }
 
+impl<'m, B, H> From<LentDatagram<'m, B, H>> for Lent<'m, B, H> {
+    fn from(datagram: LentDatagram<'m, B, H>) -> Self {
+        let LentDatagram {
+            remote,
+            data,
+            frame,
+            loan,
+            ..
+        } = datagram;
+        Self {
+            frame,
+            data,
+            remote,
+            _loan: loan,
+        }
+    }
+}
+
 impl<B, H: EthernetFrame> Lent<'_, B, H> {
     /// Who sent it.
     pub const fn remote(&self) -> Remote {
@@ -169,7 +187,7 @@ impl<
         let socket = LendingSocket {
             socket: Socket { side: Some(side) },
             lent: service.lent.0,
-            copy_next: false,
+            next: Next::Loan,
         };
         (socket, service, ending)
     }
@@ -218,34 +236,27 @@ pub(crate) struct LentEnd<'a, 'm, B, H, const RECEIVED: usize>(
 );
 
 impl<'m, B, H, const RECEIVED: usize> LentEnd<'_, 'm, B, H, RECEIVED> {
-    /// Hand `datagram` to the socket.
+    /// Hand `lent` to the socket.
     ///
     /// # Errors
     /// The lane had no room: the datagram is dropped, its buffer back with
     /// the port, and its loan counted back.
-    pub(crate) fn lend(&self, datagram: LentDatagram<'m, B, H>) -> Result<(), LentLaneFull> {
-        let LentDatagram {
-            remote,
-            data,
-            frame,
-            loan,
-            ..
-        } = datagram;
-        self.0
-            .tells
-            .try_send(Lent {
-                frame,
-                data,
-                remote,
-                _loan: loan,
-            })
-            .map_err(|_| LentLaneFull)
+    pub(crate) fn lend(&self, lent: Lent<'m, B, H>) -> Result<(), LentLaneFull> {
+        self.0.tells.try_send(lent).map_err(|_| LentLaneFull)
     }
 }
 
 /// The lent lane had no room.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LentLaneFull;
+
+/// Which of a lending socket's two lanes goes first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Next {
+    Loan,
+    /// The last receive took a loan.
+    Copy,
+}
 
 /// What an application holds of a lending socket: a [`Socket`], whose
 /// receiving takes lent datagrams too. Its two lanes take turns: while both
@@ -265,9 +276,8 @@ pub struct LendingSocket<
 > {
     socket: Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
     lent: &'a LentLane<'a, 'm, B, H, RECEIVED>,
-    /// The copies' lane goes first at the next receive: the last one took a
-    /// loan.
-    copy_next: bool,
+    /// Whose turn it is at the next receive.
+    next: Next,
 }
 
 impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H> Drop
@@ -333,12 +343,16 @@ impl<
             })
         };
         let loaned = || self.lent.hears.try_receive().map(Received::Lent);
-        let received = if self.copy_next {
+        let received = if self.next == Next::Copy {
             copied().or_else(loaned)
         } else {
             loaned().or_else(copied)
         };
-        self.copy_next = matches!(received, Some(Received::Lent(_)));
+        self.next = if let Some(Received::Lent(_)) = received {
+            Next::Copy
+        } else {
+            Next::Loan
+        };
         received
     }
 }
@@ -355,12 +369,12 @@ mod tests {
         EthernetFrame, EthernetFrameView, FrameLengthError,
     };
     use oer_protocols_network_core::{
-        Arrival, BlockStorage, Brand, Datagram, NetworkClaim, Pool, Remote, claim,
+        Arrival, BlockStorage, Brand, Datagram, Lender, NetworkClaim, Pool, Remote, claim,
         with_local_network,
     };
     use oer_protocols_network_wire::address::Ipv4Address;
 
-    use super::{LendingLanes, LendingService, LendingSocket, LentDatagram, Received};
+    use super::{LendingLanes, LendingService, LendingSocket, Lent, Received};
 
     const SIZE: usize = 64;
     const LANE: usize = 16;
@@ -390,6 +404,7 @@ mod tests {
         service: &'n mut LendingService<'n, 'n, B, SIZE, 4, LANE, 2, Frame>,
         _ending: super::Ending<'n, 'n, B, SIZE, 4, LANE, 2>,
         pool: Pool<'n, B, SIZE, 1>,
+        lender: Lender<B>,
     }
 
     fn ends<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Ends<'n, B> {
@@ -397,13 +412,14 @@ mod tests {
         let (pool, _brand) = claim(right, memory);
         let mut pool = pool.plain();
         pool.loans().pool(LANE, 0).unwrap();
-        pool.loans().grant(0, LANE).unwrap();
+        let lender = pool.loans().grant(LANE).unwrap();
         let (socket, service, _ending) = LendingLanes::place(Box::leak(Box::new_uninit())).wakes();
         Ends {
             socket,
             service,
             _ending,
             pool,
+            lender,
         }
     }
 
@@ -422,13 +438,12 @@ mod tests {
                 .is_ok()
         );
         for n in 0..LANE {
-            let loan = ends.pool.loans().lend(0).unwrap();
-            let datagram = LentDatagram {
-                flow: 0,
+            let loan = ends.pool.loans().lend(ends.lender).unwrap();
+            let datagram = Lent {
                 remote: PEER,
                 data: 0..1,
                 frame: Frame(std::vec![n as u8]),
-                loan,
+                _loan: loan,
             };
             ends.service.lent.lend(datagram).unwrap();
         }

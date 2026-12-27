@@ -16,8 +16,8 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
-    Count, Declined, Ends, NetworkOwner, OpenRefused, Outcome, Payload, Remote, RetiredResults,
-    SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
+    Count, DatagramSize, Declined, Ends, Flow, NetworkOwner, OpenRefused, Outcome, Payload, Remote,
+    RetiredResults, SendRefusal, Serves, SocketId, Streams, TagState, Undelivered, WorkId,
 };
 
 use crate::boundary::Bell;
@@ -128,7 +128,7 @@ pub enum Interest {
 pub struct Offer<T> {
     pub remote: Remote,
     /// The UDP payload's octets.
-    pub length: usize,
+    pub length: DatagramSize,
     pub tag: T,
 }
 
@@ -221,7 +221,7 @@ struct Hold<T> {
 
 /// Whether a producer's flow takes part in the rest of a turn.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Flow {
+enum Part {
     In,
     /// A fill declined: out for the rest of the turn.
     Out,
@@ -253,7 +253,7 @@ pub struct Producer<'a, B, P: Produce, const CREDITS: usize> {
     hold: Option<Hold<P::Tag>>,
     /// Whether a fill declined this turn, which leaves the producer's flow
     /// out of the rest of it.
-    flow: Flow,
+    part: Part,
     /// When the producer said it has more.
     at: Option<Instant>,
     /// How the last offer step ended.
@@ -273,7 +273,7 @@ impl<'a, B, P: Produce, const CREDITS: usize> Producer<'a, B, P, CREDITS> {
             open: 0,
             generation: 0,
             hold: None,
-            flow: Flow::In,
+            part: Part::In,
             at: None,
             offering: Offering::Exhausted,
             ending: Ending(end),
@@ -302,8 +302,9 @@ pub enum NextOffers {
 
 pub(crate) mod sealed {
     use super::{
-        Context, Count, Declined, Ends, EventSink, Instant, NextOffers, Outcome, Payload, Poll,
-        Remote, RetiredResults, SendRefusal, ServiceEvent, SocketId, TagState, Undelivered, WorkId,
+        Context, Count, DatagramSize, Declined, Ends, EventSink, Flow, Instant, NextOffers,
+        Outcome, Payload, Poll, Remote, RetiredResults, SendRefusal, ServiceEvent, SocketId,
+        TagState, Undelivered, WorkId,
     };
 
     /// What a producer's part of the service asks of the core, whose place
@@ -314,7 +315,7 @@ pub(crate) mod sealed {
             now: Instant,
             socket: &SocketId<B>,
             remote: Remote,
-            length: usize,
+            length: DatagramSize,
             tag: T,
         ) -> Result<WorkId, SendRefusal>;
         fn withdraw_declared(
@@ -375,7 +376,7 @@ pub(crate) mod sealed {
         fn declined(&mut self);
 
         /// The flow the rest of the turn leaves out.
-        fn filtered(&self) -> Option<u8>;
+        fn filtered(&self) -> Option<Flow>;
 
         /// Deliver every outcome the core knows. `count`
         /// hears each end told.
@@ -439,7 +440,7 @@ impl<
         now: Instant,
         socket: &SocketId<B>,
         remote: Remote,
-        length: usize,
+        length: DatagramSize,
         tag: T,
     ) -> Result<WorkId, SendRefusal> {
         Self::declare(self, now, socket, remote, length, tag)
@@ -512,7 +513,7 @@ impl<B, const CREDITS: usize> Local<B, CREDITS> for () {
     fn declined(&mut self) {}
 
     #[inline(always)]
-    fn filtered(&self) -> Option<u8> {
+    fn filtered(&self) -> Option<Flow> {
         None
     }
 
@@ -553,7 +554,7 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
     type Tag = P::Tag;
 
     fn turn_begins(&mut self) {
-        self.flow = Flow::In;
+        self.part = Part::In;
     }
 
     fn offers(
@@ -664,13 +665,13 @@ impl<B, P: Produce, const CREDITS: usize> Local<B, CREDITS> for Producer<'_, B, 
     }
 
     fn declined(&mut self) {
-        self.flow = Flow::Out;
+        self.part = Part::Out;
     }
 
-    fn filtered(&self) -> Option<u8> {
+    fn filtered(&self) -> Option<Flow> {
         self.socket
             .as_ref()
-            .filter(|_| self.flow == Flow::Out)
+            .filter(|_| self.part == Part::Out)
             .map(SocketId::flow)
     }
 

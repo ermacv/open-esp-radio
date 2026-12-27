@@ -1,6 +1,7 @@
 //! The room one frame is written into.
 
-/// The octets of a frame that was written in a [`Slot`]: never more than the slot has.
+/// The octets of a frame, or of a payload, that was written in a [`Slot`]: never more than the slot
+/// has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Filled(usize);
 

@@ -276,7 +276,7 @@ stays there, under a loan of the socket's credit from the pool's `Loans`,
 and the application receives it as a `Lent` from `LendingSocket::receive`.
 The lane holds every loan the credit allows, which a const check proves
 when the bind compiles, and the account refuses a credit the pool cannot
-hold, with the lanes returned and nothing changed. A frame the device
+hold, or a lender past the `LENDERS` that it has places for, with the lanes returned and nothing changed. A frame the device
 copied for its form (`CopyReason::Format`, such as an A-MSDU's MSDU) comes as
 a copy in a block of the socket's group; one it copied by pressure is
 dropped (`NetEvent::PressureCopy`). A datagram that finds the socket at its

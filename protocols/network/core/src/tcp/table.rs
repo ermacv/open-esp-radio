@@ -691,8 +691,6 @@ pub struct DueSegment {
     pub(crate) which: Which,
     pub(crate) local: Ipv4Address,
     pub(crate) hop: Ipv4Address,
-    /// The TCP segment's length.
-    pub(crate) length: SegmentLength,
     pub(crate) dscp: Dscp,
     pub(crate) carries: Carries,
 }
@@ -1443,9 +1441,8 @@ pub(crate) mod sealed {
     use super::{
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
         HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening, NoSegment, NoTcp,
-        NotEnded, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentLength, SegmentText,
-        Standing, Stored, Stray, StreamLength, Told, Wanted, Which, WriteRefusal, WriteRefused,
-        segment_length,
+        NotEnded, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText, Standing,
+        Stored, Stray, StreamLength, Told, Wanted, Which, WriteRefusal, WriteRefused,
     };
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
@@ -1478,13 +1475,9 @@ pub(crate) mod sealed {
         ) -> Result<(), Told>;
         /// The `nth` answer owed to a stranger, the station it goes to and its
         /// length: to segments of no connection first, then to SYNs.
-        fn answer(
-            &self,
-            nth: usize,
-            segment_size: SegmentSize,
-        ) -> Option<(Which, IndividualAddress, SegmentLength)>;
+        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress)>;
         /// What the connection at `place` would send now.
-        fn due(&self, place: RowIndex, segment_size: SegmentSize) -> Option<DueSegment>;
+        fn due(&self, place: RowIndex) -> Option<DueSegment>;
         /// The segment `which` names, while it is still that one, and where
         /// it goes.
         fn segment(
@@ -1636,14 +1629,10 @@ pub(crate) mod sealed {
         ) -> Result<(), Told> {
             Ok(())
         }
-        fn answer(
-            &self,
-            _: usize,
-            _: SegmentSize,
-        ) -> Option<(Which, IndividualAddress, SegmentLength)> {
+        fn answer(&self, _: usize) -> Option<(Which, IndividualAddress)> {
             None
         }
-        fn due(&self, _: RowIndex, _: SegmentSize) -> Option<DueSegment> {
+        fn due(&self, _: RowIndex) -> Option<DueSegment> {
             None
         }
         fn segment(&self, _: Which, _: SegmentSize) -> Option<(Pair, NoSegment)> {
@@ -1712,42 +1701,29 @@ pub(crate) mod sealed {
             self.arrives(reached, pool, serials)
         }
 
-        fn answer(
-            &self,
-            nth: usize,
-            segment_size: SegmentSize,
-        ) -> Option<(Which, IndividualAddress, SegmentLength)> {
-            let answers = self.answers.iter().map(|answer| {
-                (
-                    Which::Answer(answer.serial),
-                    answer.to,
-                    segment_length(&answer.header(), Span::ZERO),
-                )
-            });
+        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress)> {
+            let answers = self
+                .answers
+                .iter()
+                .map(|answer| (Which::Answer(answer.serial), answer.to));
             let halves = self
                 .halves
                 .iter()
                 .filter(|half| half.opening.owes() == Owes::Syn)
-                .map(|half| {
-                    let length = segment_length(&half.header(segment_size), Span::ZERO);
-                    (Which::Half(half.serial), half.station, length)
-                });
+                .map(|half| (Which::Half(half.serial), half.station));
             answers.chain(halves).nth(nth)
         }
 
-        fn due(&self, place: RowIndex, segment_size: SegmentSize) -> Option<DueSegment> {
+        fn due(&self, place: RowIndex) -> Option<DueSegment> {
             let place_of = self.places.entry(place);
             let Standing::Running(running) = &place_of.standing else {
                 return None;
             };
             let cut = running.state.cut(&place_of.stores, &running.options)?;
-            let (carries, text) = match cut {
-                Cut::Synchronize | Cut::Acknowledge | Cut::Ask => (Carries::Control, Span::ZERO),
-                Cut::Piece(piece) => (Carries::Text, piece.length),
+            let carries = match cut {
+                Cut::Synchronize | Cut::Acknowledge | Cut::Ask => Carries::Control,
+                Cut::Piece(_) => Carries::Text,
             };
-            let header = running
-                .state
-                .header(cut, &running.pair, segment_size, &place_of.stores);
             Some(DueSegment {
                 which: Which::Of {
                     place,
@@ -1756,7 +1732,6 @@ pub(crate) mod sealed {
                 },
                 local: running.pair.local,
                 hop: running.through,
-                length: segment_length(&header, text),
                 dscp: running.options.dscp,
                 carries,
             })

@@ -2265,8 +2265,8 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
         let (pool, brand) = claim(right, memory);
         let mut pool = pool.plain();
         pool.loans().pool(2, 0).unwrap();
-        pool.loans().grant(0, 1).unwrap();
-        let held = pool.loans().lend(0).unwrap();
+        let lender = pool.loans().grant(1).unwrap();
+        let held = pool.loans().lend(lender).unwrap();
         let wire = WirePort::default();
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -2283,10 +2283,10 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
         let (mut ended, _, ()) = run(bench_on(owner, wire), async |_, _| {});
         let loans = ended.retired.pool.loans();
         assert_eq!(loans.outstanding(), 1);
-        assert!(loans.grant(0, 2).is_err());
+        assert!(loans.grant(2).is_err());
         loans.give_back(held);
         assert!(loans.released());
-        loans.grant(0, 2).unwrap();
+        loans.grant(2).unwrap();
     });
 }
 
