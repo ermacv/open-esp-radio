@@ -1,6 +1,9 @@
 //! Full negotiated PMF exchanges: a frame to the station alone as the port gives it, opened behind
 //! its CCMP header, and one to the group with independent CMAC wire vectors.
 use super::*;
+
+const SA_QUERY: oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers =
+    crate::policy::tests::VALUES.sa_query;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, frames::RsnTxFrame};
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 
@@ -16,14 +19,14 @@ fn sa_query_requests_fresh_entropy_only_for_a_new_procedure() {
         management.start_query(&mut random),
         Err(StaDisconnectReason::NoRandom)
     );
-    assert!(management.turn(at(50)).unwrap().is_none());
+    assert!(management.turn(at(50), &SA_QUERY).unwrap().is_none());
     random.gives = Gives::Octets;
     for _ in 0..2 {
         management.start_query(&mut random).unwrap();
         assert_eq!(random.draws, 2);
     }
     let Some(oer_protocols_ieee80211_wire::management_protection::SaQuery::Request { transaction }) =
-        management.turn(at(50)).unwrap()
+        management.turn(at(50), &SA_QUERY).unwrap()
     else {
         panic!("a new procedure owes its first request");
     };
@@ -613,26 +616,26 @@ fn an_sa_query_without_an_answer_says_so() {
             gives: Gives::Octets,
         };
         management.start_query(&mut random).unwrap();
-        management.turn(at(0)).unwrap().unwrap();
+        management.turn(at(0), &SA_QUERY).unwrap().unwrap();
         management
     };
     for goes in [false, true] {
         let mut management = started();
         for now in (0..1_024).step_by(100) {
-            assert!(management.advance(at(now)).is_ok());
-            if goes && let Some(request) = management.turn(at(0)).unwrap() {
+            assert!(management.advance(at(now), &SA_QUERY).is_ok());
+            if goes && let Some(request) = management.turn(at(0), &SA_QUERY).unwrap() {
                 management.submitted(request);
             }
         }
-        assert!(management.advance(at(1_023)).is_ok());
-        assert!(management.advance(at(1_024)).is_err());
+        assert!(management.advance(at(1_023), &SA_QUERY).is_ok());
+        assert!(management.advance(at(1_024), &SA_QUERY).is_err());
     }
     let mut management = started();
-    let Some(SaQuery::Request { transaction }) = management.turn(at(0)).unwrap() else {
+    let Some(SaQuery::Request { transaction }) = management.turn(at(0), &SA_QUERY).unwrap() else {
         panic!("its first Request is owed");
     };
     management.received_query(SaQuery::Response { transaction });
-    assert!(management.advance(at(5_000)).is_ok());
+    assert!(management.advance(at(5_000), &SA_QUERY).is_ok());
 }
 
 /// While no frame can go, or a Request waits already, the procedure asks for a turn at its end alone.
@@ -647,11 +650,11 @@ fn an_sa_query_asks_for_a_turn_only_where_it_can_use_one() {
         gives: Gives::Octets,
     };
     management.start_query(&mut random).unwrap();
-    management.turn(at(0)).unwrap().unwrap();
+    management.turn(at(0), &SA_QUERY).unwrap().unwrap();
     let over = Some(at(1_024));
     // Its first Request waits.
     assert_eq!(management.deadline(SendRoom::Free), over);
-    let request = management.turn(at(0)).unwrap().unwrap();
+    let request = management.turn(at(0), &SA_QUERY).unwrap().unwrap();
     management.submitted(request);
     assert_eq!(management.deadline(SendRoom::Blocked), over);
     let next = management.deadline(SendRoom::Free).unwrap();

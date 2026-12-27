@@ -501,6 +501,16 @@ impl Switches {
 /// How long a frame waits that has no deadline of its own.
 const LIFETIME: Duration = Duration::from_millis(200);
 
+/// The application's numbers with this watch over the link.
+fn waits(link: crate::link_monitor::StaLinkPolicy) -> StaPolicy {
+    StaPolicy::new(crate::policy::StaPolicyValues {
+        frame: LIFETIME,
+        link,
+        ..crate::policy::tests::VALUES
+    })
+    .unwrap()
+}
+
 /// The loop the thin service runs, with the test as the port.
 struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// The port's holds and the world's owed steps (see [`Switch`]).
@@ -747,12 +757,11 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             association: &CAPABILITIES,
             listen_interval: StationListenInterval::new(10).unwrap(),
             tx_block_ack: None,
-            frame_lifetime: LIFETIME,
             // None is lost but where a test says so.
-            link: StaLinkPolicy {
+            policy: waits(crate::link_monitor::StaLinkPolicy {
                 silence: Duration::from_micros(u64::MAX),
                 ..crate::link_monitor::tests::POLICY
-            },
+            }),
         };
         let resources = StationResources {
             places,
@@ -3817,6 +3826,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
                     .unwrap(),
                     oer_protocols_ieee80211_wire::security::LinkProtection::Open,
                     at(100),
+                    &crate::policy::tests::VALUES.association,
                 )
                 .unwrap(),
                 AssociationKey::Open,

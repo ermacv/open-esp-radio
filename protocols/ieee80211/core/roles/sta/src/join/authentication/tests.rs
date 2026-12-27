@@ -1,6 +1,6 @@
 use super::super::test_support::{BSSID, LOCAL, authentication_response, deauthentication};
 use super::*;
-use oer_portable_time_values::Duration;
+use crate::policy::tests::VALUES as POLICY;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::station::StaDisconnectKind;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
@@ -17,7 +17,7 @@ fn takes(authentication: &mut StaOpenAuthentication, frame: &[u8]) -> StaAuthent
 
 /// One whose first request is out.
 fn begun() -> StaOpenAuthentication {
-    let mut authentication = StaOpenAuthentication::new();
+    let mut authentication = StaOpenAuthentication::new(POLICY.authentications);
     assert!(authentication.owes_request());
     authentication.request_goes();
     authentication
@@ -28,13 +28,13 @@ fn begun() -> StaOpenAuthentication {
 fn the_requests_stop_at_the_limit() {
     for heard in [false, true] {
         let mut authentication = begun();
-        for left in (0..STA_AUTHENTICATION_ATTEMPT_LIMIT).rev() {
+        for left in (0..POLICY.authentications.get()).rev() {
             let ends = if heard {
                 assert_eq!(
-                    authentication.request_heard(NOW),
+                    authentication.request_heard(NOW, POLICY.authentication),
                     StaAuthenticationEvent::Going
                 );
-                let until = NOW.saturating_add(STA_RESPONSE_TIMEOUT);
+                let until = NOW.saturating_add(POLICY.authentication);
                 assert_eq!(authentication.next_deadline(), Some(until));
                 let before = until.checked_sub(Duration::from_micros(1)).unwrap();
                 assert_eq!(
@@ -74,7 +74,7 @@ fn another_frame_changes_nothing_and_the_answer_ends_it() {
         StaAuthenticationEvent::Authenticated
     );
     // It is over: the end of its request, a second answer and time say nothing.
-    let _ = authentication.request_heard(NOW);
+    let _ = authentication.request_heard(NOW, POLICY.authentication);
     assert_eq!(
         takes(&mut authentication, &answer),
         StaAuthenticationEvent::Going
@@ -110,7 +110,7 @@ fn a_disconnection_is_tried_again_and_a_refusal_is_not() {
         })
     );
     let mut last = begun();
-    last.sent = STA_AUTHENTICATION_ATTEMPT_LIMIT;
+    last.left = 0;
     assert_eq!(
         takes(&mut last, &deauthentication(1)),
         StaAuthenticationEvent::Failed(StaAuthenticationFailure::PeerDisconnect(StaDisconnect {

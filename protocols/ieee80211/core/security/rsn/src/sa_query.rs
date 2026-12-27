@@ -12,15 +12,15 @@
 //! [`RunningSaQuery`] exists while a procedure runs. It asks once at its
 //! begin and again every [`SaQueryNumbers::retry`], under the next
 //! transaction identifier, and a Response matches any Request of it. It ends
-//! without an answer at [`SaQueryNumbers::timeout`], or at the retry after
-//! the last of [`SaQueryNumbers::requests`] Requests.
+//! without an answer at [`SaQueryNumbers::timeout`], and by that alone. The vendor's ends at the
+//! retry after its tenth Request too, which with its times never comes: 200 ms each, of 1024 ms.
 //!
 //! SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_sta.o]::
 //! sta_try_sa_query_process`, `sta_sa_query_process_timeout`,
 //! `sta_try_sa_query`, `sta_sa_query_timeout`,
 //! `libnet80211.a[ieee80211.o]::ieee80211_recv_sa_query_resp` and
 //! `libnet80211.a[ieee80211_hostap.o]::ap_try_sa_query_process`: one shape
-//! and the same numbers on both sides.
+//! and the same three numbers on both sides.
 
 use core::num::NonZeroU8;
 
@@ -37,8 +37,6 @@ pub struct SaQueryNumbers {
     pub retry: Duration,
     /// The longest a procedure runs.
     pub timeout: Duration,
-    /// The Requests after which the next retry ends it.
-    pub requests: NonZeroU8,
 }
 
 /// What a running procedure asks of its owner at one instant.
@@ -70,7 +68,7 @@ pub struct SaQueryDeadlineOverflow;
 pub struct RunningSaQuery {
     /// Transaction identifier of the latest Request.
     transaction: SaQueryTransaction,
-    /// Requests sent in this procedure.
+    /// Requests sent in this procedure, as far as its count goes: a Response to one of so many matches.
     requests: NonZeroU8,
     /// When [`Self::step`] is next due: at the next retry, or at the timeout
     /// when that comes first.
@@ -150,9 +148,6 @@ impl RunningSaQuery {
         }
         if now < self.next {
             return SaQueryStep::Wait;
-        }
-        if self.requests >= numbers.requests {
-            return SaQueryStep::Unanswered;
         }
         self.next = self.next.saturating_add(numbers.retry).min(self.timeout);
         self.transaction = self
