@@ -17,7 +17,7 @@
 //! - [`EarlyLog`]: the early console writer, as who says a line is lent it, and [`EarlyFrames`],
 //!   as who has its clock and the name of its texts;
 //! - [`Platform`]: the fatal path's mask and proof, the stop of every other
-//!   hart and the chip's software reset;
+//!   hart, what the chip reads after an exception and its software reset;
 //! - [`ExecutorPlatform`]: what the executor has of the chip: each hart's own software
 //!   interrupt line ([`SoftwareLine`], [`HartLine`]) with its source, the counter's owner
 //!   (the binding requires its family driver's latch atoms) and the debugger's read;
@@ -129,7 +129,8 @@ pub struct AwaitWatchdog<E> {
 }
 
 /// The fatal path's primitives: the mask of the failing hart and its proof,
-/// the stop of every other hart and the chip's software reset. The family's
+/// the stop of every other hart, what the chip reads of its interrupt blocks after an
+/// exception and the chip's software reset. The family's
 /// staged runtime keeps the policy (what a path records and when it resets);
 /// the chip HAL holds the proof and the owned words.
 #[cfg(chip_geometry)]
@@ -141,6 +142,9 @@ pub trait Platform: 'static {
     type Stop<'a>;
     /// Why a fatal path did not stop the world.
     type StopError: Copy;
+    /// What the chip reads of its interrupt blocks after an exception, as retained memory
+    /// holds it.
+    type Observed: bytemuck::NoUninit;
 
     /// Mask this hart's interrupts, lend `path` its proof, then halt if it
     /// returns.
@@ -161,6 +165,12 @@ pub trait Platform: 'static {
     /// [`Self::StopError`] when the stop could not be taken or confirmed;
     /// the path records and resets all the same.
     fn stop_the_world<'a>(fatal: &Self::Fatal<'a>) -> Result<Self::Stop<'a>, Self::StopError>;
+
+    /// Read the interrupt blocks after an exception, whose record is retained by then, under
+    /// `stop` or without it. The path writes the value beside that record. It waits for
+    /// nothing and touches no cached data; a fault inside it locks the hart and leaves the
+    /// record.
+    fn observe(stop: Result<&Self::Stop<'_>, Self::StopError>) -> Self::Observed;
 
     /// Close the line whose interrupt was `entered`, and mark it in the platform's
     /// diagnostic record: the answer to an interrupt of a line that the image's table has no

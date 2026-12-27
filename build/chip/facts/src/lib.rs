@@ -1231,7 +1231,6 @@ pub(crate) mod tests {
                 "_runtime_isr_exit",
                 "_runtime_mtvt",
                 "__rustc::rust_begin_unwind",
-                "oer_platform_panic_hook",
             ]
         );
         let mtvt = s31

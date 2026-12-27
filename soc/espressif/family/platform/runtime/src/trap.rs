@@ -101,8 +101,6 @@ impl TrapRegisters {
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
 use crate::fault_record::Head;
 use crate::fault_record::{Class, Domain, View};
-#[cfg(all(target_arch = "riscv32", chip_vectors))]
-use crate::retained_fault::{Claim, Ends};
 use crate::starts::Start;
 use oer_protocols_host_link_line::{Hex, early_line};
 
@@ -110,9 +108,6 @@ use oer_protocols_host_link_line::{Hex, early_line};
 const CPU_EXCEPTION: u32 = 1;
 /// The exception record's words: the frame and `mscratch`.
 const EXCEPTION_WORDS: usize = 25;
-
-/// The place beside an exception's record, which its hook is lent.
-pub type Beside<'c> = crate::retained_fault::Recorded<'c, EXCEPTION_WORDS>;
 
 /// The record of an exception on `hart`: its head and its words.
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
@@ -156,29 +151,24 @@ fn exception_record(frame: &TrapFrame, hart: u32, mscratch: u32) -> (Head, [u32;
 }
 
 /// Common terminal exception path. The entry has captured the CSRs and disabled
-/// the FPU. The record is written before the other hart's stop, any register of a
-/// peripheral and the hook, whose reading goes beside it. A fault in any of them locks this
-/// hart and leaves the record ([`MAX_EXCEPTION_FRAMES`]); a fault before the record is whole
-/// remains subject to hardware protection and the preserved watchdog (best effort).
+/// the FPU. The record is written before the other hart's stop and any register of a
+/// peripheral; what the chip reads then ([`Platform::observe`]) goes beside it. A fault in either
+/// locks this hart and leaves the record ([`MAX_EXCEPTION_FRAMES`]); a fault before the record is
+/// whole remains subject to hardware protection and the preserved watchdog (best effort). No code
+/// of the image runs here.
 ///
 /// An exception that interrupted this hart's own fatal path (a panic's) resets at once, and
 /// one that finds the other hart's waits for its reset ([`retained_fault`](crate::retained_fault)).
+///
+/// [`Platform::observe`]: oer_soc_espressif_family_contracts_platform::Platform::observe
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
-    frame: &TrapFrame,
-    hook: impl for<'a, 'b> FnOnce(
-        &Claim<'_>,
-        &TrapFrame,
-        Result<&'b P::Stop<'a>, P::StopError>,
-        &mut Beside<'_>,
-    ),
-) -> ! {
+pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(frame: &TrapFrame) -> ! {
     P::fatal(|fatal| {
-        let claim = match crate::retained_fault::claim(Ends::Reset) {
+        let claim = match crate::retained_fault::claim() {
             Ok(claim) => claim,
             Err(taken) => return crate::fatal::reset_unclaimed::<P>(fatal, taken),
         };
-        let mut recorded: Beside<'_> = {
+        let mut recorded = {
             let (head, words) = exception_record(
                 frame,
                 oer_portable_machine_riscv::hart_id() as u32,
@@ -186,8 +176,8 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
             );
             claim.record(&crate::panic::SLOT, head, &words)
         };
-        crate::fatal::reset_claimed_with::<P, _>(fatal, &claim, |claim, stop| {
-            hook(claim, frame, stop, &mut recorded);
+        crate::fatal::reset_claimed_with::<P, _>(fatal, &claim, |_, stop| {
+            recorded.supplement(&P::observe(stop));
             recorded
         });
     })

@@ -116,10 +116,10 @@ configuration errors are written into these reports before returning the
 result. Frame exceptions do not change the guard reports or whole-stack bounds.
 
 Interrupt entries, handlers and the executor code they run must execute from
-SRAM or the analysed mask ROM. The panic path, compiler panic entries and the
-image panic hook retain their independent checks. The strict code of a
+SRAM or the analysed mask ROM. The panic path and the compiler panic entries
+retain their independent checks. The strict code of a
 hardware handler and of the terminal path (the exception entry's strict code,
-the panic entry and hook and what they reach) references no cached data: a
+the panic entry and what they reach) references no cached data: a
 static reference of it into cached memory that is not code fails the image
 under every policy, by function, site and address
 (`hardware and terminal data` in `interrupt-stack.txt`). The image linker
@@ -164,7 +164,7 @@ Exceptions retain strict placement throughout. Calls into the panic machinery
 from each context's strict code are reported with their sites, not gated.
 
 A check decides about a function by every name its address carries: a panic
-entry, `core::panicking::` code, the panic hook and the copy entries are
+entry, `core::panicking::` code and the copy entries are
 found by any alias (`stack::Names`); a report labels a function by its first
 name.
 
@@ -186,7 +186,7 @@ refusals and counts the calls without a body by kind
 The `panics` check counts the panic sites each root reaches: a direct call or
 jump into a panic entry (`core::panicking::*`, `unwrap_failed`,
 `expect_failed`, the slice-index failures, `panic_already_*`,
-`rust_begin_unwind`, `oer_platform_panic_hook`) from a function that is not
+`rust_begin_unwind`) from a function that is not
 one itself. The roots are each interrupt context (hart and level, each
 hart's exception), each used hart's task entry and each task root in the
 runtime, and the bootstrap root; it runs with the stack and interrupts
@@ -385,7 +385,7 @@ without it by `codegen::rustflags` at the build) and by the refusal of LLD's
 `--icf` (`codegen::linker_arguments` at the link).
 The same analysis of the first link names the data that the strict code of
 each hardware level and of the terminal path (the exception entry, the panic
-entry and hook and what they reach, `fatal::reset_*` among it) touches in
+entry and what they reach, `fatal::reset_*` among it) touches in
 cached memory: each address an access reaches, by the value analysis, and
 each address made and passed on. The input section that holds each address
 is found by a symbol of the linked ELF and the offset its object gives the

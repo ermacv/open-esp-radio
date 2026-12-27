@@ -3,7 +3,7 @@
 use core::convert::Infallible;
 
 use oer::esp32s31::{
-    Chip, Controller, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time, Waits,
+    Chip, Entropy, First, InterruptTable, Interrupts, Root, StartFault, Time, Waits,
     aes::{AesEngine, AesStop, CryptoSource, aes_engine},
     console,
 };
@@ -18,12 +18,12 @@ static WRITER: Place<First, Writer> = Place::new(Writer::new());
 
 oer::esp32s31::entry!(main);
 
-fn main(chip: Chip<Controller>) -> ! {
+fn main(chip: Chip) -> ! {
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
-fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {

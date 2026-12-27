@@ -78,16 +78,13 @@ start takes the table's tokens apart by name, so that an entry nobody binds does
 
 A task is a root of the executor and borrows its state from `start`'s frame. It waits
 by the timer that `own` lends (`own.timer()`); a level's task and whoever only reads
-take `time.clock`. `Chip<O>` names in its type what the program observes at its own
-end beside the runtime's record: `Nothing` by default, or `Controller`, the interrupt
-controller's words after an exception, which needs more of the interrupt stack. A
+take `time.clock`. A
 program's own places are opened by the rights the chip comes with (`chip.rights`, the
 first of which is `start::First`).
 
-`exception::capture` is the exception hook of a program that observes the controller
-(`start::Controller`). The runtime has already written the exception's record before it
-stopped the other hart; the hook adds only what it reads afterwards: the trapping
-hart's pending sources, `mtvec` and `mtvt`. It goes beside that record as its supplement, so it is never
+No code of the program runs between a fault and the reset. The runtime writes an exception's
+record before it stops the other hart; the HAL's port adds what it reads afterwards
+(`exception::Observed`): the trapping hart's pending sources, `mtvec` and `mtvt`. It goes beside that record as its supplement, so it is never
 another trap's, and it is whole or absent. The printed notes start with their trap's start,
 `mepc` and the trap vector registers (`fatal_trap_vectors`). It allocates, waits and panics
 nowhere. The next boot prints it inside the runtime's one report of the record

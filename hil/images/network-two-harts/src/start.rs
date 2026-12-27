@@ -4,8 +4,8 @@ use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit};
 
 use embassy_futures::select::select;
 use oer::esp32s31::{
-    Chip, Controller, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault,
-    Time, Waits, console, name, program_fault,
+    Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault, Time, Waits,
+    console, name, program_fault,
     secondary::{self, OnHart1},
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
@@ -62,12 +62,12 @@ struct Parts {
 oer::esp32s31::entry!(main);
 secondary::second!(Second: &'static mut Errand => second, table InterruptTable);
 
-fn main(chip: Chip<Controller>) -> ! {
+fn main(chip: Chip) -> ! {
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
-fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {

@@ -47,13 +47,13 @@ macro_rules! placed_static {
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __exception_handler {
-    ($platform:ty, $hook:expr) => {
+    ($platform:ty) => {
         const _: () = {
             // The export is sound: the staged trap entry passes its initialized, aligned SRAM frame;
             // the handler never returns and a second binding is a link error.
             #[unsafe(export_name = "oer_exception_handler")]
             extern "C" fn __oer_exception_handler(context: &$crate::trap::TrapFrame) -> ! {
-                $crate::trap::handle::<$platform>(context, $hook)
+                $crate::trap::handle::<$platform>(context)
             }
             // The export is sound: `_runtime_isr_unserved` calls it with the C ABI and its
             // initialized, aligned SRAM frame; a second binding is a link error.

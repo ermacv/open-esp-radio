@@ -33,7 +33,7 @@ How the last start ended is what the image's start was told (`Chip::last`), befo
 the chip over, which prints and clears the records: hart 0's reset cause with its raw code and
 hart 1's, where each hart stood, with the two exceptions of one that locked, the end as one
 value, and how many starts came in a row. Of an exception it has the trap's
-registers as the runtime retained them before the stop, apart from what the exception hook
+registers as the runtime retained them before the stop, apart from what the chip
 read after it.
 
 What the early USB writer dropped

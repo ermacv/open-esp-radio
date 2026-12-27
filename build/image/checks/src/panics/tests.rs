@@ -564,31 +564,6 @@ fn a_panic_entry_behind_an_alias_that_sorts_first_is_still_one() {
     );
 }
 
-#[test]
-fn the_panic_hook_behind_an_alias_that_sorts_first_is_found() {
-    let image = program_aliased("aaa_shared_body", "oer_ieee80211_mac::receive");
-    assert_eq!(crate::interrupts::panic_hook(&image.names), None);
-    let code = [Code {
-        name: "oer_platform_panic_hook",
-        words: vec![RET],
-        frame: Some(0),
-    }];
-    let image = from_bytes(executable_with_aliases(
-        TEXT,
-        &code,
-        &[],
-        &[("aaa_shared_body", "oer_platform_panic_hook")],
-    ));
-    assert_eq!(
-        image.names.label(Address::new(TEXT)),
-        Some("aaa_shared_body")
-    );
-    assert_eq!(
-        crate::interrupts::panic_hook(&image.names),
-        Some(Address::new(TEXT))
-    );
-}
-
 /// A runtime whose handler `handler` is entered by `enters`, which `receive` calls.
 fn with_handler(handler: &'static str, enters: &'static str, entered: u32) -> Image {
     image(

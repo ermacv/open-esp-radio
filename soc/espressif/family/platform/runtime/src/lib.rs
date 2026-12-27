@@ -60,7 +60,7 @@ pub mod fatal;
 )]
 pub mod retained_fault;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub use fatal::{fatal_halt, reset, reset_recording};
+pub use fatal::{reset, reset_recording};
 #[cfg(target_arch = "riscv32")]
 #[expect(unsafe_code, reason = "the stage-two reset entry is assembly")]
 mod entry;
@@ -201,7 +201,7 @@ impl<P> Entered<P> {
     /// source is routed only by binding its entry.
     ///
     /// Before that, the previous boot's record is reported through `early`, and
-    /// what an exception's hook read beside it by `beside`.
+    /// what the chip read after an exception, beside it, by `beside`.
     ///
     /// # Errors
     ///
@@ -353,16 +353,12 @@ pub fn halt() -> ! {
 /// [`Platform`](oer_soc_espressif_family_contracts_platform::Platform)): `runtime_main`,
 /// which `_runtime_start` calls once on the boot hart, gives `$main` the one
 /// [`Handoff`], and the panic handler records the panic and resets
-/// ([`panic`]). The same entry binds the common CPU-exception handler.
-/// `exception = hook` adds supplemental observations after its minimal record
-/// and peer-stop attempt; it cannot replace capture or the reset policy.
+/// ([`panic`]). The same entry binds the common CPU-exception handler. No code of the image runs
+/// between a fault and the reset: what an image wants to know after one it keeps in retained
+/// memory as it runs.
 ///
-/// With `hook = $hook`, the panic entry calls the image's hook after its
-/// record, in the fatal path with the hart masked and the other hart stopped
-/// (or why it is not), before it resets the chip: `$hook` records more of the
-/// image's state, formats nothing and returns. It is exported as
-/// `oer_platform_panic_hook`, which the image linker places with its strict
-/// callees in SRAM and the image checks analyse as a panic path.
+/// With `ends = $ends` the fatal paths go over a platform of their own: a probe's, which wraps the
+/// chip's and fails where the probe asks.
 ///
 /// ```ignore
 /// // `Port`: the chip HAL's implementation of the platform port.
@@ -391,43 +387,15 @@ macro_rules! entry {
         };
     };
     ($main:path, $platform:ty) => {
-        $crate::entry!($main, $platform, exception = |_claim, _frame, _stop, _recorded| ());
+        $crate::entry!($main, $platform, ends = $platform);
     };
-    ($main:path, $platform:ty, exception = $exception:expr) => {
+    ($main:path, $platform:ty, ends = $ends:ty) => {
         $crate::entry!(@runtime_main $main, $platform);
-        $crate::__exception_handler!($platform, $exception);
+        $crate::__exception_handler!($ends);
         #[cfg(target_arch = "riscv32")]
         #[panic_handler]
         fn __oer_panic(info: &::core::panic::PanicInfo<'_>) -> ! {
-            $crate::panic::handle::<$platform>(info, |_claim, _details, _stop| ())
-        }
-    };
-    ($main:path, $platform:ty, hook = $hook:path) => {
-        $crate::entry!($main, $platform, hook = $hook, exception = |_claim, _frame, _stop, _recorded| ());
-    };
-    ($main:path, $platform:ty, hook = $hook:path, exception = $exception:expr) => {
-        $crate::entry!(@runtime_main $main, $platform);
-        $crate::__exception_handler!($platform, $exception);
-        // The export is sound: no code calls the hook by its name; the image
-        // linker reads the symbol to place what it reaches.
-        #[cfg(target_arch = "riscv32")]
-        #[unsafe(no_mangle)]
-        fn oer_platform_panic_hook(
-            claim: &$crate::retained_fault::Claim<'_>,
-            details: &$crate::panic::PanicDetails<'_>,
-            stop: ::core::result::Result<
-                &<$platform as $crate::__port::Platform>::Stop<'_>,
-                <$platform as $crate::__port::Platform>::StopError,
-            >,
-        ) {
-            $hook(claim, details, stop)
-        }
-        #[cfg(target_arch = "riscv32")]
-        #[panic_handler]
-        fn __oer_panic(info: &::core::panic::PanicInfo<'_>) -> ! {
-            $crate::panic::handle::<$platform>(info, |claim, details, stop| {
-                oer_platform_panic_hook(claim, details, stop)
-            })
+            $crate::panic::handle::<$ends>(info)
         }
     };
 }

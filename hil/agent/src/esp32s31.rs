@@ -150,7 +150,7 @@ fn named<'t, N: TryFrom<&'t str> + Default>(text: &'t str) -> N {
     text.try_into().unwrap_or_default()
 }
 
-/// The previous start's CPU exception: the trap, and what the hook read after it.
+/// The previous start's CPU exception: the trap, and what the chip read after it.
 fn exception(trap: &PreviousException, observed: Option<&exception::Observed>) -> ExceptionFault {
     ExceptionFault {
         trap: TrapState {

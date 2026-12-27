@@ -14,7 +14,7 @@ many starts came in a row. The board's hub port has to cut its power.
 | the host resets the board | nothing recorded, the USB console's reset | 2 |
 | nothing feeds the watchdog | as the first time | 3 |
 | the program restarts, and the next start refuses | the start refused, by its reason | 2 |
-| an illegal instruction, in the second start of the row | the exception, with its registers and what its hook read after it; the reset of the whole chip | 3 |
+| an illegal instruction, in the second start of the row | the exception, with its registers and what the chip read after it; the reset of the whole chip | 3 |
 | nothing feeds the watchdog | nothing recorded, the reset of the harts' system | 4 |
 | an illegal instruction | the exception, the software's reset | 5 |
 | nothing feeds the watchdog | nothing recorded, the reset of the whole chip | 6 |
@@ -27,7 +27,7 @@ many starts came in a row. The board's hub port has to cut its power.
 | well, then a load from an unmapped page of the flash's window | the load gave a word | 1 |
 | a load from the PSRAM's window past the memory | a load access fault at that address | 2 |
 | well, then an illegal instruction inside an interrupt's handler | the exception as above, on the interrupt stack | 1 |
-| an illegal instruction, and the load above inside its handler | the first exception as above, the watchdog's reset of the harts' system, and both exceptions of the lock-up as the chip kept them | 2 |
+| an illegal instruction, and the load above inside its handler, as the chip reads its interrupt blocks | the first exception's registers alone, the watchdog's reset of the harts' system, and both exceptions of the lock-up as the chip kept them | 2 |
 | well, then a fault of the program's own | the fault, by its reason, and no lock-up | 1 |
 | nothing feeds the watchdog, and nobody reads the console until the next start has long run | as the first time | 2 |
 | the program restarts, and nine starts refuse one after the other | the start refused; the whole chip was reset after the second, the fourth and the eighth, by the software after every other | 10 |

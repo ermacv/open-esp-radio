@@ -20,7 +20,7 @@ use oer_build_image_report::hot::{CachedData, HotReach, Reached, Unreached};
 
 use crate::Result;
 use crate::interrupts::code::Location;
-use crate::interrupts::{InterruptPlacement, InterruptStacks, cached_hook_references};
+use crate::interrupts::{InterruptPlacement, InterruptStacks, cached_references};
 use crate::sections::{hot_code, isr_code, within};
 use crate::stack::Image;
 
@@ -150,7 +150,7 @@ pub(crate) fn part(
         &[],
         &mut crate::stack::budget::of_image(),
     )?;
-    let references = cached_hook_references(
+    let references = cached_references(
         &elf,
         &image.functions,
         &hot_reached,
