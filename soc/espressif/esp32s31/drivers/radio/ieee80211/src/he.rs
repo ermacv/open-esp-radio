@@ -1,8 +1,5 @@
 //! What the MAC is told of the HE BSS that the station joins: the contract's three states over the
 //! block's three operations, the vendor's in his order.
-//!
-//! Not whole yet: an association that ends leaves its identifier in the MAC, as the vendor does, until the block's
-//! reset or the next one's.
 
 use oer_ip_espressif_wifi_mac_block::registers::{
     ersu_and_vht_control::AutoAckAllowErsu,

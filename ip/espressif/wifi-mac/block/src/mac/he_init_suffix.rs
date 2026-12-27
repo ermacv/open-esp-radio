@@ -154,6 +154,13 @@ impl<P: Placement> Mac<P> {
         });
     }
 
+    /// The units of a station that has no identifier: beside its own, those of identifier 2045, which
+    /// are for random access without an association (IEEE Std 802.11-2024, Table 9-52), as
+    /// `hal_he_init` has them.
+    pub(super) fn set_unassociated_resource_units(&mut self) {
+        self.set_broadcast_resource_units(U32::constant::<2045>(), U32::ZERO);
+    }
+
     /// Apply the complete hardware-visible `hal_he_init` suffix.
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]` parent and
@@ -198,7 +205,7 @@ impl<P: Placement> Mac<P> {
             w.set_beacon_filter_frame_crc_state(U32::constant::<1>());
         });
 
-        self.set_broadcast_resource_units(U32::constant::<0x7fd>(), U32::ZERO);
+        self.set_unassociated_resource_units();
         let init = &mut self.he_init_suffix;
 
         // Complete hal_he_set_uora_parameter with packed argument byte 0x2b.

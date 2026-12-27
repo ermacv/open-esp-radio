@@ -385,27 +385,61 @@ impl<P: Placement> Mac<P> {
         self.set_broadcast_resource_units(U32::ZERO, second);
     }
 
-    /// Remove the interface-zero HE association: HE BSSID matching off, the
-    /// color bitmap cleared and the BSS color disabled and zero.
+    /// Remove the interface-zero HE association, or the BSS joined for one: each word that
+    /// [`Self::connect_he_bss`] and [`Self::install_he_association`] change is as the MAC's start leaves
+    /// it, but for the BSSID.
     ///
     /// SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`
     /// non-HE path +0x1b4..0x1c4: `hal_he_bssid_deinit(0)` (size `0x1e`, one
     /// RMW clearing bit 31 of `0x2010_4020`), `hal_mac_color_clr_bitmap`,
-    /// then `hal_he_set_bss_color(0, 0, 0, 0)`. The vendor leaves the AID,
-    /// the broadcast RU, BSR and padding state of an earlier association in
-    /// place; this does too. So the MAC goes on answering a Trigger for that
-    /// identifier, until the identifier is cleared or another takes its place
-    /// (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`).
+    /// then `hal_he_set_bss_color(0, 0, 0, 0)`.
+    ///
+    /// The vendor stops there, with both color enables clear, and leaves the identifier, the
+    /// broadcast units, the padding and the BSR as the association had them: his MAC goes on
+    /// answering Triggers for that identifier (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`). Ours writes
+    /// the start's values, with which it answers none and the next association is answered as the
+    /// first (`HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224`).
+    ///
+    /// Three words that an association writes are the start's already and are not written here: the
+    /// power save within a PPDU (`0x2010_40a0`), the four queues' HE RTS words and the BSR's
+    /// `BSR_UPDATE_ENABLE` (`HW_WIFIMAC_HE_WORDS_OF_THE_START_20261227`).
     pub fn clear_he_association(&mut self) {
         self.he_init_suffix.modify_multi_bssid_control(|w| {
             w.clear_he_bssid_enable();
         });
         self.clear_he_color_bitmap();
+        // The start's: both enabled over the color zero.
         self.set_interface_zero_he_bss_color(
-            BssColorEnable::Disabled,
+            BssColorEnable::Enabled,
             MacHeBssColor::from_bits(U32::ZERO),
-            PartialBssColorEnable::Disabled,
+            PartialBssColorEnable::Enabled,
         );
+
+        // The identifier, by which the MAC answers.
+        self.bssid_policy
+            .modify_bssid_high(Index::constant::<0>(), |w| {
+                w.set_minimum_mpdu_start_spacing(U32::ZERO);
+                w.set_association_id(U32::ZERO);
+            });
+        self.he_init_suffix.modify_broadcast_ru_low(|w| {
+            w.set_association_id(U32::ZERO);
+        });
+        self.set_unassociated_resource_units();
+
+        self.set_he_packet_padding(MacHePacketPaddings::all(MacHePacketPadding::None));
+        self.he_init_suffix.modify_he_default_control(|w| {
+            w.set_default_pe_duration(MacHeDefaultPacketExtension::None.field());
+        });
+        self.set_co_hosted_bss(None);
+        self.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
+        self.he_init_suffix.modify_ersu_and_vht_control(|w| {
+            w.clear_bsr_enable();
+            w.clear_ignore_valid_edca();
+            w.clear_ignore_valid_tb();
+            w.clear_qos_data_update_bsr();
+            w.set_bsr_aci_high_comparison_method(U32::ZERO);
+        });
+        self.clear_he_trigger_based_tids();
     }
 }
 
