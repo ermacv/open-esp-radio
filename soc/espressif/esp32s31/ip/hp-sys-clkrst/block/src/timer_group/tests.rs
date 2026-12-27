@@ -82,7 +82,7 @@ fn group_one_runs_from_a_reset_pulse_with_its_three_clocks_on_the_crystal() {
     assert_eq!(word.reg_timergrp1_apb_clk_en(), ClockGate::Enabled);
     assert_eq!(word.reg_timergrp1_wdt_clk_en(), ClockGate::Enabled);
     assert_eq!(word.reg_timergrp1_t0_clk_en(), ClockGate::Enabled);
-    assert_eq!(word.reg_timergrp1_t1_clk_en(), ClockGate::Enabled);
+    assert_eq!(word.reg_timergrp1_t1_clk_en(), ClockGate::Disabled);
     assert_eq!(
         word.reg_timergrp1_wdt_src_sel(),
         RegTimergrp1WdtSrcSel::Xtal.bits()

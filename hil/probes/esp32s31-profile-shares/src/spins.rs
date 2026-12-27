@@ -14,7 +14,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
-    AlarmDelay, Timg0AlarmInterrupt, Timg0AlarmProgram,
+    AlarmDelay, AlarmOn, TimerPlacement, Timg0AlarmInterrupt,
 };
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
@@ -84,19 +84,19 @@ pub(crate) fn interrupt(part: &mut Timg0AlarmInterrupt) -> Leaves {
 
 /// The timer the task arms once a turn.
 pub(crate) struct Spins<'t> {
-    program: Timg0AlarmProgram,
+    alarm: AlarmOn<'t, TimerPlacement>,
     per_micro: Ticks<HartCycles>,
     timer: Timer<'t>,
 }
 
 impl<'t> Spins<'t> {
     pub(crate) const fn new(
-        program: Timg0AlarmProgram,
+        alarm: AlarmOn<'t, TimerPlacement>,
         per_micro: Ticks<HartCycles>,
         timer: Timer<'t>,
     ) -> Self {
         Self {
-            program,
+            alarm,
             per_micro,
             timer,
         }
@@ -115,7 +115,7 @@ impl<'t> Spins<'t> {
         for _ in 0..request.turns {
             rounds =
                 rounds.wrapping_add(thread_spins(self.per_micro.saturating_mul(THREAD_MICROS)));
-            self.program.arm_after(AT_ONCE);
+            self.alarm.arm_after(AT_ONCE);
             due = due.saturating_add(Duration::from_micros(u64::from(TURN_MICROS)));
             self.timer.wait_until(due).await;
         }

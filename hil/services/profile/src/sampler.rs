@@ -104,57 +104,42 @@ oer_protocols_host_link_device::service! {
     }
 }
 
-/// The sampler an image brings. The right to its next session and the session
-/// that runs are values of its own.
+/// The sampler an image brings. How it stands is its own to know.
 pub trait Sampler {
-    /// The right to start a session.
-    type Idle;
-    /// A session that was started.
-    type Runs;
-
-    /// Start a session.
-    ///
-    /// # Errors
-    ///
-    /// The sampler takes no such period: the right comes back.
-    fn start(&mut self, idle: Self::Idle, period: Duration) -> Result<Self::Runs, Self::Idle>;
-    /// Ask the session to end at its next tick.
-    fn stop(&mut self, runs: Self::Runs) -> Self::Runs;
-    /// The account of the session, once it ended, with the right to the next.
-    ///
-    /// # Errors
-    ///
-    /// It runs still.
-    fn ended(&mut self, runs: Self::Runs) -> Result<(Account, Self::Idle), Self::Runs>;
+    /// Start a session, if none runs and it takes the period.
+    fn start(&mut self, period: Duration) -> Started;
+    /// Ask the session that runs to end at its next tick.
+    fn stop(&mut self) -> Stopping;
+    /// The account of a session that ended since it was asked last, once.
+    fn ended(&mut self) -> Option<Account>;
     /// How many ticks wait.
     fn waits(&self) -> usize;
     /// The next tick that waits.
     fn tick(&self) -> Option<Tick>;
-    /// Ready once [`MOST`] ticks wait or the session `runs` ended; if not, `cx` hears of either.
-    fn poll_ticks(&mut self, runs: &Self::Runs, cx: &mut Context<'_>) -> Poll<()>;
+    /// Ready once [`MOST`] ticks wait or the session ended; if not, `cx` hears of either.
+    fn poll_ticks(&mut self, cx: &mut Context<'_>) -> Poll<()>;
 }
 
-/// The session as the service knows it.
-enum State<S: Sampler> {
-    Idle(S::Idle),
-    Runs(S::Runs),
-    /// It ended, and ticks of it may still wait.
-    Ended(Account, S::Idle),
+/// How far the stream of a session's ticks came.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Stream {
+    Closed,
+    Open,
+    /// The session ended, and ticks of it may still wait.
+    Last(Account),
 }
 
 /// The service over an image's sampler.
 pub struct Served<S: Sampler> {
     sampler: S,
-    /// An owner an observer gives away through `&mut self`: each call takes
-    /// the state and leaves the next one before it returns.
-    state: Option<State<S>>,
+    stream: Stream,
 }
 
 impl<S: Sampler> Served<S> {
-    pub const fn new(sampler: S, idle: S::Idle) -> Self {
+    pub const fn new(sampler: S) -> Self {
         Self {
             sampler,
-            state: Some(State::Idle(idle)),
+            stream: Stream::Closed,
         }
     }
 }
@@ -210,67 +195,59 @@ impl<S: Sampler> Observer for Served<S> {
         Self: 'e;
 
     fn start(&mut self, request: Start) -> Opened<Started> {
-        let (state, answer) = match self.state.take() {
-            Some(State::Idle(idle)) => match self
-                .sampler
-                .start(idle, Duration::from_micros(request.period_micros.into()))
-            {
-                Ok(runs) => (Some(State::Runs(runs)), Started::Started),
-                Err(idle) => (Some(State::Idle(idle)), Started::PeriodRefused),
-            },
-            other => (other, Started::Runs),
-        };
-        self.state = state;
-        match answer {
-            Started::Started | Started::Runs => Opened::Stream(answer),
-            Started::PeriodRefused => Opened::Nothing(answer),
+        if self.stream != Stream::Closed {
+            return Opened::Stream(Started::Runs);
+        }
+        let started = self
+            .sampler
+            .start(Duration::from_micros(request.period_micros.into()));
+        match started {
+            Started::Started | Started::Runs => {
+                self.stream = Stream::Open;
+                Opened::Stream(started)
+            }
+            Started::PeriodRefused => Opened::Nothing(started),
         }
     }
 
     fn poll_ticks(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        match &self.state {
-            Some(State::Runs(runs)) => self.sampler.poll_ticks(runs, cx),
-            Some(State::Ended(..)) => Poll::Ready(()),
-            Some(State::Idle(_)) | None => Poll::Pending,
+        match self.stream {
+            Stream::Open => self.sampler.poll_ticks(cx),
+            Stream::Last(_) => Poll::Ready(()),
+            Stream::Closed => Poll::Pending,
         }
     }
 
     fn stop(&mut self, _: Stop) -> Stopping {
-        let (state, answer) = match self.state.take() {
-            Some(State::Runs(runs)) => {
-                (Some(State::Runs(self.sampler.stop(runs))), Stopping::Asked)
-            }
-            other => (other, Stopping::NoSession),
-        };
-        self.state = state;
-        answer
+        match self.stream {
+            Stream::Open => self.sampler.stop(),
+            Stream::Closed | Stream::Last(_) => Stopping::NoSession,
+        }
     }
 
     fn next_ticks(&mut self) -> Option<Telling<'_, S>> {
         // The end before the ticks: what waits after it is all there is.
-        let state = match self.state.take()? {
-            State::Runs(runs) => match self.sampler.ended(runs) {
-                Ok((account, idle)) => State::Ended(account, idle),
-                Err(runs) => State::Runs(runs),
-            },
-            state => state,
-        };
+        if self.stream == Stream::Open
+            && let Some(account) = self.sampler.ended()
+        {
+            self.stream = Stream::Last(account);
+        }
         let waits = self.sampler.waits();
-        let (state, session) = match state {
-            State::Ended(account, idle) if waits <= MOST => {
-                (State::Idle(idle), Some(Session::Ended(account)))
+        let session = match self.stream {
+            Stream::Closed => return None,
+            Stream::Open if waits == 0 => return None,
+            Stream::Last(account) if waits <= MOST => {
+                self.stream = Stream::Closed;
+                Session::Ended(account)
             }
-            State::Idle(idle) => (State::Idle(idle), None),
-            State::Runs(runs) if waits == 0 => (State::Runs(runs), None),
-            state => (state, Some(Session::Runs)),
+            Stream::Open | Stream::Last(_) => Session::Runs,
         };
-        self.state = Some(state);
         Some(Telling {
             ticks: Ticks {
                 sampler: &self.sampler,
                 count: Length::clamped(waits),
             },
-            session: session?,
+            session,
         })
     }
 }

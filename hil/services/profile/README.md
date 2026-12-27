@@ -23,11 +23,11 @@ no table and no buffer, and the host names the ticks' functions
 
 An image mounts it beside its own service:
 
-1. a `sampler::Storage` in its critical data, whose handler its interrupt table
-   binds above every level it wants to see, on TIMG1 T0. It is made with that entry and the
-   wake entry of hart 0's executor, on which the console runs. Its `Harts` say whether a tick
+1. a `sampler::Memory` in a place of its critical data and a `sampler::signal` beside it; the
+   part that `Memory::split` gives is bound to an entry on TIMG1 T0 above every level it wants
+   to see. Its `Harts` say whether a tick
    looks at hart 1 too (`Hart1::counter`), of which it tells the program counter alone;
-2. `oer_hil_agent::profile::served` over what `Storage::init` gives, as an
+2. `oer_hil_agent::profile::served` over what `Rest::on` gives for the entry's line, as an
    observing value;
 3. `profile::sampler::Request` in its `image_keys!`, composed by `Either`;
 4. `instrumentation = ["profile"]`, if the table is to name callers.

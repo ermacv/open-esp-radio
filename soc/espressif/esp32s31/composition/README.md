@@ -130,12 +130,14 @@ it lost, and the number of its next frame, go with it to the first stream
 (`Endpoint::take_before`), whose link goes on in the same sequence. A start that refuses
 says nothing itself, whether it still had the writer or not: the next one says it.
 
-`sampler::Storage<N>` is a sampler of the program counter on TIMG1 T0 for an image that binds
-its entry above the levels it wants to see. A tick interrupts hart 0. Of hart 1, in an image
+`sampler::Memory<N>` is a sampler of the program counter on TIMG1 T0 for an image that binds
+its entry above the levels it wants to see. The image places it; `Memory::split` switches the timer
+on and gives the part of the entry, by which the handler reaches its state, and the sampler at rest,
+which the line of the bound entry makes a sampler (`Rest::on`). A tick interrupts hart 0. Of hart 1, in an image
 that runs it and says so (`Harts::Both`), it reads the program counter that the bus monitor
 shows (`Hart1::counter`): hart 1 is not disturbed, its masked code is seen as any other, and
-neither its level nor a caller is known. Between `start`
-and the tick after `stop` the timer runs an absolute schedule: tick `k` is due
+neither its level nor a caller is known. Between a start
+and the tick after a stop the timer runs an absolute schedule: tick `k` is due
 `(k + 1) * period` after the start on the timer's own counter, and each
 tick moves the alarm one period on without a reload, so handler latency
 shifts no later tick; a tick due under masked interrupts fires where they
@@ -145,23 +147,26 @@ interrupted `ra`, which the staged runtime's interrupt entry recorded
 (`stacks::interrupted_ra`; the sampler's level is the hart's highest, so no
 entry runs between); in a function that calls nothing it names the caller.
 
+**The timer is the handler's for the program's life, and the handler's line is the task's**. Outside a
+session the timer stands still, the line is closed, and one event of the timer stands under
+it: the handler left it there (`Leaves::Stands`). A start lays the session down and opens
+the line, so the handler enters at once, finds the session and starts the schedule; no
+interrupt of the hart is masked for it. A sampler that is let go closes the line, in the midst of
+a session too.
+
 The handler and the task share four queues of `portable/memory/hand-over` and no
-flag: the session (the timer's program with the schedule and the account)
-goes to the handler at the start and back at its end; a stop is found at the
-next tick; and the samples, `N` of 16 octets each, are taken by the task
+flag: the session goes to the handler at the start and its account back at its end; a stop
+is found at the next tick; and the samples, `N` of 16 octets each, are taken by the task
 (`Sampler::sample`). A sample that finds its queue full is left out, and the
-session's `Account` (`Sampler::ended`) counts it as missed: it falls into the busiest
+session's `Account` counts it as missed: it falls into the busiest
 stretches, so a reader with many missed gives no shares. A tick that finds a
-stop sends none, stops the timer and hands the session back. The handler wakes the task by the
-storage's signal (`Signal`) as the 30th sample waits (`BATCH`) and as it hands a session back, and at no
-other tick; the signal is hart 0's executor's, so the task runs there. The right to
-start is a value (`Idle`), which a start takes and the end gives back, so one
-session runs at a time. A start gives `Runs`, with which the session is
-stopped and its account asked for. A stop names its session: one that comes
+stop sends none and ends the session. The handler wakes the task by a
+signal of the image's (`sampler::signal`) as the 30th sample waits (`BATCH`) and at a session's end, and at no
+other tick; the signal is hart 0's executor's, so the task runs there. How the sampler stands is
+the sampler's to say (`Sampler::stands`): idle, which can be started, running, which can be
+stopped, or ended, once, with the account. A stop names its session: one that comes
 after its session ran out by itself waits for a tick of the next and stops
-nothing, and beside it there is room for the next one's own. The start runs
-with the hart's interrupts masked, so that the first tick finds the session.
-Idle, the timer stands still.
+nothing, and beside it there is room for the next one's own.
 
 The composition has no HIL dependency, credentials, reconnect policy or test
 verdict. Instrumentation remains an image cfg, with no diagnostic counters in

@@ -1,29 +1,28 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{Timg0AlarmInterrupt, Timg0AlarmProgram};
+use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
+    AlarmDelay, Timg0AlarmInterrupt, Timg0AlarmProgram,
+};
 
-pub fn program_only(program: &mut Timg0AlarmProgram) {
+const SOON: AlarmDelay = AlarmDelay::clamped(Duration::from_micros(1));
+
+pub fn armed_while_it_is_on(program: &mut Timg0AlarmProgram) {
     #[cfg(ui_reject)]
-    let _ = program.acknowledge(); // ui-error: E0599
+    program.arm_after(SOON); // ui-error: E0599
     #[cfg(not(ui_reject))]
-    program.disarm();
+    program.on().arm_after(SOON);
 }
 
 pub fn interrupt_only(interrupt: &mut Timg0AlarmInterrupt) {
     #[cfg(ui_reject)]
-    interrupt.disarm(); // ui-error: E0599
+    let _ = interrupt.on(); // ui-error: E0599
     #[cfg(not(ui_reject))]
     let _ = interrupt.acknowledge();
 }
 
-pub struct Bundle {
-    pub program: Timg0AlarmProgram,
-}
-
-pub fn actor_to_bundle(mut program: Timg0AlarmProgram) -> Bundle {
-    #[cfg(not(ui_reject))]
-    program.disarm();
-    let bundle = Bundle { program };
+pub fn on_once(program: &mut Timg0AlarmProgram) {
+    let first = program.on();
     #[cfg(ui_reject)]
-    program.disarm(); // ui-error: E0382
-    bundle
+    let _second = program.on(); // ui-error: E0499
+    drop(first);
 }

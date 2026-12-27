@@ -133,7 +133,8 @@ pub struct RadioStart {
 }
 
 /// TIMG0 T0 as the radio task's alarm.
-pub type RadioAlarmProgram = oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
+pub type RadioAlarmProgram =
+    oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm<RadioAlarm>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     RadioLevel: RadioTask, Esp32s31 {
@@ -220,7 +221,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
         },
     );
-    let alarm = RadioAlarmProgram::new(chip.timg0_alarm.program, alarm_line, &on_hart);
+    let alarm = RadioAlarmProgram::new(chip.timg0_alarm.program, alarm_line);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
@@ -676,7 +677,7 @@ type SessionRun = impl core::future::Future<Output = Occupied<'static, RadioStar
 #[define_opaque(SessionRun)]
 fn session_future(
     start: Occupied<'static, RadioStart>,
-    _own: oer_soc_espressif_family_platform_executor::OwnLevel,
+    own: oer_soc_espressif_family_platform_executor::OwnLevel,
 ) -> SessionRun {
     async move {
         // Out of its place, which stays empty until the end fills it again. Whole: taken apart
@@ -699,9 +700,10 @@ fn session_future(
                     &timer
                 )
             );
+            let mut on = alarm.on(own.hart());
             pinned!(mut driven = oer_soc_espressif_family_platform_executor::level::drive(
                 &timer,
-                &mut alarm,
+                &mut on,
                 body,
             ));
             core::future::poll_fn(|cx| {

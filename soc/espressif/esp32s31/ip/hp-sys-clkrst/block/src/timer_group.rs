@@ -26,7 +26,7 @@ use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{
         HpSysClkrstTimg0, HpSysClkrstTimg1,
         timergrp0_ctrl0::RegTimergrp0T0SrcSel,
-        timergrp1_ctrl0::{RegTimergrp1T0SrcSel, RegTimergrp1T1SrcSel, RegTimergrp1WdtSrcSel},
+        timergrp1_ctrl0::{RegTimergrp1T0SrcSel, RegTimergrp1WdtSrcSel},
     },
     instances,
 };
@@ -78,9 +78,12 @@ impl<P: Placement> TimerGroup1Clock<P> {
         Self { word }
     }
 
-    /// Run timer group one from its reset with its watchdog, T0 and T1 on
-    /// the crystal: the bus clock on, the reset asserted and released, then
-    /// the three sources and clocks in one store.
+    /// Run timer group one from its reset with its watchdog and T0 on the
+    /// crystal: the bus clock on, the reset asserted and released, then
+    /// the two sources and clocks in one store, which closes T1's clock.
+    /// Nobody has T1, and behind the reset it stands
+    /// (`HW_S31_TIMER_LANES_ENABLED_ONCE_20261227`). The word's own reset
+    /// opens all three, and the vendor's start leaves the timers' so.
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_wdt/esp32s31/include/hal/mwdt_ll.h:273-301`
@@ -90,7 +93,7 @@ impl<P: Placement> TimerGroup1Clock<P> {
     /// `components/esp_hal_timg/esp32s31/include/hal/timg_ll.h`
     /// (`timg_ll_enable_bus_clock`, `timg_ll_reset_register`); the model's
     /// `ESP_IDF_4D59230D_S31_TIMER0_LL` and `ESP_IDF_4D80C1B2_S31_TIMER1_LL`
-    /// (T0's and T1's source and gate).
+    /// (T0's source and gate, T1's gate).
     pub fn run_from_reset(mut self) -> TimerGroup1Running<P> {
         self.word.modify_timergrp1_ctrl0(|w| {
             w.set_reg_timergrp1_apb_clk_en(ClockGate::Enabled);
@@ -106,8 +109,7 @@ impl<P: Placement> TimerGroup1Clock<P> {
                 .set_reg_timergrp1_wdt_clk_en(ClockGate::Enabled)
                 .set_reg_timergrp1_t0_src_sel(RegTimergrp1T0SrcSel::Xtal)
                 .set_reg_timergrp1_t0_clk_en(ClockGate::Enabled)
-                .set_reg_timergrp1_t1_src_sel(RegTimergrp1T1SrcSel::Xtal)
-                .set_reg_timergrp1_t1_clk_en(ClockGate::Enabled);
+                .set_reg_timergrp1_t1_clk_en(ClockGate::Disabled);
         });
         TimerGroup1Running { _word: self.word }
     }

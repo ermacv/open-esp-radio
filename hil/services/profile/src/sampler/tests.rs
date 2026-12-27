@@ -16,35 +16,29 @@ struct Fake {
     stops: u32,
 }
 
-struct Idle;
-struct Runs;
-
 impl Sampler for Fake {
-    type Idle = Idle;
-    type Runs = Runs;
-
-    fn start(&mut self, idle: Idle, period: Duration) -> Result<Runs, Idle> {
+    fn start(&mut self, period: Duration) -> Started {
         if period.is_zero() {
-            Err(idle)
+            Started::PeriodRefused
         } else {
-            Ok(Runs)
+            Started::Started
         }
     }
 
-    fn stop(&mut self, runs: Runs) -> Runs {
+    fn stop(&mut self) -> Stopping {
         self.stops += 1;
-        runs
+        Stopping::Asked
     }
 
-    fn ended(&mut self, runs: Runs) -> Result<(Account, Idle), Runs> {
-        self.ended.take().map(|account| (account, Idle)).ok_or(runs)
+    fn ended(&mut self) -> Option<Account> {
+        self.ended.take()
     }
 
     fn waits(&self) -> usize {
         self.ticks.borrow().len()
     }
 
-    fn poll_ticks(&mut self, _: &Runs, _: &mut Context<'_>) -> Poll<()> {
+    fn poll_ticks(&mut self, _: &mut Context<'_>) -> Poll<()> {
         if self.waits() >= MOST || self.ended.is_some() {
             Poll::Ready(())
         } else {
@@ -91,7 +85,7 @@ fn lay(served: &Served<Fake>, ticks: core::ops::Range<u32>) {
 
 #[test]
 fn a_session_s_ticks_are_all_told_before_its_account() {
-    let mut served = Served::new(Fake::default(), Idle);
+    let mut served = Served::new(Fake::default());
     assert_eq!(told(&mut served), None);
     assert_eq!(served.start(START), Opened::Stream(Started::Started));
     lay(&served, 0..29);
@@ -113,7 +107,7 @@ fn a_session_s_ticks_are_all_told_before_its_account() {
 
 #[test]
 fn a_last_event_that_is_full_has_the_account_too() {
-    let mut served = Served::new(Fake::default(), Idle);
+    let mut served = Served::new(Fake::default());
     assert_eq!(served.start(START), Opened::Stream(Started::Started));
     lay(&served, 0..30);
     served.sampler.ended = Some(ACCOUNT);
@@ -126,7 +120,7 @@ fn a_last_event_that_is_full_has_the_account_too() {
 /// then the next start finds none.
 #[test]
 fn a_start_beside_a_session_opens_the_stream_of_that_one() {
-    let mut served = Served::new(Fake::default(), Idle);
+    let mut served = Served::new(Fake::default());
     assert_eq!(served.start(START), Opened::Stream(Started::Started));
     assert_eq!(served.start(START), Opened::Stream(Started::Runs));
     served.sampler.ended = Some(ACCOUNT);
@@ -140,7 +134,7 @@ fn a_start_beside_a_session_opens_the_stream_of_that_one() {
 
 #[test]
 fn a_refused_period_opens_nothing_and_a_stop_of_nothing_changes_nothing() {
-    let mut served = Served::new(Fake::default(), Idle);
+    let mut served = Served::new(Fake::default());
     assert_eq!(served.stop(Stop), Stopping::NoSession);
     assert_eq!(
         served.start(Start { period_micros: 0 }),

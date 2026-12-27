@@ -1,51 +1,75 @@
 use super::*;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 
 /// What the fake timer was asked, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Call {
     Start(u64),
     At(u64),
-    Disarm,
+    Stop,
+    Acknowledge,
 }
 
-/// A timer that takes no target from `ends` on.
-struct Fake<'a> {
-    calls: &'a RefCell<Vec<Call>>,
-    ends: u64,
+/// The timer's hardware and the handler's line, as the task and the handler share them.
+#[derive(Default)]
+struct Bench {
+    calls: RefCell<Vec<Call>>,
+    open: Cell<bool>,
 }
 
-impl Fake<'_> {
-    fn target(&self, call: Call, target: Duration) -> Result<(), TargetRefused> {
-        self.calls.borrow_mut().push(call);
-        if target.as_micros() < self.ends {
-            Ok(())
-        } else {
-            Err(TargetRefused)
-        }
-    }
-}
+struct Fake<'a>(&'a Bench);
 
 impl Alarm for Fake<'_> {
-    fn start(&mut self, target: Duration) -> Result<(), TargetRefused> {
-        self.target(Call::Start(target.as_micros()), target)
+    fn start(&mut self, target: Duration) {
+        self.0
+            .calls
+            .borrow_mut()
+            .push(Call::Start(target.as_micros()));
     }
 
-    fn alarm_at(&mut self, target: Duration) -> Result<(), TargetRefused> {
-        self.target(Call::At(target.as_micros()), target)
+    fn alarm_at(&mut self, target: Duration) {
+        self.0.calls.borrow_mut().push(Call::At(target.as_micros()));
     }
 
-    fn disarm(&mut self) {
-        self.calls.borrow_mut().push(Call::Disarm);
+    fn stop(&mut self) {
+        self.0.calls.borrow_mut().push(Call::Stop);
     }
 
-    fn masked<R>(body: impl FnOnce() -> R) -> R {
-        body()
+    fn acknowledge(&mut self) {
+        self.0.calls.borrow_mut().push(Call::Acknowledge);
+    }
+}
+
+/// The line, open from its making and closed at its end.
+struct Line<'a>(&'a Bench);
+
+impl Way for Line<'_> {
+    fn again(&self) {
+        self.0.open.set(true);
+    }
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        self.0.open.set(false);
     }
 }
 
 const N: usize = BATCH + 2;
-type Q<'a> = Queues<Fake<'a>, N>;
+type S<'a> = Sampler<'a, Line<'a>, N>;
+type H<'a> = Handler<'a, Fake<'a>, N>;
+
+/// A sampler and its handler, whose first entry came: no session waited for it.
+fn sampler<'a>(bench: &'a Bench, queues: &'a mut Queues<N>) -> (S<'a>, H<'a>) {
+    let (task, mut handler) = queues.split(Fake(bench));
+    let way = Line(bench);
+    way.again();
+    let sampler = task.sampler(way);
+    assert_eq!(tick(bench, &mut handler, 0), Tells::Nothing);
+    assert!(!bench.open.get());
+    bench.calls.borrow_mut().clear();
+    (sampler, handler)
+}
 
 fn period(micros: u64) -> Period {
     Period::new(Duration::from_micros(micros)).unwrap()
@@ -60,45 +84,43 @@ fn at(pc: u32) -> Interrupted {
     }
 }
 
-/// A tick at `pc`, whatever the task is told of it.
-fn tick(handler: &mut Handler<'_, Fake<'_>, N>, pc: u32) {
-    match handler.tick(at(pc)) {
-        Tells::Nothing | Tells::Waits => {}
+/// The timer's event, which enters by an open line alone, at `pc`: the entry closes the line
+/// under what stands.
+fn tick(bench: &Bench, handler: &mut H<'_>, pc: u32) -> Tells {
+    assert!(bench.open.get(), "nothing enters by a closed line");
+    let Entered { leaves, tells } = handler.enter(at(pc));
+    if leaves == Leaves::Stands {
+        bench.open.set(false);
     }
+    tells
 }
 
-/// A session on `idle`, which the timer takes.
-fn start<'a>(sampler: &mut Sampler<'_, Fake<'a>, N>, idle: Idle<Fake<'a>>, micros: u64) -> Runs {
-    let Ok(runs) = sampler.start(idle, period(micros)) else {
-        panic!("the timer takes the period");
+/// Start a session, which its first entry takes up.
+fn start(bench: &Bench, sampler: &mut S<'_>, handler: &mut H<'_>, micros: u64) {
+    let Stands::Idle(idle) = sampler.stands() else {
+        panic!("no session runs");
     };
-    runs
+    idle.start(period(micros));
+    assert_eq!(tick(bench, handler, 0), Tells::Nothing);
 }
 
-/// The account of a session that ended, and the right to start the next.
-fn ended<'a>(sampler: &mut Sampler<'_, Fake<'a>, N>, runs: Runs) -> (Account, Idle<Fake<'a>>) {
-    let Ok(ended) = sampler.ended(runs) else {
+/// Ask the session that runs to stop.
+fn stop(sampler: &mut S<'_>) {
+    let Stands::Runs(runs) = sampler.stands() else {
+        panic!("a session runs");
+    };
+    runs.stop();
+}
+
+/// The account of a session that ended.
+fn ended(sampler: &mut S<'_>) -> Account {
+    let Stands::Ended(account) = sampler.stands() else {
         panic!("the session ended");
     };
-    ended
+    account
 }
 
-/// Asks a session that runs to stop, whose next tick is `tick`: its account
-/// and the right to start the next.
-fn stop<'a>(
-    sampler: &mut Sampler<'_, Fake<'a>, N>,
-    runs: Runs,
-    tick: impl FnOnce(),
-) -> (Account, Idle<Fake<'a>>) {
-    let runs = sampler.stop(runs);
-    let Err(runs) = sampler.ended(runs) else {
-        panic!("it runs until a tick finds the stop");
-    };
-    tick();
-    ended(sampler, runs)
-}
-
-fn samples(sampler: &Sampler<'_, Fake<'_>, N>) -> Vec<(u32, u32)> {
+fn samples(sampler: &S<'_>) -> Vec<(u32, u32)> {
     core::iter::from_fn(|| sampler.sample())
         .map(|sample| (sample.tick(), sample.pc()))
         .collect()
@@ -106,26 +128,27 @@ fn samples(sampler: &Sampler<'_, Fake<'_>, N>) -> Vec<(u32, u32)> {
 
 #[test]
 fn every_tick_is_due_a_whole_period_after_the_last_whatever_the_latency() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: u64::MAX,
-    });
-    let _runs = start(&mut sampler, idle, 1000);
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+    start(&bench, &mut sampler, &mut handler, 1000);
     for pc in 0..3 {
-        tick(&mut handler, 0x4000_0000 + pc);
+        let _ = tick(&bench, &mut handler, 0x4000_0000 + pc);
     }
     assert_eq!(
         samples(&sampler),
         [(0, 0x4000_0000), (1, 0x4000_0001), (2, 0x4000_0002)]
     );
+    // Each event is cleared before the alarm behind it is laid, which may come at once.
     assert_eq!(
-        *calls.borrow(),
+        *bench.calls.borrow(),
         [
+            Call::Acknowledge,
             Call::Start(1000),
+            Call::Acknowledge,
             Call::At(2000),
+            Call::Acknowledge,
             Call::At(3000),
+            Call::Acknowledge,
             Call::At(4000)
         ]
     );
@@ -163,52 +186,63 @@ fn a_sample_keeps_its_address_its_caller_and_its_level() {
     assert_eq!(size_of::<Sample>(), 16);
 }
 
+/// The event that ends a session stands behind a closed line, for the next start to enter by.
 #[test]
 fn a_stop_takes_no_sample_and_the_next_session_counts_from_zero() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, mut idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: u64::MAX,
-    });
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
     for _ in 0..2 {
-        let runs = start(&mut sampler, idle, 500);
-        tick(&mut handler, 7);
-        let (account, next) = stop(&mut sampler, runs, || tick(&mut handler, 8));
-        idle = next;
+        start(&bench, &mut sampler, &mut handler, 500);
+        let _ = tick(&bench, &mut handler, 7);
+        stop(&mut sampler);
+        assert!(matches!(sampler.stands(), Stands::Runs(_)), "until a tick");
+        assert_eq!(tick(&bench, &mut handler, 8), Tells::Waits);
+        assert!(!bench.open.get());
+        assert_eq!(bench.calls.borrow().last(), Some(&Call::Stop));
         assert_eq!(
-            account,
+            ended(&mut sampler),
             Account {
                 ticks: 1,
                 missed: 0,
                 end: End::Stopped
             }
         );
-        assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
         assert_eq!(samples(&sampler), [(0, 7)]);
+    }
+}
+
+/// Let go in the midst of a session, or without one: nothing enters any more.
+#[test]
+fn a_sampler_that_is_let_go_closes_the_line() {
+    for runs in [false, true] {
+        let (bench, mut queues) = (Bench::default(), Queues::new());
+        let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+        if runs {
+            start(&bench, &mut sampler, &mut handler, 500);
+            assert!(bench.open.get());
+        }
+        drop(sampler);
+        assert!(!bench.open.get());
     }
 }
 
 #[test]
 fn a_sample_that_finds_the_queue_full_is_counted_and_the_schedule_goes_on() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: u64::MAX,
-    });
-    let runs = start(&mut sampler, idle, 100);
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+    start(&bench, &mut sampler, &mut handler, 100);
     let held = u32::try_from(N).unwrap();
     for pc in 0..held + 2 {
-        tick(&mut handler, pc);
+        let _ = tick(&bench, &mut handler, pc);
     }
     let kept: Vec<_> = (0..held).map(|at| (at, at)).collect();
     assert_eq!(samples(&sampler), kept);
-    tick(&mut handler, 6);
+    let _ = tick(&bench, &mut handler, 6);
     assert_eq!(samples(&sampler), [(held + 2, 6)], "the ticks tell the gap");
-    let (account, _) = stop(&mut sampler, runs, || tick(&mut handler, 0));
+    stop(&mut sampler);
+    let _ = tick(&bench, &mut handler, 0);
     assert_eq!(
-        account,
+        ended(&mut sampler),
         Account {
             ticks: held + 3,
             missed: 2,
@@ -217,128 +251,96 @@ fn a_sample_that_finds_the_queue_full_is_counted_and_the_schedule_goes_on() {
     );
 }
 
-/// A wake is dearer than a tick: one goes for a batch, at its last sample, and one for the end. A
-/// tick without a session wakes nobody.
+/// A wake is dearer than a tick: one goes for a batch, at its last sample, and one for the end.
 #[test]
 fn the_task_is_woken_for_a_batch_and_for_the_end_alone() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: u64::MAX,
-    });
-    assert_eq!(handler.tick(at(0)), Tells::Nothing);
-    let runs = start(&mut sampler, idle, 100);
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+    start(&bench, &mut sampler, &mut handler, 100);
     for _ in 0..2 {
         for pc in 1..BATCH {
-            assert_eq!(handler.tick(at(1)), Tells::Nothing, "{pc}");
+            assert_eq!(tick(&bench, &mut handler, 1), Tells::Nothing, "{pc}");
             assert!(!sampler.is_due());
         }
-        assert_eq!(handler.tick(at(1)), Tells::Waits);
+        assert_eq!(tick(&bench, &mut handler, 1), Tells::Waits);
         assert!(sampler.is_due());
-        assert_eq!(handler.tick(at(1)), Tells::Nothing, "it is told already");
+        assert_eq!(tick(&bench, &mut handler, 1), Tells::Nothing, "it is told");
         assert_eq!(samples(&sampler).len(), BATCH + 1);
     }
-    let runs = sampler.stop(runs);
+    stop(&mut sampler);
     assert!(!sampler.is_due());
-    assert_eq!(handler.tick(at(1)), Tells::Waits);
+    assert_eq!(tick(&bench, &mut handler, 1), Tells::Waits);
     assert!(sampler.is_due());
-    let _idle = ended(&mut sampler, runs);
-    assert_eq!(handler.tick(at(1)), Tells::Nothing);
+}
+
+/// The next session's last tick: its ticks but one are behind it.
+fn runs_out_next(handler: &mut H<'_>) {
+    let Running::Session(session) = &mut handler.running else {
+        panic!("a session runs");
+    };
+    session.ticks = TickNumber::ONES.get();
 }
 
 #[test]
 fn a_session_that_ran_out_waits_for_its_stop_and_the_next_one_runs() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: 3000,
-    });
-    let runs = start(&mut sampler, idle, 1000);
-    tick(&mut handler, 1);
-    tick(&mut handler, 2);
-    assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
-    let runs = sampler.stop(runs);
-    let (account, idle) = ended(&mut sampler, runs);
-    assert_eq!(
-        account,
-        Account {
-            ticks: 2,
-            missed: 0,
-            end: End::RanOut,
-        }
-    );
-    // The stop it did not need is not the next session's.
-    let _runs = start(&mut sampler, idle, 1000);
-    tick(&mut handler, 5);
-    assert_eq!(samples(&sampler), [(0, 5)]);
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+    start(&bench, &mut sampler, &mut handler, 1000);
+    runs_out_next(&mut handler);
+    assert_eq!(tick(&bench, &mut handler, 1), Tells::Nothing);
+    assert_eq!(tick(&bench, &mut handler, 2), Tells::Waits);
+    assert!(!bench.open.get());
+    assert_eq!(samples(&sampler), [(TickNumber::ONES.get(), 1)]);
+    let Account { ticks, end, .. } = ended(&mut sampler);
+    assert_eq!((ticks, end), (1 << TICK_BITS, End::RanOut));
 }
 
 /// A command may end before its session's first tick: the stop asked by then is
 /// this session's, and the first tick ends it without a sample.
 #[test]
 fn a_stop_before_the_first_tick_ends_the_session() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: u64::MAX,
-    });
-    let runs = start(&mut sampler, idle, 1000);
-    let (account, idle) = stop(&mut sampler, runs, || tick(&mut handler, 1));
-    assert_eq!(
-        account,
-        Account {
-            ticks: 0,
-            missed: 0,
-            end: End::Stopped
-        }
-    );
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+    start(&bench, &mut sampler, &mut handler, 1000);
+    stop(&mut sampler);
+    let _ = tick(&bench, &mut handler, 1);
+    let Account { ticks, end, .. } = ended(&mut sampler);
+    assert_eq!((ticks, end), (0, End::Stopped));
     assert_eq!(samples(&sampler), []);
     // The next session runs.
-    let _runs = start(&mut sampler, idle, 1000);
-    tick(&mut handler, 5);
+    start(&bench, &mut sampler, &mut handler, 1000);
+    let _ = tick(&bench, &mut handler, 5);
     assert_eq!(samples(&sampler), [(0, 5)]);
 }
 
-/// The stop of a session that ran out waits, and beside it the next session's,
+/// The stop of a session that ran out as it was asked waits, and beside it the next session's,
 /// asked before its first tick: each is its own session's.
 #[test]
 fn two_sessions_stops_wait_at_once_and_each_names_its_own() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: 2000,
-    });
-    let runs = start(&mut sampler, idle, 1000);
-    tick(&mut handler, 1);
-    // Asked twice, it sends one: the next session's has its place.
-    let runs = sampler.stop(runs);
-    let runs = sampler.stop(runs);
-    let (account, idle) = ended(&mut sampler, runs);
-    assert_eq!((account.ticks, account.end), (1, End::RanOut));
-    let runs = start(&mut sampler, idle, 1000);
-    let (account, _) = stop(&mut sampler, runs, || tick(&mut handler, 2));
-    assert_eq!((account.ticks, account.end), (0, End::Stopped));
-}
-
-#[test]
-fn a_refused_first_target_leaves_the_sampler_idle() {
-    let calls = RefCell::new(Vec::new());
-    let mut queues = Q::new();
-    let (mut sampler, idle, mut handler) = queues.split(Fake {
-        calls: &calls,
-        ends: 700,
-    });
-    let Err(idle) = sampler.start(idle, period(1000)) else {
-        panic!("the timer takes no such target");
+    let (bench, mut queues) = (Bench::default(), Queues::new());
+    let (mut sampler, mut handler) = sampler(&bench, &mut queues);
+    start(&bench, &mut sampler, &mut handler, 1000);
+    runs_out_next(&mut handler);
+    let _ = tick(&bench, &mut handler, 1);
+    // It is out of ticks; the stop comes between the end and the task's look at it.
+    let Stands::Runs(runs) = sampler.stands() else {
+        panic!("it runs");
     };
-    assert_eq!(calls.borrow().last(), Some(&Call::Disarm));
-    tick(&mut handler, 1);
-    assert_eq!(samples(&sampler), []);
-    let _runs = start(&mut sampler, idle, 500);
+    let entered = handler.enter(at(2));
+    assert_eq!(entered.leaves, Leaves::Stands);
+    // Asked twice, it sends one: the next session's has its place.
+    runs.stop();
+    assert_eq!(ended(&mut sampler).end, End::RanOut);
+    start(&bench, &mut sampler, &mut handler, 1000);
+    stop(&mut sampler);
+    stop(&mut sampler);
+    let _ = tick(&bench, &mut handler, 2);
+    let Account { ticks, end, .. } = ended(&mut sampler);
+    assert_eq!((ticks, end), (0, End::Stopped));
+    // Neither stops the session after them.
+    start(&bench, &mut sampler, &mut handler, 1000);
+    let _ = tick(&bench, &mut handler, 3);
+    assert_eq!(samples(&sampler), [(0, 3)]);
 }
 
 #[test]

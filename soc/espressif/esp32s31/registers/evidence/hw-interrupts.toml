@@ -116,3 +116,8 @@ description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, hart 0 
 id = "HW_S31_MRET_LEVEL_ASKS_THE_INTERRUPT_BIT_20261225"
 kind = "unattested-hil-observation"
 description = "SOURCE: branch measure/752-9, 2026-12-25, s31-a rev v0.0, radio-pair-1798222133717833846.json at 373289a9c (SHA-256 d87bec70a79a33e4368df797bcf43d33d7cd4b99aa04fbb61c70a42321d2f00d). mret in a task at interrupt level 0x3f, interrupts off, mcause stored before it with mpil 0, 0x1f, 0x3f and 0x5f: with mcause's interrupt bit set mintstatus.mil reads mpil after it, with the bit clear it reads 0x3f as before. So the exit of an entry writes back mcause whole."
+
+[[sources]]
+id = "HW_S31_TIMER_LANES_ENABLED_ONCE_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: 2026-12-27, the scenario profile-shares on s31-c, two runs, and three cases of wifi-port on s31-a, s31-b and s31-c, one run; all passed. Timer group one ran from its reset with T1's clock closed in HP_SYS_CLKRST.TIMERGRP1_CTRL0 beside its watchdog's and T0's open: the starts came up and T0 counted. The interrupt enable of each group had T0's lane alone, written once before its first alarm: TIMG0 T0, armed once a turn, had 19.9 and 20.0 per cent of the hart for the 20 its handler spends, and as the radio level's alarm it carried a bring-up, traffic each way and a second start. TIMG1 T0's event, left standing under a closed CLIC line as a session of the sampler ended, entered at once when the line was opened for the next one, three sessions in a row in each run; a tick took 2.88 and 2.76 us. Not run: a line opened again after a longer rest. The runs' files are in the notes' evidence of tasks/742 (step-e)."

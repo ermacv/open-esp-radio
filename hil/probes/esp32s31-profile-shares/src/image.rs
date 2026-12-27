@@ -7,11 +7,11 @@ use core::convert::Infallible;
 use oer_hil_services_profile::sampler as profile;
 use oer_hil_services_profile_shares as shares;
 use oer_portable_machine_riscv::{HartCycles, OnHart};
-use oer_portable_memory_placement::{Place, pinned};
+use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_settle::{SettleCounter as _, SettleLimit};
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
-use oer_soc_espressif_esp32s31_composition::sampler::{Harts, Storage};
+use oer_soc_espressif_esp32s31_composition::sampler::{self, Harts, Memory, SamplerPart};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
@@ -22,11 +22,9 @@ use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
     Timg0AlarmInterrupt, Timg0AlarmParts,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::timg1_alarm::Timg1AlarmInterrupt;
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
-use oer_soc_espressif_family_platform_runtime::name;
 
 use crate::spins::{self, Spins};
 
@@ -37,7 +35,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     spin: SpinToken = Timg0AlarmInterrupt => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
-    sample: SampleToken = Timg1AlarmInterrupt => crate::image::sample, line 44, context sampler, hart 0, Hardware;
+    sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context sampler, hart 0, Hardware;
     wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
 }
 
@@ -55,13 +53,12 @@ fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
 const SAMPLES: usize = 341;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
-    static SAMPLER: Storage<SAMPLES> = Storage::new::<SampleToken, WakeToken>(), in critical_data "sampler";
+    static SAMPLER: Place<Next<start::First>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+    static SAMPLED: sampler::Signal = sampler::signal::<SAMPLES, SampleToken, WakeToken>(), in critical_data "sampler_signal";
 }
 
-/// The sampler's handler.
-fn sample(part: &mut Timg1AlarmInterrupt) -> Leaves {
-    SAMPLER.interrupt(part)
-}
+/// The part of the sampler's entry.
+type SamplePart = SamplerPart<SAMPLES>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 second!(Second: Ticks<HartCycles> => second, table InterruptTable);
@@ -94,24 +91,27 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    let Timg0AlarmParts { program, interrupt } = chip.timg0_alarm;
-    hart.router()
-        .bind(spin, interrupt)
-        .open_for_good(&hart.on_hart());
-    let sampler = SAMPLER
-        .init(
-            chip.timg1_alarm,
-            Harts::Both(hart1.counter(chip.counters)),
-            &hart.on_hart(),
-            hart.router(),
-            sample,
-        )
-        .ok_or(name!("sampler"; 32))?;
+    let Timg0AlarmParts {
+        mut program,
+        interrupt,
+    } = chip.timg0_alarm;
+    let mut spin = hart.router().bind(spin, interrupt);
+    let on_hart = hart.on_hart();
+    let alarm = program.on();
+    let _spins = spin.open(&on_hart);
+    let (writer, rights) = chip.rights.next();
+    let (right, _rights) = rights.next();
+    let (sampler, ticks) = SAMPLER.take(right).split(
+        chip.timg1_alarm,
+        Harts::Both(hart1.counter(chip.counters)),
+        &SAMPLED,
+    );
+    let mut ticks = hart.router().bind(sample, ticks);
+    let sampler = sampler.on(&mut ticks, &on_hart);
     // Let go, its run goes on for the program's life.
     let _hart1 = hart1.run(chip.cycles.cycles(MICROSECOND));
     let (_clocks, shares) = chip.clocks.running();
     let console = CONSOLE.device(hart.router(), chip.console, console_usb, shares.console);
-    let (writer, _rights) = chip.rights.next();
     let mut host = Host {
         console,
         hart: hart.on_hart(),
@@ -122,7 +122,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         observing: (oer_hil_agent::profile::served(sampler), Observing),
         commanding: (
             NoCommand,
-            Spins::new(program, chip.cycles.cycles(MICROSECOND), own.timer()),
+            Spins::new(alarm, chip.cycles.cycles(MICROSECOND), own.timer()),
         ),
     };
     pinned!(host = serve(&mut host));
@@ -179,7 +179,10 @@ struct Host<'t> {
     boot: u64,
     last: Last,
     writer: &'static mut oer_hil_agent::Writer,
-    observing: (oer_hil_agent::profile::Serving<SAMPLES>, Observing),
+    observing: (
+        oer_hil_agent::profile::Serving<'t, SampleToken, SAMPLES>,
+        Observing,
+    ),
     commanding: (NoCommand, Spins<'t>),
 }
 

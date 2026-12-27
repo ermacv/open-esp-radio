@@ -14,7 +14,9 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U16;
 
-use crate::registers::{Timer0, Timer1, t0config, t1config};
+use crate::registers::{
+    InterruptEnable, Timer0, Timer1, int_ena_timers::T0IntEna, t0config, t1config,
+};
 
 #[cfg(test)]
 mod tests;
@@ -93,3 +95,26 @@ macro_rules! states {
 
 states!(Timer0, t0config, store_t0config);
 states!(Timer1, t1config, store_t1config);
+
+/// The group's enable word has two values: one lane's while its owner is on, and none. Every
+/// lane gets its value each time, whatever an earlier stage left there. It lets nobody in by
+/// itself: the way to the hart is the handler's line.
+impl<P: Placement> InterruptEnable<P> {
+    /// Timer 0's alarm and no other.
+    pub fn enable_timer0(&mut self) {
+        self.modify_int_ena_timers(|w| {
+            w.set_t0_int_ena(T0IntEna::Enabled)
+                .clear_t1_int_ena()
+                .clear_wdt_int_ena();
+        });
+    }
+
+    /// None: the word as a reset leaves it.
+    pub fn mask(&mut self) {
+        self.modify_int_ena_timers(|w| {
+            w.set_t0_int_ena(T0IntEna::Disabled)
+                .clear_t1_int_ena()
+                .clear_wdt_int_ena();
+        });
+    }
+}
