@@ -533,8 +533,11 @@ impl Root {
                 ),
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
-        efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
-        entropy::{EntropyRegisters, Generator},
+                efuse: AddressFuseRegisters::new(efuse.efuse),
+                entropy: EntropyRegisters::new(
+                    entropy,
+                    Generator::new(trng_init, lp_periclkrst_rng_init),
+                ),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 core_voltage: CoreVoltageParts::new(core_voltage),
                 reset_cause: ResetCauseRegisters::new(reset_cause.lp_aon_reset_cause),
