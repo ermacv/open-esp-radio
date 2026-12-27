@@ -18,7 +18,8 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_model::VirtualClock;
 use oer_protocols_network_contracts_ethernet::Holding;
 use oer_protocols_network_core::{
-    BlockPlace, Interface, Ipv4, Mtu, NetEvent, NetworkOwner, claim, with_local_network,
+    BlockPlace, Interface, Ipv4, Mtu, NetEvent, NetworkOwner, PrefixLength, claim,
+    with_local_network,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -66,7 +67,12 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
         pool.loans().pool(CREDIT + 2, 2).unwrap();
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );

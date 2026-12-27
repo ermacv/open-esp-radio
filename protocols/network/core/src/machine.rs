@@ -259,8 +259,8 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
             Self::Arp(frame) => frame.len(),
             Self::Datagram { data, .. } => HEADERS.saturating_add(data.len()),
             Self::Produced { length, .. } => HEADERS.saturating_add(*length),
-            Self::Dhcp { message, .. } => HEADERS.saturating_add(message.length()),
-            Self::Leasing { reply, .. } => HEADERS.saturating_add(reply.length()),
+            Self::Dhcp { message, .. } => HEADERS.saturating_add(message.length().get()),
+            Self::Leasing { reply, .. } => HEADERS.saturating_add(reply.length().get()),
             Self::Echo {
                 headers,
                 reply,
@@ -357,11 +357,13 @@ fn write_arp(slot: &mut [u8], frame: &[u8; ARP_FRAME]) -> Result<(), FillFailed>
 fn write_message(
     slot: &mut [u8],
     headers: &UdpHeaders<'_>,
-    length: usize,
+    length: crate::dhcp::MessageLength,
     write: impl FnOnce(&mut Writer<'_>) -> Result<(), oer_portable_values_wire::Error>,
 ) -> Result<(), FillFailed> {
     let (head, rest, sum) = headers.open(slot)?;
-    let data = rest.get_mut(..length).ok_or(FillFailed::SlotTooShort)?;
+    let data = rest
+        .get_mut(..length.get())
+        .ok_or(FillFailed::SlotTooShort)?;
     write(&mut Writer::new(data)).map_err(|_| FillFailed::SlotTooShort)?;
     UdpHeaders::close(head, sum.with(data));
     Ok(())
@@ -2991,7 +2993,7 @@ impl<
             .and_then(|client| {
                 let serial = client.owed()?;
                 let peer = self.dhcp_peer(now, client)?;
-                let length = client.message(now, serial)?.length();
+                let length = client.message(now, serial)?.length().get();
                 Some((serial, peer, length))
             })
             .into_iter()
@@ -3341,7 +3343,7 @@ impl<
                 source: dhcp::CLIENT_PORT,
                 destination: dhcp::SERVER_PORT,
             },
-            message.length(),
+            message.length().get(),
         )?;
         Some(Frame::Dhcp { headers, message })
     }
@@ -3376,7 +3378,7 @@ impl<
                 source: dhcp::SERVER_PORT,
                 destination: dhcp::CLIENT_PORT,
             },
-            reply.length(),
+            reply.length().get(),
         )?;
         Some(Frame::Leasing { headers, reply })
     }
@@ -4049,7 +4051,7 @@ impl<
 /// The length of the frame of `due`, and the station it goes to.
 const fn leasing_ready(due: &Due) -> (usize, Eui48) {
     match due.frame {
-        DueFrame::Reply { length, peer } => (HEADERS.saturating_add(length), peer),
+        DueFrame::Reply { length, peer } => (HEADERS.saturating_add(length.get()), peer),
         DueFrame::Probe => (ARP_FRAME, Eui48::BROADCAST),
     }
 }
@@ -4201,7 +4203,7 @@ impl<
                     let owed = core.address.client().and_then(|client| {
                         let serial = client.owed()?;
                         let peer = core.dhcp_peer(self.now, client)?;
-                        let length = client.message(self.now, serial)?.length();
+                        let length = client.message(self.now, serial)?.length().get();
                         Some((serial, peer, length))
                     });
                     if let Some((serial, peer, length)) = owed {

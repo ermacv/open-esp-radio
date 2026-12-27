@@ -17,8 +17,8 @@ use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 use crate::{
     Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, GROUPS, Group,
     GroupsFull, Interface, Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent,
-    NetworkClaim, NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, Remote, SendRefusal,
-    Unsent, claim, with_local_network,
+    NetworkClaim, NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength,
+    Remote, SendRefusal, Unsent, claim, with_local_network,
 };
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, Class, FramePort, Lent, More, Priority, Slot, Way,
@@ -231,12 +231,12 @@ fn at(millis: u32) -> Instant {
     Instant::from_micros(u64::from(millis) * 1000)
 }
 
-fn interface(address: [u8; 4], prefix: u8, gateway: Option<[u8; 4]>) -> Interface {
+fn interface(address: [u8; 4], prefix: usize, gateway: Option<[u8; 4]>) -> Interface {
     Interface::new(
         Eui48::new(LOCAL),
         Ipv4::new(
             Ipv4Address::new(address),
-            prefix,
+            PrefixLength::new(prefix).unwrap(),
             gateway.map(Ipv4Address::new),
         )
         .unwrap(),
@@ -472,8 +472,11 @@ fn running<B: core::fmt::Debug>(state: CommandState<B>) -> crate::CommandId<B> {
 fn an_interface_has_an_address_and_an_mtu_that_can_be() {
     let ours = Ipv4Address::new(OUR_IP);
     let abroad = Ipv4Address::new([198, 51, 100, 1]);
-    assert_eq!(Ipv4::new(ours, 33, None), Err(Ipv4Refused::Prefix(33)));
-    assert_eq!(Ipv4::new(ours, 24, Some(abroad)), Err(Ipv4Refused::Gateway));
+    let prefix = PrefixLength::constant::<24>();
+    assert_eq!(
+        Ipv4::new(ours, prefix, Some(abroad)),
+        Err(Ipv4Refused::Gateway)
+    );
     assert_eq!(Mtu::new(67), None);
     assert!(Mtu::new(68).is_some());
 }

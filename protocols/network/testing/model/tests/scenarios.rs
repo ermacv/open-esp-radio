@@ -19,7 +19,7 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner, Outcome,
-    Remote, claim, with_local_network,
+    PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
     Ended, MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
@@ -87,7 +87,12 @@ fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) 
 fn interface() -> Interface {
     Interface::new(
         Eui48::new(LOCAL),
-        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     )

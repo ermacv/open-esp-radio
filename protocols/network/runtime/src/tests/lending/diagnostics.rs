@@ -5,6 +5,7 @@
 use super::super::probe::Probe;
 use super::*;
 use crate::{Stage, Ticks};
+use oer_protocols_network_core::PrefixLength;
 use oer_protocols_network_core::{Ipv4, Mtu};
 
 /// A lent datagram held, a second refused for credit, the first dropped in
@@ -121,7 +122,12 @@ fn a_late_loan_counts_though_its_socket_is_held() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );

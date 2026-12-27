@@ -32,8 +32,8 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
-    NetworkOwner, Outcome, Payload, Remote, SendRefusal, TagState, Undelivered, WorkId, claim,
-    with_local_network,
+    NetworkOwner, Outcome, Payload, PrefixLength, Remote, SendRefusal, TagState, Undelivered,
+    WorkId, claim, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
@@ -512,7 +512,12 @@ fn bench<'n, B: Brand + 'n, const C: usize>(right: NetworkClaim<B>) -> Bench<'n,
         right,
         Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         ),

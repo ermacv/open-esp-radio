@@ -13,8 +13,8 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     BlockPlace, Brand, ConnectionStorage, Connections, Interface, Ipv4, LeaseTable, LeaseTime,
-    Link, NetworkOwner, Probe, Secret, Server, Servers, Serving, ServingMtu, TcpTerms, Terms,
-    claim_with_tcp, with_local_network,
+    Link, NetworkOwner, PrefixLength, Probe, Secret, Server, Servers, Serving, ServingMtu,
+    TcpTerms, Terms, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
@@ -210,7 +210,7 @@ pub fn with_host<D: Device, C: Case<D>>(
 /// One address for a day, offered at once, by the only server there is.
 const fn terms() -> Terms<1> {
     const TERMS: Terms<1> = {
-        let Ok(address) = Ipv4::new(OURS, 24, None) else {
+        let Ok(address) = Ipv4::new(OURS, PrefixLength::constant::<24>(), None) else {
             panic!("the host's address is one");
         };
         let Some(lease) = LeaseTime::from_secs(86_400) else {

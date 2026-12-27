@@ -6,8 +6,8 @@ mod probe;
 
 use super::*;
 use crate::{
-    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, ServerEvent, Servers, Serving,
-    ServingMtu, Terms, TermsRefused,
+    Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, PrefixLength, Probe, Server, ServerEvent,
+    Servers, Serving, ServingMtu, Terms, TermsRefused,
 };
 use oer_portable_values_bounded::{Entries, Filled};
 use oer_portable_values_wire::Writer;
@@ -44,7 +44,12 @@ const fn leased(index: u8) -> [u8; 4] {
 
 fn terms() -> Serving {
     Serving {
-        address: Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        address: Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         first: Ipv4Address::new(leased(0)),
         router: Some(Ipv4Address::new(OUR_IP)),
         servers: Servers::of([Ipv4Address::new(DNS)]),
@@ -1246,7 +1251,8 @@ fn a_network_without_a_router_or_servers_tells_none() {
 fn terms_that_cannot_be_served_are_refused() {
     let ip = |octets| Ipv4Address::new(octets);
     let refused = |serving| Terms::<4>::new(serving).unwrap_err();
-    let on = |address, prefix| Ipv4::new(ip(address), prefix, None).unwrap();
+    let on =
+        |address, prefix| Ipv4::new(ip(address), PrefixLength::new(prefix).unwrap(), None).unwrap();
     assert!(Terms::<4>::new(terms()).is_ok());
     // The range: before the network, over its broadcast, past the numbers,
     // over the interface's own address, over the router's.
