@@ -305,7 +305,7 @@ fn a_lent_value_comes_home_whole() {
         let mut lender = lending.of([1]);
         let beside = Arc::new(AtomicUsize::new(0));
         let (down, lies) = placed(AffineSpscQueue::<Lent<'static, usize>, 1>::new()).split();
-        assert!(down.try_send(lender.take().expect("at home")).is_ok());
+        assert!(down.try_send(lender.lend().expect("at home")).is_ok());
         let theirs = beside.clone();
         let other = thread::spawn(move || {
             let mut lent = lies.try_receive().expect("sent before the thread began");
@@ -313,7 +313,7 @@ fn a_lent_value_comes_home_whole() {
             *lent = 2;
             lent.give_back();
         });
-        if let Some(home) = lender.take() {
+        if let Some(home) = lender.lend() {
             assert_eq!((*home, beside.load(Relaxed)), (2, 2));
             home.give_back();
         }

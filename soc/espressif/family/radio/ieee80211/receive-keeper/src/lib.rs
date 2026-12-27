@@ -1,5 +1,5 @@
 //! The keeper of a receive walk: what is done with each unit a walk offers,
-//! where its spares rest and the queues the units and the long places cross on.
+//! where its spares rest, the queue the units cross on and the long places it lends.
 //!
 //! A walk is a service of a receive list, given by its order
 //! ([`Walk`]). The keeper sees a unit
@@ -102,8 +102,8 @@ pub enum Down<'p, B, const L: usize> {
 /// #     fn pick(&self) -> Option<Buffer> { None }
 /// # }
 /// let mut down = AffineSpscQueue::<Down<'_, Buffer, 1_500>, 4>::new();
-/// let mut store = [[0; 1_500]; 2];
-/// let mut places = Lending::<_, 2>::new();
+/// let store = Box::leak(Box::new([[0; 1_500]; 2]));
+/// let places = Box::leak(Box::new(Lending::<_, 2>::new()));
 /// let mut ends = Ends::<'_, '_, Nowhere, 1_500, 1_600, 4, 2> {
 ///     down: down.split().0,
 ///     spares: &Nowhere,
@@ -227,7 +227,7 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
             }
             Offered::Chain(chain) => match chain.fit::<L>() {
                 Ok(fit) => {
-                    let Some(mut place) = self.places.take() else {
+                    let Some(mut place) = self.places.lend() else {
                         return Entry::Stopped(Stop::NoPlace);
                     };
                     let len = fit.join(&mut place);

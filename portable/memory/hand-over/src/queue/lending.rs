@@ -2,8 +2,8 @@
 //! value is out, and goes with it as the way back. So giving one back answers nothing: there is no
 //! queue to be full, and none that could be another's.
 //!
-//! The taking end is one context's. A value out is whoever's it was handed to, and gives itself back
-//! from there. Which of those at home is taken is of no weight.
+//! The lending end is one context's. A value out is whoever's it was handed to, and gives itself back
+//! from there. Which of those at home is lent is of no weight.
 #![forbid(unsafe_code)]
 
 use core::cell::Cell;
@@ -31,7 +31,7 @@ impl<T, const N: usize> Lending<T, N> {
         }
     }
 
-    /// `values` at home, each in its cell, and the one end that takes them. What came home to an
+    /// `values` at home, each in its cell, and the one end that lends them. What came home to an
     /// earlier end is dropped.
     pub fn of(&mut self, values: [T; N]) -> Lender<'_, T, N> {
         let cells = &*{
@@ -48,16 +48,16 @@ impl<T, const N: usize> Lending<T, N> {
     }
 }
 
-/// The end that takes a value from home. Neither `Copy` nor `Clone`.
+/// The end that lends the values at home. Neither `Copy` nor `Clone`.
 pub struct Lender<'a, T, const N: usize> {
     cells: &'a [AffineSpscQueue<T, 1>; N],
-    // Moving the end is valid; sharing it between two takers is not.
+    // Moving the end is valid; sharing it between two lenders is not.
     _not_sync: PhantomData<Cell<()>>,
 }
 
 impl<'a, T, const N: usize> Lender<'a, T, N> {
     /// One of the values at home; `None` while all are out.
-    pub fn take(&mut self) -> Option<Lent<'a, T>> {
+    pub fn lend(&mut self) -> Option<Lent<'a, T>> {
         self.cells.iter().find_map(|home| {
             let value = home.try_receive().ok()?;
             Some(Lent { value, home })

@@ -7,7 +7,7 @@ use oer_ip_espressif_wifi_mac_receive_order::{Cursor, Pointer, Stray};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
-    AffineSpscQueue, AffineSpscTrySendError, Answerer, Ask, Asked, Asker, Latch, Question,
+    AffineSpscQueue, Answerer, Ask, Asked, Asker, Latch, Lending, Question,
 };
 use oer_portable_memory_placement::{Occupied, pinned};
 use oer_portable_values_bounded::Index;
@@ -22,7 +22,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegist
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, TaskControl};
 use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelRaise, OwnLevel, Resting};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends};
 
 use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, WakeToken, WifiIrq};
 
@@ -387,8 +387,8 @@ static DOWN: static_cell::ConstStaticCell<
 > = static_cell::ConstStaticCell::new(AffineSpscQueue::new());
 /// Where the ring's spares rest, for the image's life.
 static SPARES: HandleSet<RingRx> = HandleSet::new();
-static PLACE: static_cell::ConstStaticCell<AffineSpscQueue<Place<'static, COPY>, LONG>> =
-    static_cell::ConstStaticCell::new(AffineSpscQueue::new());
+static PLACE: static_cell::ConstStaticCell<Lending<&'static mut [u8; COPY], LONG>> =
+    static_cell::ConstStaticCell::new(Lending::new());
 /// The long places, in ordinary memory: the keeper copies chains into them.
 static PLACES: static_cell::ConstStaticCell<[[u8; COPY]; LONG]> =
     static_cell::ConstStaticCell::new([[0; COPY]; LONG]);
@@ -405,7 +405,7 @@ static QUESTION: static_cell::ConstStaticCell<Question<REPORT>> =
 pub(crate) struct Unclaimed(pub(crate) u32);
 
 /// The port's parts, claimed once an image: the statics split, every spare
-/// put to rest and every long place sent up to the keeper's queue.
+/// put to rest and every long place at home with the keeper.
 pub(crate) fn claim(
     line: LevelLine<KeeperLevel, TaskControl<0>>,
     resting: Resting<KeeperLevel>,
@@ -424,17 +424,11 @@ pub(crate) fn claim(
         return Err(Unclaimed(0));
     };
     let (down_tx, down_rx) = down.split();
-    let (places_up, places_rx) = place.split();
     let (order, orders_taken) = orders.split();
     let (indicated, indications) = indication.split();
     let (asker, answerer, ask) = question.split();
     for handle in spares {
         SPARES.put(handle);
-    }
-    for long in places.iter_mut() {
-        places_up
-            .try_send(long)
-            .map_err(|AffineSpscTrySendError(_)| Unclaimed(2))?;
     }
     Ok((
         port::Receive::new(
@@ -442,7 +436,6 @@ pub(crate) fn claim(
             PortEnds {
                 down: down_rx,
                 spares: &SPARES,
-                places: places_up,
             },
         ),
         port::server::AtRest::new(
@@ -451,7 +444,7 @@ pub(crate) fn claim(
                 ends: Ends {
                     down: down_tx,
                     spares: &SPARES,
-                    places: places_rx,
+                    places: place.of(places.each_mut()),
                 },
                 orders: orders_taken,
                 indication: indicated,

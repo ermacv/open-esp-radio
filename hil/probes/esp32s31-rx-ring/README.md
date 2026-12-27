@@ -96,7 +96,7 @@ the walker, the MAC's banks and its receive, starts the keeper with the ring and
 opens the line of the MAC's handler; its stop closes the line, orders the keeper to
 stop and awaits its end, which gives the ring, the walker's edge and the
 keeper's record (answered with the stop and the take-down). The spares
-and the two long places stay up the keeper's queues across its runs. The question
+and the two long places stay with the keeper across its runs. The question
 of the ring's state is the probe's own: its ring wraps the port's and answers it,
 with the walker's standing and the descriptors' words, before the service that
 finds it. A unit is read the same way rebound and joined: its receive header, at

@@ -2,7 +2,7 @@
 //! (`oer_ip_espressif_wifi_mac_model`): what it takes from
 //! each place, what it sends down, and which units it asks about.
 
-use std::{cell::RefCell, collections::VecDeque, vec::Vec};
+use std::{boxed::Box, cell::RefCell, collections::VecDeque, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_model::{Air, Buffer, FLOOR, Fate, Model, SIZE};
 use oer_ip_espressif_wifi_mac_receive_order::{Pointer, RebindBlocked, ReceiveList};
@@ -102,13 +102,13 @@ impl Bench {
 
     /// One service, whose walk ends well.
     fn serve(&mut self) -> Report {
-        let mut store = [[0_u8; L]; 4];
+        let store = Box::leak(Box::new([[0_u8; L]; 4]));
         let mut down = AffineSpscQueue::<Down<'_, Buffer, L>, N>::new();
-        let mut places = Lending::<&mut [u8; L], 4>::new();
+        let places = Box::leak(Box::new(Lending::<&mut [u8; L], 4>::new()));
         let (down_tx, down_rx) = down.split();
         let mut lender = places.of(store.each_mut());
         // Those that are not to be had are out.
-        let _out: Vec<_> = (self.places..4).map(|_| lender.take()).collect();
+        let _out: Vec<_> = (self.places..4).map(|_| lender.lend()).collect();
         for _ in self.down..N {
             let buffer = Buffer { id: 0, frame: None };
             let len = FrameBytes::new(0);

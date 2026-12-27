@@ -11,8 +11,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   - It is started with the published ring in its place, its walker enabled
     by the port's start.
   - Each entry serves the ring once through `oer-soc-espressif-family-radio-ieee80211-receive-keeper`'s
-    two queues, units down and long places up, and its spares from the set where
-    they rest.
+    queue of the units that go down, its long places, each lent with a joined unit and home by itself,
+    and its spares from the set where they rest.
   - It raises the port's task for what went down.
   - An anomaly of the walk raises one indication with no payload and ends
     its service: its end's outcome (`KeeperOutcome`) keeps it. After it the
@@ -106,7 +106,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   - `quiet` asks the MAC to stop and waits until it is idle, 45 µs at most, so
     that the PHY may tune. It takes the proof that no chain is out
     (`NothingOut`), which the shut gate's view, the transmit half's answer
-    (`TxAir::nothing_out`) make; a run whose opening gave its queues up
+    (`TxAir::out`) make; a run whose opening gave its queues up
     (`Silent`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
   - `halt` ends the run from any state: the MAC's timers stopped (the station's
     TBTT and TSF, the access point's TSF), its own banks closed and
@@ -124,6 +124,10 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   a channel brings (`link::Tuned`). It is made anew behind each tuned channel and has two readers: the
   frames' programs, and the MAC's words, which `PreparedMac::open` and `RunQuiet::resume` write
   before the MAC runs there.
+- **The radio's life** (`wifi/radio.rs`) is one state, and a right of the contract names where its poll
+  drives it: a start to a run, a stop to rest, a move to its channel. A poll goes on from whatever it
+  finds, so none waits for nobody. A move leaves the MAC alone until the last chain has its end, by the
+  air, by its queue's timeout or at its bound; one that has no end before the MAC's reset fails it.
 - **The link** (`link`) is what the port asks of the radio's session, on the
   level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
   Each question is an exchange of its own. The session's one indication, that a

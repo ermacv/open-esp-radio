@@ -5,7 +5,7 @@ use std::vec::Vec;
 use super::*;
 
 fn left<const N: usize>(lender: &mut Lender<'_, u8, N>) -> Vec<u8> {
-    let mut out: Vec<_> = core::iter::from_fn(|| lender.take()).collect();
+    let mut out: Vec<_> = core::iter::from_fn(|| lender.lend()).collect();
     let mut values: Vec<_> = out.iter().map(|lent| **lent).collect();
     out.drain(..).for_each(Lent::give_back);
     values.sort_unstable();
@@ -13,16 +13,16 @@ fn left<const N: usize>(lender: &mut Lender<'_, u8, N>) -> Vec<u8> {
 }
 
 #[test]
-fn each_value_is_taken_once_until_it_is_home() {
+fn each_value_is_lent_once_until_it_is_home() {
     let mut place = Lending::<u8, 2>::new();
     let mut lender = place.of([1, 2]);
-    let (first, second) = (lender.take().unwrap(), lender.take().unwrap());
+    let (first, second) = (lender.lend().unwrap(), lender.lend().unwrap());
     assert_eq!((*first, *second), (1, 2));
-    assert!(lender.take().is_none(), "both are out");
+    assert!(lender.lend().is_none(), "both are out");
     assert_eq!(lender.at_home(), 0);
     second.give_back();
     assert_eq!(lender.at_home(), 1);
-    let again = lender.take().unwrap();
+    let again = lender.lend().unwrap();
     assert_eq!(*again, 2);
     first.give_back();
     again.give_back();
@@ -35,7 +35,7 @@ fn any_order_brings_every_value_home() {
     let mut place = Lending::<u8, 3>::new();
     let mut lender = place.of([1, 2, 3]);
     for turn in 0..60 {
-        let mut out: Vec<_> = core::iter::from_fn(|| lender.take()).collect();
+        let mut out: Vec<_> = core::iter::from_fn(|| lender.lend()).collect();
         assert_eq!(out.len(), 3);
         out.swap_remove(turn % 3).give_back();
         out.swap_remove(turn % 2).give_back();
@@ -48,7 +48,7 @@ fn any_order_brings_every_value_home() {
 fn what_a_value_was_written_as_comes_home() {
     let mut place = Lending::<u8, 1>::new();
     let mut lender = place.of([1]);
-    let mut lent = lender.take().unwrap();
+    let mut lent = lender.lend().unwrap();
     *lent = 7;
     lent.give_back();
     assert_eq!(left(&mut lender), [7]);
@@ -59,7 +59,7 @@ fn what_a_value_was_written_as_comes_home() {
 fn a_new_filling_replaces_what_is_home_and_what_is_lost() {
     let mut place = Lending::<u8, 2>::new();
     let mut lender = place.of([1, 2]);
-    drop(lender.take());
+    let _lost = lender.lend();
     let mut lender = place.of([3, 4]);
     assert_eq!(left(&mut lender), [3, 4]);
 }
@@ -71,7 +71,7 @@ fn a_value_comes_home_from_another_thread() {
     let mut lender = place.of([1, 2]);
     std::thread::scope(|scope| {
         for _ in 0..50 {
-            let (first, second) = (lender.take().unwrap(), lender.take().unwrap());
+            let (first, second) = (lender.lend().unwrap(), lender.lend().unwrap());
             scope.spawn(move || first.give_back()).join().unwrap();
             scope.spawn(move || second.give_back()).join().unwrap();
             assert_eq!(lender.at_home(), 2);

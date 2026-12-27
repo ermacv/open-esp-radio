@@ -24,7 +24,7 @@ use oer_ip_espressif_wifi_mac_model::transmit::QueueIs;
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
 use oer_portable_machine_model::Direction;
 use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
-use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Latch, LatchRaise, Lending};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
@@ -512,8 +512,8 @@ where
         let book = Box::leak(Box::new(BookPlace::new(Default::default(), TxLaid::NONE)));
         let (book, installation) = device::transmit_side(arena, rooms, book);
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
-        let (places, places_rx) = Box::leak(Box::new(AffineSpscQueue::new())).split();
-        assert!(places.try_send(Box::leak(Box::new([0; LONG]))).is_ok());
+        let long: &'static mut [u8; LONG] = Box::leak(Box::new([0; LONG]));
+        let places = Box::leak(Box::new(Lending::new())).of([long]);
         let landing = Rc::<RefCell<Landing>>::default();
         let (session, link) = Session::new();
         let (lines, lingers) = (LineStores::default(), Rc::<Cell<bool>>::default());
@@ -529,7 +529,7 @@ where
             at: Ends {
                 down: down_tx,
                 spares,
-                places: places_rx,
+                places,
             },
             line: TestLine {
                 stores: Rc::clone(&lines),
@@ -548,14 +548,7 @@ where
         let side = RxSide::new::<FRAMES>(
             arena,
             Box::leak(Box::new(Staging::new())),
-            Receive::new(
-                TaskServer::new(),
-                PortEnds {
-                    down,
-                    spares,
-                    places,
-                },
-            ),
+            Receive::new(TaskServer::new(), PortEnds { down, spares }),
         );
         let (handler, seen) = Box::leak(Box::new(Latch::new())).split();
         let (_, fatal) = Box::leak(Box::new(AffineSpscQueue::new())).split();

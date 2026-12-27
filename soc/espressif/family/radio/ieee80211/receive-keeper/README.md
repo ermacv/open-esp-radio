@@ -1,7 +1,7 @@
 # The keeper of a receive walk
 
-What is done with each unit a receive walk offers, where its spares rest, and
-the queues the units and the long places cross on. The walk is a receive list's
+What is done with each unit a receive walk offers, where its spares rest, the
+queue the units cross on and the long places it lends. The walk is a receive list's
 service, given by its order (`Walk` of `oer-ip-espressif-wifi-mac-receive-order`)
 over any chip's atoms; the keeper names no chip.
 
@@ -15,8 +15,8 @@ Its policy, unit by unit in the walk's order:
 
 Down goes one sum, `Down`: a rebound buffer with its frame's bytes, or a long
 place with the chain's unit from its first octet, its header included, so that
-a reader finds the header at the head of both. Long places come up on a queue of their
-own. The ends are `oer-portable-memory-hand-over`'s affine SPSC ends, held in the
+a reader finds the header at the head of both. A long place is lent with its way
+home (`Lending`), so whoever read the unit gives it back and is never refused. The queue's ends are `oer-portable-memory-hand-over`'s affine SPSC ends, held in the
 keeper's owner's place (`Ends`); their other ends belong to the consumer. Spares have
 no order and any number of givers, so they rest in a set (`Spares`,
 `oer-portable-memory-dma`'s `HandleSet`), which has room for each: none is refused.

@@ -9,7 +9,7 @@ use oer_portable_memory_dma::{
     arena::{Arena, Brand, Handle, HandleSet, Home},
     placed::Placed,
 };
-use oer_portable_memory_hand_over::AffineSpscQueue;
+use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
 use oer_portable_memory_placement::{
     Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
 };
@@ -50,7 +50,7 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place as LongPlace};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain};
 
 use crate::ends::{Net, Steady};
@@ -189,8 +189,8 @@ static DOWN_QUEUE: Place<
     AffineSpscQueue<Down<'static, Handle<PortBuffers>, LONG_OCTETS>, DOWN>,
 > = Place::new(AffineSpscQueue::new());
 type OfLong = Next<OfDown>;
-static LONG_QUEUE: Place<OfLong, AffineSpscQueue<LongPlace<'static, LONG_OCTETS>, LONG>> =
-    Place::new(AffineSpscQueue::new());
+static LONG_LENT: Place<OfLong, Lending<&'static mut [u8; LONG_OCTETS], LONG>> =
+    Place::new(Lending::new());
 type OfPlaces = Next<OfLong>;
 static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
     Place::new([[0; LONG_OCTETS]; LONG]);
@@ -280,8 +280,7 @@ impl Memory {
     /// session's link and the settles' counter.
     ///
     /// # Errors
-    /// The arena has fewer buffers than the ring, or the queue fewer cells than long places: by
-    /// its name.
+    /// The arena has fewer buffers than the ring: by its name.
     pub(crate) fn take(
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
@@ -326,12 +325,7 @@ impl Memory {
             SPARES.put(spare);
         }
         let (down_tx, down_rx) = DOWN_QUEUE.take(down).split();
-        let (places_up, places_rx) = LONG_QUEUE.take(long).split();
-        for place in LONG_PLACES.take(places) {
-            if places_up.try_send(place).is_err() {
-                return Err(name!("rx-long"; 32));
-            }
-        }
+        let places = LONG_LENT.take(long).of(LONG_PLACES.take(places).each_mut());
         Ok(Self {
             seen,
             link,
@@ -351,7 +345,7 @@ impl Memory {
             at: Ends {
                 down: down_tx,
                 spares: &SPARES,
-                places: places_rx,
+                places,
             },
             rx: RxSide::new::<BUFFERS>(
                 arena,
@@ -361,7 +355,6 @@ impl Memory {
                     PortEnds {
                         down: down_rx,
                         spares: &SPARES,
-                        places: places_up,
                     },
                 ),
             ),

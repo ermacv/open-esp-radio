@@ -8,7 +8,7 @@ use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_receive_order::UnitBytes;
 use oer_portable_memory_dma::arena::ArenaPlace;
-use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscSender, Lending};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
@@ -35,7 +35,7 @@ const OURS: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const PEER: [u8; 6] = [2, 0, 0, 0, 0, 2];
 const OTHER: [u8; 6] = [2, 0, 0, 0, 0, 3];
 
-type Ends<B> = PortEnds<HandleSet<B>, LONG, DOWN, 1>;
+type Ends<B> = PortEnds<HandleSet<B>, LONG, DOWN>;
 type DownEnd<B> = AffineSpscSender<'static, Down<'static, Handle<B>, LONG>, DOWN>;
 
 /// A brand of its own and its home, for one test: a brand's right comes once.
@@ -193,15 +193,10 @@ where
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
         fresh.for_each(|handle| spares.put(handle));
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
-        let (places, _) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let bench = Self {
             staging: Staging::new(),
             arena,
-            ends: PortEnds {
-                down,
-                spares,
-                places,
-            },
+            ends: PortEnds { down, spares },
             down: down_tx,
             headers: RefCell::default(),
             rules: Rules::default(),
@@ -219,7 +214,7 @@ where
         assert!(self.down.try_send(Down::Rebound { buffer, len }).is_ok());
     }
 
-    fn joined(&self, place: Place<'static, LONG>, frame: &[u8], header: [u8; HEADER]) {
+    fn joined(&self, mut place: Place<'static, LONG>, frame: &[u8], header: [u8; HEADER]) {
         place[..HEADER].copy_from_slice(&header);
         place[HEADER..HEADER + frame.len()].copy_from_slice(frame);
         let len = UnitBytes::new(HEADER + frame.len().next_multiple_of(4));
@@ -363,7 +358,9 @@ home!(Long, LongHome, LongSeries, "staged_test_long");
 #[test]
 fn a_joined_unit_is_read_in_its_place_and_is_no_loan() {
     let (mut bench, _ring) = Bench::<LongHome>::new();
-    let place: Place<'static, LONG> = Box::leak(Box::new([0; LONG]));
+    let long: &'static mut [u8; LONG] = Box::leak(Box::new([0; LONG]));
+    let mut places = Box::leak(Box::new(Lending::<_, 1>::new())).of([long]);
+    let place = places.lend().unwrap();
     // Opened by the MAC, 102 octets of it left, and the key changed since.
     let frame = data(OURS, FROM_DS | PROTECTED, 9, 78);
     bench.rules.earlier.set(true);
@@ -380,7 +377,7 @@ fn a_joined_unit_is_read_in_its_place_and_is_no_loan() {
     round.release(unit);
     assert_eq!(round.close(), Rest::Signal);
     assert_eq!(bench.up, [Up::Nothing, Up::Something]);
-    assert_eq!(bench.ends.places.len(), 1);
+    assert_eq!(places.at_home(), 1);
 
     // Sealed as it was sent: it is given, without evidence of a key.
     bench.lands(
