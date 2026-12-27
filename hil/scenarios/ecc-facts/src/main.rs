@@ -25,7 +25,11 @@ use serde_json::{Value, json};
 
 const SCENARIO: Scenario = Scenario::new("ecc-facts", "esp32s31-ecc-facts", &[Request::KEYS]);
 
-const CASES: [Case; 11] = [
+const CASES: [Case; 12] = [
+    Case {
+        name: "levels",
+        run: levels,
+    },
     Case {
         name: "words-before-the-first-write",
         run: words_before_the_first_write,
@@ -78,7 +82,7 @@ const RUNS: u16 = 256;
 const CHAINS: u16 = 16;
 /// One command's answer: a calculation is given up after 100 ms, a chain's
 /// each.
-const ANSWER: Duration = Duration::from_secs(5);
+const ANSWER: Duration = Duration::from_secs(60);
 
 const SOURCES: [(Source, &str); 2] = [
     (Source::Crystal, "crystal"),
@@ -301,6 +305,67 @@ fn times(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// MEASURE: the times at each level of the clock's protection.
+fn levels(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_ecc_facts::{LevelNow, SetLevel};
+    let mut words = |cx: &mut Cx<'_>, name: String, level: u8| -> Result<(), Failure> {
+        let LevelNow { register, fused } = cx.call(SetLevel(level), ANSWER)?;
+        println!("LEVEL {name}: register {register:?}, fused {fused}");
+        cx.measure(
+            name,
+            json!({ "register": format!("{register:?}"), "fused": fused }),
+        );
+        Ok(())
+    };
+    words(cx, "levels/at-the-start".into(), 0)?;
+    for level in 0..=3_u8 {
+        words(cx, format!("levels/{level}/between"), level)?;
+        let mut draw = Draw::new();
+        for (source, source_name) in SOURCES {
+            for (work, work_name) in WORKS {
+                let mut spread = Spread::EMPTY;
+                let mut wrong = 0_u32;
+                for _ in 0..RUNS {
+                    let (operands, expected) = drawn(&mut draw, work);
+                    match calculate(cx, source, work, operands) {
+                        Ok(end) => {
+                            wrong += u32::from(!expected.met(&end));
+                            spread.add(Ticks::new(end.cycles));
+                        }
+                        Err(error) => {
+                            println!("LEVEL {level} {source_name} {work_name}: {error:?}");
+                            break;
+                        }
+                    }
+                }
+                let value = spread.value();
+                println!("LEVEL {level} {source_name} {work_name}: wrong {wrong}, {value}");
+                cx.measure(format!("levels/{level}/{source_name}/{work_name}"), value);
+            }
+            let (key, block) = (draw.block(), draw.block());
+            let expected = reference::encrypted(key, block, 4096);
+            let answer = cx.call(
+                Encrypt {
+                    source,
+                    blocks: 4096,
+                    key,
+                    block,
+                },
+                ANSWER,
+            )?;
+            let right = matches!(answer, Encrypted::Ended { block, .. } if block == expected);
+            println!("LEVEL {level} {source_name} aes: right {right}, {answer:?}");
+            cx.measure(
+                format!("levels/{level}/{source_name}/aes"),
+                json!({ "right": right, "answer": format!("{answer:?}") }),
+            );
+        }
+    }
+    words(cx, "levels/at-the-end".into(), 0)?;
+    cx.reset()?;
+    words(cx, "levels/after-a-reset".into(), 0)
 }
 
 /// The looks of one sweep, a cycle apart, and the sweeps of a pair of operands.

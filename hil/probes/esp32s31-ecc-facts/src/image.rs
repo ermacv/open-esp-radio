@@ -195,6 +195,10 @@ impl service::Commander for Owner<'_> {
         })
     }
 
+    async fn set_level(&mut self, request: service::SetLevel) -> service::LevelNow {
+        self.0.set_level(request.0)
+    }
+
     async fn encrypt(&mut self, request: service::Encrypt) -> service::Encrypted {
         self.0.encrypt(&request)
     }

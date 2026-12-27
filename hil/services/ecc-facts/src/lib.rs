@@ -23,12 +23,14 @@ use serde::{Deserialize, Serialize};
 pub type Number = [u32; 8];
 
 /// How long a calculation is polled for.
-pub const LONGEST: Duration = Duration::from_millis(100);
+pub const LONGEST: Duration = Duration::from_secs(1);
 
 /// The gates and the resets of [`Clocks`], in their order.
 pub const CLOCKED: [&str; 6] = ["system", "security", "aes", "ds", "ecc", "ecdsa"];
 
 oer_protocols_host_link_wire::messages! {
+    endpoint SetLevel = "ecc-facts/set-level" => LevelNow;
+    topic LevelNow = "ecc-facts/level-now";
     endpoint Find = "ecc-facts/find" => Found;
     topic Found = "ecc-facts/found";
     endpoint Calculate = "ecc-facts/calculate" => Calculated;
@@ -86,6 +88,17 @@ pub struct Level {
     pub level: u8,
     /// `REG_SEC_DPA_CFG_SEL`.
     pub selected: bool,
+}
+
+/// MEASURE: the level each command behind this one runs at.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SetLevel(pub u8);
+
+/// MEASURE: what lies between the commands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LevelNow {
+    pub register: Level,
+    pub fused: u8,
 }
 
 /// `REF_240M_CTRL0`.
@@ -330,6 +343,7 @@ oer_protocols_host_link_device::service! {
         Chain(Chain) => command chain,
         Compute(Compute) => command compute,
         Encrypt(Encrypt) => command encrypt,
+        SetLevel(SetLevel) => command set_level,
     }
 }
 

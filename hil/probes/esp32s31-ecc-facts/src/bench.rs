@@ -44,7 +44,7 @@ pub(crate) fn interrupt(
 }
 
 /// How long an AES block is polled for.
-const LONGEST_BLOCK: Duration = Duration::from_micros(100);
+const LONGEST_BLOCK: Duration = Duration::from_millis(10);
 
 /// The accelerator with the right to [`interrupt`], which has its part.
 pub(crate) type Served = Ecc<EccPlacement, EccRight<EccDone, 0>>;
@@ -57,6 +57,8 @@ pub(crate) struct Bench<'t> {
     clocks: CryptoClocks,
     before: Clocks,
     timer: Timer<'t>,
+    surroundings: EccSurroundings,
+    level: U32<2>,
 }
 
 /// The ECC accelerator and the time: what a command calculates with while the clocks that it
@@ -66,6 +68,34 @@ struct Curve {
     memories: EccMemories,
     cycles: CycleCounter,
     per_micro: Ticks<HartCycles>,
+}
+
+/// MEASURE: a level for as long as this lives.
+struct Leveled<'d>(&'d mut EccSurroundings);
+
+impl<'d> Leveled<'d> {
+    fn at(words: &'d mut EccSurroundings, level: U32<2>) -> Self {
+        if level.get() != 0 {
+            words.divider.modify_dpa_ctrl0(|w| {
+                w.set_reg_sec_dpa_level(level);
+            });
+            words.divider.modify_dpa_ctrl0(|w| {
+                w.set_reg_sec_dpa_cfg_sel();
+            });
+        }
+        Self(words)
+    }
+}
+
+impl Drop for Leveled<'_> {
+    fn drop(&mut self) {
+        self.0.divider.modify_dpa_ctrl0(|w| {
+            w.clear_reg_sec_dpa_cfg_sel();
+        });
+        self.0.divider.modify_dpa_ctrl0(|w| {
+            w.set_reg_sec_dpa_level(U32::constant::<0>());
+        });
+    }
 }
 
 /// What the eFuse says of the accelerator, read once.
@@ -219,6 +249,27 @@ impl<'t> Bench<'t> {
             clocks: crypto.clocks,
             before,
             timer,
+            surroundings,
+            level: U32::constant::<0>(),
+        }
+    }
+
+    /// MEASURE
+    pub(crate) fn set_level(&mut self, level: u8) -> oer_hil_services_ecc_facts::LevelNow {
+        self.level = U32::new(u32::from(level)).unwrap_or(U32::constant::<0>());
+        let word = self.surroundings.divider.read_dpa_ctrl0();
+        oer_hil_services_ecc_facts::LevelNow {
+            register: oer_hil_services_ecc_facts::Level {
+                level: word.reg_sec_dpa_level().get().to_le_bytes()[0],
+                selected: word.reg_sec_dpa_cfg_sel(),
+            },
+            fused: self
+                .surroundings
+                .fuses
+                .read_rd_repeat_data2()
+                .sec_dpa_level()
+                .get()
+                .to_le_bytes()[0],
         }
     }
 
@@ -237,6 +288,7 @@ impl<'t> Bench<'t> {
             py: request.py,
             ..Operands::default()
         };
+        let _level = Leveled::at(&mut self.surroundings, self.level);
         let mut on = self.clocks.on(source(request.source));
         let (clock, curve) = (&on.lend().ecc, &mut self.curve);
         curve.set_up(
@@ -270,6 +322,7 @@ impl<'t> Bench<'t> {
     }
 
     pub(crate) fn calculate(&mut self, request: &Calculate) -> Calculated {
+        let _level = Leveled::at(&mut self.surroundings, self.level);
         let mut on = self.clocks.on(source(request.source));
         let (clock, curve) = (&on.lend().ecc, &mut self.curve);
         curve.set_up(clock, request);
@@ -287,6 +340,7 @@ impl<'t> Bench<'t> {
 
     /// The operation by the product's driver, which is set up for it.
     pub(crate) async fn operate(&mut self, request: &Operate) -> Operated {
+        let _level = Leveled::at(&mut self.surroundings, self.level);
         let mut on = self.clocks.on(source(request.source));
         let curve = &mut self.curve;
         crate::operate::run(
@@ -308,6 +362,7 @@ impl<'t> Bench<'t> {
     /// base^((p + 1) / 4): 253 squarings and seven products. The exponent is
     /// (2^32 - 1) 2^222 + 2^190 + 2^94.
     pub(crate) fn chain(&mut self, request: &Chain) -> Chained {
+        let _level = Leveled::at(&mut self.surroundings, self.level);
         let mut on = self.clocks.on(source(request.source));
         let (clock, curve) = (&on.lend().ecc, &mut self.curve);
         curve.set_up(
@@ -356,6 +411,7 @@ impl<'t> Bench<'t> {
 
     pub(crate) fn encrypt(&mut self, request: &Encrypt) -> Encrypted {
         let (cycles, per_micro) = (self.curve.cycles, self.curve.per_micro);
+        let _level = Leveled::at(&mut self.surroundings, self.level);
         let mut on = self.clocks.on(source(request.source));
         let aes = &mut self.aes.on(on.lend().aes);
         // The AES driver's order (`AesBlocks::initialize`).
