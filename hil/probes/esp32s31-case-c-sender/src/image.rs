@@ -101,7 +101,7 @@ pub type RadioPend = oer_soc_espressif_family_interrupt_table::Pend<
     RadioTask,
     RadioAlarm,
     WakeToken,
-    oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+    oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 17>,
     0,
 >;
 /// TIMG0 T0's interrupt part with the radio level's pend its handler raises.
@@ -113,7 +113,7 @@ pub type RadioNotify = LevelNotify<
     RadioTask,
     RadioAlarm,
     WakeToken,
-    oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 0, 17>,
+    oer_soc_espressif_esp32s31_hal::system::platform::LinePend<'static, 17>,
 >;
 /// The radio level's end of the hand-over.
 pub type RadioWork = lent::Asks<'static, 'static, SenderCommand, Outcome, RadioNotify>;
@@ -146,7 +146,7 @@ oer_soc_espressif_family_platform_executor::level_task! {
 
 /// The radio level's line, held in the owner's place.
 type RadioLine =
-    LevelLine<RadioLevel, oer_soc_espressif_esp32s31_hal::system::platform::TaskControl<0>>;
+    LevelLine<RadioLevel, oer_soc_espressif_esp32s31_hal::system::platform::TaskControl>;
 
 /// The radio task's polls: the probe's own record for the case of a
 /// restart.

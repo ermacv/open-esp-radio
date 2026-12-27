@@ -622,7 +622,7 @@ pub(crate) mod tests {
     fn every_numeric_fault_preserves_exact_words() {
         let retired = [
             1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
-            26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 256, 257, 258, 259, 260,
+            26, 27, 28, 29, 30, 31, 32, 33, 34, 37, 38, 39, 40, 256, 257, 258, 259, 260,
         ];
         for code in retired {
             assert_eq!(FaultReason::from_code(code), None);

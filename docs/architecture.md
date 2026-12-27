@@ -187,15 +187,17 @@ levels and timers are counted against every radio and both harts.
   and a poll with its count and period. Each stretch that holds a level off has a
   declared longest length, counted against the deadline of each live source it
   holds off. No task raises its threshold today.
-- **A wake reaches its task's hart.** A level's task is woken by a pend of its line, from its
-  own hart alone, which takes the proof that the code runs there (`OnHart`); its raisers
-  are an entry above it and a task below it. The thread's executor reads a mark of its
+- **A wake reaches its task's hart.** A level's task is woken by a pend of its line, which takes
+  the proof of the hart that the code runs on (`OnHart`); its raisers
+  are an entry above it, a task below it, and a task of hart 1. Hart 1 pends a line of hart 0
+  through its window into hart 0's interrupt controller (`PendFromHart1`): a store there faults
+  while a hart is held in its reset, and hart 0 is not while hart 1 has code to run. The type
+  does not offer the other way. The thread's executor reads a mark of its
   hart before it waits, and one on the other hart
   is woken by its `FROM_CPU` source: a wake of a task marks it and raises that source,
   from whatever hart, so tasks on two harts share a hand-over as tasks on one do. On a
   chip without a CLIC there is one hart, and `FROM_CPU` plays both parts
-  behind the chip's controller. A level's `Waker` woken on the other hart is a
-  fault, since a line's pending byte is its own hart's alone. A hart's controller proves
+  behind the chip's controller. A hart's controller proves
   its hart once, by reading `mhartid`, and the executor at each wake that carries no
   proof, as does the one entry of the lines without a row, which both harts share; a row's
   vector and the runtime's hand-off know theirs by construction.

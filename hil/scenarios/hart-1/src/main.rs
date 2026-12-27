@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 use oer_board_host_link::CallError;
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_hart_1::{
-    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Door, Hang,
-    Harts, Held, Hold, Kept, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed, OPENED, Other,
-    RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring, RingBoth, Rung, RungBoth,
-    Runs, SILENT, Span, Spoil, State, Stray, Strayed, Together, TrapBoth, UPKEEPS, Upkeep, Wait,
-    Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work, Wrong, Wrote,
+    Arbitration, COPY_READS, Clock, Clocked, Copied, Copy, CopyEnd, Cross, Crossed, Door, Entered,
+    Hang, Harts, Held, Hold, Kept, Level, Lies, Lock, Looks, MOST_KEPT, MOST_READS, Miss, Missed,
+    OPENED, Other, RUNG_LATER, RUNG_NEVER, RUNG_PASSED, Ran, ReadBy, Request, Ring, RingBoth, Rung,
+    RungBoth, Runs, SILENT, Span, Spoil, State, Stray, Strayed, Together, TrapBoth, UPKEEPS,
+    Upkeep, Wait, Waited, WaitsBy, Walk, WalkBy, Walked, Way, Which, Whole, Window, Windowed, Work,
+    Wrong, Wrote,
 };
 use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
 use oer_protocols_host_link_wire::Service as _;
@@ -34,6 +35,10 @@ const CROSSED: u32 = WAKES / 2;
 /// of its hart, whose next certain one is the program's own question a tenth of a second
 /// later.
 const LOST_MICROS: u32 = 5_000;
+
+/// The runs in which hart 1 asks the task of a level of hart 0, and the questions of each.
+const LEVEL_RUNS: u32 = 3;
+const LEVEL_ROUNDS: u32 = 100_000;
 
 /// The runs of reads in each arbitration.
 const WALKS: usize = 16;
@@ -107,6 +112,10 @@ const CASES: &[Case] = &[
     Case {
         name: "both-harts-ring",
         run: both_harts_ring,
+    },
+    Case {
+        name: "level-woken-across",
+        run: a_level_is_woken_across,
     },
     Case {
         name: "misses-beside-a-polling-hart",
@@ -402,6 +411,47 @@ fn a_held_hart_is_rung(cx: &mut Cx<'_>) -> Result<(), Failure> {
     } else {
         Err(Failure::Fail(wrong.join("; ")))
     }
+}
+
+/// Why the runs do not show that every wake of the level's task came; none where they do.
+fn doubt_of_a_level(runs: &[Entered]) -> Option<String> {
+    for run in runs {
+        if run.wrong > 0 {
+            return Some(format!("{} answers were not their question's", run.wrong));
+        }
+        if run.longest_micros >= LOST_MICROS {
+            return Some(format!(
+                "a wake took as long as a lost one: {} us",
+                run.longest_micros
+            ));
+        }
+        if run.wakes < LEVEL_ROUNDS / 2 {
+            return Some(format!(
+                "too few wakes crossed to say: {} of {LEVEL_ROUNDS}",
+                run.wakes
+            ));
+        }
+    }
+    None
+}
+
+fn a_level_is_woken_across(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut runs = Vec::new();
+    for _ in 0..LEVEL_RUNS {
+        let rounds = LEVEL_ROUNDS;
+        runs.push(cx.call(Level { rounds }, ANSWER)?);
+    }
+    let of = |value: fn(&Entered) -> u64| runs.iter().map(value).collect::<Vec<_>>();
+    cx.measure(
+        "level-wakes",
+        serde_json::json!({
+            "wakes": of(|run| u64::from(run.wakes)),
+            "wrong": of(|run| u64::from(run.wrong)),
+            "longest_micros": of(|run| u64::from(run.longest_micros)),
+            "all_micros": of(|run| u64::from(run.all_micros)),
+        }),
+    );
+    doubt_of_a_level(&runs).map_or(Ok(()), |why| Err(Failure::Fail(why)))
 }
 
 /// The longest read of a run; none where the run says nothing of time.

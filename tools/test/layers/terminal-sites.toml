@@ -46,14 +46,12 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::software_reset:terminal-reference:software_reset:1" = { owner = "soc/espressif/esp32s31/hal", classes = ["hardware-impossible", "unexpected-hardware", "software-invariant", "configuration-boot", "cpu-exception", "requested-reset", "rust-panic"], proof = "invalid-hart", leaves = "760/2", stays = "mechanism" }
 
 # soc/espressif/family/platform/executor/src/chip.rs
-"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::current_hart:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
+"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::invalid_hart:terminal-entry:invalid_hart:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
+"soc/espressif/family/platform/executor/src/chip.rs:crate::chip::invalid_hart:terminal-reference:reset_recording:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # soc/espressif/family/platform/executor/src/fault.rs
-"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "742/G", stays = "hardware" }
-"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant", "unexpected-hardware"], leaves = "742/G", stays = "hardware" }
-
-# soc/espressif/family/platform/executor/src/executor.rs
-"soc/espressif/family/platform/executor/src/executor.rs:crate::executor::refuse_crossed_level_wake:reset-method:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["software-invariant"], leaves = "742/G" }
+"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
+"soc/espressif/family/platform/executor/src/fault.rs:crate::fault::impl Fault::reset:terminal-reference:reset_fault:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # soc/espressif/family/platform/bootstrap/src/runtime.rs
 "soc/espressif/family/platform/bootstrap/src/runtime.rs:crate::runtime::hand_off:terminal-entry:hand_off:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
@@ -120,7 +118,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterLatchStuck:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryLaunch:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "760/2" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryEarlyFault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
-"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::WakerCrossedHarts:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["software-invariant"], leaves = "760/2" }
 
 # soc/espressif/family/platform/runtime/src/secondary.rs
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }

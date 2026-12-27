@@ -37,14 +37,13 @@ pub(crate) type PortRing = HalRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
 pub(crate) type KeeperRing = Stamped;
 /// The pend of the radio task below the keeper, from the keeper's task: a
 /// datum its start carries.
-pub(crate) type RadioFromKeeper =
-    Pend<RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>, 0>;
+pub(crate) type RadioFromKeeper = Pend<RadioTask, KeeperTask, WakeToken, LinePend<'static, 17>, 0>;
 /// The keeper's raise of the radio task below it, made in its future.
 pub(crate) type KeeperRaise =
-    LevelRaise<Esp32s31, RadioTask, KeeperTask, WakeToken, LinePend<'static, 0, 17>>;
+    LevelRaise<Esp32s31, RadioTask, KeeperTask, WakeToken, LinePend<'static, 17>>;
 
 /// The keeper's line's pend by the MAC handler above it, with its witness.
-pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 0, 20>, 0>;
+pub(crate) type KeeperPend = Pend<KeeperTask, WifiIrq, RadioTask, LinePend<'static, 20>, 0>;
 /// What the keeper is started with.
 pub(crate) type KeeperStart =
     port::KeeperStart<KeeperRing, RadioFromKeeper, COPY, COPY, RING, LONG>;
@@ -370,7 +369,7 @@ pub(crate) mod stamps {
 }
 
 /// The keeper's line, as its owner holds it.
-pub(crate) type Line = LevelLine<KeeperLevel, TaskControl<0>>;
+pub(crate) type Line = LevelLine<KeeperLevel, TaskControl>;
 
 /// Who serves the receiver's ring: the keeper, on a level of its own.
 type Server = LevelServer<Line>;
@@ -407,7 +406,7 @@ pub(crate) struct Unclaimed(pub(crate) u32);
 /// The port's parts, claimed once an image: the statics split, every spare
 /// put to rest and every long place at home with the keeper.
 pub(crate) fn claim(
-    line: LevelLine<KeeperLevel, TaskControl<0>>,
+    line: LevelLine<KeeperLevel, TaskControl>,
     resting: Resting<KeeperLevel>,
     pend: RadioFromKeeper,
     lies: KeeperPlaces,

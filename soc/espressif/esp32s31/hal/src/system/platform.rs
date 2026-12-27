@@ -6,9 +6,9 @@
 
 pub use core_control::{CoreControlRegisters, Uart0ClockRegisters};
 pub use interrupt_controller::{
-    Hart0Grant, Hart0Routes, Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptBlocks,
-    InterruptController, InterruptGrant, LineEnable, LinePend, LineStores, PendLines, RouteBank,
-    TaskControl, TaskPend,
+    Hart0Grant, Hart0Lines, Hart0Pending, Hart0Routes, Hart1Controller, Hart1Grant, Hart1Routes,
+    HartLines, InterruptBlocks, InterruptController, InterruptGrant, LineEnable, LinePend,
+    LineStores, PendLines, RouteBank, TaskControl, TaskPend,
 };
 pub use port::Port;
 

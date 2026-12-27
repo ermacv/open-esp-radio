@@ -83,10 +83,11 @@ pub type MainWatchdog1 = MainWatchdog<At<instances::Timg1>>;
 pub type FrequencyCounter0 = FrequencyCounter<At<instances::Timg0>>;
 
 /// Each hart's CLIC pending and enable bytes, in the static place every
-/// context of that hart stores them from: claimed with the root, once.
+/// context of that hart stores them from: claimed with the root, once. Hart 0's pending bytes lie
+/// there with hart 1's way to them.
 type PendingPlace = (
     (
-        oer_soc_espressif_esp32s31_pac::clic::ClicPending<0>,
+        crate::system::platform::interrupt_controller::Hart0Pending,
         oer_soc_espressif_esp32s31_pac::clic::ClicPending<1>,
     ),
     (
@@ -442,7 +443,9 @@ impl Root {
         let InterruptMatrixPeripherals {
             clic: [clic0, clic1],
             clic_observer: [clic_observer0, clic_observer1],
-            clic_pending,
+            clic_pending: (pending0, pending1),
+            // Hart 0's way to hart 1's bytes has no user.
+            clic_pending_other: (_, pending0_from_hart_1),
             clic_enables,
             interrupt_core0,
             interrupt_core0_status,
@@ -450,9 +453,13 @@ impl Root {
         } = interrupt_matrix;
         // Each hart's pending bytes in their static place, which every
         // context of that hart reaches: hart 0's to its grant and to its
-        // pend lines, hart 1's to the launch permit (both, for hart 1).
+        // pend lines, hart 1's to the launch permit.
+        let pending0 = crate::system::platform::interrupt_controller::Hart0Pending::new(
+            pending0,
+            pending0_from_hart_1,
+        );
         let ((pending0, pending1), (enables0, enables1)) =
-            &*self.pending.write((clic_pending, clic_enables));
+            &*self.pending.write(((pending0, pending1), clic_enables));
         let interrupt_matrix = crate::system::platform::interrupt_controller::MatrixParts {
             clic: clic0,
             clic_observer: clic_observer0,

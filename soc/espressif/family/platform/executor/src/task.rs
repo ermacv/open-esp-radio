@@ -24,7 +24,7 @@ use core::{
     sync::atomic::{AtomicU8, AtomicU32, Ordering},
     task::{Context, RawWaker, RawWakerVTable, Waker},
 };
-use oer_portable_machine_riscv::OtherHart;
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_values_bounded::{Index, Length};
 
 /// The most tasks one executor has. An executor's [`Waits`](crate::Waits)
@@ -37,21 +37,25 @@ pub type TaskIndex = Index<MAX_TASKS>;
 /// The executors: one a hart, on that hart's software interrupt.
 pub(crate) const EXECUTORS: usize = 2;
 
+/// The hart that wakes, which a waker's word cannot say.
+pub enum WakingHart {
+    Hart0(OnHart<0>),
+    Hart1(OnHart<1>),
+}
+
 /// How the wakers of a chip binding reach its executors: the binding's one
 /// waker vtable, which its declaration makes from [`WakerVtable`], and the
 /// pend of an executor for a task its ready mask holds. Every executor
 /// binding has it.
 pub trait Wakes: Sized + 'static {
     /// The pend of a level task's line on hart 0, as the binding's chip
-    /// gives it: what a level waker pends.
-    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
+    /// gives it: what a level waker pends, from either hart.
+    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>
+        + oer_soc_espressif_family_interrupt_table::PendFromHart1;
     /// The binding's one waker vtable, of a type no other binding has.
     fn vtable() -> &'static WakerVtable<Self>;
-    /// The proof that the running hart is hart 0, or the running hart.
-    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, OtherHart>;
-    /// A level waker woken on hart `current`, not its task's: the
-    /// crossed-wake fault. A line's pending byte is its own hart's alone.
-    fn refuse_crossed_level_wake(current: OtherHart);
+    /// The hart that runs the caller, with its proof.
+    fn waking_hart() -> WakingHart;
     /// Pend executor `executor` for a ready task, from any hart.
     fn pend_task(executor: SoftwareInterrupt);
 }
@@ -440,20 +444,8 @@ impl<B: crate::Binding> Wakes for B {
     fn vtable() -> &'static WakerVtable<Self> {
         B::waker_vtable()
     }
-    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, OtherHart> {
-        #[cfg(target_arch = "riscv32")]
-        {
-            oer_portable_machine_riscv::OnHart::<0>::check()
-        }
-        // No chip binding runs on the host: the arm only lets host builds
-        // type-check the binding, as the HAL's cycle counter does.
-        #[cfg(not(target_arch = "riscv32"))]
-        {
-            Err(OtherHart { raw: usize::MAX })
-        }
-    }
-    fn refuse_crossed_level_wake(current: OtherHart) {
-        crate::executor::refuse_crossed_level_wake::<B>(current);
+    fn waking_hart() -> WakingHart {
+        crate::chip::waking_hart::<B>()
     }
     fn pend_task(executor: SoftwareInterrupt) {
         crate::executor::pend_task::<B>(executor);

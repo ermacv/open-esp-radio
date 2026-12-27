@@ -12,7 +12,7 @@ use core::marker::PhantomData;
 
 use oer_portable_machine_riscv::OnHart;
 
-use crate::{Class, Entry, Here, Line, TaskBound};
+use crate::{Class, Entry, Here, Line, PendFromHart1, TaskBound};
 
 /// The pending byte of one line of hart `H`, fixed at build: the chip's
 /// handle, which stores it pended with the hart's proof and reaches no
@@ -195,7 +195,7 @@ pub trait PendLine<const H: u8>: Sync {
 /// handler, its raise proven by its witness, [`Pend::from_handler`], or a
 /// level task, its raise from its task, [`Pend::from_level`]) and a task of
 /// the executor whose entry is `X`, below `T` (its raise named here,
-/// [`Pend::from_task`]); `T`, `R` and `X` on hart `H`, and `L` the handle
+/// [`Pend::from_task`]). A task of hart 1 pends it too ([`Pend::from_hart_1`]). `T`, `R` and `X` on hart `H`, and `L` the handle
 /// of `T`'s line. Checked at build ([`Pend::new`]).
 pub struct Pend<T, R, X, L, const H: u8> {
     line: L,
@@ -277,5 +277,13 @@ impl<T: Entry, R: Entry, X: Entry, L: PendLine<H>, const H: u8> Pend<T, R, X, L,
     #[inline(always)]
     pub fn from_task(&self, hart: &OnHart<H>) {
         self.line.pend(hart);
+    }
+}
+
+impl<T: Entry, R: Entry, X: Entry, L: PendFromHart1> Pend<T, R, X, L, 0> {
+    /// Pend the task of hart 0 from a task of hart 1, whose level there holds nothing off here.
+    #[inline(always)]
+    pub fn from_hart_1(&self, hart: &OnHart<1>) {
+        self.line.pend_from_hart_1(hart);
     }
 }

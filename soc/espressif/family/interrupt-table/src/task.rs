@@ -60,6 +60,23 @@ pub trait TaskLinePend<const H: u8>: Clone + Sync + 'static {
     fn pend(&self, hart: &OnHart<H>);
 }
 
+/// The pend of a line of hart 0 by hart 1, through its window into hart 0's interrupt controller:
+/// what wakes the task of hart 0's level from the other hart. The proof is of the hart that stores,
+/// and that hart 1 has code to run says that hart 0 runs: a store to a hart that is held in its reset
+/// faults. So there is no such pend the other way, and none for a chip of one hart.
+///
+/// ```compile_fail,E0308
+/// # use oer_portable_machine_riscv::OnHart;
+/// # use oer_soc_espressif_family_interrupt_table::PendFromHart1;
+/// fn on_hart_0(pend: &impl PendFromHart1, hart: &OnHart<0>) {
+///     pend.pend_from_hart_1(hart);
+/// }
+/// ```
+pub trait PendFromHart1 {
+    /// Store the pending byte pended, behind every write to memory before it.
+    fn pend_from_hart_1(&self, hart: &OnHart<1>);
+}
+
 /// The control of a task line on hart `H`, its line fixed at the bind: the
 /// stores of its enable and pending bytes the line's one holder makes. The
 /// router gives it once, as the bind's result; it is neither `Clone` nor

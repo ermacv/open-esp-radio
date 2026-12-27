@@ -37,11 +37,8 @@ impl Wakes for TestBinding {
     fn vtable() -> &'static WakerVtable<Self> {
         &TEST_VTABLE
     }
-    fn level_hart() -> Result<oer_portable_machine_riscv::OnHart<0>, OtherHart> {
-        crate::level::tests::level_hart()
-    }
-    fn refuse_crossed_level_wake(current: OtherHart) {
-        crate::level::tests::refuse_crossed(current);
+    fn waking_hart() -> crate::task::WakingHart {
+        crate::level::tests::waking_hart()
     }
     fn pend_task(executor: SoftwareInterrupt) {
         pend(executor);
