@@ -131,7 +131,24 @@ fn template(cx: &mut Cx<'_>, width: service::Width) -> Result<(), Failure> {
 
 const TIMES: u8 = 20;
 
-fn chains(cx: &mut Cx<'_>, from: u8) -> Result<BankEnds, Failure> {
+/// Twenty chains through a window of the receiver's, which gives its buffers back in one alone: the
+/// ends, and what the receiver had of the sender's units.
+fn chains(cx: &mut Cx<'_>, from: u8) -> Result<(BankEnds, serde_json::Value), Failure> {
+    let posted = cx.device(RECEIVER)?.post(Window {
+        millis: 180,
+        record: Record::Counts,
+    })?;
+    std::thread::sleep(Duration::from_millis(25));
+    let ends = replayed(cx, from);
+    let heard: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+    let heard = match heard {
+        Windowed::Counted { signal, .. } => serde_json::json!(signal),
+        other => return Err(Failure::Fail(format!("window: {other:?}"))),
+    };
+    Ok((ends?, heard))
+}
+
+fn replayed(cx: &mut Cx<'_>, from: u8) -> Result<BankEnds, Failure> {
     let request = Replay {
         from,
         to: on(from),
@@ -148,11 +165,11 @@ fn sent_on(cx: &mut Cx<'_>) -> Result<u8, Failure> {
 }
 
 /// What is told of twenty chains: their ends by status, the least and the most time, the width.
-fn told_of(ends: &BankEnds) -> serde_json::Value {
+fn told_of((ends, heard): &(BankEnds, serde_json::Value)) -> serde_json::Value {
     serde_json::json!({
         "ok": ends.statuses[0], "statuses": ends.statuses, "timed": ends.timed_out,
         "silent": ends.silent, "collided": ends.collided, "micros": ends.micros,
-        "width": ends.last[0] >> 25 & 3,
+        "width": ends.last[0] >> 25 & 3, "heard": heard,
     })
 }
 
@@ -178,7 +195,7 @@ fn filled<T>(
 ) -> Result<T, Failure> {
     let burst = cx.device(JAMMER)?.post(Burst {
         to: To::ProbeRequest { length: 1_500 },
-        frames: 220,
+        frames: 260,
         gap_micros: 0,
         rate: Rate::Ofdm6M,
     })?;
@@ -258,17 +275,7 @@ fn row(
             line["found"] = format!("{found:08x}").into();
             line["is"] = format!("{is:08x}").into();
         }
-        let posted = cx.device(RECEIVER)?.post(Window {
-            millis: 200,
-            record: Record::Counts,
-        })?;
-        std::thread::sleep(Duration::from_millis(30));
-        let quiet = chains(cx, from);
-        let heard: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
-        let quiet = quiet?;
-        if let Windowed::Counted { counts, signal, .. } = heard {
-            line[format!("level {key}")] = serde_json::json!([counts.sender, signal]);
-        }
+        let quiet = chains(cx, from)?;
         line[format!("quiet {key}")] = told_of(&quiet);
         if key == "40" {
             line["counter quiet"] = serde_json::json!(window(cx)?);
@@ -318,9 +325,9 @@ fn sound(line: &serde_json::Value) -> bool {
 
 /// The loudest of the sender's units at the receiver, of both widths.
 fn loudest(line: &serde_json::Value) -> Option<i64> {
-    ["level 40", "level 20"]
+    ["quiet 40", "quiet 20"]
         .iter()
-        .filter_map(|key| line[*key][1]["max"].as_i64())
+        .filter_map(|key| line[*key]["heard"]["Seen"]["greatest"].as_i64())
         .max()
 }
 
