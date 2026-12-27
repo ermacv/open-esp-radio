@@ -162,6 +162,7 @@ fn exception(trap: &PreviousException, observed: Option<&exception::Observed>) -
             ra: trap.ra,
             sp: trap.sp,
             mscratch: trap.mscratch,
+            failed_access: trap.failed_access,
         },
         observed: observed.map(|observed| TrapObservation {
             stopped: observed.stopped,

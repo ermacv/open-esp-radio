@@ -143,6 +143,9 @@ pub struct TrapState {
     pub ra: u32,
     pub sp: u32,
     pub mscratch: u32,
+    /// The instruction of the refused access, where the hart was told of it only at `mepc`; `None`
+    /// where `mepc` is the instruction that raised the exception.
+    pub failed_access: Option<u32>,
 }
 
 /// The interrupt controller as an exception hook read it after the trap.
