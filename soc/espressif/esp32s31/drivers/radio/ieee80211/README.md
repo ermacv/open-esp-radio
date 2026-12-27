@@ -176,7 +176,8 @@ none, a CTS-to-self or an RTS with its CTS, with the legacy rate of that control
 and the family's policy choose them; the driver gives the calibrated power of the rate. The MAC makes
 the RTS or the CTS and its Duration from the queue's request and the programmed PPDU.
 
-A CTS timeout means that the data was not sent. Whether it goes again is the caller's plan. A CTS
+A CTS timeout means that the data was not sent. Whether it goes again is the caller's plan, a
+management frame's of a fixed rate within the budget it was given. A CTS
 timeout and a collision never set the MPDU's Retry bit; an ACK timeout sets it before the next
 publication, and later ones keep it. An aggregate that goes again after its protection failed keeps
 every MPDU unchanged, the Retry bit among it.

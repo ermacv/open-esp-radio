@@ -173,7 +173,8 @@ port's.
 The queue's control has separate requests for an RTS and for a CTS-to-self by software. A
 start replaces both with the PPDU's explicit mode while the queue is idle. The helper for the RTS
 keeps the CTS and the spacing; the HE part of the cold start clears the CTS and keeps the RTS and
-the spacing. The arguments are those of
+the spacing. The arguments, those of the HE threshold in octets, of its disable and of the cold
+start's reset among them, are those of
 [the vendor's calls](../../../../soc/espressif/esp32s31/registers/evidence/vendor-libpp.toml). The
 pinned vendor never asks for a CTS-to-self, so that request has no vendor to compare with: what it
 does on the air comes from captures. `BLOB_LIBPP_ORDINARY_TX_OWNERSHIP_EDGES` names the vendor's
