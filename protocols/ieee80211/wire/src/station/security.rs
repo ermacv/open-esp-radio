@@ -12,7 +12,7 @@ use crate::security::rsn::{
 };
 
 /// Whether an RSN element names the group management cipher of an association that has one. An
-/// element without the suite says the default, BIP-CMAC-128 (IEEE Std 802.11-2020, 9.4.2.24.1).
+/// element without the suite says the default, BIP-CMAC-128 (IEEE Std 802.11-2024, 9.4.2.23.1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GroupManagementSuite {
     Named,

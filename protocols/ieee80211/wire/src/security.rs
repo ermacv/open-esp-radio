@@ -191,7 +191,7 @@ impl BssSecurityElements {
     /// The data protection the elements announce: an RSN BSS sets Privacy
     /// and carries its RSN element; an Open BSS does neither.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.4 (Capability Information field,
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.4 (Capability Information field,
     /// Privacy subfield) and 12.6.1.1.1 (an RSNA AP includes the RSNE).
     pub const fn link_protection(&self) -> LinkProtection {
         if self.rsne.is_empty() {

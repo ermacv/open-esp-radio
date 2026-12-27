@@ -865,7 +865,7 @@ fn every_non_ht_rate_selects_the_models_rate_of_the_same_speed_and_preamble() {
     assert_eq!(MacLegacyRate::from_plcp_rate(PlcpRate::HtLongMcs0), None);
 }
 
-/// Every single-stream HT MCS (IEEE 802.11-2020 19.5, MCS 0-7) with the
+/// Every single-stream HT MCS (IEEE 802.11-2024 19.5, MCS 0-7) with the
 /// normal (800 ns) and the short (400 ns) guard interval against the
 /// register model's `PLCP1%s.RATE` names, and the MCS index of HT-SIG and of
 /// the HT40 length word.
@@ -945,7 +945,7 @@ fn every_ht_mcs_and_guard_interval_selects_the_models_ht_rate() {
     }
 }
 
-/// Every HE SU MCS this backend sends (IEEE 802.11ax-2021 27.5, MCS 0-9)
+/// Every HE SU MCS this backend sends (IEEE 802.11-2024 27.5, MCS 0-9)
 /// against the register model's `PLCP1%s.RATE` names and HE-SIG-A's MCS,
 /// whatever the guard interval, coding and DCM.
 #[test]

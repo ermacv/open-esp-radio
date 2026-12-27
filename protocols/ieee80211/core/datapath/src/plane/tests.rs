@@ -2016,7 +2016,7 @@ fn rest_at_stop(model: Installed<'_>) {
 }
 
 /// An MPDU is its front (the QoS header and LLC/SNAP, 34 octets; IEEE Std
-/// 802.11-2020, 9.3.2.1; IETF RFC 1042) and its payload, and its PSDU adds
+/// 802.11-2024, 9.3.2.1; IETF RFC 1042) and its payload, and its PSDU adds
 /// the FCS.
 fn mpdu_lengths(model: Installed<'_>) {
     let mut world = World::new(model, link());
@@ -2337,7 +2337,7 @@ fn a_ppdu_is_as_wide_as_the_network_says() {
 }
 
 /// The originator sends within its window's head and size, and a number a
-/// half space or more ahead lies behind the head (IEEE Std 802.11-2020,
+/// half space or more ahead lies behind the head (IEEE Std 802.11-2024,
 /// 10.25.6.7; the border is the recipient's, 10.25.6.6.2, b) and c)).
 #[test]
 fn a_window_admits_its_size_and_reads_a_half_space_ahead_as_behind() {

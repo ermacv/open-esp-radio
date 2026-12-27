@@ -99,7 +99,7 @@ impl<'p, K> AmpduRate<'p, K> {
 /// aggregate: its recipient's Minimum MPDU Start Spacing at the rate the
 /// aggregate goes at, of the rates the capabilities `K` name. A shorter
 /// subframe that is not the last is filled to it with empty delimiters
-/// (IEEE Std 802.11-2020, 10.12.3).
+/// (IEEE Std 802.11-2024, 10.12.3).
 pub struct MinimumSubframe<K> {
     distance: SubframeDistance,
     capabilities: PhantomData<fn(K) -> K>,

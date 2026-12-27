@@ -137,7 +137,7 @@ fn an_untagged_neutral_block_fails_only_the_chips_it_cites() {
     fs.put(
         &Path::new(ROOT).join("a.rs"),
         b"// SOURCE: `phy_i2c_init1` body\nfn x() {}\n\
-         // SOURCE: IEEE Std 802.11-2020 12.7.1.6.2 (KDF)\nfn y() {}\n",
+         // SOURCE: IEEE Std 802.11-2024 12.7.1.6.2 (KDF)\nfn y() {}\n",
     )
     .unwrap();
     let supported = supported();

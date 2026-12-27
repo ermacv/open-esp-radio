@@ -1,5 +1,5 @@
 //! An access point's group: its frames wait while a client sleeps and go behind a DTIM beacon,
-//! before the clients' (IEEE Std 802.11-2020, 11.2.3.6, e) and f)), each once, under one queue
+//! before the clients' (IEEE Std 802.11-2024, 11.2.3.6, f) and g)), each once, under one queue
 //! and one row of packet numbers.
 
 use super::sleep::{Beside, Two, ends, polls, says};
@@ -210,7 +210,7 @@ fn what_waited_goes_behind_the_dtim_beacon_before_the_clients() {
     });
 }
 
-/// A frame that says no more follows lets the sleepers go (IEEE Std 802.11-2020, 11.2.3.7, e)), so
+/// A frame that says no more follows lets the sleepers go (IEEE Std 802.11-2024, 11.2.3.7, e)), so
 /// the window ends with it: what comes while it is on the air waits for the next DTIM beacon.
 #[test]
 fn what_comes_behind_the_last_frame_waits_for_the_next_beacon() {

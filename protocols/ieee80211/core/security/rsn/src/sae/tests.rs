@@ -12,7 +12,7 @@ use p256::{
     },
 };
 
-// IEEE Std 802.11-2020 Annex J.10, as hostap's `sae_tests` carries it.
+// IEEE Std 802.11-2024 Annex J.10, as hostap's `sae_tests` carries it.
 pub(super) const ADDR1: [u8; 6] = [0x4d, 0x3f, 0x2f, 0xff, 0xe3, 0x87];
 pub(super) const ADDR2: [u8; 6] = [0xa5, 0xd8, 0xaa, 0x95, 0x8e, 0x3c];
 const PASSWORD: &[u8] = b"mekmitasdigoat";

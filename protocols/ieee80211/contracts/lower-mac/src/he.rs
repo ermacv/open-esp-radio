@@ -34,7 +34,7 @@ pub enum StationHe {
 }
 
 /// Whether an HE BSS's color is in use, as its HE Operation's BSS Color
-/// Disabled subfield says (IEEE 802.11ax-2021, 9.4.2.249).
+/// Disabled subfield says (IEEE 802.11-2024, 9.4.2.248).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BssColorUse {
     /// The color is disabled: transmissions carry zero.
@@ -44,7 +44,7 @@ pub enum BssColorUse {
 }
 
 /// Whether an HE BSS's color is partial, as its Partial BSS Color subfield
-/// says (IEEE 802.11ax-2021, 9.4.2.249).
+/// says (IEEE 802.11-2024, 9.4.2.248).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BssColorScope {
     /// The whole color.
@@ -113,7 +113,7 @@ pub struct HeAssociation {
 /// Why an HE20 association's values are none.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeAssociationError {
-    /// The AID is outside 1 to 2007 (IEEE Std 802.11-2020, 9.4.1.8).
+    /// The AID is outside 1 to 2007 (IEEE Std 802.11-2024, 9.4.1.8).
     AssociationId(AidField),
     /// The Max Co-Hosted BSSID Indicator is above 8: a co-hosted set of
     /// more than 2^8 BSSIDs, whose mask the MAC's eight-bit field cannot

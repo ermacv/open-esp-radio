@@ -22,7 +22,7 @@ pub struct MacRxMetadata<Rate = PhyRate> {
     /// Whether this MPDU carries an A-MSDU payload.
     ///
     /// A-MPDU and A-MSDU are independent, each with its own evidence: the
-    /// QoS Control field's A-MSDU Present subfield (IEEE Std 802.11-2020,
+    /// QoS Control field's A-MSDU Present subfield (IEEE Std 802.11-2024,
     /// 9.2.4.5) can be proved by protocol parsing without the aggregation.
     pub amsdu: RxEvidence<bool>,
 }

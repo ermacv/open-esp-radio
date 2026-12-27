@@ -6,8 +6,8 @@
 //! over the frame's additional authentication data and its body with the MIC
 //! field zeroed, and its IGTK packet number must exceed every earlier one.
 //!
-//! SOURCE: IEEE 802.11-2020 12.5.4.4-.6 (BIP replay, transmission and
-//! reception), 9.4.2.54 (Management MIC element, six-octet IPN).
+//! SOURCE: IEEE 802.11-2024 12.5.3.4-.6 (BIP replay, transmission and
+//! reception), 9.4.2.53 (Management MIC element, six-octet IPN).
 //!
 //! Received frames reach [`BipReceiver::verify`]; nothing here panics on them.
 

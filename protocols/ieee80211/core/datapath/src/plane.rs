@@ -105,7 +105,7 @@ use oer_protocols_ieee80211_wire::{
     sequence::SequenceNumber,
 };
 
-/// The FCS every MPDU carries on the air (IEEE Std 802.11-2020, 9.2.4.8).
+/// The FCS every MPDU carries on the air (IEEE Std 802.11-2024, 9.2.4.9).
 pub(crate) const FCS_LEN: usize = 4;
 
 /// The longest front of an MPDU: its MAC header, the CCMP header and
@@ -181,7 +181,7 @@ enum BlockAckReq {
     /// The window passed a frame dropped under the agreement: the
     /// recipient waits for it until a BlockAckReq to the head moves it.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 10.25.6.4 (the originator sends a
+    /// SOURCE: IEEE Std 802.11-2024, 10.25.6.7 (the originator sends a
     /// BlockAckReq when it discards an MPDU of the agreement's window).
     Owed,
     /// One went to the head, and its recipient answered nothing: it is owed again once the
@@ -242,7 +242,7 @@ impl TxWindow {
     /// lets one go, which moves both windows forward, and this originator
     /// does not, so that no MPDU before it is given up unasked.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 10.25.6.7 (the originator's window,
+    /// SOURCE: IEEE Std 802.11-2024, 10.25.6.7 (the originator's window,
     /// WinStartO to WinStartO + WinSizeO - 1) and 10.25.1 (its comparisons
     /// are modulo 4096). Where ahead turns into behind the standard says of
     /// the recipient, half the space from its window's start (10.25.6.6.2,
@@ -360,7 +360,7 @@ pub struct BssData<K> {
 
 impl<K: Ieee80211Capabilities> BssData<K> {
     /// Before a BSS is known: the standard's default set, no protection and
-    /// no color (IEEE Std 802.11-2020, 9.4.2.28, Table 9-155).
+    /// no color (IEEE Std 802.11-2024, 9.4.2.27, Table 9-194).
     pub fn unknown() -> Self {
         Self {
             edca: const {
@@ -1073,7 +1073,7 @@ impl<const PEERS: usize> PpduPlan<PEERS> {
 }
 
 /// The retry plan of a data MPDU that goes alone, by whom it goes to. Who is one device acknowledges
-/// each of its frames. A group does not, and answers no RTS (IEEE Std 802.11-2020, 10.3.6).
+/// each of its frames. A group does not, and answers no RTS (IEEE Std 802.11-2024, 10.3.6).
 pub enum DataPlan<'c, K> {
     /// To a group: at non-HT rates.
     Group(RetryPlan<LegacyPortRate<'c, K>>),
@@ -1214,7 +1214,7 @@ pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     /// The interface's dot11RTSThreshold.
     rts: RtsThreshold,
     /// Each access category's contention window, the exponent its next start
-    /// draws in (IEEE Std 802.11-2020, 10.23.2.2): of the interface, whoever
+    /// draws in (IEEE Std 802.11-2024, 10.23.2.2): of the interface, whoever
     /// the chain goes to.
     windows: ByCategory<WindowExponent<K>>,
     /// The generation of the last link made.
@@ -1267,7 +1267,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The radio stopped, every link ended: each access category's window is as before the
-    /// first run, at its ECWmin (IEEE Std 802.11-2020, 10.23.2.2).
+    /// first run, at its ECWmin (IEEE Std 802.11-2024, 10.23.2.2).
     pub(crate) fn rest(&mut self) {
         self.windows = ByCategory::from_fn(|category| self.bss.edca.least(category));
     }
@@ -1538,7 +1538,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// aggregate has frames of both. A frame that has no buffer to be written in is
     /// lost, and the TID's window moves past it.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3 (a packet number is used once with
+    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.3 (a packet number is used once with
     /// one temporal key) and 9.7.3 (the MPDUs of an A-MPDU have one Key ID,
     /// which two pairwise keys share).
     ///
@@ -2272,8 +2272,8 @@ where
             return None;
         }
         // A frame goes under the key whose packet number it has, or not at all: that the key
-        // was replaced under it is no reason to go under another's place (IEEE Std 802.11-2020,
-        // 12.5.3.3).
+        // was replaced under it is no reason to go under another's place (IEEE Std 802.11-2024,
+        // 12.5.2.3).
         // A frame of the controller's says itself whether it is protected: the first handshake is
         // not, on a link that is (12.7.6).
         let given = matches!(head.what, What::Own(..));

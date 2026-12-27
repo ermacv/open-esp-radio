@@ -14,7 +14,7 @@ pub mod protected;
 pub const CCMP_HEADER_LEN: usize = 8;
 /// The MIC a CCMP-128 MPDU carries after its payload.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.5.3.2 (CCMP MPDU format: an 8-octet MIC).
+/// SOURCE: IEEE Std 802.11-2024, 12.5.2.2 (CCMP MPDU format: an 8-octet MIC).
 pub const CCMP_MIC_LEN: usize = 8;
 pub const CCMP_PACKET_NUMBER_MAX: u64 = (1_u64 << 48) - 1;
 
@@ -111,7 +111,7 @@ impl CcmpKeyId {
 
 /// The two-bit wire identifier of a GTK, 0 through 3.
 ///
-/// IEEE 802.11-2020, 12.7.2 (EAPOL-Key frames), defines the GTK KDE's
+/// IEEE 802.11-2024, 12.7.2 (EAPOL-Key frames), defines the GTK KDE's
 /// two-bit KeyID. A GTK with ID zero does not name the pairwise key:
 /// receive selection distinguishes pairwise and group frame addressing.
 /// Hardware slot restrictions belong to the backend, separately from this
@@ -247,7 +247,7 @@ pub enum CcmpHeaderError {
 
 oer_portable_values_wire::bitfield! {
     /// A packet number's six octets, PN0 first.
-    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.2 (CCMP MPDU format: PN0 to
+    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.2 (CCMP MPDU format: PN0 to
     /// PN5 of the 48-bit PN) and 12.7.2 (EAPOL-Key frames: a Key RSC's PN
     /// in its first six octets).
     pub struct PacketNumberField[6] (little) {
@@ -256,7 +256,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.2 (CCMP MPDU format).
+    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.2 (CCMP MPDU format).
     pub struct CcmpKeyControl[1] (little) {
         pub reserved, with_reserved: u8 = 0..5;
         pub extended_iv, with_extended_iv: bool = 5..6;

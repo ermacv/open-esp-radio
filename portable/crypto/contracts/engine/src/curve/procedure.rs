@@ -77,7 +77,7 @@ const B: FieldElement = FieldElement([
 
 /// The opposite of the map's parameter z, which is -10.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.4.2.3 (Table 12-1, group 19).
+/// SOURCE: IEEE Std 802.11-2024, 12.4.4.2.3 (Table 12-1, group 19).
 const MINUS_Z: u8 = 10;
 
 /// A root of [`MINUS_Z`] modulo p.
@@ -245,7 +245,7 @@ impl Raising {
 
 /// The simplified SWU map of a value to a point of the curve.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.4.2.3 (Hash-to-curve generation of the
+/// SOURCE: IEEE Std 802.11-2024, 12.4.4.2.3 (Hash-to-curve generation of the
 /// password element with ECC groups); RFC 9380, 6.6.2.
 pub struct Mapping(MappingStage);
 
@@ -485,7 +485,7 @@ impl Chosen {
 /// none.
 ///
 /// SOURCE: SEC 1, version 2.0, 2.3.4 (the name and the root); IEEE Std
-/// 802.11-2020, 12.4.4.2.2 (the number has to be below p).
+/// 802.11-2024, 12.4.4.2.2 (the number has to be below p).
 pub struct Decompression(DecompressionStage);
 
 /// Each stage holds what this turn and the later ones read.

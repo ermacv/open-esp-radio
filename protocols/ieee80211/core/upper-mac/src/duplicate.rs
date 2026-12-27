@@ -5,7 +5,7 @@
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 
-/// The Retry subfield of an MPDU's Frame Control (IEEE Std 802.11-2020,
+/// The Retry subfield of an MPDU's Frame Control (IEEE Std 802.11-2024,
 /// 9.2.4.1.4): set in a retransmission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetrySubfield {

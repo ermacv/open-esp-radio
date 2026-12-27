@@ -1,5 +1,5 @@
 //! The protection of an authorized client's robust management frames: their
-//! receiver, and the SA Query of each side (IEEE Std 802.11-2020, 11.13).
+//! receiver, and the SA Query of each side (IEEE Std 802.11-2024, 11.13).
 //!
 //! An association request comes open and in anybody's name. A client whose
 //! management frames are protected is therefore asked, under its key, whether
@@ -25,7 +25,7 @@ use crate::policy::ApPolicyValues;
 enum Asking {
     /// It goes at once, a frame as any other, whatever is known of the client's sleep: it is the
     /// first of its procedure. Who sends an association request stays awake for the answer to it
-    /// (IEEE Std 802.11-2020, 11.2.3.2).
+    /// (IEEE Std 802.11-2024, 11.2.3.2).
     First,
     /// It is the engine's to ask, which keeps it for a client that sleeps.
     Next,
@@ -48,7 +48,7 @@ enum Query {
     /// One runs since the moment named.
     ///
     /// DEPARTURE: a procedure of which the client acknowledged no Request ends as if none had
-    /// run, and the next association request starts another. IEEE Std 802.11-2020, 11.3.5.3,
+    /// run, and the next association request starts another. IEEE Std 802.11-2024, 11.3.5.3,
     /// e) 4) and 11.3.5.5, e) 4) count its time from its beginning, whatever became of the
     /// Requests. But a client that dozes hears none, and whether it dozes is said by one bit
     /// that anybody can send: two forged association requests would end its association. A

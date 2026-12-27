@@ -5,11 +5,11 @@
 //! restricted TWT have different variable layouts and are rejected rather
 //! than interpreted as this fixed format.
 //!
-//! The field layout follows IEEE Std 802.11-2020, 9.4.2.199 and the public
+//! The field layout follows IEEE Std 802.11-2024, 9.4.2.198 and the public
 //! definitions in Linux v6.1 `include/linux/ieee80211.h`: category 22,
 //! actions 6/7, element 216, a 15-octet individual TWT element body and the
 //! Request Type bit allocation. The teardown layout follows IEEE Std
-//! 802.11ax-2021 Figure 9-965: flow ID in bits 0..=2, negotiation type in
+//! 802.11-2024 Figure 9-1317: flow ID in bits 0..=2, negotiation type in
 //! bits 5..=6 and Teardown All TWT in bit 7.
 //!
 //! Received bytes reach this module; nothing here panics on them.
@@ -126,7 +126,7 @@ impl IndividualTwtFlowId {
 
 oer_portable_values_wire::bitfield! {
     /// TWT Setup Command values from the two-byte Request Type field (IEEE
-    /// Std 802.11-2020, 9.4.2.199, Table 9-297).
+    /// Std 802.11-2024, 9.4.2.198, Table 9-347).
     pub enum IndividualTwtSetupCommand: u8 [3] {
         Request = 0,
         Suggest = 1,
@@ -153,8 +153,8 @@ impl IndividualTwtSetupCommand {
 }
 
 /// The Trigger subfield of a TWT Request Type field: the agreement's
-/// service periods carry Trigger frames, or none (IEEE Std 802.11-2020,
-/// 9.4.2.199).
+/// service periods carry Trigger frames, or none (IEEE Std 802.11-2024,
+/// 9.4.2.198).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndividualTwtTrigger {
     TriggerEnabled,
@@ -163,7 +163,7 @@ pub enum IndividualTwtTrigger {
 
 /// The Implicit subfield of a TWT Request Type field: each next wake follows
 /// by the wake interval, or each is announced explicitly (IEEE Std
-/// 802.11-2020, 9.4.2.199).
+/// 802.11-2024, 9.4.2.198).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndividualTwtImplicit {
     Implicit,
@@ -171,7 +171,7 @@ pub enum IndividualTwtImplicit {
 }
 
 /// The TWT Protection subfield of a TWT Request Type field (IEEE Std
-/// 802.11-2020, 9.4.2.199).
+/// 802.11-2024, 9.4.2.198).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndividualTwtProtection {
     Protected,
@@ -238,8 +238,8 @@ impl TwtControlFields {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct IndividualTwtParameterSet {
     pub request: TwtRequestFields,
-    /// The Target Wake Time: an instant of the TSF (IEEE Std 802.11-2020,
-    /// 9.4.2.199).
+    /// The Target Wake Time: an instant of the TSF (IEEE Std 802.11-2024,
+    /// 9.4.2.198).
     pub target_wake_time: crate::tsf::TsfInstant,
     pub nominal_minimum_wake_duration: u8,
     pub wake_interval_mantissa: u16,
@@ -292,7 +292,7 @@ impl IndividualTwtParameterSet {
     }
 
     /// The TWT Wake Interval, mantissa times two to the exponent
-    /// microseconds of the TSF (IEEE Std 802.11-2020, 9.4.2.199).
+    /// microseconds of the TSF (IEEE Std 802.11-2024, 9.4.2.198).
     pub const fn wake_interval(self) -> Result<crate::tsf::TsfDuration, TwtWireError> {
         if self.wake_interval_mantissa == 0 {
             return Err(TwtWireError::ZeroWakeIntervalMantissa);
@@ -304,7 +304,7 @@ impl IndividualTwtParameterSet {
     }
 
     /// The Nominal Minimum TWT Wake Duration in the control's unit, a span
-    /// of the TSF (IEEE Std 802.11-2020, 9.4.2.199).
+    /// of the TSF (IEEE Std 802.11-2024, 9.4.2.198).
     pub const fn wake_duration(
         self,
         control: TwtControlFields,
@@ -396,8 +396,8 @@ impl IndividualTwtSetup {
         let [r0, r1] = self.parameters.request.to_bytes();
         let [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11] =
             self.parameters.fields().to_bytes();
-        // SOURCE: IEEE Std 802.11-2020, 9.6.24.8 (TWT Setup frame format):
-        // Category, S1G Action, Dialog Token, then the TWT element (9.4.2.199)
+        // SOURCE: IEEE Std 802.11-2024, 9.6.24.8 (TWT Setup frame format):
+        // Category, S1G Action, Dialog Token, then the TWT element (9.4.2.198)
         // with Control, Request Type, Target Wake Time, Nominal Minimum TWT
         // Wake Duration, TWT Wake Interval Mantissa and TWT Channel.
         let body = [
@@ -586,7 +586,7 @@ pub fn parse_individual_twt_action(body: &[u8]) -> Result<IndividualTwtAction, T
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.199 (TWT element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.198 (TWT element).
     pub struct TwtControlFields[1] (little) {
         pub ndp_paging, with_ndp_paging: bool = 0..1;
         pub responder_pm, with_responder_pm: bool = 1..2;
@@ -599,7 +599,7 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// An individual TWT parameter set's fields after its Request Type.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.199 (TWT element, Figure 9-686):
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.198 (TWT element, Figure 9-789):
     /// Target Wake Time, Nominal Minimum TWT Wake Duration, TWT Wake
     /// Interval Mantissa and TWT Channel.
     pub struct IndividualTwtFields[12] (little) {
@@ -611,7 +611,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.199 (TWT Request Type field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.198 (TWT Request Type field).
     pub struct TwtRequestFields[2] (little) {
         pub requesting_sta, with_requesting_sta: bool = 0..1;
         pub setup_command, with_setup_command: (IndividualTwtSetupCommand) = 1..4;
@@ -625,7 +625,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, Figure 9-965 (TWT Teardown field).
+    /// SOURCE: IEEE Std 802.11-2024, Figure 9-1317 (TWT Teardown field).
     pub struct TwtTeardownFields[1] (little) {
         pub flow_id, with_flow_id: u8 = 0..3;
         pub reserved, with_reserved: u8 = 3..5;

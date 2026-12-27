@@ -31,7 +31,7 @@ pub enum StaBeaconError {
 }
 
 /// Whether the access point buffers traffic, as a TIM element indicates it
-/// (IEEE Std 802.11-2020, 9.4.2.5).
+/// (IEEE Std 802.11-2024, 9.4.2.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BufferedTraffic {
     Buffered,
@@ -54,7 +54,7 @@ pub struct StaTimObservation {
 pub struct StaBeaconObservation {
     /// The beacon's Timestamp field: the access point's TSF.
     pub timestamp: crate::tsf::TsfInstant,
-    /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
+    /// The Beacon Interval field (IEEE Std 802.11-2024 9.4.1.3).
     pub interval: crate::tsf::BeaconInterval,
     pub capability_information: crate::management::CapabilityInformation,
     pub tim: Option<StaTimObservation>,

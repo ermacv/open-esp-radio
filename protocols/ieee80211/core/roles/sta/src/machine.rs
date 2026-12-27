@@ -559,7 +559,7 @@ pub const STA_FRAME_CAPACITY: usize = {
 
 /// A channel the scan visits, with the power elements an HE Association
 /// Request carries on it: the Power Capability states the powers of the
-/// current channel (IEEE Std 802.11-2020, 9.4.2.14), so each channel has its
+/// current channel (IEEE Std 802.11-2024, 9.4.2.13), so each channel has its
 /// own, which the composition computes from that channel's ceiling when it
 /// builds the configuration. They are the scanned primary's because HE is
 /// offered at 20 MHz only: an HE join is on the channel it was scanned on.
@@ -5465,7 +5465,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// Message 4 of the pairwise key's renewal, under the key in use. It brings the new keys, which
     /// the engine puts in place once it is delivered.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, e) to g).
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.6.4, e) to g).
     #[inline(never)]
     fn owe_renewal<E: Aes128Engine>(
         &mut self,

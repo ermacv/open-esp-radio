@@ -22,7 +22,7 @@ use crate::mac::values::MacKeyEntryIndex;
 pub enum TxMic {
     /// An open frame: no MIC.
     None,
-    /// CCMP-128: eight octets (IEEE 802.11-2020 12.5.3.2).
+    /// CCMP-128: eight octets (IEEE 802.11-2024 12.5.2.2).
     Ccmp128,
 }
 
@@ -33,7 +33,7 @@ pub const TX_FCS_BYTES: usize = 4;
 /// FCS the MAC appends.
 pub const TX_TAIL_BYTES: usize = TX_CCMP_MIC_BYTES + TX_FCS_BYTES;
 
-/// The octets of a CCMP-128 MIC (IEEE Std 802.11-2020, 12.5.3.2).
+/// The octets of a CCMP-128 MIC (IEEE Std 802.11-2024, 12.5.2.2).
 pub const TX_CCMP_MIC_BYTES: usize = 8;
 
 /// The PSDU of a frame in a buffer of `BYTES` octets of MPDU room: the
@@ -156,7 +156,7 @@ impl MacBackoff {
 }
 
 /// The LENGTH of a legacy PPDU's L-SIG: the PSDU's octets, its FCS
-/// included (IEEE Std 802.11-2020, 17.3.4.4), `PLCP1`'s legacy signal.
+/// included (IEEE Std 802.11-2024, 17.3.4.4), `PLCP1`'s legacy signal.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacLegacyLength(U32<{ plcp1::LEGACY_SIGNAL_WIDTH }>);
 
@@ -184,7 +184,7 @@ impl MacLegacyLength {
 }
 
 /// The LENGTH of an HT-SIG: the PSDU's octets, an A-MPDU's whole
-/// (IEEE Std 802.11-2020, 19.3.9.4.3), never zero.
+/// (IEEE Std 802.11-2024, 19.3.9.4.3), never zero.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacHtLength(NonZeroU16);
 
@@ -235,7 +235,7 @@ impl MacHtLength {
 }
 
 /// The APEP_LENGTH of an HE SU PPDU: the octets of its A-MPDU before its
-/// padding (IEEE Std 802.11-2020, 27.3.11.7), never zero.
+/// padding (IEEE Std 802.11-2024, 27.3.11.7), never zero.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacHeApepLength(NonZeroU16);
 
@@ -360,7 +360,7 @@ impl MacTxKey {
 }
 
 /// The spatial reuse code of an HE SU PPDU's HE-SIG-A
-/// (IEEE Std 802.11-2020, 27.3.11.7, Table 27-20).
+/// (IEEE Std 802.11-2024, 27.3.11.7, Table 27-23).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct MacHeSpatialReuse(U32<{ he_su_signal_a1::SPATIAL_REUSE_WIDTH }>);
 
@@ -420,8 +420,8 @@ impl MacMinimumMpduLength {
     }
 }
 
-/// Whether an HE PPDU uses dual carrier modulation (IEEE Std 802.11-2020,
-/// 27.3.12.9).
+/// Whether an HE PPDU uses dual carrier modulation (IEEE Std 802.11-2024,
+/// 27.3.12.15).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacHeDcm {
     Off,

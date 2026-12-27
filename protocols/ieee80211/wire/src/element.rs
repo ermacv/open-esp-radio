@@ -1,6 +1,6 @@
 //! One information element: Element ID, Length and body.
 //!
-//! SOURCE: IEEE Std 802.11-2020, 9.4.2.1, Table 9-92 (Element IDs).
+//! SOURCE: IEEE Std 802.11-2024, 9.4.2.1, Table 9-130 (Element IDs).
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
@@ -9,7 +9,7 @@ use oer_portable_values_wire::octet_code;
 octet_code! { "oer_protocols_ieee80211_wire::element";
     /// An Element ID: any octet, some of them named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.1, Table 9-92 (Element IDs).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.1, Table 9-130 (Element IDs).
     ElementId {
         /// SSID.
         SSID = 0,
@@ -54,7 +54,7 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         /// Vendor Specific, which a KDE's and Key Data padding's first
         /// octet is as well.
         ///
-        /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-35 (KDE format).
+        /// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-37 (KDE format).
         VENDOR_SPECIFIC = 221,
         /// RSN Extension.
         RSNX = 244,
@@ -66,8 +66,7 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
 octet_code! { "oer_protocols_ieee80211_wire::element";
     /// An Element ID Extension: any octet, some of them named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.1, Table 9-92 (Element IDs);
-    /// IEEE Std 802.11ax-2021.
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.1, Table 9-130 (Element IDs).
     ElementIdExtension {
         /// Password Identifier.
         PASSWORD_IDENTIFIER = 33,

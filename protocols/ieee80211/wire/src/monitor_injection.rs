@@ -10,7 +10,7 @@ use crate::frame::{DataSubtype, FrameControlFields, FrameType};
 use crate::sequence::SequenceControl;
 
 /// Frame Control, Duration/ID, three addresses and Sequence Control.
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.1
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.1 (Data frame format) and 9.3.3.1
 /// (Management frame format).
 const BASE_HEADER_LENGTH: usize = 24;
 
@@ -90,7 +90,7 @@ impl<'frame> MonitorInjectionMpdu<'frame> {
                             actual: bytes.len(),
                         });
                     }
-                    // SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1:
+                    // SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1:
                     // subtypes 1000 to 1111 of the Data type carry a QoS
                     // Control field.
                     subtype if subtype.encoding() >= DataSubtype::QosData.encoding() => {

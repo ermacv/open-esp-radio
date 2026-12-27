@@ -1,8 +1,8 @@
 //! The Management MIC element of a BIP-protected group management frame,
 //! and the octets its MIC is computed over.
 //!
-//! SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element: Key ID,
-//! IPN, MIC; an 8-octet MIC for BIP-CMAC-128) and 12.5.4.4 (BIP AAD: Frame
+//! SOURCE: IEEE Std 802.11-2024, 9.4.2.53 (Management MIC element: Key ID,
+//! IPN, MIC; an 8-octet MIC for BIP-CMAC-128) and 12.5.3.3 (BIP AAD: Frame
 //! Control with Retry, Power Management and More Data masked, then the three
 //! addresses; the MIC covers AAD, the body and the element with its MIC
 //! field zero).
@@ -34,14 +34,14 @@ pub const fn ipn_to_bytes(value: oer_portable_values_bounded::bits::U64<48>) -> 
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element:
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.53 (Management MIC element:
     /// a six-octet IPN).
     pub struct IpnField[6] (little) {
         pub value, with_value: (u64) = 0..48;
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.54 (Management MIC element:
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.53 (Management MIC element:
     /// Key ID, two octets).
     pub struct KeyIdField[2] (little) {
         pub key_id, with_key_id: {u16} = 0..16;
@@ -50,8 +50,8 @@ oer_portable_values_wire::bitfield! {
 
 /// The identifier of an IGTK, 4 or 5.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2 (EAPOL-Key frames: the IGTK KDE's
-/// KeyID) and 9.4.2.54 (Management MIC element).
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2 (EAPOL-Key frames: the IGTK KDE's
+/// KeyID) and 9.4.2.53 (Management MIC element).
 ///
 /// A number is no identifier until it is checked:
 ///

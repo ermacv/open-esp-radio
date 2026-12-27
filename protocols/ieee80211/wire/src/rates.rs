@@ -9,7 +9,7 @@ use crate::phy::{DsssPreamble, LegacyRate};
 use oer_portable_values_bounded::Set;
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.3 (Supported Rates and BSS
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.3 (Supported Rates and BSS
     /// Membership Selectors element): the rate in 500-kb/s units in bits 0
     /// to 6 and the basic flag in bit 7.
     pub struct RateField[1] (little) {
@@ -23,7 +23,7 @@ oer_portable_values_bounded::members! {
     /// names: one of the non-HT rates of Clauses 15 to 18, its code the
     /// rate in 500-kb/s units in bits 0 to 6 of a rate field. A member's
     /// place is its position here, a set's bit.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.3 (Supported Rates and BSS
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.3 (Supported Rates and BSS
     /// Membership Selectors element).
     #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
     pub enum SupportedRate {

@@ -241,8 +241,8 @@ fn clear_asap_bits_are_an_incapable_responder_at_the_partial_tsf() {
 }
 
 /// A request's Status Indication and Value each refuse it alone; their
-/// reserved bit is refused for every element (IEEE Std 802.11-2020,
-/// 9.4.2.167: zero in a request).
+/// reserved bit is refused for every element (IEEE Std 802.11-2024,
+/// 9.4.2.166: zero in a request).
 #[test]
 fn each_status_bit_refuses_a_request() {
     for status in [0x01, 0x04] {
@@ -321,7 +321,7 @@ fn each_reserved_timestamp_bit_refuses_a_measurement() {
 /// Every Burst Duration and Format And Bandwidth name has its standard
 /// code, and the code reads back as the name; the timestamp holds 48 bits.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.167 (FTM Parameters element: the
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.166 (FTM Parameters element: the
 /// Burst Duration and Format And Bandwidth field encodings).
 #[test]
 fn the_codes_and_the_timestamp_fill_their_fields() {

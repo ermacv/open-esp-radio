@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::ManagementTxPlan;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
 /// The default dot11ShortRetryLimit, attempts including the first.
-/// SOURCE: IEEE Std 802.11-2020, Annex C, dot11ShortRetryLimit.
+/// SOURCE: IEEE Std 802.11-2024, Annex C, dot11ShortRetryLimit.
 const SHORT_RETRY_LIMIT: NonZeroU8 = const {
     match NonZeroU8::new(7) {
         Some(limit) => limit,

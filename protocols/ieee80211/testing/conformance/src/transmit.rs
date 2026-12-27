@@ -116,7 +116,7 @@ fn number(tag: u8) -> SequenceNumber {
         .wrapping_add(2 * u16::from(tag))
 }
 
-/// The Protected Frame bit of the second Frame Control octet (IEEE Std 802.11-2020, 9.2.4.1.9).
+/// The Protected Frame bit of the second Frame Control octet (IEEE Std 802.11-2024, 9.2.4.1.9).
 const PROTECTED: u8 = 0x40;
 
 /// The MPDU of tag `tag`, `length` octets, laid open: its first octet the tag, its
@@ -1495,7 +1495,7 @@ pub fn an_unanswered_chain_acknowledges_nothing<
 }
 
 /// **What solicits nothing went**: a frame that solicits no response ends as delivered and
-/// unsolicited whatever the air answers, since nobody owes it an answer (IEEE Std 802.11-2020,
+/// unsolicited whatever the air answers, since nobody owes it an answer (IEEE Std 802.11-2024,
 /// 10.3.6). One that solicits an ACK and has none does not.
 pub fn a_frame_that_solicits_nothing_ends_as_delivered<
     const BYTES: usize,

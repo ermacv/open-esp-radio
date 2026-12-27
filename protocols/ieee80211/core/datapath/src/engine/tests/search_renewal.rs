@@ -2,7 +2,7 @@
 //! grants answered, chains that end or miss, and new keys, under an agreement.
 //!
 //! - `N1`: under one key a packet number is one frame's: it goes again with a retry of it alone
-//!   (IEEE Std 802.11-2020, 12.5.3.3);
+//!   (IEEE Std 802.11-2024, 12.5.2.3);
 //! - `N2`: the frames of a chain have rising numbers, as they have rising Sequence Numbers;
 //! - `N3`: a renewal loses no frame and turns none back;
 //! - `N4`: nothing waits beside a free queue, no write of a key and no answer outstanding.

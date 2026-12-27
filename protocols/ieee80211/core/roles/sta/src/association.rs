@@ -470,7 +470,7 @@ impl StaAssociatedPeer {
                     .map_err(StaAssociatedPeerError::HePeer)?;
                 // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
                 // +0x140..0x150 passes the peer's A-MPDU Parameters bits 4:2 (its
-                // Minimum MPDU Start Spacing, IEEE Std 802.11-2020, 9.4.2.55.3) and
+                // Minimum MPDU Start Spacing, IEEE Std 802.11-2024, 9.4.2.54.3) and
                 // the AID to `hal_he_set_mmss_and_aid`.
                 let association = oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
                     &state,

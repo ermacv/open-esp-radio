@@ -70,7 +70,7 @@ pub enum Rate {
 
 impl Rate {
     /// The bits of a symbol and its length in tenths of a microsecond
-    /// (IEEE Std 802.11-2020, Tables 19-27 and 19-31).
+    /// (IEEE Std 802.11-2024, Tables 19-27 and 19-31).
     const fn symbol(self) -> (u32, u32) {
         match self {
             Self::Ht20Mcs0 => (26, 40),
@@ -401,7 +401,7 @@ const fn subframe(psdu: u16) -> u32 {
 ///    vendor's HT aggregate goes by one minimum a spacing at every rate, its
 ///    peer's halfword: 148 octets at 16 us, which HT40 at MCS 7 with the
 ///    short guard interval sends in 7.9 us. The standard asks for the
-///    spacing at the rate sent (IEEE Std 802.11-2020, 10.12.3): 300 octets
+///    spacing at the rate sent (IEEE Std 802.11-2024, 10.12.3): 300 octets
 ///    there, and 13 at HT20's MCS 0. The vendor's own table for its HE
 ///    aggregates' HT recipients holds the same 300: `ppCalDeliNum`, `+0x8e`
 ///    and `+0x9c`, calls `ht_get_min_subframe_len`, whose answers include

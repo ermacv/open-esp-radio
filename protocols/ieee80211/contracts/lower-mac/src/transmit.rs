@@ -148,7 +148,7 @@ pub trait Exchange<H>: FrameRoom {
 
 /// Whether the hardware seals a frame.
 ///
-/// It says what the Protected bit of the frame's own header says (IEEE Std 802.11-2020,
+/// It says what the Protected bit of the frame's own header says (IEEE Std 802.11-2024,
 /// 9.2.4.1.9), and the engine writes both from one value: hardware that seals by the header's
 /// bit asks a sealed frame's chain for its key, and there is none to give for a chain that is
 /// taken for an open one.
@@ -356,7 +356,7 @@ pub trait Settlement<R> {
     /// another send. It leaves its queue, whatever the peer did with it.
     fn lost(&mut self, record: &mut R);
     /// Mark the MPDU of a frame [`Delivery::Kept`] for its next send: its
-    /// Retry bit set (IEEE Std 802.11-2020, 9.2.4.1.6), in `mpdu`, its
+    /// Retry bit set (IEEE Std 802.11-2024, 9.2.4.1.6), in `mpdu`, its
     /// bytes, of the length it was laid with, which stays.
     fn retry(&mut self, record: &R, mpdu: &mut [u8]);
 }

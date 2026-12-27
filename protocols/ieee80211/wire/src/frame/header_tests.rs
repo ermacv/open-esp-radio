@@ -287,7 +287,7 @@ fn another_protocol_version_has_no_address_layout() {
 
 #[test]
 fn every_control_subtype_has_a_known_or_refused_layout() {
-    // The layouts of IEEE Std 802.11-2020, 9.3.1, written out independently
+    // The layouts of IEEE Std 802.11-2024, 9.3.1, written out independently
     // of `control_layout`: Some(true) RA and TA, Some(false) RA alone, None
     // not interpreted.
     const EXPECTED: [(u8, Option<bool>); 16] = [

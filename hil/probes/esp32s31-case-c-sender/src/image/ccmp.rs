@@ -5,7 +5,7 @@
 //!
 //! Each frame is sealed here in software by the protocol layer's own CCMP
 //! (`CcmpAssociation`, SPP not negotiated: the A-MSDU Present bit masked
-//! out of the AAD, IEEE 802.11-2020 12.5.3.3.3), as an access point that
+//! out of the AAD, IEEE 802.11-2024 12.5.2.3.3), as an access point that
 //! follows the standard does; the MAC sends it as it is, no hardware key
 //! selected. First [`HELLO`] unprotected frames give the receiver this
 //! board's address for its key. The rounds draw their order as case C's do;

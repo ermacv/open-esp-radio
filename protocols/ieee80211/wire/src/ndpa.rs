@@ -56,7 +56,7 @@ pub enum HeCompressedBeamformingReportError {
 /// `(mpdu.len() - 17) / 4`.
 /// An HE NDP Announcement: its header's fields and its STA Info fields.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.19 (VHT/HE NDP Announcement frame
+/// SOURCE: IEEE Std 802.11-2024, 9.3.1.19 (VHT/HE NDP Announcement frame
 /// format): Frame Control, Duration, RA, TA, Sounding Dialog Token, then
 /// the STA Info fields.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -409,7 +409,7 @@ impl<'a> HeCompressedBeamformingReport<'a> {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.19 (NDP Announcement frame).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.19 (NDP Announcement frame).
     pub struct NdpaStationFields[4] (little) {
         pub association_id, with_association_id: u16 = 0..11;
         pub resource_unit_start_index, with_resource_unit_start_index: u8 = 11..18;
@@ -421,14 +421,14 @@ oer_portable_values_wire::bitfield! {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.19 (Sounding Dialog Token field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.19 (Sounding Dialog Token field).
     pub struct NdpaToken[1] (little) {
         pub he, with_he: bool = 1..2;
         pub token, with_token: u8 = 2..8;
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.1.64 (HE MIMO Control field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.62 (HE MIMO Control field).
     pub struct MimoControlFields[5] (little) {
         pub columns, with_columns: u8 = 0..3;
         pub rows, with_rows: u8 = 3..6;

@@ -1,4 +1,4 @@
-//! Timing Synchronization Function time on air (IEEE 802.11-2020 11.1.3):
+//! Timing Synchronization Function time on air (IEEE 802.11-2024 11.1.3):
 //! the clock domain of a BSS's TSF, the Timestamp field beacons and probe
 //! responses carry, and the time unit beacon intervals and timeouts count in.
 
@@ -7,7 +7,7 @@ use core::num::{NonZeroU16, NonZeroU64};
 use oer_portable_time_values::{DomainDuration, DomainInstant, NonZeroDomainDuration};
 
 /// The clock domain of IEEE 802.11 Timing Synchronization Functions:
-/// microseconds of a BSS's TSF (IEEE Std 802.11-2020 11.1.3), the protocol
+/// microseconds of a BSS's TSF (IEEE Std 802.11-2024 11.1.3), the protocol
 /// time beacons carry and target beacon transmission times, DTIMs and TWT
 /// service periods are scheduled in.
 pub enum Ieee80211Tsf {}
@@ -20,12 +20,12 @@ pub type TsfDuration = DomainDuration<Ieee80211Tsf>;
 
 /// One time unit (TU) in microseconds.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 3.1 (definition of "time unit (TU)":
+/// SOURCE: IEEE Std 802.11-2024, 3.1 (definition of "time unit (TU)":
 /// 1024 µs).
 const MICROS_PER_TIME_UNIT: u64 = 1024;
 
 /// A count of time units (TU, 1024 µs) in a 16-bit field: a Beacon Interval
-/// (IEEE Std 802.11-2020 9.4.1.3) or a Block Ack Timeout Value (9.4.1.14).
+/// (IEEE Std 802.11-2024 9.4.1.3) or a Block Ack Timeout Value (9.4.1.14).
 /// The field says how long, not on which clock: its reader names the
 /// domain of the span it takes ([`Self::span`]).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -58,7 +58,7 @@ impl TimeUnits {
 }
 
 /// The interval between an access point's target beacon transmission times:
-/// at least one time unit (IEEE Std 802.11-2020, 9.4.1.3 and 11.1.3.2).
+/// at least one time unit (IEEE Std 802.11-2024, 9.4.1.3 and 11.1.3.2).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BeaconInterval(NonZeroU16);
 
@@ -110,7 +110,7 @@ const MICROS: NonZeroU64 = match NonZeroU64::new(MICROS_PER_TIME_UNIT) {
 };
 
 /// A count of time units in the 32-bit Timeout Interval Value of an
-/// association comeback time (IEEE Std 802.11-2020 9.4.2.48, Timeout
+/// association comeback time (IEEE Std 802.11-2024 9.4.2.47, Timeout
 /// Interval Type 3): how long the access point asks the station to wait.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ComebackTime(u32);
@@ -144,7 +144,7 @@ impl ComebackTime {
 pub const TIMESTAMP_LEN: usize = 8;
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.10 (Timestamp field): the
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.10 (Timestamp field): the
     /// sender's TSF timer in microseconds when the frame's first data
     /// symbol reached the antenna.
     pub struct TimestampField[8] (little) {

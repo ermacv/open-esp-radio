@@ -166,7 +166,7 @@ pub enum ApManagementRequest<'a> {
         ht_capabilities: Option<HtPeerCapabilities>,
         /// The shortest DSSS preamble the peer receives: short when its
         /// Capability Information sets Short Preamble (IEEE Std
-        /// 802.11-2020, 9.4.1.4).
+        /// 802.11-2024, 9.4.1.4).
         preamble: DsssPreamble,
     },
     Disassociation {
@@ -189,7 +189,7 @@ pub enum ApManagementRequest<'a> {
 }
 
 /// Which request asked for an association, which its response's subtype
-/// repeats (IEEE Std 802.11-2020, 9.3.3.5 to 9.3.3.8).
+/// repeats (IEEE Std 802.11-2024, 9.3.3.5 to 9.3.3.8).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApAssociationKind {
     Association,
@@ -240,8 +240,8 @@ pub enum ApAssociationRefusal {
     /// With this status, which is not success.
     Status(StatusCode),
     /// For now, status 30: the station asks again after this time (IEEE Std
-    /// 802.11-2020, 11.3.5.3, and the association comeback time of
-    /// 9.4.2.48).
+    /// 802.11-2024, 11.3.5.3, and the association comeback time of
+    /// 9.4.2.47).
     ComeBack(crate::tsf::ComebackTime),
 }
 
@@ -250,9 +250,9 @@ pub enum ApAssociationRefusal {
 pub struct ApAssociationSecurityObservation<'a> {
     /// The request's Capability Information field.
     pub capability: crate::management::CapabilityInformation,
-    /// The RSN element (IEEE Std 802.11-2020, 9.4.2.24).
+    /// The RSN element (IEEE Std 802.11-2024, 9.4.2.23).
     pub rsn_ie: crate::scan::ElementOccurrence<'a>,
-    /// The RSN Extension element (IEEE Std 802.11-2020, 9.4.2.241).
+    /// The RSN Extension element (IEEE Std 802.11-2024, 9.4.2.240).
     pub rsnxe: crate::scan::ElementOccurrence<'a>,
     /// A legacy WPA vendor IE (00:50:f2:01). It is never an acceptable
     /// substitute for RSN and makes a mixed request invalid.
@@ -402,7 +402,7 @@ pub fn parse_ap_management_request<'a>(
                 crate::management::ListenIntervalField::from_bytes(reader.read().ok()?).interval();
             if kind == ApAssociationKind::Reassociation {
                 // The access point the client is associated with now, which
-                // no decision reads (IEEE Std 802.11-2020, 9.3.3.7).
+                // no decision reads (IEEE Std 802.11-2024, 9.3.3.7).
                 let _current: [u8; 6] = reader.read().ok()?;
             }
             let information_elements = reader.remaining();
@@ -742,9 +742,9 @@ impl ApAssociationResponse<'_> {
     /// the beacon and the Probe Response alone. The Extended Capabilities say that the access point
     /// announces extended channel switches (11.9.1).
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
-    /// specified), 9.3.3.6, Table 9-35 (Association Response) and 9.3.3.8,
-    /// Table 9-37 (Reassociation Response), which order these elements alike.
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.3.1 (elements go in the order
+    /// specified), 9.3.3.6, Table 9-65 (Association Response) and 9.3.3.8,
+    /// Table 9-67 (Reassociation Response), which order these elements alike.
     /// SOURCE(esp32s31): `libnet80211[ieee80211_output.o]::ieee80211_assoc_resp_construct`
     /// at esp32-wifi-lib revision `66c5b501748947811e5d6d33f4c70ab3e05944ff`:
     /// it writes the ERP element at `+0x1c0`, after the Extended Supported
@@ -773,7 +773,7 @@ impl ApAssociationResponse<'_> {
             self.sequence,
         );
         // The AID field: the association ID with both marker bits set, or
-        // zero when the association is refused (IEEE Std 802.11-2020,
+        // zero when the association is refused (IEEE Std 802.11-2024,
         // 9.4.1.8).
         let (status, association_id) = match self.answer {
             ApAssociationAnswer::Accepted(id) => (StatusCode::SUCCESS, id.field()),
@@ -857,13 +857,13 @@ pub fn write_ap_peer_disconnect<const N: usize>(
     .fit(output)
 }
 
-/// Association Response, management subtype 1 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
+/// Association Response, management subtype 1 (IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1).
 const ASSOCIATION_RESPONSE_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0x10, 0x00]);
-/// Reassociation Response, management subtype 3 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
+/// Reassociation Response, management subtype 3 (IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1).
 const REASSOCIATION_RESPONSE_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0x30, 0x00]);
-/// Authentication, management subtype 11 (IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1).
+/// Authentication, management subtype 11 (IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1).
 const AUTHENTICATION_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0xb0, 0x00]);
 
@@ -885,7 +885,7 @@ fn management_header(
     frame
 }
 
-/// A PS-Poll: a client that sleeps asks for one frame (IEEE Std 802.11-2020,
+/// A PS-Poll: a client that sleeps asks for one frame (IEEE Std 802.11-2024,
 /// 9.3.1.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PsPoll {

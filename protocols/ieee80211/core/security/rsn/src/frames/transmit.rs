@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_wire::eapol::{
 };
 
 /// The Key Length field these EAPOL-Key frames carry: `RSN_GTK_LEN`
-/// octets (IEEE Std 802.11-2020, 12.7.2).
+/// octets (IEEE Std 802.11-2024, 12.7.2).
 const GTK_KEY_LENGTH: u16 = 16;
 const _: () = {
     if GTK_KEY_LENGTH as usize != RSN_GTK_LEN {
@@ -38,7 +38,7 @@ const STATION_VERSION: EapolProtocolVersion = EapolProtocolVersion::V2001;
 
 /// The Secure bit of a Message 2: its Message 1's.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.6.3 (Message 2 repeats Message 1's) and
+/// SOURCE: IEEE Std 802.11-2024, 12.7.6.3 (Message 2 repeats Message 1's) and
 /// 12.7.2, field b), 7) (it is set once the first key exchange is complete, so
 /// an authenticator that renews a key may set it in Message 1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

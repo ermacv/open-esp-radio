@@ -791,8 +791,8 @@ fn he_peer() -> HePeer {
     he_peer_of([0xfd, 0xff])
 }
 
-/// The same peer with `map` as its Rx and its Tx HE-MCS Map (IEEE Std 802.11ax-2021,
-/// 9.4.2.248.4).
+/// The same peer with `map` as its Rx and its Tx HE-MCS Map (IEEE Std 802.11-2024,
+/// 9.4.2.247.4).
 fn he_peer_of(map: [u8; 2]) -> HePeer {
     use oer_protocols_ieee80211_wire::he::{parse_he_capabilities, parse_he_peer_state};
     let capability = [

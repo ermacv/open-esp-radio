@@ -1,5 +1,5 @@
 //! A client that sleeps: nothing goes to it from the frame that says so on, one MSDU goes a
-//! PS-Poll, and all of it as it listens again (IEEE Std 802.11-2020, 11.2.3.6). What the ring
+//! PS-Poll, and all of it as it listens again (IEEE Std 802.11-2024, 11.2.3.6). What the ring
 //! hears is the test's one way to say how the client is.
 
 use super::receive::{meta, ps_poll, uplink};

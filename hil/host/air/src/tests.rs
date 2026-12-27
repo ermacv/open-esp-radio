@@ -391,7 +391,7 @@ fn an_he_rate_reads_where_the_header_knows_it() {
         octets.extend(word.to_le_bytes());
     }
     let rate = radiotap::read(&octets).unwrap().rate.unwrap();
-    // IEEE Std 802.11ax-2021, Table 27-62: MCS 9 over 242 tones, one stream, 1.6 us.
+    // IEEE Std 802.11-2024, Table 27-86: MCS 9 over 242 tones, one stream, 1.6 us.
     assert_eq!(rate.nominal_kbps(), 108_333);
     // Its MCS is not said to be known.
     octets[8] = 0;

@@ -469,7 +469,7 @@ run (`Station::restart`). The installation's retirement waits for the block as
 for every buffer: behind the last run `StationPermits::returns` makes the command that gives it back to the port, and what is
 left of the permits by that one's end (`StationLeft`) is put together with the lane again.
 
-GTK wire IDs include zero. IEEE 802.11-2020, 12.7.2 (EAPOL-Key frames),
+GTK wire IDs include zero. IEEE 802.11-2024, 12.7.2 (EAPOL-Key frames),
 defines the GTK KDE's two-bit KeyID. Frame addressing distinguishes PTK
 and GTK. The pinned
 [ESP-IDF parser](https://github.com/espressif/esp-idf/blob/4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d/components/wpa_supplicant/src/rsn_supp/wpa.c#L1064)
@@ -538,7 +538,7 @@ second four-way handshake (`Rekey::Renewal`). The order differs from the first
 one's: Messages 2 and 4 go under the key in use, and Message 4 brings the new key, which the engine
 puts in the place of the installed one as that is delivered (`Then::Keys`), since the access point
 changes its own key at Message 4 (IEEE Std
-802.11-2020, 12.7.6.4, e) to g), and 12.7.6.5). The group key comes with it, and one
+802.11-2024, 12.7.6.4, e) to g), and 12.7.6.5). The group key comes with it, and one
 the station has already is not installed again.
 
 - A Message 1 is taken under the pairwise key alone, in a frame to the station's own
@@ -553,7 +553,7 @@ the station has already is not installed again.
 - A Message 3 with other elements than the access point's beacon ends the
   connection with a Deauthentication.
 - What reaches the station under the new key before it is installed is lost: both
-  sides use Key ID 0 (12.6.21).
+  sides use Key ID 0 (12.6.19).
 
 The station keeps the association's PMK for this (`ConnectedRsn::pmk`) and asks
 for no renewal itself.

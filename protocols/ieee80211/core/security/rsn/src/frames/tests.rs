@@ -89,7 +89,7 @@ fn kde(selector: [u8; 4], octets: usize) -> std::vec::Vec<u8> {
 }
 
 /// What a station meets in Key Data and does not understand: the BIGTK KDE of an access point
-/// with beacon protection (IEEE Std 802.11-2020, 12.7.2, Table 12-9), a KDE of a Data Type that
+/// with beacon protection (IEEE Std 802.11-2024, 12.7.2, Table 12-10), a KDE of a Data Type that
 /// is reserved, the Wi-Fi Alliance's Transition Disable KDE (WPA3 Specification 4.0, 9.3,
 /// Table 5), another vendor's element, and an element no edition named.
 fn not_understood() -> [std::vec::Vec<u8>; 5] {
@@ -110,7 +110,7 @@ fn elements(body: &[u8]) -> std::vec::Vec<std::vec::Vec<u8>> {
 }
 
 /// A station passes over what it does not understand, wherever that stands (IEEE Std
-/// 802.11-2020, 12.7.2), in Message 3 and in Group Message 1, and refuses what it has to all the
+/// 802.11-2024, 12.7.2), in Message 3 and in Group Message 1, and refuses what it has to all the
 /// same.
 #[test]
 fn key_data_that_is_not_understood_is_passed_over() {

@@ -302,7 +302,7 @@ pub struct SaeCommit {
 }
 
 /// One of the two random numbers of a commit, `rand` or `mask` (IEEE Std
-/// 802.11-2020, 12.4.5.3), owned until the commit takes it: erased on drop.
+/// 802.11-2024, 12.4.5.3), owned until the commit takes it: erased on drop.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct SaeCommitSecret(pub [u8; SAE_PRIME_LEN]);
 

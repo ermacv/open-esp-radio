@@ -6,7 +6,7 @@ use oer_portable_values_wire::octet_code;
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An Action frame's category: any octet, some of them named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.11 (Action field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.11 (Action field).
     ActionCategory {
         /// Spectrum Management.
         SPECTRUM_MANAGEMENT = 0,
@@ -44,7 +44,7 @@ impl ActionCategory {
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the Spectrum Management category.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.2 (Spectrum Management Action frame
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.2 (Spectrum Management Action frame
     /// details).
     SpectrumManagementAction {
         /// Channel Switch Announcement.
@@ -55,7 +55,7 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the Block Ack category.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.4.1 (Block Ack Action field values).
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.4.1 (Block Ack Action field values).
     BlockAckActionCode {
         /// ADDBA Request.
         ADDBA_REQUEST = 0,
@@ -69,7 +69,7 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the Public category.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.7.1 (Public Action frames).
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.7.1 (Public Action frames).
     PublicAction {
         /// Extended Channel Switch Announcement.
         EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT = 4,
@@ -83,7 +83,7 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
 octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the SA Query category.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.9.1 (SA Query Action field
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.9.1 (SA Query Action field
     /// values).
     SaQueryAction {
         /// SA Query Request.

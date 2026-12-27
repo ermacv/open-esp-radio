@@ -124,7 +124,7 @@ impl FormatWidths {
     /// and 80 MHz together, so 40 MHz alone has no encoding, and a set
     /// naming no band has no element.
     ///
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3; see
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.3; see
     /// [`HeChannelWidthSet`].
     pub const fn he_channel_width_set(self, bands: Set<Band>) -> Option<HeChannelWidthSet> {
         let wide = self.he.includes(Width::Mhz40.set());
@@ -247,7 +247,7 @@ pub struct LowerMacCapabilities {
     /// Whether the backend delivers a received MPDU carrying an A-MSDU
     /// inside an A-MPDU of a receive Block Ack agreement. Only then does
     /// the recipient grant an originator's request for A-MSDUs in the
-    /// agreement (IEEE Std 802.11-2020 9.4.1.13, A-MSDU Supported).
+    /// agreement (IEEE Std 802.11-2024 9.4.1.13, A-MSDU Supported).
     pub rx_amsdu_in_ampdu: bool,
     /// Largest AIFSN an EDCA record may carry.
     pub edca_max_aifsn: U8<4>,

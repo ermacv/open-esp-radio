@@ -204,7 +204,7 @@ impl EtherType {
     /// RSN 4-way and group key handshakes.
     ///
     /// SOURCE: IEEE Std 802.1X-2020, 11.1.4 (PAE EtherType); IEEE Std
-    /// 802.11-2020, 12.7.2 (EAPOL-Key frames).
+    /// 802.11-2024, 12.7.2 (EAPOL-Key frames).
     pub const EAPOL: Self = Self(0x888e);
     /// WLAN Authentication and Privacy Infrastructure.
     ///

@@ -344,7 +344,7 @@ fn every_const_rate_and_symbol_fraction_matches_the_standard_formula() {
         }
     }
 
-    // N_SD, N_BPSCS and coding fractions of 802.11ax-2021 27.5.1.
+    // N_SD, N_BPSCS and coding fractions of 802.11-2024 27.5.1.
     let modulation = [
         (1, 1, 2),
         (2, 1, 2),

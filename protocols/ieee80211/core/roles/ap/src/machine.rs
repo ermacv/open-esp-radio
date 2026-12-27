@@ -136,11 +136,11 @@ const EAPOL_CAPACITY: usize = 256;
 /// block of its frames holds.
 pub const AP_FRAME_CAPACITY: usize = {
     /// The IEEE 802.1X header and the EAPOL-Key fields before the Key Data
-    /// (IEEE Std 802.11-2020, 12.7.2, with a 16-octet MIC).
+    /// (IEEE Std 802.11-2024, 12.7.2, with a 16-octet MIC).
     const EAPOL_KEY_LEN: usize = 99;
     /// The octets the key wrap adds (RFC 3394).
     const WRAP_LEN: usize = 8;
-    /// What the key data is padded to (IEEE Std 802.11-2020, 12.7.2).
+    /// What the key data is padded to (IEEE Std 802.11-2024, 12.7.2).
     const PADDING: usize = 8;
     if RSNE_CAPACITY + RSNXE_CAPACITY + GTK_KDE_LEN + IGTK_KDE_LEN + PADDING
         > RSN_PLAIN_KEY_DATA_CAPACITY
@@ -1985,7 +1985,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
             .and_then(|admitted| {
                 let facts = facts.ok_or(StatusCode::DENIED_RATES)?;
                 if facts.sleeps > policy.sleep {
-                    // SOURCE: IEEE Std 802.11-2020, 9.4.1.6: the interval says for how long the
+                    // SOURCE: IEEE Std 802.11-2024, 9.4.1.6: the interval says for how long the
                     // access point keeps the client's frames, and it cannot answer a shorter one.
                     return Err(StatusCode::DENIED_LISTEN_INTERVAL_TOO_LARGE);
                 }

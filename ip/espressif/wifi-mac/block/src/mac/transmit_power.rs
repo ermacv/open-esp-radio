@@ -41,7 +41,7 @@ impl TxPowerIndex {
 
 /// A resource unit of a 20 MHz PPDU that the MAC answers a Trigger on, by the
 /// RU Allocation subfield of the Trigger frame's User Info (IEEE Std
-/// 802.11ax-2021, 9.3.1.22.1). Each has its own power.
+/// 802.11-2024, 9.3.1.22.1). Each has its own power.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PartialRu {
     /// A 26-tone RU, encodings 0 to 8.

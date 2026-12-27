@@ -855,7 +855,7 @@ fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
         link_color(PhyFormat::He, &[&HE_CAPABILITY, &operation]),
         BssColor::new(5).unwrap()
     );
-    // The BSS Color Disabled subfield (IEEE 802.11ax-2021, 9.4.2.249).
+    // The BSS Color Disabled subfield (IEEE 802.11-2024, 9.4.2.248).
     operation[6] = 0x80 | 5;
     assert_eq!(
         link_color(PhyFormat::He, &[&HE_CAPABILITY, &operation]),

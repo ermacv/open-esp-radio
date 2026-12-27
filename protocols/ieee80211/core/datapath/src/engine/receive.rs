@@ -194,7 +194,7 @@ pub enum RxRefusal {
     /// Verified under a key that has left its place since, removed or replaced: the
     /// frame ran, or lay in the ring, as the key was written. Its packet number is of
     /// that key's counters and of no other's: a receiver keeps a set of replay counters
-    /// for each PTKSA and each GTKSA (IEEE Std 802.11-2020, 12.5.3.4.4, a). Counted
+    /// for each PTKSA and each GTKSA (IEEE Std 802.11-2024, 12.5.2.4.4, a). Counted
     /// under the present key it would bar every frame of it with a lower number. So is one that the
     /// reorder held as the key was removed.
     EarlierKey,
@@ -1388,7 +1388,7 @@ fn agreement_lane<I: InterfaceRole, const COUNT: usize>(
 
 /// How a whole data frame of `peer`, of `age`, arrives at the agreement that
 /// would order it: an individually addressed QoS frame's (IEEE Std
-/// 802.11-2020, 10.25.6).
+/// 802.11-2024, 10.25.6).
 fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
@@ -1589,7 +1589,7 @@ const fn fragment(header: &RxHeader) -> bool {
 
 /// Take a fragment of `sender`, which passed the look, and join it to its
 /// MSDU: the MSDU when this was its last. Only an individually addressed
-/// MSDU comes in fragments, and no A-MSDU does (IEEE Std 802.11-2020, 10.4
+/// MSDU comes in fragments, and no A-MSDU does (IEEE Std 802.11-2024, 10.4
 /// and 10.11); a TID that an agreement orders (`ordered`) has none.
 fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
@@ -1643,7 +1643,7 @@ fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 
 /// Whether a data frame is this interface's own group frame, which its
 /// access point sent to the whole BSS, the interface with it (IEEE Std
-/// 802.11-2020, 10.3.6). An A-MSDU's Address 3 names no source.
+/// 802.11-2024, 10.3.6). An A-MSDU's Address 3 names no source.
 fn returned(header: &RxHeader, own: Eui48) -> bool {
     header.control.ds() == 2
         && !individual(header)
@@ -1694,7 +1694,7 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 /// nothing: its age, when it was not. What this refuses, [`accept`] would refuse too, a frontier
 /// only rising while its key lives; refused here it never moves the window
 /// of an agreement, whose Sequence Number is not authenticated (IEEE Std
-/// 802.11-2020, 12.5.3.3.3).
+/// 802.11-2024, 12.5.2.3.3).
 ///
 /// DEPARTURE: IEEE Std 802.11-2024, 10.3.2.14.3, table 10-6 (RC9 and RR4), keeps the frames of a
 /// block ack agreement out of the filter of duplicates. Ours has them too. It catches two repeats
@@ -1814,7 +1814,7 @@ fn payload_of<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
 }
 
 /// How a data frame is addressed, from its DS bits: from the DS to a
-/// station, or to the DS from a client (IEEE Std 802.11-2020, 9.2.4.1.4).
+/// station, or to the DS from a client (IEEE Std 802.11-2024, 9.2.4.1.4).
 const fn role_of(header: &RxHeader) -> DataInterfaceRole {
     match header.control.ds() {
         2 => DataInterfaceRole::Station,

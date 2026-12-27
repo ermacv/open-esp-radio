@@ -1,4 +1,4 @@
-//! IEEE 802.11 sequence numbers (IEEE 802.11-2020 9.2.4.4.2): the checked
+//! IEEE 802.11 sequence numbers (IEEE 802.11-2024 9.2.4.4.3): the checked
 //! value of the Sequence Number subfield.
 //!
 //! Every constructor yields a twelve-bit value, so frame builders need no
@@ -43,7 +43,7 @@ impl SequenceNumber {
 
     /// The number `increment` numbers after this one.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (sequence numbers are
+    /// SOURCE: IEEE Std 802.11-2024, 10.3.2.14.2 (sequence numbers are
     /// assigned modulo 4096).
     #[must_use]
     pub const fn wrapping_add(self, increment: u16) -> Self {
@@ -60,7 +60,7 @@ impl SequenceNumber {
     /// The count of increments from this number forward to `later`, in
     /// `0..4096`.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 10.25.1 (a block ack's arithmetic is
+    /// SOURCE: IEEE Std 802.11-2024, 10.25.1 (a block ack's arithmetic is
     /// modulo 4096).
     pub const fn forward_distance(self, later: Self) -> u16 {
         Self::residue(later.get().wrapping_sub(self.get())).get()
@@ -87,7 +87,7 @@ impl From<SequenceNumber> for u16 {
 oer_portable_values_wire::bitfield! {
     /// A sixteen-bit count and its low twelve bits: its residue modulo the
     /// 4096 sequence numbers.
-    /// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (sequence numbers modulo
+    /// SOURCE: IEEE Std 802.11-2024, 10.3.2.14.2 (sequence numbers modulo
     /// 4096).
     struct Residue[2] (little) {
         count, with_count: {u16} = 0..16, view;
@@ -96,7 +96,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.4 (Sequence Control field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.4 (Sequence Control field).
     pub struct SequenceControl[2] (little) {
         pub fragment, with_fragment: u8 = 0..4;
         pub sequence, with_sequence: (u16) = 4..16;

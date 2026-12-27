@@ -481,8 +481,8 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// for a set that contradicts itself (an ECWmin above its ECWmax, as
     /// received) and for an AIFSN or a TXOP limit past `K`'s.
     ///
-    /// The element's field holds exponents up to 15 (IEEE Std 802.11-2020,
-    /// 9.4.2.28) and the backoff's field of the hardware may hold no such
+    /// The element's field holds exponents up to 15 (IEEE Std 802.11-2024,
+    /// 9.4.2.27) and the backoff's field of the hardware may hold no such
     /// count. Refusing the set would refuse the access point. Limited, the
     /// station backs off less than the access point asked, and only after
     /// failures widened its window to the limit, or from the start where
@@ -491,7 +491,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// An AIFSN of 0 or 1 would have the station contend a slot or two before
     /// any other may. Two is the least there is for one.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.28 (EDCA Parameter Set element:
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.27 (EDCA Parameter Set element:
     /// the least AIFSN) and 10.23.2.4 (of a non-AP STA); Wi-Fi Alliance WMM
     /// Specification 1.2.0, 2.2.2.
     pub const fn received(received: WmmParameterSet) -> Option<Self> {

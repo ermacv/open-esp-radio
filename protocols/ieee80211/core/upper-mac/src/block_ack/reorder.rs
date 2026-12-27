@@ -1,6 +1,6 @@
 //! The receive reorder buffer of one Block Ack agreement.
 //!
-//! IEEE Std 802.11-2020 10.25.6 makes the recipient of a Block Ack
+//! IEEE Std 802.11-2024 10.25.6 makes the recipient of a Block Ack
 //! agreement release MSDUs to the upper layer in sequence order. Reordering
 //! is software above the lower-MAC port. [`RxReorderBuffer`] is that software: it
 //! holds the window of one agreement and decides which buffered MPDUs a
@@ -231,7 +231,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         Passage::AtOnce
     }
 
-    /// Admit one received MPDU (IEEE Std 802.11-2020 10.25.6.4). Nothing changes
+    /// Admit one received MPDU (IEEE Std 802.11-2024 10.25.6.4). Nothing changes
     /// until it is taken ([`AdmittedMpdu::take`]).
     ///
     /// # Errors
@@ -286,7 +286,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// SOURCE(esp32s31): `libnet80211.a::ieee80211_process_bar_info` ignores those two
     /// cases and otherwise calls `libnet80211[ieee80211_ht.o]::ampdu_dispatch_upto(ni, rx, ssn)`.
     /// The contiguous release after the move is the recipient behaviour of
-    /// IEEE Std 802.11-2020 10.25.6.6.
+    /// IEEE Std 802.11-2024 10.25.6.6.
     pub fn move_window_to(
         &mut self,
         starting_sequence: SequenceNumber,

@@ -112,7 +112,7 @@ impl ProbeRequest<'_> {
 
 /// The MAC header of a management frame without HT Control.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.3.1, Figure 9-74 (Management frame
+/// SOURCE: IEEE Std 802.11-2024, 9.3.3.1, Figure 9-128 (Management frame
 /// format: Frame Control, Duration, Address 1, Address 2, Address 3 and
 /// Sequence Control).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -191,7 +191,7 @@ impl ManagementHeader {
 
 /// The identifier an access point gives an association, 1 to 2007.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.8 (AID field).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.8 (AID field).
 ///
 /// A number is no identifier until it is checked:
 ///
@@ -260,7 +260,7 @@ impl AssociationId {
 /// octet. What zero means, and how a sequence of tokens goes, is the
 /// action's.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.12 (Dialog Token field).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.12 (Dialog Token field).
 ///
 /// A number is no token until it is named one:
 ///
@@ -296,7 +296,7 @@ impl DialogToken {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.4 (Capability Information field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.4 (Capability Information field).
     pub struct CapabilityInformation[2] (little) {
         pub ess, with_ess: bool = 0..1;
         pub ibss, with_ibss: bool = 1..2;
@@ -317,7 +317,7 @@ oer_portable_values_wire::bitfield! {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.8 (AID field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.8 (AID field).
     pub struct AidField[2] (little) {
         pub aid, with_aid: (u16) = 0..14;
         pub marker, with_marker: (u8) = 14..16;
@@ -326,8 +326,8 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// The fixed fields of an Authentication frame's body.
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.11 (Authentication frame format,
-    /// Table 9-40): Authentication algorithm number (9.4.1.1),
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.3.11 (Authentication frame format,
+    /// Table 9-70): Authentication algorithm number (9.4.1.1),
     /// Authentication transaction sequence number (9.4.1.2), Status code
     /// (9.4.1.9).
     pub struct AuthenticationFields[6] (little) {
@@ -368,7 +368,7 @@ impl AuthenticationFields {
 
 /// An authentication algorithm: any number, some of them named.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.1 (Authentication Algorithm Number
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.1 (Authentication Algorithm Number
 /// field).
 ///
 /// A number is no algorithm until it is named one:
@@ -401,8 +401,8 @@ impl AuthenticationAlgorithm {
 /// The place of an Authentication frame in its exchange. What a place is
 /// named, the algorithm says.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.2 (Authentication Transaction
-/// Sequence Number field); Table 9-41 (Presence of fields and elements in
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.2 (Authentication Transaction
+/// Sequence Number field); Table 9-71 (Presence of fields and elements in
 /// Authentication frames).
 ///
 /// A number is no place until it is named one:
@@ -437,13 +437,13 @@ impl AuthenticationTransaction {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.9 (Status Code field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.9 (Status Code field).
     pub struct StatusCodeField[2] (little) {
         number, with_number: {u16} = 0..16;
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.7 (Reason Code field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.7 (Reason Code field).
     pub struct ReasonCodeField[2] (little) {
         number, with_number: {u16} = 0..16;
     }
@@ -473,7 +473,7 @@ impl ReasonCodeField {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.3 (Beacon Interval field), in
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.3 (Beacon Interval field), in
     /// time units.
     pub struct BeaconIntervalField[2] (little) {
         pub time_units, with_time_units: {u16} = 0..16;
@@ -492,7 +492,7 @@ impl BeaconIntervalField {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.6 (Listen Interval field), in
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.6 (Listen Interval field), in
     /// beacon intervals.
     pub struct ListenIntervalField[2] (little) {
         pub intervals, with_intervals: {u16} = 0..16;
@@ -514,7 +514,7 @@ impl ListenIntervalField {
 /// How often a station in power save wakes to listen to beacons, in beacon
 /// intervals: a count of beacons, not a time.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.6 (Listen Interval field).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.6 (Listen Interval field).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ListenInterval(u16);
 
@@ -532,7 +532,7 @@ impl ListenInterval {
 
 oer_portable_values_wire::bitfield! {
     /// A Timeout Interval element's Timeout Interval Value.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.48 (Timeout Interval element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.47 (Timeout Interval element).
     pub struct TimeoutIntervalValue[4] (little) {
         pub value, with_value: {u32} = 0..32;
     }
@@ -540,7 +540,7 @@ oer_portable_values_wire::bitfield! {
 
 /// The Timeout Interval Type of an association comeback time.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.48 (Timeout Interval element).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.47 (Timeout Interval element).
 pub(crate) const TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK: u8 = 3;
 
 /// The octets of a Timeout Interval element.
@@ -565,16 +565,16 @@ pub(crate) fn association_comeback_element(
 }
 oer_portable_values_wire::bitfield! {
     /// The PMKID Count of an RSN element's PMKID List.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.1 (RSNE: general, Figure
-    /// 9-288).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.23.1 (RSNE: general, Figure
+    /// 9-367).
     pub struct PmkidCount[2] (little) {
         pub count, with_count: {u16} = 0..16;
     }
 }
 oer_portable_values_wire::bitfield! {
     /// An element's header: its Element ID and Length.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.1 (Elements: general, Figure
-    /// 9-144).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.1 (Elements: general, Figure
+    /// 9-208).
     pub struct ElementHeader[2] (little) {
         pub id, with_id: {u8} = 0..8;
         pub length, with_length: {u8} = 8..16;

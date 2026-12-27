@@ -284,7 +284,7 @@ fn message_2_repeats_the_secure_bit_of_message_1() {
 }
 
 /// An authentic Message 3 whose elements are not the access point's ends the
-/// association (IEEE Std 802.11-2020, 12.7.6.4, a)).
+/// association (IEEE Std 802.11-2024, 12.7.6.4, a)).
 #[test]
 fn a_renewal_with_other_elements_ends() {
     let (mut connected, _, _) = completed_connected();

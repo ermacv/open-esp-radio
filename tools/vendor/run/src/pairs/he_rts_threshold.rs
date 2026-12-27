@@ -324,7 +324,7 @@ fn octets(bits: u32, symbols: u32) -> Option<u32> {
 ///   18.3.2.4) and his times of the BlockAck lack;
 /// - **1 us**, so that an exchange as long as the threshold does not fit: the clause protects one
 ///   "greater than or equal" (26.2.1), and his rounding down lets it go;
-/// - **the packet extension** up to 16 us: ours is the bound of any peer's (802.11ax-2021, 27.3.13).
+/// - **the packet extension** up to 16 us: ours is the bound of any peer's (802.11-2024, 27.3.13).
 ///
 /// And ours keeps no result in a half-word. The owner's word for the rule by time, 2026-12-26.
 ///

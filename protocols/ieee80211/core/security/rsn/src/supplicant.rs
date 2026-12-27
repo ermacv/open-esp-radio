@@ -300,7 +300,7 @@ pub enum RsnConnectedSupplicantError<S> {
     Renewal(RsnStateError),
     /// A renewal's Message 3 is the authenticator's and gives no usable keys:
     /// the association ends.
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, a) (elements that differ).
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.6.4, a) (elements that differ).
     RenewalEnded(RsnStaEnd<S>),
 }
 
@@ -426,7 +426,7 @@ pub enum RsnConnectedMessage3<const N: usize> {
 
 /// What the Message 3 that a handshake ended with fixes for each that comes again: a frame
 /// with other fields is refused before its MIC is computed. All of it goes in clear in every
-/// EAPOL-Key frame (IEEE Std 802.11-2020, 12.7.2), so erasing it guards nothing.
+/// EAPOL-Key frame (IEEE Std 802.11-2024, 12.7.2), so erasing it guards nothing.
 #[derive(Clone, Copy)]
 struct RsnCompletedMessage3 {
     protocol_version: oer_protocols_ieee80211_wire::eapol::EapolProtocolVersion,
@@ -501,7 +501,7 @@ enum Renewal {
 /// the key in use, and the keys are installed after it: the authenticator
 /// changes its own at Message 4.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.6.4, e) to g) (the supplicant sends
+/// SOURCE: IEEE Std 802.11-2024, 12.7.6.4, e) to g) (the supplicant sends
 /// Message 4 and then sets the keys), and 12.7.6.5 (the authenticator).
 #[must_use = "send its Message 4, then install its keys"]
 pub struct RsnPairwiseRenewal {
@@ -717,7 +717,7 @@ impl RsnConnectedSupplicant {
     /// installed. The replay frontier is this message from here on: an older
     /// one that still waits is stale, and so is this one again.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, field d) (Key Replay Counter:
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.2, field d) (Key Replay Counter:
     /// the supplicant's is not updated until the MIC is found valid), and
     /// 12.7.6.4 (the steps on Message 3 update its last-seen value). A message
     /// whose key data gives no keys does not move the frontier here: it may

@@ -2,8 +2,8 @@
 //! later: frames to the group and to a client that listens, chains that end, DTIM
 //! beacons at any moment, and a client that sleeps, wakes, polls and leaves.
 //!
-//! What may go is kept here apart from the engine, by the words of IEEE Std 802.11-2020, 11.2.3.6,
-//! e) and f), and 11.2.3.7, e):
+//! What may go is kept here apart from the engine, by the words of IEEE Std 802.11-2024, 11.2.3.6,
+//! f) and g), and 11.2.3.7, e):
 //!
 //! - `G1`: while a client sleeps a frame to the group goes behind a DTIM beacon alone, and none
 //!   behind one that said that no more follows: the sleeper listens no longer (11.2.3.7, e));

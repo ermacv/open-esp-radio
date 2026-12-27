@@ -1,10 +1,10 @@
 //! A CCMP-protected MPDU: its MAC header, CCMP header, protected body and
 //! MIC, and the additional authentication data and nonce CCM takes.
 //!
-//! SOURCE: IEEE Std 802.11-2020, 12.5.3.3.3 (construct AAD: masked Frame
+//! SOURCE: IEEE Std 802.11-2024, 12.5.2.3.3 (construct AAD: masked Frame
 //! Control, the addresses, masked Sequence Control, Address 4 and masked QoS
-//! Control) and 12.5.3.3.4 (construct CCM nonce: Nonce Flags, A2, PN). With
-//! SPP A-MSDU negotiated the A-MSDU Present bit is not masked (12.5.3.3.3).
+//! Control) and 12.5.2.3.4 (construct CCM nonce: Nonce Flags, A2, PN). With
+//! SPP A-MSDU negotiated the A-MSDU Present bit is not masked (12.5.2.3.3).
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
@@ -202,8 +202,8 @@ impl<'a> ProtectedMpdu<'a> {
 
 oer_portable_values_wire::bitfield! {
     /// The CCM nonce's packet number, PN5 first.
-    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3.4 (Construct CCM nonce,
-    /// Figure 12-21: PN5 to PN0).
+    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.3.4 (Construct CCM nonce,
+    /// Figure 12-20: PN5 to PN0).
     pub struct NoncePacketNumber[6] (big) {
         pub value, with_value: (u64) = 0..48;
     }
@@ -211,8 +211,8 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// The CCM Nonce Flags octet: the priority (the TID of QoS data), the
     /// management bit, and with SPP A-MSDU the A-MSDU Present bit.
-    /// SOURCE: IEEE Std 802.11-2020, 12.5.3.3.4 (Construct CCM nonce,
-    /// Figure 12-22); with SPP the A-MSDU Present bit joins the priority as
+    /// SOURCE: IEEE Std 802.11-2024, 12.5.2.3.4 (Construct CCM nonce,
+    /// Figure 12-21); with SPP the A-MSDU Present bit joins the priority as
     /// Linux v6.12 `ccmp_special_blocks` does.
     pub struct CcmNonceFlags[1] (little) {
         pub priority, with_priority: (Tid) = 0..4;

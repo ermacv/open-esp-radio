@@ -70,7 +70,7 @@ pub const AP_PROBE_RESPONSE_CAPACITY: usize = FIXED_LEN
 /// The longest beacon: a probe response and the TIM.
 pub const AP_BEACON_CAPACITY: usize = AP_PROBE_RESPONSE_CAPACITY + 2 + TIM_BODY_CAPACITY;
 
-/// Beacon, management subtype 8, every flag clear (IEEE Std 802.11-2020,
+/// Beacon, management subtype 8, every flag clear (IEEE Std 802.11-2024,
 /// 9.2.4.1.3, Table 9-1).
 const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
 /// Probe Response, management subtype 5, every flag clear (the same table).
@@ -78,7 +78,7 @@ const PROBE_RESPONSE_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0x50, 0x00]);
 
 /// Every how many beacons one is a DTIM beacon: 1 to 255 (IEEE Std
-/// 802.11-2020, 9.4.2.5).
+/// 802.11-2024, 9.4.2.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DtimPeriod(NonZeroU8);
 
@@ -132,8 +132,8 @@ impl DtimCount {
     }
 
     /// The group's bit in the beacon of this count, the Bitmap Control's bit 0. A DTIM beacon
-    /// says that frames wait (IEEE Std 802.11-2020, 9.4.2.5), and every beacon that what
-    /// the last DTIM one announced has not all gone (11.2.3.6, f)). Frames that came
+    /// says that frames wait (IEEE Std 802.11-2024, 9.4.2.5), and every beacon that what
+    /// the last DTIM one announced has not all gone (11.2.3.6, g)). Frames that came
     /// since are no matter of a beacon between: its bit would wake every sleeper for nothing.
     pub const fn announced(self, group: GroupTraffic) -> BufferedTraffic {
         match (self.0, group) {
@@ -172,7 +172,7 @@ impl ApWaiting {
     /// The octets the element carries, and half of how many octets it leaves out
     /// before them: from the largest even octet N1 before which every bit is
     /// zero to the last octet N2 with a bit set, or one zero octet when
-    /// nobody waits (IEEE Std 802.11-2020, 9.4.2.5).
+    /// nobody waits (IEEE Std 802.11-2024, 9.4.2.5).
     fn partial(&self) -> (U8<7>, [u8; BITMAP_CAPACITY], Length<BITMAP_CAPACITY>) {
         let marked = || Index::<BITMAP_CAPACITY>::every().filter(|octet| octet.read(&self.0) != 0);
         let first = marked().min().unwrap_or(Index::constant::<0>());
@@ -284,7 +284,7 @@ impl ApBss<'_> {
 
     /// Write the beacon but for its TIM ([`BeaconTim::put`]): its length without it. The Timestamp
     /// goes zero: the transmitter writes the TSF there as the beacon goes out (IEEE Std
-    /// 802.11-2020, 9.4.1.10). So does the Sequence Number, which whoever lays the beacon writes.
+    /// 802.11-2024, 9.4.1.10). So does the Sequence Number, which whoever lays the beacon writes.
     ///
     /// An array shorter than the longest beacon does not build:
     ///
@@ -392,8 +392,8 @@ impl ApBss<'_> {
     /// (10.22.3). That is the class of the channel the network is on: one that it moves to is said
     /// there. It announces extended channel switches, and its Extended Capabilities say so (11.9.1).
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
-    /// specified), 9.3.3.2, Table 9-32 (Beacon) and 9.3.3.10, Table 9-39
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.3.1 (elements go in the order
+    /// specified), 9.3.3.2, Table 9-62 (Beacon) and 9.3.3.10, Table 9-69
     /// (Probe Response), which order these elements alike.
     fn write<const N: usize>(&self, fixed: [u8; FIXED_LEN], output: &mut [u8; N]) -> Length<N> {
         let channel = self.channel.get();
@@ -443,7 +443,7 @@ impl ApBss<'_> {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.5 (TIM element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.5 (TIM element).
     pub struct TimBitmapControl[1] (little) {
         pub group, with_group: bool = 0..1;
         pub offset, with_offset: (u8) = 1..8;

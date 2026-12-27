@@ -1,6 +1,6 @@
 //! Independent CCMP known-answer tests; only vector facts are incorporated.
 //!
-//! SOURCE: IEEE Std 802.11-2020 Annex J.6.4 (CCMP-128 PV0) and J.9.2
+//! SOURCE: IEEE Std 802.11-2024 Annex J.6.3 (CCMP-128 PV0) and J.9.3
 //! (individually addressed Deauthentication). These are also carried by
 //! hostap's `wlantest/test_vectors.c` as 802.11-2012 M.6.4 and M.9.2.
 //!
@@ -8,7 +8,7 @@
 //! (hostap_2_11), `wlantest/ccmp.c` and `src/crypto/aes-ccm.c`.
 //! https://w1.fi/cgit/hostap/tree/wlantest/ccmp.c?id=d945ddd368085f255e68328f2d3b020ceea359af
 //! QoS/4-address outputs were measured with that unmodified wlantest
-//! transform and OpenSSL AES-128. Inputs extend J.6.4 with TID 5, fragment
+//! transform and OpenSSL AES-128. Inputs extend J.6.3 with TID 5, fragment
 //! 5, ToDS/FromDS and A4 02:00:00:00:00:04; the four-address QoS input also
 //! sets A-MSDU-present, masked in ordinary CCMP. These are generated peer
 //! vectors, not additional published Annex J vectors. No C code is ported.

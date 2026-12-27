@@ -126,7 +126,7 @@ pub struct ScanRecord {
     pub legacy_wpa: ElementPresence,
     pub information_elements: ElementList,
     pub capability_info: crate::management::CapabilityInformation,
-    /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
+    /// The Beacon Interval field (IEEE Std 802.11-2024 9.4.1.3).
     pub beacon_interval: BeaconInterval,
     supported_rates: [u8; 8],
     supported_rates_len: oer_portable_values_bounded::Length<8>,

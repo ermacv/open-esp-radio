@@ -579,7 +579,7 @@ description = "SOURCE: s31-a rev v0.0 (esp32s31-rx-ring), branch measure/740-aft
 [[sources]]
 id = "HW_WIFIMAC_MANAGEMENT_OPENED_20261224"
 kind = "unattested-hil-observation"
-description = "SOURCE: s31-a (receiver, esp32s31-rx-ring) and s31-b (sender, esp32s31-case-c-sender) rev v0.0, images built from b9341abce (branch measure/750-r9-r10), lease 3430, channel 13, 20 MHz, 6 Mb/s, 2026-12-24, radio-pair-1798117559345227209.json SHA-256 6df9b42b26feec7eedbf0bd0181ad185a3274a5a38c478f8459cf48dee390449, case management: each row four frames, a packet number and a Sequence Number each, all acknowledged. The host built every frame and read back what lay in the receiver's buffer and the receive header's last eight octets. The receiver held the pair's CCMP-128 key in entry 0 of its station interface and stood in the scan's receive state, that interface's BSSID all ones; a joined station's state, its access point's BSSID and the key in another entry, was not asked. With INTERFACE_CONTROL.MGMT_RX_CRYPTO_ENABLED set, a protected individually addressed SA Query Request sealed by the standard (IEEE Std 802.11-2020, 12.5.3.3.4, the nonce's management bit) landed opened: its CCMP header in place, its body clear, the MIC cut (36 octets written of a 44-octet MPDU), RX_STATE 0; with a damaged MIC, and sealed under another key, nothing landed. With the bit clear, the same frame and one with a damaged MIC both landed sealed as sent (44 octets), RX_STATE 0 for both: 0 says nothing of the MIC then. Protected non-QoS Data was opened with the bit set and clear alike; with the bit set, nothing landed of Data with a damaged MIC or under another key (not sent with it clear). With no key installed, a protected SA Query Request was acknowledged and nothing landed; an open one landed as sent. SIGNAL_LENGTH was the MPDU with its FCS as it was on the air in every row. Not shown: the access point's interface, a frame to a group, a fragment, a packet number that is played back (the MAC was given none), and which counter a refused frame raises."
+description = "SOURCE: s31-a (receiver, esp32s31-rx-ring) and s31-b (sender, esp32s31-case-c-sender) rev v0.0, images built from b9341abce (branch measure/750-r9-r10), lease 3430, channel 13, 20 MHz, 6 Mb/s, 2026-12-24, radio-pair-1798117559345227209.json SHA-256 6df9b42b26feec7eedbf0bd0181ad185a3274a5a38c478f8459cf48dee390449, case management: each row four frames, a packet number and a Sequence Number each, all acknowledged. The host built every frame and read back what lay in the receiver's buffer and the receive header's last eight octets. The receiver held the pair's CCMP-128 key in entry 0 of its station interface and stood in the scan's receive state, that interface's BSSID all ones; a joined station's state, its access point's BSSID and the key in another entry, was not asked. With INTERFACE_CONTROL.MGMT_RX_CRYPTO_ENABLED set, a protected individually addressed SA Query Request sealed by the standard (IEEE Std 802.11-2024, 12.5.2.3.4, the nonce's management bit) landed opened: its CCMP header in place, its body clear, the MIC cut (36 octets written of a 44-octet MPDU), RX_STATE 0; with a damaged MIC, and sealed under another key, nothing landed. With the bit clear, the same frame and one with a damaged MIC both landed sealed as sent (44 octets), RX_STATE 0 for both: 0 says nothing of the MIC then. Protected non-QoS Data was opened with the bit set and clear alike; with the bit set, nothing landed of Data with a damaged MIC or under another key (not sent with it clear). With no key installed, a protected SA Query Request was acknowledged and nothing landed; an open one landed as sent. SIGNAL_LENGTH was the MPDU with its FCS as it was on the air in every row. Not shown: the access point's interface, a frame to a group, a fragment, a packet number that is played back (the MAC was given none), and which counter a refused frame raises."
 
 [[sources]]
 id = "HW_WIFIMAC_MANAGEMENT_OPENED_BY_ROLE_20261224"
@@ -589,7 +589,7 @@ description = "SOURCE: s31-a (receiver, esp32s31-rx-ring) and s31-b (sender, esp
 [[sources]]
 id = "HW_WIFIMAC_MANAGEMENT_SEALED_20261224"
 kind = "unattested-hil-observation"
-description = "SOURCE: s31-a (receiver, esp32s31-rx-ring) and s31-b (sender, esp32s31-case-c-sender) rev v0.0, images built from b9341abce (branch measure/750-r9-r10), lease 3430, channel 13, 20 MHz, 6 Mb/s, 2026-12-24, radio-pair-1798117559345227209.json SHA-256 6df9b42b26feec7eedbf0bd0181ad185a3274a5a38c478f8459cf48dee390449, case management: the sender's MAC sealed eight SA Query Requests laid open behind their CCMP headers, published under key entry 0 as its Data frames are. The four received with MGMT_RX_CRYPTO_ENABLED clear were opened by the host with the standard's nonce for a management frame (IEEE Std 802.11-2020, 12.5.3.3.4); the four received with it set were opened by the receiver's MAC."
+description = "SOURCE: s31-a (receiver, esp32s31-rx-ring) and s31-b (sender, esp32s31-case-c-sender) rev v0.0, images built from b9341abce (branch measure/750-r9-r10), lease 3430, channel 13, 20 MHz, 6 Mb/s, 2026-12-24, radio-pair-1798117559345227209.json SHA-256 6df9b42b26feec7eedbf0bd0181ad185a3274a5a38c478f8459cf48dee390449, case management: the sender's MAC sealed eight SA Query Requests laid open behind their CCMP headers, published under key entry 0 as its Data frames are. The four received with MGMT_RX_CRYPTO_ENABLED clear were opened by the host with the standard's nonce for a management frame (IEEE Std 802.11-2024, 12.5.2.3.4); the four received with it set were opened by the receiver's MAC."
 
 [[sources]]
 id = "HW_WIFIMAC_TX_OPEN_OVER_A_KEY_20261223"
@@ -2049,15 +2049,15 @@ description = "esp32s31 existing-field use evidence from current pinned corpus: 
 
 [[sources]]
 id = "IEEE80211_HT_SIG2_BITS"
-description = "IEEE Std 802.11-2020, 19.3.9.4.3 and Table 19-11 (HT-SIG fields): Not Sounding is 0 for a sounding PPDU and 1 otherwise; FEC coding is 0 for BCC and 1 for LDPC; Short GI is 1 for the short guard interval in the data part and 0 otherwise."
+description = "IEEE Std 802.11-2024, 19.3.9.4.3 and Table 19-11 (HT-SIG fields): Not Sounding is 0 for a sounding PPDU and 1 otherwise; FEC coding is 0 for BCC and 1 for LDPC; Short GI is 1 for the short guard interval in the data part and 0 otherwise."
 
 [[sources]]
 id = "IEEE80211_VHT_SIG_A2_SHORT_GI"
-description = "IEEE Std 802.11-2020, 21.3.8.3.3 and Table 21-12 (VHT-SIG-A2 B0, Short GI): 1 for the short guard interval in the data field, 0 otherwise."
+description = "IEEE Std 802.11-2024, 21.3.8.3.3 and Table 21-12 (VHT-SIG-A2 B0, Short GI): 1 for the short guard interval in the data field, 0 otherwise."
 
 [[sources]]
 id = "IEEE80211_HE_SU_SIG_A1_FORMAT_UL"
-description = "IEEE Std 802.11ax-2021, 27.3.11.7.2 and Table 27-18 (HE-SIG-A1 of an HE SU PPDU): B0 Format is 1 for an HE SU or HE ER SU PPDU and 0 for an HE TB PPDU; B2 UL/DL is 1 for a PPDU sent to an AP and 0 for one sent by an AP."
+description = "IEEE Std 802.11-2024, 27.3.11.7.2 and Table 27-19 (HE-SIG-A1 of an HE SU PPDU): B0 Format is 1 for an HE SU or HE ER SU PPDU and 0 for an HE TB PPDU; B2 UL/DL is 1 for a PPDU sent to an AP and 0 for one sent by an AP."
 
 [[sources]]
 id = "IEEE80211_HT_SIG"
@@ -2065,7 +2065,7 @@ description = "IEEE Std 802.11 HT-SIG field layout: HT-SIG1 bit 7 is CBW, with z
 
 [[sources]]
 id = "IEEE80211_L_SIG_RATE"
-description = "IEEE Std 802.11-2020, 17.3.4.2 and Table 17-6: the L-SIG RATE field's four bits R1 to R4 for the OFDM rates, 6 Mb/s 1101, 9 Mb/s 1111, 12 Mb/s 0101, 18 Mb/s 0111, 24 Mb/s 1001, 36 Mb/s 1011, 48 Mb/s 0001 and 54 Mb/s 0011; with R1 as bit 0 they are 0x0b, 0x0f, 0x0a, 0x0e, 0x09, 0x0d, 0x08 and 0x0c, the values ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_wifi/include/esp_wifi_types_generic.h:1228-1235 gives wifi_phy_rate_t's OFDM rates."
+description = "IEEE Std 802.11-2024, 17.3.4.2 and Table 17-6: the L-SIG RATE field's four bits R1 to R4 for the OFDM rates, 6 Mb/s 1101, 9 Mb/s 1111, 12 Mb/s 0101, 18 Mb/s 0111, 24 Mb/s 1001, 36 Mb/s 1011, 48 Mb/s 0001 and 54 Mb/s 0011; with R1 as bit 0 they are 0x0b, 0x0f, 0x0a, 0x0e, 0x09, 0x0d, 0x08 and 0x0c, the values ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_wifi/include/esp_wifi_types_generic.h:1228-1235 gives wifi_phy_rate_t's OFDM rates."
 
 [[sources]]
 id = "IEEE80211_HE_PHY_CAP_DCM"
@@ -2924,7 +2924,7 @@ description = "SOURCE: branch measure/768, 2026-12-27, s31-b sending to s31-a, b
 
 [[sources]]
 id = "BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"
-description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-27. libpp[hal_mac_tx.o]::mac_tx_set_hesig builds a halfword and lays its bits 15:6 at bits 9:0 of the word at 0x201054f8-q*0x7c, and sets bits 31:26 and bit 14 of the word before it. The halfword is 0x17f with bit 7 for LDPC, bits 12:11 and 13 from the frame's metadata and bit 14 set in every case. That is HE-SIG-A2 of an HE SU PPDU bit for bit (IEEE Std 802.11ax-2021, Table 27-18): B0 to B6 TXOP, all set for no duration; B7 Coding; B8 LDPC Extra Symbol Segment; B9 STBC; B10 Beamformed; B11 and B12 Pre-FEC Padding Factor; B13 PE Disambiguity; B14 reserved, one; B15 Doppler. The first six bits of TXOP are then bits 31:26 of the word before, whose bit 14 is B14 of HE-SIG-A1, reserved, one. The function shifts the whole length by 11 into the second word without a mask, and the vendor's dump of it reads bits 27:11 as the length. That the MAC sends a PSDU above 65535 octets was not seen."
+description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-27. libpp[hal_mac_tx.o]::mac_tx_set_hesig builds a halfword and lays its bits 15:6 at bits 9:0 of the word at 0x201054f8-q*0x7c, and sets bits 31:26 and bit 14 of the word before it. The halfword is 0x17f with bit 7 for LDPC, bits 12:11 and 13 from the frame's metadata and bit 14 set in every case. That is HE-SIG-A2 of an HE SU PPDU bit for bit (IEEE Std 802.11-2024, Table 27-19): B0 to B6 TXOP, all set for no duration; B7 Coding; B8 LDPC Extra Symbol Segment; B9 STBC; B10 Beamformed; B11 and B12 Pre-FEC Padding Factor; B13 PE Disambiguity; B14 reserved, one; B15 Doppler. The first six bits of TXOP are then bits 31:26 of the word before, whose bit 14 is B14 of HE-SIG-A1, reserved, one. The function shifts the whole length by 11 into the second word without a mask, and the vendor's dump of it reads bits 27:11 as the length. That the MAC sends a PSDU above 65535 octets was not seen."
 
 [[sources]]
 id = "BLOB_LIBPP_LAST_RX_RULES_20261227"

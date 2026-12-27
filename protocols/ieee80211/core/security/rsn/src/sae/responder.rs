@@ -73,7 +73,7 @@ use super::{
 
 /// The Send-Confirm of this side's one Confirm of an exchange.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.7.5: a counter of the Confirms sent,
+/// SOURCE: IEEE Std 802.11-2024, 12.4.7.4: a counter of the Confirms sent,
 /// from 1.
 const SEND_CONFIRM: u16 = 1;
 

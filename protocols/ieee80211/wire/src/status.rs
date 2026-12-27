@@ -2,7 +2,7 @@
 
 /// A Status Code: any number, some of them named.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.9, Table 9-50 (Status codes).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.9, Table 9-80 (Status codes).
 ///
 /// A number is no code until it is named one:
 ///
@@ -62,7 +62,7 @@ impl StatusCode {
 
 /// A Reason Code: any number, some of them named.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.1.7, Table 9-49 (Reason codes).
+/// SOURCE: IEEE Std 802.11-2024, 9.4.1.7, Table 9-79 (Reason codes).
 ///
 /// A number is no code until it is named one:
 ///

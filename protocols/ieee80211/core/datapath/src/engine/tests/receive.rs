@@ -2105,7 +2105,7 @@ fn a_new_link_knows_no_retry_of_the_last() {
 
 /// Two frames of one packet number wait behind a hole: a frame heard may be sent
 /// again under another Sequence Number, which the CCMP AAD masks (IEEE Std
-/// 802.11-2020, 12.5.3.3.3). Both pass the check before the reorder, since neither
+/// 802.11-2024, 12.5.2.3.3). Both pass the check before the reorder, since neither
 /// was taken yet; the second is refused as they are taken in order.
 #[test]
 fn a_frame_sent_again_under_another_sequence_number_is_delivered_once() {
@@ -3489,7 +3489,7 @@ fn a_frame_inside_an_exchange_or_for_another_says_nothing_of_power() {
 }
 
 /// A client listens upon its association, whatever its last link said (IEEE Std
-/// 802.11-2020, 11.2.3.2).
+/// 802.11-2024, 11.2.3.2).
 #[test]
 fn a_new_link_begins_with_a_client_that_listens() {
     running::<AccessPointModel<2>, _>(|run| {

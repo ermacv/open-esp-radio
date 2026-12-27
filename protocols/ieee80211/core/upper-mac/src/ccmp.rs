@@ -23,7 +23,7 @@ pub enum CcmpTxPacketNumberError {
 /// The unique allocator of one installed key's transmit packet numbers.
 ///
 /// A new key has emitted no PN; its first MPDU carries one, and each after it one more (IEEE Std
-/// 802.11-2020, 12.5.3.3.2). Each call
+/// 802.11-2024, 12.5.2.3.2). Each call
 /// hands out the next PN exactly once, so a retransmission of the same MPDU
 /// reuses the header it was first encoded with instead of allocating again.
 /// Once [`CCMP_PACKET_NUMBER_MAX`](oer_protocols_ieee80211_wire::ccmp::CCMP_PACKET_NUMBER_MAX) could be exceeded, every later call fails
@@ -93,7 +93,7 @@ impl CcmpTxPacketNumber {
 /// ESP-NOW peer's key.
 ///
 /// A packet number is admitted only above the highest one already accepted
-/// (IEEE Std 802.11-2020 12.5.3.4.4, PN and replay detection); a repeated or
+/// (IEEE Std 802.11-2024 12.5.2.4.4, PN and replay detection); a repeated or
 /// earlier number is refused without changing the frontier. A new key starts
 /// a new frontier from its receive sequence, so a frontier never moves back.
 #[derive(Debug, Eq, PartialEq)]

@@ -6,7 +6,7 @@
 //! access point still holds the association before it believes an
 //! unprotected disconnect.
 //!
-//! SOURCE(esp32s31): complete pinned `libnet80211[ieee80211.o]::ieee80211_is_robust_mgmt_frm` and `libnet80211[ieee80211_sta.o]::ieee80211_is_action_category_robust`; IEEE Std 802.11-2020, 9.6.9 (SA Query Action frame details).
+//! SOURCE(esp32s31): complete pinned `libnet80211[ieee80211.o]::ieee80211_is_robust_mgmt_frm` and `libnet80211[ieee80211_sta.o]::ieee80211_is_action_category_robust`; IEEE Std 802.11-2024, 9.6.9 (SA Query Action frame details).
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
@@ -18,7 +18,7 @@ pub const SA_QUERY_BODY_LEN: usize = 4;
 oer_portable_values_wire::bitfield! {
     /// What matches an SA Query's Request with its Response.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.9.2 and 9.6.9.3 (SA Query
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.9.2 and 9.6.9.3 (SA Query
     /// Request and Response frames: Transaction Identifier).
     ///
     /// A number is no identifier until it is one's field:

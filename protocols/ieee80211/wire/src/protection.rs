@@ -115,7 +115,7 @@ impl ApBssProtection {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.11 (ERP element: its ERP
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.10 (ERP element: its ERP
     /// Parameters field).
     pub struct ErpInformation[1] (little) {
         pub non_erp, with_non_erp: bool = 0..1;
@@ -124,7 +124,7 @@ oer_portable_values_wire::bitfield! {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.56 (HT Operation element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.55 (HT Operation element).
     pub struct HtProtectionInformation[1] (little) {
         pub mode, with_mode: u8 = 0..2;
         pub non_greenfield, with_non_greenfield: bool = 2..3;
@@ -135,8 +135,8 @@ oer_portable_values_wire::bitfield! {
 /// element's Length stays within the run and every ERP element carries one
 /// octet of ERP Information. Elements of other identifiers stay opaque.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.1 (element format: Element ID,
-/// Length, body) and 9.4.2.11 (the ERP element: one octet of ERP
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.1 (element format: Element ID,
+/// Length, body) and 9.4.2.10 (the ERP element: one octet of ERP
 /// Parameters).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ErpElements<'a> {

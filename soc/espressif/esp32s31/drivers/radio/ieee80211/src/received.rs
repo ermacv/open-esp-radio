@@ -27,7 +27,7 @@ use crate::transmit::program::of_legacy;
 pub const HEADER: usize = FRAME_AT;
 /// A frame's FCS, which the MAC checks and writes to no buffer.
 const FCS: usize = 4;
-/// The MIC of CCMP-128, the one cipher whose keys the port writes (IEEE Std 802.11-2020, 12.5.3.2).
+/// The MIC of CCMP-128, the one cipher whose keys the port writes (IEEE Std 802.11-2024, 12.5.2.2).
 const MIC: usize = 8;
 
 /// Why the port cannot vouch for a unit, which goes back unread.
@@ -253,7 +253,7 @@ enum Members {
 }
 
 /// The evidence of a PPDU of `format`: an HT one's HT-SIG, `signal`, says
-/// whether it is an aggregate (IEEE Std 802.11-2020, 19.3.9.4.3); every MPDU of
+/// whether it is an aggregate (IEEE Std 802.11-2024, 19.3.9.4.3); every MPDU of
 /// an HE one is in an A-MPDU, whose sole one the MAC tells by `members`. Of another
 /// format neither means anything.
 const fn carried(

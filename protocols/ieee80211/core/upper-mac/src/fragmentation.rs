@@ -1,11 +1,11 @@
 //! MSDUs received in fragments, put together above the port (IEEE Std
-//! 802.11-2020, 10.5).
+//! 802.11-2024, 10.5).
 //!
 //! The hardware gives each fragment as an MPDU of its own, decrypted by
 //! itself, and checks nothing across them. An MSDU is delivered only if all
 //! its fragments are of one transmitter and one lane, of one Sequence
 //! Number, in order from the first to the last, all protected or none, and,
-//! when protected, with packet numbers that follow each other (12.5.3.4.4);
+//! when protected, with packet numbers that follow each other (12.5.2.4.4);
 //! else nothing of it is.
 //!
 //! That they are of one key and one installation of it is their owner's:
@@ -41,10 +41,8 @@ pub const CONTEXTS: usize = 8;
 
 /// The fewest contexts of a receiver, as many as the standard asks of a station.
 ///
-/// SOURCE: IEEE Std 802.11, MSDU and MMPDU defragmentation (10.5 in the 2020
-/// edition), "A STA shall support the concurrent reception of fragments of
-/// at least three MSDUs or MMPDUs", as the working group quotes it (TGm
-/// reflector, CID 3392, 2015-01-14).
+/// SOURCE: IEEE Std 802.11-2024, 10.5 (MSDU, A-MSDU, and MMPDU
+/// defragmentation): the fragments of three at least, all at once.
 pub const LEAST_CONTEXTS: usize = 3;
 
 /// The LLC/SNAP header of an MSDU: behind it, and its EtherType, the payload begins.

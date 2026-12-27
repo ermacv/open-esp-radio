@@ -49,7 +49,7 @@ struct Live {
     /// The packet numbers its frames are sent with.
     transmit: KeyNumbers,
     /// The highest packet number taken as received, a lane a TID (IEEE Std
-    /// 802.11-2020, 12.5.3.4.4).
+    /// 802.11-2024, 12.5.2.4.4).
     receive: CcmpRxReplayState,
     /// The highest of the peer's individually addressed management frames, which are counted
     /// apart from its data, all in one (IEEE Std 802.11-2024, 12.5.2.4.4).

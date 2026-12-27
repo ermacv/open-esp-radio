@@ -29,8 +29,8 @@ pub struct WmmAcParameters {
 
 /// A TXOP limit in units of 32 µs; zero allows one frame per access.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.28 (EDCA Parameter Set element,
-/// TXOP Limit subfield, Figure 9-295), which the WMM AC Parameter Record
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.27 (EDCA Parameter Set element,
+/// TXOP Limit subfield, Figure 9-375), which the WMM AC Parameter Record
 /// repeats (Wi-Fi Alliance WMM Specification 1.2, 2.2.2).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct TxopLimit(u16);
@@ -135,7 +135,7 @@ impl WmmParameterSet {
     );
 
     /// The contention of a QoS station in a non-QoS BSS, which uses the
-    /// DCF (IEEE 802.11-2020 10.3): every access category waits DIFS
+    /// DCF (IEEE 802.11-2024 10.3): every access category waits DIFS
     /// (AIFSN 2) with aCWmin 15 and aCWmax 1023 and holds no TXOP.
     pub const DCF: Self = Self::new(
         0,
@@ -312,7 +312,7 @@ pub fn parse_wmm_parameter_element(element: &[u8]) -> Option<WmmParameterSet> {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.28 (EDCA Parameter Set element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.27 (EDCA Parameter Set element).
     pub struct AcRecord[4] (little) {
         pub aifsn, with_aifsn: (u8) = 0..4;
         pub acm, with_acm: bool = 4..5;
@@ -325,7 +325,7 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// An access point's QoS Info: the EDCA Parameter Set Update Count, and
     /// WMM's U-APSD bit, which the standard's own field reserves.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.17 (QoS Info field); Wi-Fi
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.17 (QoS Info field); Wi-Fi
     /// Alliance WMM Specification 1.2, 2.2.1, Figure 6 (U-APSD).
     pub struct QosInfo[1] (little) {
         pub count, with_count: u8 = 0..4;

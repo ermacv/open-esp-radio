@@ -65,7 +65,7 @@ impl RsnGtk {
     }
 }
 
-/// The integrity group temporal key (IGTK, IEEE Std 802.11-2020, 12.7.1.5):
+/// The integrity group temporal key (IGTK, IEEE Std 802.11-2024, 12.7.1.5):
 /// the BIP-CMAC-128 key of group-addressed management frames alone.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Igtk(Aes128Key);
@@ -240,7 +240,7 @@ enum KeyDataContext<'a> {
 /// Parse the decrypted key-data body of pairwise Message 3. With a
 /// negotiated `group_management` cipher, the IGTK KDE is required; without
 /// one, refused. What else it carries is passed over: a station ignores the
-/// elements and KDEs it does not understand (IEEE Std 802.11-2020, 12.7.2).
+/// elements and KDEs it does not understand (IEEE Std 802.11-2024, 12.7.2).
 /// One such KDE comes in every Message 3 of an access point with beacon
 /// protection, the BIGTK's (12.7.6.4).
 pub fn parse_gtk_key_data(

@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_wire::{frame::Retry, sequence::SequenceNumber};
 
 /// How long a transmitter goes on with one MSDU: the lifetime's default, 500 TU.
 ///
-/// SOURCE: IEEE Std 802.11-2020, Annex C, `dot11EDCATableMSDULifetime`.
+/// SOURCE: IEEE Std 802.11-2024, Annex C, `dot11EDCATableMSDULifetime`.
 const LIFETIME: Duration = Duration::from_micros(500 * 1_024);
 
 const MODULUS: u64 = SequenceNumber::MODULUS as u64;
