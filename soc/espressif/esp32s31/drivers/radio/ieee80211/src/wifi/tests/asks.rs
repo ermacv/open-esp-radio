@@ -9,6 +9,7 @@ use std::sync::{Mutex, Once, PoisonError};
 
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_portable_memory_hand_over::QueueNotify;
+use oer_protocols_ieee80211_testing_conformance::Asked;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Router};
 
 use crate::mac::tests::{FakeController, InterruptTable, WholePart, WholeToken, tokens};
@@ -32,8 +33,11 @@ impl Asks {
     }
 
     /// Whether it was since this was asked last.
-    pub(super) fn taken() -> bool {
-        ASKED.take() > 0
+    pub(super) fn taken() -> Asked {
+        match ASKED.take() {
+            0 => Asked::Nothing,
+            _ => Asked::ToRun,
+        }
     }
 }
 

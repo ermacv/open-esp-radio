@@ -68,7 +68,7 @@ pub trait Harness<'id, L: Layout> {
     /// Whether that task was asked to run again since this was asked last: by its waker, or by what
     /// the port asks a level's task by. The request is the port's own code's: a harness that makes
     /// one itself checks nothing.
-    fn asked_to_run(&mut self) -> bool;
+    fn asked(&mut self) -> Asked;
     /// The channel a run starts on.
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel;
     /// The hardware passes a received MPDU: it lands on the ring. What of it a round is handed
@@ -134,6 +134,15 @@ pub trait Harness<'id, L: Layout> {
     /// was open is a closing that shut the place before what was on the air
     /// ended.
     fn shut_gate_use(&self) -> GateUse;
+}
+
+/// Whether the task that polls the port was asked to run since this was asked last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Asked {
+    /// It was, once or more.
+    ToRun,
+    /// Nobody asked it.
+    Nothing,
 }
 
 /// Whether a single's frame was acknowledged.
@@ -214,7 +223,7 @@ impl Caller {
         H: Harness<'id, L>,
     {
         let task = harness.task();
-        let _earlier = harness.asked_to_run();
+        let _earlier = harness.asked();
         Self(task)
     }
 
@@ -229,7 +238,7 @@ impl Caller {
     {
         let facts = harness.port().poll_facts(&mut self.cx(), NOW);
         assert!(
-            !harness.asked_to_run(),
+            harness.asked() == Asked::Nothing,
             "a poll of the facts asks for no other by itself"
         );
         facts
@@ -264,7 +273,7 @@ where
             .checked_add(STEP)
             .expect("a few steps from the first instant");
         assert!(
-            harness.asked_to_run(),
+            harness.asked() == Asked::ToRun,
             "{what} that answered \"not yet\" asks its task to run before it goes on"
         );
     }
@@ -1610,7 +1619,7 @@ pub fn what_rises_asks_whoever_polled_last_to_run<'id, H, const G: usize, const 
         assert!(last.facts(harness).is_empty(), "nothing before {what}");
         event(harness);
         assert!(
-            harness.asked_to_run(),
+            harness.asked() == Asked::ToRun,
             "{what} asks whoever polled last to run"
         );
         last.facts(harness)
@@ -1670,12 +1679,15 @@ pub fn a_start_a_move_and_a_stop_ask_before_they_go_on<'id, H, const G: usize, c
             begun = poll(harness, begun, &mut caller.cx())
                 .unwrap_or_else(|| panic!("{what} waits for the hardware"));
             assert!(
-                !harness.asked_to_run(),
+                harness.asked() == Asked::Nothing,
                 "{what} asks nobody while it is held"
             );
         }
         harness.release_life();
-        assert!(harness.asked_to_run(), "{what} asks as it may go on");
+        assert!(
+            harness.asked() == Asked::ToRun,
+            "{what} asks as it may go on"
+        );
         begun
     }
     let channel = harness.channel();
