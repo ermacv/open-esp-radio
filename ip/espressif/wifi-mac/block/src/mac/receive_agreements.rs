@@ -155,6 +155,9 @@ fn request_rx_block_ack_entry_update<P: Placement>(
     hardware_index: MacRxAgreementIndex,
 ) {
     let bit = rx_block_ack_update_bit(hardware_index);
+    // REDUNDANT: the update of the other entries, read and stored again. The field read 0 behind
+    // each agreement begun and ended (HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227). How soon it falls
+    // is not known, and so the vendor's `or` stays.
     block.modify_rx_block_ack_agreement_update(|w| {
         let update = w.ordinary_entry_update();
         w.set_ordinary_entry_update(update | bit);

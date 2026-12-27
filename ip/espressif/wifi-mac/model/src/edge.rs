@@ -3,7 +3,8 @@
 //! other word.
 //!
 //! The model is made up for the tests: how long a MAC takes to its edge is the test's lever, and it
-//! asks nothing of what was written before.
+//! asks nothing of what was written before. Its edge stands on, where a board's READY and REQUEST
+//! read 0 once the start is over (HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227); nothing of ours reads them then.
 
 use core::cell::Cell;
 
