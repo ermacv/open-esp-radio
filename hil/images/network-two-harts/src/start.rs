@@ -1,8 +1,7 @@
 //! The image's start on the ESP32-S31, and the one module that names the chip.
 
-use core::{convert::Infallible, future::poll_fn, mem::MaybeUninit};
+use core::{convert::Infallible, mem::MaybeUninit};
 
-use embassy_futures::select::select;
 use oer::esp32s31::{
     Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault, Time, Waits,
     console, name, program_fault,
@@ -14,12 +13,11 @@ use oer_hil_images_network::{
     cable::{self, Cable},
     channel::{Channel, Half, Notify},
     echo,
-    place::{self, Ends, Made, NoNetwork, NotPlaced, Places, SEED},
+    place::{self, Ends, Made, NotPlaced, Places, SEED},
     port::HostPort,
     services,
 };
 use oer_hil_services_ethernet::{Carrier, Request, Work, Worked};
-use oer_portable_memory_hand_over::one_context::Bell;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 
 /// The console's state: only the console's future touches it.
@@ -44,10 +42,12 @@ static NETWORK: Place<Memory, Places<ImageNetwork<Network>, Port, Cycles>> = Pla
 
 /// What hart 1 is lent, and gives back.
 enum Errand {
-    /// Run the network.
+    /// Make the network and run it.
     Network(Parts),
-    /// It ended, by this reason.
-    Ended(NoNetwork),
+    /// It runs there for good.
+    Runs,
+    /// It was not made.
+    NotPlaced(NotPlaced),
 }
 
 /// What the network is made of.
@@ -105,9 +105,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let running = hart1.run(errand);
     pinned!(
         network = async {
-            // The image has nothing to do without its network, so that is its own end.
-            if let (_hart1, Errand::Ended(reason)) = running.ended().await {
-                program_fault(chip.cores, named(*reason))
+            // The image has nothing to do without its network, so that is its own end. One that
+            // was made gives nothing back.
+            if let (_hart1, Errand::NotPlaced(refused)) = running.ended().await {
+                program_fault(chip.cores, named(*refused))
             }
         }
     );
@@ -143,19 +144,25 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     )
 }
 
-/// Hart 1: the network is made here, where its task runs, and runs until it ends.
+/// Hart 1: the network is made here, where its task runs, and runs for good.
 fn second(hart: &mut OnHart1<'_, Second>, errand: &'static mut Errand) -> &'static mut Errand {
-    // The parts go to the network for good, and its end takes their place.
-    let ended = Errand::Ended(NoNetwork::Stopped);
-    match core::mem::replace(errand, ended) {
-        Errand::Network(parts) => *errand = Errand::Ended(network(hart, parts)),
-        Errand::Ended(reason) => *errand = Errand::Ended(reason),
+    // The parts go to the network, and a refusal takes their place.
+    match core::mem::replace(errand, Errand::Runs) {
+        Errand::Network(parts) => {
+            if let Err(refused) = network(hart, parts) {
+                *errand = Errand::NotPlaced(refused);
+            }
+        }
+        other @ (Errand::Runs | Errand::NotPlaced(_)) => *errand = other,
     }
     errand
 }
 
-/// Make the network of `parts` and run it with its users: why it ended.
-fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
+/// Make the network of `parts` and run it with its users.
+///
+/// # Errors
+/// [`NotPlaced`]: it was not made.
+fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> Result<(), NotPlaced> {
     let Parts {
         wire,
         asked,
@@ -163,26 +170,23 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
         memory,
         alarm,
     } = parts;
-    let made = place::network(
+    let Made { service, ends } = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
         Cycles,
         SEED,
-    );
-    let Made { service, ends } = match made {
-        Ok(made) => made,
-        Err(refused) => return NoNetwork::NotPlaced(refused),
-    };
+    )?;
     let waits = Waits::new();
     let own = alarm.waits(&waits);
     let timer = own.timer();
-    let ended = Bell::new();
     let mut port = HostPort::new(wire.here());
     {
         pinned!(
             network = async {
-                service.run(&mut port, &timer, &mut ()).await;
-                ended.ring();
+                // Nobody stops it: whatever ends a run, the next goes on.
+                loop {
+                    service.run(&mut port, &timer, &mut ()).await;
+                }
             }
         );
         pinned!(
@@ -195,21 +199,18 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
                 pinned!(datagrams = echo::datagrams(&mut udp));
                 pinned!(streams = echo::streams(&mut tcp, &timer));
                 pinned!(work = echo::work(asked.here(), counts));
-                pinned!(users = echo::until_the_network_ends(datagrams, streams, work));
-                // The sockets do not end with a run: nobody ends the network.
-                select(users, poll_fn(|cx| ended.poll(cx))).await;
+                echo::until_the_network_ends(datagrams, streams, work).await;
             }
         );
         let _alarm = hart.run(own, (Root::new(network), Root::new(users)));
     }
-    NoNetwork::Stopped
+    Ok(())
 }
 
-/// The name of the image's end, by which the next start tells it.
-const fn named(ended: NoNetwork) -> Name<32> {
-    match ended {
-        NoNetwork::NotPlaced(NotPlaced::Listen) => name!("network-listen"; 32),
-        NoNetwork::NotPlaced(NotPlaced::Bind) => name!("network-bind"; 32),
-        NoNetwork::Stopped => name!("network-stopped"; 32),
+/// The name of the refusal, by which the next start tells it.
+const fn named(refused: NotPlaced) -> Name<32> {
+    match refused {
+        NotPlaced::Listen => name!("network-listen"; 32),
+        NotPlaced::Bind => name!("network-bind"; 32),
     }
 }

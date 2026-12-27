@@ -1930,12 +1930,10 @@ dependencies = [
 name = "oer-hil-images-network-two-harts"
 version = "0.1.0"
 dependencies = [
- "embassy-futures",
  "oer",
  "oer-hil-agent",
  "oer-hil-images-network",
  "oer-hil-services-ethernet",
- "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
 ]
 
