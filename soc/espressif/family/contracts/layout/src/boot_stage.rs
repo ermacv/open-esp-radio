@@ -22,14 +22,14 @@ pub enum BootStage {
     Brownout,
     /// The clocks, the cache and the flash are initialized.
     Init,
+    /// The flash timing is tuned.
+    FlashTuned,
     /// The PSRAM answered its probe.
     Psram,
     /// The runtime's payload in flash matched its checksum.
     SourceCrc,
     /// The payload copied to PSRAM matched its checksum.
     DestinationCrc,
-    /// The flash timing is tuned.
-    FlashTuned,
     /// The bootstrap enters the runtime.
     Handoff,
     /// The runtime has entered.
@@ -45,17 +45,18 @@ pub const STAGES: [BootStage; 10] = [
     BootStage::Start,
     BootStage::Brownout,
     BootStage::Init,
+    BootStage::FlashTuned,
     BootStage::Psram,
     BootStage::SourceCrc,
     BootStage::DestinationCrc,
-    BootStage::FlashTuned,
     BootStage::Handoff,
     BootStage::RuntimeEntered,
     BootStage::WideResetAsked,
 ];
 
 impl BootStage {
-    /// The stage's code in the word's lower half.
+    /// The stage's code in the word's lower half. It is the stage's for good and says no order,
+    /// so that a start reads the word of an older image right.
     const fn code(self) -> u32 {
         match self {
             Self::Start => 1,
@@ -146,10 +147,10 @@ mod tests {
                 "START",
                 "BROWNOUT",
                 "INIT",
+                "FLASH_TUNED",
                 "PSRAM",
                 "SOURCE_CRC",
                 "DESTINATION_CRC",
-                "FLASH_TUNED",
                 "HANDOFF",
                 "RUNTIME",
                 "WIDE_RESET_ASKED"

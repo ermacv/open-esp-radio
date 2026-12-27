@@ -64,16 +64,16 @@ temperature sensor read beside the search
 `psram-read-window`, the window and the sensor's code, and leaves them in those words for a
 host that asks the dark board), puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
-comes after the analog bus's last use, whose clock may end with it), stages and
-checks CRCs, tunes
+comes after the analog bus's last use, whose clock may end with it), maps the image, tunes
 flash from the take's clock (a sweep that fails sets the controllers up
-again, their reset first, and writes the start's clock), publishes code,
+again, their reset first, and writes the start's clock), stages and
+checks CRCs, publishes code,
 opens the instruction bus of each secondary hart the runtime's header names
 as used (`runtime_harts`, the stage-two header's used-hart word; staging
 refuses a word without the boot hart or with a hart outside the layout)
 with the ROM's suspension and resumption of that hart's instruction cache,
 which leave the data cache and its PSRAM lines as they are,
-and feeds the RTC watchdog, which stays armed, immediately before the jump. Staging precedes flash tuning.
+and feeds the RTC watchdog, which stays armed, immediately before the jump.
 All waits keep their existing bounds under the same boot budget.
 
 The flash is the chip's driver (on the S31, `drivers/flash` on the flash's

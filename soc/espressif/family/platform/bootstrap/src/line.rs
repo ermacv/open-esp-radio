@@ -57,11 +57,11 @@ lines! {
     PsramSupply,
     /// Where the PSRAM is read, between which ends, and how warm the die is.
     PsramWindow,
+    FlashTiming,
+    FlashTuned,
     Psram,
     SourceCrc,
     DestinationCrc,
-    FlashTiming,
-    FlashTuned,
     Handoff,
 }
 
