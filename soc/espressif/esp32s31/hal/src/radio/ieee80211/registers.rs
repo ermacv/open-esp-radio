@@ -509,5 +509,8 @@ pub use interrupt::{
     MacPowerInterruptObservation, MacPowerInterruptRegisters, MacPowerInterruptSnapshot,
 };
 pub use slow_clock::SlowClockPeriod;
-pub use tsf::StaTbttSchedule;
 use tsf::Timers;
+pub use tsf::{
+    AccessPointTsf, AccessPointTsfInstant, StaTbttInterval, StaTbttLead, StaTbttLeads,
+    StaTbttSchedule, StationTsf, StationTsfInstant,
+};

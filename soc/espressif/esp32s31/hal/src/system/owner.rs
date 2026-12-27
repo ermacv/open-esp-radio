@@ -571,8 +571,8 @@ impl RadioAccess {
 impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
     /// Replace the station TSF through this unique owner. A live HAL borrow
     /// prevents this transaction at compile time.
-    pub fn set_station_tsf(&mut self, value: u64) {
-        self.wifi_mac_hal().set_station_tsf(value);
+    pub fn set_station_tsf(&mut self, at: crate::types::StationTsfInstant) {
+        self.wifi_mac_hal().set_station_tsf(at);
     }
 
     /// The noise floor as it stands.
