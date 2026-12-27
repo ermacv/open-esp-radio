@@ -759,6 +759,14 @@ pub(crate) fn two_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
             ] {
                 let name = format!("{turn} {row} under {power:?}");
                 jam_row(cx, &mut table, &name, power.is_some(), own, stream)?;
+                // Queue 0's HT_SIGNAL, HT_DESCRIPTOR_COUNTS, DATA_LENGTH and LENGTH_CONTROL, as its
+                // last chain left them.
+                let read = words(cx, SENDER, &[], &[0x14e8, 0x1504, 0x150c, 0x1510])?;
+                println!("measure words {name}: {read:08x?}");
+                told(
+                    &mut table,
+                    serde_json::json!({ "words of": name, "read": format!("{read:08x?}") }),
+                );
             }
         }
     }

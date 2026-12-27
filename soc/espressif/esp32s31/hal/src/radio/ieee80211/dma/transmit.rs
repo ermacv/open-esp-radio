@@ -298,8 +298,12 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         let control = at.entry(self.descriptors).control();
         let held = control.read();
         let bare = WifiTxDmaDescriptorControl::ZERO
-            .with_size(oer_portable_values_bounded::bits::U16::field::<0>(held.size()))
-            .with_length(oer_portable_values_bounded::bits::U16::field::<0>(held.length()))
+            .with_size(oer_portable_values_bounded::bits::U16::field::<0>(
+                held.size(),
+            ))
+            .with_length(oer_portable_values_bounded::bits::U16::field::<0>(
+                held.length(),
+            ))
             .with_tx_owned();
         control.write(if last { bare.with_tx_last() } else { bare });
     }
