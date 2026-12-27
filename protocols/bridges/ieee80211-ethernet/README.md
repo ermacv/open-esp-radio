@@ -69,6 +69,13 @@ threads:
 cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom --lib
 ```
 
+## Two radios
+
+`tests/two_radios.rs` has a station and an access point of ours live over one air, each with a network of ours behind
+its engine by this crate ([the radios](../../ieee80211/testing/radios/README.md)): from both starts, over a lease,
+datagrams both ways, a search under the link and a link that came back, until the keys are erased and every buffer
+and block is home. `tests/end_to_end.rs` has one engine and a peer that is played by hand.
+
 ## Ends
 
 - A future of the network's that is dropped holds nothing of the engine's: a buffer that was taken

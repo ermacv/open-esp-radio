@@ -193,3 +193,18 @@ fn a_ptk_and_its_connected_keys_erase_every_key_they_hold() {
     pmk.zeroize();
     assert_eq!(pmk.as_bytes(), &[0; 32]);
 }
+
+/// Every key that a role keeps between two steps erases itself as its owner lets it go: a role's own drop is all
+/// of its take-down.
+#[test]
+fn every_key_of_a_role_is_erased_as_it_is_dropped() {
+    fn erased_on_drop<T: ZeroizeOnDrop>() {}
+    erased_on_drop::<Pmk>();
+    erased_on_drop::<Ptk>();
+    erased_on_drop::<Kck>();
+    erased_on_drop::<Kek>();
+    erased_on_drop::<AssociationSecurityBinding>();
+    erased_on_drop::<crate::frames::RsnGtk>();
+    erased_on_drop::<crate::frames::Igtk>();
+    erased_on_drop::<crate::frames::RsnIgtk>();
+}

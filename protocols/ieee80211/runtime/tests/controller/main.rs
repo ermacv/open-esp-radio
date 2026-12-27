@@ -807,11 +807,12 @@ fn talking(
             talks,
         }
     }
-    ether::meet(
+    let (station, own, went) = ether::meet(
         trouble,
         async |end| both::lives(&plan(network, policy, joins, talks, end), Talks::of(talks)).await,
         async |end| own::lives(&plan(network, policy, serves, talks, end), Talks::of(talks)).await,
-    )
+    );
+    (station, own, went.len())
 }
 
 /// The data of each side has it ask the other for an agreement, and goes in aggregates behind the answer: on an
