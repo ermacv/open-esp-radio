@@ -15,9 +15,9 @@ use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    Arrival, CommandId, CommandState, Configuration, Core, Declined, Demand, Ends, Evicted,
-    Eviction, FillFailed, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote, RetiredResults,
-    SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
+    Arrival, CommandId, CommandState, Configuration, Core, DatagramSize, Declined, Demand, Ends,
+    Evicted, Eviction, FillFailed, Flow, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote,
+    RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
 };
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
@@ -106,8 +106,8 @@ impl<B, H> Intake<'_, B, H> {
 /// [`Loans`](crate::Loans) only then, so a credit frees once its memory has.
 #[derive(Debug)]
 pub struct LentDatagram<'m, B, H> {
-    /// The socket's flow, as [`SocketId::flow`] names it.
-    pub flow: u8,
+    /// Its socket's, as [`SocketId::flow`] names it.
+    pub flow: Flow,
     pub remote: Remote,
     /// Where the datagram's data lies in the frame's Ethernet payload.
     pub data: core::ops::Range<usize>,
@@ -489,7 +489,7 @@ impl<
             let Some(to) = core.input_view(now, frame, holding, pool, events) else {
                 return Keep::Drop;
             };
-            match pool.loans().lend(usize::from(to.flow)) {
+            match pool.loans().lend(to.lender) {
                 Ok(loan) => {
                     lent = Some((to, loan));
                     Keep::Keep
@@ -609,7 +609,7 @@ impl<
         now: Instant,
         socket: &SocketId<B>,
         remote: Remote,
-        length: usize,
+        length: DatagramSize,
         tag: T,
     ) -> Result<WorkId, SendRefusal> {
         self.core.declare(now, socket, remote, length, tag)

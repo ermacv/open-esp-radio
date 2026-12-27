@@ -450,13 +450,13 @@ where
     port.set_clock(PORT_CLOCK);
     controller.enable_dll();
     pads.configure();
-    // An earlier start may have left another: the mode registers are read here, as the
-    // vendor reads them.
-    pads.read_at(ReadPoint::UNDELAYED);
-    controller.set_chip_select_timing(CHIP_SELECT);
-
     let wait = waits.transaction;
     let port = &mut Port { port, deadline };
+    controller.set_chip_select_timing(CHIP_SELECT);
+    // An earlier start may have left another: the mode registers are read here, as the
+    // vendor reads them.
+    change_point(port, pads, ReadPoint::UNDELAYED, wait)?;
+
     let [mr0, mr1] = read_pair(port, mr0::ADDRESS, SPEED.mode_register_read, wait)?;
     let mr0 = [DRIVE_STRENGTH, SPEED.mr0_read_latency, FIXED_LATENCY]
         .into_iter()
@@ -518,11 +518,39 @@ fn half(number: u32) -> [u32; OUTPUT_WORDS] {
     Index::<OUTPUT_WORDS>::array().map(|index| data(first.wrapping_add(index.to_u32())))
 }
 
+/// Read at `point` from here on: the pads changed, and one read of the die behind it for
+/// nothing. Nothing else changes them ([`PsramPads::read_at`]).
+///
+/// The first read behind a change of the strobe's delay may be wrong, whoever makes it, the
+/// cache among them, and the one after it is not; a wait in place of the read does not help.
+/// So a point is judged by reads behind that one, and the program's first access of the
+/// memory is none of them.
+///
+/// The vendor's walk has no such read, and behind its last change he reads nothing before the
+/// program does.
+///
+/// SOURCE: HW_S31_PSRAM_READ_BEHIND_A_CHANGE_20261227; ESP-IDF b30ad8ba
+/// `components/esp_mspi/mspi_timing_tuning/mspi_timing_tuning.c:401-472` and
+/// `components/esp_psram/device/esp_psram_impl_ap_oct.c:477-483`.
+///
+/// # Errors
+///
+/// The read did not end: the pads stand at `point`.
+fn change_point<F: Placement, G: Placement, K: Clock<Boot> + ?Sized>(
+    port: &mut Port<'_, '_, '_, F, K>,
+    pads: &mut PsramPads<G>,
+    point: ReadPoint,
+    wait: BootWait,
+) -> Result<(), WaitFailure> {
+    pads.read_at(point);
+    port.transact(&ACCESS.read_block(0), wait).map(drop)
+}
+
 /// The read point: the search's blocks written at the point without a delay, read
 /// back at each point until the first that is wrong, and the middle of the longest
 /// run taken. The pads are left at it, or without a delay where the window is
-/// refused. The blocks lie from the die's first octet on, where the program's image
-/// is copied later.
+/// refused. The blocks lie from the die's first octet on, in the page that no program
+/// is given (`[staged] bootstrap-psram-bytes`).
 ///
 /// The write is made at the clock of the reads. The vendor makes his at 20 MHz: a
 /// program writes at this clock from its first page on, so a test that wrote slower
@@ -550,7 +578,7 @@ where
         )?;
     }
     let found = longest(|point| {
-        pads.read_at(point);
+        change_point(port, pads, point, wait)?;
         for number in 0..halves {
             let read = port.transact(&ACCESS.read_block(address(number)), wait)?;
             let right = Index::<INPUT_WORDS>::every()
@@ -565,11 +593,11 @@ where
     match found {
         Some(window) if window.width() >= search.least() => {
             let point = window.middle();
-            pads.read_at(point);
+            change_point(port, pads, point, wait)?;
             Ok(ReadPointTaken { window, point })
         }
         found => {
-            pads.read_at(ReadPoint::UNDELAYED);
+            change_point(port, pads, ReadPoint::UNDELAYED, wait)?;
             Err(PsramStartFailure::ReadWindow { found })
         }
     }

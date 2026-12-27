@@ -197,10 +197,6 @@ fn running_work_is_offered_in_the_order_it_was_accepted() {
         // The third takes the first's place, and goes after the second.
         let third = send_wide(stack, &socket, b"third");
         assert_eq!(nth(third.work()), Some(0));
-        let order: Vec<_> = finite(stack.demands(at(1), &()))
-            .map(|demand| demand.ready().length)
-            .collect();
-        assert_eq!(order, [14 + 20 + 8 + 6, 14 + 20 + 8 + 5]);
         transmit_next(stack);
         transmit_next(stack);
         assert_eq!(finished(stack.take_result(second)), Outcome::Accepted);

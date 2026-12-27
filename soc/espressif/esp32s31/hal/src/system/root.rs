@@ -26,7 +26,7 @@ use oer_ip_espressif_timg_block::{FrequencyCounter, MainWatchdog};
 use oer_portable_machine_mmio::At;
 
 use oer_portable_memory_placement::{Occupied, Place, Program, Right, Rights};
-use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
+use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, counters::CacheCounters};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, CacheClock, FlashControllerClock, PsramControllerClock, VoltageMonitorClock,
@@ -49,7 +49,6 @@ use oer_ip_espressif_wifi_mac_block::receive::Limits;
 
 use crate::{
     peripherals::{
-        cache_counters::CacheCounters,
         efuse::{CoreFuseRegisters, EfuseRegisters, SupplyFuseRegisters},
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
@@ -528,7 +527,7 @@ impl Root {
                 counters: crate::peripherals::bus_monitor::Counters::new(
                     bus_monitor.bus_monitor_counters,
                 ),
-                cache_counters: CacheCounters::new(cache_counters),
+                cache_counters: CacheCounters::new(cache_counters.cache_access_counters),
                 software_interrupts: SoftwareInterrupts::new(
                     self.cpu0_line,
                     software_interrupt_0,

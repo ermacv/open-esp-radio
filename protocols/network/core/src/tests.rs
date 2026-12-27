@@ -15,13 +15,13 @@ use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
 use crate::{
-    Block, BlockStorage, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, Group, Interface,
-    Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim, NetworkOwner,
-    NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal, Unsent,
-    claim, with_local_network,
+    Block, BlockStorage, Brand, Class, CommandState, Core, CoreBrand, Evicted, Eviction, Group,
+    Interface, Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim,
+    NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal,
+    Unsent, claim, with_local_network,
 };
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, Class, FramePort, Lent, More, Priority, Slot, Way,
+    Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
 };
 
 /// Longer than any of these tests: what a work's age does has tests of its own.
@@ -263,6 +263,11 @@ fn best_effort() -> Dscp {
 fn claimed<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
     let (pool, brand, []) = grouped(right, []);
     (pool, brand)
+}
+
+/// The size of a datagram of so many octets.
+fn octets(octets: usize) -> crate::DatagramSize {
+    crate::DatagramSize::new(octets).unwrap()
 }
 
 /// [`claimed`], with a group for each of `limits`.
@@ -529,7 +534,7 @@ fn a_reply_releases_the_datagram_and_its_frame_is_whole() {
         let demand = stack.poll_demand(at(1)).unwrap();
         assert_eq!(demand.ready().class, Class::Data);
         assert_eq!(demand.ready().peer, Eui48::new(PEER));
-        assert_eq!(demand.ready().flow, Some(0));
+        assert_eq!(demand.ready().flow, Some(socket.flow()));
         assert_eq!(demand.ready().dscp, dscp);
         stack
             .transmit(at(1), demand.grant(), unproduced, |_| true, &())
@@ -839,8 +844,8 @@ fn every_ready_piece_of_work_is_listed_with_who_it_is_for() {
         assert_eq!(
             listed,
             [
-                (Some(0), Eui48::new(PEER), 46),
-                (Some(1), Eui48::new(PEER), 0)
+                (Some(first.flow()), Eui48::new(PEER), 46),
+                (Some(second.flow()), Eui48::new(PEER), 0)
             ]
         );
     });
@@ -1592,7 +1597,7 @@ fn an_evicted_datagram_returns_its_block_and_names_its_end() {
         let command = stack.send(at(3), &socket, peer(), block).unwrap();
         let held = stack.pool().free();
         let queued = stack.queued().next().unwrap();
-        assert_eq!((queued.flow, queued.since), (socket.flow(), at(3)));
+        assert_eq!((queued.flow(), queued.since), (socket.flow(), at(3)));
         assert_eq!(
             stack.evict(queued, Eviction::MemoryPressure),
             Evicted::TakenBack
@@ -1860,12 +1865,15 @@ fn a_block_counts_toward_its_group_through_every_move() {
     }
 }
 
-/// A core with a pool of one driver buffer, lent to `socket` 0.
-fn lending<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
+/// A core with a pool of `buffers` driver buffers, all of them the credit of one lender.
+fn lending<B: Brand>(
+    right: NetworkClaim<B>,
+    buffers: usize,
+) -> (Blocks<B>, CoreBrand<B>, crate::Lender<B>) {
     let (mut pool, brand) = claimed(right);
-    pool.loans().pool(1, 0).unwrap();
-    pool.loans().grant(0, 1).unwrap();
-    (pool, brand)
+    pool.loans().pool(buffers, 0).unwrap();
+    let lender = pool.loans().grant(buffers).unwrap();
+    (pool, brand, lender)
 }
 
 type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
@@ -1879,35 +1887,33 @@ fn next_core<B>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBra
 #[test]
 fn a_loan_stays_owed_across_a_core() {
     with_local_network(|right| {
-        let (mut pool, brand) = lending(right);
-        let held = pool.loans().lend(0).unwrap();
+        let (mut pool, brand, lender) = lending(right, 1);
+        let held = pool.loans().lend(lender).unwrap();
         let (mut pool, _brand) = next_core(pool, brand);
         assert_eq!(pool.loans().outstanding(), 1);
         assert_eq!(
-            pool.loans().grant(0, 1),
+            pool.loans().grant(1),
             Err(LoansRefused::Pool { room: 0 }),
             "the old loan still takes its buffer"
         );
         pool.loans().give_back(held);
         assert!(pool.loans().released());
-        pool.loans().grant(0, 1).unwrap();
+        pool.loans().grant(1).unwrap();
     });
 }
 
 #[test]
 fn an_old_loan_pays_nothing_of_a_new_one() {
     with_local_network(|right| {
-        let (mut pool, brand) = lending(right);
-        pool.loans().pool(2, 0).unwrap();
-        pool.loans().grant(0, 2).unwrap();
-        let old = pool.loans().lend(0).unwrap();
+        let (mut pool, brand, lender) = lending(right, 2);
+        let old = pool.loans().lend(lender).unwrap();
         let (mut pool, _brand) = next_core(pool, brand);
-        pool.loans().grant(0, 1).unwrap();
-        let new = pool.loans().lend(0).unwrap();
+        let lender = pool.loans().grant(1).unwrap();
+        let new = pool.loans().lend(lender).unwrap();
         pool.loans().give_back(old);
         assert_eq!(pool.loans().outstanding(), 1, "the new loan is still out");
         assert!(!pool.loans().released());
-        assert_eq!(pool.loans().lend(0).err(), Some(NotLent::NoCredit));
+        assert_eq!(pool.loans().lend(lender).err(), Some(NotLent::NoCredit));
         pool.loans().give_back(new);
         assert!(pool.loans().released());
     });

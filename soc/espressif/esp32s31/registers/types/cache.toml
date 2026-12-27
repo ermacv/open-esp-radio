@@ -21,6 +21,30 @@ naming = "descriptive"
 sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"]
 naming = "descriptive"
 
+[review.entity."L1_IBUS0_ACS_MISS_CNT.L1_IBUS0_MISS_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CODE_CACHE_LINE_WAIT_20261227"]
+
+[review.entity."L1_IBUS0_ACS_CONFLICT_CNT.L1_IBUS0_CONFLICT_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CODE_CACHE_LINE_WAIT_20261227"]
+
+[review.entity."L1_IBUS0_ACS_NXTLVL_RD_CNT.L1_IBUS0_NXTLVL_RD_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_CODE_CACHE_LINE_WAIT_20261227"]
+
+[review.entity."L1_DBUS0_ACS_HIT_CNT.L1_DBUS0_HIT_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+
+[review.entity."L1_DBUS0_ACS_MISS_CNT.L1_DBUS0_MISS_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+
+[review.entity."L1_DBUS0_ACS_CONFLICT_CNT.L1_DBUS0_CONFLICT_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+
+[review.entity."L1_DBUS0_ACS_NXTLVL_RD_CNT.L1_DBUS0_NXTLVL_RD_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+
+[review.entity."L1_DBUS0_ACS_NXTLVL_WR_CNT.L1_DBUS0_NXTLVL_WR_CNT"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_L1_CACHE_COUNTERS_20261226"]
+
 [review.entity."L1_CACHE_DEBUG_BUS"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
 
@@ -2492,7 +2516,7 @@ reset = { value = 0x0 }
 name = "L1_IBUS0_MISS_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of missing when bus0 accesses L1-ICache0."
+description = "The register records the number of missing when bus0 accesses L1-ICache0. On the stand it counts the cycles that the fetches waited, some 132 a line filled."
 
 [[registers]]
 name = "L1_IBUS0_ACS_CONFLICT_CNT"
@@ -2504,7 +2528,7 @@ reset = { value = 0x0 }
 name = "L1_IBUS0_CONFLICT_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of access-conflicts when bus0 accesses L1-ICache0."
+description = "The register records the number of access-conflicts when bus0 accesses L1-ICache0. On the stand it read 0 beside 30 877 lines filled."
 
 [[registers]]
 name = "L1_IBUS0_ACS_NXTLVL_RD_CNT"
@@ -2516,7 +2540,7 @@ reset = { value = 0x0 }
 name = "L1_IBUS0_NXTLVL_RD_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of times that L1-ICache accesses L2-Cache due to bus0 accessing L1-ICache0."
+description = "The register records the number of times that L1-ICache accesses L2-Cache due to bus0 accessing L1-ICache0. On the stand it counts the lines filled, so the misses."
 
 [[registers]]
 name = "L1_IBUS1_ACS_HIT_CNT"
@@ -2672,7 +2696,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_HIT_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of hits when bus0 accesses L1-DCache."
+description = "The register records the number of hits when bus0 accesses L1-DCache. On the stand it counts every access, one that missed too."
 
 [[registers]]
 name = "L1_DBUS0_ACS_MISS_CNT"
@@ -2684,7 +2708,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_MISS_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of missing when bus0 accesses L1-DCache."
+description = "The register records the number of missing when bus0 accesses L1-DCache. On the stand it counts nothing: 0 beside 4 096 lines filled."
 
 [[registers]]
 name = "L1_DBUS0_ACS_CONFLICT_CNT"
@@ -2696,7 +2720,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_CONFLICT_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of access-conflicts when bus0 accesses L1-DCache."
+description = "The register records the number of access-conflicts when bus0 accesses L1-DCache. On the stand it counts the cycles that the accesses waited, some 129 a line filled."
 
 [[registers]]
 name = "L1_DBUS0_ACS_NXTLVL_RD_CNT"
@@ -2708,7 +2732,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_NXTLVL_RD_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of times that L1-DCache accesses L2-Cache due to bus0 accessing L1-DCache."
+description = "The register records the number of times that L1-DCache accesses L2-Cache due to bus0 accessing L1-DCache. On the stand it counts the lines filled, so the misses."
 
 [[registers]]
 name = "L1_DBUS0_ACS_NXTLVL_WR_CNT"
@@ -2720,7 +2744,7 @@ reset = { value = 0x0 }
 name = "L1_DBUS0_NXTLVL_WR_CNT"
 bits = "31:0"
 class = "read-only"
-description = "The register records the number of write back when bus0 accesses L1-DCache."
+description = "The register records the number of write back when bus0 accesses L1-DCache. On the stand it counts the lines written back."
 
 [[registers]]
 name = "L1_DBUS1_ACS_HIT_CNT"

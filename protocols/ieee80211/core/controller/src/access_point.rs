@@ -894,8 +894,9 @@ impl<
     }
 
     fn begins_anew(&mut self) {
-        // Its machine keeps its permits from one run to the next.
-        if let Life::Ends = self.life {
+        // Its machine keeps its permits from one run to the next, and is ready once its stop ended: no run is
+        // asked with that out.
+        if let (Life::Ends, Stands::Idle) = (&self.life, &self.side.stands) {
             self.life = Life::Lives;
         }
     }

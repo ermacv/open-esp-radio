@@ -70,13 +70,13 @@ impl Batch {
 }
 
 /// What a socket asks of the service.
-pub(crate) enum Request<'m, B, const SIZE: usize> {
+pub(crate) enum Request<'m, B, const SIZE: usize, const CREDITS: usize> {
     /// Free blocks, each granted on its own as one comes free. The request
     /// ends when all came, or with the socket's close, drop or service.
     Reserve(Batch),
     /// A datagram, under its credit's tag.
     Send {
-        tag: u8,
+        tag: Index<CREDITS>,
         remote: Remote,
         block: Block<'m, B, SIZE>,
     },
@@ -84,7 +84,7 @@ pub(crate) enum Request<'m, B, const SIZE: usize> {
     Close,
 }
 
-impl<B, const SIZE: usize> Request<'_, B, SIZE> {
+impl<B, const SIZE: usize, const CREDITS: usize> Request<'_, B, SIZE, CREDITS> {
     /// The request's kind, as a turn reports it.
     pub(crate) const fn kind(&self) -> crate::RequestKind {
         match self {
@@ -180,10 +180,8 @@ impl<'a, const CREDITS: usize> Credits<'a, CREDITS> {
 
     /// The command of `tag` ended with `sent`: its observer hears, or, gone, its
     /// credit is free.
-    pub(crate) fn tell(&self, tag: u8, sent: Sent) {
-        let Some(credit) = self.credits.get(usize::from(tag)) else {
-            return;
-        };
+    pub(crate) fn tell(&self, tag: Index<CREDITS>, sent: Sent) {
+        let credit = tag.entry(&self.credits);
         match credit.held.get() {
             Held::GivenUp => {
                 credit.held.set(Held::Free);
@@ -231,7 +229,7 @@ pub(crate) struct Ears<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    pub(crate) requests: Receiver<'a, Request<'m, B, SIZE>, DEPTH>,
+    pub(crate) requests: Receiver<'a, Request<'m, B, SIZE, CREDITS>, DEPTH>,
     /// The socket was dropped: its side, once.
     pub(crate) last: Receiver<'a, SideOf<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>, 1>,
     pub(crate) credits: &'a Credits<'a, CREDITS>,
@@ -308,7 +306,7 @@ pub struct SocketLanes<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    requests: Queue<Request<'m, B, SIZE>, DEPTH>,
+    requests: Queue<Request<'m, B, SIZE, CREDITS>, DEPTH>,
     answers: Queue<Answer<'m, B, SIZE>, ANSWERS>,
     arrivals: Queue<Arrival<'m, B, SIZE>, RECEIVED>,
     /// A dropped socket's last message.
@@ -539,7 +537,7 @@ pub(crate) struct Side<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    requests: Sender<'a, Request<'m, B, SIZE>, DEPTH>,
+    requests: Sender<'a, Request<'m, B, SIZE, CREDITS>, DEPTH>,
     answers: Receiver<'a, Answer<'m, B, SIZE>, ANSWERS>,
     arrivals: Receiver<'a, Arrival<'m, B, SIZE>, RECEIVED>,
     /// The blocks that came and wait here.
@@ -783,11 +781,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             });
         };
         credit.held.set(Held::Observed);
-        permit.send(Request::Send {
-            tag: tag.to_u8(),
-            remote,
-            block,
-        });
+        permit.send(Request::Send { tag, remote, block });
         Ok(Observer {
             credit,
             bells: &credits.bells,

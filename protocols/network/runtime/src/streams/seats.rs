@@ -15,8 +15,8 @@ use oer_protocols_network_core::{
 };
 
 use super::lanes::{
-    Answer, Asked, Call, Down, Ears, Grant, Mouth, SideOf, StreamLanes, Up, down_lane, split,
-    up_lane,
+    Answer, Asked, Call, Down, Ears, Grant, ListenerNumber, Mouth, SideOf, StreamLanes, Up,
+    down_lane, split, up_lane,
 };
 use super::plan::{Kept, Plan, Share, Waiting, largest};
 use super::seat::{NotOpened, Seat, Server};
@@ -193,7 +193,7 @@ enum Role {
     /// It opens connections, or was not asked yet.
     Client,
     /// It takes those of the listener so numbered.
-    Serves(u8),
+    Serves(ListenerNumber),
 }
 
 /// Where the peer's stream is for the reader.
@@ -655,7 +655,8 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
                 seats,
             });
         }
-        let place = (0_u8..)
+        let place = (0..)
+            .map(ListenerNumber)
             .zip(self.listeners.iter_mut())
             .find(|(_, place)| place.is_none());
         let Some((number, place)) = place else {
@@ -695,7 +696,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         }
         // A listener ends with the last of its seats. One that was just made
         // has them: they say so before anything else.
-        for (number, place) in (0_u8..).zip(self.listeners.iter_mut()) {
+        for (number, place) in (0..).map(ListenerNumber).zip(self.listeners.iter_mut()) {
             let places = &self.places;
             let served = || {
                 places
@@ -712,7 +713,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
     }
 
     fn tells_all(&mut self, owner: &mut impl Holds<'m, B, SIZE>) {
-        for (number, listener) in (0_u8..).zip(self.listeners.iter()) {
+        for (number, listener) in (0..).map(ListenerNumber).zip(self.listeners.iter()) {
             let Some(listener) = listener else {
                 continue;
             };

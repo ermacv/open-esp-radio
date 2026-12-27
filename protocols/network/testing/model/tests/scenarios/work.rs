@@ -14,7 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use oer_protocols_network_core::{
-    BlockStorage, Declined, Payload, SendRefusal, TagState, Undelivered,
+    BlockStorage, DatagramSize, Declined, Payload, SendRefusal, TagState, Undelivered,
 };
 use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
@@ -96,7 +96,7 @@ impl Produce for Load {
         self.next += 1;
         Ok(Offer {
             remote: self.to,
-            length: DATAGRAM,
+            length: DatagramSize::new(DATAGRAM).unwrap(),
             tag,
         })
     }

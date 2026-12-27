@@ -29,7 +29,8 @@ order.
 size and before the cache can reach the die. Test data, each block its own, are written through
 the command port at the clock of the reads, and read back at each of the 31 points of the
 vendor's walk over the pads' delays (`ReadPoint` of `esp32s31/ip/iomux-mspi-pin`) until the first
-error. The longest run is the window, and its middle the point; a window narrower than the
+error. Behind each change of the pads the driver reads the die once for nothing: the first read behind
+one may be wrong, the cache's too (`HW_S31_PSRAM_READ_BEHIND_A_CHANGE_20261227`). The longest run is the window, and its middle the point; a window narrower than the
 profile's least refuses the start (`PsramStartFailure::ReadWindow`) with what was found. The
 vendor goes on in that case, at an end of the walk. The phase of the strobe stands at the one he
 keeps on our boards. The least width and the number of blocks (`ReadSearch`) are the bootstrap's.

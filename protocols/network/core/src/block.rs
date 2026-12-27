@@ -388,6 +388,11 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
         self.holds(Span { length, ..span });
     }
 
+    /// How many octets the block holds.
+    pub(crate) fn length(&self) -> Length<SIZE> {
+        self.view().0.length
+    }
+
     /// The octets the block holds.
     pub fn octets(&self) -> &[u8] {
         let (Span { begins, length, .. }, bytes) = self.view();

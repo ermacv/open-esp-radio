@@ -24,7 +24,8 @@
 //!         let (first, _) = claim(first, a);
 //!         let (second, _) = claim(second, b);
 //!         let (mut first, mut second) = (first.plain(), second.plain());
-//!         let loan = second.loans().lend(0).unwrap();
+//!         let lender = second.loans().grant(1).unwrap();
+//!         let loan = second.loans().lend(lender).unwrap();
 //!         first.loans().give_back(loan);
 //!     });
 //! });
@@ -39,16 +40,41 @@ use oer_portable_values_bounded::Index;
 
 use crate::block::GROUPS;
 
-/// The sockets that may lend: as many as a pool has groups.
-const SOCKETS: usize = GROUPS;
+/// The lending sockets that an account has at once: as many as a pool has groups.
+pub const LENDERS: usize = GROUPS;
+
+/// A lending socket's place in the [`Loans`] that gave it its credit. It is no socket's number: an
+/// account has [`LENDERS`] places, however many sockets there are.
+#[derive(Debug)]
+pub struct Lender<B> {
+    place: Index<LENDERS>,
+    brand: PhantomData<fn(B) -> B>,
+}
+
+impl<B> Clone for Lender<B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B> Copy for Lender<B> {}
+
+impl<B> PartialEq for Lender<B> {
+    fn eq(&self, other: &Self) -> bool {
+        self.place == other.place
+    }
+}
+
+impl<B> Eq for Lender<B> {}
 
 /// Why [`Loans`] cannot be, or a credit cannot be granted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LoansRefused {
     /// The reserve does not fit the pool.
     Reserve,
-    /// No such socket.
-    Socket,
+    /// Every place of the account has its lender, or loans of one that closed: until a lending
+    /// socket closes and its loans are back.
+    NoPlace,
     /// A stop refuses new credit until the next installation.
     Stopping,
     /// The credits, the reserve and old loans would pass the pool: `room` fits.
@@ -60,8 +86,6 @@ pub enum LoansRefused {
 pub enum NotLent {
     /// The socket holds all its credit.
     NoCredit,
-    /// No such socket.
-    Socket,
     /// The installation is stopping.
     Stopping,
 }
@@ -71,7 +95,7 @@ pub enum NotLent {
 /// that go first, and its loan after it.
 #[derive(Debug)]
 pub struct Loan<'m, B> {
-    socket: Index<SOCKETS>,
+    lender: Index<LENDERS>,
     installation: u32,
     back: &'m LoansBack,
     brand: PhantomData<fn(B) -> B>,
@@ -86,7 +110,7 @@ impl<B> Drop for Loan<'_, B> {
             bell,
         } = self.back;
         let count = if self.installation == installation.get() {
-            self.socket.entry(held)
+            self.lender.entry(held)
         } else {
             old
         };
@@ -100,8 +124,8 @@ impl<B> Drop for Loan<'_, B> {
 pub(crate) struct LoansBack {
     /// The account's present installation.
     installation: Cell<u32>,
-    /// Of that installation, by socket, and of earlier ones.
-    held: [Cell<usize>; SOCKETS],
+    /// Of that installation, by lender, and of earlier ones.
+    held: [Cell<usize>; LENDERS],
     old: Cell<usize>,
     /// Rung for each, and for each block beside them.
     bell: Bell,
@@ -117,7 +141,7 @@ impl LoansBack {
     pub(crate) const fn new() -> Self {
         Self {
             installation: Cell::new(0),
-            held: [const { Cell::new(0) }; SOCKETS],
+            held: [const { Cell::new(0) }; LENDERS],
             old: Cell::new(0),
             bell: Bell::new(),
         }
@@ -128,13 +152,14 @@ impl LoansBack {
     }
 }
 
-/// The loans of a pool of driver buffers, by socket.
+/// The loans of a pool of driver buffers, by lender.
 #[derive(Debug)]
 pub struct Loans<'m, B> {
     buffers: usize,
     reserve: usize,
-    credits: [usize; SOCKETS],
-    held: [usize; SOCKETS],
+    /// Each lender's credit; none of a place without one.
+    credits: [Option<usize>; LENDERS],
+    held: [usize; LENDERS],
     /// Loans of earlier installations still out.
     old: usize,
     back: &'m LoansBack,
@@ -148,8 +173,8 @@ impl<'m, B> Loans<'m, B> {
         Self {
             buffers: 0,
             reserve: 0,
-            credits: [0; SOCKETS],
-            held: [0; SOCKETS],
+            credits: [None; LENDERS],
+            held: [0; LENDERS],
             old: 0,
             back,
             stopping: false,
@@ -168,9 +193,7 @@ impl<'m, B> Loans<'m, B> {
         if reserve > buffers {
             return Err(LoansRefused::Reserve);
         }
-        let claimed = (0..SOCKETS).fold(self.old, |sum, socket| {
-            sum.saturating_add(self.claimed(socket))
-        });
+        let claimed = self.claimed();
         let room = buffers.saturating_sub(reserve);
         if claimed > room {
             return Err(LoansRefused::Pool { room });
@@ -180,66 +203,67 @@ impl<'m, B> Loans<'m, B> {
         Ok(())
     }
 
-    /// What `socket` keeps from the pool: its credit, or what it holds if that
-    /// is more, as a smaller credit takes nothing back.
-    fn claimed(&self, socket: usize) -> usize {
-        let credit = self.credits.get(socket).copied().unwrap_or(0);
-        let held = self.held.get(socket).copied().unwrap_or(0);
-        credit.max(held)
+    /// What is kept from the pool: each lender's credit, or what its place holds if that is more,
+    /// and the loans of earlier installations.
+    fn claimed(&self) -> usize {
+        self.credits
+            .iter()
+            .zip(&self.held)
+            .fold(self.old, |sum, (credit, held)| {
+                sum.saturating_add(credit.unwrap_or(0).max(*held))
+            })
     }
 
-    /// Give `socket` a credit of `credit`. A smaller credit than it holds
-    /// takes nothing back: it lends again once it returned enough.
+    /// A new lender, with a credit of `credit`.
     ///
     /// # Errors
-    /// [`LoansRefused`]; the old credit stays.
-    pub fn grant(&mut self, socket: usize, credit: usize) -> Result<(), LoansRefused> {
+    /// [`LoansRefused`]; nothing changed.
+    pub fn grant(&mut self, credit: usize) -> Result<Lender<B>, LoansRefused> {
         self.take_back();
         if self.stopping {
             return Err(LoansRefused::Stopping);
         }
-        let others = (0..SOCKETS)
-            .filter(|index| *index != socket)
-            .fold(0_usize, |sum, index| {
-                sum.saturating_add(self.claimed(index))
-            });
-        let taken = others.saturating_add(self.reserve).saturating_add(self.old);
+        let taken = self.claimed().saturating_add(self.reserve);
         let room = self.buffers.saturating_sub(taken);
-        let place = self.credits.get_mut(socket).ok_or(LoansRefused::Socket)?;
+        // Loans of a closed one still count in their place: the next takes another.
+        let place = Index::<LENDERS>::every()
+            .find(|place| place.entry(&self.credits).is_none() && *place.entry(&self.held) == 0)
+            .ok_or(LoansRefused::NoPlace)?;
         if credit > room {
             return Err(LoansRefused::Pool { room });
         }
-        *place = credit;
-        Ok(())
+        *place.slot(&mut self.credits) = Some(credit);
+        Ok(Lender {
+            place,
+            brand: PhantomData,
+        })
     }
 
-    /// Take `socket`'s credit back, at its close: what it holds still counts
+    /// Take `lender`'s credit back, at its socket's close: what it holds still counts
     /// until it returns.
-    pub fn revoke(&mut self, socket: usize) {
-        if let Some(credit) = self.credits.get_mut(socket) {
-            *credit = 0;
-        }
+    pub fn revoke(&mut self, lender: Lender<B>) {
+        *lender.place.slot(&mut self.credits) = None;
     }
 
-    /// A frame for `socket` arrived: lend it, or say why not, before any more
+    /// A frame for `lender`'s socket arrived: lend it, or say why not, before any more
     /// work goes into it.
     ///
     /// # Errors
     /// [`NotLent`]; nothing changed.
-    pub fn lend(&mut self, socket: usize) -> Result<Loan<'m, B>, NotLent> {
+    pub fn lend(&mut self, lender: Lender<B>) -> Result<Loan<'m, B>, NotLent> {
         self.take_back();
         if self.stopping {
             return Err(NotLent::Stopping);
         }
-        let socket = Index::new(socket).map_err(|_| NotLent::Socket)?;
-        let credit = *socket.entry(&self.credits);
-        let held = socket.slot(&mut self.held);
+        let Lender { place, .. } = lender;
+        let credit = place.entry(&self.credits).unwrap_or(0);
+        let held = place.slot(&mut self.held);
         if *held >= credit {
             return Err(NotLent::NoCredit);
         }
         *held = held.saturating_add(1);
         Ok(Loan {
-            socket,
+            lender: place,
             installation: self.back.installation.get(),
             back: self.back,
             brand: PhantomData,
@@ -286,8 +310,8 @@ impl<'m, B> Loans<'m, B> {
     /// and what is still out counts against them until it comes back.
     pub fn reinstall(&mut self) {
         self.old = self.outstanding();
-        self.held = [0; SOCKETS];
-        self.credits = [0; SOCKETS];
+        self.held = [0; LENDERS];
+        self.credits = [None; LENDERS];
         let installation = &self.back.installation;
         installation.set(installation.get().wrapping_add(1));
         self.stopping = false;
@@ -300,6 +324,7 @@ mod tests {
 
     use super::*;
 
+    #[derive(Debug)]
     struct Net;
 
     fn none() -> Loans<'static, Net> {
@@ -317,16 +342,36 @@ mod tests {
     #[test]
     fn credits_and_the_reserve_fit_the_pool() {
         let mut loans = loans(10, 4);
-        loans.grant(0, 4).unwrap();
-        assert_eq!(loans.grant(1, 3), Err(LoansRefused::Pool { room: 2 }));
-        loans.grant(1, 2).unwrap();
-        assert_eq!(loans.grant(SOCKETS, 1), Err(LoansRefused::Socket));
+        loans.grant(4).unwrap();
+        assert_eq!(loans.grant(3), Err(LoansRefused::Pool { room: 2 }));
+        loans.grant(2).unwrap();
+    }
+
+    /// The account has so many places, and one is a lender's until its credit is taken back and its
+    /// last loan is home.
+    #[test]
+    fn a_place_is_one_lender_s_at_a_time() {
+        let mut loans = loans(2 * LENDERS, 0);
+        let lenders: [Lender<Net>; LENDERS] = core::array::from_fn(|_| loans.grant(1).unwrap());
+        assert_eq!(loans.grant(1), Err(LoansRefused::NoPlace));
+        let held = loans.lend(lenders[3]).unwrap();
+        loans.revoke(lenders[3]);
+        assert_eq!(
+            loans.grant(1),
+            Err(LoansRefused::NoPlace),
+            "its loan is out"
+        );
+        loans.give_back(held);
+        let next = loans.grant(1).unwrap();
+        let _held = loans.lend(next).unwrap();
+        assert_eq!(loans.lend(next).err(), Some(NotLent::NoCredit));
+        assert!(loans.lend(lenders[7]).is_ok(), "each has its own credit");
     }
 
     #[test]
     fn with_no_pool_nothing_is_granted() {
         let mut loans = none();
-        assert_eq!(loans.grant(0, 1), Err(LoansRefused::Pool { room: 0 }));
+        assert_eq!(loans.grant(1), Err(LoansRefused::Pool { room: 0 }));
     }
 
     #[test]
@@ -338,50 +383,35 @@ mod tests {
     #[test]
     fn a_socket_lends_up_to_its_credit_and_again_after_a_return() {
         let mut loans = loans(4, 2);
-        loans.grant(0, 1).unwrap();
-        let loan = loans.lend(0).unwrap();
-        assert_eq!(loans.lend(0).err(), Some(NotLent::NoCredit));
+        let lender = loans.grant(1).unwrap();
+        let loan = loans.lend(lender).unwrap();
+        assert_eq!(loans.lend(lender).err(), Some(NotLent::NoCredit));
         loans.give_back(loan);
-        assert!(loans.lend(0).is_ok());
+        assert!(loans.lend(lender).is_ok());
     }
 
     #[test]
-    fn a_smaller_credit_takes_nothing_back() {
-        let mut loans = loans(4, 0);
-        loans.grant(0, 2).unwrap();
-        let first = loans.lend(0).unwrap();
-        let second = loans.lend(0).unwrap();
-        loans.grant(0, 1).unwrap();
-        assert_eq!(loans.outstanding(), 2);
-        loans.give_back(first);
-        assert_eq!(loans.lend(0).err(), Some(NotLent::NoCredit));
-        loans.give_back(second);
-        assert!(loans.lend(0).is_ok());
-    }
-
-    #[test]
-    fn a_lowered_credit_frees_only_what_came_back() {
+    fn a_credit_taken_back_frees_only_what_came_back() {
         let mut loans = loans(2, 0);
-        loans.grant(0, 2).unwrap();
-        let first = loans.lend(0).unwrap();
-        let second = loans.lend(0).unwrap();
-        loans.grant(0, 0).unwrap();
-        assert_eq!(loans.grant(1, 1), Err(LoansRefused::Pool { room: 0 }));
+        let lender = loans.grant(2).unwrap();
+        let first = loans.lend(lender).unwrap();
+        let second = loans.lend(lender).unwrap();
+        loans.revoke(lender);
+        assert_eq!(loans.lend(lender).err(), Some(NotLent::NoCredit));
+        assert_eq!(loans.grant(1), Err(LoansRefused::Pool { room: 0 }));
         loans.give_back(first);
-        loans.grant(1, 1).unwrap();
-        assert_eq!(loans.grant(1, 2), Err(LoansRefused::Pool { room: 1 }));
+        assert_eq!(loans.grant(2), Err(LoansRefused::Pool { room: 1 }));
         loans.give_back(second);
-        loans.grant(1, 2).unwrap();
+        loans.grant(2).unwrap();
     }
 
     #[test]
     fn a_pool_too_small_for_what_is_claimed_is_refused() {
         let mut loans = loans(4, 0);
-        loans.grant(0, 3).unwrap();
+        let lender = loans.grant(3).unwrap();
         assert_eq!(loans.pool(4, 2), Err(LoansRefused::Pool { room: 2 }));
-        loans.grant(0, 1).unwrap();
-        let held = loans.lend(0).unwrap();
-        loans.grant(0, 0).unwrap();
+        let held = loans.lend(lender).unwrap();
+        loans.revoke(lender);
         assert_eq!(loans.pool(1, 1), Err(LoansRefused::Pool { room: 0 }));
         loans.give_back(held);
         loans.pool(1, 1).unwrap();
@@ -390,11 +420,11 @@ mod tests {
     #[test]
     fn a_stop_refuses_new_loans_and_keeps_what_is_out() {
         let mut loans = loans(4, 0);
-        loans.grant(0, 2).unwrap();
-        let held = loans.lend(0).unwrap();
+        let lender = loans.grant(2).unwrap();
+        let held = loans.lend(lender).unwrap();
         loans.stop();
-        assert_eq!(loans.lend(0).err(), Some(NotLent::Stopping));
-        assert_eq!(loans.grant(0, 1), Err(LoansRefused::Stopping));
+        assert_eq!(loans.lend(lender).err(), Some(NotLent::Stopping));
+        assert_eq!(loans.grant(1), Err(LoansRefused::Stopping));
         assert!(!loans.released());
         loans.give_back(held);
         assert!(loans.released());
@@ -403,14 +433,14 @@ mod tests {
     #[test]
     fn an_old_installations_loan_counts_until_it_comes_back() {
         let mut loans = loans(4, 1);
-        loans.grant(0, 3).unwrap();
-        let old = loans.lend(0).unwrap();
-        let older = loans.lend(0).unwrap();
+        let before = loans.grant(3).unwrap();
+        let old = loans.lend(before).unwrap();
+        let older = loans.lend(before).unwrap();
         loans.stop();
         loans.reinstall();
-        assert_eq!(loans.grant(0, 2), Err(LoansRefused::Pool { room: 1 }));
-        loans.grant(0, 1).unwrap();
-        let new = loans.lend(0).unwrap();
+        assert_eq!(loans.grant(2), Err(LoansRefused::Pool { room: 1 }));
+        let lender = loans.grant(1).unwrap();
+        let new = loans.lend(lender).unwrap();
         loans.give_back(old);
         assert_eq!(loans.outstanding(), 2);
         loans.give_back(older);

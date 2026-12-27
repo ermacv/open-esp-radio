@@ -168,7 +168,7 @@ pub struct Hardware {
     pub cache_counters: CacheCounters,
     pub software_interrupts: SoftwareInterrupts,
     /// Hart 0's pend lines: the pend handle of a level task's line, fixed
-    /// at build. Hart 1's come with its launch permit.
+    /// at build, from either hart.
     pub pend_lines: crate::system::platform::PendLines<'static>,
     pub efuse: EfuseRegisters,
     pub entropy: EntropyRegisters,

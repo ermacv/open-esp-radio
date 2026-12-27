@@ -200,7 +200,7 @@ impl Produce for Script {
         source.calls.push(Call::Offered(item.tag));
         let offer = Offer {
             remote: item.remote,
-            length: item.data.len(),
+            length: oer_protocols_network_core::DatagramSize::new(item.data.len()).unwrap(),
             tag: item.tag,
         };
         source.held.push(item);

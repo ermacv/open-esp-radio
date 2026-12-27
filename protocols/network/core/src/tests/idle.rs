@@ -86,7 +86,9 @@ fn a_declared_work_alone_keeps_the_core_from_idle() {
             address: Ipv4Address::new([192, 0, 2, 255]),
             port: 7,
         };
-        let _work = stack.declare(at(0), &socket, broadcast, 10, 1).unwrap();
+        let _work = stack
+            .declare(at(0), &socket, broadcast, octets(10), 1)
+            .unwrap();
         assert_eq!(listed(stack, at(0)), [Class::Data]);
         assert!(!stack.idle(), "a producer's work runs");
         let demand = stack.poll_demand(at(0)).unwrap();

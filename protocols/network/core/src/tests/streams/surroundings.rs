@@ -2,19 +2,26 @@
 
 extern crate std;
 
+use crate::Class;
 use crate::tests::AGE;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_contracts_ethernet::Class;
 use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::arp::Operation;
 use oer_protocols_network_wire::dhcp::MessageType;
-use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, SynOptions, WindowField};
+use oer_protocols_network_wire::tcp::{
+    Control, Header, SequenceNumber, Span, SynOptions, WindowField,
+};
 use oer_protocols_network_wire::transport::Ports;
 
 use super::super::dhcp::{answered, asked};
-use super::super::{LOCAL, OUR_IP, Port, PortFault, at, best_effort, interface, unproduced};
+use super::super::{
+    LOCAL, OUR_IP, PEER, PEER_IP, Port, PortFault, arp_frame, at, best_effort, interface,
+    unproduced,
+};
 use super::bench::{
-    Bench, IRS, Neighbor, OPTIONS, POOL, WHOLE, bench, bench_on, claims, frame, remote, text,
+    Bench, IRS, Neighbor, OPTIONS, POOL, SIZE, Table, WHOLE, bench, bench_on, claims, frame,
+    remote, seen, text,
 };
 use super::listening::{LISTEN, PORT};
 use crate::{
@@ -150,18 +157,19 @@ fn a_connections_text_takes_its_turn() {
         assert!(!b.net.idle());
         let mut flows = std::vec::Vec::new();
         while let Some(demand) = b.net.poll_demand(at(b.now)) {
-            flows.push(usize::from(demand.ready().flow.unwrap()));
+            flows.push(demand.ready().flow.unwrap());
             b.net
                 .transmit(at(b.now), demand.grant(), unproduced, |_| true, &())
                 .unwrap();
         }
         assert!(b.net.idle());
-        // The socket is flow 0, the connections 1 and 2: each has its turn
-        // before any has a second.
-        let first = flows[0];
-        assert_eq!(flows[..3], [first, (first + 1) % 3, (first + 2) % 3]);
-        assert_eq!(flows.len(), 5);
-        assert_ne!(flows[3], flows[4], "{flows:?}");
+        // Each has its turn before any has a second.
+        let [one, two, three, four, five] = flows[..] else {
+            panic!("a datagram and four segments: {flows:?}");
+        };
+        assert!(one != two && two != three && three != one, "{flows:?}");
+        assert!([one, two, three].contains(&socket.flow()));
+        assert!(four != five && ![four, five].contains(&socket.flow()));
         // An acknowledgement alone is work too.
         b.says(&text(0, 1460));
         b.says(&text(1460, 1460));
@@ -334,4 +342,74 @@ fn a_retired_core_says_no_close_of_what_was_not_read() {
             assert_eq!((end.ending, end.acknowledged.get()), (ending, 7));
         });
     }
+}
+
+/// A core of as many sockets as there may be, and two connections: the text of each goes, though
+/// the second's place among all of them is past what an octet counts.
+#[test]
+fn a_connection_behind_every_socket_has_its_turn() {
+    type Crowded<'t, B> = NetworkOwner<
+        'static,
+        B,
+        SIZE,
+        255,
+        1,
+        1,
+        2,
+        POOL,
+        Port,
+        u32,
+        crate::NoServer,
+        Table<'t, B>,
+    >;
+    with_local_network(|right| {
+        let ((pool, brand), table) = claims(right);
+        let local = interface(OUR_IP, 24, None);
+        let mut net: Crowded<'_, _> =
+            NetworkOwner::with_tcp(brand, local, pool, Port::default(), table);
+        let met = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
+        net.input(at(0), &met, &mut ());
+        // What waits, as it left.
+        let sent = |net: &mut Crowded<'_, _>| {
+            for _ in 0..8 {
+                if let Some(demand) = net.poll_demand(at(0)) {
+                    let grant = demand.grant();
+                    net.transmit(at(0), grant, unproduced, |_| true, &())
+                        .unwrap();
+                }
+            }
+            assert!(net.poll_demand(at(0)).is_none());
+            let sent = core::mem::take(&mut net.port_mut().sent);
+            sent.iter()
+                .filter_map(|sent| seen(sent))
+                .collect::<std::vec::Vec<_>>()
+        };
+        let ids = [(); 2].map(|()| net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap());
+        for syn in sent(&mut net) {
+            let answer = Header {
+                ports: Ports {
+                    source: syn.header.ports.destination,
+                    destination: syn.header.ports.source,
+                },
+                sequence: SequenceNumber::new(IRS),
+                acknowledgement: Some(syn.header.sequence.plus(Span::ONE)),
+                window: WindowField::new(0xFFFF),
+                control: Control::Synchronize(SynOptions {
+                    segment: None,
+                    scale: None,
+                    sack: false,
+                }),
+            };
+            net.input(at(0), &frame(&answer, &[]), &mut ());
+        }
+        for (id, text) in ids.iter().zip([b"one", b"two"]) {
+            let mut block = net.pool().take().unwrap();
+            block.fill(text).unwrap();
+            net.write(at(0), id, block).unwrap();
+        }
+        let mut texts: std::vec::Vec<_> =
+            sent(&mut net).into_iter().map(|sent| sent.text).collect();
+        texts.sort();
+        assert_eq!(texts, [b"one", b"two"]);
+    });
 }

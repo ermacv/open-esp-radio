@@ -26,6 +26,9 @@
 //!   was written and not written back, so it takes the memory itself
 //!   ([`Discarded`]), or lines nothing can write ([`FlashLines`]).
 //!
+//! The L1 cache's access counters are a device of their own, [`CacheCounters`](counters::CacheCounters),
+//! over words that no other owner writes.
+//!
 //! SOURCE(esp32s31): pinned rev0 ROM (esp-rom-elfs 20260528, SHA-256
 //! a52ad751...ab87), Blobray function records of
 //! `Cache_Suspend_L1_CORE0_ICache` @0x2f8027dc and its default-table
@@ -63,6 +66,7 @@ use oer_soc_espressif_esp32s31_pac::{
 
 use oer_soc_espressif_esp32s31_knowledge::memory::FLASH_XIP;
 
+pub mod counters;
 #[cfg(test)]
 mod tests;
 

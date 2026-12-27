@@ -4,7 +4,7 @@ use core::cell::Cell;
 use core::mem::MaybeUninit;
 use core::task::{Context, Poll};
 use oer_portable_values_bounded::copy;
-use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
+use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace, Slot};
 
 use oer_portable_memory_hand_over::{QueueNotify, WakingSpscReceiver, WakingSpscSender};
 use oer_portable_time_values::Duration;
@@ -368,15 +368,15 @@ impl<
     /// many octets at 150 Mbit/s.
     fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, msdu: MsduParts<'_>) {
         self.lacked.set(Lacked::Nothing);
-        let length = msdu.payload.len();
         let Some(place) = self.held.last_mut() else {
             return;
         };
-        let Some(to) = place.octets().get_mut(..length) else {
+        let mut room = Slot::new(place.octets());
+        let Some(length) = room.filled(msdu.payload.len()) else {
             self.counted.too_long = self.counted.too_long.saturating_add(1);
             return;
         };
-        copy(to, msdu.payload);
+        copy(room.octets(), msdu.payload);
         let Some(place) = self.held.pop() else {
             return;
         };

@@ -14,8 +14,7 @@ use oer_portable_values_bounded::{Index, Length, RowIndex, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
-    Class, CopiedFrame, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState,
-    Ready,
+    CopiedFrame, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
@@ -34,7 +33,7 @@ use crate::dhcp::{Client, Destination, DhcpDrop, DhcpState, Lease, Outgoing};
 use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
 use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
-use crate::loans::{LoansRefused, NotLent};
+use crate::loans::{Lender, LoansRefused, NotLent};
 use crate::neighbor::{Holds, Learned, Look, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
@@ -153,6 +152,27 @@ impl<B> Demand<B> {
     }
 }
 
+/// What kind of work a frame is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Class {
+    /// The network's own, which keeps it working.
+    Control,
+    /// An application's.
+    Data,
+}
+
+/// What is known of work that is ready, before any frame of it exists.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Ready {
+    pub class: Class,
+    /// The next hop's station address, whose budget this work spends.
+    pub peer: Eui48,
+    /// Whose it is; control work is the network's.
+    pub flow: Option<Flow>,
+    /// Its priority.
+    pub dscp: Dscp,
+}
+
 /// The right to send one piece of work, and no other.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Grant<B> {
@@ -184,7 +204,7 @@ pub(crate) enum Frame<'a, T, R, W> {
     /// the headers written before and the checksum written after.
     Produced {
         headers: UdpHeaders<'a>,
-        length: usize,
+        length: DatagramSize,
         work: WorkId,
         /// Its producer's tag, from the work's one record.
         tag: T,
@@ -258,7 +278,7 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
         match self {
             Self::Arp(frame) => frame.len(),
             Self::Datagram { data, .. } => HEADERS.saturating_add(data.len()),
-            Self::Produced { length, .. } => HEADERS.saturating_add(*length),
+            Self::Produced { length, .. } => HEADERS.saturating_add(usize::from(length.octets())),
             Self::Dhcp { message, .. } => HEADERS.saturating_add(message.length().get()),
             Self::Leasing { reply, .. } => HEADERS.saturating_add(reply.length().get()),
             Self::Echo {
@@ -327,7 +347,9 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
                 tag,
             } => {
                 let (head, rest, sum) = headers.open(slot)?;
-                let data = rest.get_mut(..*length).ok_or(FillFailed::SlotTooShort)?;
+                let data = rest
+                    .get_mut(..usize::from(length.octets()))
+                    .ok_or(FillFailed::SlotTooShort)?;
                 // One pass over the data: each octet is summed as it is written.
                 let mut payload = Payload::new(data, sum);
                 produce(*work, *tag, &mut payload).map_err(FillFailed::Declined)?;
@@ -393,14 +415,13 @@ fn write_echo(
 }
 
 /// A UDP datagram's headers: its flow's template, borrowed from what its
-/// socket prepared or made for this frame alone, the length of its data,
-/// which the frame's making checked fits, and its identification. The
+/// socket prepared or made for this frame alone, the length of its data, and its identification. The
 /// frame's write copies the template's octets into the port's slot once
 /// and writes the varying fields in place, the UDP checksum last.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct UdpHeaders<'a> {
     template: Template<'a>,
-    length: u16,
+    length: DatagramSize,
     identification: u16,
 }
 
@@ -411,29 +432,23 @@ enum Template<'a> {
 }
 
 impl<'a> UdpHeaders<'a> {
-    /// The headers of these fields, for a datagram of `length` octets of
-    /// data: none when it does not fit their lengths.
-    fn new(
-        ethernet: &EthernetHeader,
-        ip: &Ipv4Fields,
-        ports: Ports,
-        length: usize,
-    ) -> Option<Self> {
-        Some(Self {
+    /// The headers of these fields, for a datagram of `length` octets of data.
+    fn new(ethernet: &EthernetHeader, ip: &Ipv4Fields, ports: Ports, length: DatagramSize) -> Self {
+        Self {
             template: Template::Own(UdpFrameTemplate::new(ethernet, ip, ports)),
-            length: fits(length)?,
+            length,
             identification: ip.identification,
-        })
+        }
     }
 
     /// The headers of `prepared`'s flow for a datagram of `length` octets
     /// of data, numbered `identification`.
-    fn prepared(prepared: &'a Prepared, length: usize, identification: u16) -> Option<Self> {
-        Some(Self {
+    const fn prepared(prepared: &'a Prepared, length: DatagramSize, identification: u16) -> Self {
+        Self {
             template: Template::Prepared(&prepared.template),
-            length: fits(length)?,
+            length,
             identification,
-        })
+        }
     }
 
     /// Write the headers at the front of `slot`: the headers' region, whose
@@ -451,8 +466,8 @@ impl<'a> UdpHeaders<'a> {
             Template::Own(template) => template,
         };
         let sum = template
-            .write(head, usize::from(self.length), self.identification)
-            // The length was checked when the frame was made.
+            .write(head, usize::from(self.length.octets()), self.identification)
+            // No packet is too short for a datagram's size.
             .map_err(|_| FillFailed::SlotTooShort)?;
         Ok((head, rest, sum))
     }
@@ -462,15 +477,6 @@ impl<'a> UdpHeaders<'a> {
     fn close(head: &mut [u8; HEADERS], sum: Checksum) {
         UdpFrameTemplate::close(head, sum);
     }
-}
-
-/// `length` octets of data as the headers' field, when the UDP and IPv4
-/// lengths both fit.
-fn fits(length: usize) -> Option<u16> {
-    let length = u16::try_from(length).ok()?;
-    const HEADERS_LEN: usize = IPV4_HEADER_LEN + UDP_HEADER_LEN;
-    length.checked_add(const { Length::<HEADERS_LEN>::constant::<HEADERS_LEN>().to_u16() })?;
-    Some(length)
 }
 
 /// What a socket's datagram to one remote shares with the next to it: its
@@ -532,15 +538,30 @@ impl Prepared {
 pub struct SocketId<B> {
     /// Its place among the core's; `serial` is that of the socket opened there.
     index: RowIndex,
-    flow: u8,
     serial: Serial,
     brand: Tag<B>,
 }
 
+/// Whose work or datagram it is among a core's: a socket's or a connection's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Flow(FlowOf);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FlowOf {
+    Socket(RowIndex),
+    Connection(RowIndex),
+}
+
+impl Flow {
+    const fn socket(index: RowIndex) -> Self {
+        Self(FlowOf::Socket(index))
+    }
+}
+
 impl<B> SocketId<B> {
     /// The flow this socket's work carries.
-    pub const fn flow(&self) -> u8 {
-        self.flow
+    pub const fn flow(&self) -> Flow {
+        Flow::socket(self.index)
     }
 
     /// Where this socket's ends are told ([`Core::next_end`]): it outlives
@@ -577,7 +598,8 @@ impl<B> Copy for Ends<B> {}
 /// data are never here.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Queued<B> {
-    pub flow: u8,
+    /// Its socket's place.
+    socket: RowIndex,
     /// What its block counts toward, which need not be its socket's.
     pub group: Group<B>,
     /// When it was accepted.
@@ -585,6 +607,13 @@ pub struct Queued<B> {
     place: PlaceAt,
     serial: Serial,
     brand: Tag<B>,
+}
+
+impl<B> Queued<B> {
+    /// Its socket's flow.
+    pub const fn flow(&self) -> Flow {
+        Flow::socket(self.socket)
+    }
 }
 
 /// A running command's right to its one result.
@@ -740,6 +769,9 @@ pub enum WhyUndelivered {
     TooLarge(DatagramSize),
 }
 
+/// The most data that any datagram has: the longest packet (RFC 791, 3.1), less the two headers.
+const LONGEST_DATA: usize = u16::MAX as usize - IPV4_HEADER_LEN - UDP_HEADER_LEN;
+
 /// The octets of data in a datagram.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct DatagramSize(u16);
@@ -748,6 +780,26 @@ impl DatagramSize {
     /// What a packet of 68 octets carries, the least a link takes. SOURCE: RFC
     /// 1191, 3: no estimate of a path below 68.
     pub const LEAST: Self = Self::within(68);
+
+    /// `octets`, or `None` for more than any datagram has.
+    #[must_use]
+    pub const fn new(octets: usize) -> Option<Self> {
+        match Length::<LONGEST_DATA>::new(octets) {
+            Ok(octets) => Some(Self(octets.to_u16())),
+            Err(_) => None,
+        }
+    }
+
+    /// What a memory of `ROOM` octets holds. One that may hold more than a datagram has does not
+    /// build.
+    pub(crate) const fn of<const ROOM: usize>(octets: Length<ROOM>) -> Self {
+        const {
+            if ROOM > LONGEST_DATA {
+                panic!("a datagram's data has as many octets as a packet has room for");
+            }
+        }
+        Self(octets.to_u16())
+    }
 
     /// The most in a packet of `mtu` octets: less the two headers.
     const fn within(mtu: u16) -> Self {
@@ -827,34 +879,34 @@ pub enum SendRefusal {
 /// flow and where its data lies in the Ethernet payload of the frame, whose
 /// buffer its holder lends.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct LendTo {
-    pub flow: u8,
+pub struct LendTo<B> {
+    pub flow: Flow,
+    pub lender: Lender<B>,
     pub remote: Remote,
     pub data: core::ops::Range<usize>,
 }
 
 /// How an open socket takes a datagram.
-#[derive(Clone, Copy)]
-enum Receives {
+enum Receives<B> {
     Copied,
-    Lent,
+    Lent(Lender<B>),
 }
 
 /// A datagram for an open socket, its data still in the frame.
-struct Arrived<'f> {
-    flow: u8,
-    receives: Receives,
+struct Arrived<'f, B, const SOCKETS: usize> {
+    socket: Index<SOCKETS>,
+    receives: Receives<B>,
     remote: Remote,
     data: &'f [u8],
 }
 
 /// How a socket takes what it receives.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Mode {
+#[derive(Debug)]
+enum Mode<B> {
     /// Copied into blocks.
     Copy,
-    /// Lent in the port's buffers.
-    Lend,
+    /// Lent in the port's buffers, by this place in the account.
+    Lend(Lender<B>),
     /// Nothing: it only sends.
     SendOnly,
 }
@@ -862,30 +914,23 @@ enum Mode {
 /// Whether a socket is open, and what it has then. A socket being closed
 /// keeps its slot, not its port.
 #[derive(Debug)]
-enum Opened {
+enum Opened<B> {
     Closed,
     Open {
         /// The bound port.
         port: u16,
-        mode: Mode,
+        mode: Mode<B>,
         /// What its last datagram prepared for the next to the same remote;
         /// none before a datagram went through a known neighbor.
         prepared: Option<Prepared>,
     },
 }
 
-impl Opened {
+impl<B> Opened<B> {
     const fn port(&self) -> Option<u16> {
         match self {
             Self::Closed => None,
             Self::Open { port, .. } => Some(*port),
-        }
-    }
-
-    const fn mode(&self) -> Option<Mode> {
-        match self {
-            Self::Closed => None,
-            Self::Open { mode, .. } => Some(*mode),
         }
     }
 
@@ -1124,7 +1169,7 @@ struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: us
     /// Its last opening, kept after a close for its ends and its retired
     /// results.
     serial: Opening,
-    opened: Opened,
+    opened: Opened<B>,
     dscp: Dscp,
     /// What its received data counts toward.
     group: Group<B>,
@@ -1505,7 +1550,7 @@ impl<
         dscp: Dscp,
         group: Group<B>,
     ) -> Result<SocketId<B>, OpenRefused> {
-        self.open_socket(port, dscp, group, Mode::Copy, |_| Ok(()))
+        self.open_socket(port, dscp, group, || Ok(Mode::Copy))
     }
 
     /// Open a socket on `port` that receives in the port's own buffers, with
@@ -1526,10 +1571,9 @@ impl<
         credit: usize,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Result<SocketId<B>, OpenRefused> {
-        self.open_socket(port, dscp, group, Mode::Lend, |index| {
-            pool.loans()
-                .grant(index, credit)
-                .map_err(OpenRefused::Loans)
+        self.open_socket(port, dscp, group, || {
+            let lender = pool.loans().grant(credit).map_err(OpenRefused::Loans)?;
+            Ok(Mode::Lend(lender))
         })
     }
 
@@ -1540,7 +1584,7 @@ impl<
     /// # Errors
     /// [`OpenRefused`].
     pub fn open_local(&mut self, port: u16, dscp: Dscp) -> Result<SocketId<B>, OpenRefused> {
-        self.open_socket(port, dscp, Group::shared(), Mode::SendOnly, |_| Ok(()))
+        self.open_socket(port, dscp, Group::shared(), || Ok(Mode::SendOnly))
     }
 
     fn open_socket(
@@ -1548,8 +1592,7 @@ impl<
         port: u16,
         dscp: Dscp,
         group: Group<B>,
-        mode: Mode,
-        admit: impl FnOnce(usize) -> Result<(), OpenRefused>,
+        admit: impl FnOnce() -> Result<Mode<B>, OpenRefused>,
     ) -> Result<SocketId<B>, OpenRefused> {
         // The server takes what comes to its port before any socket.
         let served = self.address.server().is_some() && port == dhcp::SERVER_PORT;
@@ -1567,7 +1610,7 @@ impl<
             .find(|index| !index.entry(&self.sockets).in_use())
             .ok_or(OpenRefused::NoSocket)?;
         // The last refusal: nothing is written before it.
-        admit(index.get())?;
+        let mode = admit()?;
         let socket = index.slot(&mut self.sockets);
         socket.serial = Opening::Last(serial);
         socket.opened = Opened::Open {
@@ -1579,7 +1622,6 @@ impl<
         socket.group = group;
         Ok(SocketId {
             index: index.erased(),
-            flow: index.to_u8(),
             serial,
             brand: PhantomData,
         })
@@ -1607,7 +1649,7 @@ impl<
         remote: Remote,
         block: Block<'m, B, SIZE>,
     ) -> Result<CommandId<B>, SendRefused<'m, B, SIZE>> {
-        let length = block.octets().len();
+        let length = DatagramSize::of(block.length());
         let waits = self.waits(now);
         match self.admit(now, socket, remote, length) {
             Ok(admitted) => Ok(self.place(socket, admitted, |hop| {
@@ -1637,7 +1679,7 @@ impl<
         now: Instant,
         socket: &SocketId<B>,
         remote: Remote,
-        length: usize,
+        length: DatagramSize,
         tag: T,
     ) -> Result<WorkId, SendRefusal> {
         let waits = self.waits(now);
@@ -1661,12 +1703,9 @@ impl<
         now: Instant,
         socket: &SocketId<B>,
         remote: Remote,
-        length: usize,
+        length: DatagramSize,
     ) -> Result<Admitted<CREDITS>, SendRefusal> {
-        let datagram = IPV4_HEADER_LEN
-            .saturating_add(UDP_HEADER_LEN)
-            .saturating_add(length);
-        if datagram > usize::from(self.station.mtu.octets()) {
+        if length > DatagramSize::within(self.station.mtu.octets()) {
             return Err(SendRefusal::TooLong);
         }
         let usable = self.usable(now);
@@ -1894,13 +1933,13 @@ impl<
     /// Every datagram [`Self::evict`] can take back.
     pub fn queued(&self) -> impl Iterator<Item = Queued<B>> + '_ {
         let brand = self.brand;
-        (0_u8..)
+        Index::<SOCKETS>::every()
             .zip(self.sockets.iter())
-            .flat_map(move |(flow, socket)| {
+            .flat_map(move |(index, socket)| {
                 socket.places.running().filter_map(move |(place, entry)| {
                     match (entry.run(), entry.serial()) {
                         (Some(Run::Sending(sending)), Some(serial)) => Some(Queued {
-                            flow,
+                            socket: index.erased(),
                             group: sending.block.group(),
                             since: sending.waits.since,
                             place: place.erased(),
@@ -1921,13 +1960,7 @@ impl<
         eviction: Eviction,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Evicted {
-        let Some(places) = self
-            .sockets
-            .get_mut(usize::from(queued.flow))
-            .map(|socket| &mut socket.places)
-        else {
-            return Evicted::NotQueued;
-        };
+        let places = &mut queued.socket.within().slot(&mut self.sockets).places;
         let Some((place, _)) = places
             .of(queued.place, queued.serial)
             .filter(|(_, place)| matches!(place.run(), Some(Run::Sending(_))))
@@ -1993,8 +2026,12 @@ impl<
             .filter(|open| matches!(open.opened, Opened::Open { .. }))
             .ok_or(StaleSocket)?;
         let was = core::mem::replace(&mut open.opened, Opened::Closed);
-        if was.mode() == Some(Mode::Lend) {
-            pool.loans().revoke(socket.index.within::<SOCKETS>().get());
+        if let Opened::Open {
+            mode: Mode::Lend(lender),
+            ..
+        } = was
+        {
+            pool.loans().revoke(lender);
         }
         while let Some(arrival) = open.received.pop_front() {
             if let Arrival::Datagram(datagram) = arrival {
@@ -2052,11 +2089,11 @@ impl<
         holding: Holding,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Option<LendTo> {
+    ) -> Option<LendTo<B>> {
         let payload = frame.payload;
         let arrived = self.arrived(now, frame, pool, events)?;
-        match (arrived.receives, holding) {
-            (Receives::Lent, Holding::Lendable) => {
+        match (&arrived.receives, holding) {
+            (Receives::Lent(lender), Holding::Lendable) => {
                 // The data lies inside `payload`, which the parse sliced.
                 let data = arrived.data;
                 let at = data.as_ptr().addr().checked_sub(payload.as_ptr().addr());
@@ -2066,18 +2103,19 @@ impl<
                     return None;
                 };
                 Some(LendTo {
-                    flow: arrived.flow,
+                    flow: Flow::socket(arrived.socket.erased()),
+                    lender: *lender,
                     remote: arrived.remote,
                     data: at..end,
                 })
             }
-            (Receives::Lent, Holding::Copied(CopyReason::Pressure)) => {
+            (Receives::Lent(_), Holding::Copied(CopyReason::Pressure)) => {
                 report(events, || NetEvent::PressureCopy);
                 None
             }
             // The device's copy by the frame's form: into a block of the
             // socket's group, as a copying socket takes it.
-            (Receives::Lent, Holding::Copied(CopyReason::Format)) | (Receives::Copied, _) => {
+            (Receives::Lent(_), Holding::Copied(CopyReason::Format)) | (Receives::Copied, _) => {
                 self.copy_in(arrived, pool, events);
                 None
             }
@@ -2102,7 +2140,7 @@ impl<
             length,
             place: mut block,
         } = frame;
-        if block.narrow(0, length).is_err() {
+        if block.narrow(0, length.octets()).is_err() {
             pool.give(block);
             report(events, || NetEvent::TooLong);
             return;
@@ -2118,31 +2156,29 @@ impl<
             // The data lies inside `payload`, which the parse sliced.
             let at = arrived.data.as_ptr().addr();
             let begins = at.wrapping_sub(payload.as_ptr().addr());
-            (arrived.flow, arrived.remote, begins, arrived.data.len())
+            (arrived.socket, arrived.remote, begins, arrived.data.len())
         });
-        let Some((flow, remote, begins, length)) = datagram else {
+        let Some((socket, remote, begins, length)) = datagram else {
             pool.give(block);
             return;
         };
-        let taken = self.receive_block(flow, remote, block, (begins, length), pool);
+        let taken = self.receive_block(socket, remote, block, (begins, length), pool);
         if let Err((block, refused)) = taken {
             pool.give(block);
             report(events, || refused);
         }
     }
 
-    /// Hand `block` to the socket of `flow`, the datagram's data `length` octets from `begins` on.
+    /// Hand `block` to `socket`, the datagram's data `length` octets from `begins` on.
     fn receive_block<const BLOCKS: usize>(
         &mut self,
-        flow: u8,
+        socket: Index<SOCKETS>,
         remote: Remote,
         mut block: Block<'m, B, SIZE>,
         (begins, length): (usize, usize),
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
     ) -> Result<(), (Block<'m, B, SIZE>, NetEvent)> {
-        let Some(socket) = self.sockets.get_mut(usize::from(flow)) else {
-            return Err((block, NetEvent::Malformed));
-        };
+        let socket = socket.slot(&mut self.sockets);
         if socket.received.is_full() {
             return Err((block, NetEvent::ReceiveFull));
         }
@@ -2167,7 +2203,7 @@ impl<
         frame: EthernetFrameView<'f>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Option<Arrived<'f>> {
+    ) -> Option<Arrived<'f, B, SOCKETS>> {
         if frame.destination != self.station.hardware && frame.destination != Eui48::BROADCAST {
             return None;
         }
@@ -2246,7 +2282,7 @@ impl<
         payload: &'f [u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
-    ) -> Option<Arrived<'f>> {
+    ) -> Option<Arrived<'f, B, SOCKETS>> {
         let Ok(packet) = Ipv4Header::parse(payload) else {
             report(events, || NetEvent::Malformed);
             return None;
@@ -2363,28 +2399,28 @@ impl<
             }
             return None;
         }
-        let found = (0_u8..)
+        let found = Index::<SOCKETS>::every()
             .zip(&self.sockets)
-            .find_map(|(flow, socket)| match &socket.opened {
+            .find_map(|(index, socket)| match &socket.opened {
                 Opened::Open {
                     port: bound, mode, ..
-                } if *bound == port => Some((flow, *mode)),
+                } if *bound == port => Some((index, mode)),
                 Opened::Open { .. } | Opened::Closed => None,
             });
-        let Some((flow, mode)) = found else {
+        let Some((socket, mode)) = found else {
             report(events, || NetEvent::NoSocket);
             return None;
         };
         let receives = match mode {
             Mode::Copy => Receives::Copied,
-            Mode::Lend => Receives::Lent,
+            Mode::Lend(lender) => Receives::Lent(*lender),
             Mode::SendOnly => {
                 report(events, || NetEvent::SendOnly);
                 return None;
             }
         };
         Some(Arrived {
-            flow,
+            socket,
             receives,
             remote: Remote {
                 address: source,
@@ -2450,13 +2486,11 @@ impl<
     /// Copy `arrived` into a block of its socket's group.
     fn copy_in<const BLOCKS: usize>(
         &mut self,
-        arrived: Arrived<'_>,
+        arrived: Arrived<'_, B, SOCKETS>,
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
     ) {
-        let Some(socket) = self.sockets.get_mut(usize::from(arrived.flow)) else {
-            return;
-        };
+        let socket = arrived.socket.slot(&mut self.sockets);
         if socket.received.is_full() {
             report(events, || NetEvent::ReceiveFull);
             return;
@@ -2930,10 +2964,10 @@ impl<
                 .server()
                 .is_none_or(|server| server.due_after(None).is_none())
             && self.sockets.iter().all(|socket| !socket.places.runs())
-            && self.tcp.answer(0, self.segment_size()).is_none()
+            && self.tcp.answer(0).is_none()
             && (0..self.tcp.places())
                 .filter_map(|nth| self.tcp.place(nth))
-                .all(|place| self.tcp.due(place, self.segment_size()).is_none())
+                .all(|place| self.tcp.due(place).is_none())
             && !self.neighbors.owes_request()
     }
 
@@ -2967,7 +3001,6 @@ impl<
         let replies = self.replies.iter().map(move |reply| Demand {
             ready: Ready {
                 class: Class::Control,
-                length: ARP_FRAME,
                 peer: reply.hardware.get(),
                 flow: None,
                 dscp: BEST_EFFORT,
@@ -2980,7 +3013,6 @@ impl<
         let requests = self.neighbors.owed_requests().map(move |owed| Demand {
             ready: Ready {
                 class: Class::Control,
-                length: ARP_FRAME,
                 peer: Eui48::BROADCAST,
                 flow: None,
                 dscp: BEST_EFFORT,
@@ -2997,14 +3029,13 @@ impl<
             .and_then(|client| {
                 let serial = client.owed()?;
                 let peer = self.dhcp_peer(now, client)?;
-                let length = client.message(now, serial)?.length().get();
-                Some((serial, peer, length))
+                client.message(now, serial)?;
+                Some((serial, peer))
             })
             .into_iter()
-            .map(move |(serial, peer, length)| Demand {
+            .map(move |(serial, peer)| Demand {
                 ready: Ready {
                     class: Class::Control,
-                    length: HEADERS.saturating_add(length),
                     peer,
                     flow: None,
                     dscp: BEST_EFFORT,
@@ -3021,19 +3052,15 @@ impl<
                     server.due_after(Some(due.serial))
                 })
             })
-            .map(move |due| {
-                let (length, peer) = leasing_ready(&due);
-                Demand {
-                    ready: Ready {
-                        class: Class::Control,
-                        length,
-                        peer,
-                        flow: None,
-                        dscp: BEST_EFFORT,
-                    },
-                    work: Work::Leasing { serial: due.serial },
-                    brand,
-                }
+            .map(move |due| Demand {
+                ready: Ready {
+                    class: Class::Control,
+                    peer: leasing_peer(&due),
+                    flow: None,
+                    dscp: BEST_EFFORT,
+                },
+                work: Work::Leasing { serial: due.serial },
+                brand,
             });
         let echoes = self.echoes.iter().filter_map(move |owed| {
             let found = self.neighbors.find(now, owed.hop)?;
@@ -3041,7 +3068,6 @@ impl<
             Some(Demand {
                 ready: Ready {
                     class: Class::Control,
-                    length: IP_HEADERS.saturating_add(owed.block.octets().len()),
                     peer,
                     flow: None,
                     dscp: BEST_EFFORT,
@@ -3089,9 +3115,9 @@ impl<
         number: PlaceNumber<CREDITS>,
         place: &Place<'m, B, SIZE, CREDITS, T>,
     ) -> Option<Demand<B>> {
-        let (remote, hop, length) = match place.run()? {
-            Run::Sending(sending) => (sending.remote, sending.hop, sending.block.octets().len()),
-            Run::Declared(declared) => (declared.remote, declared.hop, declared.length),
+        let (remote, hop) = match place.run()? {
+            Run::Sending(sending) => (sending.remote, sending.hop),
+            Run::Declared(declared) => (declared.remote, declared.hop),
             Run::Finished(_) | Run::Ended { .. } => return None,
         };
         let serial = place.serial()?;
@@ -3112,9 +3138,8 @@ impl<
         Some(Demand {
             ready: Ready {
                 class: Class::Data,
-                length: HEADERS.saturating_add(length),
                 peer,
-                flow: Some(index.to_u8()),
+                flow: Some(Flow::socket(index.erased())),
                 dscp: socket.dscp,
             },
             work: Work::Datagram {
@@ -3135,20 +3160,18 @@ impl<
     /// What the connection at `place` would send, if it carries `carries`,
     /// its neighbor is known and our address is its own.
     fn segment_demand(&self, now: Instant, place: RowIndex, carries: Carries) -> Option<Demand<B>> {
-        let due = self.tcp.due(place, self.segment_size())?;
+        let due = self.tcp.due(place)?;
         if due.carries != carries || self.usable(now)?.address() != due.local {
             return None;
         }
         let found = self.neighbors.find(now, due.hop)?;
-        let flow = self.tcp.before(place).checked_add(SOCKETS)?;
         let (class, flow) = match carries {
             Carries::Control => (Class::Control, None),
-            Carries::Text => (Class::Data, Some(u8::try_from(flow).ok()?)),
+            Carries::Text => (Class::Data, Some(Flow(FlowOf::Connection(place)))),
         };
         Some(Demand {
             ready: Ready {
                 class,
-                length: IP_HEADERS.saturating_add(due.length.get()),
                 peer: found.hardware.get(),
                 flow,
                 dscp: due.dscp,
@@ -3260,7 +3283,7 @@ impl<
         let dscp = match which {
             Which::Answer(_) | Which::Half(_) => BEST_EFFORT,
             Which::Of { place, .. } => {
-                let due = tcp.due(place, self.segment_size())?;
+                let due = tcp.due(place)?;
                 if self.next_hop(now, Some(due.hop), found, peer)? != peer {
                     return None;
                 }
@@ -3347,8 +3370,8 @@ impl<
                 source: dhcp::CLIENT_PORT,
                 destination: dhcp::SERVER_PORT,
             },
-            message.length().get(),
-        )?;
+            DatagramSize::of(message.length()),
+        );
         Some(Frame::Dhcp { headers, message })
     }
 
@@ -3382,8 +3405,8 @@ impl<
                 source: dhcp::SERVER_PORT,
                 destination: dhcp::CLIENT_PORT,
             },
-            reply.length().get(),
-        )?;
+            DatagramSize::of(reply.length()),
+        );
         Some(Frame::Leasing { headers, reply })
     }
 
@@ -3484,7 +3507,7 @@ impl<
                 sending.remote,
                 sending.hop,
                 Some(sending.block.octets()),
-                sending.block.octets().len(),
+                DatagramSize::of(sending.block.length()),
             ),
             Run::Declared(declared) => (declared.remote, declared.hop, None, declared.length),
             Run::Finished(_) | Run::Ended { .. } => return None,
@@ -3499,7 +3522,7 @@ impl<
                 if next_hop != peer {
                     return None;
                 }
-                UdpHeaders::prepared(prepared, length, self.identification)?
+                UdpHeaders::prepared(prepared, length, self.identification)
             }
             _ => self.datagram_headers(now, open, (remote, hop), source, length, (peer, found))?,
         };
@@ -3526,7 +3549,7 @@ impl<
         open: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
         (remote, hop): (Remote, Option<Ipv4Address>),
         source: Ipv4Address,
-        length: usize,
+        length: DatagramSize,
         (peer, found): (Eui48, Option<Holds>),
     ) -> Option<UdpHeaders<'static>> {
         let source_port = open.opened.port()?;
@@ -3536,7 +3559,7 @@ impl<
         }
         // The checksum is summed over the data in the slot: a block's as it
         // is copied there, a producer's once it is written.
-        UdpHeaders::new(
+        Some(UdpHeaders::new(
             &EthernetHeader {
                 destination: next_hop,
                 source: self.station.hardware,
@@ -3556,7 +3579,7 @@ impl<
                 destination: remote.port,
             },
             length,
-        )
+        ))
     }
 
     /// `grant`'s frame cannot go, since it fits no buffer or no link reaches its station:
@@ -4054,11 +4077,11 @@ impl<
     }
 }
 
-/// The length of the frame of `due`, and the station it goes to.
-const fn leasing_ready(due: &Due) -> (usize, Eui48) {
+/// The station that the frame of `due` goes to.
+const fn leasing_peer(due: &Due) -> Eui48 {
     match due.frame {
-        DueFrame::Reply { length, peer } => (HEADERS.saturating_add(length.get()), peer),
-        DueFrame::Probe => (ARP_FRAME, Eui48::BROADCAST),
+        DueFrame::Reply { peer } => peer,
+        DueFrame::Probe => Eui48::BROADCAST,
     }
 }
 
@@ -4160,10 +4183,9 @@ impl<
     fn next(&mut self) -> Option<Demand<B>> {
         let core = self.core;
         let brand = core.brand;
-        let control = |length: usize, peer: Eui48, work: Work| Demand {
+        let control = |peer: Eui48, work: Work| Demand {
             ready: Ready {
                 class: Class::Control,
-                length,
                 peer,
                 flow: None,
                 dscp: BEST_EFFORT,
@@ -4179,7 +4201,6 @@ impl<
                     Some(reply) => {
                         self.at = DemandAt::Replies(index.saturating_add(1));
                         return Some(control(
-                            ARP_FRAME,
                             reply.hardware.get(),
                             Work::Reply {
                                 serial: reply.serial,
@@ -4193,7 +4214,6 @@ impl<
                         Some(owed) => {
                             self.at = DemandAt::Requests(owed.index.next());
                             return Some(control(
-                                ARP_FRAME,
                                 Eui48::BROADCAST,
                                 Work::Request {
                                     neighbor: owed.index.erased(),
@@ -4209,15 +4229,11 @@ impl<
                     let owed = core.address.client().and_then(|client| {
                         let serial = client.owed()?;
                         let peer = core.dhcp_peer(self.now, client)?;
-                        let length = client.message(self.now, serial)?.length().get();
-                        Some((serial, peer, length))
+                        client.message(self.now, serial)?;
+                        Some((serial, peer))
                     });
-                    if let Some((serial, peer, length)) = owed {
-                        return Some(control(
-                            HEADERS.saturating_add(length),
-                            peer,
-                            Work::Dhcp { serial },
-                        ));
+                    if let Some((serial, peer)) = owed {
+                        return Some(control(peer, Work::Dhcp { serial }));
                     }
                 }
                 DemandAt::Leasing(after) => {
@@ -4228,10 +4244,8 @@ impl<
                     {
                         Some(due) => {
                             self.at = DemandAt::Leasing(Some(due.serial));
-                            let (length, peer) = leasing_ready(&due);
                             return Some(control(
-                                length,
-                                peer,
+                                leasing_peer(&due),
                                 Work::Leasing { serial: due.serial },
                             ));
                         }
@@ -4245,7 +4259,6 @@ impl<
                         // datagram does.
                         if let Some(found) = core.neighbors.find(self.now, owed.hop) {
                             return Some(control(
-                                IP_HEADERS.saturating_add(owed.block.octets().len()),
                                 found.hardware.get(),
                                 Work::Echo {
                                     serial: owed.serial,
@@ -4256,14 +4269,10 @@ impl<
                     }
                     None => self.at = DemandAt::Answers(0),
                 },
-                DemandAt::Answers(nth) => match core.tcp.answer(nth, core.segment_size()) {
-                    Some((which, peer, length)) => {
+                DemandAt::Answers(nth) => match core.tcp.answer(nth) {
+                    Some((which, peer)) => {
                         self.at = DemandAt::Answers(nth.saturating_add(1));
-                        return Some(control(
-                            IP_HEADERS.saturating_add(length.get()),
-                            peer.get(),
-                            Work::Segment { which, found: None },
-                        ));
+                        return Some(control(peer.get(), Work::Segment { which, found: None }));
                     }
                     None => self.at = DemandAt::Acknowledgements(core.tcp.place(0)),
                 },
