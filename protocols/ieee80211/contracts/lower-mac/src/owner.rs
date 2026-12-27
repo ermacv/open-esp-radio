@@ -11,7 +11,6 @@
 //! | an unsupported channel | [`SupportedChannel`] |
 //! | the receive rules a role may not request, a BSSID the role cannot take | [`SupportedFilter`] of the role, and the station's [`StationReceive`]; an access point's BSSID is its address |
 //! | an unsupported rate | [`PortRate`], checked against the port's channel; what nothing answers and a BlockAckReq take a [`LegacyPortRate`]; a retry plan's stages take checked rates |
-//! | an unsupported power | [`SupportedPower`] |
 //! | a response that the rate cannot carry | the publication's sum by what answers it ([`Single`](crate::Single)) |
 //! | an invalid key | [`Ccmp128Key`](oer_protocols_ieee80211_contracts_security::Ccmp128Key), [`GroupKeyId`](oer_protocols_ieee80211_wire::ccmp::GroupKeyId), an [`IndividualAddress`] peer |
 //! | an invalid Block Ack agreement | [`SupportedBlockAck`], [`SupportedTid`] |
@@ -66,7 +65,6 @@
 //! #         },
 //! #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
 //! #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
-//! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
 //! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -105,7 +103,6 @@
 //! #         },
 //! #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
 //! #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
-//! #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
 //! #         station_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
 //! #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -150,9 +147,7 @@ use crate::EdcaParameterSet;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_radio_regulatory::Permitted;
 
-use crate::{
-    Channel, LowerMacCapabilities, PhyRate, ReceiveFilter, RegulatedChannel, TxPower, VifRole,
-};
+use crate::{Channel, LowerMacCapabilities, PhyRate, ReceiveFilter, RegulatedChannel, VifRole};
 
 /// What a lower-MAC backend type supports, the same for every instance: the
 /// brand of its validated values. It names a type of backend, and borrows nothing.
@@ -341,38 +336,6 @@ impl<K> Clone for StationReceive<K> {
 }
 
 impl<K> Copy for StationReceive<K> {}
-
-/// A transmit power `K` applies.
-#[derive(Debug)]
-pub struct SupportedPower<K> {
-    power: TxPower,
-    brand: PhantomData<fn() -> K>,
-}
-
-impl<K: Ieee80211Capabilities> SupportedPower<K> {
-    /// `power`, when `K` applies it: its calibrated power, or a ceiling no
-    /// lower than its lowest.
-    pub const fn new(power: TxPower) -> Option<Self> {
-        let supported = match (power, K::CAPS.tx_power_ceiling_min_dbm) {
-            (TxPower::Calibrated, _) => true,
-            (TxPower::MaxDbm(dbm), Some(lowest)) => dbm.get() >= lowest.get(),
-            (TxPower::MaxDbm(_), None) => false,
-        };
-        if supported {
-            Some(Self {
-                power,
-                brand: PhantomData,
-            })
-        } else {
-            None
-        }
-    }
-
-    /// The power.
-    pub const fn get(&self) -> TxPower {
-        self.power
-    }
-}
 
 /// A receive Block Ack agreement within `K`'s limits.
 #[derive(Debug)]

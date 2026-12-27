@@ -148,7 +148,6 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
     max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<
         MODEL_MAX_MPDU,
     >(),
-    tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
     access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),

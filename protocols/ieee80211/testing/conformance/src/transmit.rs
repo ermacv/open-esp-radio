@@ -308,7 +308,6 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
         max_length: &port::AmpduLengthTable::uniform(Some(port::LongestAmpdu::constant::<6_500>())),
     },
     max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
-    tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
     station_receive_filters: port::ReceiveRule::BSS_MEMBER,
     access_point_receive_filters: port::ReceiveRule::BSS_MEMBER,
     rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),

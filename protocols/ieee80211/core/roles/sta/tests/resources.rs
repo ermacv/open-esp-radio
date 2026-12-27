@@ -28,7 +28,6 @@ impl Ieee80211Capabilities for Caps {
         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(
         ),
-        tx_power_ceiling_min_dbm: None,
         station_receive_filters: ReceiveRule::BSS_MEMBER
             .union(ReceiveRule::OtherBssManagement.set()),
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
