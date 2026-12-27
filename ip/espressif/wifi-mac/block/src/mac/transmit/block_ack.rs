@@ -27,53 +27,53 @@ impl<P: Placement> Mac<P> {
     /// bit is `BA` in the text of `libpp[hal_debug.o]::dbg_dump_txq_txinfo`; the
     /// vendor prints it and decides nothing by it, so that it is asked is ours.
     pub(super) fn captured_block_ack(&self, queue: MacTxQueueIndex) -> Option<MacTxBlockAck> {
-        let block = &self.block_ack;
+        let words = &self.words;
         let (starting_sequence, bitmap_low, bitmap_high) = match queue {
             MacTxQueueIndex::Zero => tx_block_ack_words!(
-                block,
+                words,
                 read_tx_block_ack_control_sequence_q0,
                 read_tx_block_ack_bitmap_low_q0,
                 read_tx_block_ack_bitmap_high_q0
             ),
             MacTxQueueIndex::One => tx_block_ack_words!(
-                block,
+                words,
                 read_tx_block_ack_control_sequence_q1,
                 read_tx_block_ack_bitmap_low_q1,
                 read_tx_block_ack_bitmap_high_q1
             ),
             MacTxQueueIndex::Two => tx_block_ack_words!(
-                block,
+                words,
                 read_tx_block_ack_control_sequence_q2,
                 read_tx_block_ack_bitmap_low_q2,
                 read_tx_block_ack_bitmap_high_q2
             ),
             MacTxQueueIndex::Three => tx_block_ack_words!(
-                block,
+                words,
                 read_tx_block_ack_control_sequence_q3,
                 read_tx_block_ack_bitmap_low_q3,
                 read_tx_block_ack_bitmap_high_q3
             ),
             MacTxQueueIndex::Four => tx_block_ack_words!(
-                block,
+                words,
                 read_tx_block_ack_control_sequence_q4,
                 read_tx_block_ack_bitmap_low_q4,
                 read_tx_block_ack_bitmap_high_q4
             ),
         };
         let came = match queue {
-            MacTxQueueIndex::Zero => block
+            MacTxQueueIndex::Zero => words
                 .read_tx_block_ack_transmitter_address_high_q0()
                 .block_ack_received(),
-            MacTxQueueIndex::One => block
+            MacTxQueueIndex::One => words
                 .read_tx_block_ack_transmitter_address_high_q1()
                 .block_ack_received(),
-            MacTxQueueIndex::Two => block
+            MacTxQueueIndex::Two => words
                 .read_tx_block_ack_transmitter_address_high_q2()
                 .block_ack_received(),
-            MacTxQueueIndex::Three => block
+            MacTxQueueIndex::Three => words
                 .read_tx_block_ack_transmitter_address_high_q3()
                 .block_ack_received(),
-            MacTxQueueIndex::Four => block
+            MacTxQueueIndex::Four => words
                 .read_tx_block_ack_transmitter_address_high_q4()
                 .block_ack_received(),
         };

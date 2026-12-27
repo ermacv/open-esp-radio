@@ -36,13 +36,13 @@ pub struct MacTakenBackWords {
 impl<P: Placement> Mac<P> {
     /// [`MacTakenBackWords`], each word read once.
     pub fn taken_back_words(&self) -> MacTakenBackWords {
-        let aux = self.txrx_suffix.read_aux_enable();
-        let handshake = self.cold_handshake.read_cold_handshake_control();
+        let aux = self.words.read_aux_enable();
+        let handshake = self.words.read_cold_handshake_control();
         MacTakenBackWords {
             priorities: self.priorities(),
             set: Set::of_present([
                 (
-                    self.coex_init.read_default_control().default_pti_enable(),
+                    self.words.read_default_control().default_pti_enable(),
                     MacTakenBackBit::DefaultPriority,
                 ),
                 (

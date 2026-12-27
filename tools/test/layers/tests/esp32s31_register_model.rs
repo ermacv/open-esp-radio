@@ -775,7 +775,7 @@ fn the_wifi_mac_s_facts_render_its_accesses() {
         .expect("the completion snapshot exists");
     assert_eq!(completion.consumed_fields.len(), 8);
     let holder = |form: &str| unit.holder(form).map(|division| division.name.as_str());
-    assert_eq!(holder("acknowledge_mac_tx_completion"), Some("TxCommon"));
+    assert_eq!(holder("acknowledge_mac_tx_completion"), Some("MacWords"));
     assert_eq!(holder("mac_interrupt"), Some("InterruptEvents"));
     let rust = unit.render().expect("the unit renders");
     for item in [

@@ -149,19 +149,18 @@ impl<P: Placement> Mac<P> {
     /// (interface zero: two fresh-read RMWs of `0x2010_4020`), tail-calling
     /// the complete `hal_he_set_power_save(0)` (two RMWs of `0x2010_40a0`).
     fn initialize_interface_zero_he_bssid(&mut self) {
-        let control = &mut self.he_init_suffix;
-        control.modify_multi_bssid_control(|w| {
+        let words = &mut self.words;
+        words.modify_multi_bssid_control(|w| {
             w.set_he_bssid_enable();
         });
-        control.modify_multi_bssid_control(|w| {
+        words.modify_multi_bssid_control(|w| {
             w.set_bssid_select(BssidSelect::Interface0.into());
         });
 
-        let power_save = &mut self.rx_power_save;
-        power_save.modify_rx_power_save_control(|w| {
+        words.modify_rx_power_save_control(|w| {
             w.set_intra_ppdu_ps_enable();
         });
-        power_save.modify_rx_power_save_control(|w| {
+        words.modify_rx_power_save_control(|w| {
             w.set_intra_ps_check_bss_color_enable();
         });
     }
@@ -171,7 +170,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_mac_color_clr_bitmap`
     /// (size `0xe`): one RMW setting bit 0 of `0x2010_4048`.
     fn clear_he_color_bitmap(&mut self) {
-        self.he_init_prefix.modify_rx_field_control(|w| {
+        self.words.modify_rx_field_control(|w| {
             w.set_color_bitmap_clear();
         });
     }
@@ -189,18 +188,18 @@ impl<P: Placement> Mac<P> {
         color: MacHeBssColor,
         partial: PartialBssColorEnable,
     ) {
-        let control = &mut self.he_init_suffix;
-        control.modify_multi_bssid_control(|w| {
+        let words = &mut self.words;
+        words.modify_multi_bssid_control(|w| {
             w.set_bss_color_enable(enabled);
         });
         let color = match enabled {
             BssColorEnable::Enabled => color.field(),
             BssColorEnable::Disabled => U32::ZERO,
         };
-        control.modify_multi_bssid_control(|w| {
+        words.modify_multi_bssid_control(|w| {
             w.set_bss_color(color);
         });
-        control.modify_multi_bssid_control(|w| {
+        words.modify_multi_bssid_control(|w| {
             w.set_partial_bss_color_enable(partial);
         });
     }
@@ -220,26 +219,26 @@ impl<P: Placement> Mac<P> {
         &mut self,
         max_co_hosted_bssid_indicator: Option<MacMaxCoHostedBssidIndicator>,
     ) {
-        let control = &mut self.he_init_suffix;
-        if control.read_multi_bssid_control().multi_bssid_enable() {
+        let words = &mut self.words;
+        if words.read_multi_bssid_control().multi_bssid_enable() {
             return;
         }
         match max_co_hosted_bssid_indicator {
             Some(indicator) => {
                 // The indicator is below nine.
                 let mask = U8::<8>::field_u32::<0>(u32::MAX.wrapping_shl(indicator.to_u32())).get();
-                control.modify_multi_bssid_control(|w| {
+                words.modify_multi_bssid_control(|w| {
                     w.set_co_hosted_enable();
                 });
-                control.modify_multi_bssid_control(|w| {
+                words.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(mask);
                 });
             }
             None => {
-                control.modify_multi_bssid_control(|w| {
+                words.modify_multi_bssid_control(|w| {
                     w.clear_co_hosted_enable();
                 });
-                control.modify_multi_bssid_control(|w| {
+                words.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(0xff);
                 });
             }
@@ -253,20 +252,20 @@ impl<P: Placement> Mac<P> {
     /// (size `0x70`) replaces the five five-bit durations of `0x2010_4c90`
     /// in five fresh-read RMWs, BPSK first.
     pub fn set_he_packet_padding(&mut self, padding: MacHePacketPaddings) {
-        let init = &mut self.he_init_suffix;
-        init.modify_he_packet_padding(|w| {
+        let words = &mut self.words;
+        words.modify_he_packet_padding(|w| {
             w.set_bpsk_duration(padding.bpsk.field());
         });
-        init.modify_he_packet_padding(|w| {
+        words.modify_he_packet_padding(|w| {
             w.set_qpsk_duration(padding.qpsk.field());
         });
-        init.modify_he_packet_padding(|w| {
+        words.modify_he_packet_padding(|w| {
             w.set_qam16_duration(padding.qam16.field());
         });
-        init.modify_he_packet_padding(|w| {
+        words.modify_he_packet_padding(|w| {
             w.set_qam64_duration(padding.qam64.field());
         });
-        init.modify_he_packet_padding(|w| {
+        words.modify_he_packet_padding(|w| {
             w.set_qam256_duration(padding.qam256.field());
         });
     }
@@ -335,7 +334,7 @@ impl<P: Placement> Mac<P> {
         );
         // SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_default_pe` (size `0x14`):
         // one RMW of bits 2:0 of `0x2010_4c80`.
-        self.he_init_suffix.modify_he_default_control(|w| {
+        self.words.modify_he_default_control(|w| {
             w.set_default_pe_duration(peer.default_packet_extension.field());
         });
         self.set_co_hosted_bss(peer.max_co_hosted_bssid_indicator);
@@ -368,18 +367,17 @@ impl<P: Placement> Mac<P> {
         spacing: MacMinimumMpduStartSpacing,
         identifier: MacAssociationId,
     ) {
-        let policy = &mut self.bssid_policy;
-        policy.modify_bssid_high(Index::constant::<0>(), |w| {
+        let words = &mut self.words;
+        words.modify_bssid_high(Index::constant::<0>(), |w| {
             w.set_minimum_mpdu_start_spacing(spacing.0);
         });
-        policy.modify_bssid_high(Index::constant::<0>(), |w| {
+        words.modify_bssid_high(Index::constant::<0>(), |w| {
             w.set_association_id(identifier.0);
         });
-        let init = &mut self.he_init_suffix;
-        init.modify_broadcast_ru_low(|w| {
+        words.modify_broadcast_ru_low(|w| {
             w.set_association_id(identifier.0);
         });
-        let second = if init.read_multi_bssid_control().multi_bssid_enable() {
+        let second = if words.read_multi_bssid_control().multi_bssid_enable() {
             U32::constant::<{ broadcast_ru_high::LOW_VALUE_MAX }>()
         } else {
             U32::ZERO
@@ -406,7 +404,7 @@ impl<P: Placement> Mac<P> {
     /// power save within a PPDU (`0x2010_40a0`), the four queues' HE RTS words and the BSR's
     /// `BSR_UPDATE_ENABLE` (`HW_WIFIMAC_HE_WORDS_OF_THE_START_20261227`).
     pub fn clear_he_association(&mut self) {
-        self.he_init_suffix.modify_multi_bssid_control(|w| {
+        self.words.modify_multi_bssid_control(|w| {
             w.clear_he_bssid_enable();
         });
         self.clear_he_color_bitmap();
@@ -418,23 +416,22 @@ impl<P: Placement> Mac<P> {
         );
 
         // The identifier, by which the MAC answers.
-        self.bssid_policy
-            .modify_bssid_high(Index::constant::<0>(), |w| {
-                w.set_minimum_mpdu_start_spacing(U32::ZERO);
-                w.set_association_id(U32::ZERO);
-            });
-        self.he_init_suffix.modify_broadcast_ru_low(|w| {
+        self.words.modify_bssid_high(Index::constant::<0>(), |w| {
+            w.set_minimum_mpdu_start_spacing(U32::ZERO);
+            w.set_association_id(U32::ZERO);
+        });
+        self.words.modify_broadcast_ru_low(|w| {
             w.set_association_id(U32::ZERO);
         });
         self.set_unassociated_resource_units();
 
         self.set_he_packet_padding(MacHePacketPaddings::all(MacHePacketPadding::None));
-        self.he_init_suffix.modify_he_default_control(|w| {
+        self.words.modify_he_default_control(|w| {
             w.set_default_pe_duration(MacHeDefaultPacketExtension::None.field());
         });
         self.set_co_hosted_bss(None);
         self.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
-        self.he_init_suffix.modify_ersu_and_vht_control(|w| {
+        self.words.modify_ersu_and_vht_control(|w| {
             w.clear_bsr_enable();
             w.clear_ignore_valid_edca();
             w.clear_ignore_valid_tb();

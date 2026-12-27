@@ -19,11 +19,11 @@ fn standing(read: &Read) -> u32 {
 }
 
 fn close(mac: &mut Registers<'_>) {
-    mac.interrupt_enable.modify_enable(clear_all);
-    mac.second_interrupt_enable.modify_interrupt_1_enable(|w| {
+    mac.words.modify_enable(clear_all);
+    mac.words.modify_interrupt_1_enable(|w| {
         w.clear_bss_color_collision_enable();
     });
-    mac.interrupt_enable.order(Fence::All);
+    mac.words.order(Fence::All);
     let standing = mac.interrupt_events.sample_mac_interrupt_raw();
     mac.interrupt_events.acknowledge_mac_interrupt_raw(standing);
     mac.second_interrupt_events
@@ -69,7 +69,7 @@ fn a_close_masks_both_banks_and_clears_what_stands() {
 fn an_opening_opens_the_served_causes_alone() {
     let served = |mac: &mut Registers<'_>| {
         close(mac);
-        mac.interrupt_enable.modify_enable(|w| {
+        mac.words.modify_enable(|w| {
             clear_all(w);
             w.set_rx_associated_auxiliary_5(enable::RxAssociatedAuxiliary5::Enabled)
                 .set_tx_complete()
@@ -79,7 +79,7 @@ fn an_opening_opens_the_served_causes_alone() {
                 .set_fatal_assertion()
                 .set_rx_associated_auxiliary_24(enable::RxAssociatedAuxiliary24::Enabled);
         });
-        mac.interrupt_enable.order(Fence::All);
+        mac.words.order(Fence::All);
     };
     same(|mac| mac.open_interrupts(), served);
     for fill in [0, u32::MAX] {

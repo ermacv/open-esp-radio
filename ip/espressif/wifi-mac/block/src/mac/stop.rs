@@ -42,15 +42,15 @@ impl<P: Placement> Mac<P> {
     /// `pm_coex_schm_process` set bits 19:17 at `0x2010_4cac`, and
     /// `hal_pm_unblock_txq` clears them, each through one fresh-read RMW.
     pub fn set_power_save_tx_block(&mut self, block: PowerSaveTxBlock) {
-        self.control.modify_control(|w| {
+        self.words.modify_control(|w| {
             w.set_power_save_tx_block(block);
         });
-        self.control.order(Fence::All);
+        self.words.order(Fence::All);
     }
 
     /// The MAC's activity field, which the vendor's stop polls to zero.
     pub fn activity(&self) -> MacActivity {
-        MacActivity(self.control.read_control().active_state())
+        MacActivity(self.words.read_control().active_state())
     }
 
     /// Ask the MAC to stop, the complete `WIFI_PS_NONE` request: for a quiet
@@ -61,24 +61,24 @@ impl<P: Placement> Mac<P> {
     /// `PROMOTED_CHANNEL_SWITCH`. With the all-ones no-power-save retention
     /// mask the vendor leaf sets bit 12 and bits 23:16 in one RMW.
     pub fn request_stop_without_power_save(&mut self) {
-        self.control.modify_control(|w| {
+        self.words.modify_control(|w| {
             w.set_rx_block()
                 .set_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                 .set_tx_block_stop_request_high(TxBlockStopRequestHigh::StopAll.into());
         });
-        self.control.order(Fence::All);
+        self.words.order(Fence::All);
     }
 
     /// Clear the no-power-save stop request.
     pub fn release_stop_without_power_save(&mut self) {
-        self.control.modify_control(|w| {
+        self.words.modify_control(|w| {
             w.clear_rx_block()
                 .clear_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Run)
                 .set_tx_block_stop_request_high(TxBlockStopRequestHigh::Run.into());
         });
-        self.control.order(Fence::All);
+        self.words.order(Fence::All);
     }
 }
 

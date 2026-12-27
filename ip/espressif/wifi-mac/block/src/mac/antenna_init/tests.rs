@@ -21,30 +21,30 @@ fn each_word_loses_the_reset_s_choice_then_takes_its_antenna_by_three_edges() {
     same(
         |mac| mac.init_antenna(),
         |mac| {
-            let (vectors, init) = (&mut mac.tx_queue_vector, &mut mac.antenna_init);
+            let words = &mut mac.words;
             for bank in BANKS {
-                vectors.modify_length_control(bank, |w| {
+                words.modify_length_control(bank, |w| {
                     w.clear_txrx_queue_antenna_last()
                         .clear_txrx_queue_antenna_value()
                         .clear_txrx_queue_antenna_enable();
                 });
             }
             for bank in BANKS {
-                vectors.modify_length_control(bank, |w| {
+                words.modify_length_control(bank, |w| {
                     w.clear_tx_queue_antenna_last();
                 });
-                vectors.modify_length_control(bank, |w| {
+                words.modify_length_control(bank, |w| {
                     w.set_tx_queue_antenna_enable();
                 });
-                vectors.modify_length_control(bank, |w| {
+                words.modify_length_control(bank, |w| {
                     w.clear_tx_queue_antenna_value();
                 });
             }
-            init.modify_common_control(|w| {
+            words.modify_common_control(|w| {
                 w.set_bits_0_1_opaque(U32::constant::<0>())
                     .clear_bit_2_opaque();
             });
-            init.modify_common_control(|w| {
+            words.modify_common_control(|w| {
                 w.set_bit_5_opaque();
             });
         },

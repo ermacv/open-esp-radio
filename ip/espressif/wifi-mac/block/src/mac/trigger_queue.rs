@@ -243,11 +243,11 @@ impl<P: Placement> Mac<P> {
         let queue = program.queue;
         let element = queue.queue().bank();
         let kept = self
-            .he_init_suffix
+            .words
             .read_queue_control(element)
             .qos_null_to_translated_bss();
 
-        self.he_mu_edca_timer.modify_timer(queue.number(), |w| {
+        self.words.modify_timer(queue.number(), |w| {
             w.set_enable();
         });
 
@@ -255,7 +255,7 @@ impl<P: Placement> Mac<P> {
         if let Some((link, next, length)) = entries.next() {
             self.link_mpdu_length(queue, link, next, length);
         }
-        self.he_init_suffix.store_queue_control(
+        self.words.store_queue_control(
             element,
             queue_control::Whole {
                 low_cleared_by_tb_setup: U32::ZERO,
@@ -272,11 +272,11 @@ impl<P: Placement> Mac<P> {
             self.link_mpdu_length(queue, link, next, length);
         }
 
-        let status = &mut self.he_buffer_status;
-        status.modify_software_bsr(queue.number().widen(), |w| {
+        let words = &mut self.words;
+        words.modify_software_bsr(queue.number().widen(), |w| {
             w.set_value(program.queued);
         });
-        status.modify_he_buffer_status_control(|w| {
+        words.modify_he_buffer_status_control(|w| {
             match queue {
                 MacHeTbQueue::Zero => w.set_valid_0(),
                 MacHeTbQueue::One => w.set_valid_1(),
@@ -301,14 +301,14 @@ impl<P: Placement> Mac<P> {
         let next = match next {
             NextLink::Link(next) => next.into(),
             NextLink::End => {
-                self.tx_queue_vector
+                self.words
                     .modify_he_mpdu_length_tail(queue.queue().bank(), |w| {
                         w.set_link_index(link.into());
                     });
                 he_scratch::NextLink::End.into()
             }
         };
-        self.he_init_suffix.store_he_scratch(
+        self.words.store_he_scratch(
             link,
             he_scratch::Whole {
                 mpdu_length: length.0,
@@ -328,7 +328,7 @@ impl<P: Placement> Mac<P> {
     /// first whether the bit is set (+0x2e) and writes nothing where it is
     /// clear.
     pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
-        self.he_init_suffix.modify_queue_control(queue.bank(), |w| {
+        self.words.modify_queue_control(queue.bank(), |w| {
             w.clear_trigger_based_enable();
         });
     }

@@ -4,7 +4,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::Mac;
-use crate::registers::LastRxBuffer;
+use crate::registers::MacWords;
 
 /// One rule: where to look in a frame, what to find there and which of its bits count. That reading
 /// is ours, by the numbers alone; what the MAC does by a rule was not seen.
@@ -48,7 +48,7 @@ const RULES: [Rule; 6] = {
 };
 
 /// `rule` at its place, in the vendor's store order.
-fn store<P: Placement>(table: &mut LastRxBuffer<P>, index: Index<6>, rule: &Rule) {
+fn store<P: Placement>(table: &mut MacWords<P>, index: Index<6>, rule: &Rule) {
     table.write_last_rx_rule_place(index, |w| {
         w.set_value(rule.place);
     });
@@ -66,19 +66,19 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_last_rxbuf_init`, size
     /// `0xd2` (BLOB_LIBPP_MAC_LAST_RXBUF_INIT).
     pub(crate) fn init_last_rx_buffer(&mut self) {
-        let table = &mut self.last_rx_buffer;
+        let words = &mut self.words;
         for (index, rule) in Index::every().zip(&RULES) {
-            store(table, index, rule);
+            store(words, index, rule);
         }
 
         // Preserve the two distinct fresh-read edges from the complete leaf.
-        table.modify_last_rx_buffer_control(|w| {
+        words.modify_last_rx_buffer_control(|w| {
             w.set_bits_8_13_opaque(U32::constant::<0x3f>());
         });
-        table.modify_last_rx_buffer_control(|w| {
+        words.modify_last_rx_buffer_control(|w| {
             w.set_bits_1_6_opaque(U32::constant::<0x3f>());
         });
-        self.rx_csi_control.modify_rx_csi_control(|w| {
+        self.words.modify_rx_csi_control(|w| {
             w.set_last_rx_buffer_rules();
         });
     }

@@ -38,7 +38,7 @@ pub use state::{
 };
 
 pub use mac::{
-    ColdPriorities, DecodeErrorStatistics, DelaySlot, Divisions, HangStatistics, MAC_STOP_HOLD,
+    ColdPriorities, DecodeErrorStatistics, DelaySlot, HangStatistics, MAC_STOP_HOLD,
     MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW, Mac,
     MacAckLevel, MacActivity, MacAddress, MacAifsn, MacAssociationId, MacBackoff,
     MacBeamformingReportRate, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble,

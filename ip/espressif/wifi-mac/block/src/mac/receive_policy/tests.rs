@@ -21,38 +21,38 @@ const ACCESS_POINT_ADDRESS: [u8; 6] = [0x0a, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5];
 /// `hal_mac_set_bssid`: `low` and `high` are the address's octets as its two words
 /// hold them.
 fn bssid(mac: &mut Registers<'_>, bank: Index<4>, low: u32, high: u16) {
-    let bssids = &mut mac.bssid_policy;
-    bssids.modify_bssid_high(bank, |w| {
+    mac.words.modify_bssid_high(bank, |w| {
         w.set_address_check_enable(AddressCheckEnable::Disabled);
     });
-    bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3: low });
-    bssids.modify_bssid_high(bank, |w| {
+    mac.words
+        .store_bssid_low(bank, bssid_low::Whole { bytes_0_3: low });
+    mac.words.modify_bssid_high(bank, |w| {
         w.set_bssid_high(high);
     });
-    bssids.modify_bssid_high(bank, |w| {
+    mac.words.modify_bssid_high(bank, |w| {
         w.set_address_check_enable(AddressCheckEnable::Enabled);
     });
 }
 
 /// No BSSID in `bank`, whose match is off.
 fn no_bssid(mac: &mut Registers<'_>, bank: Index<4>) {
-    let bssids = &mut mac.bssid_policy;
-    bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3: 0 });
-    bssids.modify_bssid_high(bank, |w| {
+    mac.words
+        .store_bssid_low(bank, bssid_low::Whole { bytes_0_3: 0 });
+    mac.words.modify_bssid_high(bank, |w| {
         w.set_bssid_high(0);
     });
 }
 
 /// `ic_set_rx_policy(0, mode, admitted, admitted)`, `mode_two` for mode 2.
 fn station_context(mac: &mut Registers<'_>, mode_two: bool, admitted: bool) {
-    mac.rx_filter.modify_policy(STATION, |w| {
+    mac.words.modify_policy(STATION, |w| {
         w.assign_receive_management_not_check_bssid(mode_two)
             .assign_pass_beacon(mode_two);
     });
-    mac.bssid_policy.modify_bssid_high(STATION, |w| {
+    mac.words.modify_bssid_high(STATION, |w| {
         w.clear_interface_is_soft_ap();
     });
-    mac.rx_filter.modify_policy(STATION, |w| {
+    mac.words.modify_policy(STATION, |w| {
         w.clear_dump_management_not_check_bssid();
     });
     admission(mac, STATION, admitted);
@@ -60,14 +60,14 @@ fn station_context(mac: &mut Registers<'_>, mode_two: bool, admitted: bool) {
 
 /// `ic_set_rx_policy(1, 0, admitted, admitted)`.
 fn access_point_context(mac: &mut Registers<'_>, admitted: bool) {
-    mac.rx_filter.modify_policy(ACCESS_POINT, |w| {
+    mac.words.modify_policy(ACCESS_POINT, |w| {
         w.clear_receive_management_not_check_bssid()
             .clear_pass_beacon();
     });
-    mac.bssid_policy.modify_bssid_high(ACCESS_POINT, |w| {
+    mac.words.modify_bssid_high(ACCESS_POINT, |w| {
         w.set_interface_is_soft_ap();
     });
-    mac.rx_filter.modify_policy(ACCESS_POINT, |w| {
+    mac.words.modify_policy(ACCESS_POINT, |w| {
         w.clear_dump_management_not_check_bssid();
     });
     admission(mac, ACCESS_POINT, admitted);
@@ -79,20 +79,20 @@ fn admission(mac: &mut Registers<'_>, bank: Index<4>, admitted: bool) {
     } else {
         (AddressCheckEnable::Disabled, RxPolicyEnable::Disabled)
     };
-    mac.bssid_policy.modify_bssid_high(bank, |w| {
+    mac.words.modify_bssid_high(bank, |w| {
         w.set_address_check_enable(check);
     });
-    mac.interface_address.modify_address_high(bank, |w| {
+    mac.words.modify_address_high(bank, |w| {
         w.set_rx_policy_enable(policy);
     });
 }
 
 /// `ic_set_rx_policy_ubssid_check(0, on)`.
 fn unicast_check(mac: &mut Registers<'_>, on: bool) {
-    mac.rx_filter.modify_policy(STATION, |w| {
+    mac.words.modify_policy(STATION, |w| {
         w.assign_receive_unicast_check_bssid(on);
     });
-    mac.rx_filter.modify_policy(STATION, |w| {
+    mac.words.modify_policy(STATION, |w| {
         w.assign_dump_unicast_check_bssid(on);
     });
 }
@@ -142,28 +142,27 @@ fn the_cold_policies_admit_no_interface() {
                 (Index::constant::<2>(), Some(false)),
                 (Index::constant::<3>(), None),
             ] {
-                let filters = &mut mac.rx_filter;
-                filters.modify_policy(policy, |w| {
+                mac.words.modify_policy(policy, |w| {
                     w.set_receive_broadcast_check_bssid()
                         .set_receive_unicast_check_da();
                 });
-                filters.modify_policy(policy, |w| {
+                mac.words.modify_policy(policy, |w| {
                     w.clear_receive_management_not_check_bssid();
                 });
-                filters.modify_policy(policy, |w| {
+                mac.words.modify_policy(policy, |w| {
                     w.set_dump_unicast_check_da()
                         .set_dump_broadcast_check_bssid();
                 });
-                filters.modify_policy(policy, |w| {
+                mac.words.modify_policy(policy, |w| {
                     w.clear_check_bssid()
                         .clear_dump_management_not_check_bssid();
                 });
                 let Some(soft_ap) = soft_ap else { continue };
-                filters.modify_policy(policy, |w| {
+                mac.words.modify_policy(policy, |w| {
                     w.clear_receive_management_not_check_bssid()
                         .clear_pass_beacon();
                 });
-                mac.bssid_policy.modify_bssid_high(policy, |w| {
+                mac.words.modify_bssid_high(policy, |w| {
                     if soft_ap {
                         w.set_interface_is_soft_ap();
                     } else {
@@ -171,7 +170,7 @@ fn the_cold_policies_admit_no_interface() {
                             .set_address_check_enable(AddressCheckEnable::Disabled);
                     }
                 });
-                mac.rx_filter.modify_policy(policy, |w| {
+                mac.words.modify_policy(policy, |w| {
                     w.clear_dump_management_not_check_bssid();
                 });
                 admission(mac, policy, false);

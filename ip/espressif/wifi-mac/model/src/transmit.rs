@@ -35,16 +35,16 @@ use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacTxQueueIndex};
 use std::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    TxQueueControl, TxQueueVector, complete_clear, complete_state, config, control_n, plcp1,
-    primary, queue_state, queue_state_clear, tx_block_ack_bitmap_high_q0,
-    tx_block_ack_bitmap_high_q1, tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3,
-    tx_block_ack_bitmap_high_q4, tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1,
-    tx_block_ack_bitmap_low_q2, tx_block_ack_bitmap_low_q3, tx_block_ack_bitmap_low_q4,
-    tx_block_ack_control_sequence_q0, tx_block_ack_control_sequence_q1,
-    tx_block_ack_control_sequence_q2, tx_block_ack_control_sequence_q3,
-    tx_block_ack_control_sequence_q4, tx_block_ack_transmitter_address_high_q0,
-    tx_block_ack_transmitter_address_high_q1, tx_block_ack_transmitter_address_high_q2,
-    tx_block_ack_transmitter_address_high_q3, tx_block_ack_transmitter_address_high_q4,
+    MacWords, complete_clear, complete_state, config, control_n, plcp1, primary, queue_state,
+    queue_state_clear, tx_block_ack_bitmap_high_q0, tx_block_ack_bitmap_high_q1,
+    tx_block_ack_bitmap_high_q2, tx_block_ack_bitmap_high_q3, tx_block_ack_bitmap_high_q4,
+    tx_block_ack_bitmap_low_q0, tx_block_ack_bitmap_low_q1, tx_block_ack_bitmap_low_q2,
+    tx_block_ack_bitmap_low_q3, tx_block_ack_bitmap_low_q4, tx_block_ack_control_sequence_q0,
+    tx_block_ack_control_sequence_q1, tx_block_ack_control_sequence_q2,
+    tx_block_ack_control_sequence_q3, tx_block_ack_control_sequence_q4,
+    tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
+    tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
+    tx_block_ack_transmitter_address_high_q4,
 };
 use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
 use oer_portable_memory_dma::DmaWindow;
@@ -504,11 +504,11 @@ fn publication(queue: MacTxQueueIndex, control: u32, config: u32, plcp1: u32) ->
     *words.get_mut(control_word(queue))? = control;
     *words.get_mut(word_of(config::OFFSET, config::STRIDE, queue))? = config;
     *words.get_mut(word_of(plcp1::OFFSET, plcp1::STRIDE, queue))? = plcp1;
-    let key = TxQueueVector::host(&mut words)
+    let key = MacWords::host(&mut words)
         .ok()?
         .read_plcp1(queue.bank())
         .key_entry_index();
-    let part = TxQueueControl::host(&mut words).ok()?;
+    let part = MacWords::host(&mut words).ok()?;
     let config = part.read_config(queue.bank());
     let control = part.read_control_n(queue.bank());
     Some(Started {
@@ -593,7 +593,7 @@ const CAPTURED: [[(usize, CapturedWord); 4]; QUEUES.len()] = {
 fn control_fields(queue: MacTxQueueIndex, word: u32) -> Option<(bool, bool)> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = word;
-    let control = TxQueueControl::host(&mut words).ok()?;
+    let control = MacWords::host(&mut words).ok()?;
     let read = control.read_control_n(queue.bank());
     Some((read.enable(), read.valid()))
 }
@@ -602,7 +602,7 @@ fn control_fields(queue: MacTxQueueIndex, word: u32) -> Option<(bool, bool)> {
 fn with_control(queue: MacTxQueueIndex, word: u32, enable: bool, valid: bool) -> Option<u32> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = word;
-    TxQueueControl::host(&mut words).ok()?.modify_control_n(
+    MacWords::host(&mut words).ok()?.modify_control_n(
         queue.bank(),
         |w: &mut control_n::W<Kept>| {
             w.assign_enable(enable).assign_valid(valid);

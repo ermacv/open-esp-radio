@@ -21,9 +21,9 @@ const KEY: [u8; 16] = [
 
 /// The first six words of an entry.
 fn six(mac: &mut Registers<'_>, at: MacKeyEntryIndex, words: [u32; 6]) {
-    let table = &mut mac.key_table;
     let [peer_low, control, k0, k1, k2, k3] = words;
-    table.store_entry_peer_low(at, entry_peer_low::Whole { peer_low });
+    mac.words
+        .store_entry_peer_low(at, entry_peer_low::Whole { peer_low });
     let field = |shift: u32| control >> shift;
     let interface = match field(24) & 3 {
         0 => Interface::Station,
@@ -31,7 +31,7 @@ fn six(mac: &mut Registers<'_>, at: MacKeyEntryIndex, words: [u32; 6]) {
         2 => Interface::Context2,
         _ => Interface::Context3,
     };
-    table.store_entry_peer_control(
+    mac.words.store_entry_peer_control(
         at,
         entry_peer_control::Whole {
             peer_high: u16::try_from(control & 0xffff).unwrap(),
@@ -46,20 +46,27 @@ fn six(mac: &mut Registers<'_>, at: MacKeyEntryIndex, words: [u32; 6]) {
             logical_key_index: U32::new(field(30)).unwrap(),
         },
     );
-    table.store_entry_key_word_0(at, entry_key_word_0::Whole { value: k0 });
-    table.store_entry_key_word_1(at, entry_key_word_1::Whole { value: k1 });
-    table.store_entry_key_word_2(at, entry_key_word_2::Whole { value: k2 });
-    table.store_entry_key_word_3(at, entry_key_word_3::Whole { value: k3 });
+    mac.words
+        .store_entry_key_word_0(at, entry_key_word_0::Whole { value: k0 });
+    mac.words
+        .store_entry_key_word_1(at, entry_key_word_1::Whole { value: k1 });
+    mac.words
+        .store_entry_key_word_2(at, entry_key_word_2::Whole { value: k2 });
+    mac.words
+        .store_entry_key_word_3(at, entry_key_word_3::Whole { value: k3 });
 }
 
 /// An entry's ten words, zero, in their order.
 fn zeroed(mac: &mut Registers<'_>, at: MacKeyEntryIndex) {
     six(mac, at, [0; 6]);
-    let table = &mut mac.key_table;
-    table.store_entry_key_word_4(at, entry_key_word_4::Whole { value: 0 });
-    table.store_entry_key_word_5(at, entry_key_word_5::Whole { value: 0 });
-    table.store_entry_key_word_6(at, entry_key_word_6::Whole { value: 0 });
-    table.store_entry_key_word_7(at, entry_key_word_7::Whole { value: 0 });
+    mac.words
+        .store_entry_key_word_4(at, entry_key_word_4::Whole { value: 0 });
+    mac.words
+        .store_entry_key_word_5(at, entry_key_word_5::Whole { value: 0 });
+    mac.words
+        .store_entry_key_word_6(at, entry_key_word_6::Whole { value: 0 });
+    mac.words
+        .store_entry_key_word_7(at, entry_key_word_7::Whole { value: 0 });
 }
 
 const KEY_WORDS: [u32; 4] = [0x6745_2301, 0xefcd_ab89, 0x7654_3210, 0xfedc_ba98];
@@ -85,15 +92,15 @@ fn a_key_is_whole_before_its_entry_is_valid() {
             let at = Index::constant::<4>();
             zeroed(mac, at);
             six(mac, at, [0xb3a2_9102, 0x086c_d5c4, k0, k1, k2, k3]);
-            mac.crypto_control.modify_key_valid_bitmap(|w| {
+            mac.words.modify_key_valid_bitmap(|w| {
                 w.set_entry_4_valid();
             });
             super::enable_ccmp(
-                &mut mac.crypto_control,
+                &mut mac.words,
                 Index::constant::<0>(),
                 SppAmsdu::Unauthenticated,
             );
-            mac.crypto_control.order(Fence::All);
+            mac.words.order(Fence::All);
         },
     );
 }
@@ -191,18 +198,18 @@ fn each_interface_has_its_own_cipher_word() {
             |mac| mac.bypass_crypto(interface),
             |mac| {
                 super::store_interface_control(
-                    &mut mac.crypto_control,
+                    &mut mac.words,
                     Index::new(position).unwrap(),
                     super::bypass(U32::constant::<1>()),
                 );
-                mac.crypto_control.order(Fence::All);
+                mac.words.order(Fence::All);
             },
         );
         assert_eq!(interface.interface() as usize, position);
         let own = read(0, |mac| {
             mac.bypass_crypto(interface);
             [0, 1].map(|at| {
-                mac.crypto_control
+                mac.words
                     .read_interface_control(Index::new(at).unwrap())
                     .mgmt_rx_crypto_enabled()
             })
@@ -211,7 +218,7 @@ fn each_interface_has_its_own_cipher_word() {
     }
     let context2 = read(u32::MAX, |mac| {
         mac.bypass_crypto(MacCryptoInterface::Context2);
-        let word = mac.crypto_control.read_context2_crypto_control();
+        let word = mac.words.read_context2_crypto_control();
         (word.bit_16_opaque(), word.bit_17_opaque())
     });
     assert_eq!(context2, (false, false));
@@ -237,24 +244,21 @@ fn the_cold_bypass_leaves_no_unnamed_bit() {
                 (1, U32::constant::<1>()),
                 (2, U32::ZERO),
             ] {
-                let control = &mut mac.crypto_control;
                 super::store_interface_control(
-                    control,
+                    &mut mac.words,
                     Index::new(at).unwrap(),
                     super::bypass(bits),
                 );
             }
             use crate::registers::{policy_control, word_080c_opaque};
-            mac.crypto_control
-                .store_word_080c_opaque(word_080c_opaque::Whole {
-                    bits_0_31_opaque: 0,
-                });
-            mac.crypto_control
-                .store_policy_control(policy_control::Whole {
-                    bits_0_5_opaque: U32::ZERO,
-                    bits_6_21_opaque: 0,
-                    bits_22_31_opaque: U32::ZERO,
-                });
+            mac.words.store_word_080c_opaque(word_080c_opaque::Whole {
+                bits_0_31_opaque: 0,
+            });
+            mac.words.store_policy_control(policy_control::Whole {
+                bits_0_5_opaque: U32::ZERO,
+                bits_6_21_opaque: 0,
+                bits_22_31_opaque: U32::ZERO,
+            });
         },
     );
 }
@@ -265,11 +269,11 @@ fn a_cleared_entry_is_invalid_first() {
     same(
         |mac| mac.clear_ccmp_entry(Index::constant::<24>()),
         |mac| {
-            mac.crypto_control.modify_key_valid_bitmap(|w| {
+            mac.words.modify_key_valid_bitmap(|w| {
                 w.clear_entry_24_valid();
             });
             zeroed(mac, Index::constant::<24>());
-            mac.key_table.order(Fence::All);
+            mac.words.order(Fence::All);
         },
     );
     for at in MacKeyEntryIndex::every() {
@@ -292,7 +296,7 @@ fn an_erased_table_holds_no_word_of_any_entry() {
             for at in 0..25 {
                 zeroed(mac, Index::new(at).unwrap());
             }
-            mac.key_table.order(Fence::All);
+            mac.words.order(Fence::All);
         },
     );
 }

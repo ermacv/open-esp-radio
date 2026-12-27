@@ -442,9 +442,14 @@ instance = "WIFI_BB_BRX"
 registers = ["LOW_RATE_PRIMARY_CONTROL", "LOW_RATE_SECONDARY_CONTROL"]
 
 [[partitions.parts]]
-name = "WifiMacAntennaInit"
+name = "WifiMacWords"
 instance = "WIFI_MAC"
-division = "AntennaInit"
+division = "MacWords"
+
+[[partitions.parts]]
+name = "WifiMacSecondInterruptEvents"
+instance = "WIFI_MAC"
+division = "SecondInterruptEvents"
 
 [[partitions.parts]]
 name = "WifiMacAuxTsfControl"
@@ -454,149 +459,14 @@ description = "Auxiliary TSF controls and their adjacent per-domain TBTT interva
 sources = ["BLOB_LIBPP_S31_TBTT_DOMAIN_CONTROLS_20261027"]
 
 [[partitions.parts]]
-name = "WifiMacBeaconIeCrc"
-instance = "WIFI_MAC"
-division = "BeaconIeCrc"
-
-[[partitions.parts]]
-name = "WifiMacBeamformingFeedbackTest"
-instance = "WIFI_MAC"
-division = "BeamformingFeedbackTest"
-
-[[partitions.parts]]
-name = "WifiMacBeamformingReport"
-instance = "WIFI_MAC"
-division = "BeamformingReport"
-
-[[partitions.parts]]
-name = "WifiMacBlockAck"
-instance = "WIFI_MAC"
-division = "BlockAck"
-
-[[partitions.parts]]
-name = "WifiMacBssidPolicy"
-instance = "WIFI_MAC"
-division = "BssidPolicy"
-
-[[partitions.parts]]
-name = "WifiMacCoexInit"
-instance = "WIFI_MAC"
-division = "CoexInit"
-
-[[partitions.parts]]
 name = "WifiMacCoexRuntime"
 instance = "MODEM_PWR"
 registers = ["CLEAR_REQUEST", "RX_BEACON_TIME_HIGH", "TWT_PTI_KEEP_TIME", "BEACON_AND_TWT_PTI", "RX_BEACON_PTI"]
 
 [[partitions.parts]]
-name = "WifiMacColdHandshake"
-instance = "WIFI_MAC"
-division = "ColdHandshake"
-
-[[partitions.parts]]
-name = "WifiMacControl"
-instance = "WIFI_MAC"
-division = "Control"
-
-[[partitions.parts]]
-name = "WifiMacCoreEnable"
-instance = "WIFI_MAC"
-division = "CoreEnable"
-
-[[partitions.parts]]
-name = "WifiMacCryptoControl"
-instance = "WIFI_MAC"
-division = "CryptoControl"
-
-[[partitions.parts]]
-name = "WifiMacCsiDump"
-instance = "WIFI_MAC"
-division = "CsiDump"
-
-[[partitions.parts]]
-name = "WifiMacDiagnosticStatistics"
-instance = "WIFI_MAC"
-division = "DiagnosticStatistics"
-
-[[partitions.parts]]
-name = "WifiMacHeBufferStatus"
-instance = "WIFI_MAC"
-division = "HeBufferStatus"
-
-[[partitions.parts]]
-name = "WifiMacHeColorCollision"
-instance = "WIFI_MAC"
-division = "HeColorCollision"
-
-[[partitions.parts]]
-name = "WifiMacHeInitPrefix"
-instance = "WIFI_MAC"
-division = "HeInitPrefix"
-
-[[partitions.parts]]
-name = "WifiMacInterruptEnable"
-instance = "WIFI_MAC"
-division = "InterruptEnable"
-
-[[partitions.parts]]
 name = "WifiMacInterruptEvents"
 instance = "WIFI_MAC"
 division = "InterruptEvents"
-
-[[partitions.parts]]
-name = "WifiMacSecondInterruptEnable"
-instance = "WIFI_MAC"
-division = "SecondInterruptEnable"
-
-[[partitions.parts]]
-name = "WifiMacSecondInterruptEvents"
-instance = "WIFI_MAC"
-division = "SecondInterruptEvents"
-
-[[partitions.parts]]
-name = "WifiMacHeInitSuffix"
-instance = "WIFI_MAC"
-division = "HeInitSuffix"
-
-[[partitions.parts]]
-name = "WifiMacHeMuEdcaTimer"
-instance = "WIFI_MAC"
-division = "HeMuEdcaTimer"
-
-[[partitions.parts]]
-name = "WifiMacHeObssNarrowBandRu"
-instance = "WIFI_MAC"
-division = "HeObssNarrowBandRu"
-
-[[partitions.parts]]
-name = "WifiMacHeTbDiagnostics"
-instance = "WIFI_MAC"
-division = "HeTbDiagnostics"
-
-[[partitions.parts]]
-name = "WifiMacHeTbStatistics"
-instance = "WIFI_MAC"
-division = "HeTbStatistics"
-
-[[partitions.parts]]
-name = "WifiMacHeTriggerRxDiagnostics"
-instance = "WIFI_MAC"
-division = "HeTriggerRxDiagnostics"
-
-[[partitions.parts]]
-name = "WifiMacInternalTxBlockAck"
-instance = "WIFI_MAC"
-division = "InternalTxBlockAck"
-
-[[partitions.parts]]
-name = "WifiMacKeyTable"
-instance = "WIFI_MAC"
-division = "KeyTable"
-
-[[partitions.parts]]
-name = "WifiMacLastRxBuffer"
-instance = "WIFI_MAC"
-division = "LastRxBuffer"
 
 [[partitions.parts]]
 name = "WifiMacRegdmaControl"
@@ -607,56 +477,6 @@ registers = ["REGDMA_CONTROL"]
 name = "WifiMacRtcTimerUpdate"
 instance = "MODEM_PWR"
 registers = ["RTC_TIMER_UPDATE_CONTROL", "SOC_WAKEUP_CLEAR", "MODEM_SLEEP_LIMIT_CONTROL", "STA_LIGHT_SLEEP_WAKE_AHEAD", "TBTT_RF_CONTROL_WAIT_CYCLES", "RX_BEACON_TIME_LOW", "STA_TSF_CONTROL", "STA_TBTT_INTERVAL", "SLOW_CLOCK_CALIBRATION"]
-
-[[partitions.parts]]
-name = "WifiMacRxBssidList"
-instance = "WIFI_MAC"
-division = "RxBssidList"
-
-[[partitions.parts]]
-name = "WifiMacRxCsiControl"
-instance = "WIFI_MAC"
-division = "RxCsiControl"
-
-[[partitions.parts]]
-name = "WifiMacRxCustomType"
-instance = "WIFI_MAC"
-division = "RxCustomType"
-
-[[partitions.parts]]
-name = "WifiMacRxEndState"
-instance = "WIFI_MAC"
-division = "RxEndState"
-
-[[partitions.parts]]
-name = "WifiMacRxFilter"
-instance = "WIFI_MAC"
-division = "RxFilter"
-
-[[partitions.parts]]
-name = "WifiMacRxHangStatistics"
-instance = "WIFI_MAC"
-division = "RxHangStatistics"
-
-[[partitions.parts]]
-name = "WifiMacRxPowerSave"
-instance = "WIFI_MAC"
-division = "RxPowerSave"
-
-[[partitions.parts]]
-name = "WifiMacRxRuntimeResults"
-instance = "WIFI_MAC"
-division = "RxRuntimeResults"
-
-[[partitions.parts]]
-name = "WifiMacRxStatistics"
-instance = "WIFI_MAC"
-division = "RxStatistics"
-
-[[partitions.parts]]
-name = "WifiMacStaBeaconFilter"
-instance = "WIFI_MAC"
-division = "StaBeaconFilter"
 
 [[partitions.parts]]
 name = "WifiMacStaTbttTarget"
@@ -679,61 +499,6 @@ registers = ["TSF_STATUS", "WAKEUP_SIGNAL_CLEAR"]
 name = "WifiMacTsfTimer"
 instance = "MODEM_PWR"
 registers = ["CONTROL%s", "TARGET%s"]
-
-[[partitions.parts]]
-name = "WifiMacTxrxCallbacks"
-instance = "WIFI_MAC"
-division = "TxrxCallbacks"
-
-[[partitions.parts]]
-name = "WifiMacTxrxPrefix"
-instance = "WIFI_MAC"
-division = "TxrxPrefix"
-
-[[partitions.parts]]
-name = "WifiMacTxrxSuffix"
-instance = "WIFI_MAC"
-division = "TxrxSuffix"
-
-[[partitions.parts]]
-name = "WifiMacTxCommon"
-instance = "WIFI_MAC"
-division = "TxCommon"
-
-[[partitions.parts]]
-name = "WifiMacTxCompletion"
-instance = "WIFI_MAC"
-division = "TxCompletion"
-
-[[partitions.parts]]
-name = "WifiMacTxPowerInit"
-instance = "WIFI_MAC"
-division = "TxPowerInit"
-
-[[partitions.parts]]
-name = "WifiMacTxQueueControl"
-instance = "WIFI_MAC"
-division = "TxQueueControl"
-
-[[partitions.parts]]
-name = "WifiMacTxQueueVector"
-instance = "WIFI_MAC"
-division = "TxQueueVector"
-
-[[partitions.parts]]
-name = "WifiMacTxStatistics"
-instance = "WIFI_MAC"
-division = "TxStatistics"
-
-[[partitions]]
-name = "WifiMacInterfacePeripherals"
-member = "wifi_mac_interface"
-description = "The Wi-Fi MAC receive-interface address pairs, the shared register library's typed block, owned by the Wi-Fi hardware lifecycle with the other Wi-Fi MAC views."
-
-[[partitions.parts]]
-name = "WifiMacInterfaceAddress"
-instance = "WIFI_MAC"
-division = "InterfaceAddress"
 
 [[partitions]]
 name = "WifiRxDmaPeripherals"

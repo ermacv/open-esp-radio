@@ -7,7 +7,7 @@
 //! by default, or a journal's memories in a test, which runs the same operations.
 
 use oer_ip_espressif_wifi_mac_block::{
-    ClockedBy, Divisions, Mac, Off, Open, Unreset, clocks,
+    ClockedBy, Mac, Off, Open, Unreset, clocks,
     receive::{Limits, ReceiveWalker},
     registers::resets,
 };
@@ -22,8 +22,7 @@ use oer_soc_espressif_esp32s31_pac::{
         WifiMacTsfTimer,
     },
     ownership::{
-        MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacInterfacePeripherals,
-        WifiMacPeripherals, WifiRxDmaPeripherals,
+        MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
     },
     wifi_bb::WifiPhyRateOracleWifiBb,
     wifi_bb_brx::WifiPhyRateOracleWifiBbBrx,
@@ -86,11 +85,8 @@ impl ClockedBy<clocks::Bus, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
 {
 }
 
-macro_rules! mac_blocks {
-    (
-        mac { $($mac:ident = $mac_part:ident: $mac_block:ident,)* }
-        power { $($(#[$held:meta])* $power:ident = $power_part:ident: $power_block:ident,)* }
-    ) => {
+macro_rules! power_words {
+    ($($(#[$held:meta])* $power:ident = $power_part:ident: $power_block:ident,)*) => {
         /// Wi-Fi's words of `MODEM_PWR` but its interrupt bank's. The MAC's three timers lie in
         /// them, outside the reset of the MAC's block: they are stopped as the MAC halts, and as the
         /// words of a MAC that may run them are let go.
@@ -106,22 +102,22 @@ macro_rules! mac_blocks {
             /// MMIO.
             pub(crate) fn new(
                 WifiMacPeripherals {
-                    $($mac_part,)*
+                    wifi_mac_words,
+                    wifi_mac_interrupt_events,
+                    wifi_mac_second_interrupt_events,
                     $($power_part,)*
                     wifi_phy_rate_oracle_wifi_bb,
                     wifi_phy_rate_oracle_wifi_bb_brx,
                 }: WifiMacPeripherals,
-                WifiMacInterfacePeripherals {
-                    wifi_mac_interface_address,
-                }: WifiMacInterfacePeripherals,
                 interrupts: WifiInterruptPeripherals,
                 local_time: MacLocalTimePeripherals,
             ) -> Self {
                 Self {
-                    mac: Off::of(Mac::of(Divisions {
-                        $($mac: $mac_part,)*
-                        interface_address: wifi_mac_interface_address,
-                    })),
+                    mac: Off::of(Mac::of(
+                        wifi_mac_words,
+                        wifi_mac_interrupt_events,
+                        wifi_mac_second_interrupt_events,
+                    )),
                     power: WifiPowerWords { $($power: $power_part,)* timers: Timers::Stopped },
                     baseband: wifi_phy_rate_oracle_wifi_bb,
                     baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
@@ -166,58 +162,7 @@ macro_rules! mac_blocks {
     };
 }
 
-mac_blocks! {
-    mac {
-        antenna_init = wifi_mac_antenna_init: AntennaInit,
-        beacon_ie_crc = wifi_mac_beacon_ie_crc: BeaconIeCrc,
-        beamforming_feedback_test = wifi_mac_beamforming_feedback_test: BeamformingFeedbackTest,
-        beamforming_report = wifi_mac_beamforming_report: BeamformingReport,
-        block_ack = wifi_mac_block_ack: BlockAck,
-        bssid_policy = wifi_mac_bssid_policy: BssidPolicy,
-        coex_init = wifi_mac_coex_init: CoexInit,
-        cold_handshake = wifi_mac_cold_handshake: ColdHandshake,
-        control = wifi_mac_control: Control,
-        core_enable = wifi_mac_core_enable: CoreEnable,
-        crypto_control = wifi_mac_crypto_control: CryptoControl,
-        csi_dump = wifi_mac_csi_dump: CsiDump,
-        diagnostic_statistics = wifi_mac_diagnostic_statistics: DiagnosticStatistics,
-        he_buffer_status = wifi_mac_he_buffer_status: HeBufferStatus,
-        he_color_collision = wifi_mac_he_color_collision: HeColorCollision,
-        he_init_prefix = wifi_mac_he_init_prefix: HeInitPrefix,
-        interrupt_enable = wifi_mac_interrupt_enable: InterruptEnable,
-        interrupt_events = wifi_mac_interrupt_events: InterruptEvents,
-        second_interrupt_enable = wifi_mac_second_interrupt_enable: SecondInterruptEnable,
-        second_interrupt_events = wifi_mac_second_interrupt_events: SecondInterruptEvents,
-        he_init_suffix = wifi_mac_he_init_suffix: HeInitSuffix,
-        he_mu_edca_timer = wifi_mac_he_mu_edca_timer: HeMuEdcaTimer,
-        he_obss_narrow_band_ru = wifi_mac_he_obss_narrow_band_ru: HeObssNarrowBandRu,
-        he_tb_diagnostics = wifi_mac_he_tb_diagnostics: HeTbDiagnostics,
-        he_tb_statistics = wifi_mac_he_tb_statistics: HeTbStatistics,
-        he_trigger_rx_diagnostics = wifi_mac_he_trigger_rx_diagnostics: HeTriggerRxDiagnostics,
-        internal_tx_block_ack = wifi_mac_internal_tx_block_ack: InternalTxBlockAck,
-        key_table = wifi_mac_key_table: KeyTable,
-        last_rx_buffer = wifi_mac_last_rx_buffer: LastRxBuffer,
-        rx_bssid_list = wifi_mac_rx_bssid_list: RxBssidList,
-        rx_csi_control = wifi_mac_rx_csi_control: RxCsiControl,
-        rx_custom_type = wifi_mac_rx_custom_type: RxCustomType,
-        rx_end_state = wifi_mac_rx_end_state: RxEndState,
-        rx_filter = wifi_mac_rx_filter: RxFilter,
-        rx_hang_statistics = wifi_mac_rx_hang_statistics: RxHangStatistics,
-        rx_power_save = wifi_mac_rx_power_save: RxPowerSave,
-        rx_runtime_results = wifi_mac_rx_runtime_results: RxRuntimeResults,
-        rx_statistics = wifi_mac_rx_statistics: RxStatistics,
-        sta_beacon_filter = wifi_mac_sta_beacon_filter: StaBeaconFilter,
-        txrx_callbacks = wifi_mac_txrx_callbacks: TxrxCallbacks,
-        txrx_prefix = wifi_mac_txrx_prefix: TxrxPrefix,
-        txrx_suffix = wifi_mac_txrx_suffix: TxrxSuffix,
-        tx_common = wifi_mac_tx_common: TxCommon,
-        tx_completion = wifi_mac_tx_completion: TxCompletion,
-        tx_power_init = wifi_mac_tx_power_init: TxPowerInit,
-        tx_queue_control = wifi_mac_tx_queue_control: TxQueueControl,
-        tx_queue_vector = wifi_mac_tx_queue_vector: TxQueueVector,
-        tx_statistics = wifi_mac_tx_statistics: TxStatistics,
-    }
-    power {
+power_words! {
         aux_tsf_control = wifi_mac_aux_tsf_control: WifiMacAuxTsfControl,
         coex_runtime = wifi_mac_coex_runtime: WifiMacCoexRuntime,
         regdma_control = wifi_mac_regdma_control: WifiMacRegdmaControl,
@@ -227,7 +172,6 @@ mac_blocks! {
         tsf_status = wifi_mac_tsf_status: WifiMacTsfStatus,
         #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
         tsf_timer = wifi_mac_tsf_timer: WifiMacTsfTimer,
-    }
 }
 
 /// The Wi-Fi MAC's free-running counter, which wraps at 32 bits, some 71 minutes: what

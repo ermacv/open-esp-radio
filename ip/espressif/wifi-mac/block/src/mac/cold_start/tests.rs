@@ -8,7 +8,7 @@ fn the_request_is_one_edge() {
     same(
         |mac| mac.request_cold_start(),
         |mac| {
-            mac.cold_handshake.modify_cold_handshake_control(|w| {
+            mac.words.modify_cold_handshake_control(|w| {
                 w.set_request();
             });
         },
@@ -30,7 +30,7 @@ fn the_answer_is_the_ready_bit_read_once() {
             let _ = mac.cold_start();
         },
         |mac| {
-            let _ = mac.cold_handshake.read_cold_handshake_control();
+            let _ = mac.words.read_cold_handshake_control();
         },
     );
 }

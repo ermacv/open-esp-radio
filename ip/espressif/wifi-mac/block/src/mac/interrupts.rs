@@ -9,7 +9,7 @@ use oer_portable_values_bounded::bits::U32;
 
 use super::Mac;
 use crate::registers::{
-    InterruptEnable,
+    MacWords,
     enable::{RxAssociatedAuxiliary5, RxAssociatedAuxiliary24, RxSuccess},
 };
 
@@ -24,7 +24,7 @@ enum Causes {
 }
 
 /// Every field of the first bank's enable, in one read-modify-write.
-fn enable<P: Placement>(bank: &mut InterruptEnable<P>, causes: Causes) {
+fn enable<P: Placement>(bank: &mut MacWords<P>, causes: Causes) {
     let (served, auxiliary_5, success, auxiliary_24) = match causes {
         Causes::None => (
             false,
@@ -76,8 +76,8 @@ impl<P: Placement> Mac<P> {
     /// (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`).
     pub fn open_interrupts(&mut self) {
         self.close_interrupts();
-        enable(&mut self.interrupt_enable, Causes::Served);
-        self.interrupt_enable.order(Fence::All);
+        enable(&mut self.words, Causes::Served);
+        self.words.order(Fence::All);
     }
 
     /// Close both banks and clear what stands in them: both enables zero, then one sample of the
@@ -88,11 +88,11 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): `BLOB_LIBPP_HAL_DISABLE_MAC` for the zero;
     /// `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225` for the clears.
     pub fn close_interrupts(&mut self) {
-        enable(&mut self.interrupt_enable, Causes::None);
-        self.second_interrupt_enable.modify_interrupt_1_enable(|w| {
+        enable(&mut self.words, Causes::None);
+        self.words.modify_interrupt_1_enable(|w| {
             w.clear_bss_color_collision_enable();
         });
-        self.interrupt_enable.order(Fence::All);
+        self.words.order(Fence::All);
         let standing = self.interrupt_events.sample_mac_interrupt_raw();
         self.interrupt_events
             .acknowledge_mac_interrupt_raw(standing);

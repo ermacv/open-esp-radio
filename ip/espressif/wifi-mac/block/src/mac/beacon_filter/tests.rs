@@ -9,7 +9,7 @@ fn the_filter_s_end_clears_its_three_enables_alone() {
     same(
         |mac| mac.disable_sta_beacon_filter(),
         |mac| {
-            mac.sta_beacon_filter.modify_sta_beacon_filter_control(|w| {
+            mac.words.modify_sta_beacon_filter_control(|w| {
                 w.clear_beacon_filter_enable();
                 w.clear_broadcast_wakeup_enable();
                 w.clear_unicast_wakeup_enable();

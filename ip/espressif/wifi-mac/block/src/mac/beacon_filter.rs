@@ -13,12 +13,11 @@ impl<P: Placement> Mac<P> {
     /// ([`Self::open_interrupts`]),
     /// so the source is masked before and after this edge.
     pub fn disable_sta_beacon_filter(&mut self) {
-        self.sta_beacon_filter
-            .modify_sta_beacon_filter_control(|w| {
-                w.clear_beacon_filter_enable()
-                    .clear_broadcast_wakeup_enable()
-                    .clear_unicast_wakeup_enable();
-            });
+        self.words.modify_sta_beacon_filter_control(|w| {
+            w.clear_beacon_filter_enable()
+                .clear_broadcast_wakeup_enable()
+                .clear_unicast_wakeup_enable();
+        });
     }
 }
 

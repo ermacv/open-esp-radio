@@ -175,7 +175,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete `hal_mac_set_tb_max_pwr` with both its jump tables: one
     /// fresh-read edge of the six-bit field.
     pub fn set_partial_ru_power(&mut self, ru: PartialRu, power: TxPowerIndex) {
-        let words = &mut self.tx_power_init;
+        let words = &mut self.words;
         let power = power.code();
         // The packed words hold the 26-, the 52- and the 106-tone RUs in the
         // order of their encodings, five to a word.
@@ -214,7 +214,7 @@ impl<P: Placement> Mac<P> {
 
     /// Complete `hal_init_tb_power`: the MCSs 0 to 9.
     fn init_trigger_based_power(&mut self, table: &TxPowerTable) {
-        let words = &mut self.tx_power_init;
+        let words = &mut self.words;
         let first = Index::constant::<0>();
         words.modify_tb_power(first, |w| {
             w.set_tb_power_0_low_bits(table.primary::<16>());
@@ -266,7 +266,7 @@ impl<P: Placement> Mac<P> {
             (SigMode::Format2, RateIndex::Rate12, table.primary::<18>()),
         ];
         for (word, (format, rate, power)) in Index::every().zip(responses) {
-            let words = &mut self.tx_power_init;
+            let words = &mut self.words;
             words.modify_immediate_response(word, |w| {
                 w.set_sig_mode(format.into());
             });
@@ -286,7 +286,7 @@ impl<P: Placement> Mac<P> {
     /// clamps, and the field keeps six bits after the subtraction: a negative
     /// index comes out as the vendor's does.
     fn init_partial_ru_power(&mut self, table: &TxPowerTable) {
-        let words = &mut self.tx_power_init;
+        let words = &mut self.words;
         let base = table.primary::<16>();
         let tones_26 = above(base, 10);
         let tones_52 = above(base, 7);

@@ -686,10 +686,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the diagnostic of the last anomaly, absent before the first; assigned, never taken, and no transition reads it",
     ),
     (
-        "ip/espressif/wifi-mac/block/src/mac/transmit.rs::MacTxBlockAckCompletion.block_ack",
-        "correct: the BlockAck of one completion, absent where none came; what the unit borrows is the MAC's part of that name",
-    ),
-    (
         "protocols/ieee80211/core/arbiter/src/coordinator.rs::ChannelCoordinator.last_follow",
         "758/17",
     ),

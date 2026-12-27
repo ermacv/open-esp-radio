@@ -34,7 +34,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete `libpp[pp_debug.o]::dbg_lmac_hw_statis_dump`.
     pub fn transmit_statistics(&self) -> TransmitStatistics {
-        let words = &self.tx_statistics;
+        let words = &self.words;
         TransmitStatistics {
             tx_rts: words.read_tx_rts().value(),
             tx_cts: words.read_tx_cts().value(),

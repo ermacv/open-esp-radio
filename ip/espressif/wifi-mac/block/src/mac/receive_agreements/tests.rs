@@ -44,33 +44,36 @@ fn each_entry_is_written_in_its_own_place() {
             },
             |mac| {
                 let at = Index::new(7 - number).unwrap();
-                let block = &mut mac.block_ack;
-                block.modify_rx_block_ack_entry_peer_head(at, |w| {
+                mac.words.modify_rx_block_ack_entry_peer_head(at, |w| {
                     w.set_peer_address_head(HEAD);
                 });
-                block.modify_rx_block_ack_entry_peer_tail_and_policy(at, |w| {
-                    w.set_peer_address_tail(TAIL)
-                        .set_interface(Interface::AccessPoint)
-                        .set_window(U32::constant::<0x55>())
-                        .set_bits_25_31_opaque(U32::ZERO);
-                });
-                block.modify_rx_block_ack_entry_start_sequence_load(at, |w| {
-                    w.set_sequence(U32::constant::<0xabc>());
-                });
-                block.modify_rx_block_ack_entry_control(at, |w| {
+                mac.words
+                    .modify_rx_block_ack_entry_peer_tail_and_policy(at, |w| {
+                        w.set_peer_address_tail(TAIL)
+                            .set_interface(Interface::AccessPoint)
+                            .set_window(U32::constant::<0x55>())
+                            .set_bits_25_31_opaque(U32::ZERO);
+                    });
+                mac.words
+                    .modify_rx_block_ack_entry_start_sequence_load(at, |w| {
+                        w.set_sequence(U32::constant::<0xabc>());
+                    });
+                mac.words.modify_rx_block_ack_entry_control(at, |w| {
                     w.clear_valid();
                 });
-                block.modify_rx_block_ack_entry_bitmap_low_load(at, |w| {
-                    w.set_bitmap(0);
-                });
-                block.modify_rx_block_ack_entry_bitmap_high_load(at, |w| {
-                    w.set_bitmap(0);
-                });
-                block.modify_rx_block_ack_agreement_update(|w| {
+                mac.words
+                    .modify_rx_block_ack_entry_bitmap_low_load(at, |w| {
+                        w.set_bitmap(0);
+                    });
+                mac.words
+                    .modify_rx_block_ack_entry_bitmap_high_load(at, |w| {
+                        w.set_bitmap(0);
+                    });
+                mac.words.modify_rx_block_ack_agreement_update(|w| {
                     let update = w.ordinary_entry_update();
                     w.set_ordinary_entry_update(update | [1, 2, 4, 8, 16, 32, 64, 128][number]);
                 });
-                block.modify_rx_block_ack_entry_control(at, |w| {
+                mac.words.modify_rx_block_ack_entry_control(at, |w| {
                     w.set_enable()
                         .set_bits_1_11_opaque(U32::ZERO)
                         .set_tid(U32::constant::<9>())
@@ -131,20 +134,21 @@ fn an_ended_agreement_leaves_its_control_word_zero() {
             |mac| mac.delete_rx_block_ack_entry(Index::new(number).unwrap()),
             |mac| {
                 let at = Index::new(7 - number).unwrap();
-                let block = &mut mac.block_ack;
-                block.modify_rx_block_ack_entry_control(at, |w| {
+                mac.words.modify_rx_block_ack_entry_control(at, |w| {
                     w.clear_valid();
                 });
-                block.modify_rx_block_ack_entry_bitmap_low_load(at, |w| {
-                    w.set_bitmap(0);
-                });
-                block.modify_rx_block_ack_entry_bitmap_high_load(at, |w| {
-                    w.set_bitmap(0);
-                });
-                block.modify_rx_block_ack_entry_control(at, |w| {
+                mac.words
+                    .modify_rx_block_ack_entry_bitmap_low_load(at, |w| {
+                        w.set_bitmap(0);
+                    });
+                mac.words
+                    .modify_rx_block_ack_entry_bitmap_high_load(at, |w| {
+                        w.set_bitmap(0);
+                    });
+                mac.words.modify_rx_block_ack_entry_control(at, |w| {
                     w.set_valid();
                 });
-                block.modify_rx_block_ack_entry_control(at, |w| {
+                mac.words.modify_rx_block_ack_entry_control(at, |w| {
                     w.clear_enable()
                         .set_bits_1_11_opaque(U32::ZERO)
                         .set_tid(U32::ZERO)
@@ -159,13 +163,13 @@ fn an_ended_agreement_leaves_its_control_word_zero() {
 
 /// The second bank's window names the entry.
 fn select(mac: &mut Registers<'_>, entry: u32) {
-    mac.block_ack.modify_extra_softap_rx_block_ack_control(|w| {
+    mac.words.modify_extra_softap_rx_block_ack_control(|w| {
         w.set_index(U32::new(entry).unwrap());
     });
 }
 
 fn latch(mac: &mut Registers<'_>, latch: ExtraSoftapReadbackLatch) {
-    mac.block_ack.modify_rx_block_ack_agreement_update(|w| {
+    mac.words.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_readback_latch(latch);
     });
 }
@@ -177,21 +181,19 @@ fn emptied_and_committed(mac: &mut Registers<'_>) {
 }
 
 fn emptied(mac: &mut Registers<'_>) {
-    let block = &mut mac.block_ack;
-    block.modify_extra_softap_rx_block_ack_bitmap_low(|w| {
+    mac.words.modify_extra_softap_rx_block_ack_bitmap_low(|w| {
         w.set_bitmap(0);
     });
-    block.modify_extra_softap_rx_block_ack_bitmap_high(|w| {
+    mac.words.modify_extra_softap_rx_block_ack_bitmap_high(|w| {
         w.set_bitmap(0);
     });
 }
 
 fn committed(mac: &mut Registers<'_>) {
-    let block = &mut mac.block_ack;
-    block.modify_rx_block_ack_agreement_update(|w| {
+    mac.words.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_commit();
     });
-    block.modify_rx_block_ack_agreement_update(|w| {
+    mac.words.modify_rx_block_ack_agreement_update(|w| {
         w.clear_extra_softap_commit();
     });
 }
@@ -200,7 +202,7 @@ fn committed(mac: &mut Registers<'_>) {
 fn looked_at(mac: &mut Registers<'_>, entry: u32) {
     select(mac, entry);
     latch(mac, ExtraSoftapReadbackLatch::Latched);
-    mac.block_ack.read_extra_softap_rx_block_ack_control();
+    mac.words.read_extra_softap_rx_block_ack_control();
     latch(mac, ExtraSoftapReadbackLatch::Released);
 }
 
@@ -220,21 +222,22 @@ fn an_agreement_of_the_second_bank_is_staged_committed_and_read_back() {
             },
             |mac| {
                 select(mac, number);
-                let block = &mut mac.block_ack;
-                block.modify_extra_softap_rx_block_ack_peer_head(|w| {
+                mac.words.modify_extra_softap_rx_block_ack_peer_head(|w| {
                     w.set_peer_address_head(HEAD);
                 });
-                block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
-                    w.set_peer_address_tail(TAIL)
-                        .set_interface(Interface::AccessPoint)
-                        .set_window(U32::constant::<0x55>())
-                        .set_bits_25_31_opaque(U32::ZERO);
-                });
-                block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
-                    w.set_sequence(U32::constant::<0xabc>());
-                });
+                mac.words
+                    .modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
+                        w.set_peer_address_tail(TAIL)
+                            .set_interface(Interface::AccessPoint)
+                            .set_window(U32::constant::<0x55>())
+                            .set_bits_25_31_opaque(U32::ZERO);
+                    });
+                mac.words
+                    .modify_extra_softap_rx_block_ack_start_sequence(|w| {
+                        w.set_sequence(U32::constant::<0xabc>());
+                    });
                 emptied(mac);
-                mac.block_ack.modify_extra_softap_rx_block_ack_control(|w| {
+                mac.words.modify_extra_softap_rx_block_ack_control(|w| {
                     w.set_enable()
                         .set_bits_1_4_opaque(U32::ZERO)
                         .set_index(U32::new(number).unwrap())
@@ -246,12 +249,13 @@ fn an_agreement_of_the_second_bank_is_staged_committed_and_read_back() {
                 });
                 committed(mac);
                 latch(mac, ExtraSoftapReadbackLatch::Latched);
-                let block = &mac.block_ack;
-                block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
-                block.read_extra_softap_rx_block_ack_peer_head();
-                block.read_extra_softap_rx_block_ack_start_sequence();
-                block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
-                block.read_extra_softap_rx_block_ack_control();
+                mac.words
+                    .read_extra_softap_rx_block_ack_peer_tail_and_policy();
+                mac.words.read_extra_softap_rx_block_ack_peer_head();
+                mac.words.read_extra_softap_rx_block_ack_start_sequence();
+                mac.words
+                    .read_extra_softap_rx_block_ack_peer_tail_and_policy();
+                mac.words.read_extra_softap_rx_block_ack_control();
                 latch(mac, ExtraSoftapReadbackLatch::Released);
             },
         );
@@ -292,7 +296,7 @@ fn an_agreement_of_the_second_bank_ends() {
             },
             |mac| {
                 looked_at(mac, number);
-                mac.block_ack.modify_extra_softap_rx_block_ack_control(|w| {
+                mac.words.modify_extra_softap_rx_block_ack_control(|w| {
                     w.clear_valid();
                 });
                 emptied_and_committed(mac);
@@ -327,13 +331,13 @@ fn an_entry_is_read_as_its_words_say_it() {
         let entry = MacRxAgreementIndex::new(number).unwrap();
         let said = read_answered(numbered, |mac| {
             let at = Index::new(7 - number).unwrap();
-            let block = &mac.block_ack;
-            let control = block.read_rx_block_ack_entry_control(at);
-            let [a, b, c, d] = block
+            let control = mac.words.read_rx_block_ack_entry_control(at);
+            let [a, b, c, d] = mac
+                .words
                 .read_rx_block_ack_entry_peer_head(at)
                 .peer_address_head()
                 .to_le_bytes();
-            let tail = block.read_rx_block_ack_entry_peer_tail_and_policy(at);
+            let tail = mac.words.read_rx_block_ack_entry_peer_tail_and_policy(at);
             let [e, f] = tail.peer_address_tail().to_le_bytes();
             let joined = |low: u32, high: u32| u64::from(high) << 32 | u64::from(low);
             MacRxAgreement {
@@ -342,21 +346,29 @@ fn an_entry_is_read_as_its_words_say_it() {
                 peer: MacAddress::new([a, b, c, d, e, f]),
                 interface: tail.interface(),
                 window: tail.window(),
-                current_sequence: block
+                current_sequence: mac
+                    .words
                     .read_rx_block_ack_entry_current_sequence(at)
                     .sequence(),
-                loaded_start_sequence: block
+                loaded_start_sequence: mac
+                    .words
                     .read_rx_block_ack_entry_start_sequence_load(at)
                     .sequence(),
                 bitmap_status: joined(
-                    block.read_rx_block_ack_entry_bitmap_low_status(at).bitmap(),
-                    block
+                    mac.words
+                        .read_rx_block_ack_entry_bitmap_low_status(at)
+                        .bitmap(),
+                    mac.words
                         .read_rx_block_ack_entry_bitmap_high_status(at)
                         .bitmap(),
                 ),
                 bitmap_load: joined(
-                    block.read_rx_block_ack_entry_bitmap_low_load(at).bitmap(),
-                    block.read_rx_block_ack_entry_bitmap_high_load(at).bitmap(),
+                    mac.words
+                        .read_rx_block_ack_entry_bitmap_low_load(at)
+                        .bitmap(),
+                    mac.words
+                        .read_rx_block_ack_entry_bitmap_high_load(at)
+                        .bitmap(),
                 ),
             }
         });
@@ -374,11 +386,10 @@ fn the_mac_s_own_block_ack_is_of_three_words() {
         numbered(read)
     }
     let said = read_answered(answer, |mac| {
-        let block = &mac.internal_tx_block_ack;
-        let control = block.read_control_sequence();
+        let control = mac.words.read_control_sequence();
         MacInternalTxBlockAck {
-            bitmap: u64::from(block.read_bitmap_high().bitmap()) << 32
-                | u64::from(block.read_bitmap_low().bitmap()),
+            bitmap: u64::from(mac.words.read_bitmap_high().bitmap()) << 32
+                | u64::from(mac.words.read_bitmap_low().bitmap()),
             fragment_number: control.fragment_number(),
             starting_sequence: control.starting_sequence(),
             tid: control.tid(),
@@ -394,10 +405,9 @@ fn the_mac_s_own_block_ack_is_of_three_words() {
             let _ = mac.internal_tx_block_ack_snapshot();
         },
         |mac| {
-            let block = &mac.internal_tx_block_ack;
-            block.read_control_sequence();
-            block.read_bitmap_low();
-            block.read_bitmap_high();
+            mac.words.read_control_sequence();
+            mac.words.read_bitmap_low();
+            mac.words.read_bitmap_high();
         },
     );
 }
