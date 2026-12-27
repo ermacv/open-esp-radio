@@ -308,7 +308,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_DESCRIPTOR_BASE"]
-sources = ["HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227", "HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -1025,7 +1025,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."RX_BLOCK_ACK_AGREEMENT_UPDATE.ORDINARY_ENTRY_UPDATE"]
-sources = ["BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "HIL_OPEN_RX_BLOCK_ACK_DIRECT_BANK_2026_07_30"]
+sources = ["HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227", "BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "HIL_OPEN_RX_BLOCK_ACK_DIRECT_BANK_2026_07_30"]
 
 [review.entity."RX_BLOCK_ACK_AGREEMENT_UPDATE.EXTRA_SOFTAP_COMMIT"]
 sources = ["BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "HIL_OPEN_RX_BLOCK_ACK_DIRECT_BANK_2026_07_30"]
@@ -3850,7 +3850,7 @@ completeness = "complete"
 sources = ["S31_MMIO_DECLARED_20104DDC"]
 
 [review.entity."COLD_HANDSHAKE_CONTROL"]
-sources = ["BLOB_LIBPP_HAL_INIT_PREFIX"]
+sources = ["HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227", "BLOB_LIBPP_HAL_INIT_PREFIX"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -7008,7 +7008,7 @@ name = "RX_DESCRIPTOR_BASE"
 offset = 0x84
 store-without-read = { sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
 reset = { value = 0x800000 }
-description = "Complete first-descriptor address. The ROM and blob leaves publish the unmasked 32-bit pointer when installing a cold or repaired frontier; the selected high-address window separately completes the hardware last/next descriptor observations."
+description = "Complete first-descriptor address. The ROM and blob leaves publish the unmasked 32-bit pointer when installing a cold or repaired frontier; the selected high-address window separately completes the hardware last/next descriptor observations. A read gave the low twenty bits alone."
 
 [[registers.fields]]
 name = "ADDRESS"
@@ -7896,7 +7896,7 @@ description = "Ordinary add/reset sets one of bits zero through seven for the co
 name = "ORDINARY_ENTRY_UPDATE"
 bits = "7:0"
 class = "plain"
-description = "One update bit per reverse-addressed ordinary receive BlockAck bank. Complete add/reset performs a fresh-read OR with one shifted by the logical hardware index."
+description = "One update bit per reverse-addressed ordinary receive BlockAck bank. Complete add/reset performs a fresh-read OR with one shifted by the logical hardware index. Behind an agreement begun and behind one ended the field read 0."
 write-range = { min = 0x0, max = 0xff }
 
 [[registers.fields]]
@@ -12019,7 +12019,7 @@ description = "Set by complete hal_coex_pti_init."
 [[registers]]
 name = "COLD_HANDSHAKE_CONTROL"
 offset = 0xde0
-description = "Software sets REQUEST with a fresh-read RMW, then polls READY before touching the remaining MAC state."
+description = "Software sets REQUEST with a fresh-read RMW, then polls READY before touching the remaining MAC state. Both read 0 once the start is over."
 
 [[registers.fields]]
 name = "READY"
