@@ -15,11 +15,7 @@
 //!   USB console, which says who the image is and answers the evidence of its
 //!   boot from the image's boot identity and records, calls the image's
 //!   handlers ([`Mount`]: what observes, answered in the step that decoded
-//!   the request, and what commands, awaited one at a time), and traps on an
-//!   illegal instruction once a command's answer that asks for it
-//!   ([`After::Trap`], only for a set that serves the fault service) is
-//!   written, so that a scenario checks the exception path from the trap to
-//!   the next boot's evidence.
+//!   the request, and what commands, awaited one at a time).
 //!
 //! The boot evidence says how the last start ended, as one value, and how many
 //! came in a row. Of an exception it has the trap's
@@ -28,7 +24,7 @@
 pub use oer_protocols_hil_agent::{lent, line};
 pub use oer_protocols_host_link_device::lanes;
 pub use oer_protocols_host_link_device::link::Writer;
-pub use oer_protocols_host_link_device::serve::{self, After, Trap};
+pub use oer_protocols_host_link_device::serve;
 
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;

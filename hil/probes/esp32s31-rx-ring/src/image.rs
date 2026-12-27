@@ -1765,12 +1765,8 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
         = Given<'c>
     where
         Owner<'t>: 'c;
-    type Trap = core::convert::Infallible;
-    async fn run<'c>(
-        self,
-        owner: &'c mut Owner<'t>,
-    ) -> oer_hil_agent::serve::Ran<Given<'c>, Self::Trap> {
-        use oer_hil_agent::serve::{After, Unanswered};
+    async fn run<'c>(self, owner: &'c mut Owner<'t>) -> oer_hil_agent::serve::Ran<Given<'c>> {
+        use oer_hil_agent::serve::Unanswered;
         // The session's own, whatever the port does.
         if let ReceiverCommand::SnapshotUp(_)
         | ReceiverCommand::RegistrationWaits(_)
@@ -1781,7 +1777,7 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
         | ReceiverCommand::SetPasses(_) = self
         {
             return match owner.session.call(Ask::Host(self)).await {
-                Told::Answer(answer) => Ok((Given::Lies(answer), After::Nothing)),
+                Told::Answer(answer) => Ok(Given::Lies(answer)),
                 _ => Err(Unanswered),
             };
         }
@@ -1852,7 +1848,7 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for ReceiverCommand {
                 })
             }
         };
-        Ok((answer, After::Nothing))
+        Ok(answer)
     }
 }
 

@@ -40,9 +40,7 @@ pub enum Either<A, B> {
 /// commands with their requests) and, with `commander = …`, `trait
 /// Commander` (one `async` method a command) with the command's run on it.
 /// Without `commander`, the program runs the commands itself
-/// ([`Run`](crate::serve::Run) for `Command`). A set that says `traps = true` may
-/// end an answer in a trap: its commands return the response and an
-/// [`After`](crate::serve::After). A handler that cannot answer still returns
+/// ([`Run`](crate::serve::Run) for `Command`). A handler that cannot answer still returns
 /// its endpoint's response type: failures belong in that type.
 ///
 /// An observation may borrow: its request from the frame that it came in, and its answer from
@@ -78,7 +76,6 @@ macro_rules! service {
             observer = $observer:ident,
             commands = $commands:ident
             $(, commander = $commander:ident)?
-            $(, traps = $traps:tt)?
         ) {
             $($body:tt)*
         }
@@ -86,7 +83,7 @@ macro_rules! service {
         $crate::__service! {
             @split
             [$(#[$meta])*] [$vis] [$name] [$observer] [$commands]
-            [$($commander)?] [$($traps)?]
+            [$($commander)?]
             [] [] [] [] ; $($body)*
         }
     };
@@ -97,23 +94,23 @@ macro_rules! service {
 macro_rules! __service {
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
+        [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => observe $method:ident $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
-            @split $meta $vis $name $observer $commands $commander $traps
+            @split $meta $vis $name $observer $commands $commander
             [$($all)* ($ty)] [$($observe)* ($method $ty)] [$($stream)*] [$($command)*] ;
             $($($rest)*)?
         }
     };
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
+        [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => stream $method:ident ($poll:ident, $next:ident $(: $event:ident)?)
         $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
-            @split $meta $vis $name $observer $commands $commander $traps
+            @split $meta $vis $name $observer $commands $commander
             [$($all)* ($ty)] [$($observe)*] [$($stream)* ($method $poll [$next $($event)?] $ty)]
             [$($command)*] ;
             $($($rest)*)?
@@ -121,11 +118,11 @@ macro_rules! __service {
     };
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
-        $traps:tt [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
+        [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
         $variant:ident($ty:ty) => command $method:ident $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
-            @split $meta $vis $name $observer $commands $commander $traps
+            @split $meta $vis $name $observer $commands $commander
             [$($all)* ($ty)] [$($observe)*] [$($stream)*]
             [$($command)* ($variant $method $ty)] ;
             $($($rest)*)?
@@ -133,7 +130,7 @@ macro_rules! __service {
     };
     (
         @split [$(#[$meta:meta])*] [$vis:vis] [$name:ident] [$observer:ident]
-        [$commands:ident] [$($commander:ident)?] $traps:tt
+        [$commands:ident] [$($commander:ident)?]
         [$(($ty:ty))*]
         [$(($om:ident $oty:ty))*]
         [$(($sm:ident $spoll:ident $snext:tt $sty:ty))*]
@@ -267,7 +264,7 @@ macro_rules! __service {
         }
 
         $crate::__commander! {
-            [$($commander)?] [$vis] [$commands] $traps
+            [$($commander)?] [$vis] [$commands]
             [$(($cv $cm $cty))*]
         }
     };
@@ -335,7 +332,7 @@ macro_rules! __unit {
 macro_rules! __commander {
     ([] $($rest:tt)*) => {};
     // Every command opens a stream: none has an answer of its own.
-    ([$commander:ident] [$vis:vis] [$commands:ident] $traps:tt []) => {
+    ([$commander:ident] [$vis:vis] [$commands:ident] []) => {
         /// What answers the service's commands, later.
         $vis trait $commander {}
 
@@ -344,17 +341,16 @@ macro_rules! __commander {
                 = ::core::convert::Infallible
             where
                 C: 'c;
-            type Trap = $crate::__trap!($traps);
             async fn run(
                 self,
                 _: &mut C,
-            ) -> $crate::serve::Ran<::core::convert::Infallible, Self::Trap> {
+            ) -> $crate::serve::Ran<::core::convert::Infallible> {
                 match self {}
             }
         }
     };
     (
-        [$commander:ident] [$vis:vis] [$commands:ident] $traps:tt
+        [$commander:ident] [$vis:vis] [$commands:ident]
         [$(($cv:ident $cm:ident $cty:ty))*]
     ) => {
         /// What answers the service's commands, later.
@@ -364,10 +360,9 @@ macro_rules! __commander {
                     &mut self,
                     request: $cty,
                 ) -> impl ::core::future::Future<
-                    Output = $crate::__command_output!(
-                        $traps
-                        <$cty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'_>
-                    ),
+                    Output = <
+                        $cty as $crate::oer_protocols_host_link_wire::Endpoint
+                    >::Response<'_>,
                 >;
             )*
         }
@@ -393,15 +388,14 @@ macro_rules! __commander {
                     = Answer<'c>
                 where
                     C: 'c;
-                type Trap = $crate::__trap!($traps);
                 async fn run(
                     self,
                     commander: &mut C,
-                ) -> $crate::serve::Ran<Answer<'_>, Self::Trap> {
+                ) -> $crate::serve::Ran<Answer<'_>> {
                     match self {
-                        $($commands::$cv(request) => Ok($crate::__command_then!(
-                            $traps Answer::$cv, commander.$cm(request).await
-                        )),)*
+                        $($commands::$cv(request) => {
+                            Ok(Answer::$cv(commander.$cm(request).await))
+                        })*
                     }
                 }
             }
@@ -417,44 +411,6 @@ macro_rules! __nothing_observes {
         impl $observer for () {}
     };
     ([$($om:ident)+] $observer:ident) => {};
-}
-
-/// A command's output: its response, and with `traps` what follows its write.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __command_output {
-    ([] $response:ty) => {
-        $response
-    };
-    ([true] $response:ty) => {
-        ($response, $crate::serve::After<$crate::serve::Trap>)
-    };
-}
-
-/// A command's output as its answer and what follows its write.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __command_then {
-    ([] $wrap:path, $output:expr) => {
-        ($wrap($output), $crate::serve::After::Nothing)
-    };
-    ([true] $wrap:path, $output:expr) => {{
-        let (answer, after) = $output;
-        ($wrap(answer), after)
-    }};
-}
-
-/// What a service may ask for after an answer's write: `Infallible` unless it says
-/// `traps = true`.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __trap {
-    ([]) => {
-        ::core::convert::Infallible
-    };
-    ([true]) => {
-        $crate::serve::Trap
-    };
 }
 
 /// Declares a program's key set: the union of the keys of

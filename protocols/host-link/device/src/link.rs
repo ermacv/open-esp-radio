@@ -40,7 +40,7 @@ use oer_protocols_host_link_wire::{
 use crate::lanes::{Due, LogLanes};
 #[cfg(doc)]
 use crate::serve::Stream;
-use crate::serve::{After, Frame, Frames, Ran, Run, Serve, Served, Unanswered, Written};
+use crate::serve::{Frame, Frames, Ran, Run, Serve, Served, Unanswered, Written};
 
 /// The link's octets both ways, as its carrier brings them, in order. Neither call refuses: a
 /// host that is not there is waited for.
@@ -435,16 +435,15 @@ async fn tell<R: Serve<O>, O>(
     }
 }
 
-/// What a command came to: its answer's frame and what follows the frame's write; none of a
-/// command that gave no answer.
-fn made<'f, A: crate::serve::Answer, T>(
-    ran: Ran<A, T>,
+/// What a command came to: its answer's frame; none of a command that gave no answer.
+fn made<'f, A: crate::serve::Answer>(
+    ran: Ran<A>,
     frames: &'f mut Frames,
     start: u8,
     request: RequestNumber,
-) -> Option<(Written<'f>, After<T>)> {
+) -> Option<Written<'f>> {
     match ran {
-        Ok((answer, after)) => Some((answer.write(frames.answering(start, request)), after)),
+        Ok(answer) => Some(answer.write(frames.answering(start, request))),
         Err(Unanswered) => None,
     }
 }
@@ -452,7 +451,6 @@ fn made<'f, A: crate::serve::Answer, T>(
 /// Serves the host over `endpoint` until the chip resets: says Hello and what was lost before
 /// it, answers what every program is asked and the program's observations (on `observer`) as
 /// they are heard, runs its commands (on `commander`) one at a time and writes their answers.
-/// Ends with the trap a command's answer asked for, once it is written, and for nothing else.
 pub async fn run<R, O, C>(
     writer: &mut Writer,
     observer: &mut O,
@@ -461,7 +459,7 @@ pub async fn run<R, O, C>(
     identity: &Identity<'_>,
     program: &impl Program,
     lanes: &mut impl LogLanes,
-) -> <R::Command as Run<C>>::Trap
+) -> !
 where
     R: Serve<O>,
     R::Command: Run<C>,
@@ -546,23 +544,18 @@ where
                 }
             }
         };
-        let after = match made {
-            Some((written, after)) => match send(&mut writer.counts, endpoint, written).await {
-                Delivery::Whole => {
-                    program.answered();
-                    Some(after)
-                }
-                Delivery::Unmade => None,
-            },
+        let delivery = match made {
+            Some(written) => send(&mut writer.counts, endpoint, written).await,
             None => {
                 count(&mut writer.counts.tx_dropped);
-                None
+                Delivery::Unmade
             }
         };
-        match after {
-            Some(After::Trap(trap)) => return trap,
-            Some(After::Nothing) => {}
-            None => refuse(writer, endpoint, start, request, RejectReason::Internal).await,
+        match delivery {
+            Delivery::Whole => program.answered(),
+            Delivery::Unmade => {
+                refuse(writer, endpoint, start, request, RejectReason::Internal).await;
+            }
         }
     }
 }

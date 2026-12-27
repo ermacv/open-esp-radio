@@ -4,8 +4,7 @@
 //! runtime's script places. The image linker places strict code in SRAM
 //! from its analysis; functions need no manual section attributes.
 
-/// Statics in SRAM: `critical_data` (`.critical.data.<name>`), `isr_rodata`
-/// (`.isr.rodata.<name>`) or `dma_data` (`.dma.data.<name>`).
+/// Statics in SRAM with an initial value: `critical_data` (`.critical.data.<name>`).
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_runtime::placed_static! {
@@ -21,20 +20,6 @@ macro_rules! placed_static {
         // The section is sound: the caller names its tail alone, and the image
         // loads the initializer there.
         #[unsafe(link_section = $crate::section!(".critical.data", $section))]
-        $vis static $name: $ty = $init;
-        $crate::placed_static! { $($rest)* }
-    };
-    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in isr_rodata $section:literal; $($rest:tt)*) => {
-        $(#[$attribute])*
-        // The section is sound, as the first: it lies in SRAM too.
-        #[unsafe(link_section = $crate::section!(".isr.rodata", $section))]
-        $vis static $name: $ty = $init;
-        $crate::placed_static! { $($rest)* }
-    };
-    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, in dma_data $section:literal; $($rest:tt)*) => {
-        $(#[$attribute])*
-        // The section is sound, as the first.
-        #[unsafe(link_section = $crate::section!(".dma.data", $section))]
         $vis static $name: $ty = $init;
         $crate::placed_static! { $($rest)* }
     };

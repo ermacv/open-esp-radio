@@ -564,12 +564,8 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for SenderCommand {
         = Given<'c>
     where
         Owner<'t>: 'c;
-    type Trap = core::convert::Infallible;
-    async fn run<'c>(
-        self,
-        owner: &'c mut Owner<'t>,
-    ) -> oer_hil_agent::serve::Ran<Given<'c>, Self::Trap> {
-        use oer_hil_agent::serve::{After, Unanswered};
+    async fn run<'c>(self, owner: &'c mut Owner<'t>) -> oer_hil_agent::serve::Ran<Given<'c>> {
+        use oer_hil_agent::serve::Unanswered;
         let restart = match self {
             SenderCommand::LevelRestart(request) => Some(request.disabled),
             _ => None,
@@ -580,9 +576,9 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for SenderCommand {
             // The port at rest: the PHY goes down with the radio's release.
             Outcome::Answer(answer @ Answer::Stopped(service::Stopped::Stopped { .. })) => {
                 owner.release.call(Release).await;
-                Ok((Given::Lies(answer), After::Nothing))
+                Ok(Given::Lies(answer))
             }
-            Outcome::Answer(answer) => Ok((Given::Lies(answer), After::Nothing)),
+            Outcome::Answer(answer) => Ok(Given::Lies(answer)),
             // The radio level's task ended at rest: the owner retires it and
             // starts it again with what it gave back.
             Outcome::Ending => {
@@ -599,7 +595,7 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for SenderCommand {
                     disabled,
                 )
                 .await;
-                Ok((Given::Restarted(restarted), After::Nothing))
+                Ok(Given::Restarted(restarted))
             }
         }
     }

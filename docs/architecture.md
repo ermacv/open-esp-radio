@@ -375,8 +375,6 @@ cited at its site as `HW_PANIC_SOURCE: <name>`.
 | `unexpected-hardware` | Unexpected or unsupported observation without that proof, including opaque radio causes. |
 | `software-invariant` | A software ownership, lifecycle or range invariant failed. |
 | `configuration-boot` | Image configuration, admission or boot initialization failed. |
-| `exhaustion` | A finite counter, identity, time range or resource was exhausted. |
-| `cancellation` | An operation was abandoned while its owners still had obligations. |
 | `cpu-exception` | CPU exception entry; separate from a Rust panic. |
 | `requested-reset` | An explicit reset request; no fault is implied. |
 | `rust-panic` | An existing Rust panic path, subject to the no-growth rule and zero target. |

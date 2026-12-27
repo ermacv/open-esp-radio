@@ -52,9 +52,7 @@ into its frame (`serve::Frame::write`). A command that gives no answer (`serve::
 answer that fits no frame, is refused to the host as internal and counted; a frame that was not made
 has used no number, so the host sees no gap.
 
-What follows a command's write (`serve::After`) travels with its answer: a set that declares
-`traps = true` may ask for `After::Trap`, and `run` ends with it once the answer is written whole. A
-set without it cannot build one. A run ends by a trap or never.
+A run never ends.
 
 ## A log
 

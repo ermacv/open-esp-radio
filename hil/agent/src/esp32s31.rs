@@ -26,10 +26,7 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_family_platform_runtime::stacks;
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type) until the chip
-/// resets, as [`host_link::serve`] does, and besides it how the `last` start ended. A command
-/// whose answer asks for a trap ends it on an illegal instruction, once the answer is written
-/// whole: the runtime's exception path records the exception and resets, and the next boot tells
-/// it as the last end.
+/// resets, as [`host_link::serve`] does, and besides it how the `last` start ended.
 pub async fn serve<R, O, D>(
     console: &mut Console<'_>,
     boot: u64,
@@ -47,7 +44,7 @@ where
         commander,
         lanes,
     } = mount;
-    let _trap = host_link::serve::<Beside<R>, _, D>(
+    host_link::serve::<Beside<R>, _, D>(
         console,
         boot,
         image,
@@ -61,8 +58,7 @@ where
             lanes,
         },
     )
-    .await;
-    oer_portable_machine_riscv::illegal_instruction()
+    .await
 }
 
 /// What this boot observed, as the image read it.

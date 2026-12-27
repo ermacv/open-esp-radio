@@ -20,8 +20,6 @@ const CLASSES: &[&str] = &[
     "unexpected-hardware",
     "software-invariant",
     "configuration-boot",
-    "exhaustion",
-    "cancellation",
     "cpu-exception",
     "requested-reset",
     "rust-panic",
@@ -50,13 +48,7 @@ const REASON_DECODERS: &[(&str, &str)] = &[(
 /// The classes our own software causes: a site that admits one leaves by a request
 /// (`leaves`, its name). Of the others a site says why it stays
 /// (`stays`, a name of `[stays]`).
-const SOFTWARE: &[&str] = &[
-    "software-invariant",
-    "configuration-boot",
-    "exhaustion",
-    "cancellation",
-    "rust-panic",
-];
+const SOFTWARE: &[&str] = &["software-invariant", "configuration-boot", "rust-panic"];
 
 type Sites = BTreeSet<String>;
 type ScannedSites = BTreeMap<String, Location>;

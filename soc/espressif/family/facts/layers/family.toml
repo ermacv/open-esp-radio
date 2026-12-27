@@ -149,13 +149,6 @@ at-boot = "zeroed"
 
 [[sections]]
 image = "runtime"
-id = "dma_data"
-bounds = ["__runtime_dma_data_start", "__runtime_dma_data_end"]
-load = ["__runtime_dma_data_load_start", "__runtime_dma_data_load_end"]
-at-boot = "copied"
-
-[[sections]]
-image = "runtime"
 id = "dma_bss"
 bounds = ["__runtime_dma_bss_start", "__runtime_dma_bss_end"]
 at-boot = "zeroed"
@@ -616,7 +609,6 @@ region = "sram"
 requires = "strict-data"
 align = ["entry-loop-step"]
 inputs = [
-    [".isr.rodata", ".isr.rodata.*"],
     [".flash.critical.rodata", ".flash.critical.rodata.*"],
     [".data.critical", ".data.critical.*"],
     [".critical.data", ".critical.data.*"],
@@ -647,14 +639,6 @@ name = ".critical.bss.end"
 span = "critical_bss"
 region = "sram"
 requires = "strict-data"
-
-[[link.outputs]]
-image = "runtime"
-name = ".dma.data"
-span = "dma_data"
-region = "sram"
-requires = "dma"
-inputs = [[".dma.data", ".dma.data.*"]]
 
 [[link.outputs]]
 image = "runtime"
@@ -936,7 +920,7 @@ range = [
     { span = ["data", "bss"], region = "psram" },
     { span = ["isr"], region = "sram" },
     { span = ["critical_data", "critical_bss"], region = "sram" },
-    { span = ["dma_data", "dma_bss"], region = "sram" },
+    { span = ["dma_bss"], region = "sram" },
     # A hart's stack (`stack = "main"` or `"isr"`): its bounds are the
     # stack's names (build/chip/facts/src/stacks.rs). Sized at link time
     # from the stack's proven bound or the image's declared size

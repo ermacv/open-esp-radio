@@ -1536,7 +1536,7 @@ mod tests {
         let mut rows = inputs().rows;
         assert_eq!(
             off_origin(&rows),
-            [".dma.data", ".dma.bss"].map(|section| format!(
+            [".dma.bss"].map(|section| format!(
                 "ASSERT(((SIZEOF({section}) == 0) || (ADDR({section}) > ORIGIN(SRAM))), \
                  \"{section} begins at its region's origin\");"
             ))
@@ -1557,12 +1557,10 @@ mod tests {
         for output in [".critical.bss", ".isr.stack", ".text", ".stack"] {
             assert!(runtime.contains(&refused(output)), "{output}");
         }
-        for output in [".dma.data", ".dma.bss"] {
-            assert!(!runtime.contains(&refused(output)), "{output}");
-        }
+        assert!(!runtime.contains(&refused(".dma.bss")));
         assert!(runtime.contains(
             "ASSERT((((SIZEOF(.critical.bss) == 0) || (__runtime_dma_bss_end <= ADDR(.critical.bss))) \
-             || ((ADDR(.critical.bss) + SIZEOF(.critical.bss)) <= __runtime_dma_data_start)), "
+             || ((ADDR(.critical.bss) + SIZEOF(.critical.bss)) <= __runtime_dma_bss_start)), "
         ));
     }
 

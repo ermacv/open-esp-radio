@@ -19,7 +19,7 @@ use oer_protocols_host_link_wire::{
 
 use super::*;
 use crate::lanes::{LanePlace, Lanes, Logs, Said};
-use crate::serve::{Answer, Place, Trap};
+use crate::serve::{Answer, Place};
 use crate::service::NoRequests;
 use crate::test_messages::{
     Get, Octets, Probe, ProbeArmed, ProbeMode, Put, Switch, Switched, Trigger, Triggered,
@@ -31,12 +31,6 @@ crate::service! {
         Switch(Switch) => observe switch,
         Put(Put<'_>) => observe put,
         Get(Get) => observe get,
-    }
-}
-
-crate::service! {
-    enum Trapping (observer = TrapObserver, commands = TrapCommand, commander = Trapper, traps = true) {
-        Probe(Probe) => command probe,
     }
 }
 
@@ -246,13 +240,6 @@ impl Prober for Commanding<'_> {
     }
 }
 
-impl Trapper for Commanding<'_> {
-    async fn probe(&mut self, Probe(mode): Probe) -> (ProbeArmed, After<Trap>) {
-        through(self.gate).await;
-        (ProbeArmed(mode), After::Trap(Trap))
-    }
-}
-
 impl OtherCommander for Commanding<'_> {
     async fn trigger(&mut self, Trigger: Trigger) -> Triggered {
         through(self.gate).await;
@@ -265,22 +252,20 @@ struct Silent;
 
 impl Run<Silent> for ForwardCommand {
     type Answer<'c> = Infallible;
-    type Trap = Infallible;
-    async fn run(self, _: &mut Silent) -> Ran<Infallible, Infallible> {
+    async fn run(self, _: &mut Silent) -> Ran<Infallible> {
         let Self::Probe(Probe(_)) = self;
         Err(Unanswered)
     }
 }
 
-/// What a run came to: the trap that ended it, if one did before `done` held for what the host
-/// heard, and how many answers the program was told of.
+/// Run until `done` holds for what the host heard: how many answers the program was told of.
 fn run_after<R, O, C>(
     before: Before,
     observer: &mut O,
     commander: &mut C,
     host: &Host,
     done: impl Fn(&Host) -> bool,
-) -> (Option<<R::Command as Run<C>>::Trap>, u32)
+) -> u32
 where
     R: Serve<O>,
     R::Command: Run<C>,
@@ -296,7 +281,7 @@ fn run_with<R, O, C>(
     host: &Host,
     lanes: &mut impl LogLanes,
     done: impl Fn(&Host) -> bool,
-) -> (Option<<R::Command as Run<C>>::Trap>, u32)
+) -> u32
 where
     R: Serve<O>,
     R::Command: Run<C>,
@@ -322,14 +307,13 @@ where
         }
         panic!("the link did not finish: {:?}", host.frames());
     };
-    let ended = match block_on(select(run, watch)) {
-        Race::First(trap) => Some(trap),
-        Race::Second(()) => None,
-    };
-    (ended, told.0.get())
+    match block_on(select(run, watch)) {
+        Race::First(never) => never,
+        Race::Second(()) => told.0.get(),
+    }
 }
 
-/// Runs the link until `done`; the run must not end. How many answers the program was told of.
+/// Runs the link from its first frame until `done`. How many answers the program was told of.
 fn run_until<R, O, C>(
     observer: &mut O,
     commander: &mut C,
@@ -340,11 +324,7 @@ where
     R: Serve<O>,
     R::Command: Run<C>,
 {
-    let (ended, told) = run_after::<R, O, C>(Before::NONE, observer, commander, host, done);
-    if ended.is_some() {
-        panic!("the link ended: {:?}", host.frames());
-    }
-    told
+    run_after::<R, O, C>(Before::NONE, observer, commander, host, done)
 }
 
 /// As [`run_until`] for [`Probes`] whose commands come back at once, until `frames` came.
@@ -653,44 +633,21 @@ fn an_answer_that_fits_no_frame_is_refused_internal_and_what_follows_it_is_answe
     assert_eq!(told, 0, "a refusal is no answer");
 }
 
-#[test]
-fn a_trap_ends_the_run_only_after_its_answer_is_written() {
-    let host = Host::default();
-    host.send(1, Probe(ProbeMode::Complete));
-    let (gate, started) = (Cell::new(true), Cell::new(0));
-    let mut commanding = Commanding {
-        gate: &gate,
-        started: &started,
-    };
-    let (ended, told) = run_after::<Trapping, _, _>(
-        Before::NONE,
-        &mut Observing::default(),
-        &mut commanding,
-        &host,
-        |_| false,
-    );
-    assert!(matches!(ended, Some(Trap)));
-    assert_eq!(host.frames(), ["0 hello 77", "1 answer 1 [0]"]);
-    assert_eq!(told, 1);
-}
-
-impl TrapObserver for Observing {}
 impl ForwardObserver for Observing {}
 impl OtherObserver for Observing {}
 
-/// The program's run of its commands: an answer that cannot be made, and a trap after it.
+/// The program's run of its commands: an answer that cannot be made.
 struct Mute;
 
 impl Run<Mute> for ForwardCommand {
     type Answer<'c> = Refusing;
-    type Trap = Trap;
-    async fn run(self, _: &mut Mute) -> Ran<Refusing, Trap> {
-        Ok((Refusing, After::Trap(Trap)))
+    async fn run(self, _: &mut Mute) -> Ran<Refusing> {
+        Ok(Refusing)
     }
 }
 
 #[test]
-fn a_trap_whose_answer_was_not_written_does_not_end_the_run() {
+fn a_command_s_answer_that_fits_no_frame_is_refused_and_the_run_goes_on() {
     let host = Host::default();
     host.send(1, Probe(ProbeMode::Complete));
     host.send(2, Probe(ProbeMode::Complete));
@@ -747,10 +704,9 @@ fn the_link_goes_on_in_the_early_writer_s_sequence_and_tells_what_that_lost() {
     let host = Host::default();
     host.send(1, GetLinkHealth);
     let before = Before { next: 5, lost: 3 };
-    let (ended, _) = run_after::<NoRequests, _, _>(before, &mut (), &mut (), &host, |host| {
+    run_after::<NoRequests, _, _>(before, &mut (), &mut (), &host, |host| {
         host.frames().len() == 3
     });
-    assert!(ended.is_none(), "the run goes on");
     let frames = host.frames();
     assert!(frames[0].starts_with("5 "), "{frames:?}");
     assert_eq!(frames[1], "6 lost 0 3");
