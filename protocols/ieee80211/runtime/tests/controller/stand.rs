@@ -278,7 +278,7 @@ pub struct Plan<'p> {
     pub ether: Option<End>,
     /// For how long the station's network may be silent before the station asks whether it is there.
     pub silence: Duration,
-    /// How many bursts of data the station's network has behind its link ([`Talks`](crate::engine::Talks)). A station
+    /// How many bursts of data the role's network has behind its link ([`Talks`](crate::engine::Talks)). A station
     /// with any is one of HT with QoS, and makes agreements.
     pub talks: u8,
 }
@@ -1038,8 +1038,8 @@ const HT: [u8; 28] = {
     element
 };
 
-/// The agreements of a station whose network talks.
-static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
+/// The agreements of a role whose network talks.
+pub static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckPolicyValues {
     window: BlockAckWindow::constant::<8>(),
     negotiation_timeout: ms(100),
     retry: TxBlockAckRetry {

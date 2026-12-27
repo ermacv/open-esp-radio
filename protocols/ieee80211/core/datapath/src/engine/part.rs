@@ -16,12 +16,12 @@ use super::rates::{Minted, width_on};
 use super::receive::{Links, Receive, Section, both};
 use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
-use super::station::{StationLane, StopPlace, Watched};
+use super::station::{FrameEnd, StationLane, StopPlace, Unsent, Watched};
 use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
     DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
     Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
-    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, QueueId,
+    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
     Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
     withdraw_queue,
@@ -113,8 +113,6 @@ pub struct Part<
     pub(super) written: Line,
     /// The frames that its controller gave it.
     pub(super) given: I::Given,
-    /// The agreement that its controller asked a peer for.
-    pub(super) asked: Asked<PeerOf<I, COUNT>>,
     /// What its controller has it tell its first peer, a station's one, of its sleep.
     pub(super) says: Says,
 }
@@ -179,19 +177,6 @@ pub(super) enum Says {
 pub struct SaysHow {
     pub plan: ManagementTxPlan,
     pub until: Instant,
-}
-
-/// Where the request for an agreement stands ([`AgreementAsk`]).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Asked<W> {
-    Nothing,
-    /// It is to be written. Its TID empties from the moment on at which it may go ([`Part::empties`]):
-    /// the number that is next as it is written is the agreement's first.
-    Waits(W, AgreementAsk),
-    /// It was written, and lies in the port.
-    Written(W, AgreementAsk),
-    /// It came to this, and its controller has not read it.
-    Ended(Fate),
 }
 
 impl<
@@ -259,7 +244,6 @@ impl<
                 names: Names::NONE,
                 written: Line::EMPTY,
                 given: I::Given::EMPTY,
-                asked: Asked::Nothing,
                 says: Says::Nothing,
             },
         )
@@ -269,7 +253,7 @@ impl<
     #[cfg(test)]
     pub(super) fn key(&self) -> std::string::String {
         std::format!(
-            "{:?} {} {:?} {:?} {:?}|{:?} {:?}|{}",
+            "{:?} {} {:?} {:?}|{:?} {:?}|{}",
             self.radio.air,
             self.written.key(),
             self.given
@@ -277,7 +261,6 @@ impl<
                 .iter()
                 .map(Line::key)
                 .collect::<std::vec::Vec<_>>(),
-            self.asked,
             self.says,
             self.keys
                 .iter()
@@ -2698,14 +2681,14 @@ impl<
         })
     }
 
-    /// Where the SA Query Request to `peer` stands.
+    /// Where the question to `peer` stands.
     pub(super) fn query(&self, peer: PeerOf<I, COUNT>) -> Query {
         self.plane
             .linked(peer)
             .map_or(Query::Nothing, |linked| linked.kept.query)
     }
 
-    /// The SA Query Request to `peer` is `next` now.
+    /// The question to `peer` is `next` now.
     pub(super) fn query_is(&mut self, peer: PeerOf<I, COUNT>, next: Query) {
         if let Some(linked) = self.plane.linked_mut(peer) {
             linked.kept.query = next;
@@ -2719,7 +2702,11 @@ impl<
             lying.waits()
                 && matches!(
                     lying.id.kind,
-                    OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query | OwnKind::Empty
+                    OwnKind::Response(_)
+                        | OwnKind::Delba(_)
+                        | OwnKind::Ends(_)
+                        | OwnKind::Query
+                        | OwnKind::Empty
                 )
                 && self
                     .plane
@@ -2739,7 +2726,10 @@ impl<
     /// Whether one of them is owed to `peer`.
     fn owes_reply(&self, peer: PeerOf<I, COUNT>) -> bool {
         self.agreements.replies(peer.index()).next().is_some()
-            || matches!(self.query(peer), Query::Waits(..))
+            || matches!(
+                self.query(peer),
+                Query::Waits(Question::Association(_) | Question::Ends(_), _)
+            )
     }
 
     /// The same, as a beacon says it of a client that sleeps.
@@ -2772,13 +2762,13 @@ impl<
     /// The request to `peer` that may go now, and whose TID empties for it. Before that, as of a client
     /// that sleeps, the TID's data goes.
     fn empties(&self, peer: PeerOf<I, COUNT>) -> Option<AgreementAsk> {
-        match self.asked {
-            Asked::Waits(whom, ask)
-                if whom == peer && self.goes(peer) == Goes::All && self.sealed(peer) =>
+        match self.query(peer) {
+            Query::Waits(Question::Agreement(ask), _)
+                if self.goes(peer) == Goes::All && self.sealed(peer) =>
             {
                 Some(ask)
             }
-            Asked::Waits(..) | Asked::Nothing | Asked::Written(..) | Asked::Ended(_) => None,
+            Query::Waits(..) | Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
         }
     }
 
@@ -2807,6 +2797,19 @@ impl<
         let wants = linked.wants().both(of);
         if goes && wants != Priorities::EMPTY {
             linked.kept.watch = Watch::Says(Watched::Wants(wants));
+        }
+    }
+
+    /// What the question to `peer` came to, where `data` is so; `None` while it is under way.
+    pub(super) fn question_end(&self, peer: PeerOf<I, COUNT>, data: Data) -> Option<FrameEnd> {
+        match (self.query(peer), data) {
+            (Query::Ended(fate), _) => Some(fate.into()),
+            (Query::Waits(..) | Query::Written(..), _) => None,
+            // Its link ended, or there was none.
+            (Query::Nothing, Data::Flowing) => Some(FrameEnd::NotSent(Unsent::NoLink)),
+            (Query::Nothing, Data::Stopped | Data::Rested) => {
+                Some(FrameEnd::NotSent(Unsent::Stopped))
+            }
         }
     }
 
@@ -2885,8 +2888,15 @@ impl<
             .next()
             .map(|(lane, reply)| Owed::Reply(lane.tid, reply))
             .or_else(|| match self.query(peer) {
-                Query::Waits(transaction, _) => Some(Owed::Query(transaction)),
-                Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
+                Query::Waits(Question::Association(transaction), _) => {
+                    Some(Owed::Query(transaction))
+                }
+                Query::Waits(Question::Ends(delba), _) => Some(Owed::Ends(delba)),
+                // Below: it waits for its TID.
+                Query::Waits(Question::Agreement(_), _)
+                | Query::Nothing
+                | Query::Written(..)
+                | Query::Ended(_) => None,
             })
             .filter(|_| sealed);
         match goes {
@@ -2948,11 +2958,13 @@ impl<
         let (kind, category) = owed.kind();
         let id = self.names.next(kind);
         let bss = self.plane.bss();
-        let mut manner = own::manner(kind, bss.own, now, bss.edca.msdu_lifetime(category));
+        let mut manner = own::manner(kind, bss.own);
         if let (Owed::Null(_), Says::Yet(_, SaysHow { plan, until })) = (&owed, self.says) {
             (manner.plan, manner.until) = (Single::Acked(plan), Some(until));
         }
-        if let (Owed::Query(_), Query::Waits(_, how)) = (&owed, query) {
+        if let (Owed::Query(_) | Owed::Ask(..) | Owed::Ends(_), Query::Waits(_, how)) =
+            (&owed, query)
+        {
             (manner.plan, manner.until) = (Single::Acked(how.plan), Some(how.until));
         }
         let Some((linked, own)) = self.plane.numbered(peer) else {
@@ -2980,17 +2992,20 @@ impl<
             Owed::Request(tid, _) => self.plane.bar_written(peer.queue(tid)),
             Owed::Empty => {}
             Owed::Null(_) => self.says = Says::Written,
-            Owed::Query(_) => {
-                if let Query::Waits(transaction, how) = self.query(peer) {
-                    self.query_is(peer, Query::Written(transaction, how));
-                }
-            }
+            Owed::Query(_) | Owed::Ends(_) => self.question_written(peer),
             Owed::Ask(ask, first) => {
-                self.asked = Asked::Written(peer, ask);
+                self.question_written(peer);
                 if let Some(linked) = self.plane.linked_mut(peer) {
                     linked.kept.hold = Hold::Named(ask.tid, first);
                 }
             }
+        }
+    }
+
+    /// The question to `peer`, which waited, was written.
+    fn question_written(&mut self, peer: PeerOf<I, COUNT>) {
+        if let Query::Waits(question, how) = self.query(peer) {
+            self.query_is(peer, Query::Written(question, how));
         }
     }
 
@@ -3008,11 +3023,15 @@ impl<
             }),
             OwnKind::Request(tid) => tid.select(&linked.link.windows).is_some(),
             OwnKind::Null(_) => return true,
-            OwnKind::Ask(_) | OwnKind::Query | OwnKind::Empty | OwnKind::Given => true,
+            OwnKind::Ask(_)
+            | OwnKind::Ends(_)
+            | OwnKind::Query
+            | OwnKind::Empty
+            | OwnKind::Given => true,
         };
         let goes = match lying.id.kind {
             // A poll brings it, and again after a miss.
-            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query => {
+            OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Ends(_) | OwnKind::Query => {
                 matches!(self.goes(peer), Goes::All | Goes::Reply)
             }
             // Of a client that woke nobody needs it.
@@ -3079,11 +3098,6 @@ impl<
             {
                 self.query_is(peer, Query::Ended(Fate::Unsent));
             }
-        }
-        if let Asked::Waits(peer, _) = self.asked
-            && self.plane.linked(peer).is_none()
-        {
-            self.asked = Asked::Ended(Fate::Unsent);
         }
         let first = self.plane.linked(PeerOf::of_index(Index::residue(0)));
         if let Says::Yet(_, SaysHow { until, .. }) = self.says
@@ -3154,9 +3168,6 @@ impl<
         self.wrote();
         for given in self.given.lines_mut() {
             given.rest();
-        }
-        if let Asked::Waits(..) = self.asked {
-            self.asked = Asked::Ended(Fate::Unsent);
         }
         if let Says::Yet(..) = self.says {
             self.says = Says::Ended(Fate::Unsent);
@@ -3390,7 +3401,12 @@ impl<
     fn own_came(&mut self, came: Came) {
         // A client that sleeps was sent its answer.
         if let Came::Went(OwnId {
-            kind: OwnKind::Response(_) | OwnKind::Delba(_) | OwnKind::Query | OwnKind::Empty,
+            kind:
+                OwnKind::Response(_)
+                | OwnKind::Delba(_)
+                | OwnKind::Ends(_)
+                | OwnKind::Query
+                | OwnKind::Empty,
             ..
         }) = came
             && let Some(link) = self.written.lies().map(|lying| lying.link)
@@ -3428,22 +3444,6 @@ impl<
             self.says = Says::Ended(fate);
             return;
         }
-        if let OwnKind::Ask(_) = id.kind {
-            let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
-            self.asked = if let Asked::Written(peer, ask) = self.asked
-                && cut
-                && self.goes(peer) != Goes::All
-                && let Some(linked) = self.plane.linked_mut(peer)
-                && linked.kept.hold.tid() == Some(ask.tid)
-            {
-                // Nobody heard it. Its TID's data goes until it may go itself, with another number.
-                linked.kept.hold = Hold::Nothing;
-                Asked::Waits(peer, ask)
-            } else {
-                Asked::Ended(fate)
-            };
-            return;
-        }
         let Some((peer, _)) = self.plane.of_serial(link) else {
             return;
         };
@@ -3459,12 +3459,12 @@ impl<
                     Fate::Unsent | Fate::CutShort => self.agreements.unsent(lane),
                 }
             }
-            OwnKind::Query => {
+            OwnKind::Query | OwnKind::Ends(_) => {
                 self.replied(peer, fate);
                 // Its client fell asleep or its link rests, and it is owed again; its time ends it.
                 let next = match (fate, self.query(peer)) {
-                    (Fate::Unsent | Fate::CutShort, Query::Written(transaction, how)) => {
-                        Query::Waits(transaction, how)
+                    (Fate::Unsent | Fate::CutShort, Query::Written(question, how)) => {
+                        Query::Waits(question, how)
                     }
                     (fate, _) => Query::Ended(fate),
                 };
@@ -3472,8 +3472,29 @@ impl<
             }
             OwnKind::Request(tid) => self.plane.request_ended(peer.queue(tid), fate),
             OwnKind::Empty => self.replied(peer, fate),
-            OwnKind::Ask(_) | OwnKind::Null(_) | OwnKind::Given => {}
+            OwnKind::Ask(tid) => self.ask_ended(peer, tid, fate),
+            OwnKind::Null(_) | OwnKind::Given => {}
         }
+    }
+
+    /// The ADDBA Request of `tid` to `peer` came to `fate`. One that did not end before its peer fell asleep or
+    /// its link rests waits again, and its TID's data goes until it may go itself, with another number.
+    fn ask_ended(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority, fate: Fate) {
+        let cut = matches!(fate, Fate::Unsent | Fate::CutShort);
+        let rests = self.goes(peer) != Goes::All;
+        let next = match self.query(peer) {
+            Query::Written(question, how)
+                if cut
+                    && rests
+                    && let Some(linked) = self.plane.linked_mut(peer)
+                    && linked.kept.hold.tid() == Some(tid) =>
+            {
+                linked.kept.hold = Hold::Nothing;
+                Query::Waits(question, how)
+            }
+            _ => Query::Ended(fate),
+        };
+        self.query_is(peer, next);
     }
 
     /// A reply to `peer` came to `fate`: the poll that it answered is over. One that was delivered

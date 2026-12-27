@@ -427,7 +427,14 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
             amsdu: AmsduSupport::NotSupported,
             timeout: BlockAckTimeout::NEVER,
         };
-        let asked = world.station.courier.ask(whose, ask);
+        let asked = world.station.courier.ask(
+            whose,
+            ask,
+            SaysHow {
+                plan: unicast(LegacyRate::Dsss1M),
+                until: at(40),
+            },
+        );
         assert!(asked.is_some());
         assert_eq!(rooms(&world), (free, blocked));
         world

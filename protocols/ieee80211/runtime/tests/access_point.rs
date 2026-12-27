@@ -32,8 +32,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     BssSays, BssSwitch, BssTickets, BssWord, Client, ClientCommand, ClientEnd, ClientEndWord,
     ClientWord, CopyPermit, Done, EngineData, EngineOfAccessPoint, FragmentContext, FrameClass,
     FrameEnd, FrameGoes, FrameOrder, FrameTo, GivenFrame, InterfacePolicy, LendPermit, Peer,
-    PeerOf, QueryCommand, QueryEnd, QueryWord, ReceivePolicy, Rest, Room, SaysHow, Starts,
-    Switches, Told, Turn,
+    PeerOf, QueryCommand, QueryEnd, QueryWord, Question, ReceivePolicy, Rest, Room, SaysHow,
+    Starts, Switches, Told, Turn, WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{
     Heard, Shares as UnitShares, Stranger, UnitDesk, UnitTicket,
@@ -52,7 +52,7 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
     ApLeaveCause, ApLent, ApNotice, ClientPermits,
 };
-use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues};
+use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_security_rsn::frames::{
     OwnedAssociationSecurityIes, OwnedRsnIe, RsnTxFrame, SecureBit,
@@ -101,7 +101,7 @@ const PEERS: usize = CLIENTS + 1;
 type Layout = AccessPointModel<CLIENTS>;
 type Port<'id> = ModelPort<'id, Layout, MODEL_PLACES, Frame, TxList<PEERS>>;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
-type ApEngine<'r, 'id, 'bss, 'client, 'query> = EngineOfAccessPoint<
+type ApEngine<'r, 'id, 'bss, 'client, 'query, 'watch> = EngineOfAccessPoint<
     'r,
     'id,
     Port<'id>,
@@ -116,7 +116,7 @@ type ApEngine<'r, 'id, 'bss, 'client, 'query> = EngineOfAccessPoint<
     MODEL_TX_BUFFERS,
     MODEL_PLACES,
     { MODEL_PLACES - 1 },
-    LaneTickets<'bss, 'client, 'query, CLIENTS>,
+    LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>,
 >;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -220,6 +220,7 @@ type BssLane = Circulation<
 >;
 type ClientLane =
     Circulation<OfClient<ClientWord, CLIENTS>, OfClient<ClientEndWord, CLIENTS>, CLIENTS>;
+type WatchLane = Circulation<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>;
 type QueryLane = Circulation<OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CLIENTS>, CLIENTS>;
 
 /// One pass of the radio's level: the commands, a turn over the data, and the ends. The answer is
@@ -327,6 +328,7 @@ macro_rules! on_lanes {
         let (mut bss, mut clients, mut queries) =
             (BssLane::new(), ClientLane::new(), QueryLane::new());
         let (bss, clients, queries) = (&mut bss, &mut clients, &mut queries);
+        let watches = &mut WatchLane::new();
         let test = pin!(left_as_it_stands(
             async |mint: Mint<'_, PortPools<Layout>>| {
                 let install = mint.into_pools();
@@ -342,62 +344,77 @@ macro_rules! on_lanes {
                 generation(async |of_bss| {
                     generation(async |of_clients| {
                         generation(async |of_queries| {
-                            let (bss_radio, bss_end, tickets) = split!(bss, of_bss);
-                            let (clients_radio, clients_end, client_tickets) =
-                                split!(clients, of_clients);
-                            let (queries_radio, queries_end, query_tickets) =
-                                split!(queries, of_queries);
-                            let mut $radio = RadioEnd {
-                                bss: bss_radio,
-                                clients: clients_radio,
-                                queries: queries_radio,
-                            };
-                            let mut $access_point = ControllerEnd {
-                                bss: bss_end,
-                                clients: clients_end,
-                                queries: queries_end,
-                            };
-                            let mut slot = MaybeUninit::uninit();
-                            let mut fragments = [const { FragmentContext::new() }; 3];
-                            let mut $engine = ApEngine::place(
-                                &mut slot,
-                                8,
-                                ReceivePolicy {
-                                    late: Duration::from_millis(10),
-                                    first: Duration::from_millis(60),
-                                    gap: Duration::from_millis(100),
-                                    reassembly: Duration::from_millis(500),
-                                },
-                                (
-                                    address(OWN),
-                                    InterfacePolicy {
-                                        bss: BssData::unknown(),
-                                        rts: RtsThreshold::Off,
-                                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
-                                        rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+                            generation(async |of_watches| {
+                                let (bss_radio, bss_end, tickets) = split!(bss, of_bss);
+                                let (clients_radio, clients_end, client_tickets) =
+                                    split!(clients, of_clients);
+                                let (queries_radio, queries_end, query_tickets) =
+                                    split!(queries, of_queries);
+                                let (watches_radio, watches_end, watch_tickets) =
+                                    split!(watches, of_watches);
+                                let mut $radio = RadioEnd {
+                                    bss: bss_radio,
+                                    clients: clients_radio,
+                                    queries: queries_radio,
+                                    watches: watches_radio,
+                                };
+                                let mut $access_point = ControllerEnd {
+                                    bss: bss_end,
+                                    clients: clients_end,
+                                    queries: queries_end,
+                                    watches: watches_end,
+                                };
+                                let mut slot = MaybeUninit::uninit();
+                                let mut fragments = [const { FragmentContext::new() }; 3];
+                                let mut $engine = ApEngine::place(
+                                    &mut slot,
+                                    8,
+                                    ReceivePolicy {
+                                        late: Duration::from_millis(10),
+                                        first: Duration::from_millis(60),
+                                        gap: Duration::from_millis(100),
+                                        reassembly: Duration::from_millis(500),
                                     },
-                                ),
-                                data_rights,
-                                gate_right,
-                                &mut fragments,
-                            );
-                            flows!($engine, $port, &$life.1);
+                                    (
+                                        address(OWN),
+                                        InterfacePolicy {
+                                            bss: BssData::unknown(),
+                                            rts: RtsThreshold::Off,
+                                            agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                                            rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+                                        },
+                                    ),
+                                    data_rights,
+                                    gate_right,
+                                    &mut fragments,
+                                );
+                                flows!($engine, $port, &$life.1);
 
-                            let $tickets = (BssTickets::of(tickets), client_tickets, query_tickets);
-                            let (tickets, client_tickets, query_tickets) = $act;
-                            let RadioEnd {
-                                bss,
-                                clients,
-                                queries,
-                            } = $radio;
-                            let ControllerEnd {
-                                bss: bss_end,
-                                clients: clients_end,
-                                queries: queries_end,
-                            } = $access_point;
-                            whole!(bss, bss_end, BssTickets::into_lane(tickets));
-                            whole!(clients, clients_end, client_tickets);
-                            whole!(queries, queries_end, query_tickets);
+                                let $tickets = (
+                                    BssTickets::of(tickets),
+                                    client_tickets,
+                                    query_tickets,
+                                    watch_tickets,
+                                );
+                                let (tickets, client_tickets, query_tickets, watch_tickets) = $act;
+                                let RadioEnd {
+                                    bss,
+                                    clients,
+                                    queries,
+                                    watches,
+                                } = $radio;
+                                let ControllerEnd {
+                                    bss: bss_end,
+                                    clients: clients_end,
+                                    queries: queries_end,
+                                    watches: watches_end,
+                                } = $access_point;
+                                whole!(bss, bss_end, BssTickets::into_lane(tickets));
+                                whole!(clients, clients_end, client_tickets);
+                                whole!(queries, queries_end, query_tickets);
+                                whole!(watches, watches_end, watch_tickets);
+                            })
+                            .await;
                         })
                         .await;
                     })
@@ -455,7 +472,7 @@ macro_rules! started {
 fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
-        let (bss_tickets, [of_first, of_second], [asks_first, asks_second]) = tickets;
+        let (bss_tickets, [of_first, of_second], [asks_first, asks_second], watches) = tickets;
         let facts = facts();
         access_point.send_bss(BssCommand::Start(bss_tickets.start, facts, BssKeys::Open));
         assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Raised);
@@ -519,7 +536,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             client,
             ticket: asks_first,
             word: QueryWord {
-                transaction: SaQueryTransaction::from_bytes([1, 2]),
+                question: Question::Association(SaQueryTransaction::from_bytes([1, 2])),
                 how: SaysHow { plan, until },
             },
         });
@@ -566,15 +583,22 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             switch: bss_tickets.switch,
             stop,
         };
-        (tickets, [of_first, of_second], [asks_first, asks_second])
+        (
+            tickets,
+            [of_first, of_second],
+            [asks_first, asks_second],
+            watches,
+        )
     });
 }
 
 /// What the machine under test shares with the engine.
-struct Shares<'bss, 'client, 'query>(PhantomData<LaneTickets<'bss, 'client, 'query, CLIENTS>>);
+struct Shares<'bss, 'client, 'query, 'watch>(
+    PhantomData<LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
+);
 
-impl<'bss, 'client, 'query> AccessPointTypes for Shares<'bss, 'client, 'query> {
-    type Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>;
+impl<'bss, 'client, 'query, 'watch> AccessPointTypes for Shares<'bss, 'client, 'query, 'watch> {
+    type Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>;
     type Block = ModelBlock;
 }
 
@@ -608,6 +632,7 @@ macro_rules! serve {
                     ApAction::Bss(command) => $end.send_bss(command),
                     ApAction::Client(command) => $end.send_client(command),
                     ApAction::Query(command) => $end.send_query(command),
+                    ApAction::Watch(command) => $end.send_watch(command),
                     ApAction::Associated { .. } => {}
                     ApAction::Compute(_) => panic!("no network of SAE"),
                     ApAction::Notify(notice) => told.push(notice),
@@ -629,7 +654,11 @@ macro_rules! serve {
             }
             while let Some(end) = $end.take_query() {
                 idle = 0;
-                $ap.query_ended(end);
+                $ap.query_ended(end, $now);
+            }
+            while let Some(end) = $end.take_watch() {
+                idle = 0;
+                $ap.watch_ended(end, $now);
             }
             while let Some(end) = $end.take_bss() {
                 idle = 0;
@@ -712,6 +741,7 @@ fn config() -> ApConfig<ModelCaps> {
                 retry: Duration::from_millis(200),
                 timeout: Duration::from_millis(1_024),
             },
+            agreements: ClientAgreements::Nothing,
         })
         .unwrap(),
     }
@@ -736,10 +766,11 @@ fn eapol(sequence: u16, message: RsnTxFrame<512>, ptk: &Ptk) -> Vec<u8> {
 /// The permits of the machine of the lanes' `tickets`, its blocks lent by `$port`.
 macro_rules! permits {
     ($tickets:expr, $port:expr) => {{
-        let (tickets, [of_first, of_second], [asks_first, asks_second]) = $tickets;
-        let of_client = |word, query| ClientPermits {
+        let (tickets, [of_first, of_second], [asks_first, asks_second], [first, second]) = $tickets;
+        let of_client = |word, query, watch| ClientPermits {
             word,
             query,
+            watch,
             link: Box::leak(Box::new(MaybeUninit::uninit())),
             key: Box::leak(Box::new(MaybeUninit::uninit())),
         };
@@ -749,8 +780,8 @@ macro_rules! permits {
             bss: Box::leak(Box::new(MaybeUninit::uninit())),
             key: Box::leak(Box::new(MaybeUninit::uninit())),
             clients: [
-                of_client(of_first, asks_first),
-                of_client(of_second, asks_second),
+                of_client(of_first, asks_first, first),
+                of_client(of_second, asks_second, second),
             ],
         }
     }};
@@ -785,7 +816,7 @@ fn profile() -> ApProfile<CLIENTS> {
 fn a_response_behind_a_switch_names_the_new_channel() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let mut slot = MaybeUninit::uninit();
-        let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
+        let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
             permits!(tickets, port),
@@ -844,6 +875,7 @@ fn a_response_behind_a_switch_names_the_new_channel() {
             tickets,
             [first.word, second.word],
             [first.query, second.query],
+            [first.watch, second.watch],
         )
     });
 }
@@ -855,7 +887,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
         let mut slot = MaybeUninit::uninit();
-        let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
+        let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
             permits!(tickets, port),
@@ -959,6 +991,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
             tickets,
             [first.word, second.word],
             [first.query, second.query],
+            [first.watch, second.watch],
         )
     });
 }
@@ -972,7 +1005,7 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
         let free = port.buffers_free().get();
         let (mut right, mut running) = life;
         let mut slot = MaybeUninit::uninit();
-        let mut ap = ApMachine::<Shares<'_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
+        let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
             permits!(tickets, port),
@@ -1033,6 +1066,7 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
             tickets,
             [first.word, second.word],
             [first.query, second.query],
+            [first.watch, second.watch],
         )
     });
 }
@@ -1054,7 +1088,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
     const INTERVAL: u64 = 102_400;
     on_lanes!(|engine, _radio, _access_point, port, life, tickets| {
         let (mut right, running) = life;
-        let (bss_tickets, clients, queries) = tickets;
+        let (bss_tickets, clients, queries, watches) = tickets;
         let permits = |channel: Channel| {
             let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
                 .permit(RegulatedChannel::from(channel))
@@ -1219,6 +1253,6 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
             switch,
             ..bss_tickets
         };
-        (tickets, clients, queries)
+        (tickets, clients, queries, watches)
     });
 }

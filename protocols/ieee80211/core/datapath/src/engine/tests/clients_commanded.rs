@@ -9,10 +9,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPointReceive, ManagementTxPlan, ReceiveRule as Receives, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
+use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::security::Spp;
 use std::vec;
 
@@ -41,6 +43,8 @@ pub(super) enum End {
     Released(u8, Done),
     Unlinked(u8),
     Reads(u8, Option<ClientReading>),
+    Agreed(u8),
+    Watched(u8, Watched),
     Asked(u8, FrameEnd),
 }
 
@@ -121,17 +125,19 @@ pub(super) fn tell<'id>(
     let _ = engine.client(command, &mut around.turn());
 }
 
+pub(super) const WHETHER: Question = Question::Association(SaQueryTransaction::from_bytes([7, 9]));
+
 pub(super) fn asks<'id>(
     engine: &mut Two<'_, 'id>,
     around: &mut Beside<'id>,
-    client: Client<2>,
+    (client, question): (Client<2>, Question),
     until: u64,
 ) {
     let command = QueryCommand {
         client,
         ticket: (),
         word: QueryWord {
-            transaction: SaQueryTransaction::from_bytes([7, 9]),
+            question,
             how: SaysHow {
                 plan: plan(),
                 until: Instant::from_micros(until),
@@ -154,10 +160,14 @@ pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> 
             ClientEndWord::Released(done) => End::Released(client, done),
             ClientEndWord::Unlinked => End::Unlinked(client),
             ClientEndWord::Reads(reads) => End::Reads(client, reads),
+            ClientEndWord::Agreed => End::Agreed(client),
         });
     }
     while let Some(QueryEnd { client, end, .. }) = engine.query_ended() {
         ends.push(End::Asked(client.index().get() as u8, end));
+    }
+    while let Some(WatchEnd { client, what, .. }) = engine.watch_ended() {
+        ends.push(End::Watched(client.index().get() as u8, what));
     }
     while let Some(end) = engine.bss_ended(&mut around.port) {
         ends.push(match end.part().1 {
@@ -409,7 +419,7 @@ fn a_question_waits_for_a_client_that_sleeps() {
         let asleep = StaPowerManagement::PowerSave;
         let _ = says(engine, &mut around, CLIENT_A, asleep);
         assert!(!waits(engine, &around));
-        asks(engine, &mut around, A, 1_000_000);
+        asks(engine, &mut around, (A, WHETHER), 1_000_000);
         assert!(waits(engine, &around));
         assert!(ends(engine, &mut around).is_empty());
         around.net.offer(1, UP0, CLIENT_A);
@@ -429,7 +439,7 @@ fn a_question_waits_for_a_client_that_sleeps() {
         );
         assert_eq!(around.port.published().len(), 1, "a poll brings one frame");
 
-        asks(engine, &mut around, A, 1_000_000);
+        asks(engine, &mut around, (A, WHETHER), 1_000_000);
         let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
         let _ = engine.round(&mut around.turn());
         answers(engine, &mut around, Air::NoAck);
@@ -445,7 +455,7 @@ fn a_question_waits_for_a_client_that_sleeps() {
 fn a_question_ends_by_its_time_and_with_its_link() {
     on_clients(|engine, mut around| {
         let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
-        asks(engine, &mut around, A, 500);
+        asks(engine, &mut around, (A, WHETHER), 500);
         assert_eq!(engine.deadline(), Some(Instant::from_micros(500)));
         around.micros = 600;
         let _ = engine.due(&mut around.turn());
@@ -453,11 +463,11 @@ fn a_question_ends_by_its_time_and_with_its_link() {
         assert_eq!(ends(engine, &mut around), [End::Asked(0, over)]);
         assert!(!waits(engine, &around));
 
-        asks(engine, &mut around, A, 1_000_000);
+        asks(engine, &mut around, (A, WHETHER), 1_000_000);
         tell(engine, &mut around, A, ClientWord::Unlink);
         let gone = End::Asked(0, FrameEnd::NotSent(Unsent::NoLink));
         assert_eq!(ends(engine, &mut around), [End::Unlinked(0), gone]);
-        asks(engine, &mut around, A, 1_000_000);
+        asks(engine, &mut around, (A, WHETHER), 1_000_000);
         assert_eq!(ends(engine, &mut around), [gone]);
     });
 }
@@ -468,7 +478,7 @@ fn a_question_ends_by_its_time_and_with_its_link() {
 fn an_end_is_looked_for_where_a_command_lies() {
     on_clients(|engine, mut around| {
         tell(engine, &mut around, B, ClientWord::Unlink);
-        asks(engine, &mut around, B, 1_000_000);
+        asks(engine, &mut around, (B, WHETHER), 1_000_000);
         let before = crate::names::tests::STEPS.with(core::cell::Cell::get);
         let gone = End::Asked(1, FrameEnd::NotSent(Unsent::NoLink));
         assert_eq!(ends(engine, &mut around), [End::Unlinked(1), gone]);
@@ -531,7 +541,7 @@ fn every_command_ends_where_the_data_does_not_flow() {
             ClientWord::Link(protected(CLIENT_A)),
         );
         tell(engine, &mut around, B, ClientWord::Release);
-        asks(engine, &mut around, B, 1_000_000);
+        asks(engine, &mut around, (B, WHETHER), 1_000_000);
         let stopped = FrameEnd::NotSent(Unsent::Stopped);
         assert_eq!(
             ends(engine, &mut around),
@@ -591,5 +601,97 @@ fn an_engine_of_both_takes_each_controllers_commands() {
         assert!(matches!(ended, Some(StationEnd::Released(_, Done::Done))));
         assert!(engine.bss_ended(&mut around.port).is_none());
         assert!(engine.query_ended().is_none());
+    });
+}
+
+/// A request for an agreement waits for the waking of a client that sleeps: its polls are answered with
+/// the TID's data, which rests from the waking on, and the request has the number behind it.
+#[test]
+fn a_request_for_an_agreement_waits_for_the_waking() {
+    on_clients(|engine, mut around| {
+        let asleep = StaPowerManagement::PowerSave;
+        let _ = says(engine, &mut around, CLIENT_A, asleep);
+        let request = Question::Agreement(super::commanded::ask(UP0));
+        asks(engine, &mut around, (A, request), 1_000_000);
+        assert!(!waits(engine, &around), "no poll would bring it");
+        for id in 1..=2 {
+            around.net.offer(id, UP0, CLIENT_A);
+        }
+        let _ = engine.offered(&mut around.turn());
+        polls(engine, &mut around);
+        around.port.set_air(WmmAccessCategory::BestEffort, Air::Ack);
+        let _ = engine.transmitted(&mut around.turn());
+        let last = |around: &Beside<'_>| around.port.published().last().unwrap().frames[0].clone();
+        assert_eq!(last(&around)[0] & 0x0c, 0x08, "the poll brought data");
+        assert!(ends(engine, &mut around).is_empty());
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        let _ = engine.transmitted(&mut around.turn());
+        let went = last(&around);
+        assert_eq!(own(&went), Some((CLIENT_A, Own::Ask(0, 1))));
+        answers(engine, &mut around, Air::Ack);
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Asked(0, FrameEnd::Delivered)]
+        );
+        let went = around.port.published().len();
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.port.published().len(), went, "the TID rests");
+        let nothing = ClientWord::Agreement(UP0, Agreed::Nothing);
+        tell(engine, &mut around, A, nothing);
+        assert_eq!(ends(engine, &mut around), [End::Agreed(0)]);
+        assert_eq!(around.port.published().len(), went + 1);
+    });
+}
+
+/// The end of an agreement is kept for a client that sleeps, and a poll brings it.
+#[test]
+fn a_poll_brings_the_end_of_an_agreement() {
+    use oer_protocols_ieee80211_core_upper_mac::block_ack::OwedDelba;
+    use oer_protocols_ieee80211_wire::status::ReasonCode;
+    on_clients(|engine, mut around| {
+        let asleep = StaPowerManagement::PowerSave;
+        let _ = says(engine, &mut around, CLIENT_A, asleep);
+        let delba = OwedDelba {
+            tid: UP0,
+            reason: ReasonCode::END_BLOCK_ACK,
+        };
+        asks(engine, &mut around, (A, Question::Ends(delba)), 1_000_000);
+        assert!(waits(engine, &around));
+        assert!(around.port.published().is_empty());
+        polls(engine, &mut around);
+        let went = around.port.published().last().unwrap().frames[0].clone();
+        assert_eq!(went[24..], delba.body());
+        answers(engine, &mut around, Air::Ack);
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Asked(0, FrameEnd::Delivered)]
+        );
+    });
+}
+
+/// The TIDs of one client that are watched say what is so of that client alone, and one watch ends as the
+/// client's link does.
+#[test]
+fn a_watch_is_of_one_client() {
+    on_clients(|engine, mut around| {
+        let of = Priorities::EMPTY.with(UP0);
+        for client in [A, B] {
+            engine.watch(WatchCommand {
+                client,
+                ticket: (),
+                word: WatchWord { of },
+            });
+        }
+        around.net.offer(1, UP0, CLIENT_A);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Watched(0, Watched::Wants(of))]
+        );
+        tell(engine, &mut around, B, ClientWord::Unlink);
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Unlinked(1), End::Watched(1, Watched::Over)]
+        );
     });
 }

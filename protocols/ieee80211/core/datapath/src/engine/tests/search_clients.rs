@@ -8,15 +8,20 @@
 //! - `C3`: the stop is told behind every other end, of an interface that has nothing left;
 //! - `C4`: a chain goes under the key whose number its frames have
 //!   ([`sealed_well`](oer_protocols_ieee80211_testing_model::Counts::sealed_well));
-//! - `C5`: a poll brings one frame at most, and none of it goes to a client that sleeps but by a
+//! - `C6`: a watch ends with its link, and says nothing before;
+//! - `C5`: a poll brings one frame at most, never the request for an agreement, and none of it goes to a client that sleeps but by a
 //!   poll or by its controller's order.
 
-use super::clients_commanded::{A, B, asks, frame, order, tell, tickets};
+use super::clients_commanded::{A, B, WHETHER, asks, frame, order, tell, tickets};
+use super::commanded::ask;
 use super::search_both::{Visit, search};
 use super::sleep::{Beside, Two, polls, says};
 use super::*;
 use crate::own::GIVEN_FRAMES;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::OwedDelba;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::qos::Priorities;
+use oer_protocols_ieee80211_wire::status::ReasonCode;
 
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 /// The sleeps, the polls and the wakings of client A.
@@ -30,6 +35,7 @@ const LATE: u64 = 2_000;
 struct Bounds {
     frames: u8,
     losses: u8,
+    question: Question,
 }
 
 /// What a frame is.
@@ -92,6 +98,9 @@ enum Stop {
 }
 
 struct World<'w, 'id> {
+    question: Question,
+    /// Its TIDs are watched, beside a question about them.
+    watched: bool,
     engine: &'w mut Two<'w, 'id>,
     around: Beside<'id>,
     frames: u8,
@@ -171,7 +180,12 @@ impl World<'_, '_> {
             Move::Asks => {
                 self.questions -= 1;
                 self.asked = true;
-                asks(&mut *self.engine, &mut self.around, A, LATE);
+                asks(
+                    &mut *self.engine,
+                    &mut self.around,
+                    (A, self.question),
+                    LATE,
+                );
             }
             Move::Sleeps | Move::Wakes => {
                 self.says -= 1;
@@ -280,6 +294,13 @@ impl World<'_, '_> {
                 self.reached.push(Fact::AskedNever);
             }
         }
+        while let Some(end) = self.engine.watch_ended() {
+            let over = end.what == Watched::Over && !self.linked();
+            if !core::mem::take(&mut self.watched) || !over {
+                self.problems
+                    .push("C6 a watch ended without its link's end");
+            }
+        }
         while let Some(end) = self.engine.bss_ended(&mut self.around.port) {
             match end.part().1 {
                 BssEndWord::Frame(at, end, block, _) => {
@@ -296,6 +317,7 @@ impl World<'_, '_> {
                     let state = self.around.port.state().access_point;
                     let keys = state.pairwise.iter().any(Option::is_some);
                     let under_way = self.asked
+                        || self.watched
                         || self.unlinking
                         || self.given.iter().any(Option::is_some)
                         || self.stop != Stop::Asked;
@@ -312,6 +334,9 @@ impl World<'_, '_> {
         }
         if !self.linked() {
             self.asleep = false;
+            if self.watched {
+                self.problems.push("C6 a watch outlives its link");
+            }
         }
     }
 
@@ -324,7 +349,8 @@ impl World<'_, '_> {
             .iter()
             .filter(|went| went.frames[0][0] == 0xd0)
             .count();
-        if self.asleep && to_a > 0 && !self.polled && self.asked {
+        let polled = self.polled && !matches!(self.question, Question::Agreement(_));
+        if self.asleep && to_a > 0 && !polled && self.asked {
             self.problems
                 .push("C5 a question went to a client that sleeps");
         }
@@ -357,7 +383,8 @@ impl World<'_, '_> {
                 self.asleep,
                 self.polled,
                 self.asked,
-                self.unlinking
+                self.unlinking,
+                self.watched
             ),
             self.given,
             self.stop,
@@ -374,7 +401,19 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
         around.port.set_air(VOICE, Air::Hold);
         // B's link is open: its frames need no key.
         let published = around.port.published().len();
+        let watched = !matches!(bounds.question, Question::Association(_));
+        if watched {
+            engine.watch(WatchCommand {
+                client: A,
+                ticket: (),
+                word: WatchWord {
+                    of: Priorities::EMPTY.with(WmmUserPriority::UP0),
+                },
+            });
+        }
         let mut world = World {
+            question: bounds.question,
+            watched,
             engine,
             around,
             frames: bounds.frames,
@@ -415,6 +454,7 @@ fn search_every_order_of_an_access_points_commands() {
     let bounds = Bounds {
         frames: 2,
         losses: 0,
+        question: WHETHER,
     };
     let replay = |path: &[Move]| replay(bounds, path);
     search("an access point's commands", 60_000, &MUST, replay);
@@ -426,6 +466,7 @@ fn search_every_order_of_an_access_points_commands_over_a_loss() {
     let bounds = Bounds {
         frames: 1,
         losses: 1,
+        question: WHETHER,
     };
     let must = MUST.into_iter();
     let must: Vec<Fact> = must.filter(|fact| *fact != Fact::SideBySide).collect();
@@ -436,4 +477,30 @@ fn search_every_order_of_an_access_points_commands_over_a_loss() {
         &must,
         replay,
     );
+}
+
+/// The same of the questions about an agreement, whose TIDs are watched meanwhile: a request for one, which no
+/// poll brings, and the DELBA that ends one.
+#[test]
+fn search_every_order_of_the_questions_about_an_agreement() {
+    let request = Question::Agreement(ask(WmmUserPriority::UP0));
+    let ends = Question::Ends(OwedDelba {
+        tid: WmmUserPriority::UP0,
+        reason: ReasonCode::TIMEOUT,
+    });
+    for (question, polls_bring) in [(request, false), (ends, true)] {
+        let bounds = Bounds {
+            frames: 1,
+            losses: 1,
+            question,
+        };
+        let must = MUST.into_iter().filter(|fact| match fact {
+            Fact::SideBySide => false,
+            Fact::AskedByAPoll => polls_bring,
+            _ => true,
+        });
+        let must: Vec<Fact> = must.collect();
+        let replay = |path: &[Move]| replay(bounds, path);
+        search("the questions about an agreement", 60_000, &must, replay);
+    }
 }

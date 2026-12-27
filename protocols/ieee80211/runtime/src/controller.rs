@@ -285,6 +285,7 @@ pub struct AccessPointLanes<
     'bss,
     'client,
     'query,
+    'watch,
     'units,
     B,
     K: 'static,
@@ -296,16 +297,25 @@ pub struct AccessPointLanes<
 > {
     pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
     pub access_point:
-        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, B, K, CLIENTS>,
+        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, 'watch, B, K, CLIENTS>,
     pub units: &'x mut ControllerUnits<'place, 'units, L, M, PEERS, UNITS>,
 }
 
-/// The next end of an access point's three lanes, the BSS's last: its stop is told behind all others.
-fn access_point_ended<'bss, 'client, 'query, T, K, const CLIENTS: usize>(
-    lanes: &mut access_point::ControllerEnd<'_, 'bss, 'client, 'query, T::Block, K, CLIENTS>,
+/// The next end of an access point's four lanes, the BSS's last: its stop is told behind all others.
+fn access_point_ended<'bss, 'client, 'query, 'watch, T, K, const CLIENTS: usize>(
+    lanes: &mut access_point::ControllerEnd<
+        '_,
+        'bss,
+        'client,
+        'query,
+        'watch,
+        T::Block,
+        K,
+        CLIENTS,
+    >,
 ) -> Option<AccessPointEnded<T, K, CLIENTS>>
 where
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>>,
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
 {
     if let Some(end) = lanes.take_client() {
         return Some(AccessPointEnded::Client(end));
@@ -313,19 +323,32 @@ where
     if let Some(end) = lanes.take_query() {
         return Some(AccessPointEnded::Query(end));
     }
+    if let Some(end) = lanes.take_watch() {
+        return Some(AccessPointEnded::Watch(end));
+    }
     lanes.take_bss().map(AccessPointEnded::Bss)
 }
 
-fn give_access_point<'bss, 'client, 'query, T, K, const CLIENTS: usize>(
-    lanes: &mut access_point::ControllerEnd<'_, 'bss, 'client, 'query, T::Block, K, CLIENTS>,
+fn give_access_point<'bss, 'client, 'query, 'watch, T, K, const CLIENTS: usize>(
+    lanes: &mut access_point::ControllerEnd<
+        '_,
+        'bss,
+        'client,
+        'query,
+        'watch,
+        T::Block,
+        K,
+        CLIENTS,
+    >,
     order: AccessPointOrder<T, K, CLIENTS>,
 ) where
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>>,
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
 {
     match order {
         AccessPointOrder::Bss(command) => lanes.send_bss(command),
         AccessPointOrder::Client(command) => lanes.send_client(command),
         AccessPointOrder::Query(command) => lanes.send_query(command),
+        AccessPointOrder::Watch(command) => lanes.send_watch(command),
     }
 }
 
@@ -334,6 +357,7 @@ impl<
     'bss,
     'client,
     'query,
+    'watch,
     'r,
     'id,
     T,
@@ -353,6 +377,7 @@ impl<
         'bss,
         'client,
         'query,
+        'watch,
         '_,
         T::Block,
         K,
@@ -363,7 +388,7 @@ impl<
         UNITS,
     >
 where
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>>,
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
     K: Ieee80211Capabilities,
     L: AsRef<[u8]>,
     M: SignalMetadata,
@@ -416,6 +441,7 @@ pub struct BothLanes<
     'bss,
     'client,
     'query,
+    'watch,
     'units,
     B,
     K: 'static,
@@ -428,7 +454,7 @@ pub struct BothLanes<
     pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
     pub station: &'x mut station::ControllerEnd<'place, 'station, B, K>,
     pub access_point:
-        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, B, K, CLIENTS>,
+        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, 'watch, B, K, CLIENTS>,
     pub units: &'x mut ControllerUnits<'place, 'units, L, M, PEERS, UNITS>,
 }
 
@@ -438,6 +464,7 @@ impl<
     'bss,
     'client,
     'query,
+    'watch,
     'r,
     'id,
     S,
@@ -457,6 +484,7 @@ impl<
         'bss,
         'client,
         'query,
+        'watch,
         '_,
         S::Block,
         K,
@@ -468,7 +496,10 @@ impl<
     >
 where
     S: StaTypes<Ticket = StationTicket<'station>>,
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>, Block = S::Block>,
+    T: AccessPointTypes<
+            Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>,
+            Block = S::Block,
+        >,
     K: Ieee80211Capabilities,
     L: AsRef<[u8]>,
 {

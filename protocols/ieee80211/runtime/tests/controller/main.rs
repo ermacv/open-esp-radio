@@ -780,7 +780,7 @@ fn meeting(
     talking(network, (joins, serves), trouble, 0)
 }
 
-/// The same of a station whose network has so many bursts of data.
+/// The same of two roles whose networks have so many bursts of data each.
 fn talking(
     network: Network,
     (joins, serves): (&[Do], &[Do]),
@@ -817,35 +817,36 @@ fn talking(
     ether::meet(
         trouble,
         async |end| both::lives(&plan(network, policy, joins, talks, end)).await,
-        async |end| own::lives(&plan(network, policy, serves, 0, end)).await,
+        async |end| own::lives(&plan(network, policy, serves, talks, end)).await,
     )
 }
 
-/// The station's data has it ask our access point for an agreement, and goes in aggregates behind the answer: on an
+/// The data of each side has it ask the other for an agreement, and goes in aggregates behind the answer: on an
 /// open link, and on one whose data is sealed and whose agreements are asked for under its key.
 #[test]
-fn our_station_sends_aggregates_to_our_access_point() {
+fn our_station_and_our_access_point_send_aggregates_to_each_other() {
     for network in NETWORKS {
         let (station, own, _) = talking(network, (JOINS, SERVES), None, 3);
         assert_eq!(station.told, [Told::Linked, Told::Disconnected]);
         assert!(station.aggregates > 0, "{network:?} {own:?}");
+        assert!(own.aggregates > 0, "{network:?} {own:?}");
     }
 }
 
-/// Whatever frame of the negotiation the air loses, tells twice or late, the station's data goes, and in aggregates
-/// in the end; nobody waits for the other for good.
+/// Whatever frame of the negotiations the air loses, tells twice or late, the data goes, and in aggregates in the
+/// end, both ways; nobody waits for the other for good.
 #[test]
 fn a_frame_in_trouble_keeps_no_station_from_its_aggregates() {
-    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 20);
+    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 40);
     let (undisturbed, _, frames) = shows(None);
     let mut fewer = 0;
     // Behind the join: the first data, the request and its answer.
-    for which in 6..frames.min(16) {
+    for which in 6..frames.min(26) {
         for trouble in [Trouble::Lost, Trouble::Twice, Trouble::Late(ms(130))] {
             let (station, own, _) = shows(Some((which, trouble)));
             let why = std::format!("{which} {trouble:?} {station:?} {own:?}");
             assert_eq!(station.told, [Told::Linked, Told::Disconnected], "{why}");
-            assert!(station.aggregates > 0, "{why}");
+            assert!(station.aggregates > 0 && own.aggregates > 0, "{why}");
             fewer += usize::from(station.aggregates < undisturbed.aggregates);
         }
     }

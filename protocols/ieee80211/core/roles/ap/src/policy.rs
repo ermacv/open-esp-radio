@@ -7,6 +7,16 @@ use oer_protocols_ieee80211_core_datapath::engine::GroupWindow;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::RSN_AP_REPLAY_WINDOW;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::SaePolicy;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::TxBlockAckPolicy;
+
+/// Whether what goes to the clients may go in aggregates.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ClientAgreements {
+    /// Every frame goes alone, and no client is asked for an agreement.
+    Nothing,
+    /// Each client that can is asked, by this policy.
+    By(&'static TxBlockAckPolicy),
+}
 
 /// The values of an [`ApPolicy`], before their check.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +50,8 @@ pub struct ApPolicyValues {
     /// The numbers of the SA Query a WPA3 network asks its client by, when
     /// an association request comes in the client's name.
     pub sa_query: SaQueryNumbers,
+    /// Whether it negotiates agreements for what it sends to its clients.
+    pub agreements: ClientAgreements,
 }
 
 /// The application's numbers, checked: every time is nonzero, and a client is not given up while it
@@ -115,6 +127,7 @@ mod tests {
             retry: Duration::from_millis(1),
             timeout: Duration::from_millis(2),
         },
+        agreements: ClientAgreements::Nothing,
     };
 
     #[test]

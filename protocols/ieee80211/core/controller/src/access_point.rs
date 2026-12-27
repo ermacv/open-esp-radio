@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_core_arbiter::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointTickets, Announced, BssCommand, BssEnd, ClientCommand, ClientEnd,
-    NotStarted as BssNotStarted, QueryCommand, QueryEnd, Switches,
+    NotStarted as BssNotStarted, QueryCommand, QueryEnd, Switches, WatchCommand, WatchEnd,
 };
 use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
 use oer_protocols_ieee80211_core_installation::mover::{BssMove, Move};
@@ -48,6 +48,7 @@ use crate::{
 type BssTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Bss;
 type ClientTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Client;
 type QueryTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Query;
+type WatchTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Watch;
 
 /// The application's policy of an access point.
 pub struct AccessPointPolicy<K: 'static> {
@@ -164,6 +165,7 @@ pub enum AccessPointOrder<T: AccessPointTypes, K: 'static, const CLIENTS: usize>
     Bss(BssCommand<BssTicket<T>, T::Block, K, CLIENTS>),
     Client(ClientCommand<ClientTicket<T>, CLIENTS>),
     Query(QueryCommand<QueryTicket<T>, CLIENTS>),
+    Watch(WatchCommand<WatchTicket<T>, CLIENTS>),
 }
 
 /// The end of one.
@@ -172,6 +174,7 @@ pub enum AccessPointEnded<T: AccessPointTypes, K: 'static, const CLIENTS: usize>
     Bss(BssEnd<BssTicket<T>, T::Block, K>),
     Client(ClientEnd<ClientTicket<T>, CLIENTS>),
     Query(QueryEnd<QueryTicket<T>, CLIENTS>),
+    Watch(WatchEnd<WatchTicket<T>, CLIENTS>),
 }
 
 /// Whether the station beside it is at an attempt, for which the radio was asked to run: that one's failure is
@@ -649,6 +652,9 @@ impl<
             Some(ApAction::Query(command)) => {
                 return Step::Orders(AccessPointOrder::Query(command));
             }
+            Some(ApAction::Watch(command)) => {
+                return Step::Orders(AccessPointOrder::Watch(command));
+            }
             // The client's facts go to the engine with its link.
             Some(ApAction::Associated { .. }) => return Step::Again,
             Some(ApAction::Compute(operation)) => return Step::Computes(operation),
@@ -771,7 +777,8 @@ impl<
             }
             AccessPointEnded::Bss(end) => self.machine.bss_ended(end, now),
             AccessPointEnded::Client(end) => self.machine.client_ended(end, now),
-            AccessPointEnded::Query(end) => self.machine.query_ended(end),
+            AccessPointEnded::Query(end) => self.machine.query_ended(end, now),
+            AccessPointEnded::Watch(end) => self.machine.watch_ended(end, now),
         }
     }
 

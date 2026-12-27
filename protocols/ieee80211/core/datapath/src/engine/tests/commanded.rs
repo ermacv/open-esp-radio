@@ -346,7 +346,7 @@ fn a_frame_that_cannot_go_ends_as_it_is_taken() {
             order(FrameClass::Management, OPEN),
             1,
         );
-        let ask = StationCommand::Ask(tickets().ask, ask(UP0));
+        let ask = requests(UP0);
         let _ = engine.command(ask, &mut around.turn());
         let nothing = StationCommand::Agreement(tickets().agreement, UP0, Agreed::Nothing);
         let _ = engine.command(nothing, &mut around.turn());
@@ -354,7 +354,7 @@ fn a_frame_that_cannot_go_ends_as_it_is_taken() {
             ends(engine, &mut around).0,
             [
                 End::Agreed,
-                End::Asked(FrameEnd::NotSent(Unsent::Over)),
+                End::Asked(FrameEnd::NotSent(Unsent::Stopped)),
                 not(Unsent::Stopped)
             ]
         );
@@ -435,10 +435,7 @@ fn protected_management_goes_in_one_row_whoever_wrote_it() {
             order(FrameClass::Management, SEALED),
             1,
         );
-        let _ = engine.command(
-            StationCommand::Ask(tickets().ask, ask(UP0)),
-            &mut around.turn(),
-        );
+        let _ = engine.command(requests(UP0), &mut around.turn());
         answers(engine, &mut around, VOICE, Air::Ack);
         answers(engine, &mut around, VOICE, Air::Ack);
         let row: Vec<_> = sent(&around)
@@ -467,6 +464,26 @@ pub(super) fn ask(tid: WmmUserPriority) -> AgreementAsk {
     }
 }
 
+/// The access point is asked for an agreement of `tid`, which takes long to end.
+pub(super) fn requests(tid: WmmUserPriority) -> StationCommand<(), ModelBlock, ModelCaps> {
+    requests_until(tid, (10_000_000, 7))
+}
+
+/// The same, until this moment at the latest and so often at the most.
+pub(super) fn requests_until(
+    tid: WmmUserPriority,
+    (until, attempts): (u64, u8),
+) -> StationCommand<(), ModelBlock, ModelCaps> {
+    StationCommand::Ask(
+        tickets().ask,
+        ask(tid),
+        SaysHow {
+            plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::new(attempts).unwrap()),
+            until: Instant::from_micros(until),
+        },
+    )
+}
+
 /// On a held link the engine's own frames rest, and the controller's go: neither a reply nor the
 /// request for an agreement stands before what the controller says there, and each goes with the
 /// release.
@@ -476,10 +493,7 @@ fn a_frame_passes_what_rests_with_a_held_link() {
         on_open(|engine, mut around| {
             shut(engine, &mut around);
             if asks {
-                let _ = engine.command(
-                    StationCommand::Ask(tickets().ask, ask(UP0)),
-                    &mut around.turn(),
-                );
+                let _ = engine.command(requests(UP0), &mut around.turn());
             } else {
                 around.port.land(&addba(0), meta());
                 let _ = engine.received(&mut around.turn());
@@ -526,10 +540,7 @@ fn a_request_names_the_number_that_the_next_data_has() {
             around.net.offer(id, UP0, DESTINATION);
         }
         let _ = engine.offered(&mut around.turn());
-        let _ = engine.command(
-            StationCommand::Ask(tickets().ask, ask(UP0)),
-            &mut around.turn(),
-        );
+        let _ = engine.command(requests(UP0), &mut around.turn());
         around.net.offer(3, UP0, DESTINATION);
         let _ = engine.offered(&mut around.turn());
         while !laid(&around).is_empty() {
@@ -601,7 +612,7 @@ fn watched_agreement<'id>(
     tid: WmmUserPriority,
     after: TimeUnits,
 ) {
-    let asks = StationCommand::Ask(tickets().ask, ask(tid));
+    let asks = requests(tid);
     let _ = engine.command(asks, &mut around.turn());
     answers(engine, around, VOICE, Air::Ack);
     let window = Agreed::Window(BlockAckWindow::constant::<8>(), Idleness::After(after));
@@ -704,10 +715,7 @@ fn a_tid_goes_on_after_a_negotiation_that_came_to_nothing() {
         on_open(|engine, mut around| {
             around.net.offer(1, UP0, DESTINATION);
             let _ = engine.offered(&mut around.turn());
-            let _ = engine.command(
-                StationCommand::Ask(tickets().ask, ask(UP0)),
-                &mut around.turn(),
-            );
+            let _ = engine.command(requests(UP0), &mut around.turn());
             around.net.offer(2, UP0, DESTINATION);
             if asked {
                 answers(engine, &mut around, BEST_EFFORT, Air::Ack);
@@ -807,10 +815,7 @@ fn eapol_given_up_moves_the_peers_window() {
 #[test]
 fn eapol_between_a_request_and_its_answer_is_passed() {
     on_protected(|engine, mut around| {
-        let _ = engine.command(
-            StationCommand::Ask(tickets().ask, ask(UP6)),
-            &mut around.turn(),
-        );
+        let _ = engine.command(requests(UP6), &mut around.turn());
         answers(engine, &mut around, VOICE, Air::Ack);
         assert_eq!(
             named_own(&take_own(&mut around)),
@@ -1104,10 +1109,7 @@ fn a_stop_ends_behind_everything_and_leaves_the_interface_empty() {
             order(FrameClass::Management, SEALED),
             |frame| frame,
         );
-        let _ = engine.command(
-            StationCommand::Ask(tickets().ask, ask(UP0)),
-            &mut around.turn(),
-        );
+        let _ = engine.command(requests(UP0), &mut around.turn());
         let _ = engine.command(StationCommand::Stop(tickets().stop), &mut around.turn());
         assert!(
             ends(engine, &mut around).0.is_empty(),
@@ -1117,7 +1119,7 @@ fn a_stop_ends_behind_everything_and_leaves_the_interface_empty() {
         assert_eq!(
             ends(engine, &mut around).0,
             [
-                End::Asked(FrameEnd::NotSent(Unsent::Over)),
+                End::Asked(FrameEnd::NotSent(Unsent::NoLink)),
                 End::Frame(FrameEnd::Delivered)
             ],
             "a chain is on the air"
