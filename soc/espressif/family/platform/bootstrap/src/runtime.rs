@@ -7,7 +7,7 @@ use core::mem::size_of;
 
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_values_checksum::RecordCrc32;
+use oer_portable_values_checksum::by_word::RecordCrc32ByWord;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
@@ -361,7 +361,6 @@ pub const fn runtime_zeroed(payload: &[u8]) -> usize {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StageProgress {
     Psram,
-    SourceCrc,
     DestinationCrc,
 }
 
@@ -373,10 +372,13 @@ pub enum StageError {
     ShortHeader,
     Header,
     PayloadLength,
+    /// The copy's checksum is wrong, and so is the flash's own, read again for it.
     SourceCrc {
         expected: u32,
         observed: u32,
     },
+    /// The copy's checksum is wrong, and the flash reads right the second time: the copy is at
+    /// fault, or one read of the flash was.
     DestinationCrc {
         expected: u32,
         observed: u32,
@@ -453,7 +455,9 @@ impl<'a> Published<'a> {
     }
 }
 
-/// Probe `psram`, validate and copy `payload`, zero its BSS and check the copy.
+/// Probe `psram`, validate and copy `payload`, zero its BSS and check the copy, by the one
+/// checksum on the way to an image: it finds a wrong flash and a wrong copy alike. Only where it is
+/// wrong the flash is read once more, to tell the two apart.
 /// Header addresses are offsets within `layout.psram`; `psram` lends that
 /// complete region. The chip bootstrap checks the slice's physical base and
 /// the source's flash mapping before staging proceeds past the probe.
@@ -463,8 +467,9 @@ impl<'a> Published<'a> {
 ///
 /// # Errors
 ///
-/// Returns a typed region, header, length or checksum failure. A failure
-/// before the source CRC succeeds leaves payload and BSS untouched.
+/// Returns a typed region, header, length or checksum failure. A refused
+/// header or length leaves payload and BSS untouched; behind a wrong checksum both are
+/// written, and there is no image to enter.
 ///
 /// The payload loan prevents rewriting the region before publication:
 ///
@@ -489,7 +494,7 @@ pub fn stage<'a>(
     deadline: &BootDeadline<'_, impl Clock<Boot>>,
     report: impl FnMut(StageProgress),
 ) -> Result<Staged<'a>, StageError> {
-    stage_in_blocks::<PAYLOAD_BLOCK>(layout, payload, psram, deadline, report)
+    stage_in_blocks::<PAYLOAD_BLOCK>(layout, payload, psram, deadline, copy_block, report)
 }
 
 /// The bytes the payload's copy, its BSS's zeroing and each checksum handle
@@ -497,13 +502,22 @@ pub fn stage<'a>(
 /// block runs.
 const PAYLOAD_BLOCK: usize = 4096;
 
+/// Copy one block. Zip copies the complete range without a panicking slice-copy entry point,
+/// as one copy, by words where both lie on them.
+fn copy_block(block: &mut [u8], source: &[u8]) {
+    for (byte, &source) in block.iter_mut().zip(source) {
+        *byte = source;
+    }
+}
+
 /// [`stage`] in blocks of `BLOCK` bytes, each stretch checking the boot's
-/// deadline before every block.
+/// deadline before every block, each block copied by `copy`.
 fn stage_in_blocks<'a, const BLOCK: usize>(
     layout: &Layout,
     payload: &[u8],
     psram: &'a mut [u8],
     deadline: &BootDeadline<'_, impl Clock<Boot>>,
+    copy: impl Fn(&mut [u8], &[u8]),
     mut report: impl FnMut(StageProgress),
 ) -> Result<Staged<'a>, StageError> {
     const {
@@ -523,26 +537,14 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
     if validated.payload_len != payload.len() {
         return Err(StageError::PayloadLength);
     }
-    let source_crc = payload_crc32::<BLOCK>(payload, || check("payload-source-crc"))?;
-    if source_crc != header.payload_crc32 {
-        return Err(StageError::SourceCrc {
-            expected: header.payload_crc32,
-            observed: source_crc,
-        });
-    }
-    report(StageProgress::SourceCrc);
 
     let destination = psram
         .get_mut(validated.payload.clone())
         .ok_or(StageError::Header)?;
-    // The validated range and payload have the same checked length. Zip
-    // copies that complete range without a panicking slice-copy entry point,
-    // each block as one copy, by words where both lie on them.
+    // The validated range and payload have the same checked length.
     for (block, source) in blocks_mut::<BLOCK>(destination).zip(blocks::<BLOCK>(payload)) {
         check("payload-copy")?;
-        for (byte, &source) in block.iter_mut().zip(source) {
-            *byte = source;
-        }
+        copy(block, source);
     }
     let bss = psram.get_mut(validated.bss).ok_or(StageError::Header)?;
     for block in blocks_mut::<BLOCK>(bss) {
@@ -551,10 +553,21 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
     }
     let destination = psram.get_mut(validated.payload).ok_or(StageError::Header)?;
     let destination_crc = payload_crc32::<BLOCK>(destination, || check("payload-destination-crc"))?;
-    if destination_crc != header.payload_crc32 {
-        return Err(StageError::DestinationCrc {
-            expected: header.payload_crc32,
-            observed: destination_crc,
+    let expected = header.payload_crc32;
+    if destination_crc != expected {
+        // An image has many times the octets of the cache, so this reads the flash and not what
+        // the copy read.
+        let source_crc = payload_crc32::<BLOCK>(payload, || check("payload-source-crc"))?;
+        return Err(if source_crc == expected {
+            StageError::DestinationCrc {
+                expected,
+                observed: destination_crc,
+            }
+        } else {
+            StageError::SourceCrc {
+                expected,
+                observed: source_crc,
+            }
         });
     }
     report(StageProgress::DestinationCrc);
@@ -705,16 +718,13 @@ fn payload_crc32<const BLOCK: usize>(
     payload: &[u8],
     mut check: impl FnMut() -> Result<(), StageError>,
 ) -> Result<u32, StageError> {
-    let mut crc = RecordCrc32::with_field_at(CRC_OFFSET);
+    let mut crc = RecordCrc32ByWord::with_field_at(CRC_OFFSET);
     for block in blocks::<BLOCK>(payload) {
         check()?;
         let (before, words, after) = bytemuck::pod_align_to::<u8, u32>(block);
         before.iter().for_each(|byte| crc.push(read_volatile(byte)));
         for word in words {
-            read_volatile(word)
-                .to_le_bytes()
-                .into_iter()
-                .for_each(|octet| crc.push(octet));
+            crc.push_word(read_volatile(word).to_le_bytes());
         }
         after.iter().for_each(|byte| crc.push(read_volatile(byte)));
     }
@@ -815,6 +825,13 @@ fn stage_failure(error: StageError) -> EarlyLine {
         StageError::SourceCrc { expected, observed } => early_line!(
             Error,
             "the bootstrap failed, {}: expected {} observed {}",
+            reason,
+            Hex(expected),
+            Hex(observed)
+        ),
+        StageError::DestinationCrc { expected, observed } => early_line!(
+            Error,
+            "the bootstrap failed, {}: expected {} observed {}, and the flash reads right the second time: the copy is wrong, or one read was",
             reason,
             Hex(expected),
             Hex(observed)

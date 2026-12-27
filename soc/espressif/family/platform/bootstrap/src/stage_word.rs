@@ -61,7 +61,6 @@ pub fn text(stage: BootStage) -> Text {
         BootStage::Brownout => text!("BROWNOUT"),
         BootStage::Init => text!("INIT"),
         BootStage::Psram => text!("PSRAM"),
-        BootStage::SourceCrc => text!("SOURCE_CRC"),
         BootStage::DestinationCrc => text!("DESTINATION_CRC"),
         BootStage::FlashTuned => text!("FLASH_TUNED"),
         BootStage::Handoff => text!("HANDOFF"),

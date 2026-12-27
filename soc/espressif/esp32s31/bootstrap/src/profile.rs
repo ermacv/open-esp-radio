@@ -500,12 +500,11 @@ const _: () = {
 /// `HW_S31_PSRAM_READ_POINT_AT_A_START_20261225`.
 const BRING_UP: Duration = Duration::from_millis(240);
 
-/// What the staging of 1 024 octets of an image takes, its two checksums and its copy, rounded
-/// up from the 188 us that a stand has shown with the flash tuned before it. Octets that are
-/// only zeroed take less.
+/// What the staging of 1 024 octets of an image takes, its copy and its checksum, rounded
+/// up from the 77.3 us that a stand has shown. Octets that are only zeroed take less.
 ///
-/// SOURCE: the register evidence `HW_S31_STAGING_PARTS_20261227`.
-const STAGING_OF_A_KIB: Duration = Duration::from_micros(205);
+/// SOURCE: the register evidence `HW_S31_STAGING_ONE_CHECKSUM_20261227`.
+const STAGING_OF_A_KIB: Duration = Duration::from_micros(85);
 
 /// Whether a start whose image has `payload` octets, and `zeroed` more that it finds zero,
 /// passes the boot's deadline where nobody reads its lines: each waits as long as a record may,

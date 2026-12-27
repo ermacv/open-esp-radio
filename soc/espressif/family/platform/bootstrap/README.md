@@ -66,8 +66,9 @@ host that asks the dark board), puts the radio's power at its power-on value
 (`BootProfile::rest_radio_power`: a reset may keep it of the program before; it
 comes after the analog bus's last use, whose clock may end with it), maps the image, tunes
 flash from the take's clock (a sweep that fails sets the controllers up
-again, their reset first, and writes the start's clock), stages and
-checks CRCs, publishes code,
+again, their reset first, and writes the start's clock), copies the image and
+checks the copy's CRC, by a word at a time (where it is wrong the flash is read once more, and the
+start ends by `source-crc` where that is wrong too, else by `destination-crc`), publishes code,
 opens the instruction bus of each secondary hart the runtime's header names
 as used (`runtime_harts`, the stage-two header's used-hart word; staging
 refuses a word without the boot hart or with a hart outside the layout)
