@@ -3519,7 +3519,7 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TX_QUEUES_7_4_PROTECTION%s"]
-sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_PROTECTION%s.MINIMUM_MPDU_LENGTH_CBW20"]
@@ -3543,7 +3543,7 @@ sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_CONFIG%s"]
-sources = ["BLOB_LIBRFTEST_TX_CONTEXT_4_ADDRESSES_20261109", "BLOB_LIBPP_TX_CONTEXT_4_20261109", "BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221", "S31_MMIO_USE_20104CFC", "S31_MMIO_USE_20104D0C", "S31_MMIO_USE_20104D1C", "S31_MMIO_USE_20104D2C", "S31_MMIO_DECLARED_20104CFC", "S31_MMIO_DECLARED_20104D0C", "S31_MMIO_DECLARED_20104D1C", "S31_MMIO_DECLARED_20104D2C", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBRFTEST_TX_CONTEXT_4_ADDRESSES_20261109", "BLOB_LIBPP_TX_CONTEXT_4_20261109", "BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221", "S31_MMIO_USE_20104CFC", "S31_MMIO_USE_20104D0C", "S31_MMIO_USE_20104D1C", "S31_MMIO_USE_20104D2C", "S31_MMIO_DECLARED_20104CFC", "S31_MMIO_DECLARED_20104D0C", "S31_MMIO_DECLARED_20104D1C", "S31_MMIO_DECLARED_20104D2C", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -3572,7 +3572,7 @@ sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_CONTROL%s"]
-sources = ["BLOB_LIBRFTEST_TX_CONTEXT_4_ADDRESSES_20261109", "BLOB_LIBPP_TX_CONTEXT_4_20261109", "BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBRFTEST_TX_CONTEXT_4_ADDRESSES_20261109", "BLOB_LIBPP_TX_CONTEXT_4_20261109", "BLOB_LIBRFTEST_TX_QUEUES_5_7_ADDRESSES_20261221", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -4808,7 +4808,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."TX_QUEUES_7_4_PLCP1%s"]
-sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -4849,7 +4849,7 @@ sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_PTI%s"]
-sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -4878,7 +4878,7 @@ sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_POWER%s"]
-sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -4899,7 +4899,7 @@ sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_PRIMARY%s"]
-sources = ["S31_MMIO_USE_201051D8", "S31_MMIO_USE_201051D8_RUN", "S31_MMIO_DECLARED_201051D8", "S31_MMIO_USE_20105254", "S31_MMIO_USE_20105254_RUN", "S31_MMIO_DECLARED_20105254", "S31_MMIO_USE_201052D0", "S31_MMIO_USE_201052D0_RUN", "S31_MMIO_DECLARED_201052D0", "S31_MMIO_USE_2010534C", "S31_MMIO_USE_2010534C_RUN", "S31_MMIO_DECLARED_2010534C", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["S31_MMIO_USE_201051D8", "S31_MMIO_USE_201051D8_RUN", "S31_MMIO_DECLARED_201051D8", "S31_MMIO_USE_20105254", "S31_MMIO_USE_20105254_RUN", "S31_MMIO_DECLARED_20105254", "S31_MMIO_USE_201052D0", "S31_MMIO_USE_201052D0_RUN", "S31_MMIO_DECLARED_201052D0", "S31_MMIO_USE_2010534C", "S31_MMIO_USE_2010534C_RUN", "S31_MMIO_DECLARED_2010534C", "BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -4928,7 +4928,7 @@ sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222"]
 provenance = "derived"
 
 [review.entity."TX_QUEUES_7_4_ALTERNATE%s"]
-sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222"]
+sources = ["BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222", "HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222", "HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227"]
 provenance = "observed"
 accuracy = "positional"
 
@@ -11820,7 +11820,7 @@ description = "Bits 31:22 are cleared by complete libpp[hal_mac_tx.o]::mac_tx_se
 name = "TX_QUEUES_7_4_PROTECTION%s"
 offset = 0xcf4
 dim = { count = 4, stride = 0x10 }
-description = "The PROTECTION words of transmit queues 4 to 7, apart from PROTECTION%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PROTECTION%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks were only written zero and read zero. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The PROTECTION words of transmit queues 4 to 7, apart from PROTECTION%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PROTECTION%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "MINIMUM_MPDU_LENGTH_CBW20"
@@ -11854,7 +11854,7 @@ class = "plain"
 name = "TX_QUEUES_7_4_CONFIG%s"
 offset = 0xcfc
 dim = { count = 4, stride = 0x10 }
-description = "The CONFIG words of transmit queues 4 to 7, apart from CONFIG%s so that it keeps queues 0 to 3 and its reverse mapping. librftest BackOffCountGet loads each of the four addresses as a direct constant and ConfAddrGet returns them from its table; the vendor's software context 4 (lmacInit, lmacInitAc) reaches the last by its formula, contexts 5 to 7 do not exist. Bits 11:0 are what BackOffCountGet uses. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (CONFIG%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x1100f028; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The CONFIG words of transmit queues 4 to 7, apart from CONFIG%s so that it keeps queues 0 to 3 and its reverse mapping. librftest BackOffCountGet loads each of the four addresses as a direct constant and ConfAddrGet returns them from its table; the vendor's software context 4 (lmacInit, lmacInitAc) reaches the last by its formula, contexts 5 to 7 do not exist. Bits 11:0 are what BackOffCountGet uses. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (CONFIG%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x1100f028; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "TIMEOUT"
@@ -11892,7 +11892,7 @@ write-range = { min = 0x0, max = 0xf }
 name = "TX_QUEUES_7_4_CONTROL%s"
 offset = 0xd00
 dim = { count = 4, stride = 0x10 }
-description = "The CONTROL words of transmit queues 4 to 7, apart from CONTROL%s so that it keeps queues 0 to 3 and its reverse mapping. librftest Plcp0AddrGet returns each of the four addresses from its table. For queue 4 libpp lmac_stop_hw_txq passes the constant index 4 through lmacStopTransmit: hal_mac_is_txq_valid returns bit 30, hal_mac_set_txq_invalid clears it and hal_mac_txq_disable clears it with bit 31; no producer that makes that context active was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (CONTROL%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x00609a6c after the disable; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The CONTROL words of transmit queues 4 to 7, apart from CONTROL%s so that it keeps queues 0 to 3 and its reverse mapping. librftest Plcp0AddrGet returns each of the four addresses from its table. For queue 4 libpp lmac_stop_hw_txq passes the constant index 4 through lmacStopTransmit: hal_mac_is_txq_valid returns bit 30, hal_mac_set_txq_invalid clears it and hal_mac_txq_disable clears it with bit 31; no producer that makes that context active was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (CONTROL%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x00609a6c after the disable; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "DESCRIPTOR_ADDRESS_LOW"
@@ -13466,7 +13466,7 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "TX_QUEUES_7_4_PLCP1%s"
 offset = 0x1174
 dim = { count = 4, stride = 0x7c }
-description = "The PLCP1 words of transmit queues 4 to 7, apart from PLCP1%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (PLCP1%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x0000b068; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The PLCP1 words of transmit queues 4 to 7, apart from PLCP1%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (PLCP1%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x0000b068; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "LEGACY_SIGNAL"
@@ -13520,7 +13520,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "TX_QUEUES_7_4_PTI%s"
 offset = 0x117c
 dim = { count = 4, stride = 0x7c }
-description = "The PTI words of transmit queues 4 to 7, apart from PTI%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PTI%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x00111110; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The PTI words of transmit queues 4 to 7, apart from PTI%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (PTI%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x00111110; what its inferred fields do was not tried. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "TXOP"
@@ -13561,7 +13561,7 @@ write-range = { min = 0x0, max = 0xfff }
 name = "TX_QUEUES_7_4_POWER%s"
 offset = 0x119c
 dim = { count = 4, stride = 0x7c }
-description = "The POWER words of transmit queues 4 to 7, apart from POWER%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (POWER%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x0a0a000a; what its inferred fields do was not tried. It read 0x14141414 before the first frame, as queues 0 to 3 did. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The POWER words of transmit queues 4 to 7, apart from POWER%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (POWER%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. The banks of queues 4 to 7 read back the word written, 0x0a0a000a; what its inferred fields do was not tried. It read 0x14141414 before the first frame, as queues 0 to 3 did. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "DATA_PRIMARY"
@@ -13591,7 +13591,7 @@ write-range = { min = 0x0, max = 0xff }
 name = "TX_QUEUES_7_4_PRIMARY%s"
 offset = 0x11d8
 dim = { count = 4, stride = 0x7c }
-description = "The first completion words of transmit queues 4 to 7, apart from PRIMARY%s so that it keeps queues 0 to 3. libpp and ROM readers reach them by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, libpp[hal_mac_tx.o]::hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (PRIMARY%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222."
+description = "The first completion words of transmit queues 4 to 7, apart from PRIMARY%s so that it keeps queues 0 to 3. libpp and ROM readers reach them by an indexed address (lmac_record_txtime, hal_mac_get_txq_pmd, libpp[hal_mac_tx.o]::hal_mac_get_txq_complete); no call with an index of 5 to 7 was found. Element i is hardware queue 7 - i. A field not said to be observed is inferred: the layout of queue 0's word (PRIMARY%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "DETAIL"
@@ -13624,7 +13624,7 @@ class = "read-only"
 name = "TX_QUEUES_7_4_ALTERNATE%s"
 offset = 0x11dc
 dim = { count = 4, stride = 0x7c }
-description = "The ALTERNATE words of transmit queues 4 to 7, apart from ALTERNATE%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (ALTERNATE%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. It read 0x0aa20000 after a frame, as queue 0's did. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222."
+description = "The ALTERNATE words of transmit queues 4 to 7, apart from ALTERNATE%s so that it keeps queues 0 to 3. The address is the vendor's formula for queues 0 to 3 carried on; no vendor access to it was found. Element i is hardware queue 7 - i. Inferred, not observed: the layout of queue 0's word (ALTERNATE%s element 3) carried over to queues 4 to 7. SOURCE: BLOB_LIBPP_TX_QUEUES_4_7_FORMULA_20261222. It read 0x0aa20000 after a frame, as queue 0's did. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_20261222. Every queue of the eight did by its bank as queue 0 by its own. SOURCE: HW_WIFIMAC_EIGHT_TX_QUEUES_ALIKE_20261227."
 
 [[registers.fields]]
 name = "DETAIL"
