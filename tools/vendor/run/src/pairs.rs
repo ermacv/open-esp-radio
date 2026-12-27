@@ -52,6 +52,7 @@ pub mod rate_good;
 pub mod rate_highest;
 mod rates;
 mod rx_agreement_added;
+mod rx_agreement_ended;
 mod rx_agreement_moved;
 pub mod systimer_target;
 pub mod tsens;
@@ -747,6 +748,8 @@ pub enum Paired {
     MacTxProgram,
     /// `hal_agreement_add_rx_ba`, a station's receive agreement in each entry of the bank.
     RxAgreementAdded,
+    /// `hal_agreement_del_rx_ba`, the end of a station's receive agreement, against ours.
+    RxAgreementEnded,
     /// `hal_agreement_clr_rx_ba`, a running receive agreement moved to another window, against our
     /// end and addition.
     RxAgreementMoved,
@@ -765,7 +768,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -787,6 +790,7 @@ impl Paired {
         Self::MacStop,
         Self::MacTxProgram,
         Self::RxAgreementAdded,
+        Self::RxAgreementEnded,
         Self::RxAgreementMoved,
         Self::KeyInstalled,
         Self::KeyEnd,
@@ -820,6 +824,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.name,
             Self::MacTxProgram => mac_tx_program::PAIR.name,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.name,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.name,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
             Self::KeyInstalled => key_installed::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
@@ -854,6 +859,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.vendor,
             Self::MacTxProgram => mac_tx_program::PAIR.vendor,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.vendor,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.vendor,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
             Self::KeyInstalled => key_installed::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
@@ -888,6 +894,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.standing(),
             Self::MacTxProgram => mac_tx_program::PAIR.standing(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.standing(),
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.standing(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
             Self::KeyInstalled => key_installed::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
@@ -922,6 +929,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.differences.len(),
             Self::MacTxProgram => mac_tx_program::PAIR.differences.len(),
             Self::RxAgreementAdded => rx_agreement_added::PAIR.differences.len(),
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.differences.len(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
             Self::KeyInstalled => key_installed::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
@@ -956,6 +964,7 @@ impl Paired {
             Self::MacStop => mac_stop::PAIR.start,
             Self::MacTxProgram => mac_tx_program::PAIR.start,
             Self::RxAgreementAdded => rx_agreement_added::PAIR.start,
+            Self::RxAgreementEnded => rx_agreement_ended::PAIR.start,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
             Self::KeyInstalled => key_installed::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
@@ -1051,6 +1060,11 @@ impl Paired {
             }),
             Self::RxAgreementAdded => {
                 report(&rx_agreement_added::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
+            Self::RxAgreementEnded => {
+                report(&rx_agreement_ended::PAIR, image, functions, hold, |case| {
                     format!("{case:?}")
                 })
             }

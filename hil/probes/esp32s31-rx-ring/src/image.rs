@@ -988,7 +988,21 @@ fn agreement(
 ) -> service::Agreed {
     use oer_ip_espressif_wifi_mac_block::{MacRxAgreementIndex, MacRxAgreementWindow};
     use oer_portable_values_bounded::bits::U32;
+    use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+    use oer_protocols_ieee80211_contracts_lower_mac::{
+        AgreementAt, Ieee80211Capabilities, LowerMacCapabilities, SupportedBlockAck, SupportedTid,
+        VifRole,
+    };
+    use oer_protocols_ieee80211_wire::{
+        block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
+    };
+    use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{capabilities::CAPS, writes};
     use oer_soc_espressif_esp32s31_hal::types::MacInterface;
+    /// MEASURE: the chip's.
+    struct Caps;
+    impl Ieee80211Capabilities for Caps {
+        const CAPS: LowerMacCapabilities = CAPS;
+    }
     let mut hal = access.wifi_mac_hal();
     let (service::Agreement::Open { entry, .. }
     | service::Agreement::Close { entry }
@@ -1012,8 +1026,22 @@ fn agreement(
             let Some((tid, start, window)) = asked(tid, start, window) else {
                 return service::Agreed::Refused(Refusal::NoSuchWindow);
             };
-            let station = MacInterface::Station;
-            hal.program_rx_block_ack_entry(entry, station, sender, tid, start, window);
+            // MEASURE: by the port's own write.
+            let _ = window;
+            let made = IndividualAddress::new(Eui48::new(sender))
+                .zip(Tid::new(tid.to_u8()).and_then(SupportedTid::<Caps>::new))
+                .zip(SequenceNumber::new(start.to_u16()));
+            let Some(((peer, tid), start)) = made else {
+                return service::Agreed::Refused(Refusal::NoSuchWindow);
+            };
+            let agreement =
+                SupportedBlockAck::<Caps>::new(peer, tid, start, WindowWithin::<64>::WHOLE);
+            writes::add_agreement(
+                &mut hal,
+                VifRole::Station,
+                AgreementAt::at(entry),
+                &agreement,
+            );
         }
         service::Agreement::OpenAsAccessPoint {
             address,
@@ -1039,8 +1067,10 @@ fn agreement(
         service::Agreement::Close { .. } => {}
     }
     let held = hal.rx_block_ack_entry_snapshot(entry);
-    if matches!(request, service::Agreement::Close { .. }) {
-        hal.delete_rx_block_ack_entry(entry);
+    if matches!(request, service::Agreement::Close { .. })
+        && let Some(tid) = Tid::new(held.tid.to_u8())
+    {
+        writes::end_agreement(&mut hal, VifRole::Station, AgreementAt::at(entry), tid);
     }
     service::Agreed::Entry(service::AgreementEntry {
         live: if held.enabled {

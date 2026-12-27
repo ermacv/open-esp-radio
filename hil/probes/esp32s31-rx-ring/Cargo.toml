@@ -57,6 +57,7 @@ oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../soc/espr
 oer-ip-espressif-wifi-mac-receive-order = { path = "../../../ip/espressif/wifi-mac/receive-order" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../protocols/ieee80211/contracts/lower-mac" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-radio-regulatory = { path = "../../../protocols/radio/regulatory" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-radio-pair = { path = "../../services/radio-pair" }

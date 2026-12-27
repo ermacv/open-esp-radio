@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    rx_block_ack_agreement_update, rx_block_ack_entry_bitmap_high_load,
-    rx_block_ack_entry_bitmap_low_load, rx_block_ack_entry_control, rx_block_ack_entry_peer_head,
+    he_buffer_status_control as status, rx_block_ack_agreement_update,
+    rx_block_ack_entry_bitmap_high_load, rx_block_ack_entry_bitmap_low_load,
+    rx_block_ack_entry_control, rx_block_ack_entry_peer_head,
     rx_block_ack_entry_peer_tail_and_policy, rx_block_ack_entry_start_sequence_load,
 };
 use oer_portable_machine_model::{Access, Direction, JournalLog, Width, offset};
@@ -27,6 +28,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::rates::Minted;
+use super::rx_agreement_added::counts;
 use super::{Devices, Made, Pair, Start, Step, Structures};
 
 /// The agreement of TID 5 in the first entry, moved to begin at 0x123.
@@ -74,6 +76,7 @@ pub const PAIR: Pair<Moved> = Pair {
     differences: &[
         "the agreement is ended and added again",
         "every store follows a read of its word",
+        "the MAC does not count the TID between the two",
     ],
     expected: super::Expected::Call(expected),
 };
@@ -93,7 +96,7 @@ fn run_ours<'c>(
     let at = AgreementAt::at(Index::<1>::FIRST);
     with_mac(log, memories, |registers| {
         let mut mac = WifiMacHal::over(registers);
-        writes::end_agreement(&mut mac, VifRole::Station, at);
+        writes::end_agreement(&mut mac, VifRole::Station, at, Tid::constant::<5>());
         writes::add_agreement(&mut mac, VifRole::Station, at, &agreement);
     })
     .map_err(|error| format!("{error:?}"))?;
@@ -128,6 +131,8 @@ const WRITE: u32 = 1 << 31;
 ///    `hal_agreement_del_rx_ba` on `pin:esp32s31/libpp`.
 /// 2. **Every store follows a read of its word**, where the vendor stores the control word and the
 ///    bitmaps whole. A read of these changes nothing. SOURCE: the same.
+/// 3. **The MAC does not count the TID between the two**, as at the end of an agreement and at the
+///    addition of one (the pairs `rx-agreement-ended` and `rx-agreement-added`, with the reason).
 fn expected(vendor: &[Step]) -> Vec<Step> {
     // What the vendor's operation leaves in `offset`, or what lay there before it.
     let left = |offset: Offset| {
@@ -162,19 +167,27 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         (CONTROL, left(CONTROL)),
     ];
     let mut held = BTreeMap::new();
-    end.into_iter()
-        .chain(addition)
-        .flat_map(|(offset, value)| {
-            let before = held.insert(offset.get(), value).unwrap_or(RUNNING);
-            [(Direction::Read, before), (Direction::Write, value)].map(|(direction, value)| {
-                Step::Access(Access {
-                    region: words::REGION,
-                    offset,
-                    width: Width::Word,
-                    direction,
-                    value,
+    let mut entry = |stores: &[(Offset, u32)]| -> Vec<Step> {
+        stores
+            .iter()
+            .flat_map(|&(offset, value)| {
+                let before = held.insert(offset.get(), value).unwrap_or(RUNNING);
+                [(Direction::Read, before), (Direction::Write, value)].map(|(direction, value)| {
+                    Step::Access(Access {
+                        region: words::REGION,
+                        offset,
+                        width: Width::Word,
+                        direction,
+                        value,
+                    })
                 })
             })
-        })
-        .collect()
+            .collect()
+    };
+    let bit = status::TRIGGER_BASED_TID_5_ENABLED_MASK;
+    let mut expected = counts(RUNNING, 0, bit).to_vec();
+    expected.extend(entry(&end));
+    expected.extend(entry(&addition));
+    expected.extend(counts(RUNNING & !bit, bit, 0));
+    expected
 }

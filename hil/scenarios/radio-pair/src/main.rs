@@ -135,7 +135,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 27] = [
+const DECIDED: [Case; 28] = [
+    Case {
+        name: "tid-by-port",
+        run: he_state::tid_by_port,
+    },
     Case {
         name: "he-leave",
         run: he_state::he_leave,

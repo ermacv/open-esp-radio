@@ -270,3 +270,71 @@ pub(crate) fn he_leave(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     ended(&failed)
 }
+
+/// B: the TID's bit by the port's writes of an agreement, on an HT link, then on an HE one.
+pub(crate) fn tid_by_port(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const OTHER: u8 = 5;
+    let mut failed = Vec::new();
+    for boot in 0..2 {
+        let Addresses { sender, .. } = brought_up(cx)?;
+        for link in ["ht", "he"] {
+            let ask = match link {
+                "ht" => HeAsk::Join { bssid: sender },
+                _ => HeAsk::Install {
+                    aid: AID,
+                    bssid: sender,
+                    paddings: [2; 5],
+                },
+            };
+            let _joined = he(cx, ask)?;
+            let open = |entry, tid| Agreement::Open {
+                entry,
+                tid,
+                start: 0,
+                window: 64,
+            };
+            let trigger = trigger(Kind::MuBar, AID, sender);
+            for (at, (request, expected)) in [
+                (open(0, TID), 0x0000_2000),
+                (open(1, OTHER), 0x0004_2000),
+                (Agreement::Close { entry: 1 }, 0x0000_2000),
+                (Agreement::Close { entry: 0 }, 0),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                match cx.device(RECEIVER)?.call(request, STEP)? {
+                    Agreed::Entry(_) => {}
+                    other => return Err(Failure::Fail(format!("agreement: {other:?}"))),
+                }
+                let [_, _, _, _, _, _, word, ..] = he(cx, HeAsk::Read)?.state;
+                println!("measure {boot} {link} {request:?}: 0xdb8 {word:08x}");
+                keep(
+                    cx,
+                    RECEIVER,
+                    &format!("tid-by-port/{boot}-{link}-{at}"),
+                    &serde_json::json!({ "request": format!("{request:?}"), "word": format!("{word:08x}") }),
+                );
+                if word != expected {
+                    failed.push(format!(
+                        "{boot} {link} {at}: {word:08x}, not {expected:08x}"
+                    ));
+                }
+                // The first agreement alone runs, and none.
+                if at == 0 || at == 3 {
+                    let name = format!("{boot}-{link}-{at}-mu-bar");
+                    let answers = row(cx, &name, &trigger)?;
+                    let holds = match (link, at) {
+                        ("he", 0) => answers >= TIMES / 10 * 9,
+                        _ => answers == 0,
+                    };
+                    if !holds {
+                        failed.push(format!("{name}: {answers} answers"));
+                    }
+                }
+            }
+        }
+        stop_receiver(cx)?;
+    }
+    ended(&failed)
+}

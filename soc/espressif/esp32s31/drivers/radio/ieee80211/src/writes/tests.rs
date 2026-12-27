@@ -6,8 +6,8 @@ use super::*;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::registers::{
-    entry_peer_control, entry_peer_low, extra_softap_rx_block_ack_control, interface_control,
-    rx_block_ack_entry_control,
+    entry_peer_control, entry_peer_low, extra_softap_rx_block_ack_control,
+    he_buffer_status_control, interface_control, rx_block_ack_entry_control,
 };
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacRxAgreementIndex};
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
@@ -189,7 +189,7 @@ fn each_roles_agreements_have_their_bank() {
             let at = AgreementAt::at(at);
             let made = written(|mac| {
                 add_agreement(mac, role, at, &agreement);
-                end_agreement(mac, role, at);
+                end_agreement(mac, role, at, Tid::constant::<5>());
             });
             let offsets: Vec<usize> = made.iter().map(|(offset, _)| *offset).collect();
             let station = role == VifRole::Station;
@@ -202,6 +202,43 @@ fn each_roles_agreements_have_their_bank() {
         written(|mac| add_agreement(mac, VifRole::Station, at, &agreement))
     };
     assert_ne!(of(0), of(1), "each place has its entry");
+}
+
+/// A station's MAC counts an identifier from its agreement on until its end, another's beside it, and
+/// an access point's counts none.
+#[test]
+fn a_station_s_mac_counts_the_identifiers_of_its_agreements() {
+    let agreement = |tid| {
+        SupportedBlockAck::<ModelCaps>::new::<8>(
+            one(OTHER),
+            SupportedTid::new(tid).unwrap(),
+            SequenceNumber::new(100).unwrap(),
+            WindowWithin::WHOLE,
+        )
+    };
+    let (three, five) = (Tid::constant::<3>(), Tid::constant::<5>());
+    let place = |at| AgreementAt::at(MacRxAgreementIndex::new(at).unwrap());
+    let counts = |role| -> Vec<u32> {
+        let made = written(|mac| {
+            add_agreement(mac, role, place(0), &agreement(five));
+            add_agreement(mac, role, place(1), &agreement(three));
+            end_agreement(mac, role, place(0), five);
+            end_agreement(mac, role, place(1), three);
+        });
+        made.into_iter()
+            .filter(|(offset, _)| *offset == he_buffer_status_control::OFFSET)
+            .map(|(_, value)| value)
+            .collect()
+    };
+    let (of_three, of_five) = (
+        he_buffer_status_control::TRIGGER_BASED_TID_3_ENABLED_MASK,
+        he_buffer_status_control::TRIGGER_BASED_TID_5_ENABLED_MASK,
+    );
+    assert_eq!(
+        counts(VifRole::Station),
+        [of_five, of_five | of_three, of_three, 0]
+    );
+    assert!(counts(VifRole::AccessPoint).is_empty());
 }
 
 /// A station's group key lies under its BSSID, an access point's under the broadcast address, and
