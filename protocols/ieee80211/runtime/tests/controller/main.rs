@@ -12,6 +12,7 @@ mod both;
 mod engine;
 mod network;
 mod own;
+mod rules;
 mod scripted;
 mod stand;
 
@@ -28,6 +29,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::StaDisconnectReason;
 
 use both::OWN_ON;
 use network::{NETWORK_ON, Network, REPEATS};
+use rules::Seen;
 use stand::{Act, BEHIND_A_LINK, By, Do, Own, Pace, Plan, Shown, Told, ms, retry, shows};
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
@@ -688,13 +690,56 @@ fn every_place_over_both_comes_to_rest() {
             };
             let cuts = shows(script, &[]);
             assert!(cuts > 30);
-            for cut in (0..cuts).step_by(3) {
-                for act in [Act::Radio, Act::Stops] {
+            for cut in (0..cuts).step_by(5) {
+                for act in [Act::Radio, Act::Stops, Act::MoveFails] {
                     let _: usize = shows(&whole, &[(cut, act)]);
                 }
             }
         }
     }
+}
+
+/// A move of the radio that fails, or does not begin, in every place of a turn, while a station joins and while
+/// it goes away for a scan: the rules of the lanes hold ([`rules`]), and the link that is wanted stands again.
+#[test]
+fn every_move_that_comes_to_nothing_comes_to_rest() {
+    let script: &[Do] = &[Do::Connect, Do::Scan];
+    let mut seen = Seen::default();
+    for (by, acts) in [
+        (By::Script, &[Act::MoveFails, Act::MoveStays][..]),
+        (By::Engine, &[Act::MoveFails]),
+    ] {
+        for network in [Network::Open, Network::Wpa2] {
+            for pace in PACES {
+                let shows = |cuts: &[(usize, Act)]| {
+                    let shown = shows(&Plan {
+                        by,
+                        script,
+                        policy: &ENOUGH,
+                        cuts,
+                        pace,
+                        network,
+                        spacing: Duration::ZERO,
+                        late: Duration::ZERO,
+                    });
+                    assert!(shown.linked && shown.on, "{by:?} {cuts:?} {:?}", shown.told);
+                    shown
+                };
+                for cut in 0..shows(&[]).cuts {
+                    for act in acts {
+                        let more = shows(&[(cut, *act)]).seen;
+                        seen.leaves += more.leaves;
+                        seen.stayed += more.stayed;
+                        seen.lost += more.lost;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        seen.leaves > 0 && seen.stayed > 0 && seen.lost > 0,
+        "{seen:?}"
+    );
 }
 
 /// The same with every second place.

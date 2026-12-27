@@ -69,6 +69,7 @@ use crate::both::{
 };
 use crate::engine::{MSDU, Nobody, PASSES, Parties, Up, Woken};
 use crate::network::{Air, Network};
+use crate::rules::{Asks, EndOf};
 use crate::stand::{
     Act, Do, Installation, Level, Log, Pace, Plan, Pools, PortOn, Scripted, Shown, Stands, Told,
     UNITS, WINDOW, leaked, ms, plays, port_on,
@@ -121,6 +122,12 @@ impl<'r, 'id, 'b, 'c, 'q, T, P> Scripted<'id, Alone<'r, 'id, 'b, 'c, 'q>, T>
     }
     fn names(_: &mut Controller<'_, 'id, Alone<'r, 'id, 'b, 'c, 'q>, T>, _: bool, _: Network) {
         panic!("no station is there");
+    }
+    fn asks(_: &<Alone<'r, 'id, 'b, 'c, 'q> as Roles<'id>>::Order) -> Asks {
+        Asks::Another
+    }
+    fn ends(_: &<Alone<'r, 'id, 'b, 'c, 'q> as Roles<'id>>::Ended) -> EndOf {
+        EndOf::Another
     }
 }
 
@@ -378,7 +385,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         access_point: &mut access_point_up,
                                         units: &mut units_up,
                                     };
-                                    let (at, runs) = plays(
+                                    let (at, runs, seen) = plays(
                                         &mut controller,
                                         &mut lanes,
                                         &mut application,
@@ -390,6 +397,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         told: application.log.told,
                                         at: application.log.at,
                                         runs,
+                                        seen,
                                         cuts: at,
                                         linked: stands.linked,
                                         on: stands.on,

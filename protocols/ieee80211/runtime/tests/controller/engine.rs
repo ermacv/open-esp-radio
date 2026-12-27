@@ -367,8 +367,10 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
 impl Level for Passes<'_, '_, '_, '_, '_, '_, '_> {
     /// A pass takes what lies in both lanes.
     fn acts(&mut self, act: Act) {
-        if act == Act::Stops {
-            self.port.raise(Anomaly::MacFatal);
+        match act {
+            Act::Stops => self.port.raise(Anomaly::MacFatal),
+            Act::MoveFails => self.port.fail_retune(),
+            Act::Radio | Act::Station | Act::MoveStays => {}
         }
         self.acted |= self.pass();
     }

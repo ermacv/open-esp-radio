@@ -6,7 +6,7 @@ use std::vec::Vec;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, FrameRoom, FrontLength, RxHead, RxMeta, StartFailure, VifRole,
+    Channel, FrameRoom, FrontLength, RetuneCause, RxHead, RxMeta, StartFailure, VifRole,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyRooms, EndWord, FrameEnd, FrameKeys, FrameOf, Readers, StationWord, Then, Unsent,
@@ -16,7 +16,7 @@ use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_installation::keeper::{
     NotMoved, NotStarted, RadioAnswer, RadioEndWord, RadioWord,
 };
-use oer_protocols_ieee80211_core_installation::mover::Move;
+use oer_protocols_ieee80211_core_installation::mover::{Move, NotBegun};
 use oer_protocols_ieee80211_core_roles_sta::machine::STA_FRAME_CAPACITY;
 use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_testing_model::ModelMeta;
@@ -58,12 +58,21 @@ impl Radio for ByScript {
             lent: true,
             linked: false,
             fails: false,
+            move_ends: MoveEnds::There,
             woke: false,
             opened: 0,
         };
         let shown = body(&mut level, Block(std::vec![0; STA_FRAME_CAPACITY]));
         (shown, level.side)
     }
+}
+
+/// What comes of the next move.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MoveEnds {
+    There,
+    Fails,
+    Stays,
 }
 
 struct Scripted<'p, 'r, 's, 'u> {
@@ -77,6 +86,7 @@ struct Scripted<'p, 'r, 's, 'u> {
     linked: bool,
     /// The next start fails.
     fails: bool,
+    move_ends: MoveEnds,
     /// It gave something between two reads, for which the controller is to be woken.
     woke: bool,
     /// How many handshakes were over with a delivered Message 4: each made a link, which stands as that
@@ -89,6 +99,14 @@ impl Level for Scripted<'_, '_, '_, '_> {
         self.woke |= match act {
             Act::Radio => self.takes_radio(),
             Act::Station => self.takes_station(),
+            Act::MoveFails => {
+                self.move_ends = MoveEnds::Fails;
+                false
+            }
+            Act::MoveStays => {
+                self.move_ends = MoveEnds::Stays;
+                false
+            }
             Act::Stops => {
                 let runs = self.on.is_some();
                 if runs {
@@ -174,6 +192,15 @@ impl Scripted<'_, '_, '_, '_> {
                 }
             }
             RadioWord::Move(_) if self.on.is_none() => RadioAnswer::NotMoved(NotMoved::NoRun),
+            RadioWord::Move(_) if self.move_ends != MoveEnds::There => RadioAnswer::NotMoved(
+                match core::mem::replace(&mut self.move_ends, MoveEnds::There) {
+                    MoveEnds::Fails => {
+                        self.over();
+                        NotMoved::Failed(Unreached::RetuneFailed(RetuneCause::Channel))
+                    }
+                    MoveEnds::There | MoveEnds::Stays => NotMoved::Stays(NotBegun::Late),
+                },
+            ),
             RadioWord::Move(Move::Home { to, .. }) => {
                 self.on = Some(to.channel());
                 RadioAnswer::Moved { next_beacon: None }

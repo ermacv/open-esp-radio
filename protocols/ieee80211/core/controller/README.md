@@ -25,6 +25,9 @@ tickets, so none is asked before the end of the last one was read.
 | halt | | nobody wants a role, and no command of a role's is out |
 | release | with the network's stop | the application shuts down, and the port has the block of every role's frames again |
 
+A run is asked for either role once both ended the last one: a network whose stop is on its way holds the station's
+next attempt up, for that stop's end would be the new run's.
+
 **The end of a run is acted on last** (`Controller::ends_read`): what a role's command achieved in a run was given before
 that run's end. The arbiter ends the run, each machine is finished, tells what it owes of it and gives its permits, and begins anew
 by them.

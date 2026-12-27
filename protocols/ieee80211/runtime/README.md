@@ -71,6 +71,10 @@ reference model. A script shows the same over both. A
 station and an access point together (`both.rs`) run over the second level alone, whose engine is that of both, and so does an access point alone (`own.rs`); the
 level of the two is written once (`passes.rs`), and clients of our own network speak to it.
 
+**What may be asked when is held at the lanes** (`rules.rs`), over every level, script and order of these tests: a run, a halt and a
+release only with every command of a role's ended, one move at a time, a linked station's only once its access point heard that
+it leaves, and its word that it is back behind every end of that move.
+
 Its other tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
