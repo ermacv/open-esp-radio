@@ -278,7 +278,7 @@ impl Laid {
 
     /// Compare every buffer's bytes with the copy, which takes what changed: a
     /// change is counted once. A frame `kept` was rewritten by the probe:
-    /// its Retry bit (Frame Control's second octet, IEEE 802.11-2020
+    /// its Retry bit (Frame Control's second octet, IEEE 802.11-2024
     /// 9.2.4.1.6) is no change. The book has each buffer's room: the
     /// probe lends none past one call.
     fn compare(&mut self, book: &TxBook, frame: u16, kept: Keep, into: &mut Changes) {
@@ -699,7 +699,7 @@ fn end<K>(outcome: SingleOutcome<K, NoDenial>) -> service::FrameEnd {
     }
 }
 
-/// A frame's three addresses (IEEE 802.11-2020 9.3.2.1): Address 1 the
+/// A frame's three addresses (IEEE 802.11-2024 9.3.2.1): Address 1 the
 /// receiver (the peer, or a group address), Address 2 the transmitter,
 /// Address 3 the BSSID (the peer).
 #[derive(Clone, Copy)]
@@ -719,12 +719,12 @@ pub(super) struct Data {
     pub(super) rate: Rate,
 }
 
-/// The CCMP header's octets (IEEE 802.11-2020 12.5.3.2).
+/// The CCMP header's octets (IEEE 802.11-2024 12.5.2.2).
 const CCMP_HEADER: usize = 8;
 /// The Protected Frame bit of Frame Control's second octet (9.2.4.1.9).
 const PROTECTED: u8 = 0x40;
 
-/// The non-QoS Data header of `data` (IEEE 802.11-2020 9.3.2.1): Frame
+/// The non-QoS Data header of `data` (IEEE 802.11-2024 9.3.2.1): Frame
 /// Control (type Data, subtype Data, Protected when `cipher` is CCMP),
 /// Duration, the three addresses, Sequence Control (9.2.4.4: the sender's
 /// frame number, fragment 0).
@@ -749,8 +749,8 @@ fn data_header(data: &Data, cipher: Cipher) -> [u8; 24] {
     header
 }
 
-/// The CCMP header of packet number `pn`, key 0, ExtIV (IEEE 802.11-2020
-/// 12.5.3.2, Figure 12-16).
+/// The CCMP header of packet number `pn`, key 0, ExtIV (IEEE 802.11-2024
+/// 12.5.2.2, Figure 12-15).
 fn ccmp_header(pn: u64) -> [u8; CCMP_HEADER] {
     let [p0, p1, p2, p3, p4, p5, _, _] = pn.to_le_bytes();
     [p0, p1, 0, 0x20, p2, p3, p4, p5]
@@ -1016,7 +1016,7 @@ const PROBE_SSID_LENGTH: u8 = {
 };
 
 /// The byte at `offset` of a Probe Request's filling, `extra` octets past
-/// its shortest: Vendor Specific elements (IEEE 802.11-2020 9.4.2.25,
+/// its shortest: Vendor Specific elements (IEEE 802.11-2024 9.4.2.24,
 /// element ID 221) of at most 255 octets each, none of one octet, their
 /// bodies each byte its offset's low byte, but the first element's first
 /// two: the sender's frame number `sequence`.
@@ -1050,7 +1050,7 @@ fn filling(offset: usize, extra: usize, sequence: u16) -> u8 {
 /// shortest ([`PROBE_LENGTH`]), `sequence` in its Sequence Control and its
 /// filling ([`service::MARK_AT`]). It solicits no response.
 ///
-/// IEEE 802.11-2020 9.3.3.9: Frame Control (type Management, subtype
+/// IEEE 802.11-2024 9.3.3.9: Frame Control (type Management, subtype
 /// Probe Request), Duration, Address 1 and Address 3 the broadcast
 /// address, Address 2 the transmitter, Sequence Control; then the SSID
 /// element (9.4.2.2, element ID 0) of [`service::PROBE_SSID`], never

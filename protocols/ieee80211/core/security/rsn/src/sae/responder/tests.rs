@@ -323,7 +323,7 @@ fn an_exchange_authenticates_a_station_of_either_method_and_asks_the_same_of_eve
 
 /// The published exchange, whose random numbers and Commits are given.
 ///
-/// SOURCE: IEEE Std 802.11-2020, Annex J.10, as hostap's `sae_tests` carries
+/// SOURCE: IEEE Std 802.11-2024, Annex J.10, as hostap's `sae_tests` carries
 /// it.
 #[test]
 fn the_annex_s_exchange_gives_its_commit_and_its_keys() {

@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PpduBandwidth, SpatialStreams,
 };
 
-/// TXTIME by hand, IEEE Std 802.11-2020 15.4.3 and 17.4.3: DSSS long
+/// TXTIME by hand, IEEE Std 802.11-2024 15.4.3 and 17.4.3: DSSS long
 /// preamble 192 us and 8 us an octet at 1 Mb/s; 6 Mb/s OFDM 20 us preamble,
 /// 4 us symbols of 24 bits after 16 SERVICE and 6 tail bits, 6 us signal
 /// extension at 2.4 GHz.

@@ -3,7 +3,7 @@
 //! chains that end or miss, and the client sleeps, polls, wakes and leaves.
 //!
 //! What a poll may bring is kept here apart from the engine, by the words of IEEE Std
-//! 802.11-2020, 11.2.3.6:
+//! 802.11-2024, 11.2.3.6:
 //!
 //! - `Z1`: a chain to a client that sleeps answers an open poll;
 //! - `Z2`: a poll brings one MSDU, in a PPDU of its own, again after a miss and no other;

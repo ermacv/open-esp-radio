@@ -255,7 +255,7 @@ impl OwnAddresses {
     /// `None`: nobody's.
     ///
     /// - Data goes by its direction, from the DS to a station and to the DS to an access
-    ///   point (IEEE Std 802.11-2020, 9.2.4.1.4), so what a device that is our access point
+    ///   point (IEEE Std 802.11-2024, 9.2.4.1.4), so what a device that is our access point
     ///   and our client at once sends is told apart.
     /// - A management frame to a group is of the BSS its Address 3 names (9.3.3.1), and
     ///   speaks to the stations else. A Beacon speaks to stations whatever BSS it is of. A
@@ -455,7 +455,7 @@ where
             }
         };
         let data = header.control.is_data();
-        // A data frame to an access point is To DS (IEEE Std 802.11-2020,
+        // A data frame to an access point is To DS (IEEE Std 802.11-2024,
         // 9.2.4.1.4); a management frame has neither bit.
         if header.receiver != own || header.control.ds() != u16::from(data) {
             return None;
@@ -467,7 +467,7 @@ where
         };
         linked.kept.heard = now;
         // It holds from the end of a frame exchange on: not while more
-        // fragments follow (IEEE Std 802.11-2020, 11.2.3.2). In a management
+        // fragments follow (IEEE Std 802.11-2024, 11.2.3.2). In a management
         // frame to an access point that its sender is not associated with the
         // bit is reserved (9.2.4.1.7), and who asks to join says that it is not.
         if header.control.more_fragments() || asks_to_join(header.control.fields()) {

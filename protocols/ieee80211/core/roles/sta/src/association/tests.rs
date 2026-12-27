@@ -410,7 +410,7 @@ mod associated_peer {
     }
 
     /// The HE Capabilities element with Nominal Packet Padding code 3, the
-    /// reserved one (IEEE Std 802.11ax-2021, 9.4.2.248.3): element byte 18,
+    /// reserved one (IEEE Std 802.11-2024, 9.4.2.247.3): element byte 18,
     /// bits 7:6, without PPE Thresholds.
     fn reserved_padding_capability() -> [u8; 24] {
         let mut capability = HE20_MCS9_CAPABILITY;

@@ -16,7 +16,7 @@ pub struct FrameControl(FrameControlFields);
 
 /// The Protected Frame subfield of a Frame Control field: the frame body
 /// is encapsulated by a cryptographic protocol, or not (IEEE Std
-/// 802.11-2020, 9.2.4.1.9).
+/// 802.11-2024, 9.2.4.1.9).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FrameProtection {
     Protected,
@@ -25,7 +25,7 @@ pub enum FrameProtection {
 
 /// The Retry subfield of a Frame Control field: the frame is a
 /// retransmission of an earlier frame, or its first transmission (IEEE Std
-/// 802.11-2020, 9.2.4.1.6).
+/// 802.11-2024, 9.2.4.1.6).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Retry {
     First,
@@ -160,7 +160,7 @@ impl FrameControl {
 /// Extension, a reserved control subtype or an extension frame) is refused
 /// as such, never read as Address 1 alone.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format, Figure 9-2),
+/// SOURCE: IEEE Std 802.11-2024, 9.2.3 (General frame format, Figure 9-2),
 /// 9.3.2.1 (Data frame format: Address 4 with To DS and From DS set), 9.3.3.1
 /// (Management frame format) and 9.3.1 (Control frames).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -347,11 +347,11 @@ pub enum ControlLayout {
 
 /// The addresses a control frame of `subtype` carries.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.1 (Control frames): RTS, PS-Poll,
+/// SOURCE: IEEE Std 802.11-2024, 9.3.1 (Control frames): RTS, PS-Poll,
 /// CF-End, BlockAckReq, BlockAck, VHT NDP Announcement and Beamforming
 /// Report Poll carry RA and TA; CTS and Ack carry RA alone; Control Wrapper
 /// carries Address 1, then the carried frame's fields. IEEE Std
-/// 802.11ax-2021, 9.3.1 (Trigger frame format): RA and TA. TACK and the
+/// 802.11-2024, 9.3.1 (Trigger frame format): RA and TA. TACK and the
 /// Control Frame Extension subtypes are not interpreted here.
 pub const fn control_layout(subtype: ControlSubtype) -> ControlLayout {
     match subtype {
@@ -376,7 +376,7 @@ pub const fn control_layout(subtype: ControlSubtype) -> ControlLayout {
 /// To DS and From DS of a data frame, with Address 4 exactly when both
 /// are set.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.4 (To DS and From DS subfields,
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.4 (To DS and From DS subfields,
 /// Table 9-3) and 9.3.2.1 (Data frame format: Address 4).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DataDirection {
@@ -394,7 +394,7 @@ pub enum DataDirection {
 /// type decides it. The Frame Control bits it decides are not stored
 /// beside it: [`MacHeader::control`] derives them from the variant.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.3 (General frame format), 9.3.2.1
+/// SOURCE: IEEE Std 802.11-2024, 9.2.3 (General frame format), 9.3.2.1
 /// (Data frame format) and 9.3.3.1 (Management frame format); the Order
 /// bit, 9.2.4.1.10: an HT Control field in a QoS data or management frame,
 /// the StrictlyOrdered service class in a non-QoS data frame.
@@ -531,8 +531,8 @@ impl<'a> DecodedHeader<'a> {
 }
 
 /// The Ack Policy a lower-MAC frame writes into its QoS Control field.
-/// SOURCE: IEEE Std 802.11-2020, 9.2.4.5.4 (Ack Policy subfield), Table
-/// 9-11: Normal Ack or Implicit BAR is 0, No Ack is 1.
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.5.4 (Ack Policy subfield), Table
+/// 9-13: Normal Ack or Implicit BAR is 0, No Ack is 1.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QosAckPolicy {
     /// The addressed receiver acknowledges this frame.
@@ -570,7 +570,7 @@ impl QosControl {
 }
 
 /// The octets of a data or management header: at most those of a QoS Data header of four
-/// addresses with its HT Control (IEEE Std 802.11-2020, 9.2.3).
+/// addresses with its HT Control (IEEE Std 802.11-2024, 9.2.3).
 pub type MacHeaderLength = Length<36>;
 
 /// A data or management MAC header. Its layout ([`HeaderLayout`]) is a
@@ -578,7 +578,7 @@ pub type MacHeaderLength = Length<36>;
 /// are derived from it, so a header whose Frame Control disagrees with its
 /// fields cannot be built.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.1
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.1 (Data frame format) and 9.3.3.1
 /// (Management frame format): Frame Control, Duration/ID, Address 1 to
 /// Address 3, Sequence Control, Address 4, QoS Control and HT Control in
 /// transmission order.
@@ -805,7 +805,7 @@ impl MacHeader {
         }
     }
 
-    /// The header's octets in transmission order (IEEE Std 802.11-2020,
+    /// The header's octets in transmission order (IEEE Std 802.11-2024,
     /// 9.2.3: Frame Control, Duration/ID, Address 1 to 3, Sequence Control,
     /// Address 4, QoS Control, HT Control), [`Self::header_len`] of them.
     pub fn octets(&self) -> impl Iterator<Item = u8> + use<> {
@@ -844,7 +844,7 @@ impl MacHeader {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1 (Frame Control field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1 (Frame Control field).
     pub struct FrameControlFields[2] (little) {
         pub version, with_version: u8 = 0..2;
         pub kind, with_kind: (FrameType) = 2..4;
@@ -855,22 +855,22 @@ oer_portable_values_wire::bitfield! {
         pub type_and_subtype, with_type_and_subtype: u8 = 2..8, view;
         /// Type bit B3: set in a data (10) or extension (11) frame, clear
         /// in a management (00) or control (01) one.
-        /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3 (Type and Subtype
+        /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3 (Type and Subtype
         /// subfields).
         pub type_data, with_type_data: bool = 3..4, view;
         /// Data subtype bit B6: the frame carries no Frame Body (Null and
         /// CF-only subtypes).
-        /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3 (Type and Subtype
+        /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3 (Type and Subtype
         /// subfields).
         pub no_data, with_no_data: bool = 6..7, view;
         /// Data subtype bits B4 and B5: CF-Ack and CF-Poll.
-        /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3 (Type and Subtype
+        /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3 (Type and Subtype
         /// subfields).
         pub cf_ack, with_cf_ack: bool = 4..5, view;
         pub cf_poll, with_cf_poll: bool = 5..6, view;
         pub qos, with_qos: bool = 7..8, view;
         pub ds, with_ds: u16 = 8..10;
-        /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.4 (To DS and From DS
+        /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.4 (To DS and From DS
         /// subfields).
         pub to_ds_bit, with_to_ds_bit: bool = 8..9, view;
         pub from_ds_bit, with_from_ds_bit: bool = 9..10, view;
@@ -885,8 +885,8 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// The Duration/ID field: a duration in microseconds, or, in a PS-Poll,
     /// the AID; its meaning is the frame's.
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.2 (Duration/ID field, Table
-    /// 9-2).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.2 (Duration/ID field, Table
+    /// 9-9).
     pub struct DurationId[2] (little) {
         micros, with_micros: (u16) = 0..15;
         identifier, with_identifier: bool = 15..16;
@@ -911,7 +911,7 @@ impl DurationId {
 
 /// For how long a frame reserves the medium behind itself: 0 to 32 767 microseconds.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.4.2 (Duration/ID field, Table 9-2).
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.2 (Duration/ID field, Table 9-9).
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Reservation(U16<15>);
 
@@ -936,7 +936,7 @@ impl Reservation {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.5 (QoS Control field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.5 (QoS Control field).
     pub struct QosControl[2] (little) {
         pub tid, with_tid: (Tid) = 0..4;
         pub eosp, with_eosp: bool = 4..5;
@@ -946,7 +946,7 @@ oer_portable_values_wire::bitfield! {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.2.4.6 (HT Control field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.6 (HT Control field).
     pub struct HtControl[4] (little) {
         pub vht, with_vht: bool = 0..1;
         pub he, with_he: bool = 1..2;
@@ -955,13 +955,13 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3 (Type and Subtype subfields).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3 (Type and Subtype subfields).
     pub enum FrameType: u8 [2] { Management = 0, Control = 1, Data = 2, Extension = 3 }
 }
 
 oer_portable_values_wire::bitfield! {
     /// The subtype of a management frame.
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Valid type and
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1 (Valid type and
     /// subtype combinations, type 00).
     pub enum ManagementSubtype: u8 {
         AssociationRequest = 0,
@@ -983,9 +983,8 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// The subtype of a control frame.
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Valid type and
-    /// subtype combinations, type 01); IEEE Std 802.11ax-2021 Table 9-1
-    /// (Trigger, TACK).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1 (Valid type and
+    /// subtype combinations, type 01).
     pub enum ControlSubtype: u8 {
         Trigger = 2,
         Tack = 3,
@@ -1006,7 +1005,7 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// The subtype of a data frame.
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.1.3, Table 9-1 (Valid type and
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1 (Valid type and
     /// subtype combinations, type 10).
     pub enum DataSubtype: u8 {
         Data = 0,
@@ -1068,7 +1067,7 @@ impl FrameControlFields {
 
 /// Offset of the Sequence Control field in a data or management MAC header.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format) and 9.3.3.1
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.1 (Data frame format) and 9.3.3.1
 /// (Management frame format): Sequence Control follows Frame Control,
 /// Duration and Addresses 1 to 3.
 pub const SEQUENCE_CONTROL_OFFSET: usize = 22;
@@ -1100,7 +1099,7 @@ pub fn set_retry_bit(field: &mut [u8; 2]) {
 }
 
 /// Give an encoded MPDU that has a Sequence Control field, whole and unfragmented, the number
-/// `sequence` (IEEE Std 802.11-2020, 9.2.3 and 9.2.4.4). A shorter one stays as it is.
+/// `sequence` (IEEE Std 802.11-2024, 9.2.3 and 9.2.4.4). A shorter one stays as it is.
 pub fn set_sequence_number(mpdu: &mut [u8], sequence: crate::sequence::SequenceNumber) {
     /// Frame Control, Duration and three addresses.
     const BEFORE: usize = 2 + 2 + 3 * 6;
@@ -1112,7 +1111,7 @@ pub fn set_sequence_number(mpdu: &mut [u8], sequence: crate::sequence::SequenceN
 }
 
 /// Say in an MPDU's encoded Frame Control `field` whether more waits for its receiver,
-/// preserving its other bits (IEEE Std 802.11-2020, 9.2.4.1.8).
+/// preserving its other bits (IEEE Std 802.11-2024, 9.2.4.1.8).
 pub fn set_more_data(field: &mut [u8; 2], more: BufferedTraffic) {
     *field = FrameControlFields::from_bytes(*field)
         .with_more_data(more == BufferedTraffic::Buffered)

@@ -17,9 +17,9 @@
 /// one frame of each case a round: the order's tests run over them.
 pub const ROUNDS: u32 = 6_000;
 /// The QoS Data header: Frame Control, Duration, three addresses, Sequence
-/// Control, QoS Control (IEEE 802.11-2020 9.3.2.1).
+/// Control, QoS Control (IEEE 802.11-2024 9.3.2.1).
 pub const QOS_HEADER: usize = 26;
-/// A-MSDU subframe header: DA, SA, Length (IEEE 802.11-2020 9.3.2.2.2).
+/// A-MSDU subframe header: DA, SA, Length (IEEE 802.11-2024 9.3.2.2.2).
 const SUBFRAME_HEADER: usize = 14;
 /// The provenance series' counter period and its first place, after the
 /// 24-octet header and the LLC/SNAP.
@@ -240,7 +240,7 @@ pub fn byte(case: Case, sender: [u8; 6], receiver: [u8; 6], counter: u32, offset
 /// the same pairwise key installed through the HAL.
 pub const CCMP_HEADER: usize = 8;
 pub const CCMP_MIC: usize = 8;
-/// Frame Control's Protected Frame flag (IEEE 802.11-2020 9.2.4.1.9).
+/// Frame Control's Protected Frame flag (IEEE 802.11-2024 9.2.4.1.9).
 pub const PROTECTED: u8 = 0x40;
 /// The cell's temporal key, shared by both probes; a probe's own constant,
 /// protecting nothing. The chip build's sealing reads it.
@@ -280,7 +280,7 @@ pub fn protected_byte(
             0 => at(&pn, 0),
             1 => at(&pn, 1),
             2 => 0,
-            // ExtIV set, key ID 0 (IEEE 802.11-2020 12.5.3.2).
+            // ExtIV set, key ID 0 (IEEE 802.11-2024 12.5.2.2).
             3 => 0x20,
             inner @ 4..8 => at(&pn, inner - 2),
             _ if offset < QOS_HEADER + CCMP_HEADER + case.length() - QOS_HEADER => {

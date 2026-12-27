@@ -31,7 +31,7 @@ crate::bitfield! {
 
 #[test]
 fn sequence_control_round_trip_and_rejection_preserve_fragment() {
-    // SOURCE: IEEE Std 802.11-2020, 9.2.4.4 (Sequence Control field).
+    // SOURCE: IEEE Std 802.11-2024, 9.2.4.4 (Sequence Control field).
     let original = Little::from_bytes([0x5d, 0xa3]);
     assert_eq!(original.sequence(), 0xa35);
     assert_eq!(original.fragment(), 13);

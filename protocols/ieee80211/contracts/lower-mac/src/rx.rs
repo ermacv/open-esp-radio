@@ -112,7 +112,7 @@ pub trait SignalMetadata: RxMetadata {
     fn link_metric(&self) -> LinkMetric;
 }
 
-/// How a received MPDU was carried in its PPDU (IEEE Std 802.11-2020, 10.12,
+/// How a received MPDU was carried in its PPDU (IEEE Std 802.11-2024, 10.12,
 /// A-MPDU operation). One state: an S-MPDU is carried in an A-MPDU too.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Aggregation {

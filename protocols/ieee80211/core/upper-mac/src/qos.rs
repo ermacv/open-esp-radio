@@ -12,7 +12,7 @@ use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 /// whose ACM subfield is set is unavailable to its QoS data, which takes the
 /// next lower available category.
 ///
-/// SOURCE: IEEE Std 802.11-2020, EDCA admission control: the ACM subfield of
+/// SOURCE: IEEE Std 802.11-2024, EDCA admission control: the ACM subfield of
 /// an access category's AC Parameter Record; WMM Specification, admission
 /// control (an unadmitted station uses a lower access category).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

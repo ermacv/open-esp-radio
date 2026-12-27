@@ -15,7 +15,7 @@
 //! `components/wpa_supplicant/src/common/sae.c` and `dragonfly.c`,
 //! `components/wpa_supplicant/esp_supplicant/src/esp_wpa3.c`; the pinned
 //! `libnet80211.a[ieee80211_ioctl.o]::map_wifi_config_sae_pwe_to_supp`;
-//! IEEE Std 802.11-2020 12.4 and Annex J.10.
+//! IEEE Std 802.11-2024 12.4 and Annex J.10.
 
 use hmac::Mac;
 use oer_protocols_ieee802_wire::Eui48;
@@ -201,7 +201,7 @@ fn hkdf_expand<const N: usize>(prk: &[u8; 32], info: &[u8], output: &mut [u8; N]
     previous.zeroize();
 }
 
-/// The key confirmation key of SAE (IEEE Std 802.11-2020, 12.4.5.4): the
+/// The key confirmation key of SAE (IEEE Std 802.11-2024, 12.4.5.4): the
 /// key of the Confirm field alone.
 #[derive(Zeroize, ZeroizeOnDrop)]
 struct SaeKck([u8; SAE_KEY_LEN]);
@@ -215,7 +215,7 @@ impl KeyseedSalt {
     /// rejected before this one, the octets of its Rejected Groups element.
     /// With none, and under hunting and pecking, which names none, zeros.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.4.5.4 (the salt is the concatenation
+    /// SOURCE: IEEE Std 802.11-2024, 12.4.5.4 (the salt is the concatenation
     /// of the rejected groups lists, or zeros without them); ESP-IDF
     /// `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d`
     /// `components/wpa_supplicant/src/common/sae.c` (`sae_derive_keys`).

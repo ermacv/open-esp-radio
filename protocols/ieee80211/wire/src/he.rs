@@ -214,7 +214,7 @@ fn configuration_record(user_count: u8, encoding: u8) -> Option<&'static [u8; 8]
 
 /// The SIG-B Compression field of an HE MU PPDU's HE-SIG-A: a full-band
 /// MU-MIMO PPDU whose HE-SIG-B has no Common field, or not (IEEE Std
-/// 802.11ax-2021, 27.3.11.7, Table 27-20).
+/// 802.11-2024, 27.3.11.7, Table 27-21).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SigBCompression {
     Compressed,
@@ -500,7 +500,7 @@ impl He20MuSigBRuAllocation {
 pub const HE20_MU_SIG_B_COMMON_BITS: u16 = 18;
 /// Number of bits in one HE-SIG-B user field.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8.4, Table 27-28 and Table 27-29
+/// SOURCE: IEEE Std 802.11-2024, 27.3.11.8.4, Table 27-29 and Table 27-30
 /// (User field format: B0 to B20).
 pub const HE_MU_SIG_B_USER_BITS: u16 = 21;
 /// Number of bits occupied by a complete pair of user fields and its
@@ -659,7 +659,7 @@ impl HeCapabilities {
 }
 
 /// The color of an HE BSS: the six-bit BSS Color subfield of the HE
-/// Operation element (IEEE Std 802.11ax-2021, 9.4.2.249).
+/// Operation element (IEEE Std 802.11-2024, 9.4.2.248).
 ///
 /// ```compile_fail,E0423
 /// # use oer_protocols_ieee80211_wire::he::BssColor;
@@ -698,7 +698,7 @@ impl BssColor {
 }
 
 /// The Max Co-Hosted BSSID Indicator of a co-hosted BSS: the BSS shares
-/// its medium with up to 2^n BSSIDs (IEEE Std 802.11ax-2021, 9.4.2.249).
+/// its medium with up to 2^n BSSIDs (IEEE Std 802.11-2024, 9.4.2.248).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MaxCoHostedBssidIndicator(u8);
 
@@ -760,7 +760,7 @@ pub struct HePeerState {
     pub capability_prefix: [u8; HE_CAPABILITIES_IE_MIN_LEN],
     /// The packet padding the peer asks for of each constellation: its Nominal Packet Padding, or
     /// with PPE Thresholds present those of the 242-tone RU, the RU of a
-    /// 20 MHz PPDU (IEEE Std 802.11ax-2021, 9.4.2.248.5).
+    /// 20 MHz PPDU (IEEE Std 802.11-2024, 9.4.2.247.5).
     pub packet_padding: HePacketPaddings,
     pub operation: HeOperationFields,
     /// The HE Operation's Max Co-Hosted BSSID Indicator, present exactly
@@ -831,7 +831,7 @@ pub struct HeLocalCapabilities {
 /// field, as far as a 24-octet element carries it: the widths up to 80 MHz,
 /// whose HE-MCS maps are the element's only ones.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3 (HE PHY Capabilities
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.3 (HE PHY Capabilities
 /// Information field, Supported Channel Width Set: B0 40 MHz in the
 /// 2.4 GHz band, B1 40 and 80 MHz in the 5 and 6 GHz bands; B2 and B3 name
 /// 160 MHz and 80+80 MHz, whose maps this element does not hold); clause
@@ -864,7 +864,7 @@ impl TxopRtsSaid {
 }
 
 /// Finite HE TXOP Duration RTS Threshold in the element's native 32-µs
-/// units (IEEE Std 802.11ax-2021, 9.4.2.249, HE Operation Parameters).
+/// units (IEEE Std 802.11-2024, 9.4.2.248, HE Operation Parameters).
 ///
 /// Two codes are no time and do not construct this type: 0, which changes nothing, and 1023, which
 /// switches the rule off ([`TxopRtsSaid`]).
@@ -938,8 +938,8 @@ impl HeChannelWidthSet {
 /// stream after the first as not supported. Without a 160 MHz or 80+80 MHz
 /// width the Supported HE-MCS And NSS Set holds only the ≤ 80 MHz maps.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.1 (HE Capabilities element
-/// format) and 9.4.2.248.4 (Supported HE-MCS And NSS Set field); clause
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.1 (HE Capabilities element
+/// format) and 9.4.2.247.4 (Supported HE-MCS And NSS Set field); clause
 /// numbers as Linux `include/linux/ieee80211-he.h` cites them, the standard's
 /// text not consulted.
 pub const fn he_capability_ie(
@@ -989,11 +989,11 @@ pub enum HeElementError {
     TooShort,
     WrongExtension,
     /// The HE Capabilities name Nominal Packet Padding code 3, which IEEE
-    /// Std 802.11ax-2021 9.4.2.248.3 reserves.
+    /// Std 802.11-2024 9.4.2.247.3 reserves.
     ReservedPacketPadding,
 }
 
-/// The packet padding a peer asks for (IEEE Std 802.11ax-2021, 9.4.2.248.3
+/// The packet padding a peer asks for (IEEE Std 802.11-2024, 9.4.2.247.3
 /// and .5): none, 8 µs or 16 µs.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum HePacketPadding {
@@ -1085,8 +1085,8 @@ impl HePacketPaddings {
 
 oer_portable_values_wire::bitfield! {
     /// The Default PE Duration subfield of the HE Operation Parameters, in
-    /// units of 4 µs; codes 5 to 7 are reserved (IEEE Std 802.11ax-2021,
-    /// 9.4.2.249).
+    /// units of 4 µs; codes 5 to 7 are reserved (IEEE Std 802.11-2024,
+    /// 9.4.2.248).
     pub enum DefaultPeDuration: u8 [3] {
         Us0 = 0,
         Us4 = 1,
@@ -1203,7 +1203,7 @@ pub fn parse_he_peer_state(
     // The optional fields after the fixed nine octets: VHT Operation
     // Information (three octets) when present, then the Max Co-Hosted
     // BSSID Indicator (one octet) of a co-hosted BSS (IEEE Std
-    // 802.11ax-2021, 9.4.2.249, clause number as Linux cites it).
+    // 802.11-2024, 9.4.2.248).
     let max_co_hosted_bssid_indicator = if fields.co_hosted_bss() {
         let mut optional = oer_portable_values_wire::Reader::new(optional);
         if fields.vht_operation_present() {
@@ -1225,7 +1225,7 @@ pub fn parse_he_peer_state(
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.2 (HE MAC Capabilities
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.2 (HE MAC Capabilities
     /// Information field), bit positions as Linux
     /// `include/linux/ieee80211-he.h` `IEEE80211_HE_MAC_CAP0`..`CAP5` names
     /// them; B24 is reserved.
@@ -1270,7 +1270,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.3 (HE PHY Capabilities
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.3 (HE PHY Capabilities
     /// Information field), bit positions as Linux
     /// `include/linux/ieee80211-he.h` `IEEE80211_HE_PHY_CAP0`..`CAP10` names
     /// them. B0 is reserved; B80 is named after Linux
@@ -1342,7 +1342,7 @@ oer_portable_values_wire::bitfield! {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.249 (HE Operation element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.248 (HE Operation element).
     pub struct HeOperationFields[6] (little) {
         pub default_pe, with_default_pe: (DefaultPeDuration) = 0..3;
         pub rts_threshold, with_rts_threshold: u16 = 4..14;
@@ -1357,7 +1357,7 @@ oer_portable_values_wire::bitfield! {
 }
 oer_portable_values_wire::bitfield! {
     /// Non-MU-MIMO HE-SIG-B User field.
-    /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field).
+    /// SOURCE: IEEE Std 802.11-2024, 27.3.11.8 (HE-SIG-B field).
     pub struct SigBNonMimoUserFields[4] (little) {
         pub station_id, with_station_id: u16 = 0..11;
         pub nsts, with_nsts: u8 = 11..14;
@@ -1369,7 +1369,7 @@ oer_portable_values_wire::bitfield! {
 }
 oer_portable_values_wire::bitfield! {
     /// MU-MIMO HE-SIG-B User field; bit 19 is reserved.
-    /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field).
+    /// SOURCE: IEEE Std 802.11-2024, 27.3.11.8 (HE-SIG-B field).
     pub struct SigBMimoUserFields[4] (little) {
         pub station_id, with_station_id: u16 = 0..11;
         pub spatial_configuration, with_spatial_configuration: u8 = 11..15;
@@ -1379,12 +1379,12 @@ oer_portable_values_wire::bitfield! {
 }
 oer_portable_values_wire::bitfield! {
     /// The Coding subfield of an HE-SIG-B user field: BCC or LDPC.
-    /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B field, Table
-    /// 27-28 and Table 27-29).
+    /// SOURCE: IEEE Std 802.11-2024, 27.3.11.8 (HE-SIG-B field, Table
+    /// 27-29 and Table 27-30).
     pub enum SigBCoding: u8 [1] { Bcc = 0, Ldpc = 1 }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4 (Supported HE-MCS And NSS Set field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.4 (Supported HE-MCS And NSS Set field).
     pub struct HeMcsMap[2] (little) {
         pub nss1, with_nss1: (u8) = 0..2;
         pub nss2, with_nss2: (u8) = 2..4;
@@ -1405,7 +1405,7 @@ impl HeMcsMap {
 oer_portable_values_wire::bitfield! {
     /// Which HE-MCS maps an HE Capabilities element has beyond those of 80 MHz: a receive and
     /// a transmit map for each of these bits of its Supported Channel Width Set.
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4, Table 9-322c.
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.4, Table 9-377.
     struct MapsBeyond80[1] (little) {
         mhz160, with_mhz160: bool = 2..3;
         mhz80_80, with_mhz80_80: bool = 3..4;
@@ -1413,12 +1413,12 @@ oer_portable_values_wire::bitfield! {
 }
 
 /// Octets of a receive and a transmit HE-MCS map together.
-/// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.4, Figure 9-788d.
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.4, Figure 9-901.
 const HE_MCS_MAPS_LEN: usize = 4;
 
 oer_portable_values_wire::bitfield! {
     /// The first thresholds of a PPE Thresholds field: those of one stream in the smallest RU.
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.4.2.248.5 (PPE Thresholds field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.5 (PPE Thresholds field).
     pub struct PpeFields[2] (little) {
         pub ru0, with_ru0: bool = 3..4;
         pub ppet16, with_ppet16: u8 = 7..10;
@@ -1428,14 +1428,14 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// RU Allocation encoding with one MU-MIMO group count.
-    /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B RU Allocation subfield).
+    /// SOURCE: IEEE Std 802.11-2024, 27.3.11.8 (HE-SIG-B RU Allocation subfield).
     pub struct SingleGroupRuAllocationCode[1] (little) {
         pub low3, with_low3: u8 = 0..3;
     }
 }
 oer_portable_values_wire::bitfield! {
     /// RU Allocation encoding with two MU-MIMO group counts.
-    /// SOURCE: IEEE Std 802.11ax-2021, 27.3.11.8 (HE-SIG-B RU Allocation subfield).
+    /// SOURCE: IEEE Std 802.11-2024, 27.3.11.8 (HE-SIG-B RU Allocation subfield).
     pub struct TwoGroupRuAllocationCode[1] (little) {
         pub first_group, with_first_group: u8 = 2..4;
         pub second_group, with_second_group: u8 = 0..2;

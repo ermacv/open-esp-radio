@@ -2,7 +2,7 @@
 //! answers a grant later. Client A sleeps from the start.
 //!
 //! - `W1`: in the window no frame of a client begins before the group's have gone (IEEE Std
-//!   802.11-2020, 11.2.3.4 and 11.2.3.6, f));
+//!   802.11-2024, 11.2.3.4 and 11.2.3.6, g));
 //! - `W2`: nor one of the station's in the group's category, where a frame of the group lies;
 //! - `W3`: in the window the station goes else: what it has waits beside no free queue, though the group's next
 //!   frame or a client's is out with the network;

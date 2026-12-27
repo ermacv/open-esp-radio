@@ -29,7 +29,7 @@ impl StationChannel {
     }
 
     /// HT, 40 MHz wide: the secondary channel below the primary on channels 5 to 13, and above
-    /// it on channels 1 to 4. IEEE Std 802.11-2020 Annex E.1 (Table E-4, operating classes 83
+    /// it on channels 1 to 4. IEEE Std 802.11-2024 Annex E.1 (Table E-4, operating classes 83
     /// and 84) allows the secondary below on primaries 5 to 13 and above on 1 to 9; the profile
     /// takes it below wherever it may.
     ///

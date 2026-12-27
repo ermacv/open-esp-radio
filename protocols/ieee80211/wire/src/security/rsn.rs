@@ -1,4 +1,4 @@
-//! RSN element wire syntax (IEEE 802.11-2020 9.4.2.24).
+//! RSN element wire syntax (IEEE 802.11-2024 9.4.2.23).
 //!
 //! [`RsnElement::parse`] validates the complete version-1 field sequence and
 //! returns borrowed views of it. It applies no suite or capability policy:
@@ -65,7 +65,7 @@ macro_rules! suite_selector {
 suite_selector! {
     /// A cipher suite selector: any octets, some of them named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.2 (Cipher suites).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.23.2 (Cipher suites).
     CipherSuite {
         /// CCMP-128.
         CCMP_128 = 4,
@@ -77,7 +77,7 @@ suite_selector! {
 suite_selector! {
     /// An AKM suite selector: any octets, some of them named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.3 (AKM suites).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.23.3 (AKM suites).
     AkmSuite {
         /// PSK with SHA-1 key derivation.
         PSK = 2,
@@ -345,7 +345,7 @@ pub const RSN_GROUP_MANAGEMENT_ELEMENT_LEN: usize = 28;
 /// The RSN element of one group data cipher, one pairwise cipher, one AKM
 /// and `capabilities`.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.1 (RSNE format: Element ID,
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.23.1 (RSNE format: Element ID,
 /// Length, Version, Group Data Cipher Suite, Pairwise Cipher Suite Count and
 /// List, AKM Suite Count and List, RSN Capabilities).
 pub const fn rsn_single_suite_element(
@@ -391,7 +391,7 @@ pub const fn rsn_single_suite_element(
 /// [`rsn_single_suite_element`] followed by an empty PMKID list and the
 /// group management cipher suite.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.1 (PMKID Count, PMKID List and
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.23.1 (PMKID Count, PMKID List and
 /// Group Management Cipher Suite follow RSN Capabilities in this order).
 pub const fn rsn_group_management_element(
     group_data_cipher: CipherSuite,
@@ -473,7 +473,7 @@ pub fn rsnx_capabilities(element: &[u8]) -> Option<RsnExtendedCapabilities> {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24 (RSN Capabilities field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.23 (RSN Capabilities field).
     pub struct RsnCapabilities[2] (little) {
         pub mfpr, with_mfpr: bool = 6..7;
         pub mfpc, with_mfpc: bool = 7..8;
@@ -486,8 +486,8 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// A two-octet little-endian field of an RSNE: the Version, a suite
     /// count or the PMKID Count.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.24.1 (RSNE: general, Figure
-    /// 9-288).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.23.1 (RSNE: general, Figure
+    /// 9-367).
     pub struct RsnField[2] (little) {
         pub value, with_value: {u16} = 0..16;
     }

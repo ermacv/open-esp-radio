@@ -1,5 +1,5 @@
-//! Channel switch announcements (IEEE Std 802.11-2020 9.4.2.18, 9.4.2.52,
-//! 9.4.2.19, 9.6.2.6 and 9.6.7.7).
+//! Channel switch announcements (IEEE Std 802.11-2024 9.4.2.17, 9.4.2.51,
+//! 9.4.2.18, 9.6.2.6 and 9.6.7.7).
 //!
 //! An access point that moves its BSS announces the move in its beacons and
 //! in an action frame: the Channel Switch Announcement element (37), or the
@@ -20,7 +20,7 @@ use crate::element::ElementId;
 
 crate::closed_code::closed_code! {
     /// Whether the BSS's stations may transmit until the switch: the
-    /// Channel Switch Mode field (IEEE Std 802.11-2020, 9.4.2.19).
+    /// Channel Switch Mode field (IEEE Std 802.11-2024, 9.4.2.17).
     #[derive(Hash)]
     pub enum ChannelSwitchMode: 8, ChannelSwitchError::Malformed => ChannelSwitchError {
         /// Stations go on transmitting until the switch.
@@ -32,7 +32,7 @@ crate::closed_code::closed_code! {
 
 crate::closed_code::closed_code! {
     /// Where a 40 MHz channel's secondary 20 MHz lies: the Secondary
-    /// Channel Offset field (IEEE Std 802.11-2020, 9.4.2.20).
+    /// Channel Offset field (IEEE Std 802.11-2024, 9.4.2.18).
     #[derive(Hash)]
     pub enum SecondaryChannelOffset: 8, ChannelSwitchError::Malformed => ChannelSwitchError {
         /// No secondary channel: 20 MHz.
@@ -46,7 +46,7 @@ oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::channel_s
     /// A global operating class: any octet, the 20 and 40 MHz classes of
     /// 2.4 and 5 GHz named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, Annex E, Table E-4 (Global operating
+    /// SOURCE: IEEE Std 802.11-2024, Annex E, Table E-4 (Global operating
     /// classes).
     OperatingClass {
         /// 2.4 GHz, 20 MHz, channels 1 to 13.
@@ -137,7 +137,7 @@ pub enum ChannelSwitchError {
 impl ChannelSwitch {
     /// The channel the BSS moves to; `current` is the band an announcement
     /// without an operating class stays in. Without a secondary offset the
-    /// new channel is 20 MHz wide (9.4.2.19).
+    /// new channel is 20 MHz wide (9.4.2.18).
     pub fn target(self, current: Band) -> Result<Channel, ChannelSwitchError> {
         let (band, width) = match self.operating_class {
             Some(class) => operating_class(class)?,
@@ -425,7 +425,7 @@ impl SupportedOperatingClasses {
     }
 }
 
-/// The global operating class (IEEE Std 802.11-2020 Table E-4) of a 20 or
+/// The global operating class (IEEE Std 802.11-2024 Table E-4) of a 20 or
 /// 40 MHz `channel`.
 pub(crate) const fn operating_class_of(channel: Channel) -> OperatingClass {
     let number = channel.number();
@@ -468,7 +468,7 @@ pub(crate) const fn operating_class_of(channel: Channel) -> OperatingClass {
     }
 }
 
-/// The band and width of a global operating class (IEEE Std 802.11-2020
+/// The band and width of a global operating class (IEEE Std 802.11-2024
 /// Table E-4) of 20 or 40 MHz.
 fn operating_class(class: OperatingClass) -> Result<(Band, ChannelWidth), ChannelSwitchError> {
     Ok(match class {

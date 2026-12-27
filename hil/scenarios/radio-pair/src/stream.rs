@@ -715,7 +715,7 @@ fn sig_a1(rate: HeAir, color: u8) -> Option<u32> {
 }
 
 /// How far ahead of a stream its agreement opens in [`behind`]: its numbers
-/// lie behind the window (IEEE Std 802.11-2020, 10.25.6.3).
+/// lie behind the window (IEEE Std 802.11-2024, 10.25.6.3).
 const AHEAD: u16 = 1_000;
 
 /// Aggregates whose numbers lie behind their agreement's window, HT and HE:
@@ -1165,7 +1165,7 @@ fn lead(stream: &Stream, singles: u16, start: u16) -> u16 {
 }
 
 /// The first BlockAck whose window does not start where a full-state
-/// recipient's does (IEEE Std 802.11-2020, 10.25.6.3): at the agreement's
+/// recipient's does (IEEE Std 802.11-2024, 10.25.6.3): at the agreement's
 /// `start` until a frame past the window's end came, then as far behind the
 /// newest received as the `window` is wide. What came is what the BlockAcks
 /// named so far, none of it newer than what was laid.

@@ -1,6 +1,6 @@
 //! Portable IEEE 802.11 priority values.
 //!
-//! The UP-to-AC mapping is the standard's (IEEE 802.11-2020 Table 10-1). The
+//! The UP-to-AC mapping is the standard's (IEEE 802.11-2024 Table 10-1). The
 //! WMM vendor element parser lives in `extensions::wmm`; the upper MAC owns
 //! admission and queue selection using these values, and the Ethernet bridge
 //! classifies network frames into them.
@@ -57,7 +57,7 @@ impl WmmAccessCategory {
 /// A traffic identifier, 0 to 15: a user priority's, or a traffic stream's
 /// from 8 on.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.2.4.5.2 (TID subfield).
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.5.2 (TID subfield).
 ///
 /// A number is no identifier until it is checked:
 ///
@@ -238,7 +238,7 @@ impl WmmUserPriority {
         self.wire().get()
     }
     /// The priority as its three-bit value; the QoS Control TID field is
-    /// four bits wide (IEEE Std 802.11-2020, 9.2.4.5.2).
+    /// four bits wide (IEEE Std 802.11-2024, 9.2.4.5.2).
     pub const fn wire(self) -> oer_portable_values_bounded::bits::U8<3> {
         match self.0 {
             UserPriority::Up0 => oer_portable_values_bounded::bits::U8::constant::<0>(),
@@ -253,7 +253,7 @@ impl WmmUserPriority {
     }
     /// The traffic identifier of this priority's frames.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.2.4.5.2 (TID subfield: the UP).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.5.2 (TID subfield: the UP).
     pub const fn tid(self) -> Tid {
         Tid(self.wire().widen())
     }

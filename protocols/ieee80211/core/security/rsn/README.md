@@ -131,7 +131,7 @@ a PSK-SHA256 + MFP Message 3 that hostapd sent on a hardware bench. Derived
 KDE cases change only its ID to exercise all four wire values, including zero.
 
 Both sides of a handshake pass over the elements and KDEs of Key Data that they do not
-understand (IEEE Std 802.11-2020, 12.7.2): the station in Message 3 and Group Message 1, where
+understand (IEEE Std 802.11-2024, 12.7.2): the station in Message 3 and Group Message 1, where
 an access point with beacon protection sends the BIGTK KDE to every station with protected
 management frames (12.7.6.4), the access point in Message 2. What has to be there is refused as
 before where it is missing, doubled or another.
@@ -186,8 +186,8 @@ shared with CCMP. The IPN frontier is a public value and is not zeroized; IGTK
 material zeroizes on drop. No role sends a robust group-addressed frame, and
 the sender the tests use is theirs.
 
-IEEE Std 802.11-2020 9.4.2.54 defines the MME's six-octet IPN;
-12.5.4.4-.6 require strictly increasing 48-bit IPNs and rejection of a
+IEEE Std 802.11-2024 9.4.2.53 defines the MME's six-octet IPN;
+12.5.3.4-.6 require strictly increasing 48-bit IPNs and rejection of a
 received IPN at or below the frontier.
 
 The implemented suites are PSK (`00-0F-AC:2`), PSK-SHA256 (`00-0F-AC:6`) and
@@ -217,7 +217,7 @@ association. `RsnConnectedSupplicant::on_message1` takes its Message 1 and
 owes Message 2, whose Secure bit is Message 1's; the keys in use stay. Its
 Message 3, verified under the new PTK, gives an `RsnPairwiseRenewal`: the new
 pairwise key, the group keys and Message 4, which the caller sends under the old
-key before it installs them (IEEE Std 802.11-2020, 12.7.6.4, e) to g)). From that
+key before it installs them (IEEE Std 802.11-2024, 12.7.6.4, e) to g)). From that
 Message 3 on the supplicant authenticates and unwraps under the new PTK alone.
 Message 1 has no MIC, so its caller takes one under the pairwise key only. The
 supplicant holds no PMK: the step is lent it.

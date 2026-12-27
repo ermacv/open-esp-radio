@@ -24,7 +24,7 @@ const FCS: u32 = 4;
 /// The longest that an Ack comes after what it answers was given up by the radio: the longest
 /// PPDU of an MPDU, since a listener may give a frame the time of its start.
 ///
-/// SOURCE: IEEE Std 802.11-2020, Table 9-34 (the maximum duration of a PPDU, 5.484 ms), and
+/// SOURCE: IEEE Std 802.11-2024, Table 9-34 (the maximum duration of a PPDU, 5.484 ms), and
 /// 10.3.2.11 (the Ack one SIFS behind it).
 const ANSWERED_WITHIN: Duration = Duration::from_millis(6);
 
@@ -32,8 +32,8 @@ const ANSWERED_WITHIN: Duration = Duration::from_millis(6);
 /// beside the later one's own: a SIFS at 2.4 GHz and the preamble of an HT-mixed PPDU of one
 /// stream. Inside an A-MPDU the spacing that a receiver may ask for is 16 us at most.
 ///
-/// SOURCE: IEEE Std 802.11-2020, Table 19-25 (aSIFSTime 10 us at 2.4 GHz), 19.3.2, Figure 19-1
-/// (the preamble's fields, 36 us with one HT-LTF) and Table 9-187 (Minimum MPDU Start Spacing).
+/// SOURCE: IEEE Std 802.11-2024, Table 19-25 (aSIFSTime 10 us at 2.4 GHz), 19.3.2, Figure 19-1
+/// (the preamble's fields, 36 us with one HT-LTF) and Table 9-225 (Minimum MPDU Start Spacing).
 const APART: Duration = Duration::from_micros(46);
 
 /// A transmitter that has a row of its own.
@@ -253,7 +253,7 @@ impl Aggregate {
 }
 
 /// One transmitter's numbers go by the receiver and the traffic identifier, which a frame
-/// without QoS has none of (IEEE Std 802.11-2020, 10.3.2.14.2).
+/// without QoS has none of (IEEE Std 802.11-2024, 10.3.2.14.2).
 type Key = (Eui48, Eui48, Option<Tid>);
 
 /// A frame that wants an Ack, until the next frame.

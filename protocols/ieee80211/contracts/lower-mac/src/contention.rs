@@ -2,7 +2,7 @@
 //! backoff drawn for the start.
 //!
 //! The hardware counts a backoff down; it does not draw one. So the
-//! standard's mechanism (IEEE Std 802.11-2020, 10.23.2.2) is the engine's:
+//! standard's mechanism (IEEE Std 802.11-2024, 10.23.2.2) is the engine's:
 //! the window's exponent of each category is its state, moved at each
 //! settlement, and the count is drawn from it at each start, of a source the
 //! turn lends. The port is given the count with the AIFSN and keeps
@@ -95,7 +95,7 @@ impl<K> core::fmt::Debug for Backoff<K> {
 
 impl<K> Backoff<K> {
     /// The count drawn from `word` in the window of `exponent`: its low
-    /// `exponent` bits, uniform in 0..=CW (IEEE Std 802.11-2020, 10.23.2.2).
+    /// `exponent` bits, uniform in 0..=CW (IEEE Std 802.11-2024, 10.23.2.2).
     pub const fn draw(exponent: WindowExponent<K>, word: BackoffDraw) -> Self {
         // The exponent is at most 15: the mask keeps at most 15 bits, and
         // the field of 15 bits holds them all.
@@ -176,13 +176,13 @@ impl<K> core::fmt::Debug for Contention<K> {
 
 impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// The window of `category` after a success or a frame given up: its
-    /// ECWmin (IEEE Std 802.11-2020, 10.23.2.2).
+    /// ECWmin (IEEE Std 802.11-2024, 10.23.2.2).
     pub const fn least(&self, category: WmmAccessCategory) -> WindowExponent<K> {
         WindowExponent::of(self.get().access_category(category).wmm.ecw_min)
     }
 
     /// The window of `category` after a failed transmission: one doubling
-    /// of `exponent`, at most ECWmax (IEEE Std 802.11-2020, 10.23.2.2).
+    /// of `exponent`, at most ECWmax (IEEE Std 802.11-2024, 10.23.2.2).
     pub const fn widened(
         &self,
         category: WmmAccessCategory,
@@ -233,7 +233,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 
 /// The time a chain's frames have left to live as it starts, in TU
 /// (1 024 µs): the largest remaining MSDU lifetime among its frames
-/// (dot11EDCATableMSDULifetime, IEEE Std 802.11-2020, Annex C), rounded up
+/// (dot11EDCATableMSDULifetime, IEEE Std 802.11-2024, Annex C), rounded up
 /// to a whole TU, at least one TU. A port whose hardware cuts a chain that
 /// waits too long on its queue cuts it at this time; what it then hands
 /// back is kept, and the engine drops what expired at the settlement.

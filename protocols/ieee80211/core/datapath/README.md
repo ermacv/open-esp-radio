@@ -282,7 +282,7 @@ this order, and each refusal has its count (`RxRefusal`):
 |---|---|---|
 | the port's evidence; the installed key by the frame's address (the pairwise one, or the group's), its CCMP header naming the same | `Unverified`, `NoKey` | the key's place |
 | the link's hold (not for EAPOL) | `LinkHeld` | the link |
-| our own group frame, back from the access point (IEEE Std 802.11-2020, 10.3.6) | `Own` | none |
+| our own group frame, back from the access point (IEEE Std 802.11-2024, 10.3.6) | `Own` | none |
 | the duplicate filter; a look at the lane's highest packet number | `Duplicate`, `Replayed` | changes nothing |
 | the reorder, when an agreement orders the frame | `Reorder` | the agreement |
 | as it leaves the reorder: the packet number taken, the Sequence Control kept for the filter | `Replayed` | the key's installation; the link |
@@ -331,14 +331,14 @@ A frame of a key may be read after the key has gone: it lay in the ring, or it r
 the air as the key was written. The port says so of the unit
 (`RxCryptoStatus::VerifiedUnderAnEarlierKey`), and the engine refuses it
 (`RxRefusal::EarlierKey`) before any number of it is looked at: its packet number is
-of the earlier key's replay counters (IEEE Std 802.11-2020, 12.5.3.4.4, a), and counted
+of the earlier key's replay counters (IEEE Std 802.11-2024, 12.5.2.4.4, a), and counted
 under the present key it would bar every frame of that key with a lower number. So a key
 installed in an empty place counts from its beginning, and a removal waits for nothing
 received.
 
 **A key put in the place of the link's** (`InstalledKey::renew`) lets the link go
 on, its agreements in both directions with it: no key ends an agreement (IEEE
-Std 802.11-2020, 10.25.4, 11.5.4), and an access point that ends its own at a
+Std 802.11-2024, 10.25.4, 11.5.4), and an access point that ends its own at a
 renewal sends its DELBA, which is followed as any other. No frame is judged by
 the numbers of a key it did not come under, and none goes with a number of the
 key before:
@@ -350,7 +350,7 @@ key before:
   `ReceivePort::RING` of them at most, so the reading ends after as many units or rounds, however busy
   the air. From then on the old
   key's frames are refused, also one that ran as the new key was written. A frame lost in a hole, or refused so, is lost:
-  both keys have Key ID 0 (12.6.21);
+  both keys have Key ID 0 (12.6.19);
 - **sent:** the write waits until no chain of the peer is on the air, and nothing
   goes meanwhile, so no aggregate has frames of two keys. What waits in the port
   then, a retry among it, takes the new key's next packet numbers in place
@@ -378,7 +378,7 @@ protected, so whoever sends in a client's name can put it to sleep, as at
 every access point. The engine has the interface's own address from its making
 (`Engine::addresses`): with no client linked a stranger's frame would otherwise be nobody's.
 
-**A client that sleeps** (IEEE Std 802.11-2020, 11.2.3.6). Whether a client listens is
+**A client that sleeps** (IEEE Std 802.11-2024, 11.2.3.6). Whether a client listens is
 the engine's state, written in the round that reads its frame, and nowhere else: by the Power
 Management bit of a data frame, a Null or a management frame that ends an exchange (no more
 fragments follow), but for an Authentication and a (Re)Association Request. In a management
@@ -427,12 +427,12 @@ installs its key.
 | the station's frame waits | goes in its turn | the same | goes; in best effort where no frame of the group lies |
 
 - **It has one queue**, best effort, without QoS. A receiver keeps one replay counter for its
-  frames (IEEE Std 802.11-2020, 12.5.3.4.4, b)): of two queues the one that overtakes would
+  frames (IEEE Std 802.11-2024, 12.5.2.4.4, b)): of two queues the one that overtakes would
   have the other's refused.
 - **The window ends** with the frame that says that no more follows it: whoever sleeps listens no
   longer (11.2.3.7, e)). It says so when nothing waits beside it, or when as many have gone as
   waited at the beacon at most, or as the BSS's `GroupWindow` lets go, the access point's policy
-  (11.2.3.6, f)). What comes behind it waits for the next DTIM beacon: the window is a share of the
+  (11.2.3.6, g)). What comes behind it waits for the next DTIM beacon: the window is a share of the
   air, and the figures stand at that type.
 - **A frame goes on the air once**, at the rate of the group's link. Nobody acknowledges it: the
   group has no rate controller. One that the port ended before the air goes again,
@@ -540,7 +540,7 @@ Sequence Number. What tells a wrong window from an old frame
 
 The window begins anew in the port as well, its agreement ended and added in
 one step: the hardware's scoreboard was moved with it, and acknowledges no
-aggregated frame behind itself (IEEE Std 802.11-2020, 10.25.6.3). Each of a
+aggregated frame behind itself (IEEE Std 802.11-2024, 10.25.6.3). Each of a
 stranger's frames costs its peer at most the frames that were lost on the air
 before the one that brings the window back, and none is delivered twice.
 
@@ -1011,7 +1011,7 @@ at the price of another that carries. A sleeper gives one frame for one MSDU tha
 wait: the buffers a turn lends beside it, for what may wait too, are free ones alone. The
 window of the frame's TID moves past it, and its recipient is owed a BlockAckReq. So none is
 taken of a TID whose chain is on the air, which carries older ones: its end asks again. An access point may drop what it
-buffers when it has no buffers (IEEE Std 802.11-2020, 11.2.3.6, k)). The
+buffers when it has no buffers (IEEE Std 802.11-2024, 11.2.3.6, k)). The
 Listen Interval bounds a drop for age (11.2.3.10), and nothing here is dropped
 for its age: the time of a hold or a sleep only says whose turn it is. An MSDU's lifetime
 is another cause, as there: it is read when a frame is published, so not while

@@ -298,7 +298,7 @@ fn a_renewal_behind_another_clients_chain_renumbers_what_waits() {
 /// An access point is sent to at its own address: a frame of a linked client
 /// to a group, or to another station, is not its to read, and moves nothing
 /// of the client's. (A client reaches a group through the access point: IEEE
-/// Std 802.11-2020, 9.3.2.1, Table 9-30, To DS: Address 1 is the BSSID.)
+/// Std 802.11-2024, 9.3.2.1, Table 9-60, To DS: Address 1 is the BSSID.)
 #[test]
 fn a_clients_frame_to_somebody_else_is_not_the_access_points() {
     on_keyed_clients(|engine, mut around| {

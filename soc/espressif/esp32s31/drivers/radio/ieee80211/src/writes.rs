@@ -50,7 +50,7 @@ use crate::{staged::Asked, transmit::entries};
 
 /// The window that the MAC is given for every agreement, whatever was agreed: the reorder of the
 /// engine keeps the agreed one. The standard's recipient has the smaller of 64 and the agreed size
-/// (IEEE Std 802.11-2020, 10.25.6.3). The two differ for a peer alone that sends past its window:
+/// (IEEE Std 802.11-2024, 10.25.6.3). The two differ for a peer alone that sends past its window:
 /// its frame is acknowledged, and moves the window of the reorder.
 ///
 /// SOURCE(esp32s31): `libnet80211[ieee80211_ht.o]::ht_recv_action_ba_addba_request` of

@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_wire::{
 
 /// BA Type of a Compressed BlockAck.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.8.1, Table 9-28 (BlockAck frame variant encoding).
+/// SOURCE: IEEE Std 802.11-2024, 9.3.1.8.1, Table 9-37 (BlockAck frame variant encoding).
 const COMPRESSED: u8 = 2;
 
 /// A Compressed BlockAck.
@@ -31,8 +31,8 @@ impl<'a> BlockAck<'a> {
     ///
     /// The BA Control field has its Type and TID where BAR Control has them.
     ///
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.8.1 (the frame and its BA Control field),
-    /// 9.3.1.8.2 (the Compressed variant) and Table 9-30a (the bitmap's length by the Fragment
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.8.1 (the frame and its BA Control field),
+    /// 9.3.1.8.2 (the Compressed variant) and Table 9-38 (the bitmap's length by the Fragment
     /// Number subfield: 0 for 8 octets, 4 for 32).
     pub(crate) fn read(frame: &'a [u8]) -> Option<Self> {
         let mut reader = Reader::new(frame);

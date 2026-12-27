@@ -1,4 +1,4 @@
-//! The SA Query procedure (IEEE Std 802.11-2020, 11.13), of a station and of
+//! The SA Query procedure (IEEE Std 802.11-2024, 11.13), of a station and of
 //! an access point.
 //!
 //! Under management frame protection an unprotected frame that would end an

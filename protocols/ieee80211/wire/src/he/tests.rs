@@ -742,8 +742,8 @@ fn an_enabled_rts_threshold_keeps_its_units_and_spans_them_at_32_microseconds() 
 
 /// The padding a peer asks for: its Nominal Packet Padding without PPE Thresholds, and with them each
 /// constellation's by the 242-tone RU's PPET8 and PPET16. The thresholds stand behind the HE-MCS maps,
-/// of which a peer of 160 MHz has a pair more, and one of 80+80 MHz another (IEEE Std 802.11ax-2021,
-/// Table 9-322c).
+/// of which a peer of 160 MHz has a pair more, and one of 80+80 MHz another (IEEE Std 802.11-2024,
+/// Table 9-377).
 #[test]
 fn the_padding_follows_the_nominal_one_or_the_thresholds_of_the_242_tone_ru() {
     let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];

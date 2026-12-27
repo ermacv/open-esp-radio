@@ -3173,7 +3173,7 @@ fn a_wpa2_gtk_kde_with_id_zero_uses_a_group_slot() {
         let (mut world, ptk) = wpa2_associated::<1>(mint);
         let mut plain = Vec::from(RSN);
         // GTK KDE from Wireshark wpa2-psk-mfp frame 8, with KeyID
-        // changed from 1 to 0 (IEEE 802.11-2020, 12.7.2). The unmodified
+        // changed from 1 to 0 (IEEE 802.11-2024, 12.7.2). The unmodified
         // recorded M3 and its MIC are checked in rsn/frames/captured_m3.rs.
         plain.extend_from_slice(&[0xdd, 22, 0x00, 0x0f, 0xac, 0x01, 0x00, 0x00]);
         plain.extend_from_slice(&[

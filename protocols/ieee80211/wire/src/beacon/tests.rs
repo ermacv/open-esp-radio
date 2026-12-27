@@ -353,7 +353,7 @@ fn a_probe_response_is_the_beacon_without_its_tim_to_one_peer_with_the_tsf() {
 }
 
 /// The elements go in the order of their frame's table (IEEE Std
-/// 802.11-2020, 9.3.3.2, Table 9-32, and 9.3.3.10, Table 9-39), the
+/// 802.11-2024, 9.3.3.2, Table 9-62, and 9.3.3.10, Table 9-69), the
 /// vendor's own last, whatever the band, the security and the announcement.
 #[test]
 fn the_elements_go_in_the_order_of_their_frames_table() {

@@ -92,7 +92,7 @@ pub const LEN: usize = 32;
 /// Octets of a value that is mapped to a point: half as many again as a
 /// coordinate's, so that its remainder modulo p is as good as uniform.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.4.2.3 (pwd-value: olen(p) +
+/// SOURCE: IEEE Std 802.11-2024, 12.4.4.2.3 (pwd-value: olen(p) +
 /// ceil(olen(p) / 2) octets).
 pub const MAP_LEN: usize = LEN + LEN / 2;
 

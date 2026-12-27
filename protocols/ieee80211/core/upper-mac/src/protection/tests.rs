@@ -436,8 +436,7 @@ fn nothing_wider_than_20_mhz_goes_behind_a_dsss_or_cck_frame() {
 
 #[test]
 fn the_erp_mandatory_rates_are_the_seven_every_erp_station_supports() {
-    // SOURCE: IEEE Std 802.11-2020, 15.4.4.1 and 16.3.1 (DSSS 1 and 2,
-    // HR/DSSS 5.5 and 11), 18.1.1 (ERP-OFDM 6, 12 and 24 Mb/s mandatory).
+    // SOURCE: IEEE Std 802.11-2024, 18.1.2 (Introduction): what an ERP station must send and receive.
     let kbps: std::vec::Vec<u32> = BasicRates::ERP_MANDATORY
         .rates()
         .map(LegacyRate::kbps)

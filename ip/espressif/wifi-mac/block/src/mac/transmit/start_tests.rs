@@ -305,7 +305,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 w.set_txop(pti::Txop::Held);
             });
             // SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_htsig`; the
-            // fields, IEEE Std 802.11-2020, 19.3.9.4.3.
+            // fields, IEEE Std 802.11-2024, 19.3.9.4.3.
             vectors.store_ht_signal(
                 bank,
                 ht_signal::Whole {
@@ -424,7 +424,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 w.set_txop(pti::Txop::None);
             });
             // SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_hesig`; the
-            // fields, IEEE Std 802.11ax-2021, 27.3.11.7.2.
+            // fields, IEEE Std 802.11-2024, 27.3.11.7.2.
             vectors.store_he_su_signal_a1(
                 bank,
                 he_su_signal_a1::Whole {

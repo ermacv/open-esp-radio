@@ -22,10 +22,10 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 /// and [`StaProtectedDataFrame`](crate::station::StaProtectedDataFrame)
 /// encode with a zero CCMP header, which the backend fills from its key.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format: To DS set,
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.1 (Data frame format: To DS set,
 /// Address 1 the BSSID, Address 2 the source, Address 3 the destination;
 /// From DS set, Address 1 the destination, Address 2 the BSSID, Address 3
-/// the source; Sequence Control, QoS Control carrying the TID), 12.5.3.2
+/// the source; Sequence Control, QoS Control carrying the TID), 12.5.2.2
 /// (CCMP MPDU format: the eight-octet CCMP header follows the MAC header)
 /// and 5.1.4 (RFC 1042 LLC/SNAP encapsulation).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -320,7 +320,7 @@ mod tests {
     }
 
     /// A frame to a group goes to the group its MSDU names, from the access point, and names the
-    /// MSDU's source (IEEE Std 802.11-2020, 9.3.2.1, Table 9-26).
+    /// MSDU's source (IEEE Std 802.11-2024, 9.3.2.1, Table 9-60).
     #[test]
     fn a_frame_to_a_group_has_its_msdus_destination_for_address_1() {
         let access_point = IndividualAddress::new(Eui48::new(BSSID)).unwrap();

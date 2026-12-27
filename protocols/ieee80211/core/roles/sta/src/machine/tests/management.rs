@@ -512,7 +512,7 @@ pub(super) fn is_sa_query_request(frame: &[u8]) -> bool {
 }
 
 /// An SA Query that starts while the station is away from its BSS's channel
-/// (IEEE 802.11-2020, 11.13: the request goes to the AP) waits for the
+/// (IEEE 802.11-2024, 11.13: the request goes to the AP) waits for the
 /// station's return: nothing reaches the AP while the station listens
 /// elsewhere, and the request goes once it is home.
 #[test]
@@ -562,7 +562,7 @@ fn a_disconnect_to_everybody_begins_no_query() {
 }
 
 /// A repeated Message 3 that arrives while the station is away (IEEE
-/// 802.11-2020, 12.7.6.4: the Supplicant answers it with Message 4) gets its
+/// 802.11-2024, 12.7.6.4: the Supplicant answers it with Message 4) gets its
 /// Message 4 once the station is home, not while it listens elsewhere.
 #[test]
 fn a_repeated_message_3_received_away_is_answered_once_home() {
@@ -581,7 +581,7 @@ fn a_repeated_message_3_received_away_is_answered_once_home() {
 }
 
 /// A group key handshake's Message 1 that arrives while the station is away
-/// (IEEE 802.11-2020, 12.7.7.2: the Supplicant answers it with Message 2)
+/// (IEEE 802.11-2024, 12.7.7.2: the Supplicant answers it with Message 2)
 /// gets its Message 2 once the station is home, not while it listens
 /// elsewhere.
 #[test]

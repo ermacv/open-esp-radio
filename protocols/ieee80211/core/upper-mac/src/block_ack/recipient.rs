@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_wire::{
     status::StatusCode,
 };
 
-/// The window a request of no Buffer Size gets (IEEE Std 802.11-2020,
+/// The window a request of no Buffer Size gets (IEEE Std 802.11-2024,
 /// 9.4.1.13, leaves it to the recipient), and the widest this recipient
 /// grants: 64, the most a full-state recipient's scoreboard has (10.25.6.3)
 /// and a Compressed BlockAck's bitmap names (9.3.1.8.2); Linux mac80211
@@ -614,7 +614,7 @@ fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAc
 }
 
 /// The inactivity timeout on the station's own clock: the recipient counts
-/// it on the image's monotonic time (IEEE Std 802.11-2020 10.25.6.4).
+/// it on the image's monotonic time (IEEE Std 802.11-2024 10.25.6.4).
 fn inactivity_duration(timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> Duration {
     timeout.span::<oer_portable_time_values::Monotonic>()
 }

@@ -65,7 +65,7 @@ impl AssociationSecurityBinding {
     /// RSNXE, each octet of them. They may come in any order (IEEE Std 802.11-2024, 12.7.6.1).
     /// What else a station puts there
     /// is passed over, as whoever reads Key Data ignores what it does not understand
-    /// (IEEE Std 802.11-2020, 12.7.2).
+    /// (IEEE Std 802.11-2024, 12.7.2).
     pub fn matches(&self, pmk: &Pmk, key_data: &[u8]) -> bool {
         if KeyDataElements::new(key_data).any(|element| element.is_err()) {
             return false;
@@ -216,7 +216,7 @@ pub struct Ptk {
     temporal_key: Ccmp128Key,
 }
 
-/// The EAPOL-Key confirmation key (KCK, IEEE Std 802.11-2020, 12.7.1.3):
+/// The EAPOL-Key confirmation key (KCK, IEEE Std 802.11-2024, 12.7.1.3):
 /// the key of the EAPOL-Key MIC alone, an HMAC or AES-CMAC key by its
 /// suite.
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -245,7 +245,7 @@ impl Kck {
     }
 }
 
-/// The EAPOL-Key encryption key (KEK, IEEE Std 802.11-2020, 12.7.1.3): the
+/// The EAPOL-Key encryption key (KEK, IEEE Std 802.11-2024, 12.7.1.3): the
 /// key that wraps and unwraps the Key Data alone.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Kek(Aes128Key);

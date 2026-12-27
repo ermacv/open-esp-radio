@@ -15,7 +15,7 @@
 //! `components/wpa_supplicant/src/ap/comeback_token.c`). That is a state kept
 //! for addresses that proved nothing yet, and it repeats what can be computed.
 //! What a token must show is that its sender receives at its address (IEEE Std
-//! 802.11-2020, 12.4.6, Anti-clogging tokens), and how it is made is the
+//! 802.11-2024, 12.4.6, Anti-clogging tokens), and how it is made is the
 //! access point's own affair: no station reads it. A single use bounds nothing
 //! here either: a station whose Commit waits or was answered needs no token,
 //! one address has one exchange, and one operation runs at a time. What is

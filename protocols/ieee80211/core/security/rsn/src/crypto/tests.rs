@@ -38,7 +38,7 @@ fn association_security_binding_commits_to_every_byte_and_the_pmk() {
 }
 
 /// What a station adds to its Message 2 and we do not understand is passed over (IEEE Std
-/// 802.11-2020, 12.7.2); its RSN element and RSNXE are the association's, once each and in
+/// 802.11-2024, 12.7.2); its RSN element and RSNXE are the association's, once each and in
 /// any order (IEEE Std 802.11-2024, 12.7.6.1).
 #[test]
 fn association_security_binding_passes_over_other_key_data() {

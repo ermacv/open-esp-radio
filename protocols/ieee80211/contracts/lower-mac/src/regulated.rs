@@ -53,7 +53,7 @@ impl RadioChannel for RegulatedChannel<Ghz2_4Channel> {
 
 /// The span of every channel: its bandwidth around its center frequency.
 ///
-/// SOURCE: IEEE Std 802.11-2020, Annex E (channel starting frequencies and
+/// SOURCE: IEEE Std 802.11-2024, Annex E (channel starting frequencies and
 /// center frequency indexes). Built and checked at compilation.
 static SPANS: [FrequencySpan; Channel::COUNT] = const {
     let mut spans = [match FrequencySpan::new(0, 1) {

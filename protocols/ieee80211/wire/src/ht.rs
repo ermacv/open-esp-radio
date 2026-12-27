@@ -276,7 +276,7 @@ pub fn ht_peer_capabilities(bytes: &[u8]) -> Option<HtPeerCapabilities> {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.2 (HT Capabilities Info field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.2 (HT Capabilities Info field).
     pub struct HtCapabilityInfo[2] (little) {
         pub width40, with_width40: bool = 1..2;
         pub sm_power_save, with_sm_power_save: (u8) = 2..4;
@@ -294,14 +294,14 @@ impl HtCapabilityInfo {
     /// The SM Power Save value of a station that keeps all its receive
     /// chains on: SM power save disabled.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.2 (HT Capabilities Info field,
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.2 (HT Capabilities Info field,
     /// SM Power Save subfield: 0 static, 1 dynamic, 3 disabled).
     pub const SM_POWER_SAVE_DISABLED: oer_portable_values_bounded::bits::U8<2> =
         oer_portable_values_bounded::bits::U8::constant::<3>();
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.3 (A-MPDU Parameters field).
     pub struct HtAmpduParameters[1] (little) {
         pub exponent, with_exponent: (u8) = 0..2;
         pub spacing, with_spacing: (MinimumMpduStartSpacing) = 2..5;
@@ -311,14 +311,14 @@ impl HtAmpduParameters {
     /// The Maximum A-MPDU Length Exponent of the longest A-MPDU, 65 535
     /// octets.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.3 (A-MPDU Parameters field).
     pub const EXPONENT_65535_OCTETS: oer_portable_values_bounded::bits::U8<2> =
         oer_portable_values_bounded::bits::U8::constant::<3>();
 
     /// The Maximum A-MPDU Length the exponent names: `2^(13 + exponent) - 1`
     /// octets.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (A-MPDU Parameters field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.3 (A-MPDU Parameters field).
     pub const fn max_ampdu_length(self) -> crate::ampdu::PsduOctets {
         crate::ampdu::PsduOctets::new(match self.exponent().get() {
             0 => (1 << 13) - 1,
@@ -330,7 +330,7 @@ impl HtAmpduParameters {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.56 (HT Operation element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.55 (HT Operation element).
     pub struct HtOperationInfo[1] (little) {
         pub secondary, with_secondary: u8 = 0..2;
         pub width40, with_width40: bool = 2..3;
@@ -349,7 +349,7 @@ impl HtOperationInfo {
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.4 (Supported MCS Set field).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.4 (Supported MCS Set field).
     pub struct HtTxMcs[1] (little) {
         pub defined, with_defined: bool = 0..1;
         pub unequal, with_unequal: bool = 1..2;
@@ -357,7 +357,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.4 (Supported MCS Set, RX MCS bitmap octet 4).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.4 (Supported MCS Set, RX MCS bitmap octet 4).
     pub struct HtMcs32Octet[1] (little) {
         pub supported, with_supported: bool = 0..1;
     }
@@ -367,7 +367,7 @@ oer_portable_values_wire::bitfield! {
 mod tests;
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.55.3 (Minimum MPDU Start Spacing code).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.54.3 (Minimum MPDU Start Spacing code).
     pub struct HtAmpduSpacingCode[1] (little) {
         pub spacing, with_spacing: (MinimumMpduStartSpacing) = 0..3;
     }
@@ -375,8 +375,8 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// The Minimum MPDU Start Spacing subfield: the shortest time between
-    /// the starts of two MPDUs of an A-MPDU (IEEE Std 802.11-2020,
-    /// 9.4.2.55.3).
+    /// the starts of two MPDUs of an A-MPDU (IEEE Std 802.11-2024,
+    /// 9.4.2.54.3).
     pub enum MinimumMpduStartSpacing: u8 [3] {
         NoRestriction = 0,
         Us0_25 = 1,

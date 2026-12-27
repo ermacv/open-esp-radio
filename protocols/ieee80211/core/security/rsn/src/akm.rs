@@ -45,7 +45,7 @@ pub(crate) trait AkmKeys {
 
 impl AkmKeys for Akm {
     fn key_descriptor_version(self) -> oer_portable_values_bounded::bits::U8<3> {
-        // SOURCE: IEEE Std 802.11-2020, 12.7.2 (Key Descriptor Version: 2 for
+        // SOURCE: IEEE Std 802.11-2024, 12.7.2 (Key Descriptor Version: 2 for
         // HMAC-SHA-1-128 with AES key wrap, 3 for AES-128-CMAC, 0 when the
         // AKM defines the algorithms).
         match self {

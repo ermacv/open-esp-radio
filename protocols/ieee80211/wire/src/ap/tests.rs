@@ -70,7 +70,7 @@ fn elements(body: &[u8]) -> std::vec::Vec<&[u8]> {
 }
 
 /// The elements go in the order of their frame's table (IEEE Std
-/// 802.11-2020, Tables 9-35 and 9-37), a refusal's Timeout Interval after
+/// 802.11-2024, Tables 9-65 and 9-67), a refusal's Timeout Interval after
 /// the Extended Supported Rates and before the HT elements, the vendor's own
 /// last; the ERP element, in neither table, after the Extended Supported
 /// Rates.
@@ -797,7 +797,7 @@ fn a_ps_poll_needs_its_marker_and_a_nonzero_association_id() {
 
 /// The largest association ID is written whole
 /// with both marker bits, and read whole from a PS-Poll (IEEE Std
-/// 802.11-2020, 9.4.1.8).
+/// 802.11-2024, 9.4.1.8).
 #[test]
 fn the_largest_association_id_is_written_and_read_whole() {
     let body = body(&response(ApAssociationAnswer::Accepted(

@@ -1015,7 +1015,7 @@ pub struct Burst {
     pub rate: Rate,
 }
 
-/// An OFDM rate of IEEE 802.11-2020 Clause 17, the rates the sender sends
+/// An OFDM rate of IEEE 802.11-2024 Clause 17, the rates the sender sends
 /// a burst at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Rate {
@@ -1249,8 +1249,8 @@ pub enum RtsThreshold {
     Every,
 }
 
-/// The recipient's Minimum MPDU Start Spacing (IEEE 802.11-2020,
-/// 9.4.2.55.3): its two ends.
+/// The recipient's Minimum MPDU Start Spacing (IEEE 802.11-2024,
+/// 9.4.2.54.3): its two ends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Spacing {
     NoRestriction,

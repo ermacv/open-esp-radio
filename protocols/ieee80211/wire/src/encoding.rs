@@ -98,7 +98,7 @@ impl<'a, I: Clone + Iterator<Item = Fragment<'a>>> FragmentPlan<I> {
 /// An immutable aggregate whose MSDU lengths and wire limit were checked
 /// before borrowing output. Its fragments define both size and bytes.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.2 (A-MSDU format): each subframe is
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.2 (A-MSDU format): each subframe is
 /// DA, SA, the big-endian MSDU length, the RFC 1042 LLC/SNAP MSDU and, but
 /// for the last, padding to four octets.
 pub(crate) struct AmsduBody<'a> {

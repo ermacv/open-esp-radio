@@ -842,15 +842,15 @@ enum Content {
     Protected,
 }
 
-/// Frame Control's second octet (IEEE 802.11-2020 9.2.4.1): To DS, Retry
+/// Frame Control's second octet (IEEE 802.11-2024 9.2.4.1): To DS, Retry
 /// and Protected Frame.
 const TO_DS: u8 = 0x01;
 const RETRY: u8 = 0x08;
 const PROTECTED: u8 = 0x40;
-/// Frame Control's first octet of a Probe Request (IEEE 802.11-2020
+/// Frame Control's first octet of a Probe Request (IEEE 802.11-2024
 /// 9.2.4.1.3: type Management, subtype 0100).
 const PROBE_REQUEST: u8 = 0x40;
-/// The broadcast address (IEEE 802.11-2020 9.2.4.3.2).
+/// The broadcast address (IEEE 802.11-2024 9.2.4.3.2).
 const BROADCAST: [u8; 6] = [0xff; 6];
 
 /// A frame of `written` octets (FCS and padding included) the walker wrote:
@@ -1183,7 +1183,7 @@ fn take(
 }
 
 /// A foreign unit of `len` written octets named, while the window keeps
-/// fewer than [`service::FOREIGN`]: its Address 2 (IEEE 802.11-2020 9.3.1,
+/// fewer than [`service::FOREIGN`]: its Address 2 (IEEE 802.11-2024 9.3.1,
 /// octets 10 to 15) when its header holds one.
 fn name(counts: &mut Counts, frame: &[u8], len: usize, kind: service::UnitKind) {
     let transmitter = frame

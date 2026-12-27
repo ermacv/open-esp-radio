@@ -16,7 +16,7 @@ use core::fmt;
 ///
 /// Forty-megahertz channels name the side of the primary channel their
 /// secondary twenty-megahertz channel lies on, as the HT Operation element
-/// does (IEEE 802.11-2020 9.4.2.56).
+/// does (IEEE 802.11-2024 9.4.2.55).
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ChannelWidth {
     Mhz20,
@@ -51,7 +51,7 @@ oer_portable_values_bounded::members! {
 /// 2.4 GHz channels follow [`Ghz2_4Channel`]: channels 1 through 14, channel 14
 /// at 20 MHz only and 40 MHz only where the secondary channel stays in 1
 /// through 13. 5 GHz channels are those of the global operating classes of
-/// IEEE 802.11-2020 Table E-4: 20 MHz channels 36-64 and 100-144 in steps
+/// IEEE 802.11-2024 Table E-4: 20 MHz channels 36-64 and 100-144 in steps
 /// of four (classes 115, 118, 121) and 149-177 in steps of four (class 125);
 /// 40 MHz channels pair them as 36/40, 44/48, …, 140/144, 149/153, …,
 /// 173/177, with the lower channel of a pair as the primary of
@@ -223,8 +223,8 @@ macro_rules! channel_table {
                 if !(entry.index as usize == slot) { panic!("channel index disagrees with its table slot"); };
                 slot += 1;
 
-                // Independent rule admission: IEEE Std 802.11-2020 Table
-                // E-4 and 9.4.2.56. Each row must name a permitted primary
+                // Independent rule admission: IEEE Std 802.11-2024 Table
+                // E-4 and 9.4.2.55. Each row must name a permitted primary
                 // and secondary-channel relationship, not just a valid span.
                 let valid = match entry.band {
                     Band::Ghz2_4 => {
@@ -279,7 +279,7 @@ macro_rules! channel_table {
     };
 }
 
-// IEEE Std 802.11-2020 Table E-4 (global operating classes), and 9.4.2.56
+// IEEE Std 802.11-2024 Table E-4 (global operating classes), and 9.4.2.55
 // (secondary channel offset). The full table is admitted at compilation.
 channel_table! {
     C24Ch1Mhz20 = 0: Ghz2_4, 1, Mhz20;

@@ -580,7 +580,7 @@ pub trait Parts<
 
     /// The queues that wait for the group's: the clients', while its window is open and a frame
     /// of it is on the air, may go, or is being written: all of the group's frames go before any
-    /// frame to one client (IEEE Std 802.11-2020, 11.2.3.4).
+    /// frame to one client (IEEE Std 802.11-2024, 11.2.3.4).
     ///
     /// The wait for a frame that is being written has its bound: the buffer is lent as the frame
     /// before it goes, so the network has the whole flight of that one to answer.

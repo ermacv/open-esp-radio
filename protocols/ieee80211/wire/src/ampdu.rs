@@ -22,7 +22,7 @@ impl PsduOctets {
 }
 
 /// The least octets from one subframe's start to the next's in an A-MPDU: what a rate sends in
-/// the recipient's Minimum MPDU Start Spacing (IEEE Std 802.11-2020, 10.12.3).
+/// the recipient's Minimum MPDU Start Spacing (IEEE Std 802.11-2024, 10.12.3).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct SubframeDistance(u32);
 
@@ -62,7 +62,7 @@ impl EmptyDelimiters {
 }
 
 /// The octets of a subframe's delimiter, an empty one among them (IEEE Std
-/// 802.11-2020, 9.7.1).
+/// 802.11-2024, 9.7.1).
 const DELIMITER: u32 = 4;
 
 /// An A-MPDU's length as its MPDUs join it, in their order. A subframe is

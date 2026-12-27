@@ -151,7 +151,7 @@ impl SaeBody {
     }
 
     /// The refusal of a Commit of `group`, which it repeats (IEEE Std
-    /// 802.11-2020, 12.4.7.4).
+    /// 802.11-2024, 12.4.7.3).
     pub fn unsupported_group(group: u16) -> Self {
         Self::of([&SaeField::of(group).to_bytes()])
     }

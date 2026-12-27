@@ -1,4 +1,4 @@
-//! EAPOL-Key frame fields and Key Data Encapsulations (IEEE 802.11-2020
+//! EAPOL-Key frame fields and Key Data Encapsulations (IEEE 802.11-2024
 //! 12.7.2).
 //!
 //! Received bytes reach this module; nothing here panics on them.
@@ -14,7 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 
 oer_portable_values_wire::bitfield! {
     /// The Key Information field of an EAPOL-Key frame, big-endian on air.
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-34 (Key Information
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-36 (Key Information
     /// bit format); bits 4..6 are reserved, and bit 13, the SMK Message of
     /// earlier editions.
     pub struct KeyInformation[2] (big) {
@@ -52,13 +52,13 @@ oer_portable_values_wire::bitfield! {
     /// A two-octet big-endian count: the EAPOL header's Packet Body Length
     /// and an EAPOL-Key frame's Key Length and Key Data Length.
     /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU, Packet Body Length);
-    /// IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
+    /// IEEE Std 802.11-2024, 12.7.2, Figure 12-35 (EAPOL-Key frame).
     pub struct EapolLength[2] (big) {
         pub value, with_value: {u16} = 0..16;
     }
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame:
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-35 (EAPOL-Key frame:
     /// Key Replay Counter, eight octets).
     pub struct KeyReplayCounter[8] (big) {
         pub value, with_value: {u64} = 0..64;
@@ -86,7 +86,7 @@ impl KeyReplayCounter {
 
 /// The Key Replay Counter of an EAPOL-Key frame: the sender's count of the
 /// frames it sent in one key handshake, which the receiver compares with
-/// the last it accepted (IEEE Std 802.11-2020, 12.7.2).
+/// the last it accepted (IEEE Std 802.11-2024, 12.7.2).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ReplayCounter(u64);
 
@@ -113,8 +113,8 @@ impl ReplayCounter {
 }
 
 /// The Key Nonce of an EAPOL-Key frame: the ANonce of the authenticator or
-/// the SNonce of the supplicant (IEEE Std 802.11-2020, 12.7.2, Figure
-/// 12-32; 12.7.6). It is sent in clear.
+/// the SNonce of the supplicant (IEEE Std 802.11-2024, 12.7.2, Figure
+/// 12-35; 12.7.6). It is sent in clear.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct Nonce([u8; NONCE_LEN]);
 
@@ -151,7 +151,7 @@ oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::eapol";
     /// A KDE's Data Type under the IEEE 802.11 OUI: any octet, some of them
     /// named.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Table 12-9 (KDE selectors).
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.2, Table 12-10 (KDE selectors).
     KdeDataType {
         /// The GTK KDE.
         GTK = 1,
@@ -180,7 +180,7 @@ pub const KDE_HEADER_LEN: usize = 6;
 
 oer_portable_values_wire::bitfield! {
     /// The first octet of a GTK KDE's data.
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-36 (GTK KDE format):
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-38 (GTK KDE format):
     /// Key ID in bits 0..2, Tx in bit 2, bits 3..8 reserved.
     pub struct GtkKdeInfo[1] (little) {
         pub key_id, with_key_id: (u8) = 0..2;
@@ -256,17 +256,17 @@ pub const EAPOL_HEADER_LEN: usize = 4;
 pub const EAPOL_PACKET_TYPE_KEY: u8 = 3;
 /// Descriptor type of an IEEE 802.11 (RSN) key descriptor.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2 (EAPOL-Key frames: Descriptor Type).
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2 (EAPOL-Key frames: Descriptor Type).
 pub const RSN_KEY_DESCRIPTOR_TYPE: u8 = 2;
 /// Length of the Key MIC field of the AKMs this codec carries.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.3, Table 12-10 (the MIC of AKMs 1 to 6, 8
+/// SOURCE: IEEE Std 802.11-2024, 12.7.3, Table 12-11 (the MIC of AKMs 1 to 6, 8
 /// and 9 is 16 octets).
 pub const EAPOL_KEY_MIC_LEN: usize = 16;
 /// The descriptor body before its Key Data: descriptor type through Key
 /// Data Length.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-35 (EAPOL-Key frame).
 pub const EAPOL_KEY_FIXED_LEN: usize = 95;
 /// An EAPOL-Key packet without Key Data.
 pub const EAPOL_KEY_PACKET_LEN: usize = EAPOL_HEADER_LEN + EAPOL_KEY_FIXED_LEN;
@@ -439,7 +439,7 @@ impl<'a> EapolKey<'a> {
     /// The octets a Key MIC is computed over, in order: the packet with its
     /// Key MIC field zero.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 12.7.2 (Key MIC: computed over the
+    /// SOURCE: IEEE Std 802.11-2024, 12.7.2 (Key MIC: computed over the
     /// EAPOL PDU with the Key MIC field set to 0).
     pub const fn mic_input(self) -> [&'a [u8]; 3] {
         [self.before_mic, &ZERO_MIC, self.after_mic]
@@ -480,7 +480,7 @@ impl EapolKeyFields<'_> {
     /// [`set_key_mic`] signs there. It is the one place the packet's layout is written.
     ///
     /// SOURCE: IEEE Std 802.1X-2020, 11.3 (EAPOL PDU format); IEEE Std
-    /// 802.11-2020, 12.7.2, Figure 12-33 (EAPOL-Key frame).
+    /// 802.11-2024, 12.7.2, Figure 12-35 (EAPOL-Key frame).
     ///
     /// # Errors
     ///
@@ -536,16 +536,16 @@ pub fn set_key_mic(packet: &mut [u8], mic: &[u8; EAPOL_KEY_MIC_LEN]) {
 /// Length of a GTK KDE for a 16-octet GTK: header, Key ID octet, reserved
 /// octet, GTK.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-36 (GTK KDE format).
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-38 (GTK KDE format).
 pub const GTK_KDE_LEN: usize = KDE_HEADER_LEN + 2 + 16;
 /// Length of an IGTK KDE for a 16-octet IGTK: header, Key ID, IPN, IGTK.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-42 (IGTK KDE format).
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-44 (IGTK KDE format).
 pub const IGTK_KDE_LEN: usize = KDE_HEADER_LEN + 2 + 6 + 16;
 
 /// Length of a PMKID KDE: header and PMKID.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2, Figure 12-38 (PMKID KDE format).
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-40 (PMKID KDE format).
 pub const PMKID_KDE_LEN: usize = KDE_HEADER_LEN + RSN_PMKID_LEN;
 
 /// The complete PMKID KDE, which Message 1 names its PMK by.
@@ -646,7 +646,7 @@ impl<'a> IgtkKde<'a> {
 /// key wrap: to at least 16 octets and a multiple of 8, the first padding
 /// octet 0xdd and the rest zero. `None` when the padded length overflows.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2 (Key Data padding) and RFC 3394
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2 (Key Data padding) and RFC 3394
 /// (the key wrap takes at least two 64-bit blocks).
 pub const fn key_data_padding(unpadded: usize) -> Option<usize> {
     let padding = match 16_usize.checked_sub(unpadded) {
@@ -677,7 +677,7 @@ pub struct MalformedKeyData;
 
 /// The elements of a Key Data field, up to its padding.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.7.2 (Key Data: when the field is
+/// SOURCE: IEEE Std 802.11-2024, 12.7.2 (Key Data: when the field is
 /// padded, the padding is 0xdd followed by zero or more 0x00 octets).
 /// Trailing zero octets are padding as well, as an AES key wrap leaves them.
 #[derive(Clone, Debug)]

@@ -29,7 +29,7 @@ const QOS_HEADER_OCTETS: Length<IEEE80211_QOS_DATA_HEADER_LEN> =
 pub const LLC_SNAP_HEADER_LEN: usize = 8;
 /// An A-MSDU subframe header: DA, SA and the big-endian MSDU length.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.2.2 (A-MSDU subframe header).
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.2.2 (A-MSDU subframe header).
 pub const AMSDU_SUBFRAME_HEADER_LEN: usize = 14;
 
 const IEEE80211_DATA: u8 = 0x08;
@@ -40,8 +40,8 @@ const IEEE80211_FROM_DS: u8 = 0x02;
 const IEEE80211_QOS_AMSDU_PRESENT: u8 = 0x80;
 oer_portable_values_wire::bitfield! {
     /// An A-MSDU subframe header's Length, big-endian.
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.2.2.2 (Basic A-MSDU subframe format,
-    /// Figure 9-69).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.2.2.2 (Basic A-MSDU subframe format,
+    /// Figure 9-123).
     pub struct AmsduLength[2] (big) {
         pub value, with_value: {u16} = 0..16;
     }
@@ -84,7 +84,7 @@ pub enum DataHeControl {
 }
 
 /// Whether the peer is a QoS STA, so that its data MPDUs are QoS Data with
-/// a QoS Control field, or a non-QoS STA's Data (IEEE Std 802.11-2020,
+/// a QoS Control field, or a non-QoS STA's Data (IEEE Std 802.11-2024,
 /// 9.2.4.1.3, 9.2.4.5).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PeerQos {
@@ -134,7 +134,7 @@ impl DataEncapPlan {
 /// The addressing of one MSDU: its destination and source addresses and the
 /// EtherType its RFC 1042 LLC/SNAP header names.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 5.1.4 (MSDU format: RFC 1042 LLC/SNAP
+/// SOURCE: IEEE Std 802.11-2024, 5.1.4 (MSDU format: RFC 1042 LLC/SNAP
 /// encapsulation) and 9.3.2.1 (address fields of a data frame).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MsduHeader {
@@ -145,7 +145,7 @@ pub struct MsduHeader {
 
 /// The network hands an MSDU as an Ethernet II frame, whose header names it.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 5.1.4 (RFC 1042 encapsulates the frame's
+/// SOURCE: IEEE Std 802.11-2024, 5.1.4 (RFC 1042 encapsulates the frame's
 /// EtherType and its payload).
 impl From<EthernetHeader> for MsduHeader {
     fn from(header: EthernetHeader) -> Self {
@@ -348,7 +348,7 @@ impl<'a> AmsduSubframes<'a> {
         self.remaining = if rest.is_empty() {
             rest
         } else {
-            // SOURCE: IEEE Std 802.11-2020, 9.3.2.2 (A-MSDU subframe
+            // SOURCE: IEEE Std 802.11-2024, 9.3.2.2 (A-MSDU subframe
             // padding): the complete non-final subframe rounds to four octets.
             let complete = usize::from(msdu_length)
                 .checked_add(AMSDU_SUBFRAME_HEADER_LEN)

@@ -147,7 +147,7 @@ const EXTENDED_CAPABILITIES_LEN: usize = 14;
 
 /// A station's HT Capabilities element for each channel width it requests
 /// HT at: the element's Supported Channel Width Set and short guard
-/// intervals follow the width (IEEE Std 802.11-2020, 9.4.2.55.2).
+/// intervals follow the width (IEEE Std 802.11-2024, 9.4.2.54.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HtCapabilityElements {
     /// At 20 MHz.
@@ -605,7 +605,7 @@ fn copy_rates(access_point: &ScanRecord, output: &mut [u8]) {
 mod tests {
     use super::*;
 
-    /// IEEE Std 802.11-2020, 9.4.2.14 (Power Capability element): both
+    /// IEEE Std 802.11-2024, 9.4.2.13 (Power Capability element): both
     /// powers are signed, in dBm.
     #[test]
     fn a_power_capability_carries_both_powers_in_two_s_complement() {

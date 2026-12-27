@@ -1,5 +1,5 @@
 //! The access point renews the pairwise key inside the connection by a second
-//! four-way handshake (IEEE Std 802.11-2020, 12.7.6).
+//! four-way handshake (IEEE Std 802.11-2024, 12.7.6).
 use super::repeated_message3::response_counters;
 use super::*;
 use oer_protocols_ieee80211_core_security_rsn::{Ptk, PtkContext, frames::RsnTxFrame};

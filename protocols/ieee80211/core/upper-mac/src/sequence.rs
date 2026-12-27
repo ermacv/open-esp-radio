@@ -5,7 +5,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The modulo-4096 arithmetic of the sequence space.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 10.3.2.14.2 (a sequence number space is a
+/// SOURCE: IEEE Std 802.11-2024, 10.3.2.14.2 (a sequence number space is a
 /// modulo 4096 counter), 10.25.1 (the comparisons of a block ack are modulo
 /// it) and 10.25.6.6.2, b) and c) (half the space from the recipient's window
 /// start, a number ahead becomes one behind).

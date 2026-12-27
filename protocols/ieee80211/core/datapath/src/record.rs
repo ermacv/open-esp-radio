@@ -404,7 +404,7 @@ pub(crate) enum Miss {
     ///
     /// DEPARTURE: IEEE Std 802.11-2024, 10.23.2.12.1, counts every failed transmission of an MSDU. We
     /// do not count this one.
-    /// What is buffered for a client that sleeps stays until it asks (11.2.3.6, a) and g)), and a
+    /// What is buffered for a client that sleeps stays until it asks (11.2.3.6, a) and h)), and a
     /// miss that its sleep made is no word of the frame. Every scan of a phone begins so. The owner's
     /// word, 2026-12-26.
     /// What this leaves open: a client that falls asleep under each chain keeps its frame
@@ -595,13 +595,13 @@ where
 
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // A transmission of the frame went without its ACK: its next send
-        // is a retransmission (IEEE Std 802.11-2020, 9.2.4.1.6). A frame
+        // is a retransmission (IEEE Std 802.11-2024, 9.2.4.1.6). A frame
         // whose MPDU never reached the air (a CTS timeout before it) goes
         // as it was. The MPDU the book lends holds its two Frame Control
         // octets; a shorter one keeps what it holds.
         //
         // What waits says of no more: a publication to a client that sleeps
-        // writes it, and to one that listens the bit is zero (11.2.3.6, g)).
+        // writes it, and to one that listens the bit is zero (11.2.3.6, h)).
         if let Some(field) = mpdu.first_chunk_mut::<2>() {
             set_more_data(field, BufferedTraffic::Clear);
             if record.reached_air() {
@@ -788,7 +788,7 @@ where
 }
 
 /// Where a chain's end moves its access category's contention window
-/// (IEEE Std 802.11-2020, 10.23.2.2).
+/// (IEEE Std 802.11-2024, 10.23.2.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NextWindow {
     /// Back to ECWmin: a frame of it was delivered, or none is kept for a

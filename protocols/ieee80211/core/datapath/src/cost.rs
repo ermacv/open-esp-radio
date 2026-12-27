@@ -26,30 +26,30 @@ use oer_protocols_ieee80211_wire::{
 
 /// SIFS at 2.4 GHz.
 ///
-/// SOURCE: IEEE Std 802.11-2020 Table 15-5 (DSSS), Table 18-5 (ERP) and
-/// Table 19-25 (HT, 2.4 GHz) give aSIFSTime 10 us; Table 27-54 keeps it for
+/// SOURCE: IEEE Std 802.11-2024 Table 15-5 (DSSS), Table 18-5 (ERP) and
+/// Table 19-25 (HT, 2.4 GHz) give aSIFSTime 10 us; Table 27-61 keeps it for
 /// HE at 2.4 GHz.
 pub const SIFS: Duration = Duration::from_micros(10);
 
 /// An Ack, its FCS included.
 ///
-/// SOURCE: IEEE Std 802.11-2020 9.3.1.4 (Frame Control, Duration, RA, FCS).
+/// SOURCE: IEEE Std 802.11-2024 9.3.1.4 (Frame Control, Duration, RA, FCS).
 const ACK: PsduOctets = PsduOctets::new(14);
 
 /// An RTS, its FCS included.
 ///
-/// SOURCE: IEEE Std 802.11-2020 9.3.1.2 (Frame Control, Duration, RA, TA,
+/// SOURCE: IEEE Std 802.11-2024 9.3.1.2 (Frame Control, Duration, RA, TA,
 /// FCS).
 const RTS: PsduOctets = PsduOctets::new(20);
 
 /// A CTS, its FCS included.
 ///
-/// SOURCE: IEEE Std 802.11-2020 9.3.1.3 (Frame Control, Duration, RA, FCS).
+/// SOURCE: IEEE Std 802.11-2024 9.3.1.3 (Frame Control, Duration, RA, FCS).
 const CTS: PsduOctets = PsduOctets::new(14);
 
 /// A compressed BlockAck of a 64-frame window, its FCS included.
 ///
-/// SOURCE: IEEE Std 802.11-2020 9.3.1.8.2 (Frame Control, Duration, RA, TA,
+/// SOURCE: IEEE Std 802.11-2024 9.3.1.8.2 (Frame Control, Duration, RA, TA,
 /// BA Control, Starting Sequence Control, an 8-octet bitmap, FCS).
 const BLOCK_ACK: PsduOctets = PsduOctets::new(32);
 
@@ -70,7 +70,7 @@ macro_rules! response {
 /// DSSS/CCK, 6 Mb/s OFDM non-HT after OFDM, HT and HE. The access point's
 /// real response rate is at least that, so the model errs long.
 ///
-/// SOURCE: IEEE Std 802.11-2020 10.6.6.5.2 (a control response goes at a
+/// SOURCE: IEEE Std 802.11-2024 10.6.6.5.2 (a control response goes at a
 /// basic rate of the eliciting frame's modulation class), 15.4.3 and 17.4.3
 /// (TXTIME).
 pub const fn response_air(rate: PhyRate, solicited: TxResponse) -> Duration {
@@ -134,7 +134,7 @@ fn ppdu_air(rate: PhyRate, psdu: PsduOctets) -> Option<Duration> {
 /// itself, at the protection's own rate. `None` for a rate the model cannot
 /// time.
 ///
-/// SOURCE: IEEE Std 802.11-2020 10.3.2.9 (RTS, SIFS, CTS, SIFS), 10.3.2.14
+/// SOURCE: IEEE Std 802.11-2024 10.3.2.9 (RTS, SIFS, CTS, SIFS), 10.3.2.15
 /// (CTS-to-self and a SIFS).
 fn protection_air(protection: Protection) -> Option<Duration> {
     let frame = |rate, psdu| ppdu_air(PhyRate::Legacy(rate), psdu)?.checked_add(SIFS);
@@ -151,7 +151,7 @@ fn protection_air(protection: Protection) -> Option<Duration> {
 /// ([`PhyRate::max_txtime`]). A limit of zero is no bound of time: the TXOP
 /// holds one A-MPDU of any length. `None` where nothing bounds the time.
 ///
-/// SOURCE: IEEE Std 802.11-2020 10.23.2.9 (the TXOP limit covers the
+/// SOURCE: IEEE Std 802.11-2024 10.23.2.9 (the TXOP limit covers the
 /// frame exchange sequence; a limit of 0 is one MSDU, A-MSDU or A-MPDU with
 /// its control exchange).
 pub(crate) fn aggregate_air(

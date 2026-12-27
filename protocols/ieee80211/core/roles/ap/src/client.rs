@@ -237,7 +237,7 @@ pub(crate) enum Proof {
     Sae,
 }
 
-/// State 2 (IEEE Std 802.11-2020, 11.3.1): the client may associate.
+/// State 2 (IEEE Std 802.11-2024, 11.3.1): the client may associate.
 pub(crate) struct Authenticated {
     pub peer: Peer,
     pub proof: Proof,
@@ -260,8 +260,8 @@ pub(crate) enum Start {
 pub(crate) enum Accepting {
     /// The client did not answer whether it holds its earlier association, whose management
     /// frames its key protects: it is told under that key that the association ends, since the
-    /// request that ends it may be forged (IEEE Std 802.11-2020, 11.3.5.3, j) and 11.3.5.5,
-    /// i)). One that sent the request has no key any more and ignores it.
+    /// request that ends it may be forged (IEEE Std 802.11-2024, 11.3.5.3, k) and 11.3.5.5,
+    /// j)). One that sent the request has no key any more and ignores it.
     Tell,
     /// The end of that frame is awaited.
     Told,

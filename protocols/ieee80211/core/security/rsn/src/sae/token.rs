@@ -1,4 +1,4 @@
-//! The password token of a network (PT, IEEE Std 802.11-2020, 12.4.4.2.3):
+//! The password token of a network (PT, IEEE Std 802.11-2024, 12.4.4.2.3):
 //! what hash to element derives once for its name and password, as operations
 //! of a curve engine. The composition derives it with the network's
 //! credential, as it does a PMK, and neither an access point nor a station

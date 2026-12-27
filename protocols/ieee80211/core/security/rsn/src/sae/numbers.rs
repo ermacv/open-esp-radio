@@ -10,7 +10,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::{Eui48, SAE_PRIME_LEN, hkdf_expand, hmac_sha256, kdf_sha256, max_min};
 
 /// One of the two random numbers of a Commit, above 1, or their sum modulo
-/// n, which a Commit's scalar is: IEEE Std 802.11-2020, 12.4.5.3 and
+/// n, which a Commit's scalar is: IEEE Std 802.11-2024, 12.4.5.3 and
 /// 12.4.5.4 admit neither 0 nor 1.
 pub(super) fn above_one(octets: &[u8; SAE_PRIME_LEN]) -> Option<curve::Scalar> {
     let [rest @ .., last] = octets;

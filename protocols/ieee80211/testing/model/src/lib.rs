@@ -414,10 +414,10 @@ pub struct Counts {
     /// The sealed chains that named a place without a key. A test asserts none.
     pub sealed_by_nothing: u32,
     /// The frames laid with a seal that the Protected bit of their header does not say
-    /// (IEEE Std 802.11-2020, 9.2.4.1.9). A test asserts none.
+    /// (IEEE Std 802.11-2024, 9.2.4.1.9). A test asserts none.
     pub unlike_seals: u32,
     /// The sealed frames that went under a packet number which another frame had under the same
-    /// installation of a key (IEEE Std 802.11-2020, 12.5.3.3). A frame that goes again is the
+    /// installation of a key (IEEE Std 802.11-2024, 12.5.2.3). A frame that goes again is the
     /// same one. A test asserts none.
     pub numbers_twice: u32,
     /// The changes of an interface's protection while it had a key, or a sealed frame laid. A test
@@ -2100,7 +2100,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 }
 /// Whether `mpdu`, if it is QoS Data, tells its receiver what `ppdu` awaits of it: Normal Ack, which in
-/// an aggregate asks for the BlockAck, or No Ack (IEEE Std 802.11-2020, 9.2.4.5.4).
+/// an aggregate asks for the BlockAck, or No Ack (IEEE Std 802.11-2024, 9.2.4.5.4).
 fn says_what_is_awaited(mpdu: &[u8], ppdu: &WentAs) -> bool {
     let policy = match ppdu {
         Ppdu::Single(went) if matches!(went.single, Single::Unanswered(_)) => QosAckPolicy::NoAck,

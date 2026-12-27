@@ -694,7 +694,7 @@ impl<
     /// after it.
     ///
     /// No key ends an agreement: its DELBA, its inactivity and the
-    /// association's end do (IEEE Std 802.11-2020, 10.25.4, 11.5.4).
+    /// association's end do (IEEE Std 802.11-2024, 10.25.4, 11.5.4).
     pub fn give_up_holes(
         &mut self,
         peer: Index<PEERS>,
@@ -854,7 +854,7 @@ impl<
 
     /// The window of the running agreement of `index` was wrong and begins at
     /// `start`, in the hardware's scoreboard too, which acknowledges nothing
-    /// behind its own (IEEE Std 802.11-2020, 10.25.6.3): the agreement ends
+    /// behind its own (IEEE Std 802.11-2024, 10.25.6.3): the agreement ends
     /// and begins anew through `port` at once. What was retained is released.
     fn restart(
         &mut self,

@@ -16,7 +16,7 @@ pub use amsdu::{StaProtectedAmsduFrame, sta_protected_amsdu_frame_length};
 /// One unprotected data MPDU sent by a station through its AP, QoS data
 /// when the access point negotiated QoS.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.2.1 (Data frame format: To DS set,
+/// SOURCE: IEEE Std 802.11-2024, 9.3.2.1 (Data frame format: To DS set,
 /// Address 1 the BSSID, Address 2 the source, Address 3 the destination,
 /// QoS Control carrying the TID) and 5.1.4 (RFC 1042 LLC/SNAP encapsulation).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

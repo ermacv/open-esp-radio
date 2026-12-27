@@ -1,7 +1,7 @@
 //! Powers on the decibel scale the standard writes them in.
 
 /// A power in dBm: decibels over one milliwatt, as a signed octet holds it
-/// (IEEE Std 802.11-2020, 9.4.2.15, the Power Capability element's
+/// (IEEE Std 802.11-2024, 9.4.2.14, the Power Capability element's
 /// Minimum and Maximum Transmit Power Capability).
 ///
 /// A ratio between two powers is a dB value, not a power, and is no `Dbm`.

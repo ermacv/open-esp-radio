@@ -312,7 +312,7 @@ impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> Settlement<Frame>
 
     fn retry(&mut self, record: &Frame, mpdu: &mut [u8]) {
         // The Retry bit is of data and management frames: a control frame has none (IEEE Std
-        // 802.11-2020, 9.2.4.1.6).
+        // 802.11-2024, 9.2.4.1.6).
         let control =
             matches!(record.what, What::Own(id, _) if matches!(id.kind, OwnKind::Request(_)));
         if !control
@@ -339,7 +339,7 @@ impl<X> Linked<X> {
     /// protects them, a packet number of `key`, whose place is `place`: it is laid open and the
     /// hardware seals it, as data.
     ///
-    /// SOURCE: IEEE Std 802.11-2020, 9.3.3.13 (an Action frame) and 9.3.1.7 (a BlockAckReq).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.3.13 (an Action frame) and 9.3.1.7 (a BlockAckReq).
     pub(crate) fn write_own<
         'id,
         I: InterfaceRole,

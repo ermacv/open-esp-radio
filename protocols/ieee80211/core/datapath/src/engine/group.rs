@@ -4,7 +4,7 @@
 //! their turn of the air by the same rules. What differs is of its kind:
 //!
 //! - **It has one queue**, best effort, and its frames go without QoS: a receiver keeps one
-//!   replay counter for all of them (IEEE Std 802.11-2020, 12.5.3.4.4, b)), so of two queues
+//!   replay counter for all of them (IEEE Std 802.11-2024, 12.5.2.4.4, b)), so of two queues
 //!   the one that overtakes would have the other's frames refused.
 //! - **Nobody acknowledges it.** A frame goes on the air once, at the rate of the group's link.
 //!   One that the port ended before the air goes again. The group has no rate
@@ -12,7 +12,7 @@
 //! - **It waits while any client sleeps** ([`Goes::Ahead`]), but for one frame, which is laid
 //!   ahead: no way to the network lies between the beacon and it. Its buffer is not given up for
 //!   another's data.
-//! - **It goes behind a DTIM beacon that announced it** (11.2.3.6, f)), before any frame of a
+//! - **It goes behind a DTIM beacon that announced it** (11.2.3.6, g)), before any frame of a
 //!   client ([`Goes::First`]), until a frame of it says that no more follows: whoever sleeps
 //!   listens no longer (11.2.3.7, e)).
 //! - **Its packet number is drawn as a frame is published**, with the bit that says whether more
@@ -65,7 +65,7 @@ pub struct NewGroupLink {
     /// The access point's own address.
     pub access_point: IndividualAddress,
     /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
-    /// 802.11-2020, 10.6.5.3).
+    /// 802.11-2024, 10.6.5.4).
     pub rate: LegacyRate,
 }
 
@@ -466,7 +466,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
             return Attempt::Waits;
         };
         // The last frame of the window says that no more follows it, and one that says so is the
-        // last: whoever sleeps listens until then (IEEE Std 802.11-2020, 11.2.3.7, e)). What
+        // last: whoever sleeps listens until then (IEEE Std 802.11-2024, 11.2.3.7, e)). What
         // comes behind it waits for the next DTIM beacon.
         let more = match linked.kept.window {
             Window::Open { left: 2.. } => more,

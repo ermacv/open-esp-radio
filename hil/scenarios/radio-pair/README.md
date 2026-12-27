@@ -92,7 +92,7 @@ the row's, and a BlockAck names as many frames; the receiver gave every
 acknowledged open frame with its octets,
 and no protected one (it holds no key: its MAC acknowledges such a frame and
 gives nothing); and each BlockAck's window starts where a full-state
-recipient's does (IEEE Std 802.11-2020, 10.25.6.3): at the agreement's start,
+recipient's does (IEEE Std 802.11-2024, 10.25.6.3): at the agreement's start,
 then 63 behind the newest frame received, through 4 095 to zero. The
 receiver's own entry stands at the last BlockAck's start. The open frames of
 an HE row all came in HE SU PPDUs whose HE-SIG-A1, as the receiver's MAC

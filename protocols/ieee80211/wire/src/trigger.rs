@@ -51,7 +51,7 @@ pub enum TriggerEncodeError {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger Type subfield).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger Type subfield).
     pub enum TriggerType: u8 (from_raw, raw) {
         Basic = 0,
         BeamformingReportPoll = 1,
@@ -180,7 +180,7 @@ impl BasicTriggerFrameEncoding {
                 required: TRIGGER_BASIC_FRAME_LEN,
             });
         }
-        // AID 0 names no associated station (IEEE Std 802.11ax-2021,
+        // AID 0 names no associated station (IEEE Std 802.11-2024,
         // 9.3.1.22): the AID12 field holds it, so its setter cannot refuse it.
         if self.user.aid12() == 0 {
             return Err(TriggerEncodeError::AssociationIdOutOfRange);
@@ -270,7 +270,7 @@ pub enum TriggerTargetRssi {
     Reserved,
 }
 
-// IEEE Std 802.11ax-2021 9.3.1.22 / 9.2.4.6: each field has a finite
+// IEEE Std 802.11-2024 9.3.1.22 / 9.2.4.6: each field has a finite
 // signed dBm mapping. Arithmetic and narrowing are evaluated at compilation.
 macro_rules! dbm_values {
     ($value:expr, $offset:literal, $scale:literal; $($code:literal),+; $last:expr) => {
@@ -366,7 +366,7 @@ pub struct TriggerFrame<'a> {
 impl<'a> TriggerFrame<'a> {
     /// Iterate over bounded User Info fields without allocation.
     ///
-    /// IEEE Std 802.11ax-2021 9.3.1.22 defines a five-byte User Info field
+    /// IEEE Std 802.11-2024 9.3.1.22 defines a five-byte User Info field
     /// followed by the type's Trigger Dependent User Info: one byte for
     /// Basic, the four-byte BAR Control and BAR Information for MU-BAR, and
     /// none for BFRP, MU-RTS, BSRP and BQRP; an NFRP Trigger carries one
@@ -633,7 +633,7 @@ pub fn parse_trigger_bfrp_dependent(bytes: &[u8]) -> Result<u8, TriggerParseErro
 /// A MU-BAR Trigger Dependent User Info: its BAR Control and BAR
 /// Information (the Starting Sequence Control) fields.
 ///
-/// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22.4 (MU-BAR Trigger frame
+/// SOURCE: IEEE Std 802.11-2024, 9.3.1.22.4 (MU-BAR Trigger frame
 /// format: Trigger Dependent User Info).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TriggerMuBarDependentInfo {
@@ -754,7 +754,7 @@ fn chunk<const N: usize>(bytes: &[u8]) -> Result<&[u8; N], TriggerParseError> {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger frame format).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger frame format).
     pub struct TriggerCommonFields[8] (little) {
         pub trigger_type, with_trigger_type: (u8) = 0..4;
         pub uplink_length, with_uplink_length: u16 = 4..16;
@@ -778,7 +778,7 @@ oer_portable_values_wire::bitfield! {
 
 oer_portable_values_wire::bitfield! {
     /// Shared prefix of scheduled and random-access Trigger User Info.
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger frame format).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger frame format).
     pub struct TriggerUserPrefix[3] (little) {
         pub aid12, with_aid12: u16 = 0..12;
         pub ru_allocation_region, with_ru_allocation_region: bool = 12..13;
@@ -787,7 +787,7 @@ oer_portable_values_wire::bitfield! {
 }
 oer_portable_values_wire::bitfield! {
     /// Scheduled spatial-stream form of Trigger User Info.
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger frame format).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger frame format).
     pub struct TriggerScheduledUserFields[5] (little) {
         pub aid12, with_aid12: u16 = 0..12;
         pub ru_allocation_region, with_ru_allocation_region: bool = 12..13;
@@ -803,7 +803,7 @@ oer_portable_values_wire::bitfield! {
 }
 oer_portable_values_wire::bitfield! {
     /// Random-access RU form of Trigger User Info.
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger frame format).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger frame format).
     pub struct TriggerRandomAccessUserFields[5] (little) {
         pub aid12, with_aid12: u16 = 0..12;
         pub ru_allocation_region, with_ru_allocation_region: bool = 12..13;
@@ -819,7 +819,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger frame format).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger frame format).
     pub struct TriggerBasicFields[1] (little) {
         pub mpdu_mu_spacing_factor, with_mpdu_mu_spacing_factor: u8 = 0..2;
         pub tid_aggregation_limit, with_tid_aggregation_limit: u8 = 2..5;
@@ -829,7 +829,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (Trigger frame format).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (Trigger frame format).
     pub struct TriggerNfrpFields[5] (little) {
         pub starting_aid, with_starting_aid: u16 = 0..12;
         pub reserved_9, with_reserved_9: u16 = 12..21;
@@ -841,7 +841,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.2.4.6 (HE variant HT Control, TRS Control).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.6 (HE variant HT Control, TRS Control).
     pub struct TrsFields[4] (little) {
         pub control_id, with_control_id: u8 = 0..6;
         pub uplink_data_symbols, with_uplink_data_symbols: u8 = 6..11;
@@ -855,7 +855,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.2.4.6 (HE variant HT Control, UPH Control).
+    /// SOURCE: IEEE Std 802.11-2024, 9.2.4.6 (HE variant HT Control, UPH Control).
     pub struct UphFields[4] (little) {
         pub control_id, with_control_id: u8 = 0..6;
         pub uplink_power_headroom, with_uplink_power_headroom: u8 = 6..11;
@@ -866,7 +866,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11ax-2021, 9.3.1.22 (GI And HE-LTF Type subfield).
+    /// SOURCE: IEEE Std 802.11-2024, 9.3.1.22 (GI And HE-LTF Type subfield).
     pub struct GiLtfValue[1] (little) {
         pub value, with_value: u8 = 0..2;
     }

@@ -322,7 +322,7 @@ pub struct StationLink<K> {
     pub rates: LinkRates,
 }
 
-/// Whether a client listens, as the last exchange that it began says (IEEE Std 802.11-2020,
+/// Whether a client listens, as the last exchange that it began says (IEEE Std 802.11-2024,
 /// 11.2.3.2). It is written where the frame is heard, so nothing goes to a client after the
 /// frame that says it sleeps, and it is kept nowhere else: who needs it asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -337,7 +337,7 @@ enum Sleep {
 }
 
 /// What a client that sleeps asked for by a PS-Poll: one MSDU a poll, and until that one was
-/// delivered or given up another poll asks for nothing (IEEE Std 802.11-2020, 11.2.3.6, g)).
+/// delivered or given up another poll asks for nothing (IEEE Std 802.11-2024, 11.2.3.6, h)).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Retrieval {
     /// Nothing: no poll is open.
@@ -794,7 +794,7 @@ pub struct ReceivePolicy {
     /// gives the missing frames up.
     pub gap: Duration,
     /// How long an MSDU in fragments may take from its first to its last
-    /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2020, 10.5).
+    /// (dot11MaxReceiveLifetime, IEEE Std 802.11-2024, 10.5).
     pub reassembly: Duration,
 }
 
@@ -1428,8 +1428,8 @@ where
     }
 
     /// The queue that answers `peer`'s poll: of the highest access category that has
-    /// anything, and there one whose frame is laid or being written (IEEE Std 802.11-2020,
-    /// 11.2.3.6, g)). `None` when nothing waits for it.
+    /// anything, and there one whose frame is laid or being written (IEEE Std 802.11-2024,
+    /// 11.2.3.6, h)). `None` when nothing waits for it.
     fn next_of(&self, port: &P, peer: Peer<PEERS>) -> Option<QueueId<PEERS>> {
         let waiting = self
             .parts
@@ -2697,7 +2697,7 @@ where
     /// The named TID's transmit agreement is operational with a window of
     /// `size`. Its head is the number named: the ADDBA Request's
     /// Starting Sequence Number, which the peer counts from (IEEE Std
-    /// 802.11-2020, 10.25.2). The name's hold ends.
+    /// 802.11-2024, 10.25.2). The name's hold ends.
     pub fn tx_agreement<X: Surrounds<'id, P, PEERS, MSDU>>(
         self,
         size: BlockAckWindow,
@@ -3715,7 +3715,7 @@ where
 /// as they were laid: without this, enough sleepers would leave no buffer
 /// to anyone.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 11.2.3.6, k) (an access point may
+/// SOURCE: IEEE Std 802.11-2024, 11.2.3.6, k) (an access point may
 /// delete what it buffers when buffers are short). The bound of
 /// 11.2.3.10, the station's Listen Interval, is of a deletion for age;
 /// the time here only orders the clients.

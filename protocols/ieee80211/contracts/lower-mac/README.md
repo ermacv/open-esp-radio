@@ -215,7 +215,7 @@ starts contends as its publication says, asked once before the start
 (`Publish::contention`): a beacon's by its own rule (`Contention::BEACON`), any other's by its category's AIFSN and the backoff drawn in its category's window (`Contention`, module
 `contention`). The window is the engine's: it starts at ECWmin, doubles
 after a start that delivered nothing and kept a frame, up to ECWmax, and
-goes back to ECWmin after a delivery (IEEE Std 802.11-2020, 10.23.2.2);
+goes back to ECWmin after a delivery (IEEE Std 802.11-2024, 10.23.2.2);
 the draw is asked at each start of the source the engine's turn lends
 (`BackoffSource`). Before it the port asks once what goes ahead of the chain
 (`Publish::protection`), when the last frame has joined: every frame to which `Publish::joins`

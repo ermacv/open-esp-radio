@@ -116,7 +116,7 @@ fn a_header_of_he_tells_its_sole_member_by_the_macs_word() {
 
 #[test]
 fn a_header_of_ht_tells_an_aggregate_by_its_ht_sig() {
-    // IEEE Std 802.11-2020, 19.3.9.4.3: bit 3 of HT-SIG2, after HT-SIG1's 24.
+    // IEEE Std 802.11-2024, 19.3.9.4.3: bit 3 of HT-SIG2, after HT-SIG1's 24.
     const AGGREGATION: u32 = 1 << 27;
     let ht = headers()
         .find(|header| {

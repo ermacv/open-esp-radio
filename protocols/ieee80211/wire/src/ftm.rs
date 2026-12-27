@@ -1,7 +1,7 @@
 //! Allocation-free IEEE 802.11 Fine Timing Measurement Action codecs.
 //!
 //! The field order and assigned values in this module follow IEEE Std
-//! 802.11-2020, 9.4.2.167 and 9.6.7.1/32/33. This codec deliberately stops at
+//! 802.11-2024, 9.4.2.166 and 9.6.7.1/32/33. This codec deliberately stops at
 //! the Action body. A MAC owner remains responsible for the management header,
 //! sequence control, FCS, protection policy and physical publication.
 //!
@@ -19,7 +19,7 @@ pub const FTM_MEASUREMENT_PREFIX_LEN: usize = 20;
 
 /// The 48 bits of an FTM TOD or TOA timestamp.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement frame
+/// SOURCE: IEEE Std 802.11-2024, 9.6.7.33 (Fine Timing Measurement frame
 /// format: TOD and TOA are 48-bit fields in units of picoseconds).
 pub const FTM_TIMESTAMP_MASK: u64 = (1_u64 << 48) - 1;
 const MAX_UNAMBIGUOUS_PARTIAL_TSF: u16 = 63_487;
@@ -61,7 +61,7 @@ impl From<FtmParameterError> for FtmWireError {
 }
 
 crate::closed_code::closed_code! {
-    /// The Trigger field of an FTM Request (IEEE Std 802.11-2020, 9.6.7.32).
+    /// The Trigger field of an FTM Request (IEEE Std 802.11-2024, 9.6.7.32).
     pub enum FtmTrigger: 8, FtmWireError::ReservedTrigger => FtmWireError {
         Stop = 0,
         StartOrContinue = 1,
@@ -69,8 +69,8 @@ crate::closed_code::closed_code! {
 }
 
 crate::closed_code::closed_code! {
-    /// The Burst Duration field (IEEE Std 802.11-2020, 9.4.2.167, Table
-    /// 9-257).
+    /// The Burst Duration field (IEEE Std 802.11-2024, 9.4.2.166, Table
+    /// 9-322).
     pub enum FtmBurstDuration: 4, FtmParameterError::InvalidBurstDuration => FtmParameterError {
         Micros250 = 2,
         Micros500 = 3,
@@ -87,8 +87,8 @@ crate::closed_code::closed_code! {
 }
 
 crate::closed_code::closed_code! {
-    /// The Format And Bandwidth field (IEEE Std 802.11-2020, 9.4.2.167,
-    /// Table 9-280).
+    /// The Format And Bandwidth field (IEEE Std 802.11-2024, 9.4.2.166,
+    /// Table 9-325).
     pub enum FtmFormatAndBandwidth: 6, FtmParameterError::InvalidFormatAndBandwidth => FtmParameterError {
         NoPreference = 0,
         NonHt5Mhz = 4,
@@ -107,7 +107,7 @@ crate::closed_code::closed_code! {
 }
 
 /// The Min Delta FTM field: the shortest time between two FTM frames of a
-/// burst, in units of 100 µs (IEEE Std 802.11-2020, 9.4.2.167).
+/// burst, in units of 100 µs (IEEE Std 802.11-2024, 9.4.2.166).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct MinDeltaFtm(u8);
 
@@ -129,7 +129,7 @@ impl MinDeltaFtm {
 }
 
 /// The Burst Period field: the time between two bursts, in units of 100 ms;
-/// zero with a single burst (IEEE Std 802.11-2020, 9.4.2.167).
+/// zero with a single burst (IEEE Std 802.11-2024, 9.4.2.166).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct BurstPeriod(u16);
 
@@ -154,7 +154,7 @@ impl BurstPeriod {
 }
 
 /// The Value field of a failed FTM response: how long to wait before a new
-/// request, in seconds (IEEE Std 802.11-2020, 9.4.2.167, Status Indication
+/// request, in seconds (IEEE Std 802.11-2024, 9.4.2.166, Status Indication
 /// 3).
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RetryAfter(u8);
@@ -269,7 +269,7 @@ impl FtmRequestParameters {
     }
 
     pub fn encode_element(self) -> [u8; FTM_PARAMETERS_ELEMENT_LEN] {
-        // A request's Status Indication and Value are zero (9.4.2.167).
+        // A request's Status Indication and Value are zero (9.4.2.166).
         let fields = FtmParameterFields::from_bytes([0; 9])
             .with_bursts(self.number_of_bursts_exponent)
             .with_duration(self.burst_duration.wire())
@@ -328,7 +328,7 @@ pub enum FtmResponseStatus {
 }
 
 /// The ASAP Capable subfield: whether the responding STA can start a burst
-/// as soon as possible (IEEE Std 802.11-2020, 9.4.2.167).
+/// as soon as possible (IEEE Std 802.11-2024, 9.4.2.166).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FtmAsapCapability {
     Capable,
@@ -342,7 +342,7 @@ impl FtmAsapCapability {
 }
 
 /// The ASAP subfield: whether the first burst starts as soon as possible or
-/// at the partial TSF timer (IEEE Std 802.11-2020, 9.4.2.167).
+/// at the partial TSF timer (IEEE Std 802.11-2024, 9.4.2.166).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FtmAsap {
     AsSoonAsPossible,
@@ -793,7 +793,7 @@ fn find_parameters<T>(
 }
 
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.2.167 (FTM Parameters element).
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.166 (FTM Parameters element).
     pub struct FtmParameterFields[9] (little) {
         pub status, with_status: u8 = 0..2;
         pub retry, with_retry: u8 = 2..7;
@@ -814,7 +814,7 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// A Time of Departure or Time of Arrival field: 48 bits, in
     /// picoseconds.
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.7.33 (Fine Timing Measurement
     /// frame format).
     pub struct FtmTimestampField[6] (little) {
         pub picoseconds, with_picoseconds: (u64) = 0..48;
@@ -839,7 +839,7 @@ const fn parameters_element(fields: FtmParameterFields) -> [u8; FTM_PARAMETERS_E
     ]
 }
 oer_portable_values_wire::bitfield! {
-    /// SOURCE: IEEE Std 802.11-2020, 9.6.7.33 (Fine Timing Measurement frame).
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.7.33 (Fine Timing Measurement frame).
     pub struct FtmTimestampErrorFields[2] (little) {
         pub exponent, with_exponent: u8 = 0..5;
         pub reserved, with_reserved: u16 = 5..15;

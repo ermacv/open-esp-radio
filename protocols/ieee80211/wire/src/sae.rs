@@ -3,8 +3,8 @@
 //! an element or a confirm value means is the cryptography of
 //! `oer-protocols-ieee80211-core-security-rsn`.
 //!
-//! SOURCE: IEEE Std 802.11-2020, 9.3.3.11, Table 9-40 (Authentication frame
-//! body), 12.4.7.4 (Encoding and decoding of SAE Commit messages) and 12.4.7.5
+//! SOURCE: IEEE Std 802.11-2024, 9.3.3.11, Table 9-70 (Authentication frame
+//! body), 12.4.7.3 (Encoding and decoding of SAE Commit messages) and 12.4.7.4
 //! (Encoding and decoding of SAE Confirm messages); ESP-IDF
 //! `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
 //! `components/wpa_supplicant/src/common/sae.c` (`sae_write_commit`,
@@ -19,20 +19,20 @@ use oer_portable_values_wire::{Reader, Writer};
 /// Octets of the Finite Cyclic Group field that starts an SAE Commit body
 /// and of the Send-Confirm field that starts an SAE Confirm body.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.3.3.11, Table 9-40 (Authentication
+/// SOURCE: IEEE Std 802.11-2024, 9.3.3.11, Table 9-70 (Authentication
 /// frame body: Finite Cyclic Group, Send-Confirm).
 pub const SAE_FIELD_LEN: usize = 2;
 
 /// The only finite cyclic group this stack offers and accepts: the 256-bit
 /// random ECP group (NIST P-256).
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.4.1 (the group numbers of the IANA
+/// SOURCE: IEEE Std 802.11-2024, 12.4.4.1 (the group numbers of the IANA
 /// "Group Description" registry); RFC 5903, group 19.
 pub const SAE_GROUP_P256: u16 = 19;
 /// Octets of one group-19 scalar or field element: the length of the P-256
 /// prime.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.7.2 (Data type conversion); RFC 5903,
+/// SOURCE: IEEE Std 802.11-2024, 12.4.7.2 (Data type conversion); RFC 5903,
 /// 3.1 (256-bit random ECP group).
 pub const SAE_PRIME_LEN: usize = 32;
 /// Octets of a group-19 Element field: the x and y coordinates.
@@ -40,7 +40,7 @@ pub const SAE_ELEMENT_LEN: usize = 2 * SAE_PRIME_LEN;
 
 /// The x and y coordinates of an ECC group element.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 12.4.7.2.4 (ECC element to octet string:
+/// SOURCE: IEEE Std 802.11-2024, 12.4.7.2.4 (ECC element to octet string:
 /// x then y, each the length of the prime).
 pub const fn element_coordinates(
     element: &[u8; SAE_ELEMENT_LEN],
@@ -57,8 +57,8 @@ pub const fn element_coordinates(
 oer_portable_values_wire::bitfield! {
     /// A two-octet little-endian field of an SAE body: the Finite Cyclic
     /// Group, a group of the Rejected Groups element, or the Send-Confirm.
-    /// SOURCE: IEEE Std 802.11-2020, 9.4.1.42 (Finite Cyclic Group field),
-    /// 9.4.1.37 (Send-Confirm field) and 9.4.2.246 (Rejected Groups
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.1.40 (Finite Cyclic Group field),
+    /// 9.4.1.35 (Send-Confirm field) and 9.4.2.245 (Rejected Groups
     /// element).
     pub struct SaeField[2] (little) {
         pub value, with_value: {u16} = 0..16;
@@ -243,7 +243,7 @@ impl<'a> SaeConfirm<'a> {
 /// its value and the bytes after it; `None` when no complete extension
 /// element starts there.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.1 (General: Element ID, Length,
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.1 (General: Element ID, Length,
 /// Element ID Extension).
 fn extension_element_at(bytes: &[u8]) -> Option<(ElementIdExtension, &[u8], &[u8])> {
     let mut reader = Reader::new(bytes);
@@ -270,7 +270,7 @@ fn contains_offered_group(mut groups: &[u8]) -> bool {
 /// The three header octets of an Anti-Clogging Token Container carrying a
 /// `token_len`-octet token; `None` when the element cannot carry it.
 ///
-/// SOURCE: IEEE Std 802.11-2020, 9.4.2.235 (Anti-Clogging Token Container
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.246 (Anti-Clogging Token Container
 /// element: Element ID, Length, Element ID Extension, Anti-Clogging Token).
 pub const fn anti_clogging_token_container_header(token_len: usize) -> Option<[u8; 3]> {
     let Some(length) = token_len.checked_add(1) else {
