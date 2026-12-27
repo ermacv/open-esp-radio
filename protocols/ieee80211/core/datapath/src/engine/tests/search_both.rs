@@ -17,7 +17,7 @@ use super::both::{
 };
 use super::receive::{addba, data, meta, qos_data};
 use super::*;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::string::String;
 
 /// One of the two interfaces.
@@ -73,20 +73,43 @@ pub(super) struct Visit<M, F> {
     pub reached: Vec<F>,
 }
 
-/// Every order of the moves `replay` offers, within `ceiling` states; none finds a problem and
-/// each of `must` is reached.
+/// How far a search goes. A search that takes long has two tests: one of the ordinary run, over every
+/// order of so many first moves, and one that is ignored there and that the daily CI runs, over every
+/// order whole, at its own bounds or at wider ones that have them.
+///
+/// A search takes the shorter orders first, so a state is met by its shortest one: none that so many moves
+/// reach is missed, and a problem is shown by the fewest moves that make it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Reach {
+    Moves(usize),
+    Whole,
+}
+
+impl Reach {
+    /// Whether an order of `moves` goes on.
+    pub(super) const fn goes_on(self, moves: usize) -> bool {
+        match self {
+            Self::Moves(most) => moves < most,
+            Self::Whole => true,
+        }
+    }
+}
+
+/// Every order of the moves `replay` offers, as far as `reach`, within `ceiling` states; none finds a
+/// problem and each of `must` is reached.
 pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + PartialEq>(
     name: &str,
     ceiling: usize,
     must: &[F],
+    reach: Reach,
     replay: impl Fn(&[M]) -> Visit<M, F>,
 ) {
     let mut seen = HashSet::new();
     let mut found: BTreeMap<&'static str, String> = BTreeMap::new();
     let mut missing = must.to_vec();
-    let mut stack: Vec<Vec<M>> = std::vec![Vec::new()];
+    let mut ahead = VecDeque::from([Vec::new()]);
     let mut ways = 0_usize;
-    while let Some(path) = stack.pop() {
+    while let Some(path) = ahead.pop_front() {
         let visit = replay(&path);
         ways += 1;
         missing.retain(|fact| !visit.reached.contains(fact));
@@ -102,10 +125,13 @@ pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + Pa
             seen.len() <= ceiling,
             "the search passed its ceiling, missing {missing:?}, with {found:#?}"
         );
+        if !reach.goes_on(path.len()) {
+            continue;
+        }
         for action in visit.moves {
             let mut child = path.clone();
             child.push(action);
-            stack.push(child);
+            ahead.push_back(child);
         }
     }
     std::println!("search of {name}: {} states, {ways} ways", seen.len());
@@ -669,13 +695,9 @@ mod ring {
         fn apply(&mut self, action: Move) {
             let refused = self.engine.rx_refusals();
             let holes = SIDES.map(|side| (side, self.retained(side)));
-            let held = match action {
-                Move::Stop(side) => {
-                    let of_it = |tag: &&u32| Side::of(**tag) == side;
-                    self.placed().iter().filter(of_it).count()
-                }
-                _ => 0,
-            };
+            let of_it = |tag: &&u32| matches!(action, Move::Stop(side) if Side::of(**tag) == side);
+            let held = self.placed().iter().filter(of_it).count();
+            let before = self.got.len();
             match action {
                 Move::Lands(side, number) => {
                     let frame = qos_data(number % 10, u8::try_from(tag(side, number)).unwrap());
@@ -714,6 +736,7 @@ mod ring {
             }
             self.read();
             self.check(action, &holes, refused);
+            let held = held - self.got[before..].iter().filter(of_it).count();
             self.counts(action, refused, u16::try_from(held).unwrap());
         }
 
@@ -732,7 +755,17 @@ mod ring {
                 self.reached.push(Fact::StoppedOverItsReorder(side));
             }
             let kept: Vec<u32> = self.placed();
+            let before = self.got.len();
             stop!(self, side);
+            self.read();
+            // Its peers leave one behind another. What waits for a hole whose time is over as that begins goes
+            // to the network as ever, of a peer that has not left yet.
+            for tag in &self.got[before..] {
+                let over = |since: &u64| since + POLICY.gap.as_micros() <= self.around.micros;
+                if Side::of(*tag) == side && !self.holes.get(&(tag / 10)).is_some_and(over) {
+                    self.problems.push("R1 a stop delivered what waited");
+                }
+            }
             self.stopped.insert(side);
             if self.placed().iter().any(|tag| Side::of(*tag) == side) {
                 self.problems.push("R3 a stop left a unit of its own");
@@ -928,59 +961,62 @@ mod ring {
 
 /// Whatever one interface sends, misses, sleeps through or stops, the other has its turn of
 /// the air and all its frames.
-fn shares_the_air(offers: u32) {
+fn shares_the_air(offers: u32, reach: Reach) {
     let of = |path: &[air::Move]| air::replay(offers, path);
-    search("both, the air", 120_000, &air::MUST, of);
+    search("both, the air", 120_000, &air::MUST, reach, of);
 }
 
+/// The short run has every order of the first 6 moves.
 #[test]
 fn search_both_every_order_shares_the_air() {
-    shares_the_air(air::OFFERS);
+    shares_the_air(air::OFFERS, Reach::Moves(6));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_both_every_order_shares_the_air_at_the_wide_bounds() {
-    shares_the_air(air::OFFERS_WIDE);
+    shares_the_air(air::OFFERS_WIDE, Reach::Whole);
 }
 
 /// The station's data stopped over a hole: whatever its access point receives then, a place
 /// stays free and its clients get what is theirs.
-fn over_a_stopped_ones_hole(frames: usize) {
+fn over_a_stopped_ones_hole(frames: usize, reach: Reach) {
     let must = [ring::Fact::Foreign];
     let of = |path: &[ring::Move]| ring::replay_over_a_hole(frames, path);
-    search("both, over a hole", 120_000, &must, of);
+    search("both, over a hole", 120_000, &must, reach, of);
 }
 
+/// The short run has every order of the first 5 moves.
 #[test]
 fn search_both_every_order_over_a_stopped_ones_hole() {
-    over_a_stopped_ones_hole(ring::FRAMES);
+    over_a_stopped_ones_hole(ring::FRAMES, Reach::Moves(5));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_both_every_order_over_a_stopped_ones_hole_at_the_wide_bounds() {
-    over_a_stopped_ones_hole(ring::FRAMES_WIDE);
+    over_a_stopped_ones_hole(ring::FRAMES_WIDE, Reach::Whole);
 }
 
 /// Whatever one interface receives, retains or stops, the other gets its frames in their
 /// order, and a place stays free.
-fn shares_the_places(frames: usize) {
+fn shares_the_places(frames: usize, reach: Reach) {
     let of = |path: &[ring::Move]| ring::replay(frames, path);
     // A hole gives way as every place is taken.
     let gives_way = |fact: &ring::Fact| matches!(fact, ring::Fact::ThisHoleGaveWay(_));
     let mut must = ring::MUST.to_vec();
     must.retain(|fact| frames == ring::FRAMES_WIDE || !gives_way(fact));
-    search("both, the ring", 120_000, &must, of);
+    search("both, the ring", 120_000, &must, reach, of);
 }
 
+/// The short run has every order of the first 5 moves.
 #[test]
 fn search_both_every_order_shares_the_places() {
-    shares_the_places(ring::FRAMES);
+    shares_the_places(ring::FRAMES, Reach::Moves(5));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_both_every_order_shares_the_places_at_the_wide_bounds() {
-    shares_the_places(ring::FRAMES_WIDE);
+    shares_the_places(ring::FRAMES_WIDE, Reach::Whole);
 }

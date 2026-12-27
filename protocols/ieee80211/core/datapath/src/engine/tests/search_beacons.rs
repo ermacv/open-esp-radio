@@ -16,7 +16,7 @@
 
 use super::beacons::{INTERVAL, asks, begins, orders, start};
 use super::clients_commanded::tickets;
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::sleep::{Beside, Two, says};
 use super::*;
 use oer_protocols_ieee80211_testing_model::BeaconQueue;
@@ -424,16 +424,32 @@ const SWITCH_WIDE: Bounds = Bounds {
 };
 
 /// Every order of the data beside beacons on a queue of their own.
-#[test]
-fn search_every_order_of_beacons_on_a_queue_of_their_own() {
+fn beacons_on_a_queue_of_their_own_as_far_as(reach: Reach) {
     let must = [Fact::Rested, Fact::Overlapped, Fact::GroupWent];
     let replay = |path: &[Move]| replay(BeaconQueue::Apart, DATA, path);
-    search("beacons on a queue of their own", 60_000, &must, replay);
+    search(
+        "beacons on a queue of their own",
+        60_000,
+        &must,
+        reach,
+        replay,
+    );
+}
+
+/// The short run has every order of the first 7 moves.
+#[test]
+fn search_every_order_of_beacons_on_a_queue_of_their_own() {
+    beacons_on_a_queue_of_their_own_as_far_as(Reach::Moves(7));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_beacons_on_a_queue_of_their_own_whole() {
+    beacons_on_a_queue_of_their_own_as_far_as(Reach::Whole);
 }
 
 /// The same where voice has the beacon's queue.
-#[test]
-fn search_every_order_of_beacons_on_the_queue_of_voice() {
+fn beacons_on_the_queue_of_voice_as_far_as(reach: Reach) {
     let must = [
         Fact::Rested,
         Fact::BeaconWaited,
@@ -442,16 +458,41 @@ fn search_every_order_of_beacons_on_the_queue_of_voice() {
         Fact::GroupWent,
     ];
     let replay = |path: &[Move]| replay(BeaconQueue::WithVoice, DATA, path);
-    search("beacons on the queue of voice", 60_000, &must, replay);
+    search(
+        "beacons on the queue of voice",
+        60_000,
+        &must,
+        reach,
+        replay,
+    );
+}
+
+/// The short run has every order of the first 7 moves.
+#[test]
+fn search_every_order_of_beacons_on_the_queue_of_voice() {
+    beacons_on_the_queue_of_voice_as_far_as(Reach::Moves(7));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn search_every_order_of_beacons_on_the_queue_of_voice_whole() {
+    beacons_on_the_queue_of_voice_as_far_as(Reach::Whole);
 }
 
 /// Every order of beacons and of the answers to those who look for the network.
+/// The short run has it whole.
 #[test]
 fn search_every_order_of_beacons_beside_who_looks() {
     let must = [Fact::Rested, Fact::Answered];
     for queue in [BeaconQueue::Apart, BeaconQueue::WithVoice] {
         let replay = |path: &[Move]| replay(queue, LOOKS, path);
-        search("beacons beside who looks", 60_000, &must, replay);
+        search(
+            "beacons beside who looks",
+            60_000,
+            &must,
+            Reach::Whole,
+            replay,
+        );
     }
 }
 
@@ -461,10 +502,17 @@ fn beside_a_switch(bounds: Bounds) {
     let must = [Fact::Rested, Fact::Answered, Fact::Silent];
     for queue in [BeaconQueue::Apart, BeaconQueue::WithVoice] {
         let replay = |path: &[Move]| replay(queue, bounds, path);
-        search("beacons beside a switch", 60_000, &must, replay);
+        search(
+            "beacons beside a switch",
+            60_000,
+            &must,
+            Reach::Whole,
+            replay,
+        );
     }
 }
 
+/// The short run has it whole at its own bounds.
 #[test]
 fn search_every_order_of_beacons_beside_a_switch() {
     beside_a_switch(SWITCH);

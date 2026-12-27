@@ -13,7 +13,7 @@
 
 use super::beacons::{INTERVAL, begins, on, orders, settle, start};
 use super::moves::away;
-use super::search_both::{Visit, search};
+use super::search_both::{Reach, Visit, search};
 use super::sleep::{Beside, Two};
 use super::*;
 use oer_protocols_ieee80211_testing_model::BeaconQueue;
@@ -363,7 +363,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
     visit.expect("the path was walked")
 }
 
-fn beside_the_moves(bounds: Bounds) {
+fn beside_the_moves(bounds: Bounds, reach: Reach) {
     let must = [
         Fact::SwitchedInAnAbsence,
         Fact::Stale,
@@ -373,16 +373,23 @@ fn beside_the_moves(bounds: Bounds) {
         Fact::OrderedMeanwhile,
     ];
     let of = |path: &[Move]| replay(bounds, path);
-    search("a switch beside the radio's moves", 60_000, &must, of);
+    search(
+        "a switch beside the radio's moves",
+        60_000,
+        &must,
+        reach,
+        of,
+    );
 }
 
+/// The short run has every order of the first 7 moves.
 #[test]
 fn search_every_order_of_a_switch_beside_the_radios_moves() {
-    beside_the_moves(BOUNDS);
+    beside_the_moves(BOUNDS, Reach::Moves(7));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn search_every_order_of_a_switch_beside_the_radios_moves_at_the_wide_bounds() {
-    beside_the_moves(WIDE);
+    beside_the_moves(WIDE, Reach::Whole);
 }

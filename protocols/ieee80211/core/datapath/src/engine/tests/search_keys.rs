@@ -25,6 +25,7 @@
 //! What the search must have reached is named too ([`Fact`]): properties that
 //! hold of the worlds visited say nothing of those the world never offered.
 
+use super::search_both::Reach;
 use super::*;
 use oer_protocols_ieee80211_testing_model::{Stamp, StationModel};
 use std::string::String;
@@ -505,13 +506,13 @@ const CEILING: usize = 150_000;
 /// Whatever the order of links, keys and rounds, the network gets a frame of
 /// the current link's installations alone, and every one the engine read
 /// while its key was good.
-fn delivers_its_own_installations_alone(bounds: Bounds) {
+fn delivers_its_own_installations_alone(bounds: Bounds, reach: Reach) {
     let mut seen = std::collections::HashSet::new();
     let mut found: Vec<(&'static str, String)> = Vec::new();
-    let mut stack: Vec<Vec<Move>> = std::vec![Vec::new()];
+    let mut ahead = std::collections::VecDeque::from([Vec::new()]);
     let mut nodes = 0_usize;
     let mut missing: Vec<Fact> = MUST.to_vec();
-    while let Some(path) = stack.pop() {
+    while let Some(path) = ahead.pop_front() {
         let visit = replay(bounds, &path);
         missing.retain(|fact| !visit.reached.contains(fact));
         for problem in visit.problems {
@@ -524,10 +525,13 @@ fn delivers_its_own_installations_alone(bounds: Bounds) {
         }
         nodes += 1;
         assert!(nodes <= CEILING, "the search passed its ceiling");
+        if !reach.goes_on(path.len()) {
+            continue;
+        }
         for action in visit.moves {
             let mut child = path.clone();
             child.push(action);
-            stack.push(child);
+            ahead.push_back(child);
         }
     }
     std::println!("key search: {nodes} states");
@@ -535,13 +539,14 @@ fn delivers_its_own_installations_alone(bounds: Bounds) {
     assert!(missing.is_empty(), "the search did not reach {missing:?}");
 }
 
+/// The short run has every order of the first 9 moves.
 #[test]
 fn every_order_of_links_and_keys_delivers_its_own_installations_alone() {
-    delivers_its_own_installations_alone(BOUNDS);
+    delivers_its_own_installations_alone(BOUNDS, Reach::Moves(9));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn every_order_of_links_and_keys_at_the_wide_bounds() {
-    delivers_its_own_installations_alone(WIDE);
+    delivers_its_own_installations_alone(WIDE, Reach::Whole);
 }

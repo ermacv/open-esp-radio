@@ -20,6 +20,7 @@
 //! its frame is written, so the book's frames are read by the MSDU names their
 //! payloads carry.
 
+use super::search_both::Reach;
 use super::*;
 use crate::names::QueueOf;
 use oer_protocols_ieee80211_contracts_lower_mac::ChainLength;
@@ -1343,8 +1344,8 @@ pub(super) struct Found {
     pub problems: Vec<(&'static str, String)>,
 }
 
-/// Every order behind the steps `from`.
-fn search(from: &[Move], bounds: Bounds, ceiling: usize) -> Found {
+/// Every order behind the steps `from`, as far as `reach`.
+fn search(from: &[Move], bounds: Bounds, reach: Reach, ceiling: usize) -> Found {
     let mut found = Found {
         nodes: 0,
         ways: 0,
@@ -1353,8 +1354,8 @@ fn search(from: &[Move], bounds: Bounds, ceiling: usize) -> Found {
         problems: Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
-    let mut stack: Vec<Vec<Move>> = std::vec![from.to_vec()];
-    while let Some(path) = stack.pop() {
+    let mut ahead = std::collections::VecDeque::from([from.to_vec()]);
+    while let Some(path) = ahead.pop_front() {
         let visit = replay(&path, bounds);
         found.ways += 1;
         found.depth = found.depth.max(path.len());
@@ -1382,6 +1383,9 @@ fn search(from: &[Move], bounds: Bounds, ceiling: usize) -> Found {
             ));
             break;
         }
+        if !reach.goes_on(path.len() - from.len()) {
+            continue;
+        }
         if path.len() >= DEPTH {
             if !visit.moves.is_empty()
                 && !found
@@ -1398,7 +1402,7 @@ fn search(from: &[Move], bounds: Bounds, ceiling: usize) -> Found {
         for action in visit.moves {
             let mut child = path.clone();
             child.push(action);
-            stack.push(child);
+            ahead.push_back(child);
         }
     }
     found
@@ -1439,10 +1443,10 @@ const LATER: [Fact; 7] = [
 
 /// Run the search at `bounds` behind the steps `from`, print its size and problems, and hold that nothing was
 /// wrong and that each fact of `must` was reached.
-fn run(from: &[Move], bounds: Bounds, ceiling: usize, must: &[Fact]) {
-    let found = search(from, bounds, ceiling);
+fn run(from: &[Move], bounds: Bounds, reach: Reach, ceiling: usize, must: &[Fact]) {
+    let found = search(from, bounds, reach, ceiling);
     std::println!(
-        "search {bounds:?} behind {from:?}: {} states, {} ways, depth {}",
+        "search {bounds:?} behind {from:?}, {reach:?}: {} states, {} ways, depth {}",
         found.nodes,
         found.ways,
         found.depth,
@@ -1461,6 +1465,7 @@ fn run(from: &[Move], bounds: Bounds, ceiling: usize, must: &[Fact]) {
 
 /// The search in the ordinary test run. A window is full, and a round is owed, with one MSDU more:
 /// in the wide bounds, which are the model's.
+/// The short run has it whole at these bounds.
 #[test]
 fn every_order_of_the_station_engines_sections_keeps_its_properties() {
     run(
@@ -1471,6 +1476,7 @@ fn every_order_of_the_station_engines_sections_keeps_its_properties() {
             requests: 5,
             pace: Pace::AtOnce,
         },
+        Reach::Whole,
         ORDINARY_CEILING,
         &EVERY
             .into_iter()
@@ -1490,6 +1496,7 @@ fn every_order_of_the_station_engines_sections_at_the_wide_bounds() {
             requests: 5,
             pace: Pace::AtOnce,
         },
+        Reach::Whole,
         ORDINARY_CEILING,
         &EVERY,
     );
@@ -1498,8 +1505,7 @@ fn every_order_of_the_station_engines_sections_at_the_wide_bounds() {
 /// The same with a network that answers each grant at a later step, or never: whatever
 /// happens between a grant and its answer (a link's end, a key, a hold, a stop), each buffer
 /// comes back to one place and nothing waits that nobody moves.
-#[test]
-fn every_order_beside_a_network_that_answers_later() {
+fn beside_a_network_that_answers_later_as_far_as(reach: Reach) {
     run(
         &[],
         Bounds {
@@ -1508,15 +1514,28 @@ fn every_order_beside_a_network_that_answers_later() {
             requests: 5,
             pace: Pace::Later,
         },
+        reach,
         ORDINARY_CEILING,
         &LATER,
     );
 }
 
+/// The short run has every order of the first 8 moves.
+#[test]
+fn every_order_beside_a_network_that_answers_later() {
+    beside_a_network_that_answers_later_as_far_as(Reach::Moves(8));
+}
+
+#[test]
+#[ignore = "the full run"]
+fn every_order_beside_a_network_that_answers_later_whole() {
+    beside_a_network_that_answers_later_as_far_as(Reach::Whole);
+}
+
 /// Every order behind a transmit agreement of a link that is held as what it owes is asked: the
 /// BlockAckReq of a frame that was given up under the hold goes with the release, and none
 /// before.
-fn hold_under_an_agreement(requests: u8) {
+fn hold_under_an_agreement(requests: u8, reach: Reach) {
     let agreed = [
         Ask::Flows,
         Ask::OpenGate,
@@ -1533,6 +1552,7 @@ fn hold_under_an_agreement(requests: u8) {
             requests,
             pace: Pace::AtOnce,
         },
+        reach,
         ORDINARY_CEILING,
         &[
             Fact::AskedToMove,
@@ -1542,15 +1562,16 @@ fn hold_under_an_agreement(requests: u8) {
     );
 }
 
+/// The short run has every order of the first 5 moves.
 #[test]
 fn every_order_of_a_hold_under_an_agreement() {
-    hold_under_an_agreement(7);
+    hold_under_an_agreement(7, Reach::Moves(5));
 }
 
 #[test]
 #[ignore = "the wide bounds: run by name"]
 fn every_order_of_a_hold_under_an_agreement_at_the_wide_bounds() {
-    hold_under_an_agreement(8);
+    hold_under_an_agreement(8, Reach::Whole);
 }
 
 /// The search at the bounds the model's mutants run at (two links and an
@@ -1567,6 +1588,7 @@ fn every_order_at_the_mutants_bounds() {
             requests: 6,
             pace: Pace::AtOnce,
         },
+        Reach::Whole,
         NAMED_CEILING,
         &EVERY,
     );
@@ -1585,6 +1607,7 @@ fn every_order_at_the_windows_bounds() {
             requests: 5,
             pace: Pace::AtOnce,
         },
+        Reach::Whole,
         NAMED_CEILING,
         &EVERY,
     );
@@ -1603,6 +1626,7 @@ fn every_order_at_the_attempts_bounds() {
             requests: 6,
             pace: Pace::AtOnce,
         },
+        Reach::Whole,
         NAMED_CEILING,
         &EVERY,
     );
