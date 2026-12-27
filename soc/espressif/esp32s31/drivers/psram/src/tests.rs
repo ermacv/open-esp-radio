@@ -172,12 +172,24 @@ struct Timed {
     /// The pads' words as written, and the points at which the port hears the die.
     pads: RefCell<Vec<u32>>,
     heard: Vec<u32>,
+    /// The strobe's delay was changed since the port's last transaction: its next reads wrong
+    /// (HW_S31_PSRAM_READ_BEHIND_A_CHANGE_20261227).
+    changed: core::cell::Cell<bool>,
     /// The PSRAM MMU's content reads as an entry never written.
     forgets_pages: core::cell::Cell<bool>,
     writes: RefCell<Vec<(Region, oer_portable_values_address_space::Offset, u64)>>,
 }
 
 impl Timed {
+    /// The strobe's delay, in steps.
+    fn strobe(&self) -> u32 {
+        let mut words = self.pads.borrow().clone();
+        let pads = IomuxMspiPsramPins::host(&mut words).unwrap();
+        pads.read_psram_dqs_0_pin0()
+            .reg_psram_dqs_0_delay_90()
+            .get()
+    }
+
     /// The point of the walk that the pads stand at; none where the delays name none.
     fn point(&self) -> Option<u32> {
         let mut words = self.pads.borrow().clone();
@@ -207,14 +219,21 @@ impl Timed {
 impl Answers for Timed {
     fn written(&self, write: &Write) {
         if write.region == regions::iomux_mspi_pin::REGION {
+            let before = self.strobe();
             self.pads.borrow_mut()[write.offset.get() as usize / 4] = write.word;
-            self.model.read_wrong(
-                !self
-                    .point()
-                    .is_some_and(|point| self.heard.contains(&point)),
-            );
+            if self.strobe() != before {
+                self.changed.set(true);
+            }
         }
+        let heard = self
+            .point()
+            .is_some_and(|point| self.heard.contains(&point));
+        self.model.read_wrong(!heard || self.changed.get());
+        let started = self.model.transactions().len();
         self.model.written(write);
+        if self.model.transactions().len() != started {
+            self.changed.set(false);
+        }
         self.analog.written(write);
         self.synced.borrow_mut().extend(self.caches.written(write));
         self.writes
@@ -312,6 +331,7 @@ fn journal_heard(
         synced: RefCell::new(Vec::new()),
         pads: RefCell::new(std::vec![PADS_BEFORE; regions::iomux_mspi_pin::REGION.bytes() / 4]),
         heard,
+        changed: core::cell::Cell::new(false),
         forgets_pages: core::cell::Cell::new(false),
         writes: RefCell::new(Vec::new()),
     });
@@ -568,7 +588,8 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
         ]
     );
     // The input word is read once a mode register read, never after a
-    // write: up to the search, whose first transaction is the port's eighth.
+    // write: up to the search, whose first transaction is the port's ninth, behind the one that
+    // is read for nothing and the seven of the mode registers.
     let starts = writes_at(
         &log,
         regions::memspi3::REGION,
@@ -577,7 +598,7 @@ fn a_cold_psram_comes_up_and_maps_its_size_from_the_window_s_first_page() {
     let input_reads = log
         .accesses()
         .iter()
-        .take(starts[7].0)
+        .take(starts[8].0)
         .filter(|access| {
             access.region == regions::memspi3::REGION
                 && access.direction == Direction::Read
@@ -995,7 +1016,9 @@ fn a_mode_register_transaction_that_never_ends_stops_the_bring_up_unmapped() {
         )))
     );
     assert!(run.owner_returned, "the failure gives the owner back");
-    assert_eq!(log.answers().model.transactions(), [read(0)], "one start");
+    let started = log.answers().model.transactions();
+    let commands: Vec<_> = started.iter().map(|one| one.command).collect();
+    assert_eq!(commands, [Some(Command::SyncRead)], "one start");
     assert!(synced(&log).is_empty());
 }
 
@@ -1333,8 +1356,8 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
         let writes: Vec<_> = (0..4)
             .map(|half| (Command::SyncWrite, 64 * half, 16))
             .collect();
-        assert_eq!(commands[7..11], writes);
-        let reads = &commands[11..];
+        assert_eq!(commands[8..12], writes);
+        let reads = &commands[12..];
         assert!(
             reads
                 .iter()
@@ -1342,9 +1365,14 @@ fn a_start_reads_at_the_middle_of_the_window_it_found() {
                     && at % 64 == 0
                     && *dummy == 34)
         );
-        // Every good point is read whole, a bad one to its first error.
+        // Every good point is read whole, a bad one to its first error, each behind a read for
+        // nothing; and one more stands behind the change to the point taken.
         let width = (taken.1 - taken.0 + 1) as usize;
-        assert_eq!(reads.len(), 4 * width + (31 - width));
+        assert_eq!(reads.len(), 31 + 4 * width + (31 - width) + 1);
+        assert!(
+            !log.answers().changed.get(),
+            "no read of the program's is the first"
+        );
         let last = writes_at(
             &log,
             regions::memspi3::REGION,
@@ -1390,6 +1418,7 @@ fn a_window_under_the_least_width_refuses_the_start() {
         assert_eq!(told.map(ends), found);
         assert!(run.mapped.is_none() && run.owner_returned);
         assert_eq!(log.answers().point(), Some(15));
+        assert!(!log.answers().changed.get());
     }
     // Nine points are enough where nine are asked for, and not where ten are.
     for (least, starts) in [(9, true), (10, false)] {
