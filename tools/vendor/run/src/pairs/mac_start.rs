@@ -15,6 +15,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
+use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
@@ -265,8 +266,8 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     with_mac_parts(log, memories, |mut parts| {
         let config = MacColdStartConfig {
-            station_address: STATION,
-            access_point_address: ACCESS_POINT,
+            station_address: MacAddress::new(STATION),
+            access_point_address: MacAddress::new(ACCESS_POINT),
             slow_clock: SLOW_CLOCK,
         };
         let starting = ResetMac::for_journal(parts.access).begin_cold_start(&mut parts.walker);

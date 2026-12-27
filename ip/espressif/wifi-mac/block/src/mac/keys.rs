@@ -4,7 +4,10 @@
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::{Mac, values::MacKeyEntryIndex};
+use super::{
+    Mac,
+    values::{MacAddress, MacKeyEntryIndex},
+};
 use crate::registers::{
     CryptoControl, KeyTable, context2_crypto_control,
     dictionaries::{Interface, SppAmsdu},
@@ -20,12 +23,12 @@ use crate::registers::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MacCcmpKeyIdentity {
     Pairwise {
-        peer: [u8; 6],
+        peer: MacAddress,
     },
     Group {
         /// The address of the entry: a station's holds its BSSID, an access point's the
         /// broadcast address, as the vendor writes each.
-        address: [u8; 6],
+        address: MacAddress,
         key_id: U32<{ entry_peer_control::LOGICAL_KEY_INDEX_WIDTH }>,
     },
 }
@@ -473,18 +476,13 @@ impl<P: Placement> Mac<P> {
         };
         let table = &mut self.key_table;
         clear_key_entry_words(table, index);
-        let [a, b, c, d, e, f] = peer;
-        table.store_entry_peer_low(
-            index,
-            entry_peer_low::Whole {
-                peer_low: u32::from_le_bytes([a, b, c, d]),
-            },
-        );
+        let (peer_low, peer_high) = peer.words();
+        table.store_entry_peer_low(index, entry_peer_low::Whole { peer_low });
         store_peer_control(
             table,
             index,
             PeerControl {
-                peer_high: u16::from_le_bytes([e, f]),
+                peer_high,
                 algorithm: entry_peer_control::Algorithm::Ccmp.into(),
                 direction,
                 interface: interface.interface(),

@@ -986,10 +986,11 @@ fn agreement<Q>(
     sender: [u8; 6],
     request: service::Agreement,
 ) -> service::Agreed {
-    use oer_ip_espressif_wifi_mac_block::{MacRxAgreementIndex, MacRxAgreementWindow};
+    use oer_ip_espressif_wifi_mac_block::{MacAddress, MacRxAgreementIndex, MacRxAgreementWindow};
     use oer_portable_values_bounded::bits::U32;
     use oer_soc_espressif_esp32s31_hal::types::MacInterface;
     let mut hal = access.wifi_mac_hal();
+    let sender = MacAddress::new(sender);
     let (service::Agreement::Open { entry, .. }
     | service::Agreement::Close { entry }
     | service::Agreement::OpenAsAccessPoint { entry, .. }
@@ -1026,6 +1027,7 @@ fn agreement<Q>(
                 return service::Agreed::Refused(Refusal::NoSuchWindow);
             };
             let ap = MacInterface::AccessPoint;
+            let address = MacAddress::new(address);
             hal.program_interface_address(ap, address);
             hal.configure_access_point_receive_policy(address);
             hal.program_extra_softap_rx_block_ack_entry(entry, ap, sender, tid, start, window);

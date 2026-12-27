@@ -23,7 +23,7 @@ use oer_ip_espressif_wifi_mac_block::transmit::{
     TX_ENTRY_BYTES, TxInstallation, TxQueues, TxRoom, TxTable, longest_mpdu,
 };
 use oer_ip_espressif_wifi_mac_block::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxQueueIndex,
+    MacAddress, MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxQueueIndex,
     MacTxQueueOwnership, TX_TAIL_BYTES, TxPowerIndex, registers::dictionaries::SppAmsdu,
 };
 use oer_portable_memory_dma::arena::{Arena, Brand};
@@ -953,7 +953,9 @@ pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) {
     hal.install_ccmp_entry(
         MacCryptoInterface::Station,
         entries::entry(VifRole::Station, KEY),
-        MacCcmpKeyIdentity::Pairwise { peer },
+        MacCcmpKeyIdentity::Pairwise {
+            peer: MacAddress::new(peer),
+        },
         &crate::case_c::TEMPORAL_KEY,
         MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
     );
@@ -969,7 +971,7 @@ fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
         MacCryptoInterface::Station,
         entries::entry(VifRole::Station, GROUP_KEY),
         MacCcmpKeyIdentity::Group {
-            address: bssid,
+            address: MacAddress::new(bssid),
             key_id: U32::constant::<1>(),
         },
         &[0x6b; 16],

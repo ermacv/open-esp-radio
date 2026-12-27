@@ -5,7 +5,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{Index, bits::U32};
 
-use super::Mac;
+use super::{Mac, MacAddress};
 use crate::registers::{
     BlockAck, control_sequence, dictionaries::Interface, extra_softap_rx_block_ack_control,
     rx_block_ack_agreement_update::ExtraSoftapReadbackLatch, rx_block_ack_entry_control,
@@ -54,7 +54,7 @@ pub struct MacInternalTxBlockAck {
 pub struct MacRxAgreement {
     pub enabled: bool,
     pub tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
-    pub peer: [u8; 6],
+    pub peer: MacAddress,
     pub interface: Interface,
     /// Zero in an entry that nobody wrote.
     pub window: U32<{ rx_block_ack_entry_peer_tail_and_policy::WINDOW_WIDTH }>,
@@ -104,12 +104,6 @@ const fn extra_softap_index(
     U32::field::<0>(hardware_index.to_u32())
 }
 
-/// The one-way peer split of a 48-bit address: four head bytes, two tail.
-const fn peer_words(peer: [u8; 6]) -> (u32, u16) {
-    let [a, b, c, d, e, f] = peer;
-    (u32::from_le_bytes([a, b, c, d]), u16::from_le_bytes([e, f]))
-}
-
 /// The zero-based `rx_block_ack_peer_head`, `rx_block_ack_peer_tail_and_policy`
 /// stores of one ordinary entry: peer head, then peer tail with interface
 /// and window, bits 31:25 zero.
@@ -117,10 +111,10 @@ fn store_rx_block_ack_peer<P: Placement>(
     block: &mut BlockAck<P>,
     entry: Index<ENTRIES>,
     interface: Interface,
-    peer: [u8; 6],
+    peer: MacAddress,
     window: MacRxAgreementWindow,
 ) {
-    let (head, tail) = peer_words(peer);
+    let (head, tail) = peer.words();
     block.modify_rx_block_ack_entry_peer_head(entry, |w| {
         w.set_peer_address_head(head);
     });
@@ -234,7 +228,7 @@ impl<P: Placement> Mac<P> {
         &mut self,
         hardware_index: MacRxAgreementIndex,
         interface: Interface,
-        peer: [u8; 6],
+        peer: MacAddress,
         tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
         starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
         window: MacRxAgreementWindow,
@@ -284,14 +278,14 @@ impl<P: Placement> Mac<P> {
         &mut self,
         hardware_index: MacRxAgreementIndex,
         interface: Interface,
-        peer: [u8; 6],
+        peer: MacAddress,
         tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
         starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
         window: MacRxAgreementWindow,
     ) {
         let block = &mut self.block_ack;
         let index = extra_softap_index(hardware_index);
-        let (peer_head, peer_tail) = peer_words(peer);
+        let (peer_head, peer_tail) = peer.words();
 
         select_extra_softap_entry(block, index);
         block.modify_extra_softap_rx_block_ack_peer_head(|w| {
@@ -384,7 +378,7 @@ impl<P: Placement> Mac<P> {
         MacRxAgreement {
             enabled: control.enable(),
             tid: control.tid(),
-            peer: [h0, h1, h2, h3, t0, t1],
+            peer: MacAddress::new([h0, h1, h2, h3, t0, t1]),
             interface: peer_tail_and_policy.interface(),
             window: peer_tail_and_policy.window(),
             current_sequence: block
