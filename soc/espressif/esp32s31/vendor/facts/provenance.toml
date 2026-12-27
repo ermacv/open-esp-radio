@@ -5628,6 +5628,12 @@ code = "b30a13c62fb33e594f84f1e83718b7a95d96f462c4b15bd8f2792c7a40d0751a"
 [[function]]
 artifact = "libpp"
 member = "if_hwctrl.o"
+symbol = "ic_get_rssi"
+code = "ac305dbc8bc488a42a62917cdbf83d34e23f87c8b504062da7b70a4af461a314"
+
+[[function]]
+artifact = "libpp"
+member = "if_hwctrl.o"
 symbol = "ic_mac_deinit"
 code = "f4fba27500f6b1e7a9a28ae0a0edf4e46e7bb75ff8ac56b183c718559d10719a"
 
