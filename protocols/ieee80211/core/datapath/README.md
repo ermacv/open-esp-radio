@@ -191,12 +191,14 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 
 | Kind | Which | Out at the most |
 |---|---|---|
-| `Stranger` | of somebody who joins our access point, or overheard; EAPOL to a station without a link, of the access point that its rule names | two, one an address |
+| `Stranger` | of somebody who joins our access point, or overheard; EAPOL to a station without a link, of the access point that its rule names; the word that an address without a link sent data or a PS-Poll to our access point | two, one an address |
 | `Open` | in the open, in the name of a linked peer or of the access point whose BSS the station's rule names | three with those, one a client, two of a station's access point |
 | `Beacon` | the same, a beacon | one of the station's two |
 | `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always | all four, one a peer |
 | `Proven` | verified under its peer's key | all four, one a peer |
 
+- **The word of a stranger** (`Told::stranger`) goes up in the order of the frames, with an address and a ticket and no frame: it
+  takes no place of the port's. Without a ticket it is dropped, and counted with the strangers' frames.
 - So no management frame that anybody can send takes the last unit. Forged EAPOL can, for a
   handshake's messages come before there is a key; it holds no verified frame of its peer up.
 - The price of the kept beacon: with it and one more open frame unread, a Deauthentication that is

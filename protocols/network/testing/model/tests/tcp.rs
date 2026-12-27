@@ -14,8 +14,8 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     BlockStorage, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
-    Interface, Ipv4, ListenOptions, Mtu, NetworkOwner, NoServer, PrefixLength, Progress, Read,
-    Remote, Secret, TcpTerms, WindowBlocks, claim_with_tcp, with_local_network,
+    Interface, Ipv4, KeepAlive, ListenOptions, Mtu, NetworkOwner, NoServer, PrefixLength, Progress,
+    Read, Remote, Secret, TcpTerms, WindowBlocks, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
@@ -288,6 +288,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             coalesce: case.coalesce,
             user_timeout: Duration::from_millis(3_000_000),
             closed_window: ClosedWindow::Forever,
+            keep_alive: KeepAlive::Never,
         };
         let listener = net.listen(
             HTTP,

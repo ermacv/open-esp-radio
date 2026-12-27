@@ -115,7 +115,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
 use crate::events::{DataEvent, DataLoss};
-use crate::heard::{Heard, Units};
+use crate::heard::{Heard, Stranger, Units};
 use crate::names;
 pub use crate::names::{Client, Member, PeerOf, Whose};
 use crate::network::{Holds, Said};
@@ -150,9 +150,10 @@ pub trait Told<'id, L, M, const PEERS: usize> {
     /// There is a place for each: as many are on their way as there are tickets.
     fn heard(&mut self, unit: Heard<L, M, <Self::Units as Units>::Ticket, PEERS>);
 
-    /// Data or a PS-Poll came to an access point from `address`, which has no link, before the
-    /// frame that says it goes its own way. A station's engine tells none.
-    fn stranger(&mut self, address: IndividualAddress);
+    /// Data or a PS-Poll came to an access point from an address that has no link, before the frame that
+    /// says it goes its own way. A station's engine tells none. The word has a ticket as a frame of a
+    /// stranger's has, one an address: without one it is dropped, and counted.
+    fn stranger(&mut self, stranger: Stranger<<Self::Units as Units>::Ticket>);
 }
 
 /// Whose a frame for a controller is.

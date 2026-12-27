@@ -64,6 +64,7 @@ pub struct ConnectionOptions {
     /// (SHLD-11).
     pub user_timeout: Duration,
     pub closed_window: ClosedWindow,
+    pub keep_alive: KeepAlive,
 }
 
 /// Whether short texts wait to go together.
@@ -84,6 +85,50 @@ pub enum ClosedWindow {
     /// For so long; then the connection ends [`Ending::Stalled`]. RFC 6429, 4
     /// calls an application's or a system's choice to do so compliant.
     For(Duration),
+}
+
+/// Whether a silent peer is asked if it lives while nothing of ours waits for it (RFC 9293, 3.8.4,
+/// MAY-5). Off unless a connection asks for it (MUST-24, MUST-25).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum KeepAlive {
+    #[default]
+    Never,
+    Asks(Asking),
+}
+
+/// When a silent peer is asked, and how often before it counts as gone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Asking {
+    after: Duration,
+    every: Duration,
+    times: u8,
+}
+
+impl Asking {
+    /// Ask once nothing was heard for `after` (MUST-27; MUST-28 has two hours at least where the
+    /// application says nothing), again each `every` without an answer, and end the connection
+    /// [`Ending::TimedOut`] `every` after the last of `times`. `None` for a time that is none, or
+    /// for fewer than two questions: one that has no answer says nothing (MUST-29).
+    ///
+    /// ```
+    /// # use oer_portable_time_values::Duration;
+    /// # use oer_protocols_network_core::{Asking, KeepAlive};
+    /// const HOURLY: KeepAlive =
+    ///     KeepAlive::Asks(Asking::new(Duration::from_secs(3600), Duration::from_secs(75), 9).unwrap());
+    /// # let _ = HOURLY;
+    /// ```
+    #[must_use]
+    pub const fn new(after: Duration, every: Duration, times: u8) -> Option<Self> {
+        if after.is_zero() || every.is_zero() || times < 2 {
+            None
+        } else {
+            Some(Self {
+                after,
+                every,
+                times,
+            })
+        }
+    }
 }
 
 /// How a connection ended.

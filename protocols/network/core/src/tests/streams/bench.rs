@@ -23,9 +23,9 @@ use super::super::dhcp::{answered, asked};
 use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_frame, at, interface};
 use crate::{
     BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
-    ConnectionStorage, Connections, CoreBrand, End, Ending, Interface, LocalNetwork, NetworkClaim,
-    NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent, WindowBlocks,
-    claim_with_tcp, with_local_network,
+    ConnectionStorage, Connections, CoreBrand, End, Ending, Interface, KeepAlive, LocalNetwork,
+    NetworkClaim, NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent,
+    WindowBlocks, claim_with_tcp, with_local_network,
 };
 
 pub const SIZE: usize = 1536;
@@ -71,6 +71,7 @@ pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     coalesce: Coalesce::WhileUnanswered,
     user_timeout: Duration::from_millis(PATIENCE),
     closed_window: ClosedWindow::Forever,
+    keep_alive: KeepAlive::Never,
 };
 
 /// Every cell of a table.

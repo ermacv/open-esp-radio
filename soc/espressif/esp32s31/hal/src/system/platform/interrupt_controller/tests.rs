@@ -6,7 +6,7 @@ use oer_portable_machine_mmio::{Host, InterruptSource, SourceNumber};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
-    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
+    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending, ClicPendingOther},
     instances,
     interrupt_core::{self, InterruptCore0},
 };
@@ -507,30 +507,47 @@ fn a_task_line_is_wired_vectored_positive_edge_at_its_level_with_its_pending_byt
 
 /// A line's handle, which the hart's pend lines give for a line fixed at
 /// build, stores `0x01`, the pended image, in that line's pending byte and
-/// nothing else: not its neighbours' bytes and not the other three bytes
-/// of its own word, which another part holds.
+/// nothing else, from its own hart and through hart 1's window: not its neighbours' bytes and not
+/// the other three bytes
+/// of its own word, which another part holds. Each way stores in its own place alone.
 #[test]
 fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
-    // Every byte 0xa4: bit 0 clear, the other bits set.
-    let mut memory = vec![0xa4a4_a4a4_u32; instances::clic::SIZE / 4];
-    let before = memory.clone();
-    {
-        let pending = ClicPending::<0, _>::host(&mut memory).expect("the pending bytes");
-        let lines = super::PendLines::new(&pending);
-        let line = lines.line::<34>();
-        line.pend(&OnHart::host());
+    for way in 0..2 {
+        // Every byte 0xa4: bit 0 clear, the other bits set.
+        let mut memories = [0; 2].map(|_| vec![0xa4a4_a4a4_u32; instances::clic::SIZE / 4]);
+        let before = memories.clone();
+        {
+            let [own, window] = &mut memories;
+            let own = ClicPending::<0, _>::host(own).expect("the pending bytes");
+            let window = ClicPendingOther::<1, _>::host(window).expect("the window's");
+            let pending = super::Hart0Pending::new(own, window);
+            let line = super::PendLines::new(&pending).line::<34>();
+            if way == 0 {
+                line.pend(&OnHart::host());
+            } else {
+                line.pend_from_hart_1(&OnHart::host());
+            }
+        }
+        for (index, (memory, before)) in memories.iter_mut().zip(&before).enumerate() {
+            let changed = memory
+                .iter()
+                .zip(before)
+                .flat_map(|(after, before)| {
+                    after.to_le_bytes().into_iter().zip(before.to_le_bytes())
+                })
+                .filter(|(after, before)| after != before)
+                .map(|(after, _)| after)
+                .collect::<Vec<_>>();
+            if index != way {
+                assert_eq!(changed, [], "the other way's place");
+                continue;
+            }
+            assert_eq!(changed, [0x01], "one byte changed, to the pended image");
+            let lines = clic::clic_host(memory).expect("the CLIC").0;
+            assert!(lines.read_ip(line(34)).ip(), "the line's own byte");
+            assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
+        }
     }
-    let changed = memory
-        .iter()
-        .zip(&before)
-        .flat_map(|(after, before)| after.to_le_bytes().into_iter().zip(before.to_le_bytes()))
-        .filter(|(after, before)| after != before)
-        .map(|(after, _)| after)
-        .collect::<Vec<_>>();
-    assert_eq!(changed, [0x01], "one byte changed, to the pended image");
-    let lines = clic::clic_host(&mut memory).expect("the CLIC").0;
-    assert!(lines.read_ip(line(34)).ip(), "the line's own byte");
-    assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
 }
 
 /// The right to a line opens and closes it by the whole stored images of

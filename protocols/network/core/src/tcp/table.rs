@@ -1742,7 +1742,7 @@ pub(crate) mod sealed {
             };
             let cut = running.state.cut(&place_of.stores, &running.options)?;
             let (carries, text) = match cut {
-                Cut::Synchronize | Cut::Acknowledge => (Carries::Control, Span::ZERO),
+                Cut::Synchronize | Cut::Acknowledge | Cut::Ask => (Carries::Control, Span::ZERO),
                 Cut::Piece(piece) => (Carries::Text, piece.length),
             };
             let header = running
@@ -1805,7 +1805,7 @@ pub(crate) mod sealed {
                     }
                     let text = match cut {
                         Cut::Piece(piece) => Some((piece.at, piece.length, &place.stores.send)),
-                        Cut::Synchronize | Cut::Acknowledge => None,
+                        Cut::Synchronize | Cut::Acknowledge | Cut::Ask => None,
                     };
                     Some((
                         running.pair,

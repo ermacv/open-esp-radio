@@ -373,8 +373,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   remove, never a precedent to repeat.
 - **Execution.** Nothing on the chip enters a critical section: the runtime
   gives none, so a crate that asks for one does not link. An interrupt handler
-  never shares a lock with a task. A wake works from any hart: it marks the task
-  and raises the software line of the task's hart, the one way from hart to hart.
+  never shares a lock with a task. A wake works from any hart. An executor's
+  task is marked and the software line of its hart raised. The line of a level's
+  task is pended, from the other hart through its window into that hart's interrupt
+  controller, and only where that hart is known to run. There is no third way from
+  hart to hart.
   Between the interrupt handlers and the
   application an interrupt level runs one task, with a hardware timer of
   its own where it has delays: the task gives the CPU up only by waiting

@@ -148,10 +148,10 @@ A wake of a task works from any hart: it marks the task, atomically, and raises 
 executor's software interrupt, whose table entry routes it to the executor's hart. So
 tasks on two harts share a hand-over as tasks on one do, an exchange or a queue of
 [`oer-portable-memory-hand-over`](../../../../../portable/memory/hand-over/README.md) with its
-default notify, and an asker's deadline is a wait on its own timer. A level's task is
-woken on its own hart alone, since a line's pending byte is its hart's own
-(`HW_S31_CLIC_PENDING_PER_HART_20261119`): its waker woken on the other hart records
-`WakerCrossedHarts` and resets.
+default notify, and an asker's deadline is a wait on its own timer. A level's task, which is on
+hart 0, is woken by a store of its line's pending byte: hart 0 stores it in its own controller, hart 1
+through its window into hart 0's (`PendFromHart1`). The line enters as for a wake of its own hart
+(`HW_S31_DOORS_BETWEEN_HARTS_20261227`).
 
 ## Time
 

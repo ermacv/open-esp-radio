@@ -87,7 +87,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use super::part::{LastPlace, Parts};
 use super::senders::{Checks, Hears, HeldData, KeyName, Opens, RxPeer, Sender, Senders};
 use super::{Agreements, Carrying, Data, EnginePort, FrameOf, NamedBss, Peer, Readers, Rest, Told};
-use crate::heard::{Class, Heard, Units};
+use crate::heard::{Class, Heard, Stranger, Units};
 use crate::lent::{LentData, Msdus, Span};
 use crate::names::PeerOf;
 use crate::plane::AsksAgain;
@@ -749,7 +749,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         let view = section.round.unit(&handle);
         match senders.heard(&view, section.on, now) {
             Some(Hears::Goes) => section.after = After::Intake,
-            Some(Hears::Stranger(address)) => section.told.stranger(address),
+            Some(Hears::Stranger(address)) => {
+                let units = section.told.units_mut();
+                if let Some(ticket) = units.take(Class::Stranger, address.get(), I::ROLE) {
+                    section.told.stranger(Stranger::new(address, ticket));
+                }
+            }
             None => {}
         }
         let stay = match &handle {

@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 //! The HIL hart-1 service: the two harts of the device wake each other's tasks as often
-//! as the host asks, hart 0 reads past the data cache while hart 1 polls a word of the
+//! as the host asks, hart 1 wakes the task of a level of hart 0, hart 0 reads past the data cache while hart 1 polls a word of the
 //! same memory, both wait for the same instants, hart 1's runs end and begin again, both harts trap at one instant, a line
 //! without a handler raises an interrupt, hart 1 locks with hart 0 stopped, and
 //! hart 1 stops answering when it is told to.
@@ -15,6 +15,7 @@ oer_protocols_host_link_wire::messages! {
     endpoint Ring = "hart-1/ring" => Rung;
     endpoint RingBoth = "hart-1/ring-both" => RungBoth;
     endpoint Hold = "hart-1/hold" => Holding;
+    endpoint Level = "hart-1/level" => Entered;
     endpoint Miss = "hart-1/miss" => Missed;
     endpoint Clock = "hart-1/clock" => Clocked;
     endpoint Walk = "hart-1/walk" => Walked;
@@ -33,6 +34,7 @@ oer_protocols_host_link_wire::messages! {
     topic Rung = "hart-1/rung";
     topic RungBoth = "hart-1/rung-both";
     topic Holding = "hart-1/holding";
+    topic Entered = "hart-1/entered";
     topic Missed = "hart-1/missed";
     topic Clocked = "hart-1/clocked";
     topic Walked = "hart-1/walked";
@@ -256,6 +258,25 @@ pub const RUNG_NEVER: &str = "held-rung-never";
 pub const RUNG_PASSED: &str = "held-store-passed";
 /// The hart could not be held.
 pub const NOT_HELD: &str = "held-not";
+
+/// Hart 1 asks the task of a level of hart 0 `rounds` questions, one after the other's
+/// answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Level {
+    pub rounds: u32,
+}
+
+/// Every question was answered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Entered {
+    /// The wakes of the level's task by hart 1.
+    pub wakes: u32,
+    /// The answers that name another instant than their question's.
+    pub wrong: u32,
+    /// From before the question to the task that has it: the longest and all together.
+    pub longest_micros: u32,
+    pub all_micros: u32,
+}
 
 /// How the data cache picks among the buses that wait for it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -662,6 +683,7 @@ oer_protocols_host_link_device::service! {
         Ring(Ring) => command ring,
         RingBoth(RingBoth) => command ring_both,
         Hold(Hold) => command hold,
+        Level(Level) => command level,
         Miss(Miss) => command miss,
         Clock(Clock) => command clock,
         Walk(Walk) => command walk,

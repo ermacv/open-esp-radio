@@ -61,6 +61,8 @@ The application's Start ends once: `Serves`, with the channel, `GivenUp` or `Rep
 - A network that is over is told as `Interrupted`, with the instant of the next attempt, and as `Serves` when it runs again; one that is
   given up with no Start waiting is `Down`. One that stops for the station beside it `GivesWay`, which is no failure.
 - The network is named by `set_profile`, while none runs.
+- Who sends it data without a link is told so once a word: a stranger by a Deauthentication, and one that is
+  authenticated and not associated by a Disassociation. The word comes in the lane of received frames.
 
 **Beside a station that seeks its network** ours comes up between two attempts, for the station has the arbiter's lease
 of the channel through each, so behind the end of the first one: joined, on that

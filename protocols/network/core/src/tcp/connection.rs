@@ -28,10 +28,11 @@ use crate::tcp::rto::Rto;
 use crate::tcp::send::Given;
 use crate::tcp::sending::{
     Acknowledgement, Closed, Fin, Finds, Piece, R1, Reach, Repeat, Rest, Said, Sending, Settled,
+    Waits,
 };
 use crate::tcp::{
-    BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore,
-    StreamLength, span,
+    Asking, BadChecksum, ConnectionOptions, Dropped, Ending, Entered, KeepAlive, Pair,
+    ReceiveStore, SendStore, StreamLength, span,
 };
 
 /// SOURCE: RFC 9293, 3.8.3 (MUST-23): a SYN is repeated for three minutes at
@@ -104,6 +105,19 @@ pub(crate) struct Open {
     challenged: Challenged,
     /// How our losses are found, and whether the peer is told of its own.
     finds: Finds,
+    /// When the peer was heard last, or asked since whether it lives.
+    since: Instant,
+    asked: Asked,
+}
+
+/// What was asked of the peer since it was heard last (RFC 9293, 3.8.4).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Asked {
+    Nothing,
+    /// Whether it lives, so many times. The last is owed.
+    Owes(u8),
+    /// The last went.
+    Went(u8),
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -200,6 +214,10 @@ pub enum Cut {
     Synchronize,
     Piece(Piece),
     Acknowledge,
+    /// A question whether the peer lives: a number that it has, and nothing else (RFC 9293,
+    /// 3.8.4), which its TCP answers with an acknowledgement, or with a RST if it knows of no
+    /// connection.
+    Ask,
 }
 
 /// A segment for a connection, with what its reader needs of the core.
@@ -356,7 +374,11 @@ impl State {
                     Ours::Acknowledged(_) => None,
                 };
                 let acknowledge = matches!(open.owed, Owed::Now(_)).then_some(Cut::Acknowledge);
-                piece.map(Cut::Piece).or(acknowledge)
+                let ask = matches!(open.asked, Asked::Owes(_)) && open.asks(options).is_some();
+                piece
+                    .map(Cut::Piece)
+                    .or(acknowledge)
+                    .or(ask.then_some(Cut::Ask))
             }
         }
     }
@@ -376,6 +398,7 @@ impl State {
                 let (sequence, then) = match cut {
                     Cut::Piece(piece) => (piece.at, piece.then),
                     Cut::Synchronize | Cut::Acknowledge => (open.next(&stores.send), Then::More),
+                    Cut::Ask => (open.next(&stores.send).before(), Then::More),
                 };
                 let window = Window::at_most(stores.receive.window().octets());
                 Header {
@@ -403,6 +426,13 @@ impl State {
         match self {
             Self::Opening(opening) => opening.went(now),
             Self::Open(open) => {
+                // Its peer reads no acknowledgement in it: what is owed stays owed.
+                if cut == Cut::Ask {
+                    if let Asked::Owes(times) = open.asked {
+                        open.asked = Asked::Went(times);
+                    }
+                    return;
+                }
                 let beside = open.beside(&stores.receive);
                 if let (Cut::Piece(piece), Ours::Sending(sending)) = (cut, &mut open.ours) {
                     sending.went(now, piece, &mut open.finds, stores.send.parts().1);
@@ -416,7 +446,7 @@ impl State {
                 }
                 open.owed = match cut {
                     Cut::Acknowledge => open.owed.less_one(),
-                    Cut::Synchronize | Cut::Piece(_) => Owed::Nothing,
+                    Cut::Synchronize | Cut::Piece(_) | Cut::Ask => Owed::Nothing,
                 };
                 open.told = open.expects(&stores.receive);
             }
@@ -488,7 +518,7 @@ impl State {
                         beside,
                     );
                 }
-                Ok(())
+                open.asks_again(now, options)
             }
         }
     }
@@ -553,7 +583,8 @@ impl State {
                     Ours::Sending(sending) => sending.deadline(options),
                     Ours::Acknowledged(_) => None,
                 };
-                owed.into_iter().chain(sending).min()
+                let asks = open.asks(options).map(|asking| open.asks_at(asking));
+                owed.into_iter().chain(sending).chain(asks).min()
             }
         }
     }
@@ -929,7 +960,51 @@ impl Open {
             told,
             challenged: Challenged::Never,
             finds,
+            since: now,
+            asked: Asked::Nothing,
         }
+    }
+
+    /// How the peer is asked whether it lives, if it is now: only while nothing of ours waits for
+    /// it (MUST-26). What waits has bounds of its own.
+    const fn asks(&self, options: &ConnectionOptions) -> Option<Asking> {
+        let waits = match &self.ours {
+            Ours::Sending(sending) => sending.waits(),
+            Ours::Acknowledged(_) => Waits::ForNothing,
+        };
+        match (options.keep_alive, waits) {
+            (KeepAlive::Asks(asking), Waits::ForNothing) => Some(asking),
+            _ => None,
+        }
+    }
+
+    /// When the next question is due, or the end.
+    const fn asks_at(&self, asking: Asking) -> Instant {
+        self.since.saturating_add(match self.asked {
+            Asked::Nothing => asking.after,
+            Asked::Owes(_) | Asked::Went(_) => asking.every,
+        })
+    }
+
+    /// Owe the next question if it is due at `now`. It counts from here on, whether it goes or not:
+    /// a peer that no way leads to is as a silent one.
+    fn asks_again(&mut self, now: Instant, options: &ConnectionOptions) -> Result<(), Ending> {
+        let Some(asking) = self.asks(options) else {
+            return Ok(());
+        };
+        if now < self.asks_at(asking) {
+            return Ok(());
+        }
+        let times = match self.asked {
+            Asked::Nothing => 0,
+            Asked::Owes(times) | Asked::Went(times) => times,
+        };
+        if times >= asking.times {
+            return Err(Ending::TimedOut);
+        }
+        self.since = now;
+        self.asked = Asked::Owes(times.saturating_add(1));
+        Ok(())
     }
 
     /// SND.NXT.
@@ -1160,6 +1235,8 @@ impl Open {
             }
             Verdict::Reset => return Ok(Reaction::Ends(Ending::Reset)),
             Verdict::Take(number) => {
+                self.since = now;
+                self.asked = Asked::Nothing;
                 if let Some(over) = self.acknowledged(number, arrival, stores, options, pool) {
                     return Ok(over);
                 }

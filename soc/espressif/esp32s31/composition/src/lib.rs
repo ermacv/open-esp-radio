@@ -50,7 +50,7 @@ pub struct Esp32s31 {
 oer_soc_espressif_family_platform_executor::bind!(
     Esp32s31,
     oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    level pend oer_soc_espressif_esp32s31_hal::system::platform::TaskPend<0>
+    level pend oer_soc_espressif_esp32s31_hal::system::platform::TaskPend
 );
 
 #[cfg(target_arch = "riscv32")]

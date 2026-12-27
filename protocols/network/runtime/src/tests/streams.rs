@@ -19,8 +19,8 @@ use oer_portable_time_values::Duration;
 use oer_protocols_network_core::PrefixLength;
 use oer_protocols_network_core::{
     BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
-    Connections, Delivery, End, Ending, Holds, Ipv4, ListenRefused, Mtu, NoServer, Secret,
-    TcpTerms, claim_with_tcp,
+    Connections, Delivery, End, Ending, Holds, Ipv4, KeepAlive, ListenRefused, Mtu, NoServer,
+    Secret, TcpTerms, claim_with_tcp,
 };
 use oer_protocols_network_wire::tcp::Then;
 use peer::Peer;
@@ -88,6 +88,7 @@ pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     coalesce: Coalesce::Never,
     user_timeout: PATIENCE,
     closed_window: ClosedWindow::Forever,
+    keep_alive: KeepAlive::Never,
 };
 
 pub const LISTEN: Listen = Listen {

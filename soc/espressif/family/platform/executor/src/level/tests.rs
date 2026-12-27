@@ -8,7 +8,7 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Mutex;
 use std::vec::Vec;
 
-use oer_portable_machine_riscv::{OnHart, OtherHart};
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 
@@ -16,7 +16,7 @@ use static_assertions::assert_not_impl_any;
 
 use super::place::Ended;
 use super::{LevelAlarm, LevelLine, LevelTimer, Resting, bind, drive};
-use crate::task::tests::TestBinding;
+use crate::task::{WakingHart, tests::TestBinding};
 
 oer_soc_espressif_family_interrupt_table::__fake_parts!();
 oer_soc_espressif_family_interrupt_table::__fake_controller!();
@@ -43,18 +43,11 @@ fn entered() {
 /// The hart the tests' level wakes run on: 0 unless a test says another.
 static HART: AtomicUsize = AtomicUsize::new(0);
 
-pub(crate) fn level_hart() -> Result<OnHart<0>, OtherHart> {
+pub(crate) fn waking_hart() -> WakingHart {
     match HART.load(Ordering::Relaxed) {
-        0 => Ok(OnHart::host()),
-        raw => Err(OtherHart { raw }),
+        0 => WakingHart::Hart0(OnHart::host()),
+        _ => WakingHart::Hart1(OnHart::host()),
     }
-}
-
-pub(crate) fn refuse_crossed(current: OtherHart) {
-    panic!(
-        "a level wake on hart {}: the crossed-wake fault",
-        current.raw
-    )
 }
 
 /// The task: `SELF_WAKES` self-wakes, then its output, the number of its
@@ -142,7 +135,7 @@ impl Line {
                     TaskWrite::Enable => self.bits.enabled = Bit::Set,
                     TaskWrite::Disable => self.bits.enabled = Bit::Clear,
                     TaskWrite::Clear => self.bits.pended = Bit::Clear,
-                    TaskWrite::Pend => self.bits.pended = Bit::Set,
+                    TaskWrite::Pend | TaskWrite::PendFromHart1 => self.bits.pended = Bit::Set,
                 }
             }
             // An entry is taken after each store that leaves it due, before
@@ -346,8 +339,10 @@ fn a_waker_kept_past_the_retirement_polls_nothing_more_than_the_start_s_own() {
     give_back(line, resting, &model, shared);
 }
 
+/// A wake from hart 1 stores the line's pending byte by hart 1's way, once, and the line is entered
+/// as by a wake of its own hart.
 #[test]
-fn a_level_wake_on_another_hart_takes_the_crossed_wake_fault() {
+fn a_level_is_woken_from_hart_1() {
     let (mut line, resting, mut model, shared) = bound();
     KEEP_AT.store(0, Ordering::Relaxed);
     line.start(resting, 0, &OnHart::host());
@@ -358,16 +353,16 @@ fn a_level_wake_on_another_hart_takes_the_crossed_wake_fault() {
         .unwrap()
         .take()
         .expect("the task kept its waker");
+    let (entries, stores) = (model.entries, model.log.lock().unwrap().len());
     HART.store(1, Ordering::Relaxed);
-    let crossed = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| kept.wake_by_ref()));
+    kept.wake_by_ref();
     HART.store(0, Ordering::Relaxed);
-    let message = crossed.expect_err("the wake did not pend");
     assert_eq!(
-        message
-            .downcast_ref::<std::string::String>()
-            .map(std::string::String::as_str),
-        Some("a level wake on hart 1: the crossed-wake fault")
+        model.log.lock().unwrap().get(stores..),
+        Some(&[(34, TaskWrite::PendFromHart1)][..])
     );
+    model.run();
+    assert_eq!(model.entries - entries, 1);
     let (ended, _output) = end_of(&mut line).expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);

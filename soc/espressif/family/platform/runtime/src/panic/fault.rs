@@ -17,10 +17,6 @@ pub enum FaultReason {
     /// kind (1 exception, 2 PMP, 3 PMA, 4 interrupt stack, 5 hand-over),
     /// cause, PC and value.
     SecondaryEarlyFault = 36,
-    /// A level task's waker was woken on another hart than its own. Observations:
-    /// 255 (an older image names an executor's software interrupt here), the task's
-    /// hart, the waking hart and zero.
-    WakerCrossedHarts = 40,
     // A number that named a reason once names no other: an older image's record may
     // hold it (the retired ones are in the record's test).
 }
@@ -31,7 +27,6 @@ impl FaultReason {
             Self::CounterLatchStuck => crate::fault_record::Class::UnexpectedHardware,
             Self::SecondaryLaunch => crate::fault_record::Class::ConfigurationBoot,
             Self::SecondaryEarlyFault => crate::fault_record::Class::UnexpectedHardware,
-            Self::WakerCrossedHarts => crate::fault_record::Class::SoftwareInvariant,
         }
     }
 
@@ -40,7 +35,6 @@ impl FaultReason {
             8 => Some(Self::CounterLatchStuck),
             35 => Some(Self::SecondaryLaunch),
             36 => Some(Self::SecondaryEarlyFault),
-            40 => Some(Self::WakerCrossedHarts),
             _ => None,
         }
     }
@@ -51,7 +45,6 @@ impl FaultReason {
             Self::CounterLatchStuck => "CounterLatchStuck",
             Self::SecondaryLaunch => "SecondaryLaunch",
             Self::SecondaryEarlyFault => "SecondaryEarlyFault",
-            Self::WakerCrossedHarts => "WakerCrossedHarts",
         }
     }
 
@@ -62,7 +55,6 @@ impl FaultReason {
             Self::CounterLatchStuck => text!("CounterLatchStuck"),
             Self::SecondaryLaunch => text!("SecondaryLaunch"),
             Self::SecondaryEarlyFault => text!("SecondaryEarlyFault"),
-            Self::WakerCrossedHarts => text!("WakerCrossedHarts"),
         }
     }
 }
@@ -82,11 +74,6 @@ mod tests {
                 FaultReason::CounterLatchStuck,
                 "CounterLatchStuck",
                 crate::fault_record::Class::UnexpectedHardware,
-            ),
-            (
-                FaultReason::WakerCrossedHarts,
-                "WakerCrossedHarts",
-                crate::fault_record::Class::SoftwareInvariant,
             ),
         ] {
             assert_eq!(FaultReason::from_code(reason as u32), Some(reason));

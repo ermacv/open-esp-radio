@@ -22,7 +22,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit, Part,
     Peer, PeerPlace, ReceivePolicy, Rest, Room, Told, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Heard, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::heard::{Given, Heard, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -142,10 +142,13 @@ impl<'u, const PEERS: usize> Told<'_, ModelLent, ModelMeta, PEERS> for Up<'_, 'u
         &mut self,
         unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<'u, UNITS>, UNITS>, PEERS>,
     ) {
-        self.units.give(unit);
+        self.units.give(Given::Frame(unit));
         self.gave = Signal::Raised;
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<Ticket<'u, UNITS>, UNITS>>) {
+        self.units.give(Given::Stranger(stranger));
+        self.gave = Signal::Raised;
+    }
 }
 
 /// The parties beside the engine and the controller: the network stops at once.

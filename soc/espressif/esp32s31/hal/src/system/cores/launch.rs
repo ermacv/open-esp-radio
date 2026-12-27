@@ -79,12 +79,6 @@ impl LaunchPermit {
         &mut self.monitor
     }
 
-    /// Hart 1's pend lines, over the pending bytes its grant holds: the
-    /// image hands them to hart 1 with its parts.
-    pub const fn pend_lines(&self) -> crate::system::platform::PendLines<'static, 1> {
-        self.interrupts.pend_lines()
-    }
-
     /// Hart 1's rows of table `T`, for whoever binds them on hart 0: a bind writes no
     /// register, and the lines are opened on hart 1 alone.
     pub fn rows<T: oer_soc_espressif_family_interrupt_table::Table>(

@@ -5,10 +5,13 @@
 
 pub(crate) use crate::binding::Binding;
 
+use crate::task::WakingHart;
 use crate::{
     SoftwareInterrupt,
     timer::{Counts, SystemClock},
 };
+#[cfg(target_arch = "riscv32")]
+use oer_portable_machine_riscv::OnHart;
 use oer_portable_machine_riscv::clic::HartLevel;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Hart, HartLine, InvalidHart};
 #[cfg(any(oer_trace, oer_cpu_load))]
@@ -34,22 +37,39 @@ fn running_hart() -> Result<Hart, InvalidHart> {
 pub(crate) fn current_hart<B: Binding>() -> Hart {
     match running_hart() {
         Ok(hart) => hart,
-        Err(_fault) => {
-            // HW_PANIC_SOURCE: invalid-hart
-            // The existing fatal path retains InvalidHart's full raw ID;
-            // no executor or register owner is released on this path.
-            #[cfg(target_arch = "riscv32")]
-            {
-                oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<PortOf<B>, _>(
-                    |_, _| (),
-                )
-            }
-            // Host type checks have no reset hardware or retained boot record.
-            #[cfg(not(target_arch = "riscv32"))]
-            {
-                <PortOf<B> as oer_soc_espressif_family_contracts_platform::Platform>::fatal(|_| ())
-            }
+        Err(_fault) => invalid_hart::<B>(),
+    }
+}
+
+/// The hart running the caller, with its proof: a waker carries none.
+pub(crate) fn waking_hart<B: Binding>() -> WakingHart {
+    #[cfg(target_arch = "riscv32")]
+    {
+        if let Ok(hart) = OnHart::<0>::check() {
+            return WakingHart::Hart0(hart);
         }
+        if let Ok(hart) = OnHart::<1>::check() {
+            return WakingHart::Hart1(hart);
+        }
+    }
+    // Another ID names no hart. No chip binding runs on the host either: that arm only lets host
+    // builds type-check the binding.
+    invalid_hart::<B>()
+}
+
+/// The ID names no hart: no executor or register owner is released on this path.
+#[cold]
+fn invalid_hart<B: Binding>() -> ! {
+    // HW_PANIC_SOURCE: invalid-hart
+    // The existing fatal path retains InvalidHart's full raw ID.
+    #[cfg(target_arch = "riscv32")]
+    {
+        oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<PortOf<B>, _>(|_, _| ())
+    }
+    // Host type checks have no reset hardware or retained boot record.
+    #[cfg(not(target_arch = "riscv32"))]
+    {
+        <PortOf<B> as oer_soc_espressif_family_contracts_platform::Platform>::fatal(|_| ())
     }
 }
 

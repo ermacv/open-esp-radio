@@ -1,4 +1,5 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
+#![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
 
 //! Two harts whose tasks wake each other (`hil/services/hart-1`). See the README.
 

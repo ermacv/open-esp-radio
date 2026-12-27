@@ -408,6 +408,15 @@ description = "Each hart's copy is that hart's own CLIC pending bytes, one a lin
 sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
 
 [[partitions.parts]]
+name = "ClicPendingOther"
+instance = "CLIC_OTHER"
+registers = ["IP%s"]
+shared = true
+hart-proof = "oer_portable_machine_riscv::OnHart"
+description = "Each hart's copy is the other hart's CLIC pending bytes, as the window of the hart that the proof names reaches them. Hart 1 pends the line of a level's task of hart 0 by it. Hart 0's own copy has no user: it may store there only while hart 1 is not held in its reset, or the store faults."
+sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_DOORS_BETWEEN_HARTS_20261227", "HW_S31_DOORS_OF_A_HELD_HART_20261227"]
+
+[[partitions.parts]]
 name = "ClicEnables"
 instance = "CLIC"
 registers = ["IE%s"]
@@ -1525,8 +1534,13 @@ instances = ["UART0", "SOC_ETM"]
 reason = "No owner yet."
 
 [[unclaimed]]
-instances = ["CLIC_OTHER", "CLINT", "CLINT_OTHER"]
-reason = "No owner: which door a hart wakes the other's level by is not chosen. The probe hart-1 alone reaches them."
+instances = ["CLINT", "CLINT_OTHER"]
+reason = "No owner: a hart wakes the other's level by the pending byte and its executor by FROM_CPU. The probe hart-1 alone reaches them."
+
+[[unclaimed]]
+instance = "CLIC_OTHER"
+registers = ["INT_CONFIG", "INT_INFO", "INT_THRESH", "IE%s", "ATTR%s", "CTL%s"]
+reason = "No owner: a hart stores the other's pending bytes alone. The probe hart-1 reads the rest."
 
 [[unclaimed]]
 instance = "MODEM_ETM"
@@ -1711,6 +1725,15 @@ register = "CLIC.IP%s"
 value = 0x01
 whole-word = true
 sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
+
+# The other hart's byte, stored by its window: the same image, which entered
+# the line there as a pend of its own hart does.
+[[fixed-register-images]]
+name = "pend_other_line"
+register = "CLIC_OTHER.IP%s"
+value = 0x01
+whole-word = true
+sources = ["HW_S31_DOORS_BETWEEN_HARTS_20261227", "ESP_IDF_4D59230D_S31_CLIC"]
 
 # The same byte stored whole as 0x00, the line's pending bit cleared. Bits
 # 7:1 are written zero as by the pend; the header names only bit 0. The
