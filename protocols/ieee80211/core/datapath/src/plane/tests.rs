@@ -5,7 +5,7 @@ use crate::cost::transmission_air;
 use crate::engine::MSDU;
 use crate::events::DataLoss;
 use crate::model::{FixedDraws, Installed, StationPort, installed, installed_on};
-use crate::network::{Grant, Priorities};
+use crate::network::Grant;
 use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;

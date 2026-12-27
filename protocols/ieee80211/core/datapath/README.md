@@ -911,8 +911,9 @@ from then on it has one end, which brings the ticket back.
 | Command | What it does | Its end |
 |---|---|---|
 | `Frame` | sends an MPDU that the controller encoded in a block of the port, in the clear and without its numbers | `Delivered`, `NotAcknowledged` or `NotSent` with why, and a block for the next |
-| `Ask` | the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the TID's next number | the Request's |
+| `Ask` | from the moment on at which the request may go, its link open and its peer awake, the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the number that is the TID's next then | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
+| `Watch` | watches the TIDs that it names | as there is something to say (`Watched`): data was laid for some that have no agreement, and a request may go; agreements had no BlockAck for as long as each may be idle; or the link is over |
 | `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
 | `Rest` | nothing of the station's goes on its channel: the link's data, the controller's frames, what the engine writes | at once |
 | `Release` | the link's data goes: now, or as the access point shows that it has our Message 4; or a `Rest` is over, and nothing else (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
@@ -952,6 +953,9 @@ from then on it has one end, which brings the ticket back.
   the link's end is waited for without a release; `Agreement` ends at once.
 - **A link's end** ends what waits of it. A frame on the air is told as its chain ends, after the
   link too.
+- **What a watch says is so as it is read**: that a TID wants an agreement is a bit a TID, set as its data is
+  laid without one and cleared as one begins; since when an agreement is idle lies with its window, and is
+  read as the first of them may be idle for too long. Both are looked at once a pass.
 - **The block for the next frame** is kept from the network's loans from a frame's end on.
 - EAPOL that went between a Request and its answer is behind the window that the answer opens: the
   peer is owed a BlockAckReq past it.

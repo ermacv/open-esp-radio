@@ -6,7 +6,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LayingBlock, ManagementTxPlan, ReceivePort, Seal, Single, TxContender,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::keys::KeyIs;
 use super::part::{Asked, Data, Part, empty};
-use super::station::{Agreed, FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
+use super::station::{FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
 use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold, LiesFor};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
@@ -199,13 +199,11 @@ where
         peer.index().entry(&self.keys).is() == KeyIs::Writing
     }
 
-    /// The controller asks `peer` for an agreement: the TID is lent nothing from now on.
+    /// The controller asks `peer` for an agreement: the TID empties as the request may go
+    /// ([`Self::empties`]).
     pub(super) fn ask(&mut self, peer: PeerOf<I, COUNT>, ask: AgreementAsk) {
-        self.asked = match self.plane.linked_mut(peer) {
-            Some(linked) if linked.link.ends.peer_qos() == PeerQos::Qos => {
-                linked.kept.hold = Hold::Draining(ask.tid);
-                Asked::Rests(peer, ask)
-            }
+        self.asked = match self.plane.linked(peer) {
+            Some(linked) if linked.link.ends.peer_qos() == PeerQos::Qos => Asked::Waits(peer, ask),
             Some(_) | None => Asked::Ended(Fate::Unsent),
         };
     }
@@ -222,7 +220,7 @@ where
         port: &mut P,
         events: &mut E,
         (peer, tid): (PeerOf<I, COUNT>, WmmUserPriority),
-        agreed: Agreed,
+        (agreed, now): (Agreed, Instant),
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
@@ -236,19 +234,20 @@ where
         }
         match (agreed, hold) {
             // The window begins where the request said.
-            (Agreed::Window(size), Hold::Named(named, first)) if named == tid => {
+            (Agreed::Window(size, idle), Hold::Named(named, first)) if named == tid => {
                 let window = TxWindow::new(first, size);
                 self.plane.agreement(queue, window);
+                self.plane.idles(queue, idle, now);
                 if empty(port, queue.id::<PEERS>()) {
                     self.plane.begins(queue);
                 }
             }
-            (Agreed::Window(_) | Agreed::Nothing, _) => {
+            (Agreed::Window(..) | Agreed::Nothing, _) => {
                 self.plane.agreement_ended(queue, port, events);
             }
         }
         // The request has not been written: nobody hears it.
-        if matches!(self.asked, Asked::Rests(whom, ask) if whom == peer && ask.tid == tid) {
+        if matches!(self.asked, Asked::Waits(whom, ask) if whom == peer && ask.tid == tid) {
             self.asked = Asked::Ended(Fate::Unsent);
         }
     }

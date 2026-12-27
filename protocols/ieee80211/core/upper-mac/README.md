@@ -11,7 +11,7 @@ decisions leave as values, and nothing waits.
 | --- | --- | --- |
 | `rate_control` | The rates of a peer's data: the whole retry plan of an MPDU sent alone, the rate of an A-MPDU and the profile of the peer's sounding reports, one controller per peer (a station's access point, each station of an access point), learning from each exchange, starting from the `LinkMetric` (signal over the noise floor, required) of the frame that made the link | `RatePeer`, the width that may go now, `SingleOutcome`, `AggregateOutcome` |
 | `protection` | What goes ahead of each PPDU (`Ahead`): RTS/CTS or CTS-to-self and the control-frame rate, as the port's `Protection`, at once, by the TXOP's time or by an aggregate's length, and how wide the PPDU behind it may be, with the BSS facts it reads (`BssProtection`, `BasicRates`) | `BssProtection`, dot11RTSThreshold, the PSDU's length, how the TXOP lasts against the network's threshold (`Txop`) with an answer at the rate that the BSS's basic rates give |
-| `block_ack` | What a `BlockAckReport` tells of the frames sent (`Told`), nothing of those before its start, and its bits of numbers that did not go (`EarlyBits`); agreement negotiation, the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames |
+| `block_ack` | What a `BlockAckReport` tells of the frames sent (`Told`), nothing of those before its start, and its bits of numbers that did not go (`EarlyBits`); the negotiation of the agreements for what is sent to a peer (`Negotiator`); the receive agreements of an interface's peers and their reordering | `BlockAckReport`, received ADDBA, DELBA and BlockAckReq frames, which TIDs want an agreement or are idle |
 | `management` | The attempt budget of a management frame: seven for unicast (dot11ShortRetryLimit), one for broadcast; and its rate (`management_rate`) | a legacy rate; the band and the BSS's `BasicRates` |
 | `phy_mode` | The PHY of one association, its format and width (`PhyMode`), and the decision a join takes before its request (`NegotiatedPhy`), whose elements it carries | `AssociationCapabilities` |
 
@@ -62,8 +62,24 @@ The crate uses the canonical strict lint block.
 
 ## Protocol state
 
-`block_ack` owns session negotiation and the receive
-agreements: `recipient` negotiates one agreement (ADDBA parameters, typed
+`block_ack` owns the agreements of both directions.
+
+`negotiator` has those for what we send to one peer, the same for a station and for an access point:
+
+| Input | What follows |
+| --- | --- |
+| the association begins (`associate`) | every TID is open, or closed where it admits no agreement |
+| the engine says that TIDs want one (`wants`) | the first of them is negotiated. The others say it again behind that |
+| the request's end (`asked`) | delivered: the answer is waited for by the policy's time. Unanswered: it costs an attempt. Not sent: it costs none. The next is due after the policy's interval |
+| no answer (`tick`) | it costs an attempt, and the last closes the TID until the next association |
+| the peer's ADDBA Response (`heard`) | its window and no more than ours, a refusal that closes the TID, or a grant that cannot be used, which closes it and owes a DELBA |
+| the peer's DELBA as the recipient | the TID is open again; one of the TID that is negotiated is of an agreement before, and changes nothing |
+| the engine says that agreements are idle (`idle`) | they end, and a DELBA is owed: of reason TIMEOUT where the peer's Block Ack Timeout was over, of END_BA where our own shorter time was (IEEE Std 802.11-2024, 11.5.4). Their next data asks again |
+
+It owes in this order: the engine's word of each end (`tells`), a DELBA (`delba`), a request (`asks`), and with
+nothing of these the TIDs to watch (`watch`).
+
+Of the receive agreements `recipient` negotiates one agreement (ADDBA parameters, typed
 refusals, inactivity and the reorder gap) and `banks` owns the agreements of
 one interface's peers, their retained frames and the replies they owe. A
 window a stranger moved goes back to its peer's next frame, by the frame's

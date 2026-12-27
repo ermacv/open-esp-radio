@@ -4,8 +4,7 @@
 //! VOICE-ADMIT). The engine decides the final priority from the link and its admission control.
 
 use oer_portable_values_bounded::bits::U8;
-use oer_protocols_ieee80211_core_datapath::network;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::qos::{self, WmmUserPriority};
 use oer_protocols_network_contracts_ethernet::{Priorities, Priority};
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -39,7 +38,7 @@ pub(crate) const fn priority(of: WmmUserPriority) -> Priority {
 }
 
 /// The engine's set in the network's words.
-pub(crate) fn priorities(of: network::Priorities) -> Priorities {
+pub(crate) fn priorities(of: qos::Priorities) -> Priorities {
     of.each()
         .fold(Priorities::NONE, |set, one| set.with(priority(one)))
 }

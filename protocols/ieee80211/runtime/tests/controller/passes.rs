@@ -19,7 +19,10 @@ macro_rules! passes {
             engine: E,
             port: &'a mut Port<'id>,
             parties: Parties,
+            network: Talks<PEERS>,
             air: Air,
+            /// How many chains of more than one frame went.
+            aggregates: usize,
             owed: Rest,
             until: Option<Instant>,
             now: Instant,
@@ -47,17 +50,18 @@ macro_rules! passes {
 
             fn pass(&mut self) -> bool {
                 self.port.set_clock(self.now);
+                self.network.now = self.now;
                 self.up.units.take_read();
                 self.woken.0.store(false, Ordering::SeqCst);
                 let waker = Waker::from(Arc::clone(&self.woken));
                 let cx = &mut Context::from_waker(&waker);
                 let came = radio::Came {
-                    data: Came::poll(self.port, &mut Nobody, cx, self.now),
+                    data: Came::poll(self.port, &mut self.network, cx, self.now),
                     network_stopped: core::mem::take(&mut self.parties.network_stopped),
                 };
-                let mut turn = Turn::<Port<'_>, (Nobody, (), Up<'_, '_, PEERS>, Nobody)> {
+                let mut turn = Turn::<Port<'_>, (Talks<PEERS>, (), Up<'_, '_, PEERS>, Nobody)> {
                     port: self.port,
-                    network: &mut Nobody,
+                    network: &mut self.network,
                     events: &mut (),
                     told: &mut self.up,
                     draws: &mut Nobody,
@@ -98,6 +102,7 @@ macro_rules! passes {
                     || self.parties.network_stopped.is_raised()
                     || self.woken.0.load(Ordering::SeqCst);
                 let went = core::mem::take(self.port.published_mut());
+                self.aggregates += went.iter().filter(|went| went.frames.len() > 1).count();
                 for frame in went.iter().flat_map(|publication| &publication.frames) {
                     acted = true;
                     let Some(on) = self.on() else { continue };
@@ -155,6 +160,7 @@ macro_rules! passes {
                     self.engine.deadline(),
                     self.port.deadline(),
                     self.air.deadline(),
+                    self.network.deadline(),
                 ];
                 of.into_iter().flatten().min()
             }

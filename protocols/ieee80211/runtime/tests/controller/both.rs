@@ -80,12 +80,14 @@ use oer_protocols_ieee80211_wire::ap::profile::Advertisement;
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
-use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::phy::{
+    HtGuardInterval, HtMcs, HtRate, LegacyRate, PpduBandwidth,
+};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
-use crate::engine::{MSDU, Nobody, PASSES, Parties, Up, Woken};
+use crate::engine::{MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, NETWORK_ON, Network, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
@@ -99,6 +101,11 @@ pub const CLIENTS: usize = 2;
 const PEERS: usize = CLIENTS + 2;
 pub const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
 const ANOTHER: [u8; 6] = [2, 0, 0, 0, 0, 0x98];
+/// The rate of a station whose data goes in aggregates.
+const MCS7: HtRate = {
+    let mcs = HtMcs::new(7).unwrap();
+    HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal).unwrap()
+};
 /// Our own network's name.
 pub const OWN_SSID: &[u8] = b"ours";
 /// Our own network's channel without a station's link.
@@ -252,7 +259,7 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, 
         ours: bool,
         network: Network,
     ) {
-        let taken = controller.set_station_profile(profile(ours, network));
+        let taken = controller.set_station_profile(profile(ours, network, 0));
         assert!(taken.is_ok(), "the station rests between two attempts");
     }
     fn asks(order: &<Two<'r, 'id, 's, 'b, 'c, 'q> as Roles<'id>>::Order) -> Asks {
@@ -492,11 +499,16 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                         let blocks = core::array::from_fn(|_| lent());
 
                                         let mut fragments = [const { FragmentContext::new() }; 3];
-                                        let interface = || InterfacePolicy {
+                                        let interface = |rates| InterfacePolicy {
                                             bss: BssData::unknown(),
                                             rts: RtsThreshold::Off,
                                             agreements: BankShare::new(MODEL_AGREEMENTS as u8),
-                                            rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+                                            rates,
+                                        };
+                                        let slow = PhyRate::Legacy(LegacyRate::Ofdm24M);
+                                        let rate = match plan.talks {
+                                            0 => slow,
+                                            _ => PhyRate::Ht(MCS7),
                                         };
                                         // The radio that it meets has the other address.
                                         let ours = match plan.ether {
@@ -518,7 +530,7 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                                 gap: Duration::from_millis(100),
                                                 reassembly: Duration::from_millis(500),
                                             },
-                                            (addresses, interface(), interface()),
+                                            (addresses, interface(rate), interface(slow)),
                                             install.data,
                                             install.gate,
                                             &mut fragments,
@@ -567,6 +579,8 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                             engine,
                                             port: &mut port,
                                             parties: Parties::default(),
+                                            network: Talks::of(plan.talks),
+                                            aggregates: 0,
                                             air: Air::new(plan.network, plan.spacing)
                                                 .over(plan.ether.clone()),
                                             owed: Rest::Event,
@@ -596,7 +610,7 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                             (MaybeUninit::uninit(), MaybeUninit::uninit());
                                         let (machine, credits) = Station::build(
                                             &mut room,
-                                            configuration([one, network], plan.silence),
+                                            configuration([one, network], plan.silence, plan.talks),
                                             resources(places, station.tickets, block),
                                             GroupCapacity::<2>::new(),
                                         );
@@ -688,8 +702,11 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                                 limit: ApClientLimit::ALL,
                                             })
                                             .unwrap();
-                                        let named = controller
-                                            .set_station_profile(profile(true, plan.network));
+                                        let named = controller.set_station_profile(profile(
+                                            true,
+                                            plan.network,
+                                            plan.talks,
+                                        ));
                                         assert!(named.is_ok());
                                         let mut lanes = BothLanes {
                                             radio: &mut radio_up,
@@ -718,6 +735,7 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                             opened: None,
                                             serves: stands.serves,
                                             said: level.air.said,
+                                            aggregates: level.aggregates,
                                             sent: level.air.sent,
                                             unheard: level.up.units.desk.unheard().strangers,
                                         };

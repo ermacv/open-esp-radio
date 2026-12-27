@@ -726,10 +726,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "758/17",
     ),
     (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::StaConfig.tx_block_ack",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
         "758/17",
     ),
@@ -743,14 +739,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.response",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/tx_block_ack.rs::StaTxBlockAck.pending",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/tx_block_ack.rs::StaTxBlockAck.timing",
         "758/17",
     ),
     (

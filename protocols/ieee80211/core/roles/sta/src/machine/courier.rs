@@ -7,10 +7,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, StationHe
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
     GivenFrame, GroupWord, Keys, LetGo, LinkFacts, NewKey, Permit, SaysHow, StationCommand,
-    StationEnd, StationIs, StationTickets, Then, TicketOf, kind,
+    StationEnd, StationIs, StationTickets, Then, TicketOf, Watched, kind,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::AgreementAsk;
-use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 
 use super::{StaTxTag, StaTypes};
 use crate::epoch::LinkEpoch;
@@ -39,6 +39,7 @@ impl<T: StaTypes, K> StationPermits<T, K> {
                     frame,
                     ask,
                     agreement,
+                    watch,
                     link: links,
                     unlink,
                     release,
@@ -58,6 +59,7 @@ impl<T: StaTypes, K> StationPermits<T, K> {
             frame,
             ask,
             agreement,
+            watch,
             links,
             unlink,
             release,
@@ -79,6 +81,7 @@ pub struct StationReturns<T: StaTypes, K: 'static> {
     frame: Ticket<kind::Frame, T>,
     ask: Ticket<kind::Ask, T>,
     agreement: Ticket<kind::Agreement, T>,
+    watch: Ticket<kind::Watch, T>,
     links: Ticket<kind::Link, T>,
     unlink: Ticket<kind::Unlink, T>,
     release: Ticket<kind::Release, T>,
@@ -101,6 +104,7 @@ impl<T: StaTypes, K> StationReturns<T, K> {
                 frame: self.frame,
                 ask: self.ask,
                 agreement: self.agreement,
+                watch: self.watch,
                 link: self.links,
                 unlink: self.unlink,
                 release: self.release,
@@ -126,9 +130,6 @@ pub struct StationLeft<T: StaTypes, K: 'static> {
     pub pairwise: EmptyKeyRoom,
     pub group: EmptyGroupRoom,
 }
-
-/// An ask for an agreement: of which connection, and of which TID.
-pub(super) type Asking = (LinkEpoch, WmmUserPriority);
 
 /// The keys that a frame of the station's brings.
 #[derive(Default)]
@@ -158,8 +159,10 @@ type Block<T> = (Ticket<kind::Frame, T>, <T as StaTypes>::Block);
 /// What the commands of a station wait on, a place a kind.
 pub(super) struct Permits<T: StaTypes, K: 'static> {
     pub(super) frame: Permit<Block<T>, StaTxTag>,
-    ask: Permit<Ticket<kind::Ask, T>, Asking>,
+    /// Of which connection's the ask is.
+    ask: Permit<Ticket<kind::Ask, T>, LinkEpoch>,
     agreement: Permit<Ticket<kind::Agreement, T>, ()>,
+    watch: Permit<Ticket<kind::Watch, T>, LinkEpoch>,
     link: Permit<(Ticket<kind::Link, T>, EmptyLinkRoom<K>), ()>,
     unlink: Permit<Ticket<kind::Unlink, T>, ()>,
     release: Permit<Ticket<kind::Release, T>, LetGo>,
@@ -198,6 +201,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             frame: Permit::Home((tickets.frame, block)),
             ask: Permit::Home(tickets.ask),
             agreement: Permit::Home(tickets.agreement),
+            watch: Permit::Home(tickets.watch),
             link: Permit::Home((tickets.link, link)),
             unlink: Permit::Home(tickets.unlink),
             release: Permit::Home(tickets.release),
@@ -311,14 +315,25 @@ impl<T: StaTypes, K> Courier<T, K> {
     }
 
     /// Ask the access point for the agreement `asked`; `None` while an ask is on its way.
-    pub(super) fn ask(&mut self, whose: Asking, asked: AgreementAsk) -> Option<Command<T, K>> {
+    pub(super) fn ask(&mut self, whose: LinkEpoch, asked: AgreementAsk) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.ask.take(whose)?;
         Some(StationCommand::Ask(ticket, asked))
     }
 
-    /// The ticket of a word about an agreement, when it is here.
-    pub(super) fn agreement(&mut self) -> Option<Ticket<kind::Agreement, T>> {
-        self.permits_mut()?.agreement.take(())
+    /// Tell the engine what `tid` has; `None` while such a word is on its way.
+    pub(super) fn agreement(
+        &mut self,
+        tid: WmmUserPriority,
+        agreed: Agreed,
+    ) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.agreement.take(())?;
+        Some(StationCommand::Agreement(ticket, tid, agreed))
+    }
+
+    /// Have the engine watch the TIDs `of` of the connection `epoch`; `None` while it watches.
+    pub(super) fn watch(&mut self, epoch: LinkEpoch, of: Priorities) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.watch.take(epoch)?;
+        Some(StationCommand::Watch(ticket, of))
     }
 
     /// Tell the engine `facts` of the link; `None` while a word of it is on its way.
@@ -387,6 +402,10 @@ impl<T: StaTypes, K> Courier<T, K> {
                 has.ask.back(ticket).map(|asked| Ended::Asked(asked, end))
             }
             StationEnd::Agreed(ticket) => has.agreement.back(ticket).map(|()| Ended::Told),
+            StationEnd::Watched(ticket, what) => has
+                .watch
+                .back(ticket)
+                .map(|epoch| Ended::Watched(epoch, what)),
             StationEnd::Linked(ticket, _, room) => {
                 has.link.back((ticket, room)).map(|()| Ended::Told)
             }
@@ -412,6 +431,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 frame: Permit::Home(_),
                 ask: Permit::Home(_),
                 agreement: Permit::Home(_),
+                watch: Permit::Home(_),
                 link: Permit::Home(_),
                 unlink: Permit::Home(_),
                 release: Permit::Home(_),
@@ -435,6 +455,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 frame: Permit::Home((frame, block)),
                 ask: Permit::Home(ask),
                 agreement: Permit::Home(agreement),
+                watch: Permit::Home(watch),
                 link: Permit::Home((link, room)),
                 unlink: Permit::Home(unlink),
                 release: Permit::Home(release),
@@ -451,6 +472,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                     frame,
                     ask,
                     agreement,
+                    watch,
                     link,
                     unlink,
                     release,
@@ -490,7 +512,10 @@ pub enum PermitsAt {
 /// What a command of the station's came to, for the machine.
 pub(super) enum Ended {
     Frame(StaTxTag, FrameEnd),
-    Asked(Asking, FrameEnd),
+    /// The request for an agreement of this connection.
+    Asked(LinkEpoch, FrameEnd),
+    /// The TIDs of this connection that were watched have this to say.
+    Watched(LinkEpoch, Watched),
     /// The link ended, and its keys with it.
     Unlinked,
     /// The receive rule for this connection is set.

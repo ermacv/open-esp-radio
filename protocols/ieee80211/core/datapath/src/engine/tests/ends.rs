@@ -6,6 +6,7 @@ use super::commanded::{self, given, order};
 use super::sleep::Two;
 use super::{clients_commanded as clients, *};
 use oer_protocols_ieee80211_contracts_lower_mac::{RadioPort as _, StopFrom, StopPoll, StopRight};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use std::collections::BTreeMap;
 
@@ -205,6 +206,7 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
         for command in [
             StationCommand::Release(tickets.release, LetGo::Now),
             StationCommand::Agreement(tickets.agreement, UP0, Agreed::Nothing),
+            StationCommand::Watch(tickets.watch, Priorities::EMPTY.with(UP0)),
             StationCommand::Unlink(tickets.unlink),
             StationCommand::Stop(tickets.stop),
         ] {
@@ -219,6 +221,7 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
                     StationEnd::Frame(_, FrameEnd::NotAcknowledged, (), _) => "frame",
                     StationEnd::Released(_, Done::Done) => "released",
                     StationEnd::Agreed(_) => "agreed",
+                    StationEnd::Watched(_, Watched::Over) => "over",
                     StationEnd::Unlinked(_) => "unlinked",
                     StationEnd::Stopped(_) => "stopped",
                     _ => "another",
@@ -226,7 +229,10 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
             },
             |_| panic!("no room was given"),
         );
-        assert_eq!(came, ["frame", "released", "agreed", "unlinked", "stopped"]);
+        assert_eq!(
+            came,
+            ["frame", "released", "agreed", "over", "unlinked", "stopped"]
+        );
     });
 }
 

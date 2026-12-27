@@ -105,6 +105,9 @@ use oer_protocols_ieee80211_core_security_rsn::{
         RsnStaHandshake, RsnStaKeyInstallRequest, RsnStaResponseDeadline, RsnStaResponseWait,
     },
 };
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{
+    BlockAckAdmission, Negotiator, RequestEnd, TxBlockAckPolicy,
+};
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
@@ -158,8 +161,8 @@ use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
 use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
 use crate::policy::StaPolicy;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Agreed, Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo,
-    LinkFacts, NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent,
+    Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo, LinkFacts,
+    NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent, Watched,
 };
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
@@ -174,9 +177,7 @@ mod deferred_eapol;
 mod group_keys;
 mod management;
 mod rights;
-mod tx_block_ack;
 use crate::power_save::{NullOutcome, PowerSaveDecision, PowerSaveView};
-pub use block_ack::BlockAckAdmission;
 use block_ack::SendRoom;
 use commands::Commands;
 pub use commands::{
@@ -190,8 +191,6 @@ use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection, SaQueryUnanswered};
 use rights::{AbsenceRight, Asked, Gives, LeaseRight};
-use tx_block_ack::{StaTxBlockAck, TxBlockAckOwed};
-pub use tx_block_ack::{StaTxBlockAckPolicy, StaTxBlockAckPolicyError, StaTxBlockAckPolicyValues};
 
 use crate::join::{
     association::{
@@ -366,18 +365,6 @@ enum Ends {
     Link,
     /// Nothing: the link ended before it, or there was none.
     Nothing,
-}
-
-/// What data taken for transmission was to the station.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StaTraffic {
-    /// It was recorded and nothing else: the station owes nothing it did
-    /// not owe before, and no deadline came earlier.
-    Recorded,
-    /// It changed the station's transmit agreements, a negotiation queued
-    /// or an inactivity deadline set: the next [`Station::poll_action`] may
-    /// owe an action.
-    Input,
 }
 
 /// A frame refused by admission or by the authenticated RSN protocol.
@@ -694,7 +681,7 @@ pub struct StaConfig<C: InstanceChannel> {
     /// The composition also uses this value for its power-save policy.
     pub listen_interval: StationListenInterval,
     /// The composition's policy for the station's transmit agreements; `None` negotiates none.
-    pub tx_block_ack: Option<&'static StaTxBlockAckPolicy>,
+    pub tx_block_ack: Option<&'static TxBlockAckPolicy>,
     /// The application's numbers.
     pub policy: StaPolicy,
 }
@@ -741,7 +728,7 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     scan: ScanTable<'r, SCAN_CAPACITY>,
     pmksa: Occupied<'r, StaPmksaCache>,
     /// Its transmit agreements; none of a station that negotiates none.
-    tx_agreements: Option<Occupied<'r, StaTxBlockAck>>,
+    tx_agreements: Option<Occupied<'r, Negotiator>>,
     /// The last connection attempt is the one that owns new frames ([`connection`]).
     epochs: LinkEpochs,
     /// Who holds the connected link.
@@ -762,7 +749,7 @@ pub struct StationRoom<'r, 'id, T: StaTypes, C: InstanceChannel> {
     config: MaybeUninit<StaConfig<C>>,
     scan: ScanRoom<SCAN_CAPACITY>,
     pmksa: MaybeUninit<StaPmksaCache>,
-    tx_agreements: MaybeUninit<StaTxBlockAck>,
+    tx_agreements: MaybeUninit<Negotiator>,
 }
 
 impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
@@ -788,6 +775,10 @@ enum CurveUse {
 }
 
 /// Where the station's link with its access point is.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a station has one, and a link is made and given to the engine from its place"
+)]
 enum LinkCustody<K> {
     None,
     /// The station associated: the engine is to be told of the link.
@@ -795,8 +786,6 @@ enum LinkCustody<K> {
     /// The engine has it.
     Lent {
         data: DataGoes,
-        /// What it was last told of each TID's transmit agreement.
-        agreements: [Told; 8],
         /// The network's rules of the air that it was last told.
         bss: BssData<K>,
     },
@@ -811,17 +800,6 @@ enum LinkCustody<K> {
 enum DataGoes {
     NotYet,
     Goes,
-}
-
-/// What the engine holds of a TID's transmit agreement, as the station told it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Told {
-    /// It has none, and its data goes.
-    Nothing,
-    /// One was asked for: its data rests.
-    Rests,
-    /// It has this window.
-    Window(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow),
 }
 
 // Written out: a derive would ask `K` itself to be `Copy`.
@@ -1113,7 +1091,6 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             wake: Owing::Clear,
             transmission: Transmission::Free,
             background: None,
-            tx_block_ack: TxAgreements::Unstarted,
             rsn: None,
         });
     }
@@ -1490,8 +1467,6 @@ struct Connected<T: StaTypes, C: InstanceChannel> {
     transmission: Transmission,
     /// The background scan, if one runs.
     background: Option<Background<C>>,
-    /// Whether the transmit Block Ack originator started this association.
-    tx_block_ack: TxAgreements,
     /// The supplicant of a protected link and its group key's handshake.
     rsn: Option<ConnectedRsn>,
 }
@@ -1614,14 +1589,6 @@ enum Transmission {
     Waking,
 }
 
-/// Whether the transmit Block Ack originator started the association's
-/// agreements.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TxAgreements {
-    Unstarted,
-    Started,
-}
-
 /// How a lease or an absence ended: at its own end, or cancelled before it
 /// began.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1646,60 +1613,16 @@ enum Sending {
     RenewalMessage4,
     /// A protected SA Query Request or Response.
     SaQuery,
-    /// An ADDBA Request negotiating the station's transmit agreement of `tid`.
     /// A DELBA ending one of the station's transmit agreements.
     Delba,
 }
 
-/// The DELBA body that ends the station's own transmit agreement of `tid`
-/// after its inactivity: the station is its originator (IEEE Std
-/// 802.11-2020, 9.6.4.4, 10.25.4; its Reason Code, 11.5.4).
-fn own_delba(
-    tid: WmmUserPriority,
-) -> [u8; oer_protocols_ieee80211_wire::block_ack::frame::DELBA_ACTION_BODY_LEN] {
-    oer_protocols_ieee80211_wire::block_ack::frame::encode_delba(
-        tid.tid(),
-        oer_protocols_ieee80211_wire::block_ack::frame::DelbaInitiator::Originator,
-        ReasonCode::TIMEOUT,
-    )
-}
-
-/// The station's transmit agreements in `connected`'s association, started
-/// afresh at their first use in it.
-fn tx_agreements<'c, T: StaTypes, C: InstanceChannel>(
-    tx: Option<&'c mut StaTxBlockAck>,
-    connected: &mut Connected<T, C>,
-) -> Option<&'c mut StaTxBlockAck> {
-    let tx = tx?;
-    if connected.tx_block_ack == TxAgreements::Unstarted {
-        connected.tx_block_ack = TxAgreements::Started;
-        tx.associate(block_ack_admission(connected));
-    }
-    Some(tx)
-}
-
-/// Whether `connected`'s association admits Block Ack agreements: a QoS
-/// association of an HT or HE format.
-fn block_ack_admission<T: StaTypes, C: InstanceChannel>(
-    connected: &Connected<T, C>,
-) -> BlockAckAdmission {
-    if connected.qos == PeerQos::Qos && connected.peer.associated.format.ht().is_some() {
+/// Whether the association of `peer` admits Block Ack agreements.
+fn block_ack_admission<M: SignalMetadata>(qos: PeerQos, peer: &Peer<M>) -> BlockAckAdmission {
+    if qos == PeerQos::Qos && peer.associated.format.ht().is_some() {
         BlockAckAdmission::Admitted
     } else {
         BlockAckAdmission::Refused
-    }
-}
-
-/// Hand a received Block Ack action to the transmit agreements. One of a receive agreement is
-/// none of the station's: the data engine reads those that prove whose they are.
-fn route_block_ack<T: StaTypes, C: InstanceChannel>(
-    tx: Option<&mut StaTxBlockAck>,
-    connected: &mut Connected<T, C>,
-    action: oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction,
-    now: Instant,
-) {
-    if let Some(tx) = tx_agreements(tx, connected) {
-        tx.on_action(action, now);
     }
 }
 
@@ -1796,14 +1719,16 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
     channel: Channel,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
     management: FrameProtection,
-    tx: Option<&StaTxBlockAck>,
+    tx: Option<&Negotiator>,
 ) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
     let associated = &peer.associated;
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
         bss: bss_data(peer, channel, (edca, rate)),
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             ends,
-            retry: tx.map(StaTxBlockAck::retry_members),
+            retry: tx.map(|tx| oer_protocols_ieee80211_core_datapath::AggregateRetry {
+                attempts: tx.policy().member_attempts().get(),
+            }),
             ht: associated.format.ht().map(|ht| {
                 let parameters = oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([
                     ht.ampdu_parameters(),
@@ -2682,7 +2607,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     scan: ScanTable::new(scan),
                     pmksa: Occupied::fill(pmksa, StaPmksaCache::new()),
                     tx_agreements: negotiates
-                        .map(|policy| Occupied::fill(tx_agreements, StaTxBlockAck::new(policy))),
+                        .map(|policy| Occupied::fill(tx_agreements, Negotiator::new(policy))),
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
                     he: false,
@@ -2760,7 +2685,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 let command = self.courier.link(LinkFacts::Made(*link))?;
                 self.link = LinkCustody::Lent {
                     data: DataGoes::NotYet,
-                    agreements: [Told::Nothing; 8],
                     bss,
                 };
                 Some(command)
@@ -2791,35 +2715,27 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         }
     }
 
-    /// The next word that the engine is owed about a TID's transmit agreement: at every end of a
-    /// negotiation, whatever it came to, and at the agreement's.
-    fn owe_agreement(&mut self) -> Option<Command<T, C::Caps>> {
+    /// The next word that the engine is owed about the station's transmit agreements: what a TID has, at
+    /// every end of its negotiation, whatever it came to, and of its agreement; then which TIDs it
+    /// watches, once nothing else is owed or awaited of them.
+    fn owe_agreement(&mut self, now: Instant) -> Option<Command<T, C::Caps>> {
         let State::Connected(connected) = &self.state else {
             return None;
         };
-        let LinkCustody::Lent { agreements, .. } = &mut self.link else {
+        let LinkCustody::Lent { .. } = &self.link else {
             return None;
         };
-        let tx = self
-            .tx_agreements
-            .as_deref_mut()
-            .filter(|_| connected.tx_block_ack == TxAgreements::Started)?;
-        for tid in WmmUserPriority::ALL {
-            let told = tid.select_mut(agreements);
-            let now = tx.stands(tid);
-            if *told == now {
-                continue;
-            }
-            // Once its ticket came back.
-            let ticket = self.courier.agreement()?;
-            *told = now;
-            let agreed = match now {
-                Told::Window(size) => Agreed::Window(size),
-                Told::Nothing | Told::Rests => Agreed::Nothing,
-            };
-            return Some(StationCommand::Agreement(ticket, tid, agreed));
+        let tx = self.tx_agreements.as_deref_mut()?;
+        // Here, and not with what it owes the access point: a station that is silent waits no longer
+        // for an answer than another.
+        tx.tick(now);
+        if let Some((tid, agreed)) = tx.tells() {
+            let command = self.courier.agreement(tid, agreed)?;
+            tx.told(tid);
+            return Some(command);
         }
-        None
+        let of = tx.watch().filter(|_| connected.stands())?;
+        self.courier.watch(self.epochs.current(), of)
     }
 
     #[cfg(test)]
@@ -3052,7 +2968,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             if let Some(command) = self.owe_link() {
                 return Some(StaAction::Command(command));
             }
-            if let Some(command) = self.owe_agreement() {
+            if let Some(command) = self.owe_agreement(now) {
                 return Some(StaAction::Command(command));
             }
             let (mut context, state) = self.transition()?;
@@ -3072,8 +2988,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     if changed && let Some(command) = self.owe_link() {
                         return Some(StaAction::Command(command));
                     }
-                    // A negotiation may have ended by its time in this call.
-                    if let Some(command) = self.owe_agreement() {
+                    // The step may have ended what the engine's watch waited for.
+                    if let Some(command) = self.owe_agreement(now) {
                         return Some(StaAction::Command(command));
                     }
                     return self.operation().map(StaAction::Compute);
@@ -3168,8 +3084,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 let tx_block_ack = self
                     .tx_agreements
                     .as_deref()
-                    .filter(|_| connected.tx_block_ack == TxAgreements::Started)
-                    .and_then(|tx| tx.deadline(agreements));
+                    .and_then(|tx| match agreements {
+                        SendRoom::Free => crate::time::earliest(tx.deadline(), tx.owes_at()),
+                        SendRoom::Blocked => tx.deadline(),
+                    });
                 let renewal = connected
                     .rsn
                     .as_ref()
@@ -3220,31 +3138,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         }
     }
 
-    /// A BlockAck of `tid` came over the connected link at `now`, which its engine's
-    /// `AggregateSettled` says: the TID's transmit agreement is not idle.
-    pub fn tx_block_ack(&mut self, tid: WmmUserPriority, now: Instant) {
-        if let State::Connected(connected) = &mut self.state
-            && let Some(tx) = tx_agreements(self.tx_agreements.as_deref_mut(), connected)
-        {
-            tx.answered(tid, now);
-        }
-    }
-
-    /// Data of `tid` was taken for the connected link: a TID without a transmit agreement
-    /// negotiates one.
-    pub fn tx_traffic(&mut self, tid: WmmUserPriority) -> StaTraffic {
-        let State::Connected(connected) = &mut self.state else {
-            return StaTraffic::Recorded;
-        };
-        if tx_agreements(self.tx_agreements.as_deref_mut(), connected)
-            .is_some_and(|tx| tx.traffic(tid))
-        {
-            StaTraffic::Input
-        } else {
-            StaTraffic::Recorded
-        }
-    }
-
     /// The station's state and what its steps are lent; `None` without a network, where there is no step to
     /// take.
     fn transition(&mut self) -> Option<Transition<'_, 'r, 'id, T, C>> {
@@ -3290,7 +3183,7 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     scan: &'s mut ScanTable<'r, SCAN_CAPACITY>,
     pmksa: &'s mut StaPmksaCache,
     /// Its transmit agreements; none of a station that negotiates none.
-    tx_agreements: Option<&'s mut StaTxBlockAck>,
+    tx_agreements: Option<&'s mut Negotiator>,
     epochs: &'s mut LinkEpochs,
     /// Who holds the connected link.
     link: &'s mut LinkCustody<C::Caps>,
@@ -3418,12 +3311,29 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         end,
                     }
                 }
-                Some(Ended::Asked((epoch, tid), end)) => {
+                Some(Ended::Asked(epoch, end)) => {
                     if Some(epoch) == connection(state, self.epochs)
-                        && end != FrameEnd::Delivered
                         && let Some(tx) = self.tx_agreements.as_deref_mut()
                     {
-                        tx.request_failed(tid, now);
+                        let end = match end {
+                            FrameEnd::Delivered => RequestEnd::Delivered,
+                            FrameEnd::NotAcknowledged => RequestEnd::Unanswered,
+                            FrameEnd::NotSent(_) => RequestEnd::NotSent,
+                        };
+                        tx.asked(end, now);
+                    }
+                    return;
+                }
+                Some(Ended::Watched(epoch, what)) => {
+                    if Some(epoch) == connection(state, self.epochs)
+                        && let Some(tx) = self.tx_agreements.as_deref_mut()
+                    {
+                        match what {
+                            Watched::Wants(tids) => tx.wants(tids, now),
+                            Watched::Idle(tids) => tx.idle(tids),
+                            // The link is over, and what it had with it.
+                            Watched::Over => tx.associate(BlockAckAdmission::Refused),
+                        }
                     }
                     return;
                 }
@@ -4491,7 +4401,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         None
                     }
                     Some(ManagementEvent::BlockAck(action)) => {
-                        route_block_ack(self.tx_agreements.as_deref_mut(), connected, action, now);
+                        if let Some(tx) = self.tx_agreements.as_deref_mut() {
+                            tx.heard(action);
+                        }
                         None
                     }
                     None => {
@@ -4520,8 +4432,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             None => {
                 if let Some(action) =
                     block_ack::unprotected_action(management, self.config.address, connected.bssid)
+                    && let Some(tx) = self.tx_agreements.as_deref_mut()
                 {
-                    route_block_ack(self.tx_agreements.as_deref_mut(), connected, action, now);
+                    tx.heard(action);
                 }
                 peer_disconnect(frame, self.config.address, connected.bssid)
             }
@@ -5162,7 +5075,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         }
         match self.owe_link_probe(connected, now) {
-            Watched::Lost => {
+            LinkWatched::Lost => {
                 arbiter.upstream(now, UpstreamFact::Lost);
                 return (
                     leave_connected(
@@ -5173,8 +5086,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     ActionProgress::Transition,
                 );
             }
-            Watched::Owes(action) => return owed(connected, action),
-            Watched::Nothing => {}
+            LinkWatched::Owes(action) => return owed(connected, action),
+            LinkWatched::Nothing => {}
         }
         // What is owed goes behind the silence.
         if connected.is_silent() {
@@ -5243,21 +5156,25 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// What the watch over the link asks for: a probe, once one can go, or the end of the link.
-    fn owe_link_probe(&mut self, connected: &mut Connected<T, C>, now: Instant) -> Watched<T, C> {
+    fn owe_link_probe(
+        &mut self,
+        connected: &mut Connected<T, C>,
+        now: Instant,
+    ) -> LinkWatched<T, C> {
         let policy = self.config.policy.values().link;
         let Standing::Stands(watch) = &connected.standing else {
-            return Watched::Nothing;
+            return LinkWatched::Nothing;
         };
         let to = match watch.due(now, &policy) {
-            None => return Watched::Nothing,
-            Some(LinkDue::Lost) => return Watched::Lost,
+            None => return LinkWatched::Nothing,
+            Some(LinkDue::Lost) => return LinkWatched::Lost,
             Some(LinkDue::Probe(to)) => to,
         };
         let silent = connected.is_silent();
         if !silent
             && (connected.transmission != Transmission::Free || !self.link_up(connected.power))
         {
-            return Watched::Nothing;
+            return LinkWatched::Nothing;
         }
         let asks = match to {
             _ if silent => None,
@@ -5274,15 +5191,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let probed = match asks.map(|asks| self.encode_probe(asks, Some(link), until, purpose)) {
             Some(Ok(transmit)) => {
                 connected.transmission = Transmission::Busy;
-                Watched::Owes(Ok(Owed::Command(transmit)))
+                LinkWatched::Owes(Ok(Owed::Command(transmit)))
             }
             // It is as one that nobody answered, also where the station may not ask: everybody on a
             // channel to listen on, anybody in a silence, which the watch outlasts.
-            None | Some(Err(NotGiven::NotMade)) => Watched::Nothing,
+            None | Some(Err(NotGiven::NotMade)) => LinkWatched::Nothing,
             Some(Err(not)) => {
-                return not
-                    .reason()
-                    .map_or(Watched::Nothing, |reason| Watched::Owes(Err(reason)));
+                return not.reason().map_or(LinkWatched::Nothing, |reason| {
+                    LinkWatched::Owes(Err(reason))
+                });
             }
         };
         if let Standing::Stands(watch) = &mut connected.standing {
@@ -5336,48 +5253,35 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
         let room = agreements_room(connected, self.absence, self.courier);
-        let tx = tx_agreements(self.tx_agreements.as_deref_mut(), connected)?;
-        if !tx.may_owe(now) {
+        let tx = self.tx_agreements.as_deref_mut()?;
+        if room == SendRoom::Blocked {
             return None;
         }
-        let tid = match tx.poll(now, room)? {
-            TxBlockAckOwed::Delba { tid } => tid,
-            TxBlockAckOwed::Negotiate { tid } => {
-                let epoch = self.epochs.current();
-                let Ok(request) = tx.begin(tid, now) else {
-                    // Its attempt is spent; the next waits the interval.
-                    tx.request_failed(tid, now);
-                    return None;
-                };
-                if let LinkCustody::Lent { agreements, .. } = self.link {
-                    *tid.select_mut(agreements) = Told::Rests;
-                }
-                let asked = self.courier.ask((epoch, tid), request.ask);
-                return asked.map(|command| Ok(Owed::Command(command)));
-            }
+        let Some(delba) = tx.delba() else {
+            let ask = tx.asks(now)?;
+            let command = self.courier.ask(self.epochs.current(), ask)?;
+            return Some(Ok(Owed::Command(command)));
         };
         let protection = management_frame_protection(connected);
-        match self.encode_management(
+        let made = self.encode_management(
             StaManagementSubtype::Action,
             connected.bssid,
-            &own_delba(tid),
+            &delba.body(),
             (connected.rate, self.lasts(now)),
             TxPurpose::Connected(Sending::Delba),
             protection,
-        ) {
+        );
+        if let Ok(_) | Err(NotGiven::NotMade) = &made
+            && let Some(tx) = self.tx_agreements.as_deref_mut()
+        {
+            tx.delba_went(delba.tid);
+        }
+        match made {
             Ok(transmit) => {
                 connected.transmission = Transmission::Busy;
-                if let Some(tx) = self.tx_agreements.as_deref_mut() {
-                    tx.delba_sent(tid);
-                }
                 Some(Ok(Owed::Command(transmit)))
             }
-            Err(NotGiven::NotMade) => {
-                if let Some(tx) = self.tx_agreements.as_deref_mut() {
-                    tx.delba_sent(tid);
-                }
-                None
-            }
+            Err(NotGiven::NotMade) => None,
             Err(not) => not.reason().map(Err),
         }
     }
@@ -6140,6 +6044,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             bssid,
             qos,
         );
+        if let Some(tx) = self.tx_agreements.as_deref_mut() {
+            tx.associate(block_ack_admission(qos, &peer));
+        }
         let tx = self.tx_agreements.as_deref();
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk.duplicate(),
@@ -6612,7 +6519,7 @@ enum Asks<K> {
 }
 
 /// What the watch over a link came to.
-enum Watched<T: StaTypes, C: InstanceChannel> {
+enum LinkWatched<T: StaTypes, C: InstanceChannel> {
     Nothing,
     Owes(Result<Owed<T, C>, StaDisconnectReason>),
     Lost,

@@ -69,7 +69,7 @@ use crate::both::{
     ACCESS_POINT, CLIENTS, Lanes, OWN_SSID, On, Tickets, access_point_configuration, channels,
     home, own_refused, own_told,
 };
-use crate::engine::{MSDU, Nobody, PASSES, Parties, Up, Woken};
+use crate::engine::{MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, Network, PMK, SSID, credential};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
@@ -297,6 +297,8 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                         engine,
                                         port: &mut port,
                                         parties: Parties::default(),
+                                        network: Talks::of(0),
+                                        aggregates: 0,
                                         air: Air::new(plan.network, plan.spacing)
                                             .over(plan.ether.clone()),
                                         owed: Rest::Event,
@@ -433,6 +435,7 @@ pub async fn lives(plan: &Plan<'_>) -> Shown {
                                         opened: None,
                                         serves: stands.serves,
                                         said: level.air.said,
+                                        aggregates: level.aggregates,
                                         sent: level.air.sent,
                                         unheard: level.up.units.desk.unheard().strangers,
                                     };

@@ -15,11 +15,10 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     TxContender, TxEstimate, TxQueue, TxQueuePlace, VifRole,
 };
-use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
 use crate::names::PeerSet;
-use crate::network::Priorities;
 use crate::own::GIVEN_FRAMES;
 
 /// TIDs, hence queues, of one peer.

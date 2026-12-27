@@ -15,18 +15,25 @@
 //! - `C7`: on a held link no frame of the engine's own goes, and the controller's do;
 //! - `C8`: a stop ends by its frame's time and its peer's silence alone, a shut gate or a held link
 //!   notwithstanding: last of all commands, with nothing of the station's in the port;
+//! - `C10`: a watch says that a TID wants an agreement as soon as its data was laid, has none and may
+//!   be asked for one, that one is idle at its time alone, and that it is over with the link;
 //! - `C9`: from the word that it rests to its release or its link's end nothing of the station's goes.
 
 use super::commanded::{ask, give, link_without_qos, order, tickets};
 use super::receive::{protected_action, protecting_over_qos};
 use super::search_both::{Visit, search};
 use super::*;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::qos::Priorities;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use std::vec;
 
 /// The world's first moment, before any frame's last.
 const NOW: u64 = 1_000;
+/// How long an agreement of a search may be idle.
+const IDLE: TimeUnits = TimeUnits::new(50);
 const UP6: WmmUserPriority = WmmUserPriority::UP6;
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
 
@@ -35,6 +42,7 @@ enum Move {
     GivesManagement,
     GivesEapol,
     Asks,
+    Watches,
     Agrees(Agreed),
     Offers,
     IsAsked,
@@ -59,6 +67,9 @@ enum Fact {
     GivenWentOnAHeldLink,
     OwnWentWithTheRelease,
     AllWentWithTheRelease,
+    SaysItWants,
+    SaysItIsIdle,
+    SaysItIsOver,
 }
 
 /// What of the moves a search has.
@@ -73,6 +84,8 @@ struct Shape {
     shuts: bool,
     holds: bool,
     rests: bool,
+    /// Its controller watches the TID, and an agreement may be idle.
+    watches: bool,
     qos: PeerQos,
 }
 
@@ -84,11 +97,16 @@ struct World<'w, 'id> {
     management: bool,
     eapol: bool,
     ask: Asking,
+    watch: Watching,
+    /// Until when the agreement may be idle, when there is one.
+    agreed: Option<Instant>,
     offered: u32,
     asked: bool,
     shut: bool,
     linked: bool,
     stopped: bool,
+    /// The data was stopped.
+    over: bool,
     link: Holding,
     /// The network's frames that lay in the port as the agreement was asked for.
     laid_before: Vec<u32>,
@@ -113,6 +131,13 @@ enum Asking {
     /// The TID rests.
     Rests,
     Told,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Watching {
+    Not,
+    Out,
+    Said,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,6 +187,7 @@ impl World<'_, '_> {
             shuts,
             holds,
             rests,
+            watches,
             qos: _,
         } = self.shape;
         let mut moves = Vec::new();
@@ -185,10 +211,20 @@ impl World<'_, '_> {
         match self.ask {
             Asking::Not if asks => moves.push(Move::Asks),
             Asking::Rests => moves.extend([
-                Move::Agrees(Agreed::Window(BlockAckWindow::constant::<8>())),
+                Move::Agrees(Agreed::Window(
+                    BlockAckWindow::constant::<8>(),
+                    if watches {
+                        Idleness::After(IDLE)
+                    } else {
+                        Idleness::Never
+                    },
+                )),
                 Move::Agrees(Agreed::Nothing),
             ]),
             Asking::Not | Asking::Told => {}
+        }
+        if watches && self.watch != Watching::Out {
+            moves.push(Move::Watches);
         }
         if self.offered < offers && self.linked {
             moves.push(Move::Offers);
@@ -282,8 +318,26 @@ impl World<'_, '_> {
                 self.laid_before = laid(&self.around);
                 self.commands(StationCommand::Ask(tickets().ask, ask(UP6)));
             }
+            Move::Watches => {
+                self.watch = Watching::Out;
+                let of = Priorities::EMPTY.with(UP6);
+                self.commands(StationCommand::Watch(tickets().watch, of));
+            }
             Move::Agrees(agreed) => {
                 self.ask = Asking::Told;
+                // One that did not begin at the number that its request named is none.
+                let named = self
+                    .engine
+                    .parts
+                    .0
+                    .number_of(PeerOf::ACCESS_POINT)
+                    .is_some();
+                self.agreed = match agreed {
+                    Agreed::Window(..) if named => {
+                        Some(Instant::from_micros(self.clock).saturating_add(IDLE.span()))
+                    }
+                    Agreed::Window(..) | Agreed::Nothing => None,
+                };
                 self.commands(StationCommand::Agreement(tickets().agreement, UP6, agreed));
             }
             Move::Offers => {
@@ -360,6 +414,8 @@ impl World<'_, '_> {
         self.clock = self.clock.max(at.as_micros());
         self.around.micros = self.clock;
         let _ = self.engine.due(&mut self.around.turn());
+        // As a pump asks behind each section, before it asks for the next moment.
+        let _ = self.engine.follows(&mut self.around.turn());
         let now = Instant::from_micros(self.around.micros);
         if self.engine.deadline().is_some_and(|at| at <= now) {
             self.problems.push("C6 a moment that has passed is named");
@@ -377,6 +433,9 @@ impl World<'_, '_> {
             match self.open.checked_sub(1) {
                 Some(left) => self.open = left,
                 None => self.problems.push("C1 a command ends twice"),
+            }
+            if let StationEnd::Watched(_, what) = &end {
+                self.watched(*what);
             }
             if let StationEnd::Stopped(_) = &end {
                 let mut data = station_flowing(&mut *self.engine);
@@ -406,7 +465,32 @@ impl World<'_, '_> {
         self.check();
     }
 
+    /// The watch says `what`.
+    fn watched(&mut self, what: Watched) {
+        self.watch = Watching::Said;
+        let now = Instant::from_micros(self.clock);
+        let open = self.linked && matches!(self.link, Holding::NotYet | Holding::Released);
+        let (fact, right) = match what {
+            Watched::Wants(_) => (
+                Fact::SaysItWants,
+                open && self.agreed.is_none() && self.offered != 0,
+            ),
+            Watched::Idle(_) => (
+                Fact::SaysItIsIdle,
+                self.linked && self.agreed.is_some_and(|until| until <= now),
+            ),
+            Watched::Over => (Fact::SaysItIsOver, !self.linked || self.over),
+        };
+        self.reached.push(fact);
+        if !right {
+            self.problems.push("C10 a watch says what is not so");
+        }
+    }
+
     fn check(&mut self) {
+        if self.watch == Watching::Out && !self.linked {
+            self.problems.push("C10 a watch outlives its link");
+        }
         if !self.around.port.counts().sealed_well() {
             self.problems
                 .push("C4 a chain is not sealed by the key it names");
@@ -436,6 +520,14 @@ impl World<'_, '_> {
                 // A retry repeats its number, and a control frame has none.
                 if mpdu[1] & 0x08 != 0 || mpdu[0] & 0x0c == 0x04 {
                     continue;
+                }
+                if self.watch == Watching::Out
+                    && self.linked
+                    && self.agreed.is_none()
+                    && matches!(self.link, Holding::NotYet | Holding::Released)
+                    && named(&mpdu).is_some()
+                {
+                    self.problems.push("C10 data went and nobody said so");
                 }
                 let number = u16::from_le_bytes([mpdu[22], mpdu[23]]) >> 4;
                 let data = mpdu[0] & 0x0c == 0x08;
@@ -488,11 +580,13 @@ impl World<'_, '_> {
             self.apply(Move::Releases);
             self.lets_end();
         }
-        if (self.stopped || !self.shut) && self.open != 0 {
+        let watches = usize::from(self.watch == Watching::Out);
+        if (self.stopped || !self.shut) && self.open != watches {
             self.problems
                 .push("C2 a command outlives its time and its peer's silence");
         }
         let _ = stop_data!(self.engine, &mut self.around.turn());
+        self.over = true;
         self.settles();
         if self.on_air() {
             self.air_ends(Air::NoAck);
@@ -511,7 +605,13 @@ impl World<'_, '_> {
         std::format!(
             "{:?}|{:?}|{}|{}|{}",
             (
-                (self.management, self.eapol, self.ask),
+                (
+                    self.management,
+                    self.eapol,
+                    self.ask,
+                    self.watch,
+                    self.agreed
+                ),
                 (self.offered, self.asked, self.shut, self.linked, self.link),
                 (self.open, self.block.is_some(), self.clock),
             ),
@@ -546,11 +646,14 @@ fn replay(shape: Shape, path: &[Move]) -> Visit<Move, Fact> {
             management: false,
             eapol: false,
             ask: Asking::Not,
+            watch: Watching::Not,
+            agreed: None,
             offered: 0,
             asked: false,
             shut: false,
             linked: true,
             stopped: false,
+            over: false,
             link: Holding::NotYet,
             laid_before: Vec::new(),
             open: 0,
@@ -591,6 +694,7 @@ fn search_every_order_of_a_stations_frames() {
         shuts: true,
         holds: false,
         rests: false,
+        watches: false,
         qos: PeerQos::Qos,
     };
     let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
@@ -610,6 +714,7 @@ fn search_every_order_of_an_agreement_beside_eapol() {
         shuts: false,
         holds: false,
         rests: false,
+        watches: false,
         qos: PeerQos::Qos,
     };
     let must = [
@@ -619,6 +724,26 @@ fn search_every_order_of_an_agreement_beside_eapol() {
     ];
     let replay = |path: &[Move]| replay(shape, path);
     search("an agreement beside EAPOL", 20_000, &must, replay);
+}
+
+/// A TID that is watched, before its agreement, in it and behind it.
+#[test]
+fn search_every_order_of_a_watch() {
+    let shape = Shape {
+        management: false,
+        eapol: false,
+        asks: true,
+        offers: 2,
+        is_asked: false,
+        shuts: false,
+        holds: true,
+        rests: false,
+        watches: true,
+        qos: PeerQos::Qos,
+    };
+    let must = [Fact::SaysItWants, Fact::SaysItIsIdle, Fact::SaysItIsOver];
+    let replay = |path: &[Move]| replay(shape, path);
+    search("a watch", 20_000, &must, replay);
 }
 
 /// The two writers of an interface's own list, each with a management frame, over a shut gate and a held
@@ -634,6 +759,7 @@ fn search_every_order_of_the_two_writers() {
         shuts: true,
         holds: true,
         rests: false,
+        watches: false,
         qos: PeerQos::Qos,
     };
     let must = [
@@ -660,6 +786,7 @@ fn search_every_order_of_eapol_that_waits() {
             shuts: true,
             holds: true,
             rests: false,
+            watches: false,
             qos,
         };
         let must = [Fact::EapolBehindData, Fact::NotSent, Fact::NotAcknowledged];
@@ -681,6 +808,7 @@ fn search_every_order_of_a_silence() {
         shuts: false,
         holds: false,
         rests: true,
+        watches: false,
         qos: PeerQos::Qos,
     };
     let data = Shape {

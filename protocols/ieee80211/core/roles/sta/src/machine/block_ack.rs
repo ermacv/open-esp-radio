@@ -1,15 +1,7 @@
-//! The Block Ack Actions of the station's own transmit agreements: whether its association admits
-//! them, and an open one's admission. Those of a receive agreement are the data engine's.
+//! The Block Ack Actions of the station's own transmit agreements: whether there is room for one, and an
+//! open one's admission. Those of a receive agreement are the data engine's.
 use super::{Bssid, Management, OwnAddress};
 use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckAction, parse_block_ack_action};
-
-/// Whether an association admits Block Ack agreements: a QoS association
-/// of an HT or HE format does.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BlockAckAdmission {
-    Admitted,
-    Refused,
-}
 
 /// Whether the connected station has room to send now: no control
 /// transmission of its own is out, and it is home, awake and keyed.

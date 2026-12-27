@@ -295,5 +295,50 @@ impl WmmUserPriority {
     }
 }
 
+/// A set of user priorities.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Priorities(u8);
+
+impl Priorities {
+    /// None.
+    pub const EMPTY: Self = Self(0);
+
+    /// This set with `priority`.
+    #[must_use]
+    pub const fn with(self, priority: WmmUserPriority) -> Self {
+        Self(self.0 | Self::bit(priority))
+    }
+
+    /// This set but for `priority`.
+    #[must_use]
+    pub const fn without(self, priority: WmmUserPriority) -> Self {
+        Self(self.0 & !Self::bit(priority))
+    }
+
+    /// The members of both sets.
+    #[must_use]
+    pub const fn both(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    /// Whether `priority` is of the set.
+    #[must_use]
+    pub const fn has(self, priority: WmmUserPriority) -> bool {
+        self.0 & Self::bit(priority) != 0
+    }
+
+    /// Its members.
+    pub fn each(self) -> impl Iterator<Item = WmmUserPriority> {
+        WmmUserPriority::ALL
+            .into_iter()
+            .filter(move |priority| self.has(*priority))
+    }
+
+    /// Below eight by the priority's making.
+    const fn bit(priority: WmmUserPriority) -> u8 {
+        1_u8.wrapping_shl(priority.value() as u32)
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -61,12 +61,11 @@ fn the_networks_rule_is_set_before_the_first_link() {
 /// none from a station that makes no agreements.
 #[test]
 fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
-    use crate::machine::tx_block_ack::tests::POLICY;
     use oer_protocols_ieee80211_core_datapath::AggregateRetry;
     const CAPACITY: GroupCapacity<2> = GroupCapacity::new();
     for (policy, retry) in [
         (None, None),
-        (Some(&POLICY), Some(AggregateRetry { attempts: 4 })),
+        (Some(&AGREEMENTS), Some(AggregateRetry { attempts: 4 })),
     ] {
         installed(|mint| {
             let world = World::with_builder::<2>(mint, 3, |mut config, resources| {
