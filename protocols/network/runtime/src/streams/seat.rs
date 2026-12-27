@@ -24,8 +24,8 @@ pub enum NotOpened {
 /// A seat of a service, before it is a client's or a server's: the
 /// application's end of its lanes. It has one connection at a time.
 ///
-/// Dropped, it leaves what it has, a connection or the asking for one, and
-/// gives the service its side of the lanes.
+/// Dropped, it leaves what it has, a connection or the asking for one, lets go what is in its
+/// lanes, and gives the service its side of them.
 pub struct Seat<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
 {
     /// `None` only inside `drop`, which gives it away.
@@ -39,6 +39,7 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
     fn drop(&mut self) {
         if let Some(side) = self.side.take() {
             side.leaves();
+            side.empties();
             put(&self.last, side);
         }
     }
@@ -72,7 +73,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
     /// listener so numbered.
     pub(super) fn serves(self, listener: u8) -> Server<'a, 'm, B, SIZE, UP, DOWN, READ> {
         if let Some(side) = &self.side {
-            put(&side.voice.up, Up::Serves(listener));
+            side.voice.says(Up::Serves(listener));
         }
         Server { seat: self }
     }
@@ -130,7 +131,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         // From here on the connection is what is dropped.
         side.life = Life::Opens;
         put(&side.call, Call { remote, options });
-        put(&side.voice.up, Up::Opens);
+        side.voice.says(Up::Opens);
         let connection = Connection::new(side, remote);
         connection.opens().await
     }
@@ -174,7 +175,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         side.rest().await?;
         if side.life == Life::Rests {
             side.life = Life::Opens;
-            put(&side.voice.up, Up::Opens);
+            side.voice.says(Up::Opens);
         }
         loop {
             match side.down.try_receive() {

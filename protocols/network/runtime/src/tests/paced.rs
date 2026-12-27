@@ -9,7 +9,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_core::BlockPlace;
+use oer_protocols_network_core::BlockStorage;
 use oer_protocols_network_core::NetEvent;
 use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -85,9 +85,7 @@ fn paced<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     bursts: &[usize],
 ) -> (Paced, Vec<u8>, usize, Vec<TurnEnd>) {
-    let memory = Box::leak(Box::new(
-        [const { BlockPlace::<SIZE>::uninit() }; PACED_BLOCKS],
-    ));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, PACED_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);

@@ -8,7 +8,7 @@
 //! wrong: a model that cannot fail proves nothing.
 
 use oer_protocols_network_core::{
-    BlockPlace, Brand, GROUPS, Loan, Loans, NetworkClaim, NotLent, Pool, claim, with_local_network,
+    BlockStorage, Brand, Loan, Loans, NetworkClaim, NotLent, Pool, claim, with_local_network,
 };
 
 const SLOW: usize = 0;
@@ -48,7 +48,7 @@ struct Counts {
 type TestPool<B> = Pool<'static, B, 64, 1>;
 
 fn pool_of<B: Brand>(right: NetworkClaim<B>) -> TestPool<B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
+    let memory = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
     claim(right, memory).0
 }
 
@@ -56,8 +56,8 @@ struct Radio<B> {
     free: usize,
     ring: Vec<Traffic>,
     pool: TestPool<B>,
-    held_slow: Vec<Option<Loan<B>>>,
-    held_fast: Vec<Option<Loan<B>>>,
+    held_slow: Vec<Option<Loan<'static, B>>>,
+    held_fast: Vec<Option<Loan<'static, B>>>,
     policy: Policy,
     counts: Counts,
 }
@@ -79,7 +79,7 @@ impl<B> Radio<B> {
         }
     }
 
-    fn loans(&mut self) -> &mut Loans<B, GROUPS> {
+    fn loans(&mut self) -> &mut Loans<'static, B> {
         self.pool.loans()
     }
 

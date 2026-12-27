@@ -6,7 +6,7 @@ use crate::tests::Room;
 use core::cell::Cell;
 use core::future::poll_fn;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_core::BlockPlace;
+use oer_protocols_network_core::BlockStorage;
 use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -34,8 +34,7 @@ type PlanService<'n, B, D = ()> = Service<
     (),
     D,
 >;
-type PlanEnded<'n, B> =
-    Ended<'n, 'n, B, SIZE, 2, PLAN_CREDITS, PLAN_BLOCKS, PLAN_DEPTH, RECEIVED, WirePort>;
+type PlanEnded<'n, B> = Ended<'n, B, SIZE, 2, PLAN_CREDITS, PLAN_BLOCKS, WirePort>;
 
 /// What the service's sink heard of its publishing, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,9 +95,7 @@ fn plan_bench_on<'n, B: Brand + 'n, D: crate::Diagnostics>(
     interface: Interface,
     diagnostics: D,
 ) -> PlanBench<'n, B, D> {
-    let memory = Box::leak(Box::new(
-        [const { BlockPlace::<SIZE>::uninit() }; PLAN_BLOCKS],
-    ));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, PLAN_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
@@ -229,17 +226,14 @@ fn a_refusal_in_the_middle_of_a_turn_loses_nothing() {
         let sent = datagrams(&wire.0.borrow());
         assert_eq!(sent.len(), 9, "each datagram once");
         in_turn(&sent[1..]);
-        home(&mut ended, &mut sockets);
+        home(&mut ended, sockets);
     });
 }
 
 /// Every block comes home and the pool has them all.
-fn home<'n, B: 'n>(ended: &mut PlanEnded<'n, B>, sockets: &mut [PlanSocket<'n, B>; 2]) {
-    for socket in sockets {
-        while let Some(block) = socket.reclaim() {
-            ended.retired.pool.give(block);
-        }
-    }
+fn home<'n, B: 'n>(ended: &mut PlanEnded<'n, B>, sockets: [PlanSocket<'n, B>; 2]) {
+    drop(sockets);
+    ended.retired.pool.take_home();
     assert_eq!(ended.retired.pool.outstanding(), 0);
 }
 
@@ -316,7 +310,7 @@ fn an_end_with_ready_work_unsent_returns_every_owner<'n, Net: Brand + 'n>(
         5,
         "the ARP request, the first datagram and three after it"
     );
-    home(&mut ended, &mut sockets);
+    home(&mut ended, sockets);
 }
 
 #[test]
@@ -375,7 +369,7 @@ fn one_turn_sends_its_budget_in_turn() {
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
         assert_eq!(policy.count(Step::Accepted), 8 + 2);
-        home(&mut ended, &mut sockets);
+        home(&mut ended, sockets);
     });
 }
 

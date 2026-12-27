@@ -6,7 +6,7 @@ extern crate std;
 use std::boxed::Box;
 
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, LocalNetwork, Pool, claim, with_local_network,
+    BlockStorage, Brand, LocalNetwork, Pool, claim, with_local_network,
 };
 
 use super::super::seat::Seat;
@@ -26,7 +26,7 @@ struct Ends<'n, B> {
 
 fn with_ends(test: impl for<'n> FnOnce(Ends<'n, LocalNetwork<'n>>)) {
     fn make<'n, B: Brand + 'n>(right: oer_protocols_network_core::NetworkClaim<B>) -> Ends<'n, B> {
-        let places = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 4]));
+        let places = Box::leak(Box::new(BlockStorage::<SIZE, 4>::uninit()));
         let (pool, _) = claim(right, places);
         let (seat, ears, mouth) = split(Box::leak(Box::new(StreamLanes::empty())));
         Ends {
@@ -39,13 +39,6 @@ fn with_ends(test: impl for<'n> FnOnce(Ends<'n, LocalNetwork<'n>>)) {
     with_local_network(|right| test(make(right)));
 }
 
-fn unused<'m, B>(up: Option<Up<'m, B, SIZE>>) -> Block<'m, B, SIZE> {
-    match up {
-        Some(Up::Unused(block)) => block,
-        _ => panic!("a block comes home"),
-    }
-}
-
 /// A room granted after the seat was drained goes home with its side.
 #[test]
 fn a_dropped_seat_brings_what_came_too_late() {
@@ -54,7 +47,8 @@ fn a_dropped_seat_brings_what_came_too_late() {
         put(&ends.mouth.grants, Grant::Room(room));
         drop(ends.seat);
         let side = ends.ears.last.try_receive().expect("its side");
-        side.empties(|block| ends.pool.give(block));
+        side.empties();
+        ends.pool.take_home();
         assert_eq!(ends.pool.free(), 4);
     });
 }
@@ -73,7 +67,8 @@ fn a_seat_rests_after_both_last_words() {
             let room = ends.pool.take().unwrap();
             put(&ends.mouth.grants, Grant::Room(room));
             side.clears();
-            ends.pool.give(unused(ends.ears.up.try_receive()));
+            assert_eq!(ends.ears.rooms.take(), 1, "the service hears of it");
+            assert_eq!(ends.pool.take_home(), 1, "it goes home");
             let grants = |mouth: &Mouth<'_, '_, _, SIZE, UP, DOWN>| {
                 put(&mouth.grants, Grant::Rested);
             };
@@ -97,7 +92,8 @@ fn a_seat_rests_after_both_last_words() {
             side.clears();
             assert_eq!(side.life, Life::Rests);
             if first == 1 {
-                ends.pool.give(unused(ends.ears.up.try_receive()));
+                assert_eq!(ends.ears.rooms.take(), 1);
+                assert_eq!(ends.pool.take_home(), 1);
             }
         }
         assert_eq!(ends.pool.free(), 4);

@@ -25,14 +25,11 @@ use oer_protocols_network_wire::ip::Dscp;
 use crate::diagnostics::{Diagnostics, Stage, Tally};
 use crate::local::{LocalEnd, LocalRefused, NextOffers, Produce, Producer, Producers};
 use crate::observation::{Blocks, Credits, LocalEvent, PublishEnd, ServiceEvent, TurnEnd, seen};
-use crate::returns::ReturnEnd;
 use crate::socket::{
-    Answer, Inbound, LateSocket, LateSocketState, LendingLanes, LendingSocket, LentEnd, Request,
-    Sent, ServiceEnd, Socket, SocketLanes, drain_requests, lanes, lending_lanes,
+    Answer, LendingLanes, LendingSocket, LentEnd, Request, Sent, ServiceEnd, Socket, SocketLanes,
+    lanes, lending_lanes,
 };
-use crate::streams::{
-    Kept, LateSeats, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words,
-};
+use crate::streams::{Kept, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words};
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
 /// Commands one turn takes from a lane.
@@ -160,144 +157,69 @@ impl MemoryPolicy {
     pub const KEEP: Self = Self { evict_after: None };
 }
 
-/// What a service's end hands on. Dropping it strands what is still on its way
-/// home.
-#[must_use = "it holds the pool, the port and the way home of every block"]
+/// What a service's end hands on.
+#[must_use = "it holds the pool and the port"]
 pub struct Ended<
-    'a,
     'm,
     B,
     const SIZE: usize,
     const SOCKETS: usize,
     const CREDITS: usize,
     const BLOCKS: usize,
-    const DEPTH: usize,
-    const LANE: usize,
     P,
     R = (),
     T = (),
     S = NoServer,
     X = NoTcp,
-    K = (),
 > {
     pub retired: Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
-    /// One per socket bound, for what a socket dropped later holds.
-    pub sockets: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
-    /// What is left of its TCP seats: `()` for a service without them.
-    pub seats: K,
-    /// Those of earlier services, adopted here, whose sockets have not gone.
-    pub adopted: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
-    /// The receiving end of the lane, for the next service. The lane closes
-    /// only when this ends.
-    pub returns: Option<ReturnEnd<'a, 'm, B, SIZE, BLOCKS>>,
     /// The producer, which heard every outcome of its works: `()` for a
     /// service without one.
     pub producers: R,
 }
 
 impl<
-    'a,
     'm,
     B,
     const SIZE: usize,
     const SOCKETS: usize,
     const CREDITS: usize,
     const BLOCKS: usize,
-    const DEPTH: usize,
-    const LANE: usize,
     P,
     R,
     T,
     S,
     X,
-    K: LateSeats<'m, B, SIZE>,
-> Ended<'a, 'm, B, SIZE, SOCKETS, CREDITS, BLOCKS, DEPTH, LANE, P, R, T, S, X, K>
+> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, R, T, S, X>
 {
-    /// With no service to come, close the way home for good: what it accepted
-    /// comes to the pool, and a later `give` is refused.
-    pub fn close_returns(&mut self) {
-        if let Some(returns) = self.returns.take() {
-            returns.close(&mut self.retired.pool);
-        }
-    }
-
-    /// With no service to come, take back each lent buffer's loan as it
-    /// returns, until none is out; see [`serve_late_loans`].
+    /// Wait until no buffer of the port is lent. One that is held for ever keeps this waiting, and
+    /// nothing expires. A cancelled wait loses nothing.
     pub async fn serve_loans(&mut self) {
-        serve_late_loans(
-            &mut self.retired.pool,
-            [&mut self.sockets[..], &mut self.adopted[..]],
-        )
-        .await;
-    }
-
-    /// With no service to come, bring home what has arrived.
-    pub fn collect(&mut self) {
         let pool = &mut self.retired.pool;
-        if let Some(returns) = &self.returns {
-            returns.take_home(pool);
-        }
-        for late in self.sockets.iter_mut().chain(&mut self.adopted) {
-            let state = late.as_mut().map(|late| late.collect(pool));
-            if state == Some(LateSocketState::Settled) {
-                *late = None;
-            }
-        }
-        self.seats.collect(pool);
+        home(pool, |pool| pool.loans().released()).await;
     }
 
-    /// With no service to come yet, bring home the blocks of the streams as
-    /// their applications drop them, until none is out: the next service with
+    /// Wait until the applications let the last block of the streams go: the next service with
     /// streams needs them all ([`Kept`](crate::Kept)). A connection held for
     /// ever keeps this waiting. A cancelled wait loses nothing.
     pub async fn serve_streams(&mut self) {
-        let Self { retired, seats, .. } = self;
-        poll_fn(|cx| {
-            // It hears the next first, so none is missed.
-            if seats.poll(cx).is_ready() {
-                seats.collect(&mut retired.pool);
-            }
-            if retired.pool.held(Group::streams()) == 0 {
-                Poll::Ready(())
-            } else {
-                Poll::Pending
-            }
-        })
-        .await;
+        let pool = &mut self.retired.pool;
+        home(pool, |pool| pool.held(Group::streams()) == 0).await;
     }
 }
 
-/// With no service to come, bring home into `pool` what the `late` sockets
-/// give back, and wait for the rest, until no receive loan of the pool is
-/// out: a late return closes the pool's accounting. A loan whose buffer is
-/// held for ever keeps this waiting, and nothing expires. A cancelled wait
-/// loses nothing: what came back is in `pool`, and the rest still counts.
-pub async fn serve_late_loans<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const DEPTH: usize,
-    const RECEIVED: usize,
-    const BLOCKS: usize,
-    const GROUPS: usize,
->(
+/// Take home into `pool` what is let go, until `all` is there.
+async fn home<'m, B, const SIZE: usize, const BLOCKS: usize>(
     pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    mut late: [&mut [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, RECEIVED>>]; GROUPS],
+    mut all: impl FnMut(&mut Pool<'m, B, SIZE, BLOCKS>) -> bool,
 ) {
     poll_fn(|cx| {
-        // Each hears its next return first; a return before that is taken
-        // below.
-        for socket in late.iter_mut().flat_map(|group| group.iter_mut()).flatten() {
-            let _ready = socket.poll(cx);
+        pool.take_home();
+        // It hears the next from here on, so none is missed.
+        while pool.homecoming().poll(cx).is_ready() {
+            pool.take_home();
         }
-        for place in late.iter_mut().flat_map(|group| group.iter_mut()) {
-            let state = place.as_mut().map(|socket| socket.collect(pool));
-            if state == Some(LateSocketState::Settled) {
-                *place = None;
-            }
-        }
-        if pool.loans().released() {
+        if all(pool) {
             Poll::Ready(())
         } else {
             Poll::Pending
@@ -342,7 +264,7 @@ struct Bound<
 > {
     end: ServiceEnd<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
     /// A lending socket's loans.
-    lent: Option<LentEnd<'a, B, H, LANE>>,
+    lent: Option<LentEnd<'a, 'm, B, H, LANE>>,
     open: Option<Open<B>>,
     /// Where the core tells this socket's ends, which outlives its close.
     ends: Ends<B>,
@@ -425,9 +347,6 @@ pub struct Service<
     copies: Copies<B, SIZE>,
     /// When the oldest possible victim may go, under pressure.
     pressure_at: Option<Instant>,
-    /// Sockets of earlier services not yet dropped.
-    adopted: [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
-    returns: Option<ReturnEnd<'a, 'm, B, SIZE, BLOCKS>>,
     local: L,
     /// Where the interface's address is published, and the core's count of
     /// changes at the last publication.
@@ -471,8 +390,7 @@ impl<
     /// Own `owner`, with no local producer. A service keeps its owners until
     /// [`Self::retire`] hands them on, so a cancelled [`Self::run`] loses
     /// none. Dropping a service instead is the end of the whole network: its
-    /// port, pool and brand go, blocks in its lanes stay there unreachable and
-    /// their memory is not reused, and waiting sockets and observers end.
+    /// port, pool and brand go, and waiting sockets and observers end.
     pub const fn new(
         owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, (), S>,
         memory: MemoryPolicy,
@@ -798,8 +716,6 @@ impl<
             memory,
             copies: Copies::None,
             pressure_at: None,
-            adopted: [const { None }; SOCKETS],
-            returns: None,
             local,
             watch: None,
             diagnostics: (),
@@ -842,8 +758,6 @@ impl<
             memory,
             copies,
             pressure_at,
-            adopted,
-            returns,
             local,
             watch,
             diagnostics: (),
@@ -858,8 +772,6 @@ impl<
             memory,
             copies,
             pressure_at,
-            adopted,
-            returns,
             local,
             watch,
             diagnostics,
@@ -963,47 +875,10 @@ impl<
             memory,
             copies: Copies::None,
             pressure_at: None,
-            adopted: [const { None }; SOCKETS],
-            returns: None,
             local: producer,
             watch: None,
             diagnostics,
         })
-    }
-
-    /// Take blocks home through `returns`, for as long as this service holds
-    /// the pool.
-    ///
-    /// # Errors
-    /// A lane is attached already: replacing it would strand what it holds, so
-    /// `returns` comes back.
-    pub fn attach_returns(
-        &mut self,
-        returns: ReturnEnd<'a, 'm, B, SIZE, BLOCKS>,
-    ) -> Result<(), ReturnEnd<'a, 'm, B, SIZE, BLOCKS>> {
-        if self.returns.is_some() {
-            return Err(returns);
-        }
-        self.returns = Some(returns);
-        Ok(())
-    }
-
-    /// Hold an earlier service's `late`: when its socket is dropped, its blocks
-    /// come to this pool, which it could not reach on its own while this runs.
-    ///
-    /// # Errors
-    /// Every place is taken: `late` comes back to its holder.
-    pub fn adopt(
-        &mut self,
-        late: LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>,
-    ) -> Result<(), LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>> {
-        match self.adopted.iter_mut().find(|place| place.is_none()) {
-            Some(place) => {
-                *place = Some(late);
-                Ok(())
-            }
-            None => Err(late),
-        }
     }
 
     /// Say the interface's address in `watch` from now on: at once, then at the
@@ -1029,62 +904,24 @@ impl<
         }
     }
 
-    /// Take the returns published to this service, as one batch.
+    /// Take home what was let go, as one batch.
     fn take_returns(&mut self, tally: &mut Tally<D>) -> Returned {
-        Self::returns_of(
-            &mut self.owner,
-            &mut self.bound,
-            self.returns.as_ref(),
-            &mut self.adopted,
-            tally,
-        )
+        Self::returns_of(self.owner.pool(), &self.bound, tally)
     }
 
-    /// The service's return servicing: take what came back by the return
-    /// lane, from adopted sockets and as lent buffers back with their port,
-    /// and give it to the pool and the loans' account. It runs no command,
+    /// The service's return servicing: take the blocks and the loans that were let go into the
+    /// pool's accounts. It runs no command,
     /// reads no frame, chooses nothing and builds nothing. A block that came
     /// home while a socket waits for one is work, which a turn grants. While
     /// `tally` is on, a batch that took something counts, with the blocks it
     /// brought home and the loans it gave back.
     fn returns_of(
-        owner: &mut NetworkOwner<
-            'm,
-            B,
-            SIZE,
-            SOCKETS,
-            CREDITS,
-            RECEIVED,
-            NEIGHBORS,
-            BLOCKS,
-            P,
-            L::Tag,
-            S,
-            X,
-        >,
-        bound: &mut [Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
-        returns: Option<&ReturnEnd<'a, 'm, B, SIZE, BLOCKS>>,
-        adopted: &mut [Option<LateSocket<'a, 'm, B, SIZE, DEPTH, LANE>>; SOCKETS],
+        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
+        bound: &[Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>; SOCKETS],
         tally: &mut Tally<D>,
     ) -> Returned {
-        let pool = owner.pool();
-        let (free, loans) = (pool.free(), pool.loans().outstanding());
-        if let Some(returns) = returns {
-            returns.take_home(pool);
-        }
-        for late in adopted.iter_mut() {
-            let state = late.as_mut().map(|late| late.collect(pool));
-            if state == Some(LateSocketState::Settled) {
-                *late = None;
-            }
-        }
-        for bound in bound.iter_mut().flatten() {
-            if let Some(lent) = &mut bound.lent {
-                lent.collect(pool.loans());
-            }
-        }
-        let blocks = pool.free().saturating_sub(free);
-        let credits = loans.saturating_sub(pool.loans().outstanding());
+        let blocks = pool.take_home();
+        let credits = pool.loans().take_back();
         if blocks == 0 && credits == 0 {
             return Returned::Nothing;
         }
@@ -1271,6 +1108,8 @@ impl<
         if kind == Turn::Packets {
             report(events, || ServiceEvent::PacketTurn);
         }
+        // What the turn itself lets go it finds by itself.
+        self.owner.pool().homecoming().hush();
         self.local.turn_begins();
         // A link that changed ends what was prepared for the old one: every
         // turn sees it before a frame moves.
@@ -1368,14 +1207,20 @@ impl<
             .is_some_and(|watching| watching.seen != self.owner.configuration_changes());
         due || unpublished
             || self.seats.said() == Words::Some
-            || self.bound.iter().flatten().any(|bound| {
-                bound.waiting() || !bound.end.requests.is_empty() || !bound.end.abandon.is_empty()
-            })
+            || self
+                .bound
+                .iter()
+                .flatten()
+                .any(|bound| bound.waiting() || !bound.end.requests.0.is_empty() || bound.dropped())
     }
 
     /// Hand a lent datagram to its socket, or say why not: its buffer then
     /// goes back to the port, and its loan to the account.
-    fn lend(&mut self, datagram: LentDatagram<B, P::Held>, events: &mut impl EventSink<NetEvent>) {
+    fn lend(
+        &mut self,
+        datagram: LentDatagram<'m, B, P::Held>,
+        events: &mut impl EventSink<NetEvent>,
+    ) {
         let flow = datagram.flow;
         let end = self
             .bound
@@ -1389,10 +1234,9 @@ impl<
                     .is_some_and(|open| open.id.flow() == flow)
             })
             .and_then(|bound| bound.lent.as_mut());
-        let account = self.owner.pool().loans();
         match end {
             Some(end) => {
-                if end.lend(datagram, account).is_err() {
+                if end.lend(datagram).is_err() {
                     report(events, || NetEvent::LentLaneFull);
                 }
             }
@@ -1401,7 +1245,7 @@ impl<
             None => {
                 let LentDatagram { frame, loan, .. } = datagram;
                 drop(frame);
-                account.give_back(loan);
+                drop(loan);
                 report(events, || NetEvent::NoSocket);
             }
         }
@@ -1505,13 +1349,13 @@ impl<
         let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
             return;
         };
-        if let Some(inbound) = bound.end.abandon.try_receive() {
-            bound.abort(inbound, &mut self.owner);
+        if bound.dropped() {
+            bound.abort(&mut self.owner);
             return;
         }
         let mut spent = true;
         for _ in 0..TURN_COMMANDS {
-            let Some(request) = bound.end.requests.try_receive() else {
+            let Some(request) = bound.end.requests.0.try_receive() else {
                 spent = false;
                 break;
             };
@@ -1524,10 +1368,8 @@ impl<
                         open.reserving = open.reserving.saturating_add(batch.blocks());
                     }
                 }
-                Request::Release(block) => self.owner.pool().give(block),
                 Request::Send { tag, remote, block } => {
                     let Some(Open { id: socket, .. }) = &bound.open else {
-                        self.owner.pool().give(block);
                         bound.unsent(tag, Sent::Ended(Outcome::Closed));
                         continue;
                     };
@@ -1538,7 +1380,6 @@ impl<
                             }
                         }
                         Err(refused) => {
-                            self.owner.pool().give(refused.block);
                             bound.unsent(tag, Sent::Refused(refused.reason));
                         }
                     }
@@ -1556,15 +1397,14 @@ impl<
             }
         }
         seen(events, || {
-            (spent && !bound.end.requests.is_empty()).then_some(ServiceEvent::BudgetSpent)
+            (spent && !bound.end.requests.0.is_empty()).then_some(ServiceEvent::BudgetSpent)
         });
     }
 
     /// Give waiting sockets a block each: the group holding least first, and
     /// in turn within a group, each block starting after the last one served.
     /// Each block is chosen anew, so how many a socket asked for gives it no
-    /// place ahead of another. This comes after all commands, so a socket's
-    /// release gives it no place ahead of another either. It goes on by the
+    /// place ahead of another. It goes on by the
     /// blocks given, so it ends whatever the pool's counts promise.
     fn give_blocks(&mut self) {
         while self.owner.pool().free() != 0 {
@@ -1701,8 +1541,6 @@ impl<
             owner,
             bound,
             stop,
-            adopted,
-            returns,
             local,
             diagnostics,
             seats,
@@ -1717,20 +1555,12 @@ impl<
             ready |= owner.port_wakes().register(cx).is_ready();
             ready |= local.register(cx, events).is_ready();
             ready |= seats.poll(cx).is_ready();
-            let mut returned = false;
             for bound in bound.iter_mut().flatten() {
                 ready |= bound.poll_lanes(cx).is_ready();
-                returned |= bound.poll_returns(cx).is_ready();
             }
-            for late in adopted.iter_mut().flatten() {
-                returned |= late.poll(cx).is_ready();
-            }
-            if let Some(returns) = returns.as_ref() {
-                returned |= returns.poll_waiting(cx).is_ready();
-            }
-            if returned {
+            if owner.pool().homecoming().poll(cx).is_ready() {
                 let mut tally = Tally::begin(diagnostics);
-                let taken = Self::returns_of(owner, bound, returns.as_ref(), adopted, &mut tally);
+                let taken = Self::returns_of(owner.pool(), bound, &mut tally);
                 tally.stage(Stage::Waiting, diagnostics);
                 tally.end(diagnostics);
                 let work = taken == Returned::Work;
@@ -1787,33 +1617,17 @@ impl<
 
     /// End a service whose port copies into its blocks: as [`Self::retire`], once they are `home`,
     /// so that the pool which comes back lacks none of them. What a socket still holds is awaited
-    /// by [`serve_late_loans`] and the ways home, as ever.
+    /// by [`Ended::serve_loans`] and [`Ended::serve_streams`].
     pub fn retire_whole(
         self,
         home: PlacesHome<B>,
-    ) -> Ended<
-        'a,
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        BLOCKS,
-        DEPTH,
-        LANE,
-        P,
-        L::Returned,
-        L::Tag,
-        S,
-        X,
-        K::Late,
-    > {
+    ) -> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, L::Returned, L::Tag, S, X> {
         let PlacesHome(_) = home;
         self.ends()
     }
 
     /// End: nothing more is published, every known result goes to its place,
-    /// each socket gets the request lane, with what the service never saw, and
+    /// what a socket sent and the service never saw is let go, and
     /// every owner comes back. Its owner calls this after [`Self::run`] ended
     /// or was cancelled.
     ///
@@ -1846,69 +1660,26 @@ impl<
     /// ```
     pub fn retire(
         self,
-    ) -> Ended<
-        'a,
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        BLOCKS,
-        DEPTH,
-        LANE,
-        P,
-        L::Returned,
-        L::Tag,
-        S,
-        X,
-        K::Late,
-    >
+    ) -> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, L::Returned, L::Tag, S, X>
     where
         P: FrameSource<CopyPlace = NoPlace>,
     {
         self.ends()
     }
 
-    fn ends(
-        self,
-    ) -> Ended<
-        'a,
-        'm,
-        B,
-        SIZE,
-        SOCKETS,
-        CREDITS,
-        BLOCKS,
-        DEPTH,
-        LANE,
-        P,
-        L::Returned,
-        L::Tag,
-        S,
-        X,
-        K::Late,
-    > {
+    fn ends(self) -> Ended<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, L::Returned, L::Tag, S, X> {
         let mut this = self;
         // The lease leaves with the core: the watch ends here, as it would
         // at a drop.
         drop(this.watch.take());
         while this.take_returns(&mut Tally::off()) != Returned::Nothing {}
-        let adopted = this.adopted;
-        let returns = this.returns;
         let mut retired = this.owner.retire();
-        let sockets = this
-            .bound
-            .map(|bound| bound.map(|bound| bound.finish(&mut retired)));
-        let producers = this.local.retire(&mut retired.results);
-        let seats = this.seats.retire(&mut retired);
-        Ended {
-            retired,
-            sockets,
-            seats,
-            adopted,
-            returns,
-            producers,
+        for bound in this.bound.into_iter().flatten() {
+            bound.finish(&mut retired);
         }
+        let producers = this.local.retire(&mut retired.results);
+        this.seats.retire(&mut retired);
+        Ended { retired, producers }
     }
 }
 
@@ -1922,8 +1693,8 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>
 {
     /// Tell the socket. Its answer lane holds all it can be owed: the
-    /// reservations it may ask ahead, a close, and a stop.
-    fn answer(&mut self, answer: Answer<'a, 'm, B, SIZE, DEPTH>) {
+    /// reservations it may ask ahead, and a close.
+    fn answer(&mut self, answer: Answer<'m, B, SIZE>) {
         let _room_is_proven = self.end.answers.try_send(answer);
     }
 
@@ -1961,8 +1732,12 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         self.end.credits.tell(tag, sent);
     }
 
-    /// The socket was dropped: its accepted commands end, and every block
-    /// in its lanes goes back to the pool.
+    /// Whether the socket was dropped, and nobody here knows it yet.
+    fn dropped(&self) -> bool {
+        self.delivery != Delivery::Abandoned && self.end.abandoned.count() != 0
+    }
+
+    /// The socket was dropped: its accepted commands end, and what it asked is let go.
     fn abort<
         const SOCKETS: usize,
         const RECEIVED: usize,
@@ -1974,7 +1749,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         X: Streams<'m, B, SIZE>,
     >(
         &mut self,
-        inbound: Inbound<'a, 'm, B, SIZE, DEPTH, LANE>,
         owner: &mut NetworkOwner<
             'm,
             B,
@@ -1990,14 +1764,14 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             X,
         >,
     ) {
-        let this = &*self;
-        drain_requests(&this.end.requests, owner.pool(), |tag| {
-            this.ended(tag, Sent::Ended(Outcome::Closed));
-        });
+        while let Some(request) = self.end.requests.0.try_receive() {
+            if let Request::Send { tag, .. } = request {
+                self.ended(tag, Sent::Ended(Outcome::Closed));
+            }
+        }
         if let Some(Open { id, .. }) = self.open.take() {
             self.closing = owner.close(id).ok();
         }
-        inbound.drain(owner.pool());
         self.delivery = Delivery::Abandoned;
     }
 
@@ -2085,16 +1859,12 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     /// Ready if a lane has something for the turn; `cx` hears the next.
     fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let mut ready = {
-            pinned!(requests = self.end.requests.ready());
+            pinned!(requests = self.end.requests.0.ready());
             requests.poll(cx)
         }
         .is_ready();
         if self.delivery != Delivery::Abandoned {
-            ready |= {
-                pinned!(abandon = self.end.abandon.ready());
-                abandon.poll(cx)
-            }
-            .is_ready();
+            ready |= self.end.abandoned.poll(cx).is_ready();
         }
         if self.delivery == Delivery::Blocked {
             ready |= {
@@ -2110,27 +1880,15 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         }
     }
 
-    /// Ready if lent buffers came back; `cx` hears the next.
-    fn poll_returns(&self, cx: &mut Context<'_>) -> Poll<()> {
-        self.lent
-            .as_ref()
-            .map_or(Poll::Pending, |lent| lent.poll(cx))
-    }
-
-    /// The core retired: write what it decided into the places, say so, and
-    /// hand on the lanes the service stops reading.
+    /// The core retired: write what it decided into the places, and let the lanes go, which says
+    /// that the service ended.
     fn finish<const SOCKETS: usize, const BLOCKS: usize, P, T: Copy, S, X>(
         self,
         retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
-    ) -> LateSocket<'a, 'm, B, SIZE, DEPTH, LANE> {
+    ) {
         let Self {
-            end,
-            lent,
-            mut commands,
-            delivery,
-            ..
+            end, mut commands, ..
         } = self;
-        let abandoned = delivery == Delivery::Abandoned;
         for (command, tag) in commands.iter_mut().filter_map(Option::take) {
             let sent = match retired.results.take(command) {
                 CommandState::Finished(outcome) => Sent::Ended(outcome),
@@ -2138,33 +1896,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             };
             end.credits.tell(tag, sent);
         }
-        let ServiceEnd {
-            requests,
-            answers,
-            abandon,
-            ending,
-            ..
-        } = end;
-        let mut dropped = abandoned;
-        if let Some(inbound) = abandon.try_receive() {
-            drain_requests(&requests, &mut retired.pool, |_| {});
-            inbound.drain(&mut retired.pool);
-            dropped = true;
-        } else if !abandoned {
-            let _room_is_proven = answers.try_send(Answer::Stopped(requests));
-        } else {
-            // The client abandoned the socket: no answer is sent.
-        }
-        drop(ending);
-        let mut loans = lent.map(LentEnd::into_late);
-        // What came back before the end is the retired pool's at once.
-        if let Some(loans) = &mut loans {
-            loans.collect(retired.pool.loans());
-        }
-        LateSocket {
-            abandon,
-            dropped,
-            loans,
-        }
+        drop(end);
     }
 }

@@ -18,8 +18,8 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner, Outcome,
-    PrefixLength, Remote, claim, with_local_network,
+    Block, BlockStorage, Brand, Interface, Ipv4, Mtu, NetEvent, NetworkClaim, NetworkOwner,
+    Outcome, PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
     Ended, MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
@@ -63,7 +63,7 @@ type Stopper = Sender<'static, (), 1>;
 type Sock<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, LANE, CREDITS>;
 type Owner<'n, B, const N: usize> =
     NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N, Medium>;
-type Run<'n, B, const N: usize> = Ended<'n, 'n, B, SIZE, SOCKETS, CREDITS, N, DEPTH, LANE, Medium>;
+type Run<'n, B, const N: usize> = Ended<'n, B, SIZE, SOCKETS, CREDITS, N, Medium>;
 
 fn peer(number: u8, octet: Duration) -> PeerSpec {
     PeerSpec {
@@ -79,7 +79,7 @@ fn medium(peers: &[PeerSpec]) -> Medium {
 }
 
 fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) -> Owner<'n, B, N> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; N]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     let (pool, brand) = claim(right, memory);
     NetworkOwner::new(brand, interface(), pool, medium.clone())
 }
@@ -232,9 +232,6 @@ async fn flood<'n, B: 'n>(
     }
     while !socket.closed() {
         embassy_futures::yield_now().await;
-    }
-    while let Some(block) = socket.reclaim() {
-        left.borrow_mut().push(block);
     }
 }
 

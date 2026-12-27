@@ -7,7 +7,7 @@ use std::boxed::Box;
 
 use oer_protocols_network_wire::tcp::{SequenceNumber, Span};
 
-use crate::{BlockPlace, Brand, NetworkClaim, Pool, claim};
+use crate::{BlockStorage, Brand, NetworkClaim, Pool, claim};
 
 /// The streams begin here, so that every test crosses the circle's seam.
 pub const FIRST: u32 = 0xFFFF_FFF9;
@@ -36,7 +36,7 @@ pub fn octets(from: usize, to: usize) -> std::vec::Vec<u8> {
 pub fn pool<B: Brand, const SIZE: usize, const N: usize>(
     right: NetworkClaim<B>,
 ) -> Pool<'static, B, SIZE, N> {
-    let storage = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; N]));
+    let storage = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     claim(right, storage).0
 }
 

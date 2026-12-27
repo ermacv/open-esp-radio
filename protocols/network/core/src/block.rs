@@ -2,10 +2,12 @@
 
 use crate::brand::{Brand, NetworkClaim};
 use crate::interface::Mtu;
-use crate::loans::Loans;
+use crate::loans::{Loans, LoansBack};
 use crate::serial::Serials;
+use core::cell::Cell;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of, replace};
+use oer_portable_memory_hand_over::one_context::Bell;
 use oer_protocols_network_contracts_ethernet::{CopyPlace, NoPlace};
 
 use oer_portable_values_bounded::{Index, Length, copy};
@@ -36,9 +38,9 @@ pub type Claimed<'m, B, const SIZE: usize, const BLOCKS: usize> =
 /// not compile, with the first gone either:
 ///
 /// ```compile_fail,E0499
-/// # use oer_protocols_network_core::{BlockPlace, Brand, NetworkClaim, claim};
+/// # use oer_protocols_network_core::{BlockStorage, Brand, NetworkClaim, claim};
 /// fn twice<A: Brand, B: Brand>(first: NetworkClaim<A>, second: NetworkClaim<B>) {
-///     let mut storage = [const { BlockPlace::<64>::uninit() }; 1];
+///     let mut storage = BlockStorage::<64, 1>::uninit();
 ///     drop(claim(first, &mut storage));
 ///     drop(claim(second, &mut storage));
 /// }
@@ -47,17 +49,17 @@ pub type Claimed<'m, B, const SIZE: usize, const BLOCKS: usize> =
 /// The same with a storage for each compiles:
 ///
 /// ```
-/// # use oer_protocols_network_core::{BlockPlace, Brand, NetworkClaim, claim};
+/// # use oer_protocols_network_core::{BlockStorage, Brand, NetworkClaim, claim};
 /// fn each<A: Brand, B: Brand>(first: NetworkClaim<A>, second: NetworkClaim<B>) {
-///     let mut storage = [const { BlockPlace::<64>::uninit() }; 1];
-///     let mut other = [const { BlockPlace::<64>::uninit() }; 1];
+///     let mut storage = BlockStorage::<64, 1>::uninit();
+///     let mut other = BlockStorage::<64, 1>::uninit();
 ///     drop(claim(first, &mut storage));
 ///     drop(claim(second, &mut other));
 /// }
 /// ```
 pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
     right: NetworkClaim<B>,
-    storage: &'m mut [BlockPlace<'m, SIZE>; BLOCKS],
+    storage: &'m mut BlockStorage<'m, SIZE, BLOCKS>,
 ) -> Claimed<'m, B, SIZE, BLOCKS> {
     let NetworkClaim { brand } = right;
     (
@@ -95,11 +97,52 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> NewPool<'m, B, SIZE, BLOCKS>
     }
 }
 
-/// One block's place in a pool's storage. It holds nothing until a pool claims
-/// it: the pool makes the block where it lies, so no storage is ever built
-/// elsewhere and moved in. An array of them, `BlockPlace::uninit()` each, may lie
-/// in memory the boot zeroes.
-pub type BlockPlace<'m, const SIZE: usize> = MaybeUninit<Placed<'m, SIZE>>;
+/// A pool's storage: the places of its blocks, and their way home. It holds nothing until a
+/// pool claims it: the pool makes each block where it lies, so no storage is ever built
+/// elsewhere and moved in, and it may lie in memory the boot zeroes.
+#[derive(bytemuck::Zeroable)]
+#[zeroable(bound = "")]
+pub struct BlockStorage<'m, const SIZE: usize, const BLOCKS: usize> {
+    home: MaybeUninit<Homeward<'m, SIZE>>,
+    places: [MaybeUninit<Placed<'m, SIZE>>; BLOCKS],
+}
+
+impl<const SIZE: usize, const BLOCKS: usize> BlockStorage<'_, SIZE, BLOCKS> {
+    /// Nothing yet.
+    #[must_use]
+    pub const fn uninit() -> Self {
+        Self {
+            home: MaybeUninit::uninit(),
+            places: [const { MaybeUninit::uninit() }; BLOCKS],
+        }
+    }
+}
+
+/// The way home of a pool's blocks and loans: whoever lets one go leaves it here, and the pool
+/// takes it at its next look ([`Pool::take_home`]). A place brings its own link, so there is
+/// room for every one.
+///
+/// All who hold a block are tasks of the pool's executor: nobody meets another half way.
+struct Homeward<'m, const SIZE: usize> {
+    came: Cell<Chain<'m, SIZE>>,
+    /// The loans beside them, and the bell of both.
+    loans: LoansBack,
+}
+
+impl<const SIZE: usize> core::fmt::Debug for Homeward<'_, SIZE> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("Homeward")
+    }
+}
+
+impl<const SIZE: usize> Homeward<'_, SIZE> {
+    const fn new() -> Self {
+        Self {
+            came: Cell::new(Chain::End),
+            loans: LoansBack::new(),
+        }
+    }
+}
 
 /// What lies before a segment's text in its frame. Options add whole words (RFC 9293, 3.1,
 /// "Data Offset").
@@ -115,20 +158,58 @@ const TCP_FRAME_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + tcp::H
 /// goes by words both ways.
 #[derive(Debug)]
 #[repr(C)]
-pub struct Placed<'m, const SIZE: usize> {
+struct Placed<'m, const SIZE: usize> {
     link: Link<'m, SIZE>,
-    /// How many octets the block holds, and the group it counts toward: set
-    /// when it is taken, and read by the block that was.
+    /// The block's [`Span`], set when it is taken and read by it. Its last field lies apart, so
+    /// that nothing is between it and the octets.
     length: Length<SIZE>,
+    group: Index<GROUPS>,
+    begins: u16,
+    bytes: [u8; SIZE],
+}
+
+/// What a block holds of its octets.
+#[derive(Clone, Copy, Debug)]
+struct Span<const SIZE: usize> {
+    length: Length<SIZE>,
+    /// The group the block counts toward.
     group: Index<GROUPS>,
     /// How far on the octets that the block holds begin: behind the headers of a packet that was
     /// copied in whole, at the first otherwise. Of two octets, it also puts the block's own where
     /// they lie in their word.
     begins: u16,
-    bytes: [u8; SIZE],
+}
+
+impl<const SIZE: usize> Span<SIZE> {
+    const NOTHING: Self = Self::of(SHARED);
+
+    /// Nothing, for `group`.
+    const fn of(group: Index<GROUPS>) -> Self {
+        Self {
+            length: Length::ZERO,
+            group,
+            begins: 0,
+        }
+    }
 }
 
 impl<const SIZE: usize> Placed<'_, SIZE> {
+    const fn span(&self) -> Span<SIZE> {
+        Span {
+            length: self.length,
+            group: self.group,
+            begins: self.begins,
+        }
+    }
+
+    const fn holds(&mut self, span: Span<SIZE>) {
+        Span {
+            length: self.length,
+            group: self.group,
+            begins: self.begins,
+        } = span;
+    }
+
     /// The octets lie in their word as what they hold lies in a frame's.
     const AS_IN_A_FRAME: () = {
         let word = align_of::<u32>();
@@ -177,26 +258,66 @@ impl<'m, const SIZE: usize> Chain<'m, SIZE> {
     }
 }
 
-/// One block of stack memory and the octets it holds: the handle of its place.
+/// One block of stack memory and the octets it holds: the handle of its place. Let go, wherever
+/// that is, it goes home to its pool.
+///
+/// It stays on its pool's executor, as its way home does:
+///
+/// ```compile_fail,E0277
+/// fn carried(_: impl Send) {}
+/// fn away<B>(block: oer_protocols_network_core::Block<'static, B, 64>) {
+///     carried(block);
+/// }
+/// ```
 #[derive(Debug)]
 pub struct Block<'m, B, const SIZE: usize> {
-    place: &'m mut Placed<'m, SIZE>,
+    /// `None` only inside `drop`, which gives it away.
+    place: Option<&'m mut Placed<'m, SIZE>>,
+    home: &'m Homeward<'m, SIZE>,
     brand: Tag<B>,
 }
 
+impl<B, const SIZE: usize> Drop for Block<'_, B, SIZE> {
+    fn drop(&mut self) {
+        if let Some(place) = self.place.take() {
+            let mut came = self.home.came.replace(Chain::End);
+            came.push(place);
+            self.home.came.set(came);
+            self.home.loans.bell().ring();
+        }
+    }
+}
+
 impl<B, const SIZE: usize> Block<'_, B, SIZE> {
+    /// What it holds of its octets, and all of them: none without a place, which no holder can
+    /// find. This and [`Self::holds`] are where that is asked.
+    fn view(&self) -> (Span<SIZE>, &[u8]) {
+        self.place
+            .as_ref()
+            .map_or((Span::NOTHING, &[]), |place| (place.span(), &place.bytes))
+    }
+
+    /// It holds `span` from here on, of these octets.
+    fn holds(&mut self, span: Span<SIZE>) -> &mut [u8] {
+        self.place.as_mut().map_or(&mut [], |place| {
+            place.holds(span);
+            &mut place.bytes
+        })
+    }
+
     /// The group this block counts toward.
-    pub const fn group(&self) -> Group<B> {
+    pub fn group(&self) -> Group<B> {
+        let (Span { group, .. }, _) = self.view();
         Group {
-            index: self.place.group,
+            index: group,
             brand: PhantomData,
         }
     }
 
     /// The whole block, to fill.
-    pub fn space(&mut self) -> &mut [u8; SIZE] {
-        self.place.begins = 0;
-        &mut self.place.bytes
+    pub fn space(&mut self) -> &mut [u8] {
+        let (span, _) = self.view();
+        self.holds(Span { begins: 0, ..span })
     }
 
     /// Say how many octets the block holds.
@@ -204,26 +325,23 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// # Errors
     /// `length` passes the block; what it held stays.
     pub fn set_length(&mut self, length: usize) -> Result<(), BlockTooShort> {
-        self.place.length = Length::new(length).map_err(|_| BlockTooShort)?;
+        let length = Length::new(length).map_err(|_| BlockTooShort)?;
+        self.hold(length);
         Ok(())
     }
 
     /// Say how many octets the block holds, a length already checked.
-    pub(crate) const fn hold(&mut self, length: Length<SIZE>) {
-        self.place.length = length;
+    pub(crate) fn hold(&mut self, length: Length<SIZE>) {
+        let (span, _) = self.view();
+        self.holds(Span { length, ..span });
     }
 
     /// The octets the block holds.
     pub fn octets(&self) -> &[u8] {
-        let Placed {
-            begins,
-            length,
-            bytes,
-            ..
-        } = &*self.place;
+        let (Span { begins, length, .. }, bytes) = self.view();
         // `narrow` made the two, inside of the block.
         bytes
-            .get(usize::from(*begins)..)
+            .get(usize::from(begins)..)
             .and_then(|held| held.get(..length.get()))
             .map_or(&[], |held| held)
     }
@@ -234,9 +352,13 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// `octets` do not fit; the block stays as it was.
     pub fn fill(&mut self, octets: &[u8]) -> Result<(), BlockTooShort> {
         let length = Length::new(octets.len()).map_err(|_| BlockTooShort)?;
-        copy(length.prefix_mut(&mut self.place.bytes), octets);
-        self.place.length = length;
-        self.place.begins = 0;
+        let (span, _) = self.view();
+        let bytes = self.holds(Span {
+            length,
+            begins: 0,
+            ..span
+        });
+        copy(bytes.get_mut(..length.get()).unwrap_or(&mut []), octets);
         Ok(())
     }
 
@@ -250,8 +372,12 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
         else {
             return Err(BlockTooShort);
         };
-        self.place.begins = begins;
-        self.place.length = length;
+        let (span, _) = self.view();
+        self.holds(Span {
+            begins,
+            length,
+            ..span
+        });
         Ok(())
     }
 }
@@ -403,6 +529,7 @@ struct Account {
 #[derive(Debug)]
 pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     free: Chain<'m, SIZE>,
+    home: &'m Homeward<'m, SIZE>,
     /// By group: the shared one, the streams', and the composition's.
     groups: [Account; GROUPS],
     /// How many of them there are: the others admit no block.
@@ -411,14 +538,16 @@ pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     streams: usize,
     /// What receive loans hold of the driver's buffers. It stays here because
     /// loans outlive a core, as a pool does.
-    loans: Loans<B, GROUPS>,
+    loans: Loans<'m, B>,
 }
 
 impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
-    fn new(storage: &'m mut [BlockPlace<'m, SIZE>; BLOCKS]) -> Self {
+    fn new(storage: &'m mut BlockStorage<'m, SIZE, BLOCKS>) -> Self {
         const { Placed::<SIZE>::AS_IN_A_FRAME };
+        let BlockStorage { home, places } = storage;
+        let home = &*home.write(Homeward::new());
         let mut free = Chain::End;
-        for place in storage {
+        for place in places {
             free.push(place.write(Placed {
                 link: Link::Off,
                 length: Length::ZERO,
@@ -433,16 +562,17 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         }
         Self {
             free,
+            home,
             groups,
             made: const { Length::constant::<2>() },
             streams: 0,
-            loans: Loans::new(),
+            loans: Loans::new(&home.loans),
         }
     }
 
     /// The one account of this network's receive loans. A socket is numbered
     /// here below [`GROUPS`].
-    pub const fn loans(&mut self) -> &mut Loans<B, GROUPS> {
+    pub const fn loans(&mut self) -> &mut Loans<'m, B> {
         &mut self.loans
     }
 
@@ -469,6 +599,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     /// [`BlocksOut`]: they are not free, or the group still holds blocks of
     /// earlier connections. What was kept before stays.
     pub fn keep(&mut self, blocks: usize) -> Result<(), BlocksOut> {
+        self.take_home();
         if self.held(Group::streams()) != 0 || self.free() < blocks {
             return Err(BlocksOut);
         }
@@ -504,6 +635,10 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
     /// [`BlockRefused`]: nothing changed.
     pub fn take_as(&mut self, group: Group<B>) -> Result<Block<'m, B, SIZE>, BlockRefused> {
         if self.free_for(group) == 0 {
+            // What was let go since the last look may be one for it.
+            self.take_home();
+        }
+        if self.free_for(group) == 0 {
             // Some are free for it, so its own limit is what it met.
             return Err(if self.free_as(group) != 0 {
                 BlockRefused::GroupLimit
@@ -512,13 +647,12 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
             });
         }
         let place = self.free.pop().ok_or(BlockRefused::NoneFree)?;
-        place.length = Length::ZERO;
-        place.begins = 0;
-        place.group = group.index;
+        place.holds(Span::of(group.index));
         let account = group.index.slot(&mut self.groups);
         account.held = account.held.saturating_add(1);
         Ok(Block {
-            place,
+            place: Some(place),
+            home: self.home,
             brand: PhantomData,
         })
     }
@@ -532,26 +666,50 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         block: &mut Block<'m, B, SIZE>,
         group: Group<B>,
     ) -> Result<(), BlockRefused> {
-        if block.place.group == group.index {
+        let (span, _) = block.view();
+        if span.group == group.index {
             return Ok(());
         }
         if self.below_limit(group) == 0 {
             return Err(BlockRefused::GroupLimit);
         }
-        let account = block.place.group.slot(&mut self.groups);
+        let account = span.group.slot(&mut self.groups);
         account.held = account.held.saturating_sub(1);
         let account = group.index.slot(&mut self.groups);
         account.held = account.held.saturating_add(1);
-        block.place.group = group.index;
+        block.holds(Span {
+            group: group.index,
+            ..span
+        });
         Ok(())
     }
 
-    /// Take a block back: only now does it stop counting toward its group.
+    /// Let `block` go, and take home what was: it stops counting toward its group now.
     pub fn give(&mut self, block: Block<'m, B, SIZE>) {
-        let Block { place, .. } = block;
-        let account = place.group.slot(&mut self.groups);
-        account.held = account.held.saturating_sub(1);
-        self.free.push(place);
+        drop(block);
+        self.take_home();
+    }
+
+    /// Take the blocks that were let go since the last look: only now does each stop counting
+    /// toward its group.
+    /// How many they were.
+    pub fn take_home(&mut self) -> usize {
+        self.home.loans.bell().take();
+        let mut blocks = 0_usize;
+        let mut came = self.home.came.replace(Chain::End);
+        while let Some(place) = came.pop() {
+            let account = place.group.slot(&mut self.groups);
+            account.held = account.held.saturating_sub(1);
+            self.free.push(place);
+            blocks = blocks.saturating_add(1);
+        }
+        blocks
+    }
+
+    /// The bell that a block or a loan rings as it is let go, since the last look: who waits for
+    /// one polls it.
+    pub const fn homecoming(&self) -> &'m Bell {
+        self.home.loans.bell()
     }
 
     /// How many blocks `group` may take now.

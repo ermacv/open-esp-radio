@@ -13,7 +13,7 @@ turn: it needs no queue and no block.
 socket exists only once its service holds the other end. A refused bind changes
 nothing and returns the storage.
 
-Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`, `ReturnLane`, the core's
+Storage with lanes (`SocketLanes`, `LendingLanes`, `SeatStorage`, the core's
 `ConnectionStorage`) is made where it stays, by its `place`. It will hold ends of its
 own lanes, which never leave their executor, so it is no value to move into a
 static: its place is a `ZeroedStatic<MaybeUninit<_>>`, which asks nothing of its type and
@@ -29,13 +29,19 @@ refuse to take it to another executor. Who will retire a service makes it by val
 `run` only drives the service, which keeps every owner, so cancelling it loses
 nothing: `run` may start again, or the owner calls `retire`. Dropping a `Service`
 is another matter: it is the end of the whole network. Port, pool and brand go, and
-waiting sockets and observers end with `SocketClosed` and `Outcome::Retired`. Blocks
-in the lanes then stay there, unreachable, and their memory is not reused.
+waiting sockets and observers end with `SocketClosed` and `Outcome::Retired`.
+
+**What is let go comes home by itself**, a block or the loan of a lent buffer, wherever it is and
+whoever has it: its destructor leaves it on the pool's way home, which has room for every one, and
+rings (the core's README, "Blocks"). So nobody has to give one back, and no order of ends loses one.
+Each end of a lane empties what it receives on as it goes: a socket its answers and arrivals, a
+service what it was asked, a seat its rooms and texts. What is sent after the other end has gone is
+refused, or let go.
 
 `Socket::send` writes the command into its lane, and that is the acceptance
 point: before it a `Refused` with the block, after it one result. Nothing that
 takes a block is async, so a cancelled wait never loses one: `credit` and `room`
-wait, and `send` and `release` do not.
+wait, and `send` does not.
 
 Each credit has a lane of its own for its one result, and the
 `Observer` reads it with no socket: another task may wait for a result while the
@@ -125,24 +131,11 @@ counts toward the group holding the most, and more than the waiter's. It ends
 application's blocks. This is pressure, not a deadline: nothing is evicted while none
 waits. A block a received datagram cannot have is dropped, and counted as an event.
 
-A block has a way home whichever service holds its pool by then. A `ReturnLane` has a
-place for each block of the pool, so it is never full, and `Returner::give` needs no
-socket and no live service of its own; any number of `Returner` copies share it. `Ok`
-means the lane accepted the block, and a refusal (`NotHome`) hands it back: the lane is
-closed, for good. It closes when its `ReturnEnd` ends, and only then: that end moves
-through `Ended::returns` to the next service, and neither that nor a cancelled `run`
-closes it. `Ended::close_returns` brings what was accepted to the pool first. If the end
-is dropped without that, its blocks stay in the lane, and `Returner::reclaim` reaches
-them.
-
-An earlier service's `LateSocket` can be adopted by the next one with `adopt`, whose
-pool it could not reach alone. With no service to come, `Ended::collect` brings home
-what has arrived. A charge lifts when the block arrives. Groups belong to the pool and
+A block goes home whichever service has its pool by then, or none. A charge lifts when the pool
+takes the block, at its next look: in a turn, in a pass of the wait, or before it says that it has
+none. Groups belong to the pool and
 outlive services: a next service binds the same `Group` values, as a pool keeps
 `GROUPS` of them and never frees one.
-
-Dropping a `LateSocket` or a `Service` with commands in a request lane still strands
-what those hold: that has no contract yet.
 
 A turn first reads the port's link into the core, then takes commands (four a
 lane), the returns and received frames (eight), then, once it has
@@ -155,13 +148,12 @@ each open work truly was not published.
 
 ## Returns and waiting
 
-Returns are what others publish back to the service: lent buffers back with
-their port (each `Lent`'s drop counts one), blocks in the return lane, and what
-adopted sockets give back. Servicing them is a short owner operation: take what
-was published as one batch and give it to the pool and the loans' account, so a
+Returns are what others let go: blocks, and lent buffers back with
+their port. Servicing them is a short owner operation: take what
+came home as one batch into the accounts of the pool and of the loans, so a
 credit frees before the next frame needs it. It runs no command, reads no frame,
-chooses no work and builds no frame. Loan accounting stays with the service: an
-application only publishes a count. A batch whose blocks came home while a
+chooses no work and builds no frame. The accounts stay with the pool, which the service has: a
+destructor enters none. A batch whose blocks came home while a
 socket waits for one marks work, and a turn grants it. A turn takes the returns
 too, before it reads frames.
 
@@ -217,7 +209,8 @@ has one connection at a time, its lanes come back by the borrow, and no block of
 connection reaches the next. A server of N connections at once has N seats.
 
 **Blocks and words cross, and nothing else** (`streams/lanes.rs`). The core's handles
-stay with the service. Every lane has a slot for all that can enter it, so no call is
+stay with the service. A room or a text that is let go sends its block home, and a bell tells the
+service that the application has one less. Every lane has a slot for all that can enter it, so no call is
 refused for a full lane and the service waits for no application: a block of a seat is
 in one place at a time, and each word goes once in a connection. The depths are checked
 when the service compiles. Each lane ends with a last word, `Rested` for a connection
@@ -282,8 +275,8 @@ Dropping a `Lent` gives its buffer back to the port first and only then
 counts its loan back, so a credit frees once its memory has, never at a stop
 or a new installation. The service gives the loan to the account at its next
 pass, with no turn (see "Returns and waiting"). A stop does not wait for lent buffers: the service ends with loans
-out, its `LateSocket` keeps them, and whoever holds the pool by then takes
-each late return, through `Ended::collect` or the next service's `adopt`.
+out, and whoever holds the pool by then finds each late one at its next look (`Ended::serve_loans`
+waits for them all).
 The account outlives the core with its pool, so a loan of an earlier
 installation counts against the next one's credits until it returns, and
 nothing expires.
@@ -357,19 +350,15 @@ it. A disabled sink, `()` among them, hears nothing and builds no event.
 
 `Service::run` ends at the first look after a stop, and for nothing else.
 `Service::retire` returns `Ended`: the core's `Retired` (with the
-interface's DHCP server and its leases, if it had one), a
-`LateSocket` per socket and the producer. Every result the service knows goes to its place, the request lane goes to its socket, and only then
-does `stopped` show: what still waits there the service never saw, so those
-observers read `Outcome::Retired`, and `Socket::reclaim` gives back their blocks
-and all else in the lanes, for the pool's holder. So an end waits for no
+interface's DHCP server and its leases, if it had one) and the producer. Every result the service knows goes to its place,
+what the service never saw is let go, and only then
+does its end show: the observers of what it never saw read `Outcome::Retired`. So an end waits for no
 application, and a late application loses no result.
 
-Dropping a `Socket` is an abort, without waiting. Its last message hands its
-receiving lanes to the service, whose single use leaves it always room. The service
-ends the commands it had not seen `Outcome::Closed`, closes the socket in the
-core, and gives every block in the lanes to the pool; observers still read their
-results. A socket dropped after a stop gives the same to `LateSocket::collect`. A
-block in the application's own hands stays there, for the pool's holder.
+Dropping a `Socket` is an abort, without waiting. It lets go what it holds ahead and what lies in
+the lanes that it receives on, and tells the service, which
+ends the commands it had not seen `Outcome::Closed` and closes the socket in the
+core; observers still read their results.
 
 ## Diagnostics
 

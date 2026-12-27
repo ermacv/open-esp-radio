@@ -22,7 +22,7 @@ use oer_protocols_network_wire::tcp::{
 };
 use oer_protocols_network_wire::transport::Ports;
 
-use crate::block::{Block, BlockPlace, CoreBrand, NewPool, Pool, Tag, claim};
+use crate::block::{Block, BlockStorage, CoreBrand, NewPool, Pool, Tag, claim};
 use crate::brand::{Brand, NetworkClaim};
 use crate::machine::Remote;
 use crate::serial::{Serial, Serials};
@@ -244,13 +244,13 @@ pub type Opened<
 /// pool, through every core that takes them. A second does not compile:
 ///
 /// ```compile_fail,E0382
-/// # use oer_protocols_network_core::{BlockPlace, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
+/// # use oer_protocols_network_core::{BlockStorage, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
 /// fn twice<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
-///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
+///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
-///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
+///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 2, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let second = claim_with_tcp(right, blocks, table, terms, secret);
@@ -260,9 +260,9 @@ pub type Opened<
 /// One does:
 ///
 /// ```
-/// # use oer_protocols_network_core::{BlockPlace, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
+/// # use oer_protocols_network_core::{BlockStorage, Brand, ConnectionStorage, NetworkClaim, Secret, TcpTerms, claim_with_tcp};
 /// fn once<B: Brand>(right: NetworkClaim<B>, terms: TcpTerms, secret: Secret) {
-///     let blocks = Box::leak(Box::new([const { BlockPlace::<64>::uninit() }; 1]));
+///     let blocks = Box::leak(Box::new(BlockStorage::<64, 1>::uninit()));
 ///     let table: &mut ConnectionStorage<'_, '_, B, 64, 1, 1, 1, 1, 1, 1, 1> =
 ///         ConnectionStorage::place(Box::leak(Box::new_uninit()));
 ///     let first = claim_with_tcp(right, blocks, table, terms, secret);
@@ -283,7 +283,7 @@ pub fn claim_with_tcp<
     const LISTENERS: usize,
 >(
     right: NetworkClaim<B>,
-    blocks: &'m mut [BlockPlace<'m, SIZE>; POOL],
+    blocks: &'m mut BlockStorage<'m, SIZE, POOL>,
     storage: &'t mut ConnectionStorage<
         't,
         'm,

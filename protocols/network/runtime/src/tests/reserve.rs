@@ -5,7 +5,7 @@
 
 use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_core::BlockPlace;
+use oer_protocols_network_core::BlockStorage;
 use oer_protocols_network_core::NetEvent;
 use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -20,7 +20,7 @@ type Svc<'n, B> =
     Service<'n, 'n, B, SIZE, 3, CREDITS, RECEIVED, 2, POOL, DEPTH, RECEIVED, WirePort>;
 type Sock<'n, B> = TestSocket<'n, B>;
 type Held<'n, B> = Vec<Block<'n, B, SIZE>>;
-type Ended3<'n, B> = Ended<'n, 'n, B, SIZE, 3, CREDITS, POOL, DEPTH, RECEIVED, WirePort>;
+type Ended3<'n, B> = Ended<'n, B, SIZE, 3, CREDITS, POOL, WirePort>;
 
 /// The blocks each reservation the service took asked for, in order.
 #[derive(Default)]
@@ -50,7 +50,7 @@ struct Three<'n, B> {
 }
 
 fn three<'n, B: Brand + 'n>(right: NetworkClaim<B>, limits: [usize; 2]) -> Three<'n, B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let (pool, brand) = claim(right, memory);
     let interface = Interface::new(
         Eui48::new(LOCAL),
@@ -134,12 +134,18 @@ fn ones(count: usize) -> Vec<u8> {
     std::vec![1; count]
 }
 
+/// After a retirement: `socket` goes, and what lay in its lanes: how many blocks came home.
+fn let_go<'n, B: 'n>(ended: &mut Ended3<'n, B>, socket: TestSocket<'n, B>) -> usize {
+    ended.retired.pool.take_home();
+    drop(socket);
+    ended.retired.pool.take_home()
+}
+
 /// After a retirement: everything in hands goes home, and the pool is whole,
 /// with no group charged.
 fn whole<'n, B: 'n>(ended: &mut Ended3<'n, B>, groups: [Group<B>; 2], hands: [Held<'n, B>; 3]) {
-    for block in hands.into_iter().flatten() {
-        ended.retired.pool.give(block);
-    }
+    drop(hands);
+    ended.retired.pool.take_home();
     let pool = &ended.retired.pool;
     assert_eq!((pool.free(), pool.outstanding()), (POOL, 0));
     for group in groups.into_iter().chain([Group::shared()]) {
@@ -174,13 +180,13 @@ fn a_reservation_is_granted_block_by_block_as_blocks_come_home() {
             // it takes leaves half its look-ahead of four out, and the take asks
             // for those two in one request.
             for _ in 0..3 {
-                holder.release(held.pop().unwrap()).ok().unwrap();
+                drop(held.pop().unwrap());
                 pass(&mut run);
                 taken.push(granted(&mut first).expect("a block it is owed"));
             }
             // The next block home goes to what it asks for still: it stays in
             // the lane, not taken.
-            holder.release(held.pop().unwrap()).ok().unwrap();
+            drop(held.pop().unwrap());
             pass(&mut run);
         }
         let mut expected = ones(POOL - 1);
@@ -192,9 +198,12 @@ fn a_reservation_is_granted_block_by_block_as_blocks_come_home() {
         let mut ended = service.retire();
         assert_eq!(ended.retired.pool.free(), 0);
         assert_eq!(ended.retired.pool.held(groups[0]), 5);
-        let reclaimed: Vec<_> = core::iter::from_fn(|| first.reclaim()).collect();
-        assert_eq!(reclaimed.len(), 1, "the one granted and not taken");
-        whole(&mut ended, groups, [held, taken, reclaimed]);
+        assert_eq!(
+            let_go(&mut ended, first),
+            1,
+            "the one granted and not taken"
+        );
+        whole(&mut ended, groups, [held, taken, Vec::new()]);
     });
 }
 
@@ -224,7 +233,7 @@ fn a_cancelled_wait_keeps_what_its_request_is_granted() {
             // The wait is gone; its request stays.
             pass(&mut run);
             for _ in 0..2 {
-                holder.release(held.pop().unwrap()).ok().unwrap();
+                drop(held.pop().unwrap());
             }
             pass(&mut run);
             // A new wait finds both, and asks for nothing again.
@@ -242,7 +251,11 @@ fn a_cancelled_wait_keeps_what_its_request_is_granted() {
         let mut ended = service.retire();
         assert_eq!(ended.retired.pool.free(), 0);
         assert_eq!(ended.retired.pool.held(groups[0]), 2);
-        assert!(first.reclaim().is_none(), "the two still owed never came");
+        assert_eq!(
+            let_go(&mut ended, first),
+            0,
+            "the two still owed never came"
+        );
         whole(&mut ended, groups, [held, taken, Vec::new()]);
     });
 }
@@ -274,7 +287,7 @@ fn a_close_keeps_what_was_granted_and_ends_what_was_not() {
                 assert!(closing.as_mut().poll(cx).is_pending());
                 pass(&mut run);
                 for _ in 0..3 {
-                    holder.release(held.pop().unwrap()).ok().unwrap();
+                    drop(held.pop().unwrap());
                 }
                 pass(&mut run);
                 pass(&mut run);
@@ -314,14 +327,11 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             let mut run = pin!(service.run(clock, &mut asked));
             held = hold(&mut holder, &mut run, POOL - 3);
             let own = hold(&mut first, &mut run, 3);
-            // Four asked for, three of its own blocks released, then a close:
+            // Four asked for, each apart, three of its own blocks let go, then a close:
             // the turn takes its budget of four, grants the three that came
             // home, and leaves the close for the next turn.
-            first.reserve_ahead(4);
-            assert!(first.try_reserve().unwrap().is_none());
-            for block in own {
-                first.release(block).ok().unwrap();
-            }
+            ask_ones(&mut first, 4);
+            drop(own);
             let cx = &mut Context::from_waker(Waker::noop());
             {
                 let mut closing = pin!(first.close());
@@ -330,7 +340,7 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
                 assert!(closing.as_mut().poll(cx).is_pending());
                 pass(&mut run);
                 for _ in 0..2 {
-                    holder.release(held.pop().unwrap()).ok().unwrap();
+                    drop(held.pop().unwrap());
                 }
                 pass(&mut run);
                 pass(&mut run);
@@ -342,10 +352,9 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             // Taking them asked for nothing: a turn finds no request.
             pass(&mut run);
         }
-        let mut expected = ones(POOL);
-        expected.push(4);
         assert_eq!(
-            asked.0, expected,
+            asked.0,
+            ones(POOL + 4),
             "a closing socket's takes ask for nothing"
         );
         assert_eq!(taken.len(), 3, "granted before the close was taken");
@@ -387,20 +396,16 @@ fn a_retirement_ends_what_is_owed_and_every_granted_block_comes_back_once() {
         assert_eq!(asked.0, expected, "the second's request was never taken");
         let mut ended = service.retire();
         assert_eq!(ended.retired.pool.outstanding(), POOL);
-        // The block granted and not taken comes back once; nothing else does.
-        let reclaimed: Vec<_> = core::iter::from_fn(|| first.reclaim()).collect();
-        assert_eq!(reclaimed.len(), 1);
-        assert!(
-            second.reclaim().is_none(),
+        // What was granted before the end is there still, and nothing after it.
+        let granted = first.try_reserve().unwrap().unwrap();
+        assert_eq!(first.try_reserve().err(), Some(SocketClosed));
+        assert_eq!(let_go(&mut ended, first), 0);
+        assert_eq!(
+            let_go(&mut ended, second),
+            0,
             "no block for a request never taken"
         );
-        assert_eq!(first.try_reserve().err(), Some(SocketClosed));
-        // What the applications hold, they hand to the pool's holder.
-        let mut hands = Vec::new();
-        for block in held {
-            hands.push(holder.release(block).err().unwrap().block);
-        }
-        whole(&mut ended, groups, [hands, in_hand, reclaimed]);
+        whole(&mut ended, groups, [held, in_hand, std::vec![granted]]);
     });
 }
 
@@ -425,7 +430,7 @@ fn a_reservation_past_its_group_s_limit_waits_with_blocks_free() {
             taken.extend(granted(&mut first));
             pass(&mut run);
             assert!(granted(&mut first).is_none(), "six free, its limit is two");
-            first.release(taken.pop().unwrap()).ok().unwrap();
+            drop(taken.pop().unwrap());
             pass(&mut run);
             taken.extend(granted(&mut first));
             assert!(granted(&mut first).is_none());
@@ -466,7 +471,7 @@ fn two_groups_short_of_blocks_share_them_block_by_block_whatever_they_ask() {
             // Blocks come home one a turn, then two.
             for home in [1, 1, 1, 1, 2, 2] {
                 for _ in 0..home {
-                    holder.release(held.pop().unwrap()).ok().unwrap();
+                    drop(held.pop().unwrap());
                 }
                 pass(&mut run);
                 let mut round = [0, 0];
@@ -495,7 +500,7 @@ fn two_groups_short_of_blocks_share_them_block_by_block_whatever_they_ask() {
 }
 
 #[test]
-fn a_refill_leaves_the_lane_s_last_place_to_a_send_or_a_release() {
+fn a_refill_leaves_the_lane_s_last_place_to_what_needs_it_more() {
     with_local_network(|right| {
         let Three {
             mut service,
@@ -508,31 +513,33 @@ fn a_refill_leaves_the_lane_s_last_place_to_a_send_or_a_release() {
         let mut hand = Vec::new();
         {
             let mut run = pin!(service.run(clock, &mut asked));
-            first.reserve_ahead(RESERVE_AHEAD);
+            first.reserve_ahead(4);
             assert!(first.try_reserve().unwrap().is_none());
             pass(&mut run);
-            // All eight of the pool came; seven taken leave less than half out.
-            for _ in 0..POOL - 1 {
+            // Four of the lane's five places taken: a refill for the two that are sent, the
+            // sends, and a refill for a longer look-ahead.
+            for _ in 0..CREDITS {
                 hand.push(first.try_reserve().unwrap().unwrap());
             }
-            // Four of the lane's five places taken: two sends and two releases.
-            for _ in 0..CREDITS {
-                drop(first.send(peer(), hand.pop().unwrap()).ok().unwrap());
+            for block in hand.drain(..) {
+                drop(first.send(peer(), block).ok().unwrap());
             }
-            for _ in 0..2 {
-                first.release(hand.pop().unwrap()).ok().unwrap();
-            }
-            // The eighth take leaves half out, but the last place is not a
-            // refill's: the release after it finds it.
-            let last = first.try_reserve().unwrap().unwrap();
-            first.release(last).ok().unwrap();
+            first.reserve_ahead(6);
+            hand.push(first.try_reserve().unwrap().unwrap());
+            // The next take leaves more than half out, but the last place is not a
+            // refill's: the close after it finds it.
+            first.reserve_ahead(12);
+            hand.push(first.try_reserve().unwrap().unwrap());
+            let cx = &mut Context::from_waker(Waker::noop());
+            assert!(pin!(first.close()).poll(cx).is_pending());
             pass(&mut run);
             pass(&mut run);
         }
-        assert_eq!(asked.0, [16], "no refill took the last place");
+        assert_eq!(asked.0, [4, 2, 3], "no refill took the last place");
+        assert!(first.closed(), "the close did");
         let mut ended = service.retire();
-        let reclaimed: Vec<_> = core::iter::from_fn(|| first.reclaim()).collect();
-        whole(&mut ended, groups, [hand, reclaimed, Vec::new()]);
+        let_go(&mut ended, first);
+        whole(&mut ended, groups, [hand, Vec::new(), Vec::new()]);
     });
 }
 

@@ -769,6 +769,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "protocols/ieee80211/wire/src/security.rs::RsnAssociation.pmkid",
         "correct: the PMKSA an association resumes, absent when it resumes none",
     ),
+    ("protocols/network/core/src/block.rs::Block.place", BY_DROP),
     (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
         "correct: the declared work that ended with this frame, absent when none did",
@@ -794,32 +795,8 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "759/1",
     ),
     (
-        "protocols/network/runtime/src/service.rs::Bound.lent",
-        "759/1",
-    ),
-    (
         "protocols/network/runtime/src/service.rs::Bound.open",
         "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/socket.rs::Inbound.stopped",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/socket.rs::LateSocket.loans",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/socket.rs::Socket.inbound",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/streams/connection.rs::Room.block",
-        BY_DROP,
-    ),
-    (
-        "protocols/network/runtime/src/streams/connection.rs::Text.text",
-        BY_DROP,
     ),
     (
         "protocols/network/runtime/src/streams/seat.rs::Seat.side",

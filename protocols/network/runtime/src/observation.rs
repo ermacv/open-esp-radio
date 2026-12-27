@@ -17,7 +17,6 @@ pub enum RequestKind {
     Reserve {
         blocks: u8,
     },
-    Release,
     Send,
     Close,
 }

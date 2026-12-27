@@ -15,7 +15,7 @@ use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
 use crate::{
-    Block, BlockPlace, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, GROUPS, Group,
+    Block, BlockStorage, Brand, CommandState, Core, CoreBrand, Evicted, Eviction, GROUPS, Group,
     GroupsFull, Interface, Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent,
     NetworkClaim, NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength,
     Remote, SendRefusal, Unsent, claim, with_local_network,
@@ -263,9 +263,7 @@ fn best_effort() -> Dscp {
 fn claimed<B: Brand>(right: NetworkClaim<B>) -> (Blocks<B>, CoreBrand<B>) {
     claim(
         right,
-        std::boxed::Box::leak(std::boxed::Box::new(
-            [const { BlockPlace::<SIZE>::uninit() }; BLOCKS],
-        )),
+        std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, BLOCKS>::uninit())),
     )
 }
 

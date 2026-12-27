@@ -49,6 +49,4 @@ pub use lanes::{down_lane, up_lane};
 pub use plan::{Kept, NoSeats, Plan, Share, Waiting};
 pub use seat::{Client, NotOpened, Seat, Server, ServiceGone};
 pub(crate) use seats::Words;
-pub use seats::{
-    LateSeats, Listen, Listens, NoListener, NotListening, SeatStorage, Seating, Seats, SeatsLeft,
-};
+pub use seats::{Listen, Listens, NoListener, NotListening, SeatStorage, Seating, Seats};

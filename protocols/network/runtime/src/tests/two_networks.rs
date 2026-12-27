@@ -38,7 +38,7 @@ fn network<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     interface: Interface<Server<'n>>,
 ) -> (Board<'n, B>, WirePort, Sender<'n, (), 1>) {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();

@@ -618,9 +618,17 @@ test's. An image's storage lies in statics, so its networks' brands have names,
 cannot refuse: it gives one pool and the right to one core, and `claim_with_tcp` one
 table of connections too. Blocks are values lent
 from that pool, and they and every handle carry the brand, invariantly, so another
-network's value does not compile. A block
-always has its place in its pool. A place (`BlockPlace`) holds nothing until the pool makes
-the block in it, so an array of places costs neither the flash nor a stack. A socket has `CREDITS` command places and a place of its own for its
+network's value does not compile. The pool's storage (`BlockStorage`) holds nothing until the pool
+makes each block in its place, so it costs neither the flash nor a stack.
+
+**A block goes home when it is let go**, by its destructor: its place goes on a chain in the same
+storage, by the link that it has, and a bell rings. The pool takes what came at its next look
+(`Pool::take_home`, and before it says that it has none), and only then does the block stop
+counting toward its group: a destructor enters no account. `Pool::give` is that look right after
+the drop. A receive loan goes home the same way. So a block is of its pool's executor, and does not
+leave it.
+
+A socket has `CREDITS` command places and a place of its own for its
 close. A place frees when its command finished and its result was read or its
 observer dropped; a dropped observer alone frees nothing, so a late end never
 reaches a later command.

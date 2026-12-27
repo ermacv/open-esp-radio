@@ -39,7 +39,8 @@ pub async fn datagrams<B: Brand>(udp: &mut Udp<B>) {
         // The credit is there, and the answer's end is nobody's to hear: the
         // observer goes at once.
         if let Err(refused) = udp.send(asked.remote, asked.block) {
-            drop(udp.release(refused.block));
+            // Its block is the network's again as it is let go.
+            drop(refused);
         }
     }
 }

@@ -12,7 +12,6 @@ use oer_protocols_network_wire::dhcp::MessageType;
 
 use super::super::probe::Probe;
 use super::*;
-use crate::ReturnLane;
 
 /// The steps of each turn after `mark`, in order.
 fn turns_after(policy: &Planned, mark: usize) -> Vec<Vec<Step>> {
@@ -87,7 +86,7 @@ fn a_turn_with_nothing_ready_walks_nothing_and_work_after_it_goes() {
             }
             let datagram = super::super::datagram(a.receive().await.unwrap());
             assert_eq!(datagram.block.octets(), b"in");
-            a.release(datagram.block).ok().unwrap();
+            drop(datagram.block);
             settle().await;
             let quiet = turns_after(&policy, mark);
             assert!(!quiet.is_empty());
@@ -115,7 +114,7 @@ fn a_turn_with_nothing_ready_walks_nothing_and_work_after_it_goes() {
             service.retire()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
-        home(&mut ended, &mut sockets);
+        home(&mut ended, sockets);
         assert_eq!(
             datagrams(&wire.0.borrow()),
             [b"first".to_vec(), b"later".to_vec()]
@@ -129,7 +128,7 @@ fn control_work_after_a_received_frame_goes_in_its_turn() {
     with_local_network(|right| {
         let PlanBench {
             service,
-            mut sockets,
+            sockets,
             wire,
             policy,
             stop,
@@ -159,7 +158,7 @@ fn control_work_after_a_received_frame_goes_in_its_turn() {
             service.retire()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
-        home(&mut ended, &mut sockets);
+        home(&mut ended, sockets);
     });
 }
 
@@ -171,7 +170,7 @@ fn control_work_its_time_makes_goes_when_the_time_comes() {
         let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 3);
         let PlanBench {
             service,
-            mut sockets,
+            sockets,
             wire,
             policy,
             stop,
@@ -188,7 +187,7 @@ fn control_work_its_time_makes_goes_when_the_time_comes() {
             service.retire()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
-        home(&mut ended, &mut sockets);
+        home(&mut ended, sockets);
         let sent = wire.0.borrow().sent.clone();
         let discovers = dhcp_messages(&sent)
             .iter()
@@ -213,15 +212,13 @@ fn control_work_its_time_makes_goes_when_the_time_comes() {
 fn a_block_returned_to_a_waiting_socket_goes_out_after_turns_with_nothing_ready() {
     with_local_network(|right| {
         let PlanBench {
-            mut service,
+            service,
             mut sockets,
             wire,
             policy,
             stop,
             clock,
         } = plan_bench(right);
-        let (returner, end) = ReturnLane::place(Box::leak(Box::new_uninit())).split();
-        service.attach_returns(end).ok().unwrap();
         let mut events = TurnMarks(policy.clone());
         let drive = async {
             let [a, _] = &mut sockets;
@@ -233,7 +230,7 @@ fn a_block_returned_to_a_waiting_socket_goes_out_after_turns_with_nothing_ready(
             assert!(pin!(a.reserve()).poll(cx).is_pending(), "none is free");
             settle().await;
             let mark = policy.0.borrow().len();
-            returner.give(held.pop().unwrap()).ok().unwrap();
+            drop(held.pop());
             let mut block = a.reserve().await.unwrap();
             block.fill(b"returned").unwrap();
             a.credit().await.unwrap();
@@ -245,9 +242,7 @@ fn a_block_returned_to_a_waiting_socket_goes_out_after_turns_with_nothing_ready(
                 turns.iter().flatten().any(|step| *step == Step::Accepted),
                 "{turns:?}"
             );
-            for block in held {
-                returner.give(block).ok().unwrap();
-            }
+            drop(held);
             settle().await;
             stop.try_send(()).ok().unwrap();
         };
@@ -257,8 +252,7 @@ fn a_block_returned_to_a_waiting_socket_goes_out_after_turns_with_nothing_ready(
             service.retire()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
-        ended.close_returns();
-        home(&mut ended, &mut sockets);
+        home(&mut ended, sockets);
         assert_eq!(datagrams(&wire.0.borrow()), [b"returned".to_vec()]);
     });
 }

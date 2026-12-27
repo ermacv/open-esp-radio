@@ -85,16 +85,16 @@ pub struct Transmitted<B, T> {
 
 /// What a look for a received frame found.
 #[derive(Debug)]
-pub enum Intake<B, H> {
+pub enum Intake<'m, B, H> {
     /// No frame waited.
     Empty,
     /// A frame was read, and its buffer stayed the port's.
     Read,
     /// A datagram for a lending socket, in its buffer, with its loan.
-    Lent(LentDatagram<B, H>),
+    Lent(LentDatagram<'m, B, H>),
 }
 
-impl<B, H> Intake<B, H> {
+impl<B, H> Intake<'_, B, H> {
     /// Whether a frame was there.
     pub const fn found(&self) -> bool {
         !matches!(self, Self::Empty)
@@ -105,14 +105,14 @@ impl<B, H> Intake<B, H> {
 /// back to the port when `frame` drops; `loan` goes back to the pool's
 /// [`Loans`](crate::Loans) only then, so a credit frees once its memory has.
 #[derive(Debug)]
-pub struct LentDatagram<B, H> {
+pub struct LentDatagram<'m, B, H> {
     /// The socket's flow, as [`SocketId::flow`] names it.
     pub flow: u8,
     pub remote: Remote,
     /// Where the datagram's data lies in the frame's Ethernet payload.
     pub data: core::ops::Range<usize>,
     pub frame: H,
-    pub loan: Loan<B>,
+    pub loan: Loan<'m, B>,
 }
 
 /// Why a grant sent nothing.
@@ -478,7 +478,7 @@ impl<
         now: Instant,
         events: &mut impl EventSink<NetEvent>,
         count: &C,
-    ) -> Intake<B, P::Held>
+    ) -> Intake<'m, B, P::Held>
     where
         P: FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
     {

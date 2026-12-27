@@ -24,7 +24,7 @@ type Udp<B> = Socket<'static, 'static, B, SIZE, DEPTH, RECEIVED, CREDITS>;
 #[derive(Zeroable)]
 #[zeroable(bound = "")]
 struct Places<B: Brand + 'static> {
-    blocks: [BlockPlace<'static, SIZE>; POOL],
+    blocks: BlockStorage<'static, SIZE, POOL>,
     table:
         MaybeUninit<ConnectionStorage<'static, 'static, B, SIZE, PLACES, GIVEN, CELLS, 8, 4, 4, 2>>,
     seats: MaybeUninit<Storage<'static, B, SEATS>>,
@@ -246,14 +246,14 @@ fn a_placed_service_evicts_as_its_policy_says() {
             }
         }
         let block = other.reserve().await.unwrap();
-        other.release(block).ok().unwrap();
+        drop(block);
         let evicted = result_of(sent.remove(0)).await;
         assert_eq!(
             evicted,
             Sent::Ended(Outcome::Evicted(Eviction::MemoryPressure))
         );
         for block in held {
-            udp.release(block).ok().unwrap();
+            drop(block);
         }
         stop.try_send(()).ok().unwrap();
     };

@@ -14,7 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use oer_protocols_network_core::{
-    BlockPlace, Declined, Payload, SendRefusal, TagState, Undelivered,
+    BlockStorage, Declined, Payload, SendRefusal, TagState, Undelivered,
 };
 use oer_protocols_network_runtime::{
     Diagnosis, Diagnostics, Interest, LocalEnd, Next, Offer, Produce, Work,
@@ -254,9 +254,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
     );
     medium.batch(AGGREGATE);
     let clock = clock();
-    let memory = Box::leak(Box::new(
-        [const { BlockPlace::<LOAD_SIZE>::uninit() }; LOAD_BLOCKS],
-    ));
+    let memory = Box::leak(Box::new(BlockStorage::<LOAD_SIZE, LOAD_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let owner: LoadOwner<'_, B> = NetworkOwner::new(brand, interface(), pool, medium.clone());
     let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();

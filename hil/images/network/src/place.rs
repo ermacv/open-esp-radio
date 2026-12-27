@@ -5,7 +5,7 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
-    BlockPlace, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
+    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
     Group, Interface, Mtu, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
 };
 use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
@@ -119,7 +119,7 @@ pub struct Places<
     P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static,
     C: 'static,
 > {
-    blocks: [BlockPlace<'static, SIZE>; POOL],
+    blocks: BlockStorage<'static, SIZE, POOL>,
     table: MaybeUninit<Storage<B>>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1, UP, DOWN, READ>>,
     lanes: MaybeUninit<Lanes<B>>,

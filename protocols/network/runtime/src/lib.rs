@@ -21,7 +21,6 @@ mod boundary;
 mod diagnostics;
 mod local;
 mod observation;
-mod returns;
 mod service;
 mod socket;
 mod streams;
@@ -37,20 +36,17 @@ pub use local::{
 pub use observation::{
     Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
 };
-pub use returns::{NotHome, ReturnEnd, ReturnLane, Returner};
 pub use service::{
     BindRefused, Ended, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, PlacesHome, Service, StopLane,
-    serve_late_loans,
 };
 pub use socket::{
-    LateSocket, LateSocketState, LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD,
-    Received, Refusal, Refused, Sent, Socket, SocketClosed, SocketLanes,
+    LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal, Refused, Sent,
+    Socket, SocketClosed, SocketLanes,
 };
 pub use streams::{
-    Acknowledged, Client, Connection, Kept, LateSeats, Listen, Listens, NoListener, NoSeats,
-    NotListening, NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, SeatStorage, Seating,
-    Seats, SeatsLeft, Server, ServiceGone, Share, Text, Unsendable, Waiting, Writer, down_lane,
-    up_lane,
+    Acknowledged, Client, Connection, Kept, Listen, Listens, NoListener, NoSeats, NotListening,
+    NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, SeatStorage, Seating, Seats, Server,
+    ServiceGone, Share, Text, Unsendable, Waiting, Writer, down_lane, up_lane,
 };
 pub use watch::{ConfigurationWatch, Watch};
 

@@ -1060,6 +1060,7 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
     (
         "protocols/network/core",
         &[
+            "oer-portable-memory-hand-over",
             "oer-portable-values-bounded",
             "oer-portable-records-contracts-events",
             "oer-portable-time-values",

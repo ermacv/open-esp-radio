@@ -7,11 +7,11 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use super::Core;
-use crate::{BlockPlace, Interface, Ipv4, Mtu, PrefixLength, claim, with_local_network};
+use crate::{BlockStorage, Interface, Ipv4, Mtu, PrefixLength, claim, with_local_network};
 
 #[test]
 fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
-    let mut storage = [const { BlockPlace::<64>::uninit() }; 2];
+    let mut storage = BlockStorage::<64, 2>::uninit();
     with_local_network(|right| {
         let (_pool, brand) = claim(right, &mut storage);
         let interface = Interface::new(
