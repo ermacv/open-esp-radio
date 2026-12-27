@@ -401,6 +401,7 @@ pub(super) async fn replay(timer: &(impl Timer + SettleCounter), request: &Repla
                     ends.micros[0] = span;
                 }
                 ends.micros[1] = ends.micros[1].max(span);
+                ends.total = ends.total.saturating_add(span);
                 lane.ended = true;
                 if completed {
                     let at = control(queue) + 12;

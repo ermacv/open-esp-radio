@@ -168,7 +168,7 @@ fn sent_on(cx: &mut Cx<'_>) -> Result<u8, Failure> {
 fn told_of((ends, heard): &(BankEnds, serde_json::Value)) -> serde_json::Value {
     serde_json::json!({
         "ok": ends.statuses[0], "statuses": ends.statuses, "timed": ends.timed_out,
-        "silent": ends.silent, "collided": ends.collided, "micros": ends.micros,
+        "silent": ends.silent, "collided": ends.collided, "micros": ends.micros, "total": ends.total,
         "width": ends.last[0] >> 25 & 3, "heard": heard,
     })
 }

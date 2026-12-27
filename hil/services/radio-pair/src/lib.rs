@@ -1922,6 +1922,8 @@ pub enum KeyHeld {
 /// How one queue's repeats of a [`Replay`] ended.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct BankEnds {
+    /// The microseconds of every repeat together, from its publication to its end.
+    pub total: u32,
     pub completed: u16,
     pub collided: u16,
     pub timed_out: u16,
