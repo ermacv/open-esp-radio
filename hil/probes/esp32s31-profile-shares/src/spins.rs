@@ -13,8 +13,8 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
-    AlarmDelay, AlarmOn, TimerPlacement, Timg0AlarmInterrupt,
+use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
+    AlarmInterrupt, AlarmOn, Group0, Target,
 };
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
@@ -25,7 +25,7 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
 }
 
 /// The first alarm's distance: the handler runs as the task's own share ends.
-const AT_ONCE: AlarmDelay = AlarmDelay::clamped(Duration::from_micros(1));
+const AT_ONCE: Target = Target::after_start(Duration::from_micros(1));
 
 /// Spend `cycles` at the task's level: the rounds of the loop, fewer by what
 /// interrupts took of them. Its own function in the image.
@@ -74,7 +74,7 @@ pub(crate) fn turns(per_micro: Ticks<HartCycles>) -> ! {
 }
 
 /// The timer's handler.
-pub(crate) fn interrupt(part: &mut Timg0AlarmInterrupt) -> Leaves {
+pub(crate) fn interrupt(part: &mut AlarmInterrupt<Group0>) -> Leaves {
     let _seen = part.acknowledge();
     // ORDERING: Relaxed: the task on this hart laid it before it armed the
     // alarm that brought this handler.
@@ -84,14 +84,14 @@ pub(crate) fn interrupt(part: &mut Timg0AlarmInterrupt) -> Leaves {
 
 /// The timer the task arms once a turn.
 pub(crate) struct Spins<'t> {
-    alarm: AlarmOn<'t, TimerPlacement>,
+    alarm: AlarmOn<'t, Group0>,
     per_micro: Ticks<HartCycles>,
     timer: Timer<'t>,
 }
 
 impl<'t> Spins<'t> {
     pub(crate) const fn new(
-        alarm: AlarmOn<'t, TimerPlacement>,
+        alarm: AlarmOn<'t, Group0>,
         per_micro: Ticks<HartCycles>,
         timer: Timer<'t>,
     ) -> Self {
@@ -115,7 +115,7 @@ impl<'t> Spins<'t> {
         for _ in 0..request.turns {
             rounds =
                 rounds.wrapping_add(thread_spins(self.per_micro.saturating_mul(THREAD_MICROS)));
-            self.alarm.arm_after(AT_ONCE);
+            self.alarm.start(AT_ONCE);
             due = due.saturating_add(Duration::from_micros(u64::from(TURN_MICROS)));
             self.timer.wait_until(due).await;
         }

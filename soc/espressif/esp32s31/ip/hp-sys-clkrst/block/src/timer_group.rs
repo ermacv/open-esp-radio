@@ -58,6 +58,22 @@ impl<P: Placement> TimerGroup0Clock<P> {
     }
 }
 
+/// A clock word of the timer group that lies at `P`: what is made of a group's other parts names its
+/// clock word so, and the other group's does not fit.
+pub trait ClocksGroup<P> {}
+impl<Q: Placement> ClocksGroup<At<instances::Timg0>> for TimerGroup0Clock<Q> {}
+impl<Q: Placement> ClocksGroup<At<instances::Timg1>> for TimerGroup1Clock<Q> {}
+
+/// A test's memory stands in for either group.
+#[cfg(any(test, feature = "test-support"))]
+mod modelled {
+    use super::{ClocksGroup, Placement, TimerGroup0Clock, TimerGroup1Clock};
+    use oer_portable_machine_mmio::hook::{Hook, Hooked};
+
+    impl<Q: Placement, H: Hook> ClocksGroup<Hooked<'_, H>> for TimerGroup0Clock<Q> {}
+    impl<Q: Placement, H: Hook> ClocksGroup<Hooked<'_, H>> for TimerGroup1Clock<Q> {}
+}
+
 /// Timer group one's clock and reset word, as the split gives it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct TimerGroup1Clock<P: Placement = At<instances::HpSysClkrst>> {

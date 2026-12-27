@@ -11,6 +11,7 @@ registers come from its own facts.
 | `../facts/sources.toml` | what they cite |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
 | `src/timer.rs` | a timer's states: `stop`, `arm` and `enable_alarm`, each with the caller's `Divider`; the enable word's two values: timer 0's lane alone, and none |
+| `src/alarm.rs` | timer 0 as a one-shot alarm: `Alarm`, off; `AlarmOn`, its guard, which starts the counter from zero, moves the target on it and stops it; `AlarmInterrupt`, the handler's part; `Target`, an instant of the alarm's counter |
 | `src/watchdog.rs` | `MainWatchdog`: its stop |
 | `src/lib.rs` | `FrequencyCounter`: a count of the crystal's cycles over a slow clock's |
 
@@ -27,6 +28,24 @@ registers come from its own facts.
   timer has no owner of `Timer1`.
 
 The PAC of the chip claims the words; this crate divides them.
+
+## The alarm
+
+`Alarm::on` stops the timer, clears an old event and enables T0's lane and no other, once. On, the alarm
+is armed by the timer's own words: `start` counts from a fresh zero to a target, `move_to` gives the
+running counter another without a stop, a reload or a divider reset, `disarm` stops it. The guard's
+end masks, stops and clears. The enable lets nobody in: who switches the alarm on opens the handler's
+line behind it and closes it before its end.
+
+Both operations take a `Target`, an instant of the alarm's own counter in microseconds from its last
+start. A delay becomes one by `Target::after_start`, which clamps it into the 54 bits of the alarm
+words, so no operation refuses. That the counter counts microseconds is the chip's divider's to say
+(`Microseconds`), made of the clock that it drives the timer by.
+
+What the stand showed of it is in `../facts/sources.toml`: a start behind an alarm that came keeps the
+event (`HW23_S31_TIMG0_RELOAD_20261027`), an alarm at a count that the counter equals or has passed
+stays quiet while the counter stands and comes as it runs (`HW23_S31_TIMG0_COMPARATOR_20261027`), and
+the handler's clear works with the lane enabled or not (`HW7_S31_TIMG0_20261026`). None of them bounds the time from the target to the handler.
 
 ## A timer's configuration word
 

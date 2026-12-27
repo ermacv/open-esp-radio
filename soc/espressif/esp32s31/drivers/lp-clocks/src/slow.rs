@@ -20,6 +20,7 @@
 
 pub use oer_ip_espressif_timg_block::FrequencyCounter;
 use oer_ip_espressif_timg_block::{Count, Mode};
+pub use oer_ip_espressif_timg_block::{CountedCycles, CrystalCycles};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_bounded::bits::U32;
@@ -39,8 +40,8 @@ mod tests;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Profile {
     crystal: Hertz,
-    cycles: U32<15>,
-    timeout: U32<25>,
+    cycles: CountedCycles,
+    timeout: CrystalCycles,
     highest: Hertz,
     end_periodic: BootWait,
     count: BootWait,
@@ -58,15 +59,15 @@ impl Profile {
     /// more than `highest` is wrong, and is refused.
     pub const fn new(
         crystal: Hertz,
-        cycles: U32<15>,
+        CountedCycles(cycles): CountedCycles,
         highest: Hertz,
         end_periodic: BootWait,
         count: BootWait,
     ) -> Self {
         Self {
             crystal,
-            cycles,
-            timeout: U32::<25>::field::<0>(cycles.place::<10>(0)),
+            cycles: CountedCycles(cycles),
+            timeout: CrystalCycles(U32::<25>::field::<0>(cycles.place::<10>(0))),
             highest,
             end_periodic,
             count,
@@ -74,12 +75,12 @@ impl Profile {
     }
 
     /// The slow cycles a count runs over.
-    pub const fn cycles(&self) -> U32<15> {
+    pub const fn cycles(&self) -> CountedCycles {
         self.cycles
     }
 
     /// The crystal cycles after which the counter ends a count.
-    pub const fn timeout(&self) -> U32<25> {
+    pub const fn timeout(&self) -> CrystalCycles {
         self.timeout
     }
 
@@ -140,7 +141,7 @@ pub fn measure<P: Placement, Q: Placement, C: Clock<Boot> + ?Sized>(
     let crystal_cycles = counted
         .map_err(MeasureFailure::Wait)?
         .map_err(MeasureFailure::Count)?;
-    let rate = SlowClockRate::counted(profile.crystal, profile.cycles, crystal_cycles)
+    let rate = SlowClockRate::counted(profile.crystal, profile.cycles.0, crystal_cycles.0)
         .map_err(MeasureFailure::Count)?;
     if rate.rate() > profile.highest {
         return Err(MeasureFailure::Count(SlowClockFailure::RateOutOfRange));

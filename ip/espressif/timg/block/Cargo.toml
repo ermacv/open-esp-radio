@@ -12,6 +12,8 @@ readme = "README.md"
 [dependencies]
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 
 [build-dependencies]
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
@@ -20,6 +22,8 @@ oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-portable-time-model = { path = "../../../../portable/time/model" }
 
 [lints]
 workspace = true

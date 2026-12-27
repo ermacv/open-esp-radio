@@ -1,9 +1,9 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
-    CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, InterruptBlocks,
-    MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters,
-    SoftwareInterrupts, SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters,
+    AlarmParts, CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, Group0,
+    Group1, InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1,
+    RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
 use crate::peripherals::usb_serial_jtag::EarlyConsole;
@@ -70,8 +70,8 @@ pub struct RuntimeResources {
     pub(super) reference_240: crate::peripherals::crypto_clocks::Reference240,
     pub(super) ecc: crate::peripherals::ecc::EccParts,
     pub(super) system_timer: SystemTimerParts,
-    pub(super) timg0_alarm: Timg0AlarmParts,
-    pub(super) timg1_alarm: Timg1AlarmParts,
+    pub(super) timg0_alarm: AlarmParts<Group0>,
+    pub(super) timg1_alarm: AlarmParts<Group1>,
     pub(super) counters: crate::peripherals::bus_monitor::Counters,
     pub(super) cache_counters: CacheCounters,
     pub(super) software_interrupts: SoftwareInterrupts,
@@ -159,8 +159,8 @@ pub struct Hardware {
     pub ecc: crate::peripherals::ecc::EccParts,
     pub watchdogs: Watchdogs,
     pub system_timer: SystemTimerParts,
-    pub timg0_alarm: Timg0AlarmParts,
-    pub timg1_alarm: Timg1AlarmParts,
+    pub timg0_alarm: AlarmParts<Group0>,
+    pub timg1_alarm: AlarmParts<Group1>,
     /// Where each hart is while it runs: a HIL image's sampler sees hart 1 by it.
     pub counters: crate::peripherals::bus_monitor::Counters,
     /// The L1 cache's access counters and geometry; no product owner

@@ -5,7 +5,7 @@ use std::{vec, vec::Vec};
 use oer_portable_values_bounded::bits::U32;
 
 use super::{
-    Count, FrequencyCounter, Mode,
+    Count, CountedCycles, CrystalCycles, FrequencyCounter, Mode,
     registers::{Calibration, SIZE},
 };
 
@@ -45,7 +45,10 @@ fn a_start_sets_its_cycles_and_timeout_and_its_end_clears_the_start() {
     let mut words = words(u32::MAX);
     {
         let mut counter = counter(&mut words);
-        let counting = counter.start(U32::constant::<1024>(), U32::constant::<{ 1024 << 10 }>());
+        let counting = counter.start(
+            CountedCycles(U32::constant::<1024>()),
+            CrystalCycles(U32::constant::<{ 1024 << 10 }>()),
+        );
         drop(counting);
     }
     let calibration = Calibration::host(&mut words).expect("the words");
@@ -66,7 +69,10 @@ fn a_start_sets_its_cycles_and_timeout_and_its_end_clears_the_start() {
 fn a_running_count_leaves_the_start_set() {
     let mut words = words(0);
     let mut counter = counter(&mut words);
-    let counting = counter.start(U32::constant::<1024>(), U32::constant::<{ 1024 << 10 }>());
+    let counting = counter.start(
+        CountedCycles(U32::constant::<1024>()),
+        CrystalCycles(U32::constant::<{ 1024 << 10 }>()),
+    );
     assert_eq!(counting.count(), Count::Running);
     drop(counting);
     drop(counter);
@@ -82,7 +88,7 @@ fn a_sample_answers_ready_before_the_timeout() {
     let Count::Ready(value) = counter(&mut all).count() else {
         panic!("ready");
     };
-    assert_eq!(value, U32::<25>::constant::<{ (1 << 25) - 1 }>());
+    assert_eq!(value, CrystalCycles(U32::constant::<{ (1 << 25) - 1 }>()));
     // Bit 0 alone: not ready, and the timeout's flag set.
     let mut timed_out = words(1);
     assert_eq!(counter(&mut timed_out).count(), Count::TimedOut);

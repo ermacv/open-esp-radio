@@ -4,8 +4,8 @@ use core::cell::{Cell, RefCell};
 /// What the fake timer was asked, in order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Call {
-    Start(u64),
-    At(u64),
+    Start(Target),
+    To(Target),
     Stop,
     Acknowledge,
 }
@@ -20,15 +20,12 @@ struct Bench {
 struct Fake<'a>(&'a Bench);
 
 impl Alarm for Fake<'_> {
-    fn start(&mut self, target: Duration) {
-        self.0
-            .calls
-            .borrow_mut()
-            .push(Call::Start(target.as_micros()));
+    fn start(&mut self, target: Target) {
+        self.0.calls.borrow_mut().push(Call::Start(target));
     }
 
-    fn alarm_at(&mut self, target: Duration) {
-        self.0.calls.borrow_mut().push(Call::At(target.as_micros()));
+    fn move_to(&mut self, target: Target) {
+        self.0.calls.borrow_mut().push(Call::To(target));
     }
 
     fn stop(&mut self) {
@@ -69,6 +66,11 @@ fn sampler<'a>(bench: &'a Bench, queues: &'a mut Queues<N>) -> (S<'a>, H<'a>) {
     assert!(!bench.open.get());
     bench.calls.borrow_mut().clear();
     (sampler, handler)
+}
+
+/// The target so many microseconds behind the counter's start.
+const fn behind(micros: u64) -> Target {
+    Target::after_start(Duration::from_micros(micros))
 }
 
 fn period(micros: u64) -> Period {
@@ -143,13 +145,13 @@ fn every_tick_is_due_a_whole_period_after_the_last_whatever_the_latency() {
         *bench.calls.borrow(),
         [
             Call::Acknowledge,
-            Call::Start(1000),
+            Call::Start(behind(1000)),
             Call::Acknowledge,
-            Call::At(2000),
+            Call::To(behind(2000)),
             Call::Acknowledge,
-            Call::At(3000),
+            Call::To(behind(3000)),
             Call::Acknowledge,
-            Call::At(4000)
+            Call::To(behind(4000))
         ]
     );
 }

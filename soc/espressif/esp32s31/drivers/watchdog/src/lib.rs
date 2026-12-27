@@ -43,6 +43,7 @@ pub use oer_ip_espressif_timg_block::MainWatchdog;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ClocksGroup;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running,
 };
@@ -242,7 +243,21 @@ impl<P: Placement, Q: Placement, R: Placement>
 /// group one run from its reset, both main watchdogs stopped (after the
 /// reset, which restores the flash boot protection), then the RTC watchdog
 /// armed with `holds` in the stages of `hang`. Timer group one's
-/// word comes back running, and the RTC watchdog armed.
+/// word comes back running, and the RTC watchdog armed. Each main watchdog is that of the
+/// group whose clock word stands beside it; the two exchanged do not compile:
+///
+/// ```compile_fail,E0277
+/// # use oer_portable_machine_mmio::At;
+/// # use oer_soc_espressif_esp32s31_drivers_watchdog::*;
+/// # use oer_soc_espressif_esp32s31_pac::instances::{Timg0, Timg1};
+/// fn exchanged(
+///     (group0, group1): (&mut TimerGroup0Clock, TimerGroup1Clock),
+///     (main0, main1): (&mut MainWatchdog<At<Timg0>>, &mut MainWatchdog<At<Timg1>>),
+///     (rtc, holds): (RtcWatchdog, Holds),
+/// ) {
+///     let _ = arm_runtime(group0, group1, main1, main0, rtc, holds, HangReset::Rtc);
+/// }
+/// ```
 pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Placement>(
     group0: &mut TimerGroup0Clock<A>,
     group1: TimerGroup1Clock<B>,
@@ -251,7 +266,11 @@ pub fn arm_runtime<A: Placement, B: Placement, C: Placement, D: Placement, E: Pl
     rtc: RtcWatchdog<E>,
     holds: Holds,
     hang: HangReset,
-) -> (TimerGroup1Running<B>, ArmedRtcWatchdog<E>) {
+) -> (TimerGroup1Running<B>, ArmedRtcWatchdog<E>)
+where
+    TimerGroup0Clock<A>: ClocksGroup<C>,
+    TimerGroup1Clock<B>: ClocksGroup<D>,
+{
     group0.start_timer0_clock();
     let group1 = group1.run_from_reset();
     main0.stop();

@@ -2627,8 +2627,12 @@ dependencies = [
  "oer-build-registers-shape",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
 ]
 
 [[package]]

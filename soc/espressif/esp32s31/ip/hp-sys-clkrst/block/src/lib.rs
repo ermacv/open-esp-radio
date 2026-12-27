@@ -79,7 +79,7 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 pub use psram::PsramControllerClock;
 pub use shares::{Share, Shares, Trunk, holder, node};
-pub use timer_group::{TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
+pub use timer_group::{ClocksGroup, TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Running};
 pub use voltage_monitor::VoltageMonitorClock;
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).

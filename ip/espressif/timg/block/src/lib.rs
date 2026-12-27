@@ -13,6 +13,8 @@
 //!   [`Timer1`](registers::Timer1)'s, are the `timer` module's: stopped,
 //!   armed and running, each storing the whole configuration word. The
 //!   [`Divider`] of the timer's clock is the caller's.
+//! - Timer 0 as a one-shot alarm, [`Alarm`] off and [`AlarmOn`] on, with its handler's
+//!   part, [`AlarmInterrupt`] (the `alarm` module).
 //! - The main watchdog, [`MainWatchdog`], has one atom, the stop (the
 //!   `watchdog` module).
 //! - The frequency counter, [`FrequencyCounter`], counts the crystal's
@@ -97,12 +99,14 @@ use registers::Calibration;
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
+mod alarm;
 #[cfg(test)]
 mod tests;
 mod timer;
 mod watchdog;
 
-pub use timer::Divider;
+pub use alarm::{Alarm, AlarmInterrupt, AlarmOn, AlarmParts, Observation, Target};
+pub use timer::{Divider, Microseconds};
 pub use watchdog::MainWatchdog;
 
 /// The threshold that ends a running periodic calculation at once.
@@ -119,11 +123,19 @@ pub enum Mode {
     OneShot,
 }
 
+/// Cycles of the crystal, as the counter's fields hold them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CrystalCycles(pub U32<25>);
+
+/// Cycles of the clock that is counted, as the counter's field holds them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CountedCycles(pub U32<15>);
+
 /// One sample of the counter.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Count {
     /// The count is ready with the crystal cycles it counted.
-    Ready(U32<25>),
+    Ready(CrystalCycles),
     /// The counter's own timeout ended the count.
     TimedOut,
     /// The count runs.
@@ -165,7 +177,9 @@ impl<P: Placement> FrequencyCounter<P> {
     /// SOURCE: ESP-IDF 4d80c1b2 `rtc_time.c:107-108,135-143`.
     pub fn count(&self) -> Count {
         if self.words.read_rtccalicfg().rtc_cali_rdy() {
-            Count::Ready(self.words.read_rtccalicfg1().rtc_cali_value())
+            Count::Ready(CrystalCycles(
+                self.words.read_rtccalicfg1().rtc_cali_value(),
+            ))
         } else if self.words.read_rtccalicfg2().rtc_cali_timeout() {
             Count::TimedOut
         } else {
@@ -177,7 +191,11 @@ impl<P: Placement> FrequencyCounter<P> {
     /// counter after `timeout` crystal cycles: the periodic calculation
     /// off, the cycles, the timeout, then the start's rising edge. The
     /// count runs while [`Counting`] lives; its end clears the start.
-    pub fn start(&mut self, cycles: U32<15>, timeout: U32<25>) -> Counting<'_, P> {
+    pub fn start(
+        &mut self,
+        CountedCycles(cycles): CountedCycles,
+        CrystalCycles(timeout): CrystalCycles,
+    ) -> Counting<'_, P> {
         self.words.modify_rtccalicfg(|w| {
             w.clear_rtc_cali_start_cycling();
         });

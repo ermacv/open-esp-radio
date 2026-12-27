@@ -4,8 +4,9 @@ use std::{vec, vec::Vec};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Instant;
+use oer_portable_values_counter::Hertz;
 
-use oer_ip_espressif_timg_block::registers::{int_ena_timers::T0IntEna, t0config};
+use crate::registers::{SIZE, int_ena_timers::T0IntEna, t0config};
 
 use super::*;
 
@@ -107,9 +108,9 @@ impl ProgramRegisters for Program<'_> {
         self.0.record(Operation::Discard);
     }
 
-    fn load_interval(&mut self, delay: AlarmDelay) {
-        self.0.interval.set(delay.micros());
-        self.0.record(Operation::Load(delay.micros()));
+    fn load(&mut self, target: Target) {
+        self.0.interval.set(target.count());
+        self.0.record(Operation::Load(target.count()));
     }
 
     fn start(&mut self) {
@@ -125,9 +126,10 @@ impl InterruptRegisters for Interrupt<'_> {
     fn observe(&self) -> Observation {
         self.0.update();
         self.0.record(Operation::Observe);
-        Observation {
-            pending: self.0.timer0_pending.get(),
-            asserted: self.0.timer0_pending.get() && self.0.enabled.get(),
+        match (self.0.timer0_pending.get(), self.0.enabled.get()) {
+            (true, true) => Observation::Raised,
+            (true, false) => Observation::Masked,
+            (false, _) => Observation::Quiet,
         }
     }
 
@@ -153,8 +155,8 @@ fn on(hardware: &Hardware) -> (Program<'_>, Interrupt<'_>) {
     (program, irq)
 }
 
-const fn micros(micros: u64) -> AlarmDelay {
-    AlarmDelay::clamped(Duration::from_micros(micros))
+const fn micros(micros: u64) -> Target {
+    Target::after_start(Duration::from_micros(micros))
 }
 
 #[test]
@@ -163,16 +165,19 @@ fn expiry_is_one_shot_and_irq_acknowledgement_does_not_rearm_or_stop_program() {
     let (mut program, mut irq) = on(&hardware);
     arm(&mut program, micros(40));
     hardware.advance(39);
-    assert!(!irq.observe().pending);
+    assert!(!irq.observe().came());
     hardware.advance(1);
-    assert!(irq.observe().asserted);
+    assert!(irq.observe() == Observation::Raised);
     assert!(!hardware.armed.get() && hardware.running.get());
     hardware.advance(100);
-    assert!(irq.observe().asserted, "unacknowledged pending repeats");
-    assert!(acknowledge(&mut irq).pending);
+    assert!(
+        irq.observe() == Observation::Raised,
+        "unacknowledged pending repeats"
+    );
+    assert!(acknowledge(&mut irq).came());
     assert!(hardware.running.get() && hardware.enabled.get());
     hardware.advance(100);
-    assert!(!irq.observe().pending, "no periodic rearm");
+    assert!(!irq.observe().came(), "no periodic rearm");
 }
 
 /// The lane is a step of the set-up and of the take-down: no arm writes it.
@@ -181,13 +186,13 @@ fn the_lane_is_enabled_once_and_no_event_outlives_its_use() {
     let hardware = Hardware::new();
     hardware.timer0_pending.set(true);
     let (mut program, mut irq) = on(&hardware);
-    assert!(!irq.observe().pending, "an earlier use's");
+    assert!(!irq.observe().came(), "an earlier use's");
     arm(&mut program, micros(1));
     hardware.advance(1);
-    assert!(acknowledge(&mut irq).pending);
+    assert!(acknowledge(&mut irq).came());
     arm(&mut program, micros(20));
     hardware.advance(20);
-    assert!(irq.observe().asserted);
+    assert!(irq.observe() == Observation::Raised);
     hardware
         .operations
         .borrow_mut()
@@ -214,7 +219,7 @@ fn the_lane_is_enabled_once_and_no_event_outlives_its_use() {
     );
     hardware.advance(100);
     let event = irq.observe();
-    assert!(!event.pending && !event.asserted);
+    assert_eq!(event, Observation::Quiet);
 }
 
 #[test]
@@ -224,9 +229,12 @@ fn a_stop_leaves_the_alarm_that_came_to_the_handler() {
     arm(&mut program, micros(1));
     hardware.advance(1);
     program.stop();
-    assert!(irq.observe().asserted, "stop is no acknowledgement");
-    assert!(acknowledge(&mut irq).pending);
-    assert!(!irq.observe().asserted);
+    assert!(
+        irq.observe() == Observation::Raised,
+        "stop is no acknowledgement"
+    );
+    assert!(acknowledge(&mut irq).came());
+    assert!(irq.observe() != Observation::Raised);
 }
 
 #[test]
@@ -236,8 +244,8 @@ fn irq_acknowledges_timer0_and_preserves_other_pending_causes() {
     hardware.timer1_pending.set(true);
     hardware.watchdog_pending.set(true);
     let (_, mut irq) = hardware.owners();
-    assert!(acknowledge(&mut irq).pending);
-    assert!(!irq.observe().pending);
+    assert!(acknowledge(&mut irq).came());
+    assert!(!irq.observe().came());
     assert!(irq.timer1_pending() && irq.watchdog_pending());
 }
 
@@ -247,7 +255,7 @@ fn program_rearm_cannot_acknowledge_an_existing_irq_cause() {
     let (mut program, irq) = on(&hardware);
     hardware.timer0_pending.set(true);
     arm(&mut program, micros(40));
-    assert!(irq.observe().pending);
+    assert!(irq.observe().came());
 }
 
 #[test]
@@ -256,7 +264,7 @@ fn an_alarm_shorter_than_its_start_is_delivered() {
     hardware.start_elapsed.set(1);
     let (mut program, irq) = on(&hardware);
     arm(&mut program, micros(1));
-    assert!(irq.observe().asserted && !hardware.armed.get());
+    assert!(irq.observe() == Observation::Raised && !hardware.armed.get());
 }
 
 #[test]
@@ -265,13 +273,19 @@ fn spurious_irq_acknowledgement_preserves_a_future_alarm() {
     let (mut program, mut irq) = on(&hardware);
     arm(&mut program, micros(40));
     hardware.operations.borrow_mut().clear();
-    assert!(!acknowledge(&mut irq).pending);
+    assert!(!acknowledge(&mut irq).came());
     assert_eq!(*hardware.operations.borrow(), [Operation::Observe]);
     hardware.advance(40);
-    assert!(irq.observe().asserted);
+    assert!(irq.observe() == Observation::Raised);
 }
 
-const WORDS: usize = instances::timg0::SIZE / size_of::<u32>();
+/// Of a crystal of 40 MHz.
+const MICROSECONDS: Microseconds = match Microseconds::of(Hertz::constant::<40_000_000>()) {
+    Some(microseconds) => microseconds,
+    None => panic!("forty cycles a microsecond"),
+};
+
+const WORDS: usize = SIZE / size_of::<u32>();
 
 /// The registers' program over `timer`, the enable word over `enables` and the events over
 /// `events`: a host block borrows its memory alone.
@@ -279,12 +293,13 @@ fn program<'w>(
     timer: &'w mut [u32],
     enables: &'w mut [u32],
     events: &'w mut [u32],
-) -> Timg0AlarmProgram<oer_portable_machine_mmio::Host<'w>> {
-    Timg0AlarmProgram(super::Program {
+) -> Alarm<oer_portable_machine_mmio::Host<'w>> {
+    Alarm {
         timer: Timer0::host(timer).expect("memory fits"),
         enable: InterruptEnable::host(enables).expect("memory fits"),
         events: InterruptEvents::host(events).expect("memory fits"),
-    })
+        microseconds: MICROSECONDS,
+    }
 }
 
 #[test]
@@ -295,7 +310,7 @@ fn the_registers_have_the_target_the_reload_and_one_lane_while_the_alarm_is_on()
         let mut program = program(&mut words, &mut enables, &mut events);
         {
             let mut on = program.on();
-            on.arm_after(micros(0x1_0000_0011));
+            on.start(micros(0x1_0000_0011));
             let config = on.0.timer.read_t0config();
             assert_eq!(config.t_en(), t0config::TEn::Enabled);
             assert_eq!(config.t_alarm_en(), t0config::TAlarmEn::Enabled);
@@ -312,11 +327,11 @@ fn the_registers_have_the_target_the_reload_and_one_lane_while_the_alarm_is_on()
             assert_eq!(on.0.timer.read_t0config().t_en(), t0config::TEn::Disabled);
             let enables = on.0.enable.read_int_ena_timers();
             assert_eq!(enables.t0_int_ena(), T0IntEna::Enabled);
-            on.arm_after(micros(5));
+            on.start(micros(5));
         }
-        let config = program.0.timer.read_t0config();
+        let config = program.timer.read_t0config();
         assert_eq!(config.t_en(), t0config::TEn::Disabled);
-        let enables = program.0.enable.read_int_ena_timers();
+        let enables = program.enable.read_int_ena_timers();
         assert_eq!(enables.t0_int_ena(), T0IntEna::Disabled);
         assert!(!enables.t1_int_ena() && !enables.wdt_int_ena());
     }
@@ -327,11 +342,11 @@ fn a_running_alarm_moves_its_target_and_reenables_it_without_a_reload() {
     let (mut words, mut enables, mut events) = (vec![0; WORDS], vec![0; WORDS], vec![0; WORDS]);
     let mut program = program(&mut words, &mut enables, &mut events);
     let mut on = program.on();
-    on.0.timer.arm(MICROSECOND);
+    on.0.timer.arm(MICROSECONDS.divider());
     on.0.timer.modify_t0loadlo(|w| {
         w.set_t_load_lo(7);
     });
-    on.alarm_at(micros(0x1_2345_6789));
+    on.move_to(micros(0x1_2345_6789));
     assert_eq!(on.0.timer.read_t0alarmlo().t_alarm_lo(), 0x2345_6789);
     assert_eq!(on.0.timer.read_t0alarmhi().t_alarm_hi().get(), 1);
     let config = on.0.timer.read_t0config();
@@ -347,10 +362,10 @@ fn a_running_alarm_moves_its_target_and_reenables_it_without_a_reload() {
 
 #[test]
 fn pac_irq_adapter_observes_raw_independently_of_programming() {
-    let mut words = vec![u32::MAX; instances::timg0::SIZE / size_of::<u32>()];
-    let mut irq = Timg0AlarmInterrupt(InterruptEvents::host(&mut words).expect("memory fits"));
+    let mut words = vec![u32::MAX; SIZE / size_of::<u32>()];
+    let mut irq = AlarmInterrupt(InterruptEvents::host(&mut words).expect("memory fits"));
     let event = irq.acknowledge();
-    assert!(event.pending && event.asserted);
+    assert_eq!(event, Observation::Raised);
     // Plain Host memory has no hardware CLR effects. Side-effect behavior,
     // including preservation of sibling causes, is checked by the model above.
     assert!(irq.0.read_int_raw_timers().t1_int_raw());
@@ -358,15 +373,38 @@ fn pac_irq_adapter_observes_raw_independently_of_programming() {
 }
 
 #[test]
-fn a_delay_is_clamped_into_the_alarm_s_range() {
-    assert_eq!(AlarmDelay::clamped(Duration::from_micros(0)).micros(), 1);
-    assert_eq!(AlarmDelay::clamped(Duration::from_micros(40)).micros(), 40);
-    assert_eq!(
-        AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS)).micros(),
-        MAX_DELAY_MICROS
-    );
-    assert_eq!(
-        AlarmDelay::clamped(Duration::from_micros(MAX_DELAY_MICROS + 1)).micros(),
-        MAX_DELAY_MICROS
-    );
+fn a_target_is_clamped_into_the_alarm_s_range() {
+    let last = Target::LONGEST.as_micros();
+    assert_eq!(last, (1 << 54) - 1, "the two alarm words' fields");
+    for (delay, count) in [
+        (0, 1),
+        (40, 40),
+        (last, last),
+        (last + 1, last),
+        (u64::MAX, last),
+    ] {
+        assert_eq!(micros(delay).count(), count);
+    }
+    for (from, span, count) in [
+        (40, 0, 40),
+        (40, 2, 42),
+        (last, 1, last),
+        (40, u64::MAX, last),
+    ] {
+        assert_eq!(
+            micros(from).later(Duration::from_micros(span)).count(),
+            count
+        );
+    }
+}
+
+/// The counter counts microseconds of any clock that has whole ones, and of no other.
+#[test]
+fn a_microsecond_is_a_whole_number_of_the_clock_s_cycles() {
+    let of = |clock| Microseconds::of(clock).map(Microseconds::divider);
+    assert_eq!(of(Hertz::constant::<40_000_000>()), crate::Divider::new(40));
+    assert_eq!(of(Hertz::constant::<2_000_000>()), crate::Divider::new(2));
+    assert_eq!(of(Hertz::constant::<1_000_000>()), None, "no divider");
+    assert_eq!(of(Hertz::constant::<32_768>()), None);
+    assert_eq!(of(Hertz::constant::<40_500_000>()), None);
 }
