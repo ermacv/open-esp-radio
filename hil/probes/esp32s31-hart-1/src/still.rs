@@ -335,6 +335,15 @@ impl Load {
         }
     }
 
+    /// The whole memory written, so that all that follows is read.
+    fn fill(&mut self) {
+        while !self.reads {
+            self.step();
+        }
+        self.checked.longest_line = 0;
+        self.checked.longest_code = 0;
+    }
+
     fn step(&mut self) {
         let line = &MEMORY[self.hart][self.line].0;
         let began = cycle32();
@@ -355,16 +364,15 @@ impl Load {
             }
         }
         fence();
+        // Lines read and compared.
+        self.checked.rounds += u32::from(self.reads);
         let took = cycle32().since(began).count();
         self.checked.longest_line = self.checked.longest_line.max(took);
         self.line += 1;
         if self.line == LINES {
             self.line = 0;
             // Written once, read seven times.
-            if self.reads {
-                self.checked.rounds += 1;
-            }
-            self.pass = (self.pass + 1) % 8;
+            self.pass = 1;
             self.reads = self.pass != 0;
             if self.pass == 0 {
                 self.round = self.round.wrapping_add(1);
@@ -382,6 +390,7 @@ impl Load {
 
     #[inline(never)]
     pub fn until(mut self, is_over: impl Fn() -> bool) -> Checked {
+        self.fill();
         while !is_over() {
             self.step();
         }
@@ -553,6 +562,7 @@ pub fn run(what: Do, (predictor, way): (bool, u32), looks: u32, code: u8) -> Sti
         },
         load: Load::new(0),
     };
+    run.load.fill();
     match what {
         Do::Nothing => {
             for _ in 0..looks {
