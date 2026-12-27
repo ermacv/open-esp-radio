@@ -25,14 +25,15 @@ impl MacTxQueueIndex {
     /// The four that the vendor sends on, one an access category.
     pub const CATEGORIES: [Self; 4] = [Self::Zero, Self::One, Self::Two, Self::Three];
 
-    pub const fn new(value: u32) -> Option<Self> {
-        match value {
-            0 => Some(Self::Zero),
-            1 => Some(Self::One),
-            2 => Some(Self::Two),
-            3 => Some(Self::Three),
-            4 => Some(Self::Four),
-            _ => None,
+    /// The queue of number `index`.
+    pub const fn of(index: Index<5>) -> Self {
+        match index.get() {
+            0 => Self::Zero,
+            1 => Self::One,
+            2 => Self::Two,
+            3 => Self::Three,
+            // The last: the index is below five.
+            _ => Self::Four,
         }
     }
 
@@ -44,15 +45,22 @@ impl MacTxQueueIndex {
     /// ```
     pub const fn constant<const QUEUE: u8>() -> Self {
         const {
-            match Self::new(QUEUE as u32) {
-                Some(queue) => queue,
-                None => panic!("no chain of ours goes on such a queue"),
+            match Index::new(QUEUE as usize) {
+                Ok(index) => Self::of(index),
+                Err(_) => panic!("no chain of ours goes on such a queue"),
             }
         }
     }
 
-    pub const fn get(self) -> u32 {
-        self as u32
+    /// The queue's number.
+    pub const fn index(self) -> Index<5> {
+        match self {
+            Self::Zero => Index::constant::<0>(),
+            Self::One => Index::constant::<1>(),
+            Self::Two => Index::constant::<2>(),
+            Self::Three => Index::constant::<3>(),
+            Self::Four => Index::constant::<4>(),
+        }
     }
 
     /// The queue's element of each array of a queue's words: the banks lie in reverse.
@@ -72,14 +80,6 @@ impl MacTxQueueIndex {
 pub struct MacTxPtiCount(U32<{ pti::COUNT_WIDTH }>);
 
 impl MacTxPtiCount {
-    /// Construct a value only when it lies in the reviewed inclusive range.
-    pub const fn new(value: u32) -> Option<Self> {
-        match U32::new(value) {
-            Ok(bits) => Some(Self(bits)),
-            Err(_) => None,
-        }
-    }
-
     /// The value of a 12-bit field, which the range holds whole.
     pub const fn from_bits(bits: U32<{ pti::COUNT_WIDTH }>) -> Self {
         Self(bits)

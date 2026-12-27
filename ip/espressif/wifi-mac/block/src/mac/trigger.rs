@@ -59,11 +59,11 @@ impl<P: Placement> Mac<P> {
         uplink: UlMuDisable,
         uplink_data: UlMuDataDisable,
     ) {
-        let control = &mut self.he_init_suffix;
-        control.modify_he_default_control(|w| {
+        let words = &mut self.words;
+        words.modify_he_default_control(|w| {
             w.set_ul_mu_disable(uplink);
         });
-        control.modify_he_default_control(|w| {
+        words.modify_he_default_control(|w| {
             w.set_ul_mu_data_disable(uplink_data);
         });
     }
@@ -78,13 +78,13 @@ impl<P: Placement> Mac<P> {
     /// agreements' ends in `libnet80211.a[ieee80211_ht.o]` call: a read that
     /// gives the eight identifiers' bits, and an RMW of the word with them.
     pub fn set_he_trigger_based_tid(&mut self, tid: MacHeTid, state: TriggerBasedTid) {
-        let control = &mut self.he_buffer_status;
+        let words = &mut self.words;
         // REDUNDANT: the read before the change. The vendor takes the eight
         // bits from it and the word's others from its second read (+0x8 of
         // both functions, then +0xc of the one and +0x12 of the other). Whether
         // the read has an effect of its own is not known, and so it stays.
-        control.read_he_buffer_status_control();
-        control.modify_he_buffer_status_control(|w| {
+        words.read_he_buffer_status_control();
+        words.modify_he_buffer_status_control(|w| {
             match tid.get() {
                 0 => w.set_trigger_based_tid_0_enabled(state),
                 1 => w.set_trigger_based_tid_1_enabled(state),
@@ -102,7 +102,7 @@ impl<P: Placement> Mac<P> {
     /// No identifier's frames counted, as after the MAC's start.
     pub(super) fn clear_he_trigger_based_tids(&mut self) {
         let none = TriggerBasedTid::Disabled;
-        self.he_buffer_status.modify_he_buffer_status_control(|w| {
+        self.words.modify_he_buffer_status_control(|w| {
             w.set_trigger_based_tid_0_enabled(none);
             w.set_trigger_based_tid_1_enabled(none);
             w.set_trigger_based_tid_2_enabled(none);
@@ -121,7 +121,7 @@ impl<P: Placement> Mac<P> {
     /// bit is "tb care CCA and NAV", and the vendor's switch, which none of its
     /// own code calls, clears it.
     pub fn set_he_trigger_based_cca_and_nav_care(&mut self, care: TbCareCcaAndNav) {
-        self.he_init_suffix.modify_ersu_and_vht_control(|w| {
+        self.words.modify_ersu_and_vht_control(|w| {
             w.set_tb_care_cca_and_nav(care);
         });
     }
@@ -142,7 +142,7 @@ impl<P: Placement> Mac<P> {
                 ClassDisable::AllDisabled,
             ),
         };
-        let words = &mut self.he_obss_narrow_band_ru;
+        let words = &mut self.words;
         words.store_disable_bitmap(disable_bitmap::Whole {
             value: bitmap,
             bits_24_31_opaque: 0,
@@ -162,10 +162,10 @@ impl<P: Placement> Mac<P> {
     /// `libpp.a[hal_mac_ctl.o]::hal_he_get_tb_times_cnt` and
     /// `libpp.a[hal_mac_ctl.o]::hal_he_get_tb_qosnull_cnt`.
     pub fn he_trigger_based_statistics(&self) -> MacHeTbStatistics {
-        let statistics = &self.he_tb_statistics;
-        let transmission = statistics.read_tb_transmission();
+        let words = &self.words;
+        let transmission = words.read_tb_transmission();
         MacHeTbStatistics {
-            rx_trigger_count: statistics.read_rx_trigger().count(),
+            rx_trigger_count: words.read_rx_trigger().count(),
             transmission_count: transmission.count(),
             qos_null_count: transmission.qos_null_count(),
         }
@@ -177,7 +177,7 @@ impl<P: Placement> Mac<P> {
     /// `libpp.a[hal_debug.o]::dbg_read_axtb_diag` and its `WDEVAXTBDIAG0..3`
     /// format strings.
     pub fn he_trigger_based_tx_diagnostics(&self) -> MacHeTbTxDiagnostics {
-        let words = &self.he_tb_diagnostics;
+        let words = &self.words;
         MacHeTbTxDiagnostics {
             timing: words.read_timing(),
             psdu: words.read_psdu(),

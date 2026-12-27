@@ -26,15 +26,14 @@ fn an_address_goes_low_then_high_from_zero_and_is_matched_last() {
                 )
             },
             |mac| {
-                let block = &mut mac.interface_address;
                 // Neither word is read, and nothing of it is kept.
-                block.store_address_low(
+                mac.words.store_address_low(
                     index,
                     address_low::Whole {
                         bytes_0_3: 0x3322_1102,
                     },
                 );
-                block.store_address_high(
+                mac.words.store_address_high(
                     index,
                     address_high::Whole {
                         bytes_4_5: 0x5544,
@@ -42,7 +41,7 @@ fn an_address_goes_low_then_high_from_zero_and_is_matched_last() {
                         bits_17_31_opaque: U32::ZERO,
                     },
                 );
-                block.modify_address_high(index, |w| {
+                mac.words.modify_address_high(index, |w| {
                     w.set_rx_policy_enable(RxPolicyEnable::Enabled);
                 });
             },

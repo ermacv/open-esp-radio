@@ -608,6 +608,10 @@ impl MacHeTxFormat {
     }
 }
 
+/// The HT Control field of an HE variant, whole, as the MAC's word takes it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacHeControl(pub u32);
+
 /// Semantic inputs for one bounded HE SU queue publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxParameters {
@@ -617,7 +621,8 @@ pub struct MacHeTxParameters {
     pub apep_length: MacHeApepLength,
     pub bss_color: MacHeBssColor,
     pub spatial_reuse: MacHeSpatialReuse,
-    pub software_he_control: Option<u32>,
+    /// The HT Control field that software gives the PPDU's frames.
+    pub software_he_control: Option<MacHeControl>,
     pub data_power_primary: TxPowerIndex,
     pub data_power_alternate: TxPowerIndex,
     pub minimum_mpdu_length: MacMinimumMpduLength,
@@ -729,6 +734,10 @@ impl MacAckLevel {
     }
 }
 
+/// How many packets of a hardware Trigger-based flow a queue's word counts.
+pub type MacTriggerBasedPackets =
+    U32<{ crate::registers::tx_queue_information_q0::TRIGGER_BASED_PACKET_COUNT_WIDTH }>;
+
 /// What the MAC says of a queue's completion. It goes by value, as one report a
 /// chain does: made here once and read by the chain's settlement at once.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -741,9 +750,9 @@ pub struct MacTxCompletionObservation {
     /// `QUEUE_STATE[31:24]` as one bitmap; the completion dispatcher selects
     /// the completed queue's bit.
     flow: MacTxFlow,
-    trigger_based_packet_count: u8,
+    trigger_based_packet_count: MacTriggerBasedPackets,
     last_transmission: MacTxFlow,
-    secondary_trigger_based_packet_count: u8,
+    secondary_trigger_based_packet_count: MacTriggerBasedPackets,
     ack_level: MacAckLevel,
 }
 
@@ -757,7 +766,7 @@ impl MacTxCompletionObservation {
         self.flow
     }
 
-    pub const fn trigger_based_packet_count(self) -> u8 {
+    pub const fn trigger_based_packet_count(self) -> MacTriggerBasedPackets {
         self.trigger_based_packet_count
     }
 
@@ -767,7 +776,7 @@ impl MacTxCompletionObservation {
         self.last_transmission
     }
 
-    pub const fn secondary_trigger_based_packet_count(self) -> u8 {
+    pub const fn secondary_trigger_based_packet_count(self) -> MacTriggerBasedPackets {
         self.secondary_trigger_based_packet_count
     }
 
@@ -782,9 +791,9 @@ impl MacTxCompletionObservation {
         Self {
             status,
             flow: MacTxFlow::Ordinary,
-            trigger_based_packet_count: 0,
+            trigger_based_packet_count: U32::ZERO,
             last_transmission: MacTxFlow::Ordinary,
-            secondary_trigger_based_packet_count: 0,
+            secondary_trigger_based_packet_count: U32::ZERO,
             ack_level: MacAckLevel(0),
         }
     }
@@ -919,9 +928,9 @@ impl<P: Placement> Mac<P> {
     /// Sample one ordinary queue without acknowledging or changing it.
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
         let bank = queue.bank();
-        let control = self.tx_queue_control.read_control_n(bank);
-        let power = self.tx_queue_vector.read_power(bank);
-        let common = &self.tx_common;
+        let control = self.words.read_control_n(bank);
+        let power = self.words.read_power(bank);
+        let words = &self.words;
         MacOrdinaryTxQueueSnapshot {
             power_codes: MacTxPowerCodes {
                 data_primary: TxPowerIndex::of_code(power.data_primary()),
@@ -929,7 +938,7 @@ impl<P: Placement> Mac<P> {
                 rts_primary: TxPowerIndex::of_code(power.rts_primary()),
                 rts_alternate: TxPowerIndex::of_code(power.rts_alternate()),
             },
-            mac_active_state: self.control.read_control().active_state(),
+            mac_active_state: self.words.read_control().active_state(),
             hang: self.hang_statistics(),
             ownership: match (control.enable(), control.valid()) {
                 (false, false) => MacTxQueueOwnership::Idle,
@@ -939,12 +948,12 @@ impl<P: Placement> Mac<P> {
             },
             pending: MacTxQueuePending(Set::of_present([
                 (
-                    queue::completion_pending(common, queue),
+                    queue::completion_pending(words, queue),
                     ResultEvent::Completion,
                 ),
-                (queue::timeout_pending(common, queue), ResultEvent::Timeout),
+                (queue::timeout_pending(words, queue), ResultEvent::Timeout),
                 (
-                    queue::collision_pending(common, queue),
+                    queue::collision_pending(words, queue),
                     ResultEvent::Collision,
                 ),
             ])),
@@ -954,23 +963,23 @@ impl<P: Placement> Mac<P> {
     /// Execute complete `hal_set_tx_pti` over one bounded logical queue.
     pub fn set_tx_pti(&mut self, queue: MacTxQueueIndex, program: MacTxPtiProgram) {
         let bank = queue.bank();
-        self.tx_queue_control.modify_config(bank, |w| {
+        self.words.modify_config(bank, |w| {
             w.set_scheduler_priority(program.scheduler_priority.field());
         });
-        let vectors = &mut self.tx_queue_vector;
-        vectors.modify_pti(bank, |w| {
+        let words = &mut self.words;
+        words.modify_pti(bank, |w| {
             w.set_pti_2(program.pti_2.field());
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_1(program.pti_1.field());
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_0(program.pti_0.field());
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_3(program.pti_3.field());
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_count(program.count.field());
         });
     }
@@ -982,10 +991,9 @@ impl<P: Placement> Mac<P> {
     /// software RTS request.
     pub fn disable_he_rts_threshold(&mut self) {
         for queue in MacTxQueueIndex::CATEGORIES {
-            self.tx_queue_vector
-                .modify_he_rts_control(queue.bank(), |w| {
-                    w.set_he_rts_disabled();
-                });
+            self.words.modify_he_rts_control(queue.bank(), |w| {
+                w.set_he_rts_disabled();
+            });
         }
     }
 
@@ -999,7 +1007,7 @@ impl<P: Placement> Mac<P> {
         queue: MacTxQueueIndex,
         timeout: U32<{ crate::registers::config::TIMEOUT_WIDTH }>,
     ) {
-        self.tx_queue_control.modify_config(queue.bank(), |w| {
+        self.words.modify_config(queue.bank(), |w| {
             w.set_timeout(timeout);
         });
     }
@@ -1019,7 +1027,7 @@ impl<P: Placement> Mac<P> {
     ) where
         P: Reaches<M>,
     {
-        self.tx_queue_control.store_control_n(
+        self.words.store_control_n(
             queue.bank(),
             control_n::Whole {
                 descriptor_address_low: descriptor_head,
@@ -1032,12 +1040,12 @@ impl<P: Placement> Mac<P> {
                 enable: ZERO,
             },
         );
-        queue::clear_software_rts(&mut self.tx_queue_control, queue);
+        queue::clear_software_rts(&mut self.words, queue);
     }
 
     /// The PLCP1%s image, stored whole (complete `mac_tx_set_plcp1`).
     fn publish_plcp1(&mut self, queue: MacTxQueueIndex, plcp1: Plcp1) {
-        self.tx_queue_vector.store_plcp1(
+        self.words.store_plcp1(
             queue.bank(),
             plcp1::Whole {
                 legacy_signal: plcp1.legacy_signal,
@@ -1054,7 +1062,7 @@ impl<P: Placement> Mac<P> {
 
     /// The parent's independent PTI-low edge.
     fn set_txop(&mut self, queue: MacTxQueueIndex, txop: Txop) {
-        self.tx_queue_vector.modify_pti(queue.bank(), |w| {
+        self.words.modify_pti(queue.bank(), |w| {
             w.set_txop(txop);
         });
     }
@@ -1067,7 +1075,7 @@ impl<P: Placement> Mac<P> {
         rts_rate: RtsRate,
         ht20_eof_count: U32<{ crate::registers::length_control::HT20_EOF_COUNT_WIDTH }>,
     ) {
-        self.tx_queue_vector.store_length_control(
+        self.words.store_length_control(
             queue.bank(),
             length_control::Whole {
                 txrx_queue_antenna_last: ZERO,
@@ -1094,7 +1102,7 @@ impl<P: Placement> Mac<P> {
         data_alternate: TxPowerIndex,
         control: MacTxControlFrame,
     ) {
-        self.tx_queue_vector.store_power(
+        self.words.store_power(
             queue.bank(),
             power::Whole {
                 data_primary: data_primary.code(),
@@ -1115,24 +1123,24 @@ impl<P: Placement> Mac<P> {
     /// be coalesced.
     fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, settings: MacTxQueueSettings) {
         let bank = queue.bank();
-        self.tx_queue_control.modify_config(bank, |w| {
+        self.words.modify_config(bank, |w| {
             w.set_scheduler_priority(settings.scheduler_priority.field());
         });
-        let vectors = &mut self.tx_queue_vector;
+        let words = &mut self.words;
         let packet = settings.packet_priority.field();
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_2(packet);
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_1(packet);
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_0(packet);
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_pti_3(packet);
         });
-        vectors.modify_pti(bank, |w| {
+        words.modify_pti(bank, |w| {
             w.set_count(settings.priority_count.field());
         });
     }
@@ -1171,10 +1179,9 @@ impl<P: Placement> Mac<P> {
         // `mac_tx_set_txop_q` of a queue without a granted TXOP slot: the
         // slot `lmacInitAc` leaves (and `lmacReleaseTxopQueue` restores)
         // clears the TXOP count through one fresh-read update.
-        self.tx_queue_vector
-            .modify_length_control(queue.bank(), |w| {
-                w.set_ht20_txop_count(U32::constant::<0>());
-            });
+        self.words.modify_length_control(queue.bank(), |w| {
+            w.set_ht20_txop_count(U32::constant::<0>());
+        });
         // A legacy PPDU has no alternate data power: code zero.
         self.publish_power(
             queue,
@@ -1231,8 +1238,8 @@ impl<P: Placement> Mac<P> {
         // HT-SIG (stored whole), the
         // three descriptor-count edges, the three negotiated minimum-MPDU
         // spacing edges and the two length words.
-        let vectors = &mut self.tx_queue_vector;
-        vectors.store_ht_signal(
+        let words = &mut self.words;
+        words.store_ht_signal(
             bank,
             ht_signal::Whole {
                 mcs: parameters.rate.mcs.signal_mcs().into(),
@@ -1251,25 +1258,24 @@ impl<P: Placement> Mac<P> {
             },
         );
         let count = parameters.format.descriptor_count().field();
-        vectors.modify_ht_descriptor_counts(bank, |w| {
+        words.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_a(count);
         });
-        vectors.modify_ht_descriptor_counts(bank, |w| {
+        words.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_b(count);
         });
-        vectors.modify_ht_descriptor_counts(bank, |w| {
+        words.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_a_copy(count);
         });
 
         let spacing = parameters.minimum_mpdu_length.ht_field();
-        let control_bank = &mut self.tx_queue_control;
-        control_bank.modify_protection(bank, |w| {
+        words.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw20(spacing);
         });
-        control_bank.modify_protection(bank, |w| {
+        words.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw40(spacing);
         });
-        control_bank.modify_protection(bank, |w| {
+        words.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw80(spacing);
         });
 
@@ -1279,7 +1285,7 @@ impl<P: Placement> Mac<P> {
         };
         self.publish_length_control(queue, parameters.control.rate.rts_rate(), entry_class);
         // DATA_LENGTH%s stored whole (complete `mac_tx_set_len`).
-        self.tx_queue_vector.store_data_length(
+        self.words.store_data_length(
             bank,
             data_length::Whole {
                 ht40_length: parameters.length.ht40_field(),
@@ -1338,8 +1344,7 @@ impl<P: Placement> Mac<P> {
 
         // SOURCE(esp32s31): complete libpp[hal_mac_tx.o]::mac_tx_set_hesig stores A1
         // then A2/length, each whole, before publishing the descriptor counts.
-        let vectors = &mut self.tx_queue_vector;
-        vectors.store_he_su_signal_a1(
+        self.words.store_he_su_signal_a1(
             bank,
             he_su_signal_a1::Whole {
                 format: he_su_signal_a1::Format::HeSu,
@@ -1357,7 +1362,7 @@ impl<P: Placement> Mac<P> {
                 txop_low: U32::constant::<0x3f>(),
             },
         );
-        vectors.store_he_su_signal_a2_length(
+        self.words.store_he_su_signal_a2_length(
             bank,
             he_su_signal_a2_length::Whole {
                 txop_high: ONE,
@@ -1384,7 +1389,7 @@ impl<P: Placement> Mac<P> {
         // Unlike HT's three fresh-read edges, the HE leaf writes all three
         // descriptor counts in one store of the whole word.
         let count = parameters.format.descriptor_count().field();
-        vectors.store_ht_descriptor_counts(
+        self.words.store_ht_descriptor_counts(
             bank,
             ht_descriptor_counts::Whole {
                 descriptor_count_a: count,
@@ -1398,7 +1403,7 @@ impl<P: Placement> Mac<P> {
         // channel-width minimum-MPDU lanes and clears software CTS in one
         // fresh-read update that keeps only software RTS.
         let spacing = parameters.minimum_mpdu_length.field();
-        self.tx_queue_control.modify_protection(bank, |w| {
+        self.words.modify_protection(bank, |w| {
             w.set_minimum_mpdu_length_cbw20(spacing)
                 .set_minimum_mpdu_length_cbw40(spacing)
                 .set_minimum_mpdu_length_cbw80(spacing)
@@ -1420,10 +1425,10 @@ impl<P: Placement> Mac<P> {
         // hardware-generated BSR path selected.
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
-            .map_or((0, false), |image| (image, true));
-        let vectors = &mut self.tx_queue_vector;
-        vectors.store_he_control(bank, he_control::Whole { value: he_control });
-        vectors.modify_he_control_config(bank, |w| {
+            .map_or((0, false), |MacHeControl(image)| (image, true));
+        self.words
+            .store_he_control(bank, he_control::Whole { value: he_control });
+        self.words.modify_he_control_config(bank, |w| {
             w.assign_software_he_control_enable(software_he_control_enabled);
         });
         // The complete parent selects and publishes the data/RTS power pair
@@ -1440,9 +1445,9 @@ impl<P: Placement> Mac<P> {
     /// What ended on the queues: `COMPLETE_STATE` read once, then
     /// `QUEUE_STATE` once.
     pub(crate) fn mac_tx_ends(&self) -> MacTxEnds {
-        let common = &self.tx_common;
-        let completed = queue::completed(common);
-        let [collided, timed_out] = queue::not_sent(common);
+        let words = &self.words;
+        let completed = queue::completed(words);
+        let [collided, timed_out] = queue::not_sent(words);
         MacTxEnds {
             completed,
             collided,
@@ -1458,51 +1463,49 @@ impl<P: Placement> Mac<P> {
         let MacTxCompleted { queue } = completed;
 
         let bank = queue.bank();
-        let tx_results = &self.block_ack;
+        let words = &mut self.words;
         let (trigger_based_packet_count, last_tx_was_trigger_based) = match queue {
             MacTxQueueIndex::Zero => {
-                let information = tx_results.read_tx_queue_information_q0();
+                let information = words.read_tx_queue_information_q0();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::One => {
-                let information = tx_results.read_tx_queue_information_q1();
+                let information = words.read_tx_queue_information_q1();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Two => {
-                let information = tx_results.read_tx_queue_information_q2();
+                let information = words.read_tx_queue_information_q2();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Three => {
-                let information = tx_results.read_tx_queue_information_q3();
+                let information = words.read_tx_queue_information_q3();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
             MacTxQueueIndex::Four => {
-                let information = tx_results.read_tx_queue_information_q4();
+                let information = words.read_tx_queue_information_q4();
                 (
-                    information.trigger_based_packet_count().to_u8(),
+                    information.trigger_based_packet_count(),
                     information.last_tx_was_trigger_based(),
                 )
             }
         };
-        let completion = &self.tx_completion;
-        let secondary_trigger_based_packet_count = (completion
+        let secondary_trigger_based_packet_count = words
             .read_aux_c(bank)
-            .secondary_trigger_based_packet_count())
-        .to_u8();
-        let primary = completion.read_primary(bank);
-        let alternate = completion.read_alternate(bank);
+            .secondary_trigger_based_packet_count();
+        let primary = words.read_primary(bank);
+        let alternate = words.read_alternate(bank);
         let last_transmission = if last_tx_was_trigger_based {
             MacTxFlow::TriggerBased
         } else {
@@ -1514,14 +1517,13 @@ impl<P: Placement> Mac<P> {
             (primary.status(), U32::from(primary.detail()))
         };
         let status = MacTxCompletionStatus::observed(status, detail);
-        let common = &mut self.tx_common;
-        let flow = if queue::queue_in_trigger_flow(common, queue) {
+        let flow = if queue::queue_in_trigger_flow(words, queue) {
             MacTxFlow::TriggerBased
         } else {
             MacTxFlow::Ordinary
         };
-        queue::acknowledge_completion(common, queue);
-        common.order(Fence::All);
+        queue::acknowledge_completion(words, queue);
+        words.order(Fence::All);
         MacTxCompletionObservation {
             status,
             flow,
@@ -1567,10 +1569,10 @@ impl<P: Placement> Mac<P> {
         P: Reaches<M>,
     {
         let MacTxCollided { queue } = collided;
-        queue::disable_queue::<M, P>(&mut self.tx_queue_control, queue);
-        self.tx_queue_control.order(Fence::All);
-        queue::acknowledge_collision(&mut self.tx_common, queue);
-        self.tx_common.order(Fence::All);
+        queue::disable_queue::<M, P>(&mut self.words, queue);
+        self.words.order(Fence::All);
+        queue::acknowledge_collision(&mut self.words, queue);
+        self.words.order(Fence::All);
     }
 
     /// Abort the queue read `timed_out` by the vendor's sequence, in one step: force CCA to
@@ -1616,7 +1618,7 @@ impl<P: Placement> Mac<P> {
     where
         P: Reaches<M>,
     {
-        if !queue::queue_valid(&self.tx_queue_control, queue) {
+        if !queue::queue_valid(&self.words, queue) {
             return MacTxAbortOutcome::OnAir;
         }
         self.stop_waiting(queue, counter, |_aborted| ())
@@ -1637,33 +1639,32 @@ impl<P: Placement> Mac<P> {
     where
         P: Reaches<M>,
     {
-        let common = &mut self.tx_common;
-        let queue_control = &mut self.tx_queue_control;
-        queue::set_cca_force(common, U32::constant::<3>());
-        common.order(Fence::All);
+        let words = &mut self.words;
+        queue::set_cca_force(words, U32::constant::<3>());
+        words.order(Fence::All);
         // The vendor's fixed delay.
         oer_portable_time_contracts_settle::hold(oer_portable_time_contracts_settle::Settle::new(
             MAC_TX_ABORT_SETTLE,
             counter,
         ));
-        let was_valid = queue::queue_valid(queue_control, queue);
-        queue::invalidate_queue::<M, P>(queue_control, queue);
-        queue::set_cca_force(common, U32::constant::<0>());
+        let was_valid = queue::queue_valid(words, queue);
+        queue::invalidate_queue::<M, P>(words, queue);
+        queue::set_cca_force(words, U32::constant::<0>());
         if was_valid {
-            queue::disable_queue::<M, P>(queue_control, queue);
+            queue::disable_queue::<M, P>(words, queue);
         }
         // Sampled after the disable: an edge or a collision rising until then would
         // otherwise stay for the queue's next publication.
-        let [collided, timed_out] = queue::not_sent(common);
+        let [collided, timed_out] = queue::not_sent(words);
         if timed_out.includes(queue.set()) {
-            queue::acknowledge_timeout(common, queue);
+            queue::acknowledge_timeout(words, queue);
         }
         if was_valid && collided.includes(queue.set()) {
             // The bit cleared before the disable would send the chain.
-            common.order(Fence::All);
-            queue::acknowledge_collision(common, queue);
+            words.order(Fence::All);
+            queue::acknowledge_collision(words, queue);
         }
-        common.order(Fence::All);
+        words.order(Fence::All);
         if was_valid {
             MacTxAbortOutcome::Aborted(aborted(MacTxQueueAborted::new()))
         } else {
@@ -1706,7 +1707,7 @@ impl<P: Placement> Mac<P> {
         interface: Interface,
     ) {
         queue::configure_edca(
-            &mut self.tx_queue_control,
+            &mut self.words,
             queue,
             aifsn.field(),
             backoff.field(),
@@ -1737,14 +1738,10 @@ impl<P: Placement> Mac<P> {
         self.write_mac_tx_timeout(queue, settings.timeout.field());
         self.program_ppdu(queue, head, program);
         self.configure_edca(queue, settings.aifsn, settings.backoff, settings.interface);
-        queue::configure_protection(
-            &mut self.tx_queue_control,
-            queue,
-            program.control().protection,
-        );
-        self.tx_queue_control.order(Fence::All);
-        queue::publish_queue::<M, P>(&mut self.tx_queue_control, queue);
-        self.tx_queue_control.order(Fence::All);
+        queue::configure_protection(&mut self.words, queue, program.control().protection);
+        self.words.order(Fence::All);
+        queue::publish_queue::<M, P>(&mut self.words, queue);
+        self.words.order(Fence::All);
     }
 }
 

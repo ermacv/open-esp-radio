@@ -31,25 +31,24 @@ fn each_entry_is_stored_in_its_place_and_the_three_edges_follow() {
     same(
         |mac| mac.init_last_rx_buffer(),
         |mac| {
-            let table = &mut mac.last_rx_buffer;
             for (index, [place, pattern, mask]) in Index::<6>::every().zip(TABLE) {
-                table.write_last_rx_rule_place(index, |w| {
+                mac.words.write_last_rx_rule_place(index, |w| {
                     w.set_value(place);
                 });
-                table.write_last_rx_rule_pattern(index, |w| {
+                mac.words.write_last_rx_rule_pattern(index, |w| {
                     w.set_value(pattern);
                 });
-                table.write_last_rx_rule_mask(index, |w| {
+                mac.words.write_last_rx_rule_mask(index, |w| {
                     w.set_value(mask);
                 });
             }
-            table.modify_last_rx_buffer_control(|w| {
+            mac.words.modify_last_rx_buffer_control(|w| {
                 w.set_bits_8_13_opaque(U32::constant::<0x3f>());
             });
-            table.modify_last_rx_buffer_control(|w| {
+            mac.words.modify_last_rx_buffer_control(|w| {
                 w.set_bits_1_6_opaque(U32::constant::<0x3f>());
             });
-            mac.rx_csi_control.modify_rx_csi_control(|w| {
+            mac.words.modify_rx_csi_control(|w| {
                 w.set_last_rx_buffer_rules();
             });
         },

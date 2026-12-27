@@ -66,14 +66,14 @@ application's, and what is owed then. The lanes are a trait (`Lanes`), so that a
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 
-`tests/controller` runs it over the real lanes and an access point of the test's own, open or with WPA2, with one of two
+`tests/controller` runs it, with the [radios of a test](../testing/radios/README.md), over the real lanes and an access point of the test's own, open or with WPA2, with one of two
 levels at their other end (`Plan::by`): the test's (`scripted.rs`), which takes a command or stops by itself between any two
 reads of a turn, or the level of an image (`engine.rs`), a pass of the data engine and the installation's machine over the
 reference model. A script shows the same over both. A
 station and an access point together (`both.rs`) run over the second level alone, whose engine is that of both, and so does an access point alone (`own.rs`); the
 level of the two is written once (`passes.rs`), and clients of our own network speak to it.
 
-**Our station meets our access point** in `ether.rs`: two radios, each with its engine, controller and lanes, on one clock and one
+**Our station meets our access point** over `ether.rs`: two radios, each with its engine, controller and lanes, on one clock and one
 air, open, with WPA2 and with WPA3, whose curve runs. Each frame of a meeting is lost behind its acknowledgement, heard
 twice or late once.
 

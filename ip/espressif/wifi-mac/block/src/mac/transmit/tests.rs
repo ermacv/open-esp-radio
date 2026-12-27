@@ -78,8 +78,11 @@ fn a_completion_is_read_from_the_alternate_result_after_a_trigger_based_send() {
             detail: U32::constant::<0xff>(),
         }
     );
-    assert_eq!(completion.trigger_based_packet_count(), 0x7f);
-    assert_eq!(completion.secondary_trigger_based_packet_count(), 0x7f);
+    assert_eq!(completion.trigger_based_packet_count().get(), 0x7f);
+    assert_eq!(
+        completion.secondary_trigger_based_packet_count().get(),
+        0x7f
+    );
 }
 
 /// What a completion's taking does for `queue`: the packet count, the three
@@ -108,32 +111,31 @@ fn completion_taken(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
             AcknowledgeMacTxCompletionConsumed::Queue4,
         ),
     };
-    let block = &mac.block_ack;
     match queue {
         MacTxQueueIndex::Zero => {
-            block.read_tx_queue_information_q0();
+            mac.words.read_tx_queue_information_q0();
         }
         MacTxQueueIndex::One => {
-            block.read_tx_queue_information_q1();
+            mac.words.read_tx_queue_information_q1();
         }
         MacTxQueueIndex::Two => {
-            block.read_tx_queue_information_q2();
+            mac.words.read_tx_queue_information_q2();
         }
         MacTxQueueIndex::Three => {
-            block.read_tx_queue_information_q3();
+            mac.words.read_tx_queue_information_q3();
         }
         MacTxQueueIndex::Four => {
-            block.read_tx_queue_information_q4();
+            mac.words.read_tx_queue_information_q4();
         }
     }
-    mac.tx_completion.read_aux_c(bank);
-    mac.tx_completion.read_primary(bank);
-    mac.tx_completion.read_alternate(bank);
-    let common = &mut mac.tx_common;
-    common.read_queue_state();
-    let held = common.sample_acknowledge_mac_tx_completion();
-    common.acknowledge_acknowledge_mac_tx_completion(held, Some(event));
-    common.order(Fence::All);
+    mac.words.read_aux_c(bank);
+    mac.words.read_primary(bank);
+    mac.words.read_alternate(bank);
+    mac.words.read_queue_state();
+    let held = mac.words.sample_acknowledge_mac_tx_completion();
+    mac.words
+        .acknowledge_acknowledge_mac_tx_completion(held, Some(event));
+    mac.words.order(Fence::All);
 }
 
 #[test]
@@ -163,38 +165,37 @@ macro_rules! block_ack_words {
 }
 
 fn block_ack_of(mac: &Registers<'_>, queue: MacTxQueueIndex) -> (U32<12>, u32, u32, bool) {
-    let block = &mac.block_ack;
     match queue {
         MacTxQueueIndex::Zero => block_ack_words!(
-            block,
+            &mac.words,
             read_tx_block_ack_control_sequence_q0,
             read_tx_block_ack_bitmap_low_q0,
             read_tx_block_ack_bitmap_high_q0,
             read_tx_block_ack_transmitter_address_high_q0
         ),
         MacTxQueueIndex::One => block_ack_words!(
-            block,
+            &mac.words,
             read_tx_block_ack_control_sequence_q1,
             read_tx_block_ack_bitmap_low_q1,
             read_tx_block_ack_bitmap_high_q1,
             read_tx_block_ack_transmitter_address_high_q1
         ),
         MacTxQueueIndex::Two => block_ack_words!(
-            block,
+            &mac.words,
             read_tx_block_ack_control_sequence_q2,
             read_tx_block_ack_bitmap_low_q2,
             read_tx_block_ack_bitmap_high_q2,
             read_tx_block_ack_transmitter_address_high_q2
         ),
         MacTxQueueIndex::Three => block_ack_words!(
-            block,
+            &mac.words,
             read_tx_block_ack_control_sequence_q3,
             read_tx_block_ack_bitmap_low_q3,
             read_tx_block_ack_bitmap_high_q3,
             read_tx_block_ack_transmitter_address_high_q3
         ),
         MacTxQueueIndex::Four => block_ack_words!(
-            block,
+            &mac.words,
             read_tx_block_ack_control_sequence_q4,
             read_tx_block_ack_bitmap_low_q4,
             read_tx_block_ack_bitmap_high_q4,
@@ -467,8 +468,8 @@ fn what_ended_is_read_of_the_queues_at_once() {
             mac.mac_tx_ends();
         },
         |mac| {
-            mac.tx_common.read_complete_state();
-            mac.tx_common.read_queue_state();
+            mac.words.read_complete_state();
+            mac.words.read_queue_state();
         },
     );
 }
@@ -483,10 +484,10 @@ fn a_collided_queue_is_disabled_before_its_bit_goes() {
         same(
             |mac| mac.take_collided_mac_tx::<Memory>(MacTxCollided { queue }),
             |mac| {
-                queue::disable_queue::<Memory, _>(&mut mac.tx_queue_control, queue);
-                mac.tx_queue_control.order(Fence::All);
+                queue::disable_queue::<Memory, _>(&mut mac.words, queue);
+                mac.words.order(Fence::All);
                 acknowledge_collision_of(mac, queue);
-                mac.tx_common.order(Fence::All);
+                mac.words.order(Fence::All);
             },
         );
     }
@@ -558,8 +559,8 @@ fn a_queue_s_snapshot_names_its_codes_and_the_mac_s_activity() {
         let snapshot = read_answered(numbered, |mac| mac.ordinary_tx_queue_snapshot(queue));
         let (power, activity) = read_answered(numbered, |mac| {
             (
-                mac.tx_queue_vector.read_power(queue.bank()),
-                mac.control.read_control().active_state(),
+                mac.words.read_power(queue.bank()),
+                mac.words.read_control().active_state(),
             )
         });
         let codes = snapshot.power_codes;
@@ -603,35 +604,34 @@ impl SettleCounter for TickingClock {
 /// SOURCE(esp32s31): complete `libpp[lmac.o]::lmacStopTransmit`.
 fn aborted_as(mac: &mut Registers<'_>, queue: MacTxQueueIndex, valid: bool) {
     let bank = queue.bank();
-    mac.tx_common.modify_cca_control(|w| {
+    mac.words.modify_cca_control(|w| {
         w.set_force(U32::constant::<3>());
     });
-    mac.tx_common.order(Fence::All);
-    let control = &mut mac.tx_queue_control;
-    control.read_control_n(bank);
-    control.modify_control_n(bank, |w: &mut control_n::W<Memory>| {
-        w.clear_valid();
-    });
-    mac.tx_common.modify_cca_control(|w| {
+    mac.words.order(Fence::All);
+    mac.words.read_control_n(bank);
+    mac.words
+        .modify_control_n(bank, |w: &mut control_n::W<Memory>| {
+            w.clear_valid();
+        });
+    mac.words.modify_cca_control(|w| {
         w.set_force(U32::constant::<0>());
     });
     if valid {
-        mac.tx_queue_control
+        mac.words
             .modify_control_n(bank, |w: &mut control_n::W<Memory>| {
                 w.clear_valid().clear_enable();
             });
     }
-    mac.tx_common.read_queue_state();
+    mac.words.read_queue_state();
 }
 
 fn acknowledge_collision_of(mac: &mut Registers<'_>, queue: MacTxQueueIndex) {
-    let clears = &mut mac.tx_common;
     match queue {
-        MacTxQueueIndex::Zero => clears.trigger_queue_state_clear_collision_queue_0(),
-        MacTxQueueIndex::One => clears.trigger_queue_state_clear_collision_queue_1(),
-        MacTxQueueIndex::Two => clears.trigger_queue_state_clear_collision_queue_2(),
-        MacTxQueueIndex::Three => clears.trigger_queue_state_clear_collision_queue_3(),
-        MacTxQueueIndex::Four => clears.trigger_queue_state_clear_collision_queue_4(),
+        MacTxQueueIndex::Zero => mac.words.trigger_queue_state_clear_collision_queue_0(),
+        MacTxQueueIndex::One => mac.words.trigger_queue_state_clear_collision_queue_1(),
+        MacTxQueueIndex::Two => mac.words.trigger_queue_state_clear_collision_queue_2(),
+        MacTxQueueIndex::Three => mac.words.trigger_queue_state_clear_collision_queue_3(),
+        MacTxQueueIndex::Four => mac.words.trigger_queue_state_clear_collision_queue_4(),
     }
 }
 
@@ -657,7 +657,7 @@ fn an_abort_settles_and_disables_a_queue_that_is_still_valid() {
             },
             |mac| {
                 aborted_as(mac, queue, false);
-                mac.tx_common.order(Fence::All);
+                mac.words.order(Fence::All);
             },
         );
         same_answered(
@@ -667,17 +667,16 @@ fn an_abort_settles_and_disables_a_queue_that_is_still_valid() {
             },
             |mac| {
                 aborted_as(mac, queue, true);
-                let common = &mut mac.tx_common;
                 match queue {
-                    MacTxQueueIndex::Zero => common.trigger_queue_state_clear_timeout_queue_0(),
-                    MacTxQueueIndex::One => common.trigger_queue_state_clear_timeout_queue_1(),
-                    MacTxQueueIndex::Two => common.trigger_queue_state_clear_timeout_queue_2(),
-                    MacTxQueueIndex::Three => common.trigger_queue_state_clear_timeout_queue_3(),
-                    MacTxQueueIndex::Four => common.trigger_queue_state_clear_timeout_queue_4(),
+                    MacTxQueueIndex::Zero => mac.words.trigger_queue_state_clear_timeout_queue_0(),
+                    MacTxQueueIndex::One => mac.words.trigger_queue_state_clear_timeout_queue_1(),
+                    MacTxQueueIndex::Two => mac.words.trigger_queue_state_clear_timeout_queue_2(),
+                    MacTxQueueIndex::Three => mac.words.trigger_queue_state_clear_timeout_queue_3(),
+                    MacTxQueueIndex::Four => mac.words.trigger_queue_state_clear_timeout_queue_4(),
                 }
-                common.order(Fence::All);
+                mac.words.order(Fence::All);
                 acknowledge_collision_of(mac, queue);
-                mac.tx_common.order(Fence::All);
+                mac.words.order(Fence::All);
             },
         );
     }
@@ -699,7 +698,7 @@ fn a_queue_is_taken_back_without_its_edge_while_it_waits() {
                 take(mac);
             },
             |mac| {
-                mac.tx_queue_control.read_control_n(queue.bank());
+                mac.words.read_control_n(queue.bank());
                 let edge = MacTxTimedOut { queue };
                 mac.abort_mac_tx::<Memory, _, _>(edge, &TickingClock::default(), |_aborted| ());
             },
@@ -710,7 +709,7 @@ fn a_queue_is_taken_back_without_its_edge_while_it_waits() {
                 take(mac);
             },
             |mac| {
-                mac.tx_queue_control.read_control_n(queue.bank());
+                mac.words.read_control_n(queue.bank());
             },
         );
     }
@@ -755,29 +754,28 @@ fn the_priorities_go_lane_by_lane_to_the_reversed_bank() {
                     pti_1: pti(3),
                     pti_0: pti(4),
                     pti_3: pti(5),
-                    count: MacTxPtiCount::new(0xabc).expect("a twelve-bit count"),
+                    count: MacTxPtiCount::from_bits(U32::constant::<0xabc>()),
                 },
             );
         },
         |mac| {
             let bank = Index::constant::<4>();
-            mac.tx_queue_control.modify_config(bank, |w| {
+            mac.words.modify_config(bank, |w| {
                 w.set_scheduler_priority(U32::constant::<1>());
             });
-            let vectors = &mut mac.tx_queue_vector;
-            vectors.modify_pti(bank, |w| {
+            mac.words.modify_pti(bank, |w| {
                 w.set_pti_2(U32::constant::<2>());
             });
-            vectors.modify_pti(bank, |w| {
+            mac.words.modify_pti(bank, |w| {
                 w.set_pti_1(U32::constant::<3>());
             });
-            vectors.modify_pti(bank, |w| {
+            mac.words.modify_pti(bank, |w| {
                 w.set_pti_0(U32::constant::<4>());
             });
-            vectors.modify_pti(bank, |w| {
+            mac.words.modify_pti(bank, |w| {
                 w.set_pti_3(U32::constant::<5>());
             });
-            vectors.modify_pti(bank, |w| {
+            mac.words.modify_pti(bank, |w| {
                 w.set_count(U32::constant::<0xabc>());
             });
         },
@@ -797,7 +795,7 @@ fn the_he_threshold_leaves_every_category_s_queue() {
                 Index::constant::<5>(),
                 Index::constant::<4>(),
             ] {
-                mac.tx_queue_vector.modify_he_rts_control(bank, |w| {
+                mac.words.modify_he_rts_control(bank, |w| {
                     w.set_he_rts_disabled();
                 });
             }
@@ -1008,9 +1006,9 @@ fn a_tx_queue_of_each_interface_carries_its_selector() {
                 MacTxProgram::Legacy(program),
             );
             let bank = MacTxQueueIndex::constant::<0>().bank();
-            let plcp1 = mac.tx_queue_vector.read_plcp1(bank);
+            let plcp1 = mac.words.read_plcp1(bank);
             assert_eq!(plcp1.bssid_select().get(), selector, "{interface:?}");
-            let config = mac.tx_queue_control.read_config(bank);
+            let config = mac.words.read_config(bank);
             assert_eq!(config.interface(), interface);
         });
     }
@@ -1059,8 +1057,7 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
         read(u32::MAX, |mac| {
             mac.program_ht_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
             let bank = MacTxQueueIndex::constant::<0>().bank();
-            let vectors = &mac.tx_queue_vector;
-            let signal = vectors.read_ht_signal(bank);
+            let signal = mac.words.read_ht_signal(bank);
             assert_eq!(signal.short_gi(), guard_interval);
             assert_eq!(signal.cbw40(), channel_width);
             assert_eq!(signal.fec_coding(), FecCoding::Bcc);
@@ -1068,9 +1065,9 @@ fn an_ht_publication_carries_its_guard_interval_its_width_and_its_minimum() {
                 signal.not_sounding(),
                 crate::registers::ht_signal::NotSounding::NotSounding
             );
-            assert_eq!(vectors.read_plcp1(bank).cbw40(), channel_width);
+            assert_eq!(mac.words.read_plcp1(bank).cbw40(), channel_width);
             // The three lanes alike, never below the vendor's least.
-            let lanes = mac.tx_queue_control.read_protection(bank);
+            let lanes = mac.words.read_protection(bank);
             assert_eq!(
                 [
                     lanes.minimum_mpdu_length_cbw20().get(),
@@ -1142,8 +1139,7 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
         read(u32::MAX, |mac| {
             mac.program_he_mac_tx_ppdu(MacTxQueueIndex::constant::<0>(), dma, program);
             let bank = MacTxQueueIndex::constant::<0>().bank();
-            let vectors = &mac.tx_queue_vector;
-            let a1 = vectors.read_he_su_signal_a1(bank);
+            let a1 = mac.words.read_he_su_signal_a1(bank);
             assert_eq!(a1.format(), he_su_signal_a1::Format::HeSu);
             assert_eq!(a1.uplink(), he_su_signal_a1::Uplink::Uplink);
             assert_eq!(a1.mcs(), signal_mcs.into());
@@ -1156,14 +1152,14 @@ fn an_he_su_publication_carries_its_signal_a_fields() {
                 a1.nsts_and_midamble_periodicity(),
                 he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into()
             );
-            let a2 = vectors.read_he_su_signal_a2_length(bank);
+            let a2 = mac.words.read_he_su_signal_a2_length(bank);
             assert_eq!(a2.fec_coding(), fec_coding);
             assert_eq!(a2.apep_length().get(), 1000);
             assert_eq!(
                 a2.ampdu_length_valid(),
                 matches!(format, MacHeTxFormat::Ampdu(_))
             );
-            let counts = vectors.read_ht_descriptor_counts(bank);
+            let counts = mac.words.read_ht_descriptor_counts(bank);
             assert_eq!(counts.descriptor_count_a().get(), count);
             assert_eq!(counts.descriptor_count_b().get(), count);
             assert_eq!(counts.descriptor_count_a_copy().get(), count);

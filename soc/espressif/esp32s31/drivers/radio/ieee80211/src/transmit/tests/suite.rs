@@ -202,7 +202,7 @@ impl<'a, S: Seat, A> OverTheDevice<'a, S, A> {
                 backoff: U16::new(backoff).expect("a backoff is below 2^15"),
                 lifetime: lifetime(timeout),
             });
-            let before = self.carried[queue.get() as usize].replace(Carried { format, mpdus });
+            let before = self.carried[queue.index().get()].replace(Carried { format, mpdus });
             assert!(before.is_none(), "a queue carries one chain");
         }
     }

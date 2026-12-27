@@ -51,40 +51,38 @@ fn colored(
     color: U32<6>,
     partial: PartialBssColorEnable,
 ) {
-    let init = &mut mac.he_init_suffix;
-    init.modify_multi_bssid_control(|w| {
+    mac.words.modify_multi_bssid_control(|w| {
         w.set_bss_color_enable(enabled);
     });
-    init.modify_multi_bssid_control(|w| {
+    mac.words.modify_multi_bssid_control(|w| {
         w.set_bss_color(color);
     });
-    init.modify_multi_bssid_control(|w| {
+    mac.words.modify_multi_bssid_control(|w| {
         w.set_partial_bss_color_enable(partial);
     });
 }
 
 fn bitmap_cleared(mac: &mut Registers<'_>) {
-    mac.he_init_prefix.modify_rx_field_control(|w| {
+    mac.words.modify_rx_field_control(|w| {
         w.set_color_bitmap_clear();
     });
 }
 
 /// The five constellations' padding, the lowest first.
 fn padded(mac: &mut Registers<'_>, micros: U32<5>) {
-    let init = &mut mac.he_init_suffix;
-    init.modify_he_packet_padding(|w| {
+    mac.words.modify_he_packet_padding(|w| {
         w.set_bpsk_duration(micros);
     });
-    init.modify_he_packet_padding(|w| {
+    mac.words.modify_he_packet_padding(|w| {
         w.set_qpsk_duration(micros);
     });
-    init.modify_he_packet_padding(|w| {
+    mac.words.modify_he_packet_padding(|w| {
         w.set_qam16_duration(micros);
     });
-    init.modify_he_packet_padding(|w| {
+    mac.words.modify_he_packet_padding(|w| {
         w.set_qam64_duration(micros);
     });
-    init.modify_he_packet_padding(|w| {
+    mac.words.modify_he_packet_padding(|w| {
         w.set_qam256_duration(micros);
     });
 }
@@ -101,39 +99,37 @@ fn installed_after_the_co_hosted_bss(
         AutoAckAllowErsu::Allowed => mac.set_extended_range_single_user(extended_range),
         // The answers' four rates stay.
         AutoAckAllowErsu::Disallowed => {
-            mac.he_init_suffix.modify_ersu_and_vht_control(|w| {
+            mac.words.modify_ersu_and_vht_control(|w| {
                 w.set_auto_ack_allow_ersu(AutoAckAllowErsu::Disallowed);
             });
         }
     }
-    let policy = &mut mac.bssid_policy;
-    policy.modify_bssid_high(Index::constant::<0>(), |w| {
+    mac.words.modify_bssid_high(Index::constant::<0>(), |w| {
         w.set_minimum_mpdu_start_spacing(SPACING);
     });
-    policy.modify_bssid_high(Index::constant::<0>(), |w| {
+    mac.words.modify_bssid_high(Index::constant::<0>(), |w| {
         w.set_association_id(ASSOCIATION);
     });
-    let init = &mut mac.he_init_suffix;
-    init.modify_broadcast_ru_low(|w| {
+    mac.words.modify_broadcast_ru_low(|w| {
         w.set_association_id(ASSOCIATION);
     });
-    init.read_multi_bssid_control();
-    init.modify_broadcast_ru_low(|w| {
+    mac.words.read_multi_bssid_control();
+    mac.words.modify_broadcast_ru_low(|w| {
         w.set_enable();
     });
-    init.modify_broadcast_ru_low(|w| {
+    mac.words.modify_broadcast_ru_low(|w| {
         w.set_value(U32::ZERO);
     });
-    init.modify_broadcast_ru_high(|w| {
+    mac.words.modify_broadcast_ru_high(|w| {
         w.set_low_enable();
     });
-    init.modify_broadcast_ru_high(|w| {
+    mac.words.modify_broadcast_ru_high(|w| {
         w.set_low_value(second);
     });
-    init.modify_broadcast_ru_high(|w| {
+    mac.words.modify_broadcast_ru_high(|w| {
         w.set_high_enable();
     });
-    init.modify_broadcast_ru_high(|w| {
+    mac.words.modify_broadcast_ru_high(|w| {
         w.set_high_value(U32::ZERO);
     });
     padded(mac, U32::constant::<16>());
@@ -146,7 +142,7 @@ fn installed_before_the_co_hosted_bss(
 ) {
     padded(mac, U32::constant::<16>());
     colored(mac, enabled, color, partial);
-    mac.he_init_suffix.modify_he_default_control(|w| {
+    mac.words.modify_he_default_control(|w| {
         w.set_default_pe_duration(U32::constant::<4>());
     });
 }
@@ -167,18 +163,16 @@ fn a_connection_matches_the_bssid_and_takes_the_scan_s_color() {
                 );
             },
             |mac| {
-                let init = &mut mac.he_init_suffix;
-                init.modify_multi_bssid_control(|w| {
+                mac.words.modify_multi_bssid_control(|w| {
                     w.set_he_bssid_enable();
                 });
-                init.modify_multi_bssid_control(|w| {
+                mac.words.modify_multi_bssid_control(|w| {
                     w.set_bssid_select(U32::ZERO);
                 });
-                let power_save = &mut mac.rx_power_save;
-                power_save.modify_rx_power_save_control(|w| {
+                mac.words.modify_rx_power_save_control(|w| {
                     w.set_intra_ppdu_ps_enable();
                 });
-                power_save.modify_rx_power_save_control(|w| {
+                mac.words.modify_rx_power_save_control(|w| {
                     w.set_intra_ps_check_bss_color_enable();
                 });
                 bitmap_cleared(mac);
@@ -231,12 +225,11 @@ fn an_installation_goes_in_the_vendor_s_order_with_the_co_hosted_set_s_mask() {
             },
             |mac| {
                 installed_before_the_co_hosted_bss(mac, COLORED);
-                let init = &mut mac.he_init_suffix;
-                init.read_multi_bssid_control();
-                init.modify_multi_bssid_control(|w| {
+                mac.words.read_multi_bssid_control();
+                mac.words.modify_multi_bssid_control(|w| {
                     w.assign_co_hosted_enable(indicator.is_some());
                 });
-                init.modify_multi_bssid_control(|w| {
+                mac.words.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(mask);
                 });
                 installed_after_the_co_hosted_bss(mac, AutoAckAllowErsu::Allowed, U32::ZERO);
@@ -268,12 +261,11 @@ fn a_bss_without_a_color_or_the_extended_range_is_installed_without_them() {
                         PartialBssColorEnable::Disabled,
                     ),
                 );
-                let init = &mut mac.he_init_suffix;
-                init.read_multi_bssid_control();
-                init.modify_multi_bssid_control(|w| {
+                mac.words.read_multi_bssid_control();
+                mac.words.modify_multi_bssid_control(|w| {
                     w.clear_co_hosted_enable();
                 });
-                init.modify_multi_bssid_control(|w| {
+                mac.words.modify_multi_bssid_control(|w| {
                     w.set_multi_bssid_mask(0xff);
                 });
                 installed_after_the_co_hosted_bss(mac, extended_range, U32::ZERO);
@@ -293,7 +285,7 @@ fn a_mac_of_several_bssids_keeps_its_co_hosted_fields() {
         },
         |mac| {
             installed_before_the_co_hosted_bss(mac, COLORED);
-            mac.he_init_suffix.read_multi_bssid_control();
+            mac.words.read_multi_bssid_control();
             installed_after_the_co_hosted_bss(
                 mac,
                 AutoAckAllowErsu::Allowed,
@@ -413,20 +405,19 @@ fn each_constellation_s_padding_goes_into_its_field() {
             });
         },
         |mac| {
-            let init = &mut mac.he_init_suffix;
-            init.modify_he_packet_padding(|w| {
+            mac.words.modify_he_packet_padding(|w| {
                 w.set_bpsk_duration(U32::ZERO);
             });
-            init.modify_he_packet_padding(|w| {
+            mac.words.modify_he_packet_padding(|w| {
                 w.set_qpsk_duration(U32::constant::<8>());
             });
-            init.modify_he_packet_padding(|w| {
+            mac.words.modify_he_packet_padding(|w| {
                 w.set_qam16_duration(U32::constant::<16>());
             });
-            init.modify_he_packet_padding(|w| {
+            mac.words.modify_he_packet_padding(|w| {
                 w.set_qam64_duration(U32::constant::<8>());
             });
-            init.modify_he_packet_padding(|w| {
+            mac.words.modify_he_packet_padding(|w| {
                 w.set_qam256_duration(U32::ZERO);
             });
         },

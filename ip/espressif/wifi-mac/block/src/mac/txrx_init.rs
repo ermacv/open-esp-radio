@@ -42,26 +42,26 @@ impl<P: Placement> Mac<P> {
     /// offsets `0x08..0xd0`. Callback effects and the direct suffix remain
     /// outside this deliberately bounded operation.
     pub(crate) fn init_txrx_prefix(&mut self) {
-        let init = &mut self.txrx_prefix;
+        let words = &mut self.words;
 
-        init.modify_txrx_prefix_feature_edges(|w| {
+        words.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_31_opaque()
                 .set_bit_23_opaque()
                 .set_bit_15_opaque()
                 .set_bit_13_opaque();
         });
-        init.modify_txrx_prefix_feature_edges(|w| {
+        words.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_12_opaque();
         });
-        init.modify_txrx_prefix_feature_edges(|w| {
+        words.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_28_opaque();
         });
-        init.modify_mode_control(|w| {
+        words.modify_mode_control(|w| {
             w.clear_bit_3_opaque();
         });
 
         for queue in Index::every() {
-            init.modify_rx_control_frame_dump(queue, |w| {
+            words.modify_rx_control_frame_dump(queue, |w| {
                 w.set_bits_16_22_opaque(U32::constant::<0>())
                     .clear_control_wrapper_enable()
                     .clear_block_ack_request_enable()
@@ -74,35 +74,35 @@ impl<P: Placement> Mac<P> {
                     .clear_cf_end_ack_enable();
             });
         }
-        init.modify_rx_control_frame_dump(Index::constant::<0>(), |w| {
+        words.modify_rx_control_frame_dump(Index::constant::<0>(), |w| {
             w.set_block_ack_request_enable();
         });
-        init.modify_rx_control_frame_dump(Index::constant::<1>(), |w| {
+        words.modify_rx_control_frame_dump(Index::constant::<1>(), |w| {
             w.set_block_ack_request_enable();
         });
-        init.modify_rx_control_frame_dump(Index::constant::<0>(), |w| {
+        words.modify_rx_control_frame_dump(Index::constant::<0>(), |w| {
             w.set_ps_poll_enable();
         });
-        init.modify_rx_control_frame_dump(Index::constant::<1>(), |w| {
+        words.modify_rx_control_frame_dump(Index::constant::<1>(), |w| {
             w.set_ps_poll_enable();
         });
 
-        init.modify_txrx_prefix_feature_edges(|w| {
+        words.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_9_opaque();
         });
-        init.modify_control_edges(|w| {
+        words.modify_control_edges(|w| {
             w.set_bit_0_opaque();
         });
-        init.modify_control_edges(|w| {
+        words.modify_control_edges(|w| {
             w.set_bit_4_opaque();
         });
-        init.modify_timing_control(|w| {
+        words.modify_timing_control(|w| {
             w.set_bit_31_opaque();
         });
-        init.modify_timing_control(|w| {
+        words.modify_timing_control(|w| {
             w.set_bits_20_27_opaque(0x1b);
         });
-        init.modify_txrx_prefix_shared_enable_control(|w| {
+        words.modify_txrx_prefix_shared_enable_control(|w| {
             w.set_bits_0_1_opaque(U32::constant::<3>());
         });
     }
@@ -119,36 +119,36 @@ impl<P: Placement> Mac<P> {
     pub(crate) fn init_txrx_callbacks(&mut self, delay_slot: DelaySlot) {
         let delay_slot = delay_slot.0;
 
-        let callbacks = &mut self.txrx_callbacks;
-        callbacks.modify_delay_primary(|w| {
+        let words = &mut self.words;
+        words.modify_delay_primary(|w| {
             w.set_rx_cck_delay(U32::constant::<0x3b9>());
         });
-        callbacks.modify_delay_primary(|w| {
+        words.modify_delay_primary(|w| {
             w.set_rx_ofdm_delay(U32::affine::<1, 0xf5, 11>(delay_slot));
         });
-        callbacks.modify_delay_primary(|w| {
+        words.modify_delay_primary(|w| {
             w.set_tx_ofdm_delay(U32::constant::<0x5e>());
         });
-        callbacks.modify_delay_secondary(|w| {
+        words.modify_delay_secondary(|w| {
             w.set_rx_11g_ofdm_delay(U32::affine::<1, 0xfa, 11>(delay_slot));
         });
-        callbacks.modify_delay_secondary(|w| {
+        words.modify_delay_secondary(|w| {
             w.set_tx_cck_delay(U32::constant::<0x276>());
         });
 
-        callbacks.store_ack_rate_table(ack_rate_table::Whole {
+        words.store_ack_rate_table(ack_rate_table::Whole {
             bpsk_rate: ack_rate_table::BpskRate::Ofdm6m.into(),
             qpsk_rate: ack_rate_table::QpskRate::Ofdm12m.into(),
             qam16_rate: ack_rate_table::Qam16Rate::Ofdm24m.into(),
             bits_24_31_opaque: 0,
         });
-        callbacks.store_cts_rate_table(cts_rate_table::Whole {
+        words.store_cts_rate_table(cts_rate_table::Whole {
             bpsk_rate: cts_rate_table::BpskRate::Ofdm6m.into(),
             qpsk_rate: cts_rate_table::QpskRate::Ofdm12m.into(),
             qam16_rate: cts_rate_table::Qam16Rate::Ofdm24m.into(),
             bits_24_31_opaque: 0,
         });
-        callbacks.store_ack_cck_rate_table(ack_cck_rate_table::Whole {
+        words.store_ack_cck_rate_table(ack_cck_rate_table::Whole {
             rate_1m: ack_cck_rate_table::Rate1m::Dsss1m.into(),
             rate_2m: ack_cck_rate_table::Rate2m::Dsss2m.into(),
             rate_2m_short_preamble: ack_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
@@ -157,7 +157,7 @@ impl<P: Placement> Mac<P> {
             bit_30_opaque: U32::ZERO,
             bit_31_opaque: U32::ZERO,
         });
-        callbacks.store_cts_cck_rate_table(cts_cck_rate_table::Whole {
+        words.store_cts_cck_rate_table(cts_cck_rate_table::Whole {
             rate_1m: cts_cck_rate_table::Rate1m::Dsss1m.into(),
             rate_2m: cts_cck_rate_table::Rate2m::Dsss2m.into(),
             rate_2m_short_preamble: cts_cck_rate_table::Rate2mShortPreamble::Dsss2mShort.into(),
@@ -170,7 +170,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_bbrxhung_time`.
     pub(crate) fn set_bb_rx_hang_time(&mut self) {
-        self.txrx_callbacks.modify_bb_rx_hang_control(|w| {
+        self.words.modify_bb_rx_hang_control(|w| {
             w.set_hang_time(U32::constant::<0x00f>());
         });
     }
@@ -185,27 +185,26 @@ impl<P: Placement> Mac<P> {
     /// block's reset: the Bluetooth baseband
     /// writes that word too, and one context writes it.
     pub(crate) fn init_txrx_suffix(&mut self) {
-        let callbacks = &mut self.txrx_callbacks;
-        callbacks.modify_bb_rx_hang_control(|w| {
+        let words = &mut self.words;
+        words.modify_bb_rx_hang_control(|w| {
             w.set_bit_31_opaque();
         });
-        callbacks.modify_bb_rx_hang_control(|w| {
+        words.modify_bb_rx_hang_control(|w| {
             w.set_bit_30_opaque();
         });
-        let init = &mut self.txrx_suffix;
-        init.modify_default_image_a(|w| {
+        words.modify_default_image_a(|w| {
             w.set_bits_0_11_opaque(U32::constant::<0x0f0>());
         });
-        init.modify_field_control(|w| {
+        words.modify_field_control(|w| {
             w.set_bits_4_7_opaque(U32::constant::<4>());
         });
-        init.modify_gate_control(|w| {
+        words.modify_gate_control(|w| {
             w.set_bits_16_30_opaque(U32::constant::<0x7fff>());
         });
-        init.modify_gate_control(|w| {
+        words.modify_gate_control(|w| {
             w.set_bit_31_opaque();
         });
-        init.modify_aux_enable(|w| {
+        words.modify_aux_enable(|w| {
             w.set_bit_1_opaque();
         });
     }

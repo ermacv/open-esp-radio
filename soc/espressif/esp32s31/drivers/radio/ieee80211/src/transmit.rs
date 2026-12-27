@@ -52,6 +52,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protectio
 use oer_protocols_ieee80211_wire::power::Snr;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::transmit::TxQueues;
 use oer_ip_espressif_wifi_mac_block::transmit::{
     TxContainer, TxExtraDelimiters, TxInstallation, TxPublication, TxRoom,
@@ -75,7 +76,7 @@ use oer_protocols_ieee80211_wire::ampdu::{
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{MacInterface, MacPlacement};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Free, Laid, Linked, Linking, Settled,
 };

@@ -15,26 +15,7 @@ pub struct Configuration {
     control: oer_soc_espressif_esp32s31_pac::fe::estimator_control::R,
 }
 
-/// The named software fields of an estimator configuration observation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ConfigurationFields {
-    pub configuration_code: u8,
-    pub control_code: u8,
-    pub window: u16,
-    pub start: crate::types::PhyEstimatorStart,
-    pub measurement: crate::types::PhyEstimatorMeasurement,
-}
-
 impl Configuration {
-    pub fn fields(&self) -> ConfigurationFields {
-        ConfigurationFields {
-            configuration_code: self.config.bits_26_27_opaque().get() as u8,
-            control_code: self.control.bits_19_20_opaque().get() as u8,
-            window: self.control.bits_2_16_opaque().get() as u16,
-            start: self.control.start_enable(),
-            measurement: self.control.measurement_enable(),
-        }
-    }
     /// Whether either measurement phase was enabled at capture.
     pub fn enabled(&self) -> bool {
         matches!(

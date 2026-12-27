@@ -291,6 +291,7 @@ fn every_protocol_package_but_runtimes_models_tests_and_three_contracts_must_not
         "protocols/hil/agent",
         "protocols/host-link/device",
         "protocols/ieee80211/testing/conformance",
+        "protocols/ieee80211/testing/radios",
         "protocols/network/testing/model",
         "protocols/radio/contracts/installation",
         "portable/time/values",

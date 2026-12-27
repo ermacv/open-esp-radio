@@ -171,7 +171,7 @@ impl Air {
         beacon[4..10].copy_from_slice(&[0xff; 6]);
         beacon.extend([0; 8]);
         let privacy = if self.is == Network::Wpa2 { 0x10 } else { 0 };
-        beacon.extend([100, 0, 1 | privacy, 0, 0, SSID.len() as u8]);
+        beacon.extend([100, 0, 1 | privacy, 0, 0, u8::try_from(SSID.len()).unwrap()]);
         beacon.extend_from_slice(SSID);
         beacon.extend([1, 4, 0x82, 0x84, 0x8b, 0x96, 3, 1, NETWORK_ON]);
         if self.is == Network::Wpa2 {
@@ -269,7 +269,7 @@ pub mod client {
     }
 
     pub fn associates(from: u8) -> Vec<u8> {
-        let mut body = std::vec![0x21, 0x04, 10, 0, 0, OWN_SSID.len() as u8];
+        let mut body = std::vec![0x21, 0x04, 10, 0, 0, u8::try_from(OWN_SSID.len()).unwrap()];
         body.extend_from_slice(OWN_SSID);
         body.extend([1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]);
         frame([0, 0], from, &body)

@@ -66,11 +66,11 @@ pub struct ColdPriorities {
 impl<P: Placement> Mac<P> {
     /// The three priorities as they read, each word once.
     pub fn priorities(&self) -> Priorities {
-        let receive = self.coex_init.read_rx_pti();
+        let receive = self.words.read_rx_pti();
         Priorities {
             receive: Pti(receive.rx_active()),
             receive_ack: Pti(receive.rx_ack()),
-            default: Pti(self.coex_init.read_default_control().wifi_default_pti()),
+            default: Pti(self.words.read_default_control().wifi_default_pti()),
         }
     }
 
@@ -87,67 +87,67 @@ impl<P: Placement> Mac<P> {
             beamforming: [beamforming0, beamforming1, beamforming2],
             multi_target: [target0, target1],
         } = priorities;
-        let coex = &mut self.coex_init;
+        let words = &mut self.words;
 
-        coex.modify_default_control(|w| {
+        words.modify_default_control(|w| {
             w.set_bit_5_opaque();
         });
-        coex.modify_default_control(|w| {
+        words.modify_default_control(|w| {
             w.set_default_pti_enable();
         });
 
         // Preserve the separate setter RMWs from complete hal_init.
-        coex.modify_rx_pti(|w| {
+        words.modify_rx_pti(|w| {
             w.set_rx_active(U32::constant::<0>());
         });
-        coex.modify_rx_pti(|w| {
+        words.modify_rx_pti(|w| {
             w.set_rx_ack(receive_ack.field());
         });
-        coex.modify_default_control(|w| {
+        words.modify_default_control(|w| {
             w.set_wifi_default_pti(default.field());
         });
 
         // Complete hal_set_tb_pti uses argument order 0,1,2,3,5,6,4.
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_0(tb0.field());
         });
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_1(tb1.field());
         });
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_2(tb2.field());
         });
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_3(tb3.field());
         });
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_5(tb5.field());
         });
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_6(tb6.field());
         });
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_tb_4(tb4.field());
         });
 
         // Complete hal_set_beamf_pti spans the high nibble of the preceding
         // word and the low two nibbles of the following word.
-        coex.modify_ofdma_tb_and_beamforming(|w| {
+        words.modify_ofdma_tb_and_beamforming(|w| {
             w.set_beamforming_0(beamforming0.field());
         });
-        coex.modify_beamforming(|w| {
+        words.modify_beamforming(|w| {
             w.set_beamforming_1(beamforming1.field());
         });
-        coex.modify_beamforming(|w| {
+        words.modify_beamforming(|w| {
             w.set_beamforming_2(beamforming2.field());
         });
 
         // The complete multi-target setter writes argument one first, then
         // writes argument zero, an octet it does not cut, into a ten-bit field.
-        coex.modify_beamforming(|w| {
+        words.modify_beamforming(|w| {
             w.set_multi_target_1(target1.field());
         });
-        coex.modify_beamforming(|w| {
+        words.modify_beamforming(|w| {
             w.set_multi_target_0(target0.field().widen());
         });
     }

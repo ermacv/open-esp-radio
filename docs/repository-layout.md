@@ -258,8 +258,9 @@ tests.
 A package under a protocol's
 `contracts/` is a protocol contract, which a backend may use, except
 `contracts/lower-mac`, whose role is the port's; `testing/conformance` is a
-backend conformance suite and `testing/model` a reference model, and no
-product package depends on either; and
+backend conformance suite, `testing/model` a reference model and
+`testing/radios` whole radios of the cores and the runtime over that model, and no
+product package depends on any of them; and
 `protocols/bridges/*` are bridges: each lies above the two sides it joins, on their codecs, the
 traits of their border and `portable/memory/hand-over`, and names neither side's machine, core or
 runtime; neither side names it. Each `protocols/network/*` package has an explicit layer in

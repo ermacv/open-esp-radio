@@ -13,10 +13,10 @@ impl<P: Placement> Mac<P> {
     /// is intentional. Both array traversals run over the eight queues' `LENGTH_CONTROL` words,
     /// from `0x20105510` down to `0x201051ac` with a `0x7c` stride.
     pub(crate) fn init_antenna(&mut self) {
-        let vectors = &mut self.tx_queue_vector;
+        let words = &mut self.words;
         // First complete reverse traversal: one fresh-read edge per word.
         for bank in Index::every().rev() {
-            vectors.modify_length_control(bank, |w| {
+            words.modify_length_control(bank, |w| {
                 w.clear_txrx_queue_antenna_last()
                     .clear_txrx_queue_antenna_value()
                     .clear_txrx_queue_antenna_enable();
@@ -26,23 +26,22 @@ impl<P: Placement> Mac<P> {
         // Second complete reverse traversal: the blob deliberately samples
         // each word again before every one of these three updates.
         for bank in Index::every().rev() {
-            vectors.modify_length_control(bank, |w| {
+            words.modify_length_control(bank, |w| {
                 w.clear_tx_queue_antenna_last();
             });
-            vectors.modify_length_control(bank, |w| {
+            words.modify_length_control(bank, |w| {
                 w.set_tx_queue_antenna_enable();
             });
-            vectors.modify_length_control(bank, |w| {
+            words.modify_length_control(bank, |w| {
                 w.clear_tx_queue_antenna_value();
             });
         }
 
-        let init = &mut self.antenna_init;
-        init.modify_common_control(|w| {
+        words.modify_common_control(|w| {
             w.set_bits_0_1_opaque(U32::constant::<0>())
                 .clear_bit_2_opaque();
         });
-        init.modify_common_control(|w| {
+        words.modify_common_control(|w| {
             w.set_bit_5_opaque();
         });
     }

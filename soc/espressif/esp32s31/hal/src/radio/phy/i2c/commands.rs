@@ -24,6 +24,7 @@ macro_rules! byte {
         }
     };
 }
+pub(super) use byte;
 
 /// `$value` in `$field` on its routed byte, built at compile time: a field
 /// of a block no host serves, or a value wider than its field, fails the
@@ -117,8 +118,7 @@ impl PhyI2cCommandMemoryInputs {
             parameter_ee: p_ee,
             parameter_f0: p_f0,
         } = self;
-        let high_filter = saturate_phy_i2c_value(p_ed as i32 + 6, 0x3c, 2);
-        let low_filter = saturate_phy_i2c_value(p_ed as i32 - 2, 0x3c, 2);
+        let (high_filter, low_filter) = filters(p_ed);
         let auxiliary = p_ee.wrapping_add(2);
         match slot.get() {
             0 => (bbtop::rf_close_control::ADDRESS, 0x07),
@@ -173,14 +173,18 @@ impl PhyI2cCommandMemoryInputs {
     }
 }
 
-const fn saturate_phy_i2c_value(value: i32, upper: u8, lower: u8) -> u8 {
-    if value < lower as i32 {
-        lower
-    } else if value > upper as i32 {
-        upper
-    } else {
-        value as u8
+/// The two filter bytes of a D-cap result: six above it and two below it, each held between
+/// 2 and 0x3c. A sum past the byte's range is past 0x3c, and a difference below zero is below
+/// 2, so the byte's own bounds change neither.
+const fn filters(dcap: u8) -> (u8, u8) {
+    const fn held(value: u8) -> u8 {
+        match value {
+            ..2 => 2,
+            2..=0x3c => value,
+            _ => 0x3c,
+        }
     }
+    (held(dcap.saturating_add(6)), held(dcap.saturating_sub(2)))
 }
 
 /// One of the two complete-ROM ADC-rate selections.
@@ -243,8 +247,7 @@ impl PhyFilterDcapInputs {
     }
 
     const fn command(self, index: u8) -> Option<(Request, u8)> {
-        let high_filter = saturate_phy_i2c_value(self.parameter_ed as i32 + 6, 0x3c, 2);
-        let low_filter = saturate_phy_i2c_value(self.parameter_ed as i32 - 2, 0x3c, 2);
+        let (high_filter, low_filter) = filters(self.parameter_ed);
         match index {
             0 => Some((
                 byte!(analog_i2c::bbtop::byte_14_opaque::ADDRESS),

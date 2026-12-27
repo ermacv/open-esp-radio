@@ -25,56 +25,55 @@ fn each_priority_goes_to_its_field_by_an_edge_of_its_own() {
     same(
         |mac| mac.init_priorities(cold()),
         |mac| {
-            let coex = &mut mac.coex_init;
-            coex.modify_default_control(|w| {
+            mac.words.modify_default_control(|w| {
                 w.set_bit_5_opaque();
             });
-            coex.modify_default_control(|w| {
+            mac.words.modify_default_control(|w| {
                 w.set_default_pti_enable();
             });
-            coex.modify_rx_pti(|w| {
+            mac.words.modify_rx_pti(|w| {
                 w.set_rx_active(U32::constant::<0>());
             });
-            coex.modify_rx_pti(|w| {
+            mac.words.modify_rx_pti(|w| {
                 w.set_rx_ack(U32::constant::<1>());
             });
-            coex.modify_default_control(|w| {
+            mac.words.modify_default_control(|w| {
                 w.set_wifi_default_pti(U32::constant::<2>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_0(U32::constant::<3>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_1(U32::constant::<4>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_2(U32::constant::<5>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_3(U32::constant::<6>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_5(U32::constant::<8>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_6(U32::constant::<9>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_tb_4(U32::constant::<7>());
             });
-            coex.modify_ofdma_tb_and_beamforming(|w| {
+            mac.words.modify_ofdma_tb_and_beamforming(|w| {
                 w.set_beamforming_0(U32::constant::<10>());
             });
-            coex.modify_beamforming(|w| {
+            mac.words.modify_beamforming(|w| {
                 w.set_beamforming_1(U32::constant::<11>());
             });
-            coex.modify_beamforming(|w| {
+            mac.words.modify_beamforming(|w| {
                 w.set_beamforming_2(U32::constant::<12>());
             });
-            coex.modify_beamforming(|w| {
+            mac.words.modify_beamforming(|w| {
                 w.set_multi_target_1(U32::constant::<14>());
             });
-            coex.modify_beamforming(|w| {
+            mac.words.modify_beamforming(|w| {
                 w.set_multi_target_0(U32::constant::<13>());
             });
         },

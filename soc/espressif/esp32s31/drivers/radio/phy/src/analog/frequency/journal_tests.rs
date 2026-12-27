@@ -868,8 +868,9 @@ fn vendor_publication<S: AnalogSpace>(
     counter.label("phy_freq_i2c_num_addr: the number addresses");
     configure_i2c_number_addresses(
         hardware,
-        PhyFrequencyI2cNumberAddresses::new([4, 5, 1, 6, 7, 8, 9, 2, 3, 10, 0])
-            .expect("five bits each"),
+        PhyFrequencyI2cNumberAddresses::new([4, 5, 1, 6, 7, 8, 9, 2, 3, 10, 0].map(|address| {
+            oer_portable_values_bounded::bits::U32::new(address).expect("five bits each")
+        })),
     );
 }
 

@@ -82,43 +82,42 @@ fn ends(
     interface: Interface,
     (cts, rts): (protection::SoftwareCts, protection::SoftwareRts),
 ) {
-    let control = &mut registers.tx_queue_control;
-    let vectors = &mut registers.tx_queue_vector;
-    control.modify_config(bank, |w| {
+    let words = &mut registers.words;
+    words.modify_config(bank, |w| {
         w.set_scheduler_priority(U32::constant::<5>());
     });
-    vectors.modify_pti(bank, |w| {
+    words.modify_pti(bank, |w| {
         w.set_pti_2(U32::constant::<6>());
     });
-    vectors.modify_pti(bank, |w| {
+    words.modify_pti(bank, |w| {
         w.set_pti_1(U32::constant::<6>());
     });
-    vectors.modify_pti(bank, |w| {
+    words.modify_pti(bank, |w| {
         w.set_pti_0(U32::constant::<6>());
     });
-    vectors.modify_pti(bank, |w| {
+    words.modify_pti(bank, |w| {
         w.set_pti_3(U32::constant::<6>());
     });
-    vectors.modify_pti(bank, |w| {
+    words.modify_pti(bank, |w| {
         w.set_count(U32::constant::<0x789>());
     });
-    control.modify_config(bank, |w| {
+    words.modify_config(bank, |w| {
         w.set_aifsn(U32::constant::<2>());
     });
-    control.modify_config(bank, |w| {
+    words.modify_config(bank, |w| {
         w.set_contention_window(U32::constant::<0x0f>());
     });
-    control.modify_config(bank, |w| {
+    words.modify_config(bank, |w| {
         w.set_interface(interface);
     });
-    control.modify_protection(bank, |w| {
+    words.modify_protection(bank, |w| {
         w.set_software_cts(cts).set_software_rts(rts);
     });
-    control.order(Fence::All);
-    control.modify_control_n(bank, |w: &mut control_n::W<Memory>| {
+    words.order(Fence::All);
+    words.modify_control_n(bank, |w: &mut control_n::W<Memory>| {
         w.set_valid().set_enable();
     });
-    control.order(Fence::All);
+    words.order(Fence::All);
 }
 
 /// What every start begins with: the timeout, the descriptor's head with its
@@ -127,7 +126,7 @@ fn ends(
 /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_config_timeout` and
 /// `mac_tx_set_plcp0`.
 fn begins(registers: &mut Registers<'_>, bank: Index<8>, format: control_n::PlcpFormat) {
-    let control = &mut registers.tx_queue_control;
+    let control = &mut registers.words;
     control.modify_config(bank, |w| {
         w.set_timeout(U32::constant::<0x456>());
     });
@@ -159,7 +158,7 @@ fn length_word(
     rate: length_control::RtsRate,
     eof: U32<2>,
 ) {
-    registers.tx_queue_vector.store_length_control(
+    registers.words.store_length_control(
         bank,
         length_control::Whole {
             txrx_queue_antenna_last: ZERO,
@@ -180,7 +179,7 @@ fn length_word(
 
 /// `POWER`, whole: the data's two codes and the control frame's.
 fn powers(registers: &mut Registers<'_>, bank: Index<8>, primary: u8, alternate: u8) {
-    registers.tx_queue_vector.store_power(
+    registers.words.store_power(
         bank,
         power::Whole {
             data_primary: primary,
@@ -213,7 +212,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<7>();
             begins(registers, bank, control_n::PlcpFormat::AckResponse);
-            registers.tx_queue_vector.store_plcp1(
+            registers.words.store_plcp1(
                 bank,
                 plcp1::Whole {
                     legacy_signal: U32::constant::<0x123>(),
@@ -227,11 +226,11 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             registers
-                .he_init_suffix
+                .words
                 .modify_queue_control(Index::constant::<7>(), |w| {
                     w.clear_trigger_based_enable();
                 });
-            let vectors = &mut registers.tx_queue_vector;
+            let vectors = &mut registers.words;
             vectors.modify_pti(bank, |w| {
                 w.set_txop(pti::Txop::None);
             });
@@ -241,7 +240,7 @@ fn a_non_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm6m,
                 U32::constant::<1>(),
             );
-            registers.tx_queue_vector.modify_length_control(bank, |w| {
+            registers.words.modify_length_control(bank, |w| {
                 w.set_ht20_txop_count(U32::constant::<0>());
             });
             powers(registers, bank, 0x33, 0);
@@ -283,7 +282,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<6>();
             begins(registers, bank, control_n::PlcpFormat::HtAmpdu);
-            registers.tx_queue_vector.store_plcp1(
+            registers.words.store_plcp1(
                 bank,
                 plcp1::Whole {
                     legacy_signal: U32::constant::<0>(),
@@ -297,11 +296,11 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             registers
-                .he_init_suffix
+                .words
                 .modify_queue_control(Index::constant::<6>(), |w| {
                     w.clear_trigger_based_enable();
                 });
-            let vectors = &mut registers.tx_queue_vector;
+            let vectors = &mut registers.words;
             vectors.modify_pti(bank, |w| {
                 w.set_txop(pti::Txop::Held);
             });
@@ -331,7 +330,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
             vectors.modify_ht_descriptor_counts(bank, |w| {
                 w.set_descriptor_count_a_copy(U32::constant::<4>());
             });
-            let control = &mut registers.tx_queue_control;
+            let control = &mut registers.words;
             control.modify_protection(bank, |w| {
                 w.set_minimum_mpdu_length_cbw20(U32::constant::<300>());
             });
@@ -347,7 +346,7 @@ fn an_ht_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm12m,
                 U32::constant::<1>(),
             );
-            registers.tx_queue_vector.store_data_length(
+            registers.words.store_data_length(
                 bank,
                 data_length::Whole {
                     ht40_length: U32::constant::<0x1234>(),
@@ -390,7 +389,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         apep_length: MacHeApepLength::octets(NonZeroU16::new(0x1234).expect("not zero")),
         bss_color: MacHeBssColor::from_bits(U32::constant::<0x15>()),
         spatial_reuse: MacHeSpatialReuse::code(U32::constant::<0xa>()),
-        software_he_control: Some(0x1234_5678),
+        software_he_control: Some(MacHeControl(0x1234_5678)),
         data_power_primary: TxPowerIndex::of_code(0x31),
         data_power_alternate: TxPowerIndex::of_code(0x32),
         minimum_mpdu_length: MacMinimumMpduLength::octets(U32::constant::<13>()),
@@ -402,7 +401,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
         |registers| {
             let bank = Index::constant::<4>();
             begins(registers, bank, control_n::PlcpFormat::HeAmpdu);
-            registers.tx_queue_vector.store_plcp1(
+            registers.words.store_plcp1(
                 bank,
                 plcp1::Whole {
                     legacy_signal: U32::constant::<0>(),
@@ -416,11 +415,11 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             registers
-                .he_init_suffix
+                .words
                 .modify_queue_control(Index::constant::<4>(), |w| {
                     w.clear_trigger_based_enable();
                 });
-            let vectors = &mut registers.tx_queue_vector;
+            let vectors = &mut registers.words;
             vectors.modify_pti(bank, |w| {
                 w.set_txop(pti::Txop::None);
             });
@@ -473,7 +472,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 },
             );
             // HE's lanes hold the length as it is asked; HT's have a least.
-            registers.tx_queue_control.modify_protection(bank, |w| {
+            registers.words.modify_protection(bank, |w| {
                 w.set_minimum_mpdu_length_cbw20(U32::constant::<13>())
                     .set_minimum_mpdu_length_cbw40(U32::constant::<13>())
                     .set_minimum_mpdu_length_cbw80(U32::constant::<13>())
@@ -485,7 +484,7 @@ fn an_he_chain_starts_with_every_word_in_the_vendor_s_order() {
                 length_control::RtsRate::Ofdm24m,
                 U32::constant::<1>(),
             );
-            let vectors = &mut registers.tx_queue_vector;
+            let vectors = &mut registers.words;
             vectors.store_he_control(bank, he_control::Whole { value: 0x1234_5678 });
             vectors.modify_he_control_config(bank, |w| {
                 w.set_software_he_control_enable();

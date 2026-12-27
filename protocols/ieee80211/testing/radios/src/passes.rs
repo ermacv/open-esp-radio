@@ -11,7 +11,7 @@ macro_rules! passes {
         linked $linked:expr
     ) => {
         /// The level, a pass at a time.
-        struct Passes<'a, 'p, 'r, 'u, 'id, E, L> {
+        struct Passes<'a, 'p, 'r, 'u, 'id, E, L, W> {
             radio: radio::Level<'a, 'p, 'r, 'id, Port<'id>>,
             /// The radio's ends of the roles' lanes.
             lanes: L,
@@ -19,7 +19,8 @@ macro_rules! passes {
             engine: E,
             port: &'a mut Port<'id>,
             parties: Parties,
-            network: Talks<PEERS>,
+            /// What stands behind the engine.
+            network: W,
             air: Air,
             /// How many chains of more than one frame went.
             aggregates: usize,
@@ -30,7 +31,7 @@ macro_rules! passes {
             acted: bool,
         }
 
-        impl<$($lives),*> Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes> {
+        impl<$($lives,)* W: Behind<PEERS>> Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes, W> {
             fn on(&mut self) -> Option<Channel> {
                 let EngineData::Flowing(_) = self.engine.data() else {
                     return None;
@@ -50,7 +51,7 @@ macro_rules! passes {
 
             fn pass(&mut self) -> bool {
                 self.port.set_clock(self.now);
-                self.network.now = self.now;
+                self.network.is_now(self.now);
                 self.up.units.take_read();
                 self.woken.0.store(false, Ordering::SeqCst);
                 let waker = Waker::from(Arc::clone(&self.woken));
@@ -59,7 +60,7 @@ macro_rules! passes {
                     data: Came::poll(self.port, &mut self.network, cx, self.now),
                     network_stopped: core::mem::take(&mut self.parties.network_stopped),
                 };
-                let mut turn = Turn::<Port<'_>, (Talks<PEERS>, (), Up<'_, '_, PEERS>, Nobody)> {
+                let mut turn = Turn::<Port<'_>, (W, (), Up<'_, '_, PEERS>, Nobody)> {
                     port: self.port,
                     network: &mut self.network,
                     events: &mut (),
@@ -125,7 +126,7 @@ macro_rules! passes {
             }
         }
 
-        impl<$($lives),*> Level for Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes> {
+        impl<$($lives,)* W: Behind<PEERS>> Level for Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes, W> {
             fn acts(&mut self, act: Act) {
                 match act {
  Act::Stops => self.port.raise(Anomaly::MacFatal),
@@ -135,10 +136,10 @@ macro_rules! passes {
                 self.acted |= self.pass();
             }
 
-            fn serves(&mut self, pace: Pace) -> bool {
+            fn serves(&mut self, pace: Pace) -> Signal {
                 let mut acted = core::mem::take(&mut self.acted);
                 if pace == Pace::One {
-                    return self.pass() || acted;
+                    return did(self.pass() || acted);
                 }
                 let mut quiet = 0;
                 for _ in 0..PASSES {
@@ -148,7 +149,7 @@ macro_rules! passes {
                         quiet += 1;
                     }
                     if quiet == 2 {
-                        return acted;
+                        return did(acted);
                     }
                 }
                 panic!("pass after pass");

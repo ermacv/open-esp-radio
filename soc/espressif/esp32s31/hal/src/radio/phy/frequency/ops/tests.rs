@@ -59,7 +59,7 @@ fn nrx_division_matches_the_complete_rv32_input_domain() {
 
 #[test]
 fn the_i2c_number_prefix_is_one_rmw_and_the_address_words_are_written_whole() {
-    let addresses = PhyFrequencyI2cNumberAddresses::new([0; 11]).expect("zero is an address");
+    let addresses = PhyFrequencyI2cNumberAddresses::new([U32::constant::<0>(); 11]);
     let before = vec![u32::MAX; 31976 / 4];
     let mut after = before.clone();
     let mut registers = FrequencyRegisters::host(&mut after).expect("memory holds the block");
@@ -90,10 +90,10 @@ fn the_i2c_number_prefix_is_one_rmw_and_the_address_words_are_written_whole() {
 
 #[test]
 fn the_i2c_number_prefix_takes_the_first_two_addresses() {
-    let mut values = [0; 11];
-    values[0] = 0x15;
-    values[1] = 0x0a;
-    let addresses = PhyFrequencyI2cNumberAddresses::new(values).expect("five-bit addresses");
+    let mut values = [U32::constant::<0>(); 11];
+    values[0] = U32::constant::<0x15>();
+    values[1] = U32::constant::<0x0a>();
+    let addresses = PhyFrequencyI2cNumberAddresses::new(values);
     let mut memory = vec![0; 31976 / 4];
     let mut registers = FrequencyRegisters::host(&mut memory).expect("memory holds the block");
     configure_i2c_number_addresses(&mut registers, addresses);

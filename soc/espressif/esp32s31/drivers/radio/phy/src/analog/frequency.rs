@@ -16,6 +16,7 @@ use crate::analog::{
     rfpll::{RfpllFrequencyOutcome, calculate_rfpll_sdm},
 };
 
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::{
         PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
@@ -531,26 +532,22 @@ const fn frequency_i2c_descriptor(
 /// depends on its fixed encoded index alone, not on the bytes read, so the
 /// table is built once, here, and checked when the crate is compiled.
 pub(crate) const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses = {
-    const fn of(index: u8) -> u8 {
-        frequency_i2c_descriptor(index, 0, 0, 0).number_address()
+    const fn of(index: u8) -> u32 {
+        frequency_i2c_descriptor(index, 0, 0, 0).number_address() as u32
     }
-    let values = [
-        of(0),
-        of(1),
-        of(2),
-        of(3),
-        of(4),
-        of(5),
-        of(6),
-        of(7),
-        of(8),
-        of(9),
-        of(10),
-    ];
-    match PhyFrequencyI2cNumberAddresses::new(values) {
-        Some(addresses) => addresses,
-        None => panic!("recovered PHY-I2C number address exceeds its PAC domain"),
-    }
+    PhyFrequencyI2cNumberAddresses::new([
+        U32::constant::<{ of(0) }>(),
+        U32::constant::<{ of(1) }>(),
+        U32::constant::<{ of(2) }>(),
+        U32::constant::<{ of(3) }>(),
+        U32::constant::<{ of(4) }>(),
+        U32::constant::<{ of(5) }>(),
+        U32::constant::<{ of(6) }>(),
+        U32::constant::<{ of(7) }>(),
+        U32::constant::<{ of(8) }>(),
+        U32::constant::<{ of(9) }>(),
+        U32::constant::<{ of(10) }>(),
+    ])
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

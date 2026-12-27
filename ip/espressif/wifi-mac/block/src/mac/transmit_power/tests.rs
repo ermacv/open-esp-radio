@@ -25,7 +25,7 @@ fn table(primary: impl Fn(i8) -> i8) -> TxPowerTable {
 fn ru(mac: &mut Registers<'_>, word: usize, place: u32, value: u32) {
     let value = U32::new(value).expect("six bits");
     let word = Index::new(word).expect("a word of the three");
-    mac.tx_power_init.modify_tb_ru_power(word, |w| {
+    mac.words.modify_tb_ru_power(word, |w| {
         match place {
             0 => w.set_power_0(value),
             1 => w.set_power_1(value),
@@ -38,7 +38,7 @@ fn ru(mac: &mut Registers<'_>, word: usize, place: u32, value: u32) {
 }
 
 fn tail(mac: &mut Registers<'_>, value: u32) {
-    mac.tx_power_init.modify_tb_ru_power_tail(|w| {
+    mac.words.modify_tb_ru_power_tail(|w| {
         w.set_power_index(U32::new(value).expect("six bits"));
     });
 }
@@ -50,26 +50,26 @@ fn cold(
     responses: [(u32, u32, u32); 10],
     [tones_26, tones_52, tones_106, tones_242]: [u32; 4],
 ) {
-    let words = &mut mac.tx_power_init;
     for (at, value) in by_rate.into_iter().enumerate() {
         let value = U32::new(value).expect("six bits");
-        words.modify_tb_power(Index::new(at / 4).expect("three words"), |w| {
-            match at % 4 {
-                0 => w.set_power_0(value),
-                1 => w.set_power_1(value),
-                2 => w.set_power_2(value),
-                _ => w.set_power_3(value),
-            };
-        });
+        mac.words
+            .modify_tb_power(Index::new(at / 4).expect("three words"), |w| {
+                match at % 4 {
+                    0 => w.set_power_0(value),
+                    1 => w.set_power_1(value),
+                    2 => w.set_power_2(value),
+                    _ => w.set_power_3(value),
+                };
+            });
     }
     for (word, (format, rate, power)) in Index::every().zip(responses) {
-        words.modify_immediate_response(word, |w| {
+        mac.words.modify_immediate_response(word, |w| {
             w.set_sig_mode(U32::new(format).expect("two bits"));
         });
-        words.modify_immediate_response(word, |w| {
+        mac.words.modify_immediate_response(word, |w| {
             w.set_rate_index(U32::new(rate).expect("six bits"));
         });
-        words.modify_immediate_response(word, |w| {
+        mac.words.modify_immediate_response(word, |w| {
             w.set_power_index(U32::new(power).expect("six bits"));
         });
     }

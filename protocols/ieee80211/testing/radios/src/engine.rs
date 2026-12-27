@@ -50,7 +50,9 @@ use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::network::{Air, OWN};
-use crate::stand::{Act, Level, Pace, PortOn, Radio, RadioSide, Stands, UNITS, WINDOW, port_on};
+use crate::stand::{
+    Act, Level, Pace, PortOn, Radio, RadioSide, Stands, UNITS, WINDOW, did, port_on,
+};
 
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
 pub const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
@@ -120,6 +122,16 @@ impl NetworkWake for Nobody {
     }
 }
 
+/// What stands behind the engine of a radio: a network, and the time that it is told.
+pub trait Behind<const PEERS: usize>:
+    Sends<ModelRoom, PEERS, MSDU> + Receives<ModelLent, PEERS> + NetworkWake
+{
+    /// The radio's level has a pass at `now`.
+    fn is_now(&mut self, now: Instant);
+    /// When it wants a pass though nothing came.
+    fn deadline(&self) -> Option<Instant>;
+}
+
 /// How many frames a burst of [`Talks`] has, and how far apart two of them are.
 const BURST: u8 = 4;
 const APART: Duration = Duration::from_millis(10);
@@ -146,9 +158,14 @@ impl<const PEERS: usize> Talks<PEERS> {
             lent: VecDeque::new(),
         }
     }
+}
 
+impl<const PEERS: usize> Behind<PEERS> for Talks<PEERS> {
+    fn is_now(&mut self, now: Instant) {
+        self.now = now;
+    }
     /// When its next burst comes.
-    pub fn deadline(&self) -> Option<Instant> {
+    fn deadline(&self) -> Option<Instant> {
         let (_, _, next) = self.linked.filter(|_| self.left != 0)?;
         Some(next)
     }
@@ -317,7 +334,7 @@ impl Radio for ByEngine {
                     InterfacePolicy {
                         bss: BssData::unknown(),
                         rts: RtsThreshold::Off,
-                        agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                        agreements: BankShare::new(u8::try_from(MODEL_AGREEMENTS).unwrap()),
                         rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                     },
                 ),
@@ -478,10 +495,10 @@ impl Level for Passes<'_, '_, '_, '_, '_, '_, '_> {
         self.acted |= self.pass();
     }
 
-    fn serves(&mut self, pace: Pace) -> bool {
+    fn serves(&mut self, pace: Pace) -> Signal {
         let mut acted = core::mem::take(&mut self.acted);
         if pace == Pace::One {
-            return self.pass() || acted;
+            return did(self.pass() || acted);
         }
         // The first one takes what was asked, of which the next one shows what came.
         let mut quiet = 0;
@@ -492,7 +509,7 @@ impl Level for Passes<'_, '_, '_, '_, '_, '_, '_> {
                 quiet += 1;
             }
             if quiet == 2 {
-                return acted;
+                return did(acted);
             }
         }
         panic!("pass after pass");

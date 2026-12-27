@@ -977,11 +977,11 @@ fn agreement<Q>(
     sender: [u8; 6],
     request: service::Agreement,
 ) -> service::Agreed {
+    use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
     use oer_ip_espressif_wifi_mac_block::{
         MacAddress, MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
     };
     use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_hal::types::MacInterface;
     let hal = access.mac_mut();
     let sender = MacAddress::new(sender);
     let (service::Agreement::Open { entry, .. }

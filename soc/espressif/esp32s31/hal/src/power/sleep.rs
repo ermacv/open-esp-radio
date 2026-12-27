@@ -78,13 +78,17 @@ const LP_ANALOG_WAIT: Duration = Duration::from_micros(154);
 /// `pmu_sleep.c:191-195` (slow-clock cycles while the crystal is on).
 const XTAL_STABLE: Duration = Duration::from_micros(250);
 
-/// `wait` as a field of `WIDTH` bits counts it on the fast clock, rounded up; checked where
-/// the crate compiles.
-const fn fast<const WIDTH: u32>(wait: Duration) -> U32<WIDTH> {
-    match field(FAST.ticks_up(wait)) {
-        Some(field) => field,
-        None => panic!("a wait wider than its field"),
-    }
+/// `$wait` as its field counts it on the fast clock, rounded up; checked where the crate
+/// compiles.
+macro_rules! fast {
+    ($wait:expr) => {
+        const {
+            match field(FAST.ticks_up($wait)) {
+                Some(field) => field,
+                None => panic!("a wait wider than its field"),
+            }
+        }
+    };
 }
 
 /// `counts` as a field of `WIDTH` bits; none where it is wider.
@@ -101,11 +105,11 @@ const fn field<C, const WIDTH: u32>(counts: Ticks<C, u64>) -> Option<U32<WIDTH>>
 /// The HP regulator's power-up wait.
 ///
 /// SOURCE: `pmu_param.h:515` (`hp.analog_wait_time_us` 154).
-const HP_ANALOG_WAIT: U32<16> = const { fast(Duration::from_micros(154)) };
+const HP_ANALOG_WAIT: U32<16> = fast!(Duration::from_micros(154));
 /// The PLLs' stabilization.
 ///
 /// SOURCE: `pmu_param.h:528` (`hp.pll_wait_stable_time_us` 50).
-const PLL_STABLE: U32<16> = const { fast(Duration::from_micros(50)) };
+const PLL_STABLE: U32<16> = fast!(Duration::from_micros(50));
 /// The digital power supply and power-up waits, HP and LP.
 ///
 /// SOURCE: `pmu_param.h:508-509,520-521` (`power_supply_wait_time_us`,
@@ -115,7 +119,7 @@ const POWER_WAIT: Duration = Duration::from_micros(2);
 ///
 /// SOURCE: `pmu_param.h:506-507,518-519` (`isolate_wait_time_us`,
 /// `reset_wait_time_us` 1).
-const CONTROL_WAIT: U32<8> = const { fast(Duration::from_micros(1)) };
+const CONTROL_WAIT: U32<8> = fast!(Duration::from_micros(1));
 
 /// The waits of a sleep that the slow clock counts, at the rate it was measured at: each at
 /// least as long as it is told. At a nominal rate they were not: the clock runs above it on
@@ -162,6 +166,19 @@ pub struct SleepRegisters<
     timer: RtcTimerWake<T>,
 }
 
+/// A raw status as one read found it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RawStatus {
+    Raised,
+    Clear,
+}
+
+impl From<bool> for RawStatus {
+    fn from(raised: bool) -> Self {
+        if raised { Self::Raised } else { Self::Clear }
+    }
+}
+
 /// What the PMU and the LP timer hold of the last sleep request.
 ///
 /// After a reset it does not tell what woke the harts: the bootstrap holds the core beside
@@ -174,11 +191,11 @@ pub struct SleepRecord {
     pub wake_causes: WakeCauses,
     pub reject_causes: RejectCauses,
     /// The PMU's raw wake status.
-    pub woke: bool,
+    pub woke: RawStatus,
     /// The PMU's raw reject status.
-    pub rejected: bool,
-    /// The LP timer's first target raised its wake status.
-    pub target_fired: bool,
+    pub rejected: RawStatus,
+    /// The LP timer's first target's raw wake status.
+    pub target_fired: RawStatus,
     /// What the PMU is woken by.
     pub wake_enables: PmuWakeSources,
     /// Where the LP timer stood.
@@ -194,9 +211,9 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
         SleepRecord {
             wake_causes: WakeCauses(self.control.read_slp_wakeup_status0().wakeup_cause()),
             reject_causes: RejectCauses(self.control.read_slp_wakeup_status1().reject_cause()),
-            woke: raw.soc_wakeup_int_raw(),
-            rejected: raw.soc_sleep_reject_int_raw(),
-            target_fired: self.timer.read_int_raw().soc_wakeup_int_raw(),
+            woke: RawStatus::from(raw.soc_wakeup_int_raw()),
+            rejected: RawStatus::from(raw.soc_sleep_reject_int_raw()),
+            target_fired: RawStatus::from(self.timer.read_int_raw().soc_wakeup_int_raw()),
             wake_enables: self.control.read_slp_wakeup_cntl2().wakeup_ena(),
             rtc: self.captured(),
         }
@@ -388,9 +405,9 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
     }
 
     fn configure_waits(&mut self, _: Access<'_>) {
-        const HP_POWER: U32<9> = const { fast(POWER_WAIT) };
-        const LP_POWER_UP: U32<7> = const { fast(POWER_WAIT) };
-        const LP_SUPPLY: U32<9> = const { fast(POWER_WAIT) };
+        const HP_POWER: U32<9> = fast!(POWER_WAIT);
+        const LP_POWER_UP: U32<7> = fast!(POWER_WAIT);
+        const LP_SUPPLY: U32<9> = fast!(POWER_WAIT);
         let waits = self.waits;
         let control = &mut self.registers.control;
         control.modify_slp_wakeup_cntl3(|w| {
@@ -442,9 +459,8 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
     }
 
     fn arm_rtc_target(&mut self, _: Access<'_>, at: Count) {
-        let ticks = at.count();
-        let high = (ticks >> 32) as u16;
-        let low = ticks as u32;
+        let [a, b, c, d, e, f, ..] = at.count().to_le_bytes();
+        let (low, high) = (u32::from_le_bytes([a, b, c, d]), u16::from_le_bytes([e, f]));
         self.registers.timer.modify_tar0_high(|w| {
             w.set_main_timer_tar_high0(high);
         });

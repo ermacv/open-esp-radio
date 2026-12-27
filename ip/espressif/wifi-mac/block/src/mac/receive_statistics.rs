@@ -76,13 +76,13 @@ impl<P: Placement> Mac<P> {
     /// Read only the hang/panic counters for a bounded wait diagnostic.
     /// These are cumulative counters, not a live CCA or receiver-state decode.
     pub fn hang_statistics(&self) -> HangStatistics {
-        let hangs = &self.rx_hang_statistics;
-        let hang = hangs.read_hang();
+        let words = &self.words;
+        let hang = words.read_hang();
         HangStatistics {
             rx: hang.rx_count(),
             tx: hang.tx_count(),
-            rx_tx_hang: hangs.read_rx_tx_hang().count(),
-            rx_tx_panic: hangs.read_rx_tx_panic().count(),
+            rx_tx_hang: words.read_rx_tx_hang().count(),
+            rx_tx_panic: words.read_rx_tx_panic().count(),
         }
     }
 
@@ -94,7 +94,7 @@ impl<P: Placement> Mac<P> {
     /// descriptor frontier and software credits without decoding the complete
     /// diagnostic register bank on every wake.
     pub fn receive_buffer_full_count(&self) -> u16 {
-        self.rx_statistics.read_buffer_full().count()
+        self.words.read_buffer_full().count()
     }
 
     /// Read every statistic decoded by the complete `dbg_read_rx_count`.
@@ -105,57 +105,56 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_debug.o]`
     /// `dbg_read_rx_count`, size `0x21a`, and its two format strings.
     pub fn receive_statistics(&self) -> ReceiveStatistics {
-        let registers = &self.rx_statistics;
-        let mpdu_and_cfo = registers.read_mpdu_and_cfo();
-        let abort = registers.read_abort();
-        let hangs = &self.rx_hang_statistics;
-        let hang = hangs.read_hang();
+        let words = &self.words;
+        let mpdu_and_cfo = words.read_mpdu_and_cfo();
+        let abort = words.read_abort();
+        let hang = words.read_hang();
 
         ReceiveStatistics {
             primary: PrimaryStatistics {
                 mpdu_count: mpdu_and_cfo.mpdu_count(),
                 cfo_accumulator: mpdu_and_cfo.cfo_accumulator().cast_signed(),
-                fcs_error: registers.read_fcs_error().count(),
+                fcs_error: words.read_fcs_error().count(),
                 abort: abort.count(),
                 abort_fcs_pass: abort.fcs_pass_count(),
-                he_sig_b_error: registers.read_nrx_he_sig_b_error().count(),
-                same_bm_error: registers.read_same_bm_error().count(),
-                signal_field: registers.read_signal_field().count(),
-                end: registers.read_end().count(),
-                data_success: registers.read_data_success().count(),
-                other_unicast: registers.read_other_unicast().count(),
-                buffer_full: registers.read_buffer_full().count(),
-                fifo_overflow: registers.read_fifo_overflow().count(),
-                tkip_error: registers.read_tkip_error().count(),
-                bt_block_error: registers.read_bt_block_error().count(),
-                frequency_hop_error: registers.read_frequency_hop_error().count(),
-                last_unmatched_error: registers.read_last_unmatched_error().count(),
-                ack_interrupt: registers.read_ack_interrupt().count(),
-                rts_interrupt: registers.read_rts_interrupt().count(),
+                he_sig_b_error: words.read_nrx_he_sig_b_error().count(),
+                same_bm_error: words.read_same_bm_error().count(),
+                signal_field: words.read_signal_field().count(),
+                end: words.read_end().count(),
+                data_success: words.read_data_success().count(),
+                other_unicast: words.read_other_unicast().count(),
+                buffer_full: words.read_buffer_full().count(),
+                fifo_overflow: words.read_fifo_overflow().count(),
+                tkip_error: words.read_tkip_error().count(),
+                bt_block_error: words.read_bt_block_error().count(),
+                frequency_hop_error: words.read_frequency_hop_error().count(),
+                last_unmatched_error: words.read_last_unmatched_error().count(),
+                ack_interrupt: words.read_ack_interrupt().count(),
+                rts_interrupt: words.read_rts_interrupt().count(),
             },
             decode_errors: DecodeErrorStatistics {
-                brx_agc: registers.read_brx_error_agc().count(),
-                brx: registers.read_brx_error().count(),
-                nrx: registers.read_nrx_error().count(),
-                nrx_abort: registers.read_nrx_error_abort().count(),
-                nrx_agc_exit: registers.read_nrx_error_agc_exit().count(),
-                nrx_baseband_off: registers.read_nrx_error_baseband_off().count(),
-                nrx_fdm_watchdog: registers.read_nrx_error_fdm_watchdog().count(),
-                nrx_restart: registers.read_nrx_error_restart().count(),
-                nrx_service: registers.read_nrx_error_service().count(),
-                nrx_tx_over: registers.read_nrx_error_tx_over().count(),
-                nrx_unsupported: registers.read_nrx_unsupported().count(),
-                nrx_power_drop: registers.read_nrx_error_power_drop().count(),
-                nrx_he_format: registers.read_nrx_he_format().count(),
-                nrx_ht_sig: registers.read_nrx_ht_sig_error().count(),
-                nrx_he_unsupported: registers.read_nrx_he_unsupported().count(),
-                nrx_he_sig_a_crc: registers.read_nrx_he_sig_a_crc().count(),
+                brx_agc: words.read_brx_error_agc().count(),
+                brx: words.read_brx_error().count(),
+                nrx: words.read_nrx_error().count(),
+                nrx_abort: words.read_nrx_error_abort().count(),
+                nrx_agc_exit: words.read_nrx_error_agc_exit().count(),
+                nrx_baseband_off: words.read_nrx_error_baseband_off().count(),
+                nrx_fdm_watchdog: words.read_nrx_error_fdm_watchdog().count(),
+                nrx_restart: words.read_nrx_error_restart().count(),
+                nrx_service: words.read_nrx_error_service().count(),
+                nrx_tx_over: words.read_nrx_error_tx_over().count(),
+                nrx_unsupported: words.read_nrx_unsupported().count(),
+                nrx_power_drop: words.read_nrx_error_power_drop().count(),
+                nrx_he_format: words.read_nrx_he_format().count(),
+                nrx_ht_sig: words.read_nrx_ht_sig_error().count(),
+                nrx_he_unsupported: words.read_nrx_he_unsupported().count(),
+                nrx_he_sig_a_crc: words.read_nrx_he_sig_a_crc().count(),
             },
             hang: HangStatistics {
                 rx: hang.rx_count(),
                 tx: hang.tx_count(),
-                rx_tx_hang: hangs.read_rx_tx_hang().count(),
-                rx_tx_panic: hangs.read_rx_tx_panic().count(),
+                rx_tx_hang: words.read_rx_tx_hang().count(),
+                rx_tx_panic: words.read_rx_tx_panic().count(),
             },
         }
     }

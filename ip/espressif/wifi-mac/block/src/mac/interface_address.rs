@@ -31,9 +31,9 @@ impl<P: Placement> Mac<P> {
     pub fn publish_address(&mut self, interface: Interface, address: MacAddress) {
         let index = interface_index(interface);
         let (bytes_0_3, bytes_4_5) = address.words();
-        let block = &mut self.interface_address;
-        block.store_address_low(index, address_low::Whole { bytes_0_3 });
-        block.store_address_high(
+        let words = &mut self.words;
+        words.store_address_low(index, address_low::Whole { bytes_0_3 });
+        words.store_address_high(
             index,
             address_high::Whole {
                 bytes_4_5,
@@ -41,7 +41,7 @@ impl<P: Placement> Mac<P> {
                 bits_17_31_opaque: U32::ZERO,
             },
         );
-        block.modify_address_high(index, |w| {
+        words.modify_address_high(index, |w| {
             w.set_rx_policy_enable(RxPolicyEnable::Enabled);
         });
     }

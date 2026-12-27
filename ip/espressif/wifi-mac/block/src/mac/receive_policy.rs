@@ -84,16 +84,16 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_mac_set_bssid`, size `0x5a`.
     pub fn publish_bssid(&mut self, interface: Interface, bssid: MacBssid) {
         let bank = interface_index(interface);
-        let bssids = &mut self.bssid_policy;
+        let words = &mut self.words;
         let (bytes_0_3, high) = bssid.words();
-        bssids.modify_bssid_high(bank, |w| {
+        words.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(AddressCheckEnable::Disabled);
         });
-        bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3 });
-        bssids.modify_bssid_high(bank, |w| {
+        words.store_bssid_low(bank, bssid_low::Whole { bytes_0_3 });
+        words.modify_bssid_high(bank, |w| {
             w.set_bssid_high(high);
         });
-        bssids.modify_bssid_high(bank, |w| {
+        words.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(AddressCheckEnable::Enabled);
         });
     }
@@ -104,22 +104,19 @@ impl<P: Placement> Mac<P> {
     /// offsets `0x56..0x90`, and complete `hal_mac_rx_set_policy`.
     /// All 31 fresh-read RMW edges remain separate and in blob order.
     pub(crate) fn init_receive_policies(&mut self) {
-        let filters = &mut self.rx_filter;
-        let bssids = &mut self.bssid_policy;
-
         for (queue, interface) in Index::every().zip(COLD_INTERFACES) {
-            filters.modify_policy(queue, |w| {
+            self.words.modify_policy(queue, |w| {
                 w.set_receive_broadcast_check_bssid()
                     .set_receive_unicast_check_da();
             });
-            filters.modify_policy(queue, |w| {
+            self.words.modify_policy(queue, |w| {
                 w.clear_receive_management_not_check_bssid();
             });
-            filters.modify_policy(queue, |w| {
+            self.words.modify_policy(queue, |w| {
                 w.set_dump_unicast_check_da()
                     .set_dump_broadcast_check_bssid();
             });
-            filters.modify_policy(queue, |w| {
+            self.words.modify_policy(queue, |w| {
                 w.clear_check_bssid()
                     .clear_dump_management_not_check_bssid();
             });
@@ -127,11 +124,11 @@ impl<P: Placement> Mac<P> {
             let Some(interface) = interface else {
                 continue;
             };
-            filters.modify_policy(queue, |w| {
+            self.words.modify_policy(queue, |w| {
                 w.clear_receive_management_not_check_bssid()
                     .clear_pass_beacon();
             });
-            bssids.modify_bssid_high(queue, |w| match interface {
+            self.words.modify_bssid_high(queue, |w| match interface {
                 Interface::AccessPoint => {
                     w.set_interface_is_soft_ap();
                 }
@@ -140,15 +137,15 @@ impl<P: Placement> Mac<P> {
                         .set_address_check_enable(AddressCheckEnable::Disabled);
                 }
             });
-            filters.modify_policy(queue, |w| {
+            self.words.modify_policy(queue, |w| {
                 w.clear_dump_management_not_check_bssid();
             });
-            bssids.modify_bssid_high(queue, |w| {
+            self.words.modify_bssid_high(queue, |w| {
                 w.set_address_check_enable(AddressCheckEnable::Disabled);
             });
             // The address leaves the receive policy, its octets stay: bit 16
             // cleared alone, the fourth argument zero.
-            self.interface_address
+            self.words
                 .modify_address_high(interface_index(interface), |w| {
                     w.set_rx_policy_enable(RxPolicyEnable::Disabled);
                 });
@@ -234,10 +231,10 @@ impl<P: Placement> Mac<P> {
     /// from, by the owner's word of 2026-12-27.
     fn end_bssid(&mut self, interface: Interface) {
         let bank = interface_index(interface);
-        let bssids = &mut self.bssid_policy;
+        let words = &mut self.words;
         let (bytes_0_3, high) = MacBssid::new([0; 6]).words();
-        bssids.store_bssid_low(bank, bssid_low::Whole { bytes_0_3 });
-        bssids.modify_bssid_high(bank, |w| {
+        words.store_bssid_low(bank, bssid_low::Whole { bytes_0_3 });
+        words.modify_bssid_high(bank, |w| {
             w.set_bssid_high(high);
         });
     }
@@ -292,20 +289,20 @@ impl<P: Placement> Mac<P> {
             Admission::Admitted => (AddressCheckEnable::Enabled, RxPolicyEnable::Enabled),
             Admission::Closed => (AddressCheckEnable::Disabled, RxPolicyEnable::Disabled),
         };
-        self.rx_filter.modify_policy(bank, |w| {
+        self.words.modify_policy(bank, |w| {
             w.assign_receive_management_not_check_bssid(unchecked)
                 .assign_pass_beacon(unchecked);
         });
-        self.bssid_policy.modify_bssid_high(bank, |w| {
+        self.words.modify_bssid_high(bank, |w| {
             w.assign_interface_is_soft_ap(interface == Interface::AccessPoint);
         });
-        self.rx_filter.modify_policy(bank, |w| {
+        self.words.modify_policy(bank, |w| {
             w.clear_dump_management_not_check_bssid();
         });
-        self.bssid_policy.modify_bssid_high(bank, |w| {
+        self.words.modify_bssid_high(bank, |w| {
             w.set_address_check_enable(address_check);
         });
-        self.interface_address.modify_address_high(bank, |w| {
+        self.words.modify_address_high(bank, |w| {
             w.set_rx_policy_enable(rx_policy);
         });
     }
@@ -318,10 +315,10 @@ impl<P: Placement> Mac<P> {
     fn check_station_unicast_bssid(&mut self, check: UnicastBssidCheck) {
         let station = interface_index(Interface::Station);
         let on = check == UnicastBssidCheck::On;
-        self.rx_filter.modify_policy(station, |w| {
+        self.words.modify_policy(station, |w| {
             w.assign_receive_unicast_check_bssid(on);
         });
-        self.rx_filter.modify_policy(station, |w| {
+        self.words.modify_policy(station, |w| {
             w.assign_dump_unicast_check_bssid(on);
         });
     }

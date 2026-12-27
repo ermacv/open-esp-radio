@@ -15,6 +15,7 @@ use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::registers::{
     dictionaries::HtChannelWidth,
     length_control::TxopListSelect,
@@ -40,7 +41,6 @@ use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiTxDmaDescriptor};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
 /// A frame's octets, without its FCS: as many as its buffer holds.
@@ -84,12 +84,7 @@ type Words<R> = oer_portable_machine_mmio::Block<Mac, R>;
 
 /// The MAC's transmit words, all eight queues'.
 struct Blocks {
-    common: wifi_mac::TxCommon<Mac>,
-    control: wifi_mac::TxQueueControl<Mac>,
-    completion: wifi_mac::TxCompletion<Mac>,
-    vector: wifi_mac::TxQueueVector<Mac>,
-    /// `QUEUE_CONTROL%s`.
-    suffix: wifi_mac::HeInitSuffix<Mac>,
+    words: wifi_mac::MacWords<Mac>,
     events: wifi_mac::InterruptEvents<Mac>,
 }
 
@@ -143,33 +138,21 @@ impl Blocks {
         // address with no reference to memory; what a descriptor's address
         // names is this module's own installation, which a stop or an end
         // takes back before it is written again.
-        let ((common, control, completion), (vector, suffix, events)) = unsafe {
+        let (words, events) = unsafe {
             oer_portable_machine_mmio::assume_owned::<(
-                (
-                    Words<wifi_mac::TxCommonWords>,
-                    Words<wifi_mac::TxQueueControlWords>,
-                    Words<wifi_mac::TxCompletionWords>,
-                ),
-                (
-                    Words<wifi_mac::TxQueueVectorWords>,
-                    Words<wifi_mac::HeInitSuffixWords>,
-                    Words<wifi_mac::InterruptEventsWords>,
-                ),
+                Words<wifi_mac::MacWordsWords>,
+                Words<wifi_mac::InterruptEventsWords>,
             )>()
         };
         Self {
-            common: wifi_mac::TxCommon::new(common),
-            control: wifi_mac::TxQueueControl::new(control),
-            completion: wifi_mac::TxCompletion::new(completion),
-            vector: wifi_mac::TxQueueVector::new(vector),
-            suffix: wifi_mac::HeInitSuffix::new(suffix),
+            words: wifi_mac::MacWords::new(words),
             events: wifi_mac::InterruptEvents::new(events),
         }
     }
 
     /// What the status and detail of `queue`'s completion say.
     fn status(&self, queue: Index<8>) -> Status {
-        let primary = self.completion.read_primary(bank(queue));
+        let primary = self.words.read_primary(bank(queue));
         let (status, detail) = (primary.status(), primary.detail());
         if status.get() == 0 && detail == 0 {
             Status::Sent
@@ -181,8 +164,8 @@ impl Blocks {
     /// The first of the three events that rose on `queue`: a completion,
     /// a collision, a timeout.
     fn risen(&self, queue: Index<8>) -> Risen {
-        let complete = self.common.read_complete_state();
-        let state = self.common.read_queue_state();
+        let complete = self.words.read_complete_state();
+        let state = self.words.read_queue_state();
         let (completion, collision, timeout) = match queue.get() {
             0 => (
                 complete.queue_0(),
@@ -240,52 +223,52 @@ impl Blocks {
     /// write as nothing.
     fn acknowledge(&mut self, queue: Index<8>) {
         use wifi_mac::AcknowledgeMacTxCompletionConsumed as Consumed;
-        let common = &mut self.common;
+        let words = &mut self.words;
         let completion = match queue.get() {
             0 => {
-                common.trigger_queue_state_clear_collision_queue_0();
-                common.trigger_queue_state_clear_timeout_queue_0();
+                words.trigger_queue_state_clear_collision_queue_0();
+                words.trigger_queue_state_clear_timeout_queue_0();
                 Consumed::Queue0
             }
             1 => {
-                common.trigger_queue_state_clear_collision_queue_1();
-                common.trigger_queue_state_clear_timeout_queue_1();
+                words.trigger_queue_state_clear_collision_queue_1();
+                words.trigger_queue_state_clear_timeout_queue_1();
                 Consumed::Queue1
             }
             2 => {
-                common.trigger_queue_state_clear_collision_queue_2();
-                common.trigger_queue_state_clear_timeout_queue_2();
+                words.trigger_queue_state_clear_collision_queue_2();
+                words.trigger_queue_state_clear_timeout_queue_2();
                 Consumed::Queue2
             }
             3 => {
-                common.trigger_queue_state_clear_collision_queue_3();
-                common.trigger_queue_state_clear_timeout_queue_3();
+                words.trigger_queue_state_clear_collision_queue_3();
+                words.trigger_queue_state_clear_timeout_queue_3();
                 Consumed::Queue3
             }
             4 => {
-                common.trigger_queue_state_clear_collision_queue_4();
-                common.trigger_queue_state_clear_timeout_queue_4();
+                words.trigger_queue_state_clear_collision_queue_4();
+                words.trigger_queue_state_clear_timeout_queue_4();
                 Consumed::Queue4
             }
             5 => {
-                common.trigger_queue_state_clear_collision_queue_5();
-                common.trigger_queue_state_clear_timeout_queue_5();
+                words.trigger_queue_state_clear_collision_queue_5();
+                words.trigger_queue_state_clear_timeout_queue_5();
                 Consumed::Queue5
             }
             6 => {
-                common.trigger_queue_state_clear_collision_queue_6();
-                common.trigger_queue_state_clear_timeout_queue_6();
+                words.trigger_queue_state_clear_collision_queue_6();
+                words.trigger_queue_state_clear_timeout_queue_6();
                 Consumed::Queue6
             }
             _ => {
-                common.trigger_queue_state_clear_collision_queue_7();
-                common.trigger_queue_state_clear_timeout_queue_7();
+                words.trigger_queue_state_clear_collision_queue_7();
+                words.trigger_queue_state_clear_timeout_queue_7();
                 Consumed::Queue7
             }
         };
-        let sampled = common.sample_acknowledge_mac_tx_completion();
-        common.acknowledge_acknowledge_mac_tx_completion(sampled, Some(completion));
-        common.order(Fence::All);
+        let sampled = words.sample_acknowledge_mac_tx_completion();
+        words.acknowledge_acknowledge_mac_tx_completion(sampled, Some(completion));
+        words.order(Fence::All);
     }
 
     /// The MAC's completion interrupt: whether it rose since the last call,
@@ -310,19 +293,19 @@ impl Blocks {
             Channel::Held => U32::constant::<3>(),
             Channel::Released => U32::constant::<0>(),
         };
-        self.common.modify_cca_control(|w| {
+        self.words.modify_cca_control(|w| {
             w.set_force(force);
         });
-        self.common.order(Fence::All);
+        self.words.order(Fence::All);
     }
 
     /// Take `queue`'s chain back after its completion: VALID and ENABLE
     /// cleared.
     fn disable(&mut self, queue: Index<8>) {
-        self.control.modify_control_n(bank(queue), |w| {
+        self.words.modify_control_n(bank(queue), |w| {
             w.clear_valid().clear_enable();
         });
-        self.control.order(Fence::All);
+        self.words.order(Fence::All);
     }
 
     /// Stop `queue`, whose frame did not complete, as the HAL's
@@ -333,8 +316,8 @@ impl Blocks {
         self.channel(Channel::Held);
         hold(Settle::new(MAC_TX_ABORT_SETTLE, counter));
         let at = bank(queue);
-        let valid = self.control.read_control_n(at).valid();
-        self.control.modify_control_n(at, |w| {
+        let valid = self.words.read_control_n(at).valid();
+        self.words.modify_control_n(at, |w| {
             w.clear_valid();
         });
         self.channel(Channel::Released);
@@ -354,11 +337,11 @@ impl Blocks {
     ) {
         let power = powers.at(RATE.power_entry());
         let at = bank(lane.queue);
-        let (control, vector) = (&mut self.control, &mut self.vector);
-        control.modify_config(at, |w| {
+        let words = &mut self.words;
+        words.modify_config(at, |w| {
             w.set_timeout(U32::constant::<{ LIFETIME_TU as u32 }>());
         });
-        control.modify_control_n(at, |w| {
+        words.modify_control_n(at, |w| {
             w.set_descriptor_address_low(head)
                 .set_bits_20_21_opaque(U32::constant::<2>())
                 .set_bit_22_opaque()
@@ -369,10 +352,10 @@ impl Blocks {
                 .clear_valid()
                 .clear_enable();
         });
-        control.modify_protection(at, |w| {
+        words.modify_protection(at, |w| {
             w.set_software_rts(SoftwareRts::None);
         });
-        vector.modify_plcp1(at, |w| {
+        words.modify_plcp1(at, |w| {
             w.set_legacy_signal(U32::constant::<PSDU>())
                 .set_rate(RATE.plcp_rate().bits())
                 .set_key_entry_index(U32::constant::<0>())
@@ -383,13 +366,13 @@ impl Blocks {
                 .set_cbw40(HtChannelWidth::Mhz20)
                 .set_high_control_31_30(U32::constant::<0>());
         });
-        self.suffix.modify_queue_control(at, |w| {
+        words.modify_queue_control(at, |w| {
             w.clear_trigger_based_enable();
         });
-        vector.modify_pti(at, |w| {
+        words.modify_pti(at, |w| {
             w.set_txop(Txop::None);
         });
-        vector.modify_length_control(at, |w| {
+        words.modify_length_control(at, |w| {
             w.clear_txrx_queue_antenna_last()
                 .clear_txrx_queue_antenna_value()
                 .set_txrx_queue_antenna_enable()
@@ -403,37 +386,37 @@ impl Blocks {
                 .set_txop_list_select(TxopListSelect::List0)
                 .set_bits_30_31_opaque(U32::constant::<0>());
         });
-        vector.modify_power(at, |w| {
+        words.modify_power(at, |w| {
             let (primary, alternate) = (power.primary.code(), power.alternate.code());
             w.set_data_primary(primary)
                 .set_data_alternate(0)
                 .set_rts_primary(primary)
                 .set_rts_alternate(alternate);
         });
-        control.modify_config(at, |w| {
+        words.modify_config(at, |w| {
             w.set_scheduler_priority(U32::constant::<1>());
         });
-        vector.modify_pti(at, |w| {
+        words.modify_pti(at, |w| {
             w.set_pti_0(U32::constant::<1>())
                 .set_pti_1(U32::constant::<1>())
                 .set_pti_2(U32::constant::<1>())
                 .set_pti_3(U32::constant::<1>())
                 .set_count(U32::constant::<1>());
         });
-        control.modify_config(at, |w| {
+        words.modify_config(at, |w| {
             w.set_aifsn(U32::field::<0>(u32::from(lane.aifsn.get())))
                 .set_contention_window(U32::field::<0>(u32::from(lane.backoff.get())))
                 .set_interface(MacInterface::Station);
         });
-        control.modify_protection(at, |w| {
+        words.modify_protection(at, |w| {
             w.set_software_cts(SoftwareCts::None)
                 .set_software_rts(SoftwareRts::None);
         });
-        control.order(Fence::All);
-        control.modify_control_n(at, |w| {
+        words.order(Fence::All);
+        words.modify_control_n(at, |w| {
             w.set_valid().set_enable();
         });
-        control.order(Fence::All);
+        words.order(Fence::All);
     }
 }
 
@@ -533,9 +516,9 @@ impl Frames {
         let psdu = self.installation.lay(buffer, room, TxMic::None, whole);
         room.publish(TxPublication::default());
         self.installation.link(buffer, None);
-        let queue = u32::try_from(running.lane.queue.get())
+        let queue = Index::new(running.lane.queue.get())
             .ok()
-            .and_then(MacTxQueueIndex::new);
+            .map(MacTxQueueIndex::of);
         match queue {
             Some(queue) => access.transmit().start_chain_tx(
                 queue,

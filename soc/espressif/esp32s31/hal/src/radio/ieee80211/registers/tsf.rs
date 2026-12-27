@@ -97,11 +97,10 @@ pub struct StaTbttLead(u16);
 impl StaTbttLead {
     /// `span` of the station's TSF, or none where it is longer than the word holds.
     pub const fn new(span: DomainDuration<StationTsf>) -> Option<Self> {
-        let micros = span.as_micros();
-        if micros > u16::MAX as u64 {
-            return None;
+        match span.as_micros().to_le_bytes() {
+            [low, high, 0, 0, 0, 0, 0, 0] => Some(Self(u16::from_le_bytes([low, high]))),
+            _ => None,
         }
-        Some(Self(micros as u16))
     }
 }
 
@@ -125,8 +124,11 @@ pub struct StaTbttSchedule {
 
 /// The halves of a 64-bit TSF, low word first.
 const fn tsf_words(at: StationTsfInstant) -> (u32, u32) {
-    let value = at.as_micros();
-    (value as u32, (value >> 32) as u32)
+    let [a, b, c, d, e, f, g, h] = at.as_micros().to_le_bytes();
+    (
+        u32::from_le_bytes([a, b, c, d]),
+        u32::from_le_bytes([e, f, g, h]),
+    )
 }
 
 impl<P: Placement> WifiPowerWords<P> {

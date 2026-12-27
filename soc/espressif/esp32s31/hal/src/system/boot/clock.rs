@@ -32,37 +32,32 @@ pub const XTAL: Hertz = Hertz::constant::<40_000_000>();
 /// ROM bootloader is running at 40 MHz" on a power-on reset) and
 /// [`XTAL`].
 pub const CPU_RATES: [Hertz; 1 + CpuProfile::ALL.len()] = const {
-    let mut rates = [XTAL; 1 + CpuProfile::ALL.len()];
-    let mut index = 0;
-    while index < CpuProfile::ALL.len() {
-        rates[index + 1] = CpuProfile::ALL[index].clock().rates.cpu;
-        index += 1;
-    }
-    rates
+    let [slow, fast] = CpuProfile::ALL;
+    [XTAL, slow.clock().rates.cpu, fast.clock().rates.cpu]
 };
 
 /// The slowest of [`CPU_RATES`].
 pub const SLOWEST_CPU: Hertz = const {
-    let mut slowest = CPU_RATES[0];
-    let mut index = 1;
-    while index < CPU_RATES.len() {
-        if CPU_RATES[index].get() < slowest.get() {
-            slowest = CPU_RATES[index];
+    let [mut slowest, ref rates @ ..] = CPU_RATES;
+    let mut left: &[Hertz] = rates;
+    while let [rate, rest @ ..] = left {
+        if rate.get() < slowest.get() {
+            slowest = *rate;
         }
-        index += 1;
+        left = rest;
     }
     slowest
 };
 
 /// The fastest of [`CPU_RATES`].
 pub const FASTEST_CPU: Hertz = const {
-    let mut fastest = CPU_RATES[0];
-    let mut index = 1;
-    while index < CPU_RATES.len() {
-        if CPU_RATES[index].get() > fastest.get() {
-            fastest = CPU_RATES[index];
+    let [mut fastest, ref rates @ ..] = CPU_RATES;
+    let mut left: &[Hertz] = rates;
+    while let [rate, rest @ ..] = left {
+        if rate.get() > fastest.get() {
+            fastest = *rate;
         }
-        index += 1;
+        left = rest;
     }
     fastest
 };

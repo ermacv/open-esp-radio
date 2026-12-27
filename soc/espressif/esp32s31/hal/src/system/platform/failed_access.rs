@@ -46,15 +46,15 @@ impl Refused {
     pub(super) fn read() -> Self {
         use oer_portable_machine_riscv::read_custom;
         Self {
-            mexstatus: read_custom::<{ number::MEXSTATUS }>() as u32,
+            mexstatus: super::word(read_custom::<{ number::MEXSTATUS }>()),
             loads: [
-                read_custom::<{ number::LDPC1 }>() as u32,
-                read_custom::<{ number::LDPC0 }>() as u32,
+                super::word(read_custom::<{ number::LDPC1 }>()),
+                super::word(read_custom::<{ number::LDPC0 }>()),
             ],
             stores: [
-                read_custom::<{ number::STPC2 }>() as u32,
-                read_custom::<{ number::STPC1 }>() as u32,
-                read_custom::<{ number::STPC0 }>() as u32,
+                super::word(read_custom::<{ number::STPC2 }>()),
+                super::word(read_custom::<{ number::STPC1 }>()),
+                super::word(read_custom::<{ number::STPC0 }>()),
             ],
         }
     }

@@ -99,7 +99,7 @@ fn a_length_is_never_zero() {
 
 /// An entry of the table, stored whole.
 fn entry(mac: &mut Registers<'_>, at: usize, octets: U32<14>, next: U32<7>) {
-    mac.he_init_suffix.store_he_scratch(
+    mac.words.store_he_scratch(
         Index::new(at).expect("an entry"),
         he_scratch::Whole {
             mpdu_length: octets,
@@ -141,15 +141,14 @@ fn a_chain_is_linked_about_its_queue_s_word_and_made_valid_last() {
             |mac| {
                 let control = Index::new(control).unwrap();
                 let kept = mac
-                    .he_init_suffix
+                    .words
                     .read_queue_control(control)
                     .qos_null_to_translated_bss();
-                mac.he_mu_edca_timer
-                    .modify_timer(Index::new(timer).unwrap(), |w| {
-                        w.set_enable();
-                    });
+                mac.words.modify_timer(Index::new(timer).unwrap(), |w| {
+                    w.set_enable();
+                });
                 entry(mac, first, octets[0], link(first + 1));
-                mac.he_init_suffix.store_queue_control(
+                mac.words.store_queue_control(
                     control,
                     queue_control::Whole {
                         low_cleared_by_tb_setup: U32::ZERO,
@@ -164,16 +163,16 @@ fn a_chain_is_linked_about_its_queue_s_word_and_made_valid_last() {
                 );
                 entry(mac, first + 1, octets[1], link(first + 2));
                 // The last one: the queue's tail before its entry.
-                mac.tx_queue_vector
+                mac.words
                     .modify_he_mpdu_length_tail(Index::new(bank).unwrap(), |w| {
                         w.set_link_index(link(first + 2));
                     });
                 entry(mac, first + 2, octets[2], he_scratch::NextLink::End.into());
-                let status = &mut mac.he_buffer_status;
-                status.modify_software_bsr(Index::new(timer).unwrap(), |w| {
-                    w.set_value(U32::constant::<0xa_bcde>());
-                });
-                status.modify_he_buffer_status_control(|w| {
+                mac.words
+                    .modify_software_bsr(Index::new(timer).unwrap(), |w| {
+                        w.set_value(U32::constant::<0xa_bcde>());
+                    });
+                mac.words.modify_he_buffer_status_control(|w| {
                     match timer {
                         0 => w.set_valid_0(),
                         1 => w.set_valid_1(),
@@ -216,7 +215,7 @@ fn a_queue_that_returned_is_no_answer() {
         same(
             |mac| mac.clear_he_trigger_based_queue(queue),
             |mac| {
-                mac.he_init_suffix
+                mac.words
                     .modify_queue_control(Index::new(control).unwrap(), |w| {
                         w.clear_trigger_based_enable();
                     });

@@ -23,7 +23,7 @@ A folder is what its code knows, so a package's role follows from its path
 role, and `every_package_has_the_role_its_path_says` fails on it. Two
 packages are not yet what their folder says (`ROLES_BESIDE_THE_PATH`, each
 with the task that ends it). A protocol's leaf says its part (`wire`,
-`cipher`, `model`, `runtime`, otherwise a core; `contracts/*` a contract, but
+`cipher`, `model`, `runtime`, under `testing/` `conformance` and `radios`, otherwise a core; `contracts/*` a contract, but
 for `contracts/lower-mac`, whose role `port` a backend fulfils). A contract holds what one
 side installs and the other programs, apart from the codecs and the cores: it takes
 `portable/` and no core. Two carry more, whose values they carry: the lower MAC's the
@@ -120,8 +120,8 @@ member's manifest:
   the edge plainly (`analysis/journal-run`, whose bus records a
   run onto the journal, and `tools/vendor/run`, which runs our procedure
   and the vendor's over the HAL's models);
-- outside the host tools (role `Tool`) and the test-support packages
-  (role `TestSupport`), a dependency's `test-support` feature is enabled
+- outside the host tools (role `Tool`), the test-support packages
+  (role `TestSupport`) and the radios of a test (`protocols/<protocol>/testing/radios`), a dependency's `test-support` feature is enabled
   only by a dev-dependency or by the package's own `test-support` feature:
   no normal or build dependency entry, inherited ones included, takes it,
   no other feature enables it, and no `default` contains `test-support`.

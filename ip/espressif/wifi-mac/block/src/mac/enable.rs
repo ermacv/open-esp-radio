@@ -22,10 +22,10 @@ impl<P: Placement> Mac<P> {
     /// function of the vendor's that does, and no function of its libraries
     /// calls it. BLOB_LIBPP_HAL_INIT_PREFIX for its start.
     pub(crate) fn hold(&mut self) {
-        self.core_enable.modify_core_enable_control(|w| {
+        self.words.modify_core_enable_control(|w| {
             w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
         });
-        self.core_enable.order(Fence::All);
+        self.words.order(Fence::All);
         self.request_stop_without_power_save();
     }
 
@@ -33,10 +33,10 @@ impl<P: Placement> Mac<P> {
     /// SOURCE: BLOB_LIBPP_HAL_ENABLE_MAC. Runtime orders this edge before
     /// BASE while MAC RX remains held until the later live-walker resume.
     pub(crate) fn open_core(&mut self) {
-        self.core_enable.modify_core_enable_control(|w| {
+        self.words.modify_core_enable_control(|w| {
             w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
         });
-        self.core_enable.order(Fence::All);
+        self.words.order(Fence::All);
     }
 }
 
