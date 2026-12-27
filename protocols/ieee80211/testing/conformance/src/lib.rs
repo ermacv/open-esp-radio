@@ -23,9 +23,6 @@ extern crate std;
 
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::task::Wake;
 use std::vec::Vec;
 
 use oer_portable_time_values::{Duration, Instant};
@@ -66,6 +63,12 @@ pub trait Harness<'id, L: Layout> {
 
     /// The port.
     fn port(&mut self) -> &mut Self::Port;
+    /// The waker of the task that polls the port from now on. Of two tasks the last alone counts.
+    fn task(&mut self) -> Waker;
+    /// Whether that task was asked to run again since this was asked last: by its waker, or by what
+    /// the port asks a level's task by. The request is the port's own code's: a harness that makes
+    /// one itself checks nothing.
+    fn asked_to_run(&mut self) -> bool;
     /// The channel a run starts on.
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel;
     /// The hardware passes a received MPDU: it lands on the ring. What of it a round is handed
@@ -202,45 +205,33 @@ fn cx() -> Context<'static> {
     Context::from_waker(Waker::noop())
 }
 
-/// Who polls the port and then waits: it counts the wakes that it had.
-struct Caller {
-    wakes: Arc<Wakes>,
-    waker: Waker,
-}
-
-struct Wakes(AtomicU32);
-
-impl Wake for Wakes {
-    fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::SeqCst);
-    }
-}
+/// The task that polls the port and then waits, a new one: what was asked of the last is not its.
+struct Caller(Waker);
 
 impl Caller {
-    fn new() -> Self {
-        let wakes = Arc::new(Wakes(AtomicU32::new(0)));
-        Self {
-            waker: Waker::from(Arc::clone(&wakes)),
-            wakes,
-        }
+    fn new<'id, H, L: Layout>(harness: &mut H) -> Self
+    where
+        H: Harness<'id, L>,
+    {
+        let task = harness.task();
+        let _earlier = harness.asked_to_run();
+        Self(task)
     }
 
     fn cx(&self) -> Context<'_> {
-        Context::from_waker(&self.waker)
+        Context::from_waker(&self.0)
     }
 
-    /// Whether it was woken since it was asked last.
-    fn woken(&self) -> bool {
-        self.wakes.0.swap(0, Ordering::SeqCst) > 0
-    }
-
-    /// The port's facts, of which nothing wakes the caller by itself.
+    /// The port's facts, whose poll alone does not ask the task to run again.
     fn facts<'id, H, L: Layout>(&self, harness: &mut H) -> Facts
     where
         H: Harness<'id, L>,
     {
         let facts = harness.port().poll_facts(&mut self.cx(), NOW);
-        assert!(!self.woken(), "a poll of the facts wakes nobody by itself");
+        assert!(
+            !harness.asked_to_run(),
+            "a poll of the facts asks for no other by itself"
+        );
         facts
     }
 }
@@ -252,16 +243,20 @@ const POLLS: usize = 16;
 const STEP: Duration = Duration::from_micros(1_000);
 
 /// The end of `what`, which began as `begun`: polled until it answers, [`POLLS`] times at most.
-/// Behind each "not yet" the caller is woken before it asks again.
-fn ends<T, E>(
+/// Behind each "not yet" the task is asked to run before it polls again.
+fn ends<'id, H, L: Layout, T, E>(
+    harness: &mut H,
     what: &str,
     mut begun: T,
-    mut poll: impl FnMut(T, &mut Context<'_>, Instant) -> Result<E, T>,
-) -> E {
-    let caller = Caller::new();
+    mut poll: impl FnMut(&mut H::Port, T, &mut Context<'_>, Instant) -> Result<E, T>,
+) -> E
+where
+    H: Harness<'id, L>,
+{
+    let caller = Caller::new(harness);
     let mut now = NOW;
     for _ in 0..POLLS {
-        match poll(begun, &mut caller.cx(), now) {
+        match poll(harness.port(), begun, &mut caller.cx(), now) {
             Ok(end) => return end,
             Err(again) => begun = again,
         }
@@ -269,8 +264,8 @@ fn ends<T, E>(
             .checked_add(STEP)
             .expect("a few steps from the first instant");
         assert!(
-            caller.woken(),
-            "{what} that answered \"not yet\" wakes before it goes on"
+            harness.asked_to_run(),
+            "{what} that answered \"not yet\" asks its task to run before it goes on"
         );
     }
     panic!("{what} ends within its bound");
@@ -281,12 +276,15 @@ fn stop_ends<'id, H, L: Layout>(harness: &mut H, stopping: Stopping<'id>) -> Sto
 where
     H: Harness<'id, L>,
 {
-    ends("a stop", stopping, |stopping, cx, now| {
-        match harness.port().poll_stop(stopping, cx, now) {
+    ends(
+        harness,
+        "a stop",
+        stopping,
+        |port, stopping, cx, now| match port.poll_stop(stopping, cx, now) {
             StopPoll::Stopped(stopped) => Ok(stopped),
             StopPoll::Pending(again) => Err(again),
-        }
-    })
+        },
+    )
 }
 
 /// The end of `starting`.
@@ -297,13 +295,16 @@ fn start_ends<'id, H, L: Layout>(
 where
     H: Harness<'id, L>,
 {
-    ends("a start", starting, |starting, cx, now| {
-        match harness.port().poll_start(starting, cx, now) {
+    ends(
+        harness,
+        "a start",
+        starting,
+        |port, starting, cx, now| match port.poll_start(starting, cx, now) {
             Ok(StartPoll::Running(running)) => Ok(Ok(running)),
             Ok(StartPoll::Pending(again)) => Err(again),
             Err(failed) => Ok(Err(failed)),
-        }
-    })
+        },
+    )
 }
 
 /// The end of `retuning`.
@@ -314,13 +315,16 @@ fn retune_ends<'id, H, L: Layout>(
 where
     H: Harness<'id, L>,
 {
-    ends("a move", retuning, |retuning, cx, now| {
-        match harness.port().poll_retune(retuning, cx, now) {
+    ends(
+        harness,
+        "a move",
+        retuning,
+        |port, retuning, cx, now| match port.poll_retune(retuning, cx, now) {
             Ok(RetunePoll::Running(running)) => Ok(Ok(running)),
             Ok(RetunePoll::Pending(again)) => Err(again),
             Err(failed) => Ok(Err(failed)),
-        }
-    })
+        },
+    )
 }
 
 /// A QoS Data header of 26 octets, from the DS: from the access point to the station.
@@ -1589,23 +1593,26 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
 /// **What rises wakes whoever polled last**: the caller that polled the quiet facts and waits is
 /// woken as a unit lands, as a chain ends, as a lent unit comes home and as each anomaly is
 /// seen, and the fact stands when it asks. A caller that polled before it is owed nothing.
-pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usize>(
+pub fn what_rises_asks_whoever_polled_last_to_run<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
 ) where
     H: Harness<'id, StationLayout<G, A>>,
 {
-    /// The facts are quiet, `event` comes, and the last of two callers is woken: the facts.
+    /// The facts are quiet, `event` comes, and the last of two callers is asked to run: the facts.
     fn told<'id, H, L: Layout>(harness: &mut H, what: &str, event: impl FnOnce(&mut H)) -> Facts
     where
         H: Harness<'id, L>,
     {
-        let (earlier, last) = (Caller::new(), Caller::new());
-        for caller in [&earlier, &last] {
-            assert!(caller.facts(harness).is_empty(), "nothing before {what}");
-        }
+        let earlier = Caller::new(harness);
+        assert!(earlier.facts(harness).is_empty(), "nothing before {what}");
+        let last = Caller::new(harness);
+        assert!(last.facts(harness).is_empty(), "nothing before {what}");
         event(harness);
-        assert!(last.woken(), "{what} wakes whoever polled last");
+        assert!(
+            harness.asked_to_run(),
+            "{what} asks whoever polled last to run"
+        );
         last.facts(harness)
     }
     for anomaly in harness.anomalies() {
@@ -1642,7 +1649,7 @@ pub fn what_rises_wakes_whoever_polled_last<'id, H, const G: usize, const A: usi
 /// **A start, a move and a stop wake before they go on**: each answers "not yet" while the
 /// hardware holds it, however often it is asked, and wakes nobody meanwhile; as the hardware
 /// ends, whoever polled is woken, and the next poll goes on.
-pub fn a_start_a_move_and_a_stop_wake_before_they_go_on<'id, H, const G: usize, const A: usize>(
+pub fn a_start_a_move_and_a_stop_ask_before_they_go_on<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
 ) where
@@ -1658,14 +1665,17 @@ pub fn a_start_a_move_and_a_stop_wake_before_they_go_on<'id, H, const G: usize, 
     where
         H: Harness<'id, L>,
     {
-        let caller = Caller::new();
+        let caller = Caller::new(harness);
         for _ in 0..2 {
             begun = poll(harness, begun, &mut caller.cx())
                 .unwrap_or_else(|| panic!("{what} waits for the hardware"));
-            assert!(!caller.woken(), "{what} wakes nobody while it is held");
+            assert!(
+                !harness.asked_to_run(),
+                "{what} asks nobody while it is held"
+            );
         }
         harness.release_life();
-        assert!(caller.woken(), "{what} wakes as it may go on");
+        assert!(harness.asked_to_run(), "{what} asks as it may go on");
         begun
     }
     let channel = harness.channel();
