@@ -42,9 +42,10 @@ pub use socket::{
     RestingLanes, RestingLendingLanes, Sent, Socket, SocketClosed, SocketLanes,
 };
 pub use streams::{
-    Acknowledged, Client, Connection, Kept, Listen, Listens, NoListener, NoSeats, NotListening,
-    NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, SeatStorage, Seating, Seats, Server,
-    ServiceGone, Share, Text, Unsendable, Waiting, Writer,
+    Acknowledged, Birth, Born, BornSeats, Client, Connection, Datagrams, Kept, Listen, Listens,
+    NoListener, NoSeats, NotListening, NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat,
+    SeatStorage, Seating, Seats, Server, ServiceGone, Share, Text, Unsendable, Waiting, Writer,
+    born,
 };
 pub use watch::{ConfigurationWatch, Watch};
 

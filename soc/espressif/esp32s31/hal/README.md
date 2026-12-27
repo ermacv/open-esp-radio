@@ -52,7 +52,7 @@ BTBB membership and no Bluetooth low-power timer clock.
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
 ([layer tests](../../../../tools/test/layers/README.md)): the boot policy and waits in
-`system::boot`, and the entropy read gap in
+`system::boot`, and the entropy read gap and the looks behind a new start in
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
@@ -205,10 +205,11 @@ radio off would run with them on. The vendor's start never writes the first and
 switches the other two on. The step follows the bootstrap's last use of the analog
 bus, whose clock's map is empty under that code.
 
-`boot::Soc` owns the core-control, access-filter and TRNG parts and implements
-`drivers::{cores,access_control,entropy}` ports. The family SoC-init driver
+`boot::Soc` owns the core-control and access-filter parts and the generator of random
+numbers and implements `drivers::{cores,access_control,soc}` ports. The family SoC-init driver
 keeps containment → APM filters → TRNG and its single initial deadline check.
-The chip profile supplies TRNG noise selectors and health-test settings.
+`peripherals::entropy` has the generator, its one set-up (`PROFILE`) and the program's owner,
+which stops it at a failed health test and starts it again at the next draw.
 `drivers::cores` also owns runtime status, park/run/stall confirmation and
 fatal peer-stop/reset preparation. HAL `cores` retains the affine owner,
 CAS election, the seal of a `ClaimCell`, masked fatal proof and final system-reset

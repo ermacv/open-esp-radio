@@ -49,7 +49,6 @@ use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::both::ACCESS_POINT;
 use crate::network::{Air, OWN};
 use crate::stand::{Act, Level, Pace, PortOn, Radio, RadioSide, Stands, UNITS, WINDOW, port_on};
 
@@ -125,13 +124,13 @@ impl NetworkWake for Nobody {
 const BURST: u8 = 4;
 const APART: Duration = Duration::from_millis(10);
 
-/// A network that takes nothing, and that has a few bursts of best-effort data for its first peer behind the
-/// link.
+/// A network that takes nothing, and that has a few bursts of best-effort data for the peer that was linked last.
 pub struct Talks<const PEERS: usize> {
     pub now: Instant,
     /// The bursts that are left.
     left: u8,
-    linked: Option<(Peer<PEERS>, Instant)>,
+    /// Whom it is for, at which address, and when the next one comes.
+    linked: Option<(Peer<PEERS>, Eui48, Instant)>,
     /// The frames of the last burst that no buffer was lent for.
     waits: u8,
     lent: VecDeque<Grant<ModelRoom, PEERS, MSDU>>,
@@ -150,7 +149,7 @@ impl<const PEERS: usize> Talks<PEERS> {
 
     /// When its next burst comes.
     pub fn deadline(&self) -> Option<Instant> {
-        let (_, next) = self.linked.filter(|_| self.left != 0)?;
+        let (_, _, next) = self.linked.filter(|_| self.left != 0)?;
         Some(next)
     }
 }
@@ -167,15 +166,18 @@ impl<const PEERS: usize> Receives<ModelLent, PEERS> for Talks<PEERS> {
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
     const BUFFERS: usize = usize::MAX;
 
-    fn linked(&mut self, peer: Peer<PEERS>, _: Eui48, _: Duration) {
-        self.linked = Some((peer, self.now.saturating_add(APART)));
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
+        // Nothing of it is for an access point's group.
+        if IndividualAddress::new(station).is_some() {
+            self.linked = Some((peer, station, self.now.saturating_add(APART)));
+        }
     }
     fn left(&mut self, _: Peer<PEERS>) {
         (self.linked, self.waits) = (None, 0);
     }
     fn raised(&mut self) -> QueueSet<PEERS> {
         let mut raised = QueueSet::EMPTY;
-        let Some((peer, next)) = &mut self.linked else {
+        let Some((peer, _, next)) = &mut self.linked else {
             return raised;
         };
         if self.left != 0 && *next <= self.now {
@@ -195,7 +197,8 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
             return Some(grant.unused());
         };
         self.waits = left;
-        let header = [&ACCESS_POINT[..], &OWN, &[0x08, 0x00]].concat();
+        let to = self.linked.map_or([0xff; 6], |(_, to, _)| to.octets());
+        let header = [&to[..], &OWN, &[0x08, 0x00]].concat();
         grant.frame()[..header.len()].copy_from_slice(&header);
         let more = if left == 0 { More::No } else { More::Yes };
         Some(grant.written(Length::constant::<40>(), more))

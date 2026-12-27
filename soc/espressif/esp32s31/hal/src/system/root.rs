@@ -50,7 +50,7 @@ use oer_ip_espressif_wifi_mac_block::receive::Limits;
 use crate::{
     peripherals::{
         efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
-        entropy::EntropyRegisters,
+        entropy::{EntropyRegisters, Generator},
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts, WakeLine},
         system_timer::{self, BootstrapTimer, SystemTimer},
@@ -258,8 +258,7 @@ impl Root {
                 lp_apm_filter,
                 hp_apm_filter,
                 hp_mem_apm_filter,
-                trng_init,
-                lp_periclkrst_rng_init,
+                Generator::new(trng_init, lp_periclkrst_rng_init),
                 CoreControlRegisters::new(core_control),
             ),
             radio_power: crate::system::boot::RadioPower::new(radio_phy.pmu_radio),
@@ -420,9 +419,7 @@ impl Root {
             lp_apm_filter: _,
             hp_apm_filter: _,
             hp_mem_apm_filter: _,
-            // The random number generator's set-up: the bootstrap started its noise
-            // source and its health tests, which `entropy` reads.
-            trng_init: _,
+            trng_init,
             lp_periclkrst_rng_init,
             // The system timer's clock, which the bootstrap opened: the runtime's time
             // counts by it.
@@ -536,8 +533,8 @@ impl Root {
                 ),
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
-                efuse: AddressFuseRegisters::new(efuse.efuse),
-                entropy: EntropyRegisters::new(entropy, lp_periclkrst_rng_init),
+        efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
+        entropy::{EntropyRegisters, Generator},
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 core_voltage: CoreVoltageParts::new(core_voltage),
                 reset_cause: ResetCauseRegisters::new(reset_cause.lp_aon_reset_cause),

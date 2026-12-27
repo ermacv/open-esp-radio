@@ -6,7 +6,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     LayingBlock, ManagementTxPlan, ReceivePort, Seal, Single, TxContender,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
@@ -16,9 +16,9 @@ use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::keys::KeyIs;
-use super::part::{Asked, Data, Part, empty};
+use super::part::{Data, Part, SaysHow, empty};
 use super::station::{FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold, LiesFor};
+use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold, LiesFor, Query, Question};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
 use crate::own::{
@@ -199,13 +199,17 @@ where
         peer.index().entry(&self.keys).is() == KeyIs::Writing
     }
 
-    /// The controller asks `peer` for an agreement: the TID empties as the request may go
-    /// ([`Self::empties`]).
-    pub(super) fn ask(&mut self, peer: PeerOf<I, COUNT>, ask: AgreementAsk) {
-        self.asked = match self.plane.linked(peer) {
-            Some(linked) if linked.link.ends.peer_qos() == PeerQos::Qos => Asked::Waits(peer, ask),
-            Some(_) | None => Asked::Ended(Fate::Unsent),
+    /// The controller has `question` for `peer`. Without a link there is nobody to ask, and no agreement is
+    /// asked of a peer that numbers no TID by itself.
+    pub(super) fn asks(&mut self, peer: PeerOf<I, COUNT>, question: Question, how: SaysHow) {
+        let qos = self.plane.link_of(peer).map(|link| link.ends.peer_qos());
+        let next = match (question, qos) {
+            (Question::Agreement(_), Some(PeerQos::NonQos)) => Query::Ended(Fate::Unsent),
+            (Question::Agreement(_) | Question::Association(_) | Question::Ends(_), _) => {
+                Query::Waits(question, how)
+            }
         };
+        self.query_is(peer, next);
     }
 
     /// The negotiation of `tid` with `peer` ended as `agreed` says, or its agreement: the TID rests
@@ -247,8 +251,8 @@ where
             }
         }
         // The request has not been written: nobody hears it.
-        if matches!(self.asked, Asked::Waits(whom, ask) if whom == peer && ask.tid == tid) {
-            self.asked = Asked::Ended(Fate::Unsent);
+        if matches!(self.query(peer), Query::Waits(Question::Agreement(ask), _) if ask.tid == tid) {
+            self.query_is(peer, Query::Ended(Fate::Unsent));
         }
     }
 }

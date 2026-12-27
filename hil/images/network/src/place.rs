@@ -6,13 +6,13 @@ use bytemuck::Zeroable;
 use oer::network::Eui48;
 use oer::network::core::{
     BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
-    Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, Secret, TcpTerms, claim_with_tcp,
+    Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, Secret, TcpTerms,
 };
 use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
-    Counters, Counting, Counts, CountsReader, Kept, Listen, MemoryPolicy, Opening, Plan,
-    ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes, StopLane,
-    Waiting,
+    Birth, Born, Counters, Counting, Counts, CountsReader, Datagrams, Listen, MemoryPolicy,
+    Opening, Plan, ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes,
+    StopLane, Waiting, born,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -69,17 +69,24 @@ const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration:
     Err(_) => panic!("an acknowledgement waits for less than half a second"),
 };
 
-const LISTEN: Listen = Listen {
-    port: ECHO,
-    waiting: 1,
-    options: ConnectionOptions {
+/// The echoes' two ports, which the network has open from its birth.
+impl Birth<1> for Shares {
+    const LISTEN: Listen = Listen {
+        port: ECHO,
+        waiting: 1,
+        options: ConnectionOptions {
+            dscp: BEST_EFFORT,
+            coalesce: Coalesce::Never,
+            user_timeout: Duration::from_secs(60),
+            closed_window: ClosedWindow::Forever,
+            keep_alive: KeepAlive::Never,
+        },
+    };
+    const SOCKET: Datagrams = Datagrams {
+        port: ECHO,
         dscp: BEST_EFFORT,
-        coalesce: Coalesce::Never,
-        user_timeout: Duration::from_secs(60),
-        closed_window: ClosedWindow::Forever,
-        keep_alive: KeepAlive::Never,
-    },
-};
+    };
+}
 
 type Table<B> = Connections<'static, 'static, B, SIZE>;
 type Storage<B> =
@@ -141,44 +148,36 @@ pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 's
     pub ends: Ends<B>,
 }
 
-/// A call of the setup was refused. Every number of the network's is compared when
-/// it is built; what is left is the order of the calls, which every run shows alike.
-/// Without its network an image has nothing to do, so its start is refused by this.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NotPlaced {
-    /// The streams' port.
-    Listen,
-    /// The datagrams' port.
-    Bind,
-}
-
 /// What the DHCP client's transaction numbers and the first sequence numbers
 /// begin from. A constant: this wire has one host, which is no stranger.
 pub const SEED: u64 = 0x0724_0862;
 
 /// Make the network of `right` in `places`: its service, for its task, and its
 /// users' ends. Its port is lent to its run. It leases its address by DHCP, asking from `seed` on.
-///
-/// # Errors
-/// [`NotPlaced`].
+/// Every number of it is compared as this builds, so nothing of it is refused.
 pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: ReadingClock>(
     right: NetworkClaim<B>,
     places: &'static mut Places<B, P, C>,
     clock: C,
     seed: u64,
-) -> Result<Made<B, P, C>, NotPlaced> {
+) -> Made<B, P, C> {
     let table = ConnectionStorage::place(&mut places.table);
     let secret = Secret::new([seed, !seed]);
-    let ((pool, brand), (tcp, holds)) =
-        claim_with_tcp(right, &mut places.blocks, table, TERMS, secret);
-    let (kept, pool) = Kept::<_, Shares, 1>::of(pool, holds);
+    let Born {
+        brand,
+        pool,
+        tcp,
+        seats,
+    }: Born<'_, '_, _, Shares, SIZE, POOL, 1> =
+        born(right, &mut places.blocks, table, TERMS, secret);
     let interface = Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);
     reader.switch(Counting::On);
-    let (seats, [seat]) = Seats::open(kept, SeatStorage::place(&mut places.seats));
-    let service = Service::place(
+    let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
+    let lanes = SocketLanes::place(&mut places.lanes);
+    let (service, udp) = Service::place_with::<Shares, 1>(
         &mut places.service,
         Opening {
             brand,
@@ -191,18 +190,13 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: Rea
             diagnostics: counts,
             seats,
         },
+        Group::shared(),
+        lanes,
     );
-    let [tcp] = service
-        .listen(LISTEN, [seat])
-        .map_err(|_| NotPlaced::Listen)?;
-    let lanes = SocketLanes::place(&mut places.lanes);
-    let udp = service
-        .bind(ECHO, BEST_EFFORT, Group::shared(), lanes)
-        .map_err(|_| NotPlaced::Bind)?;
     let ends = Ends {
         udp,
-        tcp,
+        tcp: server,
         counts: reader,
     };
-    Ok(Made { service, ends })
+    Made { service, ends }
 }

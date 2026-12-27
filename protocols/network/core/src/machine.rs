@@ -541,6 +541,42 @@ pub struct SocketId<B> {
     brand: Tag<B>,
 }
 
+/// A socket that a core is made with ([`CoreBrand::socket`]).
+#[derive(Debug)]
+pub struct FirstSocket<B> {
+    serial: Serial,
+    port: u16,
+    dscp: Dscp,
+    group: Group<B>,
+}
+
+impl<B> CoreBrand<B> {
+    /// The socket that this brand's core will be made with, whose datagrams carry `dscp` and whose
+    /// received ones count toward `group`. It is open once the core is made with it
+    /// ([`NetworkOwner::with_first`](crate::NetworkOwner::with_first)); without, its handle is
+    /// stale.
+    pub const fn socket(
+        &mut self,
+        port: u16,
+        dscp: Dscp,
+        group: Group<B>,
+    ) -> (FirstSocket<B>, SocketId<B>) {
+        let serial = self.serial.next();
+        let first = FirstSocket {
+            serial,
+            port,
+            dscp,
+            group,
+        };
+        let id = SocketId {
+            index: Index::<1>::FIRST.erased(),
+            serial,
+            brand: PhantomData,
+        };
+        (first, id)
+    }
+}
+
 /// Whose work or datagram it is among a core's: a socket's or a connection's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Flow(FlowOf);
@@ -1190,6 +1226,29 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
         }
     }
 
+    /// The one that a core is made with, open.
+    const fn born(
+        FirstSocket {
+            serial,
+            port,
+            dscp,
+            group,
+        }: FirstSocket<B>,
+    ) -> Self {
+        Self {
+            serial: Opening::Last(serial),
+            opened: Opened::Open {
+                port,
+                mode: Mode::Copy,
+                prepared: None,
+            },
+            dscp,
+            group,
+            places: Places::new(),
+            received: heapless::Deque::new(),
+        }
+    }
+
     /// As a new one's: nobody has it, and nothing of its last holder is in it.
     fn begins(&mut self) {
         self.serial = Opening::Never;
@@ -1344,6 +1403,32 @@ impl<
     /// starts at the first link up.
     #[inline(always)]
     pub fn with_tcp(brand: CoreBrand<B>, interface: Interface<S>, tcp: X) -> Self {
+        Self::made(brand, interface, tcp, None)
+    }
+
+    /// [`Self::with_tcp`], with a socket that is open from here on.
+    #[inline(always)]
+    pub(crate) fn with_first(
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+        tcp: X,
+        first: FirstSocket<B>,
+    ) -> Self {
+        const {
+            if SOCKETS == 0 {
+                panic!("a core that is made with a socket has a place for it");
+            }
+        };
+        Self::made(brand, interface, tcp, Some(first))
+    }
+
+    #[inline(always)]
+    fn made(
+        brand: CoreBrand<B>,
+        interface: Interface<S>,
+        tcp: X,
+        first: Option<FirstSocket<B>>,
+    ) -> Self {
         const { Self::FITS };
         let Interface {
             station,
@@ -1360,13 +1445,14 @@ impl<
                 Address::Dhcp(Client::new(station.hardware, station.mtu, seed))
             }
         };
+        let mut first = first.into_iter();
         // What `begins` leaves, part for part, which a test holds. It is no call of it: a core that
         // was called once is built on the stack and moved into its place.
         Self {
             station,
             neighbors: Neighbors::new(),
             replies: heapless::Vec::new(),
-            sockets: core::array::from_fn(|_| Socket::new()),
+            sockets: core::array::from_fn(|_| first.next().map_or_else(Socket::new, Socket::born)),
             cursor: 0,
             identification: 0,
             #[cfg(test)]

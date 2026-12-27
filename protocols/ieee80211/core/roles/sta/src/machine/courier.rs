@@ -315,9 +315,14 @@ impl<T: StaTypes, K> Courier<T, K> {
     }
 
     /// Ask the access point for the agreement `asked`; `None` while an ask is on its way.
-    pub(super) fn ask(&mut self, whose: LinkEpoch, asked: AgreementAsk) -> Option<Command<T, K>> {
+    pub(super) fn ask(
+        &mut self,
+        whose: LinkEpoch,
+        asked: AgreementAsk,
+        how: SaysHow,
+    ) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.ask.take(whose)?;
-        Some(StationCommand::Ask(ticket, asked))
+        Some(StationCommand::Ask(ticket, asked, how))
     }
 
     /// Tell the engine what `tid` has; `None` while such a word is on its way.

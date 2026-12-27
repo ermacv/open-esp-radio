@@ -174,6 +174,11 @@ impl Protection {
         }
     }
 
+    /// Whether the client is being asked whether it is there.
+    pub const fn runs(&self) -> bool {
+        matches!(self.query, Query::Running { .. })
+    }
+
     /// Whether the engine is asked when a frame of it was last verified.
     pub const fn asks_last_heard(&self) -> bool {
         matches!(self.query, Query::Unheard(_))

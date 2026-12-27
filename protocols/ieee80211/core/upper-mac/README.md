@@ -70,7 +70,7 @@ The crate uses the canonical strict lint block.
 | --- | --- |
 | the association begins (`associate`) | every TID is open, or closed where it admits no agreement |
 | the engine says that TIDs want one (`wants`) | the first of them is negotiated. The others say it again behind that |
-| the request's end (`asked`) | delivered: the answer is waited for by the policy's time. Unanswered: it costs an attempt. Not sent: it costs none. The next is due after the policy's interval |
+| the request's end (`asked`) | delivered: the answer is waited for by the policy's time. Unanswered: it costs an attempt. The next is due after the policy's interval. Not sent: the TID is open as before, and the engine says again that it wants one |
 | no answer (`tick`) | it costs an attempt, and the last closes the TID until the next association |
 | the peer's ADDBA Response (`heard`) | its window and no more than ours, a refusal that closes the TID, or a grant that cannot be used, which closes it and owes a DELBA |
 | the peer's DELBA as the recipient | the TID is open again; one of the TID that is negotiated is of an agreement before, and changes nothing |

@@ -234,16 +234,18 @@ fn attempts_without_an_answer_close_the_tid() {
     asked(&mut tx, UP0, at(300));
 }
 
-/// One that did not go asked nobody: it costs no attempt, however often.
+/// One that did not go asked nobody: its TID is open as before, however often, and the engine says again
+/// that it wants one, as soon as the peer can be asked.
 #[test]
 fn a_request_that_did_not_go_costs_no_attempt() {
     let mut tx = admitted(&POLICY);
-    tx.wants(of(&[UP0]), at(0));
     for turn in 0..5 {
-        let now = at(turn * 10);
-        assert!(tx.asks(now).is_some(), "{turn}");
-        tx.asked(RequestEnd::NotSent, now);
+        tx.wants(of(&[UP0]), at(turn));
+        assert!(tx.asks(at(turn)).is_some(), "{turn}");
+        tx.asked(RequestEnd::NotSent, at(turn));
         assert_eq!(told(&mut tx), [(UP0, Agreed::Nothing)]);
+        assert_eq!((tx.owes_at(), tx.deadline()), (None, None));
+        assert_eq!(tx.watch(), Some(of(&WmmUserPriority::ALL)));
     }
 }
 

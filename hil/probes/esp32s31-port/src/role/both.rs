@@ -119,7 +119,11 @@ pub(crate) fn numbered(at: u8) -> Result<Peer<PEERS>, Refusal> {
     }
 }
 
-pub(crate) fn join(on: On<'_, '_, '_, '_, '_>, join: &Join, own: [u8; 6]) -> Result<Rest, Refusal> {
+pub(crate) fn join(
+    on: On<'_, '_, '_, '_, '_>,
+    join: &Join,
+    own: IndividualAddress,
+) -> Result<Rest, Refusal> {
     match join.at.checked_sub(1) {
         None => as_station::join(on, join, own),
         Some(at) => as_access_point::join(on, &Join { at, ..*join }, own),

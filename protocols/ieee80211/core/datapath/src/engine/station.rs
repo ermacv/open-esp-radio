@@ -36,11 +36,11 @@ use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use super::access_point::AccessPointTickets;
 use super::keys::{EmptyKeyRoom, KeyRoom, erased};
-use super::part::{Asked, Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
+use super::part::{Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
 use super::radio::FrameGoes;
 use super::{
-    Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Parts, PeerPlace, ReceiveRule,
-    Rest, Silence, StationLink, Surrounds, Turn, withdraw_own,
+    Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Parts, PeerPlace, Query,
+    Question, ReceiveRule, Rest, Silence, StationLink, Surrounds, Turn, withdraw_own,
 };
 use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
@@ -475,8 +475,9 @@ station_commands! {
         /// the places of its keys.
         Frame (end: FrameEnd, block: B, rooms: EmptyRooms);
     /// Ask the access point for an agreement. The TID is sent nothing from the moment on at which the
-    /// request may go until its [`Self::Agreement`].
-    Ask ask (asked: AgreementAsk) ->
+    /// request may go until its [`Self::Agreement`]; one that ended before it was written rested for
+    /// nothing.
+    Ask ask (asked: AgreementAsk, how: SaysHow) ->
         /// The request came to this.
         Asked (end: FrameEnd);
     /// The negotiation of the TID ended so, or its agreement: its data goes on. It is said at every
@@ -956,8 +957,8 @@ where
                 Some(_) | None => station.says = Says::Ended(Fate::Unsent),
             }
         }
-        StationCommand::Ask(ticket, ask) => {
-            part(&mut engine.parts).ask(PeerOf::ACCESS_POINT, ask);
+        StationCommand::Ask(ticket, ask, how) => {
+            part(&mut engine.parts).asks(PeerOf::ACCESS_POINT, Question::Agreement(ask), how);
             engine.parts.lane().ask = Place::Taken(ticket);
         }
         StationCommand::Agreement(ticket, tid, agreed) => {
@@ -1446,9 +1447,9 @@ pub(super) fn station_ends<
 ) {
     const STOPPED: FrameEnd = FrameEnd::NotSent(Unsent::Stopped);
     let sent = station.given.at(LINE.widen()).ended();
-    let asked = match station.asked {
-        Asked::Ended(fate) => fate.into(),
-        Asked::Nothing | Asked::Waits(..) | Asked::Written(..) => STOPPED,
+    let asked = match station.query(PeerOf::ACCESS_POINT) {
+        Query::Ended(fate) => fate.into(),
+        Query::Nothing | Query::Waits(..) | Query::Written(..) => STOPPED,
     };
     let said = match station.says {
         Says::Ended(fate) => fate.into(),
@@ -1528,10 +1529,7 @@ where
         + HasLane<T, P::Block, P::Caps>,
 {
     let station = part(&mut engine.parts);
-    let asked = match station.asked {
-        Asked::Ended(fate) => Some(fate),
-        Asked::Nothing | Asked::Waits(..) | Asked::Written(..) => None,
-    };
+    let asked = station.question_end(PeerOf::ACCESS_POINT, engine.data);
     let said = match station.says {
         Says::Ended(fate) => Some(fate),
         Says::Nothing | Says::Yet(..) | Says::Written => None,
@@ -1578,11 +1576,11 @@ where
     if unlinked && let Some(ticket) = lane.unlink.give() {
         return Some(StationEnd::Unlinked(ticket));
     }
-    if let Some(fate) = asked
+    if let Some(end) = asked
         && let Some(ticket) = lane.ask.give()
     {
-        part(&mut engine.parts).asked = Asked::Nothing;
-        return Some(StationEnd::Asked(ticket, fate.into()));
+        part(&mut engine.parts).query_is(PeerOf::ACCESS_POINT, Query::Nothing);
+        return Some(StationEnd::Asked(ticket, end));
     }
     if let Some(fate) = said
         && let Some(ticket) = lane.is.give()

@@ -8,7 +8,7 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_family_boot::{
     BootFailure,
-    drivers::{access_control, cores, entropy},
+    drivers::{entropy, soc},
     flash::{FlashStart, FlashTiming},
     mmu,
     wait::{Boot, BootBudget, BootDeadline, BootWait},
@@ -24,7 +24,7 @@ pub trait BootProfile: Sized {
     type Early: EarlyFrames;
     type Timer;
     type Monotonic: Clock<Boot>;
-    type Soc: cores::Registers + access_control::Registers + entropy::Registers;
+    type Soc: soc::Registers;
     /// The words of the radio's power, which a reset may keep.
     type RadioPower;
     type Brownout;
@@ -88,10 +88,7 @@ pub trait BootProfile: Sized {
     /// How long that core may still write once [`hold_lp_core`](Self::hold_lp_core)
     /// asked for its sleep.
     const LP_CORE_SLEEP: BootWait;
-    const ENTROPY: entropy::Profile<
-        <Self::Soc as entropy::Registers>::Noise,
-        <Self::Soc as entropy::Registers>::Cutoff,
-    >;
+    const ENTROPY: entropy::ProfileOf<<Self::Soc as soc::Registers>::Generator>;
     /// The chip's root, for the image's rights from their beginning.
     fn claim(rights: Rights<Program>) -> Self::Root;
     fn split(root: Self::Root) -> Owners<Self>;

@@ -93,7 +93,7 @@ its own: every instant and every arena is its caller's. It holds today:
 - `own`: the frames that are no data of the network's, the engine's own and the controller's (**What
   the engine writes itself** and **What a controller commands**, below): the line of each writer
   (`own::line`), their publication and their end;
-- `engine::access_point`: what an access point's controller commands, by three lanes
+- `engine::access_point`: what an access point's controller commands, by four lanes
   (`AccessPointCommanded`), and `engine::given`, what the controllers of both roles do with a peer;
 - `engine::station`: what a station's controller commands (`StationCommand`), taken by
   `Engine::command`, and each command's end (`StationEnd`), given by `Engine::ended`;
@@ -960,15 +960,19 @@ from then on it has one end, which brings the ticket back.
 - EAPOL that went between a Request and its answer is behind the window that the answer opens: the
   peer is owed a BlockAckReq past it.
 
-**An access point's controller commands by three lanes** (`engine::access_point`,
+**An access point's controller commands by four lanes** (`engine::access_point`,
 `AccessPointCommanded`), since it has many clients. A command is taken and ends as a station's.
 
 | Lane | Its tickets | Commands |
 |---|---|---|
 | the BSS's | one of its start, one of its stop, one of its protection, one of its switch, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
-| the clients' | one a client | `Link`, held; `Release`; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
-| the questions' | one a client | an SA Query Request, whose end is what the Request came to |
+| the clients' | one a client | `Link`, held; `Release`; `Agreement`, as a station's; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
+| the questions' | one a client | a `Question`, whose end is what its frame came to: an SA Query Request, the ADDBA Request that a station's `Ask` is, or the DELBA that ends an agreement of ours |
+| the watches' | one a client | the `Watch` of a station, of this client's TIDs |
 
+- **A question waits for a client that sleeps** until its time. An SA Query Request and a DELBA are said by the
+  beacon and brought by a poll. An ADDBA Request serves nobody that sleeps: it waits for the waking, and until then
+  its TID's data goes, by polls too.
 - **A frame has a place, and not its client**: the controller has as many tickets of frames as blocks,
   so two clients' frames lie beside each other, and each ends by its own fate and its own time. One
   that is over behind another in the interface's list is given up there, as behind data.
@@ -984,7 +988,7 @@ from then on it has one end, which brings the ticket back.
   group's key crosses in a place of its own, which the start's end brings back erased.
 - **The group's frames go behind the beacon that announced them**, once the beacon went, before any
   frame of a client.
-- The stop's end is told behind every end of the three lanes. No other order holds between two lanes.
+- The stop's end is told behind every end of the four lanes. No other order holds between two lanes.
 
 **A frame waits behind its own peer's of its own TID alone.** So:
 

@@ -24,27 +24,32 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Width};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientReading, Done, FrameEnd, LastHeard, Then,
+    ClientReading, Done, FrameEnd, LastHeard, Then, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
     Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage,
 };
 use oer_protocols_ieee80211_core_security_rsn::{OwnedEapolFrame, Pmk};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{
+    Agreed, AgreementAsk, BlockAckAdmission, Negotiator, OwedDelba, RequestEnd,
+};
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
 use oer_protocols_ieee80211_wire::ap::{ApAssociationAsked, ApPeerDisconnectKind};
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::phy::DsssPreamble;
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
-use crate::policy::ApPolicyValues;
+use crate::policy::{ApPolicyValues, ClientAgreements};
 
 pub(crate) mod protection;
 use protection::{Management, NoUse, OwedSaQuery, Passage, Protection};
@@ -74,6 +79,8 @@ pub(crate) struct Ready {
     pub word: Lies,
     /// The last question to it.
     pub query: Lies,
+    /// The last watch of its TIDs.
+    pub watch: Lies,
 }
 
 impl Ready {
@@ -83,6 +90,7 @@ impl Ready {
         frame: Lies::Away,
         word: Lies::Away,
         query: Lies::Away,
+        watch: Lies::Away,
     };
 
     /// Whether a block is here.
@@ -105,6 +113,11 @@ impl Ready {
         self.query.here()
     }
 
+    /// Whether its TIDs are not watched.
+    const fn watch(self) -> bool {
+        self.watch.here()
+    }
+
     /// Whether a frame of the client may go.
     const fn frame(self) -> bool {
         self.block() && self.quiet()
@@ -118,7 +131,7 @@ impl Ready {
 
     /// Whether nothing of the client is on its way.
     pub const fn rests(self) -> bool {
-        self.quiet() && self.word() && self.query()
+        self.quiet() && self.word() && self.query() && self.watch()
     }
 }
 
@@ -367,6 +380,30 @@ pub(crate) struct Authorized {
     pub watch: Watch,
     pub reading: Reading,
     pub management: Management,
+    pub agreements: Agreements,
+}
+
+/// The agreements for what is sent to an authorized client.
+pub(crate) enum Agreements {
+    /// The policy negotiates none.
+    Nothing,
+    Negotiated(Negotiator),
+}
+
+impl Agreements {
+    const fn get(&self) -> Option<&Negotiator> {
+        match self {
+            Self::Nothing => None,
+            Self::Negotiated(agreements) => Some(agreements),
+        }
+    }
+
+    const fn get_mut(&mut self) -> Option<&mut Negotiator> {
+        match self {
+            Self::Nothing => None,
+            Self::Negotiated(agreements) => Some(agreements),
+        }
+    }
 }
 
 /// Whether a leaving client was associated.
@@ -554,6 +591,8 @@ pub(crate) enum Owes<'p> {
     Joined(Joined<'p>),
     /// An SA Query frame under the client's key.
     SaQuery(OwedSaQuery<'p>),
+    /// Something of the agreements for what is sent to it.
+    Agreements(Settles),
     Unlink(EndLink<'p>),
     Farewell(SayFarewell<'p>),
     Left(Left<'p>),
@@ -667,6 +706,19 @@ impl Joined<'_> {
     pub const fn went(self) {
         *self.0 = Announced::Everyone;
     }
+}
+
+/// A step of the agreements for what is sent to a client: of a [`Negotiator`], which moved as it was asked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Settles {
+    /// The engine hears what the TID has.
+    Tells(WmmUserPriority, Agreed),
+    /// The client is told of an end.
+    Ends(OwedDelba),
+    /// The client is asked.
+    Asks(AgreementAsk),
+    /// The engine watches these.
+    Watches(Priorities),
 }
 
 /// The link ends, in two states.
@@ -912,15 +964,15 @@ impl Place {
                 watch: Watch::Silent,
                 ..
             }) => self.leave(ApLeaveCause::Inactivity),
-            Client::Authorized(Authorized {
-                management: Management::Ccmp(protection),
-                ..
-            }) => protection.settle(now, policy),
-            Client::Free
-            | Client::Authenticated(_)
-            | Client::Authorized(_)
-            | Client::Leaving(_)
-            | Client::Left(..) => {}
+            Client::Authorized(client) => {
+                if let Management::Ccmp(protection) = &mut client.management {
+                    protection.settle(now, policy);
+                }
+                if let Some(agreements) = client.agreements.get_mut() {
+                    agreements.tick(now);
+                }
+            }
+            Client::Free | Client::Authenticated(_) | Client::Leaving(_) | Client::Left(..) => {}
         }
         // A leave may begin here and have nothing to do.
         if let Client::Leaving(client) = &mut self.client
@@ -1036,7 +1088,8 @@ impl Place {
                             facts,
                             Announced::Engine,
                             Management::Open,
-                            now.saturating_add(policy.inactivity),
+                            now,
+                            policy,
                         )),
                         Start::Rsn(handshake) => Client::Handshaking(Handshaking {
                             peer,
@@ -1080,15 +1133,59 @@ impl Place {
         }
     }
 
-    /// The question to the client ended.
-    pub fn question_ended(&mut self, end: FrameEnd) {
+    /// The question to the client ended at `now`: there is one at a time, and whoever asked it waits for
+    /// it. Nobody waits for the end of a DELBA.
+    pub fn question_ended(&mut self, end: FrameEnd, now: Instant) {
+        let Client::Authorized(client) = &mut self.client else {
+            return;
+        };
+        if let Management::Ccmp(protection) = &mut client.management {
+            protection.question_ended(end);
+        }
+        if let Some(agreements) = client.agreements.get_mut() {
+            agreements.asked(
+                match end {
+                    FrameEnd::Delivered => RequestEnd::Delivered,
+                    FrameEnd::NotAcknowledged => RequestEnd::Unanswered,
+                    FrameEnd::NotSent(_) => RequestEnd::NotSent,
+                },
+                now,
+            );
+        }
+    }
+
+    /// The client's TIDs that were watched say `what` at `now`.
+    pub fn watched(&mut self, what: Watched, now: Instant) {
         if let Client::Authorized(Authorized {
-            management: Management::Ccmp(protection),
+            agreements: Agreements::Negotiated(agreements),
             ..
         }) = &mut self.client
         {
-            protection.question_ended(end);
+            match what {
+                Watched::Wants(tids) => agreements.wants(tids, now),
+                Watched::Idle(tids) => agreements.idle(tids),
+                // The engine has no link of it, and nothing comes of any agreement.
+                Watched::Over => agreements.associate(BlockAckAdmission::Refused),
+            }
         }
+    }
+
+    /// Take the Block Ack Action of the client that its key opened, or that came open where the client's
+    /// management frames are not protected.
+    ///
+    /// # Errors
+    ///
+    /// The client's state has no use for it.
+    pub fn on_block_ack(&mut self, action: BlockAckAction) -> Result<(), NoUse> {
+        let Client::Authorized(Authorized {
+            agreements: Agreements::Negotiated(agreements),
+            ..
+        }) = &mut self.client
+        else {
+            return Err(NoUse);
+        };
+        agreements.heard(action);
+        Ok(())
     }
 
     /// The last word of the client's lane came to `told`.
@@ -1169,7 +1266,8 @@ impl Place {
                     } else {
                         Management::Open
                     },
-                    now.saturating_add(policy.inactivity),
+                    now,
+                    policy,
                 ));
             }
             Ok(RsnApEapol::SecurityIesMismatch) => self.leave(ApLeaveCause::SecurityMismatch),
@@ -1260,7 +1358,13 @@ impl Place {
                     Management::Open => None,
                     Management::Ccmp(protection) => protection.deadline(),
                 };
-                watch.into_iter().chain(query).min()
+                let agreements = client.agreements.get();
+                let answer = agreements.and_then(Negotiator::deadline);
+                let asks = agreements
+                    .filter(|_| client.may_negotiate(ready))
+                    .and_then(Negotiator::owes_at);
+                let agreements = answer.into_iter().chain(asks);
+                watch.into_iter().chain(query).chain(agreements).min()
             }
             Client::Free | Client::Handshaking(_) | Client::Leaving(_) | Client::Left(..) => None,
         }
@@ -1288,7 +1392,8 @@ impl Associating {
             Accepting::Unlink if ready.word() => Some(Owes::Unlink(EndLink::Associating(step))),
             // The last link's end comes first, as the rates are of the link that is.
             Accepting::Announce if ready.word() => Some(Owes::Announce(Announce { facts, step })),
-            Accepting::Link if ready.word() => {
+            // The watch of the last link ends with it, and says so before the next one is made.
+            Accepting::Link if ready.word() && ready.watch() => {
                 let management = match start {
                     Start::Open => FrameProtection::Unprotected,
                     Start::Rsn(handshake) => match handshake.akm() {
@@ -1326,20 +1431,33 @@ impl Associating {
 }
 
 impl Authorized {
-    const fn new(
+    fn new(
         peer: Peer,
         facts: ClientFacts,
         announced: Announced,
         management: Management,
-        until: Instant,
+        now: Instant,
+        policy: &ApPolicyValues,
     ) -> Self {
+        let admission = match (facts.qos, facts.format) {
+            (PeerQos::Qos, ClientFormat::Ht(_)) => BlockAckAdmission::Admitted,
+            (PeerQos::NonQos, _) | (_, ClientFormat::NonHt) => BlockAckAdmission::Refused,
+        };
         Self {
             peer,
             facts,
             announced,
-            watch: Watch::Until(until),
+            watch: Watch::Until(now.saturating_add(policy.inactivity)),
             reading: Reading::Idle,
             management,
+            agreements: match policy.agreements {
+                ClientAgreements::Nothing => Agreements::Nothing,
+                ClientAgreements::By(policy) => {
+                    let mut agreements = Negotiator::new(policy);
+                    agreements.associate(admission);
+                    Agreements::Negotiated(agreements)
+                }
+            },
         }
     }
 
@@ -1357,10 +1475,45 @@ impl Authorized {
         if self.asks_last_heard(now) && self.reading == Reading::Idle && ready.word() {
             return Some(Owes::Read(Read::Authorized(&mut self.reading)));
         }
-        match &mut self.management {
-            Management::Open => None,
-            Management::Ccmp(protection) => protection.owes(ready).map(Owes::SaQuery),
+        // Whether it stays is asked first.
+        let negotiates = self.may_negotiate(ready);
+        if let Management::Ccmp(protection) = &mut self.management
+            && let Some(owes) = protection.owes(ready)
+        {
+            return Some(Owes::SaQuery(owes));
         }
+        let agreements = self.agreements.get_mut()?;
+        if !ready.word() {
+            return None;
+        }
+        if let Some((tid, agreed)) = agreements.tells() {
+            agreements.told(tid);
+            return Some(Owes::Agreements(Settles::Tells(tid, agreed)));
+        }
+        // No order holds between the lanes: what follows waits for the end of that word.
+        if negotiates {
+            if let Some(delba) = agreements.delba() {
+                agreements.delba_went(delba.tid);
+                return Some(Owes::Agreements(Settles::Ends(delba)));
+            }
+            if let Some(ask) = agreements.asks(now) {
+                return Some(Owes::Agreements(Settles::Asks(ask)));
+            }
+        }
+        let of = agreements.watch().filter(|_| ready.watch())?;
+        Some(Owes::Agreements(Settles::Watches(of)))
+    }
+
+    /// Whether the client may be asked for an agreement now, or told of the end of one: the last question
+    /// ended, the engine heard what the last negotiation came to, and no SA Query runs, whose next Request
+    /// would wait behind it.
+    const fn may_negotiate(&self, ready: Ready) -> bool {
+        ready.query()
+            && ready.word()
+            && match &self.management {
+                Management::Open => true,
+                Management::Ccmp(protection) => !protection.runs(),
+            }
     }
 
     /// The client was heard at `last`, which answers its inactivity and an SA Query that it did not

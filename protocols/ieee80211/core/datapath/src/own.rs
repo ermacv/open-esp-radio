@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Publish, Published, RemainingLifetime, Seal, Sent, Settlement, Single, SingleAt, SingleEnd,
     SingleOutcome, SinglePpdu, TxContender, TxOutcome, VifRole,
 };
-use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, OwedDelba, RxBlockAckReply};
 use oer_protocols_ieee80211_core_upper_mac::protection::ProtectionPolicy;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
@@ -83,6 +83,8 @@ pub(crate) enum OwnKind {
     Ask(WmmUserPriority),
     /// A Null that says whether the station sleeps, as its controller asked.
     Null(StaPowerManagement),
+    /// The DELBA by which our controller ends our agreement of this TID.
+    Ends(WmmUserPriority),
     /// The SA Query Request that the access point's controller asked for.
     Query,
     /// The Null that answers a client's poll which finds nothing.
@@ -100,6 +102,8 @@ pub(crate) enum Owed {
     Request(WmmUserPriority, SequenceNumber),
     /// The request for an agreement of the TID, whose first number this is.
     Ask(AgreementAsk, SequenceNumber),
+    /// The end of our agreement.
+    Ends(OwedDelba),
     /// The word that the station sleeps, or does not.
     Null(StaPowerManagement),
     /// The question to a client whether it holds its association (IEEE Std 802.11-2024, 11.13).
@@ -121,6 +125,7 @@ impl Owed {
             }
             Self::Request(tid, _) => (OwnKind::Request(*tid), tid.access_category()),
             Self::Ask(ask, _) => (OwnKind::Ask(ask.tid), WmmAccessCategory::Voice),
+            Self::Ends(delba) => (OwnKind::Ends(delba.tid), WmmAccessCategory::Voice),
             Self::Null(power) => (OwnKind::Null(*power), WmmAccessCategory::Voice),
             Self::Query(_) => (OwnKind::Query, WmmAccessCategory::Voice),
             Self::Empty => (OwnKind::Empty, WmmAccessCategory::Voice),
@@ -361,7 +366,9 @@ impl<X> Linked<X> {
         let ends = self.link.ends;
         let mut block = port.lend_block().map_err(|_| NotWritten::NoBuffer)?;
         let sealed = match owed {
-            Owed::Reply(..) | Owed::Ask(..) | Owed::Query(_) => self.link.management,
+            Owed::Reply(..) | Owed::Ask(..) | Owed::Ends(_) | Owed::Query(_) => {
+                self.link.management
+            }
             Owed::Request(..) | Owed::Null(_) | Owed::Empty => FrameProtection::Unprotected,
         };
         let drawn = match sealed {
@@ -398,6 +405,7 @@ impl<X> Linked<X> {
         let (sequence, length) = match owed {
             Owed::Reply(_, reply) => action(reply.body(), own),
             Owed::Ask(ask, first) => action(&ask.body(*first), own),
+            Owed::Ends(delba) => action(&delba.body(), own),
             Owed::Query(transaction) => action(
                 &SaQuery::Request {
                     transaction: *transaction,
@@ -472,7 +480,7 @@ const ACTION: FrameControlFields = match FrameControlFields::management(Manageme
 /// The octets of the longest frame that the engine writes: a protected ADDBA Request or Response, or
 /// a BlockAckReq.
 const LONGEST: usize = {
-    // An SA Query Request is shorter than either.
+    // An SA Query Request and a DELBA are shorter than either.
     let body = if RxBlockAckReply::LONGEST > ADDBA_ACTION_BODY_LEN {
         RxBlockAckReply::LONGEST
     } else {
@@ -722,36 +730,22 @@ pub(crate) fn left(record: &Frame) -> Came {
     }
 }
 
-/// How a frame that the engine writes at `now` goes: by its link's `plan`, answered as its kind is.
-/// A request that a controller waits for goes for as long as an MSDU of its category lives,
-/// `lifetime`. The others lie as long as they are needed.
-pub(crate) fn manner(
-    kind: OwnKind,
-    plan: ManagementTxPlan,
-    now: Instant,
-    lifetime: Duration,
-) -> Manner {
+/// How a frame that the engine writes goes: by its link's `plan`, answered as its kind is, and for as
+/// long as it is needed. One that a controller waits for has its order's plan and time.
+pub(crate) fn manner(kind: OwnKind, plan: ManagementTxPlan) -> Manner {
     Manner {
         plan: match kind {
             OwnKind::Request(_) => Single::BlockAckReq(plan),
             OwnKind::Response(_)
             | OwnKind::Delba(_)
             | OwnKind::Ask(_)
+            | OwnKind::Ends(_)
             | OwnKind::Null(_)
             | OwnKind::Query
             | OwnKind::Empty
             | OwnKind::Given => Single::Acked(plan),
         },
-        until: match kind {
-            OwnKind::Ask(_) => Some(now.saturating_add(lifetime)),
-            OwnKind::Response(_)
-            | OwnKind::Delba(_)
-            | OwnKind::Request(_)
-            | OwnKind::Null(_)
-            | OwnKind::Query
-            | OwnKind::Empty
-            | OwnKind::Given => None,
-        },
+        until: None,
         goes: LiesFor::Order(FrameGoes::Home),
     }
 }

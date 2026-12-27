@@ -270,7 +270,7 @@ impl Scripted<'_, '_, '_, '_> {
                 };
                 EndWord::Frame(sent, block, rooms)
             }
-            StationWord::Ask(_) => EndWord::Asked(sent),
+            StationWord::Ask(..) => EndWord::Asked(sent),
             StationWord::Agreement(..) => EndWord::Agreed(),
             StationWord::Watch(_) => panic!("a station without agreements watches nothing"),
             StationWord::Link(room) => {

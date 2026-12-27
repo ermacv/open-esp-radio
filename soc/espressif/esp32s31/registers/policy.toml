@@ -177,7 +177,7 @@ name = "Trng"
 instance = "TRNG"
 registers = ["INT_RAW", "CRC_SYNC_DATA"]
 observes = ["CONF", "DEBUG_CONF"]
-description = "The entropy owner reads the conditioned output and health status; only the bootstrap initializer configures sampling and health tests."
+description = "The entropy owner reads the conditioned output and health status; sampling and health tests are configured through the generator's own part, by one set-up."
 sources = ["ESP_IDF_4D59230D_S31_TRNG"]
 
 [[partitions]]

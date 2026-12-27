@@ -36,12 +36,15 @@
 //! # }
 //! ```
 
+mod birth;
 mod connection;
 mod lanes;
 mod plan;
 mod seat;
 mod seats;
 
+pub(crate) use birth::socket;
+pub use birth::{Birth, Born, BornSeats, Datagrams, born};
 pub use connection::{
     Acknowledged, Connection, NotSent, Over, Reader, Room, Said, Text, Unsendable, Writer,
 };

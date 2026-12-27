@@ -28,7 +28,9 @@ use crate::socket::{
     Ending, LendingService, LendingSocket, Request, RestingLanes, RestingLendingLanes, Sent,
     ServiceSide, SideOf, Socket,
 };
-use crate::streams::{Kept, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words};
+use crate::streams::{
+    Birth, Datagrams, Kept, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words, socket,
+};
 use crate::watch::{ConfigurationWatch, Says, Watch};
 
 /// Commands one turn takes from a lane.
@@ -800,6 +802,59 @@ impl<
         place: &'p mut MaybeUninit<Self>,
         opening: Opening<'a, 'm, B, SIZE, BLOCKS, S, X, L, D, K>,
     ) -> &'p mut Self {
+        Self::made(place, opening, NetworkOwner::with_tcp, None)
+    }
+
+    /// [`Self::place`] of a network that is born with the socket of `W`, which has `lanes` and
+    /// whose received data counts toward `group`. Nothing of it can be refused: a new core has no
+    /// other socket, and the build compared the rest ([`Birth`]).
+    #[inline]
+    pub fn place_with<'p, W: Birth<SEATS>, const SEATS: usize>(
+        place: &'p mut MaybeUninit<Self>,
+        mut opening: Opening<'a, 'm, B, SIZE, BLOCKS, S, X, L, D, K>,
+        group: Group<B>,
+        lanes: RestingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
+    ) -> (&'p mut Self, Socket<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>) {
+        let Datagrams { port, dscp } = const { socket::<W, S, SEATS, SOCKETS>() };
+        let (first, id) = opening.brand.socket(port, dscp, group);
+        let (socket, service, ending) = lanes.wakes();
+        let bound = Bound::open(id, group, Served::Copies(service), ending);
+        let service = Self::made(
+            place,
+            opening,
+            |brand, interface, pool, tcp| {
+                NetworkOwner::with_first(brand, interface, pool, tcp, first)
+            },
+            Some(bound),
+        );
+        (service, socket)
+    }
+
+    /// The service whose core `owner` makes, `first` in its first place.
+    #[inline(always)]
+    fn made<'p>(
+        place: &'p mut MaybeUninit<Self>,
+        opening: Opening<'a, 'm, B, SIZE, BLOCKS, S, X, L, D, K>,
+        owner: impl FnOnce(
+            CoreBrand<B>,
+            Interface<S>,
+            Pool<'m, B, SIZE, BLOCKS>,
+            X,
+        ) -> NetworkOwner<
+            'm,
+            B,
+            SIZE,
+            SOCKETS,
+            CREDITS,
+            RECEIVED,
+            NEIGHBORS,
+            BLOCKS,
+            L::Tag,
+            S,
+            X,
+        >,
+        first: Option<Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>>,
+    ) -> &'p mut Self {
         let Opening {
             brand,
             pool,
@@ -811,10 +866,11 @@ impl<
             diagnostics,
             seats,
         } = opening;
+        let mut first = first.into_iter();
         place.write(Self {
-            owner: NetworkOwner::with_tcp(brand, interface, pool, tcp),
+            owner: owner(brand, interface, pool, tcp),
             seats,
-            bound: core::array::from_fn(|_| None),
+            bound: core::array::from_fn(|_| first.next()),
             stop,
             next_block: Index::FIRST,
             memory,
@@ -912,15 +968,7 @@ impl<
             Err(reason) => return Err(BindRefused { reason, lanes }),
         };
         let (socket, service, ending) = lanes.wakes();
-        *place = Some(Bound {
-            side: Served::Copies(service),
-            ending,
-            group,
-            ends: id.ends(),
-            stands: Standing::Open(Open { id, reserving: 0 }),
-            commands: [const { None }; CREDITS],
-            delivery: Delivery::Flowing,
-        });
+        *place = Some(Bound::open(id, group, Served::Copies(service), ending));
         Ok(socket)
     }
 
@@ -968,15 +1016,7 @@ impl<
             Err(reason) => return Err(BindRefused { reason, lanes }),
         };
         let (socket, service, ending) = lanes.wakes();
-        *place = Some(Bound {
-            side: Served::Lends(service),
-            ending,
-            group,
-            ends: id.ends(),
-            stands: Standing::Open(Open { id, reserving: 0 }),
-            commands: [const { None }; CREDITS],
-            delivery: Delivery::Flowing,
-        });
+        *place = Some(Bound::open(id, group, Served::Lends(service), ending));
         Ok(socket)
     }
 
@@ -1671,6 +1711,24 @@ enum Granted {
 impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const CREDITS: usize, H>
     Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>
 {
+    /// The socket `id`, which was just opened.
+    const fn open(
+        id: SocketId<B>,
+        group: Group<B>,
+        side: Served<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>,
+        ending: Ending<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
+    ) -> Self {
+        Self {
+            side,
+            ending,
+            group,
+            ends: id.ends(),
+            stands: Standing::Open(Open { id, reserving: 0 }),
+            commands: [const { None }; CREDITS],
+            delivery: Delivery::Flowing,
+        }
+    }
+
     /// Whether the open socket is owed a block.
     fn waiting(&self) -> bool {
         self.stands.open().is_some_and(|open| open.reserving != 0)

@@ -29,6 +29,8 @@ pub enum Asks {
     Is(StationIs),
     /// What the engine keeps until there is something to say.
     Watches,
+    /// The same of a client of our network.
+    WatchesAClient,
     Another,
 }
 
@@ -37,6 +39,7 @@ pub enum Asks {
 pub enum EndOf {
     Is(FrameEnd),
     Watched,
+    WatchedAClient,
     Another,
 }
 
@@ -77,6 +80,8 @@ pub struct Rules {
     out: usize,
     /// A watch among them did not end: it may wait for as long as its link.
     watches: bool,
+    /// The same of our network's clients.
+    of_clients: usize,
     links: bool,
     sleep: Sleep,
     /// The commands of this turn: the radio's and the roles'.
@@ -107,6 +112,7 @@ impl Rules {
             radio: Radio::Off,
             out: 0,
             watches: false,
+            of_clients: 0,
             links: false,
             sleep: Sleep::Awake,
             seen: Seen::default(),
@@ -238,6 +244,7 @@ impl Rules {
                 self.sleep = Sleep::Says(is);
             }
             Asks::Watches => self.watches = true,
+            Asks::WatchesAClient => self.of_clients += 1,
             Asks::Another => {}
         }
     }
@@ -254,6 +261,7 @@ impl Rules {
                 };
             }
             EndOf::Watched => self.watches = false,
+            EndOf::WatchedAClient => self.of_clients -= 1,
             EndOf::Another => {}
         }
     }
@@ -262,7 +270,7 @@ impl Rules {
     pub fn rest(&self, runs: bool) {
         let on = matches!(self.radio, Radio::Runs | Radio::Moves(_));
         assert_eq!(on, runs, "C5 they differ of the radio: {self:?}");
-        let watches = usize::from(self.watches && self.links);
+        let watches = usize::from(self.watches && self.links) + self.of_clients;
         assert_eq!(self.out, watches, "C5 a command did not end: {self:?}");
         if self.radio == Radio::Runs {
             assert!(

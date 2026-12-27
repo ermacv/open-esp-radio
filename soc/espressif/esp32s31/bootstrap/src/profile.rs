@@ -24,7 +24,7 @@ use oer_soc_espressif_esp32s31_knowledge::{
     supply::{Microvolts, SupplyRange},
 };
 use oer_soc_espressif_family_boot::psram::{SensorCode, SupplyCodes, SupplyTaken};
-use oer_soc_espressif_family_boot::{cache::CacheFailure, drivers::entropy, wait::BootWait};
+use oer_soc_espressif_family_boot::{cache::CacheFailure, wait::BootWait};
 
 include!(concat!(env!("OUT_DIR"), "/lp-fast-source.rs"));
 
@@ -459,17 +459,6 @@ pub const BROWNOUT: brownout::Profile = brownout::Profile {
             Err(_) => panic!("nonzero threshold bound"),
         }
     },
-};
-
-/// SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-178`:
-/// noise source/position 0x10, repetition/adaptive cutoffs 0x1f/0x12,
-/// 1024 startup health-test samples.
-pub const ENTROPY: entropy::Profile<U32<5>, U32<9>> = entropy::Profile {
-    noise_source: U32::constant::<0x10>(),
-    noise_position: U32::constant::<0x10>(),
-    repetition_cutoff: U32::constant::<0x1f>(),
-    adaptive_cutoff: U32::constant::<0x12>(),
-    startup_samples: 1024,
 };
 
 /// The RTC watchdog's timeout while the bootstrap runs: the reset follows

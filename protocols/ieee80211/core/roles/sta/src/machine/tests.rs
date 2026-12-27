@@ -1062,7 +1062,11 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     fn commanded(&mut self, now: Instant, command: StationCommand<(), Block, Caps>) {
         let end = match command {
             StationCommand::Frame(_, frame) => return self.transmitted(frame),
-            StationCommand::Ask(ticket, ask) => {
+            StationCommand::Ask(ticket, ask, how) => {
+                assert_eq!(
+                    how.until,
+                    now.saturating_add(self.station.config.policy.values().frame)
+                );
                 self.link_actions.push(LinkSeen::Ask(ask.tid.value()));
                 self.asks.push(ask);
                 let end = self.outcomes.pop_front().unwrap_or(FrameEnd::Delivered);

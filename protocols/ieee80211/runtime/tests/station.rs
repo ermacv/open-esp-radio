@@ -21,7 +21,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EndWord, EngineOfStation, FragmentContext, FrameClass, FrameEnd, FrameGoes,
     FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, ReceivePolicy, Rest, Room,
-    STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn, Unsent,
+    STATION_COMMANDS, SaysHow, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn,
+    Unsent,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
@@ -214,6 +215,10 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                         timeout:
                             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckTimeout::NEVER,
                     },
+                    SaysHow {
+                        plan: order.plan,
+                        until: order.until,
+                    },
                 ));
                 let mut turn = Section {
                     port: &mut port,
@@ -235,7 +240,8 @@ fn a_command_comes_back_with_its_ticket_and_the_lane_ends_whole() {
                 assert_eq!(ends, given(Signal::Raised));
                 let ends = give_ends(&mut engine, &mut radio, rest, &mut turn);
                 assert_eq!(ends, given(Signal::Quiet));
-                let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Over))) = station.take()
+                let Some(StationEnd::Asked(ask, FrameEnd::NotSent(Unsent::Stopped))) =
+                    station.take()
                 else {
                     panic!("nobody was asked");
                 };

@@ -12,7 +12,7 @@ use super::*;
 use crate::{Opening, Service, Watch};
 
 /// A network's service, whose port the image has beside it.
-type Placed<'n, B> = Service<
+pub type Placed<'n, B> = Service<
     'n,
     'n,
     B,

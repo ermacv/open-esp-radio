@@ -2,17 +2,18 @@
 //!
 //! As a station's ([`super::station`]): a command goes with its ticket, is taken in every state of
 //! the data, and ends once, when its ticket comes back. An access point has many clients, so its
-//! tickets are of three lanes, and each has a place of its own here:
+//! tickets are of four lanes, and each has a place of its own here:
 //!
 //! - **of the BSS** ([`BssTickets`]): its start, its stop, its protection, and [`GIVEN_FRAMES`] of
 //!   frames, whomever they are for. A frame holds a block of the port, so the controller has as
 //!   many of them as it has blocks. The beacons and the Probe Responses are the engine's own
 //!   ([`super::beacons`]), from what the start says of the BSS;
 //! - **of a client** ([`ClientCommand`]): its link, its release and its end, and what the engine
-//!   knows of it and of the group's packet numbers, one at a time;
-//! - **of a client's SA Query** ([`QueryCommand`]): the Request that waits for a client that sleeps
+//!   knows of it and of the group's packet numbers, and what a TID of its has, one at a time;
+//! - **of a client's questions** ([`QueryCommand`]): a [`Question`], which waits for a client that sleeps,
 //!   ends when its fate is known, some minutes later at most, and holds back no command of the
-//!   client's.
+//!   client's;
+//! - **of a client's watch** ([`WatchCommand`]): out for as long as its TIDs have nothing to say.
 //!
 //! No order holds between two lanes. A controller that needs one waits for the end of the first.
 
@@ -29,13 +30,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     RxHead, TsfIs, TsfNow, TsfStands,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 use oer_protocols_ieee80211_wire::ap::{ApManagementRequest, parse_ap_management_request};
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
-use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::beacons::{Bss, BssSays};
@@ -46,11 +48,11 @@ use super::radio::{Air, Announced, Leaves, Stays};
 use super::room::{RoomOf, Roomed};
 use super::station::{
     Behind, Done, EmptyRooms, Following, FrameEnd, FrameKeys, FramePlace, GivenFrame, Keys, Place,
-    StopPlace, Then, TicketOf, Unsent, erased_word,
+    StopPlace, Then, TicketOf, Unsent, Watched, erased_word,
 };
 use super::{
     Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Parts,
-    PeerPlace, Query, ReceiveRule, Rest, Surrounds, Turn, withdraw_own,
+    PeerPlace, Query, Question, ReceiveRule, Rest, Surrounds, Turn, withdraw_own,
 };
 use crate::names::PeerSet;
 use crate::names::{Client, PeerOf, group};
@@ -178,11 +180,12 @@ impl<const CLIENTS: usize> FrameTo<CLIENTS> {
     }
 }
 
-/// The tickets of an access point's three lanes, whose types differ.
+/// The tickets of an access point's four lanes, whose types differ.
 pub trait AccessPointTickets {
     type Bss;
     type Client;
     type Query;
+    type Watch;
 }
 
 /// Of a caller that has no lanes: nothing.
@@ -190,6 +193,7 @@ impl AccessPointTickets for () {
     type Bss = ();
     type Client = ();
     type Query = ();
+    type Watch = ();
 }
 
 /// The kinds of the BSS's commands, by their tickets.
@@ -407,6 +411,8 @@ pub enum ClientWord {
     Unlink,
     /// What the engine knows and the controller decides by.
     Reads,
+    /// The negotiation of the TID ended so, or its agreement: its data goes on.
+    Agreement(WmmUserPriority, Agreed),
 }
 
 /// What a controller reads of a client and of the group, as the engine takes the command.
@@ -435,6 +441,8 @@ pub enum ClientEndWord {
     Unlinked,
     /// This, of a client that is linked.
     Reads(Option<ClientReading>),
+    /// It is so.
+    Agreed,
 }
 
 /// The end of a [`ClientCommand`], with its ticket.
@@ -444,11 +452,10 @@ pub struct ClientEnd<T, const CLIENTS: usize> {
     pub word: ClientEndWord,
 }
 
-/// The question to a client whether it holds its association (IEEE Std 802.11-2024, 11.13): a
-/// Request that is kept for one that sleeps, and goes no more from `how`'s moment on.
+/// What a client is asked or told. It goes no more from `how`'s moment on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct QueryWord {
-    pub transaction: SaQueryTransaction,
+    pub question: Question,
     pub how: SaysHow,
 }
 
@@ -459,11 +466,33 @@ pub struct QueryCommand<T, const CLIENTS: usize> {
     pub word: QueryWord,
 }
 
-/// What the Request of a [`QueryCommand`] came to, with its ticket.
+/// What the frame of a [`QueryCommand`] came to, with its ticket.
 pub struct QueryEnd<T, const CLIENTS: usize> {
     pub client: Client<CLIENTS>,
     pub ticket: T,
     pub end: FrameEnd,
+}
+
+/// Watch these TIDs of a client, as a station's controller does of its access point
+/// ([`StationCommand::Watch`](super::StationCommand::Watch)). It has a ticket of its own, since it is out for as
+/// long as there is nothing to say.
+pub struct WatchCommand<T, const CLIENTS: usize> {
+    pub client: Client<CLIENTS>,
+    pub ticket: T,
+    pub word: WatchWord,
+}
+
+/// Which TIDs of a client are watched.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WatchWord {
+    pub of: Priorities,
+}
+
+/// What the client's TIDs have to say, with the ticket of the [`WatchCommand`].
+pub struct WatchEnd<T, const CLIENTS: usize> {
+    pub client: Client<CLIENTS>,
+    pub ticket: T,
+    pub what: Watched,
 }
 
 /// A start that was taken: its ticket, what became of it and the place of its key, empty.
@@ -495,12 +524,14 @@ enum ClientPlace<T> {
     /// Its link ends.
     Unlinks(T),
     Reads(T, Option<ClientReading>),
+    Agreed(T),
 }
 
 /// The places of what a client's controller asked and what has not ended.
 struct ClientCell<T: AccessPointTickets> {
     command: ClientPlace<T::Client>,
     query: Place<T::Query>,
+    watch: Place<T::Watch>,
 }
 
 /// The place of a frame, whom it is for, and the places of its keys that are empty again.
@@ -526,10 +557,11 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     /// Whose blocks went back to the port, by the frame's place.
     back: [Place<T::Bss>; GIVEN_FRAMES],
     clients: [Occupied<'r, ClientCell<T>>; CLIENTS],
-    /// Whose place holds a command, and whose a question: the ends are looked for in those places
+    /// Whose place holds a command, whose a question and whose a watch: the ends are looked for in those places
     /// alone, behind each section.
     commands: PeerSet<CLIENTS>,
     queries: PeerSet<CLIENTS>,
+    watches: PeerSet<CLIENTS>,
 }
 
 /// The places of an [`AccessPointLane`] and of its clients.
@@ -575,11 +607,13 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
                     let empty = ClientCell {
                         command: ClientPlace::Free,
                         query: Place::Free,
+                        watch: Place::Free,
                     };
                     Occupied::fill(place, empty)
                 }),
                 commands: PeerSet::EMPTY,
                 queries: PeerSet::EMPTY,
+                watches: PeerSet::EMPTY,
             },
         )
     }
@@ -683,6 +717,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
             && self.back.iter().all(|place| matches!(place, Place::Free))
             && self.commands.is_empty()
             && self.queries.is_empty()
+            && self.watches.is_empty()
     }
 
     /// The place of a pairwise key of `client` is empty again. It is of a frame that is here;
@@ -730,12 +765,16 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'_, T, B
             .clients
             .each_ref()
             .map(|client| core::mem::discriminant(&client.query));
+        let watches = self
+            .clients
+            .each_ref()
+            .map(|client| core::mem::discriminant(&client.watch));
         let stop = core::mem::discriminant(&self.stop);
         let bss = match &self.bss {
             BssIs::Nothing => std::string::String::new(),
             BssIs::Runs(bss) => bss.key(),
         };
-        std::format!("{frames:?} {clients:?} {queries:?} {stop:?} {bss}")
+        std::format!("{frames:?} {clients:?} {queries:?} {watches:?} {stop:?} {bss}")
     }
 }
 
@@ -1002,6 +1041,13 @@ step! {
                 let reads = heard.map(|heard| ClientReading { heard, group });
                 (ClientPlace::Reads(ticket, reads), false)
             }
+            (ClientWord::Agreement(tid, agreed), _) => {
+                let whose = (client, tid);
+                let agreed = (agreed, turn.now);
+                clients!(engine).agreed(turn.port, turn.events, whose, agreed);
+                rest = engine.intake(turn);
+                (ClientPlace::Agreed(ticket), false)
+            }
         };
         let lane = engine.parts.lane();
         client.index().slot(&mut lane.clients).command = place;
@@ -1015,12 +1061,12 @@ step! {
     /// Take the question to a client.
     fn take_query(engine, turn, command: QueryCommand<T::Query, CLIENTS>) -> Rest {
         let QueryCommand { client, ticket, word } = command;
-        let QueryWord { transaction, how } = word;
+        let QueryWord { question, how } = word;
         let lane = engine.parts.lane();
         client.index().slot(&mut lane.clients).query = Place::Taken(ticket);
         lane.queries.insert(client.index());
         if engine.data == Data::Flowing {
-            clients!(engine).query_is(client, Query::Waits(transaction, how));
+            clients!(engine).asks(client, question, how);
         }
         engine.intake(turn)
     }
@@ -1082,6 +1128,9 @@ step! {
         let mut rest = Rest::Event;
         for at in Index::every() {
             rest = rest.and(steps!(follow_frame(engine, turn, at)));
+        }
+        for at in engine.parts.lane().watches.each() {
+            clients!(engine).watched(Client::of_index(at), turn.now);
         }
         let lane = engine.parts.lane();
         let ticket = match core::mem::replace(&mut lane.stop, StopPlace::Free) {
@@ -1240,6 +1289,15 @@ macro_rules! ends {
 }
 
 ends! {
+    /// Watch the TIDs of a client.
+    fn take_watch(engine, command: WatchCommand<T::Watch, CLIENTS>) -> () {
+        let WatchCommand { client, ticket, word: WatchWord { of } } = command;
+        clients!(engine).watch(client, of);
+        let lane = engine.parts.lane();
+        client.index().slot(&mut lane.clients).watch = Place::Taken(ticket);
+        lane.watches.insert(client.index());
+    }
+
     /// The next command of a client that ended.
     fn client_end(engine) -> Option<ClientEnd<T::Client, CLIENTS>> {
         for at in engine.parts.lane().commands.each() {
@@ -1254,6 +1312,7 @@ ends! {
                 }
                 ClientPlace::Released(ticket, done) => (ticket, ClientEndWord::Released(done)),
                 ClientPlace::Reads(ticket, reads) => (ticket, ClientEndWord::Reads(reads)),
+                ClientPlace::Agreed(ticket) => (ticket, ClientEndWord::Agreed),
                 ClientPlace::Unlinks(ticket) if unlinked => {
                     (ticket, ClientEndWord::Unlinked)
                 }
@@ -1272,15 +1331,9 @@ ends! {
     fn query_end(engine) -> Option<QueryEnd<T::Query, CLIENTS>> {
         for at in engine.parts.lane().queries.each() {
             let client = Client::of_index(at);
-            let access_point = clients!(engine);
-            let end = match access_point.query(client) {
-                Query::Waits(..) | Query::Written(..) => continue,
-                Query::Ended(fate) => fate.into(),
-                // Its link ended, or there was none.
-                Query::Nothing if engine.data == Data::Flowing => {
-                    FrameEnd::NotSent(Unsent::NoLink)
-                }
-                Query::Nothing => FrameEnd::NotSent(Unsent::Stopped),
+            let data = engine.data;
+            let Some(end) = clients!(engine).question_end(client, data) else {
+                continue;
             };
             let lane = engine.parts.lane();
             lane.queries.remove(at);
@@ -1288,6 +1341,23 @@ ends! {
             if let Some(ticket) = place.give() {
                 clients!(engine).query_is(client, Query::Nothing);
                 return Some(QueryEnd { client, ticket, end });
+            }
+        }
+        None
+    }
+
+    /// The next watch of a client that ended.
+    fn watch_end(engine) -> Option<WatchEnd<T::Watch, CLIENTS>> {
+        for at in engine.parts.lane().watches.each() {
+            let client = Client::of_index(at);
+            let data = engine.data;
+            let Some(what) = clients!(engine).says_watched(client, data) else {
+                continue;
+            };
+            let lane = engine.parts.lane();
+            lane.watches.remove(at);
+            if let Some(ticket) = client.index().slot(&mut lane.clients).watch.give() {
+                return Some(WatchEnd { client, ticket, what });
             }
         }
         None
@@ -1383,6 +1453,7 @@ pub enum AccessPointEnd<T: AccessPointTickets, K: 'static, const CLIENTS: usize>
     Bss(BssEnd<T::Bss, (), K>),
     Client(ClientEnd<T::Client, CLIENTS>),
     Query(QueryEnd<T::Query, CLIENTS>),
+    Watch(WatchEnd<T::Watch, CLIENTS>),
 }
 
 /// The end of every command of the access point that was not asked for, given to `end` behind the
@@ -1413,6 +1484,7 @@ pub(super) fn bss_ends<
             }
             ClientPlace::Released(ticket, done) => Some((ticket, ClientEndWord::Released(done))),
             ClientPlace::Reads(ticket, reads) => Some((ticket, ClientEndWord::Reads(reads))),
+            ClientPlace::Agreed(ticket) => Some((ticket, ClientEndWord::Agreed)),
             ClientPlace::Unlinks(ticket) => Some((ticket, ClientEndWord::Unlinked)),
         };
         if let Some((ticket, word)) = command {
@@ -1435,8 +1507,16 @@ pub(super) fn bss_ends<
                 end: came,
             }));
         }
+        if let Some(ticket) = cell.watch.give() {
+            end(AccessPointEnd::Watch(WatchEnd {
+                client,
+                ticket,
+                what: Watched::Over,
+            }));
+        }
     }
     (lane.commands, lane.queries) = (PeerSet::EMPTY, PeerSet::EMPTY);
+    lane.watches = PeerSet::EMPTY;
     for at in Index::every() {
         let sent = access_point.given.at(at.widen()).ended();
         let cell = at.slot(&mut lane.frames);
@@ -1511,6 +1591,9 @@ pub trait AccessPointCommanded<
         turn: &mut Turn<'_, P, X>,
     ) -> Rest;
 
+    /// Take the watch of a client.
+    fn watch(&mut self, command: WatchCommand<T::Watch, CLIENTS>);
+
     /// Do what follows the frames that ended, what a frame waits for that a key goes before, and
     /// what a stop waits for. A pump asks behind each section, before the ends: what is left to do.
     fn clients_follow<X: Surrounds<'id, P, PEERS, MSDU>>(
@@ -1524,6 +1607,9 @@ pub trait AccessPointCommanded<
 
     /// The same of the questions.
     fn query_ended(&mut self) -> Option<QueryEnd<T::Query, CLIENTS>>;
+
+    /// The same of the watches.
+    fn watch_ended(&mut self) -> Option<WatchEnd<T::Watch, CLIENTS>>;
 
     /// The same of the BSS's commands.
     fn bss_ended(&mut self, port: &mut P) -> Option<BssEnd<T::Bss, P::Block, P::Caps>>;
@@ -1605,6 +1691,25 @@ macro_rules! commanded {
             >(self, turn, command)
         }
 
+        fn watch(&mut self, command: WatchCommand<<$T as AccessPointTickets>::Watch, CLIENTS>) {
+            take_watch::<
+                P,
+                _,
+                $T,
+                _,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self, command);
+        }
+
         fn clients_follow<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
             turn: &mut Turn<'_, P, X>,
@@ -1651,6 +1756,25 @@ macro_rules! commanded {
 
         fn query_ended(&mut self) -> Option<QueryEnd<<$T as AccessPointTickets>::Query, CLIENTS>> {
             query_end::<
+                P,
+                _,
+                $T,
+                _,
+                PEERS,
+                CLIENTS,
+                LENT,
+                GROUPS,
+                AGREEMENTS,
+                MSDU,
+                STAGING,
+                WINDOW,
+                BYTES,
+                FRAMES,
+            >(self)
+        }
+
+        fn watch_ended(&mut self) -> Option<WatchEnd<<$T as AccessPointTickets>::Watch, CLIENTS>> {
+            watch_end::<
                 P,
                 _,
                 $T,
