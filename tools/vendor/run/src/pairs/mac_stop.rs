@@ -8,10 +8,12 @@
 //! (`radio-pair`'s case `move`): the models answer what was written.
 
 use oer_analysis_journal_run::planes::{Mark, Time};
+use oer_ip_espressif_wifi_mac_block::with_open;
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Width};
 use oer_portable_values_address_space::Offset;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Start, Step};
 
@@ -56,7 +58,7 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
     memories: RadioMemories,
 ) -> Result<Made, String> {
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         mac.close_interrupts();
         mac.erase_key_table();
     })
@@ -106,9 +108,11 @@ const LEFT_TO_THE_RESET: [Offset; 4] = [
 /// on it.
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let word = |step: &Step| match step {
-        Step::Access(access) if access.region == words::REGION => Some(access.offset),
+        Step::Access(access) if access.region == regions::wifi_mac::REGION => Some(access.offset),
         // The vendor's wait for the handshake's answer goes with its word.
-        Step::Time(Time::Wait { word, .. }) if word.region == words::REGION => Some(word.offset),
+        Step::Time(Time::Wait { word, .. }) if word.region == regions::wifi_mac::REGION => {
+            Some(word.offset)
+        }
         _ => None,
     };
     let is_mask = |step: &Step| {
@@ -152,7 +156,7 @@ fn closed_behind_the_mask() -> [Step; 5] {
     ]
     .map(|(offset, direction, value)| {
         Step::Access(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset,
             width: Width::Word,
             direction,
@@ -165,7 +169,7 @@ fn closed_behind_the_mask() -> [Step; 5] {
 fn erased_keys() -> impl Iterator<Item = Step> {
     (0_u32..).take(words::KEY_TABLE_WORDS).map(|word| {
         Step::Access(Access {
-            region: words::REGION,
+            region: regions::wifi_mac::REGION,
             offset: Offset::new(
                 words::KEY_TABLE
                     .get()

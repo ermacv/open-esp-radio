@@ -11,6 +11,7 @@
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use oer_ip_espressif_wifi_mac_block::with_open;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use oer_analysis_journal_run::planes::Mark;
@@ -38,7 +39,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
     TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_unit;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
@@ -356,7 +356,7 @@ fn link<'c>(
         .checked_sub(4)
         .and_then(|octets| Length::<ROOM>::new(octets).ok())
         .ok_or("the case's PSDU is no frame of the buffer")?;
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         let mut mac = mac.transmit();
         let mut device = TxDevice {
             mac: TxMac::<JournalPlacement<'_, Devices, Mark>>::Runs(&mut mac, &powers),

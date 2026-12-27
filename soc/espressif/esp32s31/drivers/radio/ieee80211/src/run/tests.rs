@@ -12,12 +12,13 @@ use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Regio
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts, words,
+    MacParts, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::vec::Vec;
 
 use super::*;
@@ -36,7 +37,11 @@ fn over<R>(
     fill: u32,
     body: impl for<'l> FnOnce(&'l Log, MacParts<'l, Model, Unmarked>) -> R,
 ) -> R {
-    let mut log = Log::new(MacActivityModel::new(words::REGION, busy, AsWritten));
+    let mut log = Log::new(MacActivityModel::new(
+        regions::wifi_mac::REGION,
+        busy,
+        AsWritten,
+    ));
     let memories = RadioMemories::new(&mut log, fill);
     let log = &log;
     with_mac_parts(log, memories, |parts| body(log, parts))

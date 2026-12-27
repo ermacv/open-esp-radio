@@ -516,6 +516,21 @@ impl<P: Placement> Prepared<P> {
     }
 }
 
+/// Lend `run` the unit's open MAC over `memory` of a test's hook: for a procedure that is the unit's
+/// alone.
+///
+/// # Errors
+///
+/// A memory shorter than the block.
+#[cfg(any(test, feature = "test-support"))]
+pub fn with_open<'a, H: oer_portable_machine_mmio::hook::Hook, R>(
+    hook: &'a H,
+    memory: H::Memory,
+    run: impl FnOnce(&mut Open<oer_portable_machine_mmio::hook::Hooked<'a, H>>) -> R,
+) -> Result<R, oer_portable_machine_mmio::HostTooSmall> {
+    Ok(run(&mut Open::of_modelled(Mac::hooked(hook, memory)?)))
+}
+
 impl<P: Placement> Open<P> {
     /// Its MAC, for the queues that it lends.
     pub(crate) const fn mac(&mut self) -> &mut Mac<P> {

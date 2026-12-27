@@ -10,9 +10,10 @@ use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_mmio::{Fence, ResetLine};
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use crate::radio::ieee80211::client::{OpenMac, WifiOn};
-use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts, words};
+use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
@@ -38,7 +39,13 @@ fn over(
 /// The MAC's release is its stop request's end, then the link that Wi-Fi runs with.
 #[test]
 fn a_release_ends_the_request_then_selects_the_link() {
-    let make = || MacActivityModel::new(words::REGION, BusyFor::Time(Duration::ZERO), AsWritten);
+    let make = || {
+        MacActivityModel::new(
+            regions::wifi_mac::REGION,
+            BusyFor::Time(Duration::ZERO),
+            AsWritten,
+        )
+    };
     let parted = compare_runs(
         make,
         |log| over(log, |mac| mac.resume()),
@@ -58,7 +65,7 @@ fn a_release_ends_the_request_then_selects_the_link() {
 #[test]
 fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
     for busy in [BusyFor::Time(Duration::ZERO), BusyFor::Ever] {
-        let make = || MacActivityModel::new(words::REGION, busy, AsWritten);
+        let make = || MacActivityModel::new(regions::wifi_mac::REGION, busy, AsWritten);
         let width = PhyChannelWidth::Mhz20;
         let parted = compare_runs(
             make,

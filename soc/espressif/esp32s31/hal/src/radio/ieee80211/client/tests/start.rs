@@ -10,6 +10,7 @@
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -34,7 +35,7 @@ use crate::radio::ieee80211::client::ResetMac;
 use crate::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy, Started,
 };
-use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, words};
+use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts};
 use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
 
@@ -265,7 +266,7 @@ brand!(over_ones);
 
 #[test]
 fn the_start_makes_each_operation_once_in_its_order() {
-    let answers = || MacReadyEdge::new(words::REGION, AsWritten);
+    let answers = || MacReadyEdge::new(regions::wifi_mac::REGION, AsWritten);
     let from_zeros = compare_runs(
         answers,
         |log| over(log, 0, product::<over_zeros::Rx>),

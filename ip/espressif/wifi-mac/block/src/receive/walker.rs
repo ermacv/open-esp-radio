@@ -51,6 +51,25 @@ pub enum Reload {
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct ReceiveWalker<P: Placement>(pub(super) RxDma<P>, pub(super) Limits);
 
+#[cfg(any(test, feature = "test-support"))]
+impl<'a, H: oer_portable_machine_mmio::hook::Hook>
+    ReceiveWalker<oer_portable_machine_mmio::hook::Hooked<'a, H>>
+{
+    /// The walker's registers over `memory` of a test's hook, the MAC to be held to `limits`.
+    ///
+    /// # Errors
+    ///
+    /// A memory shorter than the block.
+    pub fn hooked(
+        hook: &'a H,
+        memory: H::Memory,
+        limits: Limits,
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        let registers = oer_portable_machine_mmio::Block::hooked(hook, memory)?;
+        Ok(Self::new(RxDma::new(registers), limits))
+    }
+}
+
 impl<P: Placement> ReceiveWalker<P> {
     /// Take the walker's registers, the MAC to be held to `limits` at each publication of a ring.
     /// This performs no access.

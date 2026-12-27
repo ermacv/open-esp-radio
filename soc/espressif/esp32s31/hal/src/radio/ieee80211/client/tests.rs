@@ -2,7 +2,7 @@
 //! out, and a second life as the first.
 
 use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
-use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts, words};
+use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts};
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories, with_domain, with_phy_module,
@@ -11,6 +11,7 @@ use crate::system::root::RadioHardware;
 use core::future::Future as _;
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_mmio::ResetLine;
 use oer_portable_machine_model::{
     Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs, offset,
@@ -285,7 +286,7 @@ fn key_words(writes: &[Access]) -> std::vec::Vec<(u32, u32)> {
     let first = words::KEY_TABLE.get();
     writes
         .iter()
-        .filter(|access| access.region == words::REGION && access.offset.get() >= first)
+        .filter(|access| access.region == regions::wifi_mac::REGION && access.offset.get() >= first)
         .map(|access| ((access.offset.get() - first) / 4, access.value))
         .filter(|(word, _)| (*word as usize) < words::KEY_TABLE_WORDS)
         .collect()

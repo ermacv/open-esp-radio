@@ -396,7 +396,7 @@ type Placed = Hooked<'static, Log>;
 fn mac() -> Mac<Placed> {
     let mut log = Log::new(Read::written);
     let memory = log.block(region(), 0);
-    Mac::hooked(Box::leak(Box::new(log)), memory)
+    Mac::hooked(Box::leak(Box::new(log)), memory).expect("the memory holds the block")
 }
 
 fn bench<B: Brand<Window = Memory, Place = ArenaPlace<B, BYTES>, Right: OfOneTest>>() -> Bench<B> {

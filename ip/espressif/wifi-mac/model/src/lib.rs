@@ -42,6 +42,7 @@ pub mod transmit;
 pub mod walker;
 #[cfg(any(test, feature = "test-support"))]
 mod whole;
+pub mod words;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use whole::{Mac, Receiver};

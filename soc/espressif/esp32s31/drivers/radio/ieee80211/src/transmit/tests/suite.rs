@@ -2,6 +2,7 @@
 //! journal: what went is read where the hardware reads it, from the queue's words
 //! and its chain of descriptors.
 
+use oer_ip_espressif_wifi_mac_block::with_open;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::TX_FCS_BYTES;
@@ -323,7 +324,7 @@ fn over_the_device<B: Brand<Window = DmaWindow>>(
     ));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         let mut mac = mac.transmit();
         let reset = with_mac_parts(log, memories, |MacParts { access, .. }| {
             ResetMac::for_journal(access)

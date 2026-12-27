@@ -17,6 +17,7 @@ use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable};
+use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
@@ -25,9 +26,10 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy, Started,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac_parts, words};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::{Devices, Made, Pair, Pointee, Start, Step, Structures};
 
@@ -390,7 +392,8 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         Step::Access(access) => Some(*access),
         _ => None,
     };
-    let mac = |access: &Access| (access.region == words::REGION).then_some(access.offset);
+    let mac =
+        |access: &Access| (access.region == regions::wifi_mac::REGION).then_some(access.offset);
     let last_ready = vendor.iter().position(|step| {
         access(step).is_some_and(|access| {
             mac(&access) == Some(words::INTERRUPT_ENABLE) && access.direction == Direction::Write
@@ -509,7 +512,7 @@ fn change(steps: &mut Vec<Step>, offset: Offset, bits: u32, value: u32) {
     let held = steps.iter().rev().find_map(|step| match step {
         Step::Access(access)
             if (access.region, access.offset, access.direction)
-                == (words::REGION, offset, Direction::Write) =>
+                == (regions::wifi_mac::REGION, offset, Direction::Write) =>
         {
             Some(access.value)
         }
@@ -528,7 +531,7 @@ fn changed(offset: Offset, read: u32, written: u32) -> [Step; 2] {
 
 /// One access of the MAC's word at `offset`.
 const fn accessed(offset: Offset, direction: Direction, value: u32) -> Step {
-    const REGION: Region = words::REGION;
+    const REGION: Region = regions::wifi_mac::REGION;
     Step::Access(Access {
         region: REGION,
         offset,

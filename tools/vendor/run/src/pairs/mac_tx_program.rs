@@ -25,6 +25,8 @@
 //! Trigger, whose further entries of the table of lengths follow the first.
 
 use core::num::NonZeroU16;
+use oer_ip_espressif_wifi_mac_block::with_open;
+use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::{Reg, Segment};
@@ -50,7 +52,6 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::CONTENDER_QUEUES;
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxDmaDescriptor;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_unit, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
@@ -579,7 +580,7 @@ fn run_ours<'c>(
     memories: RadioMemories,
 ) -> Result<Made, String> {
     let program = program(case)?;
-    with_unit(log, memories, |mac| {
+    with_open(log, memories.wifi_mac(), |mac| {
         mac.transmit().program_ppdu(
             case.our_queue(),
             DmaRef::<WifiTxDmaDescriptor>::model(HEAD),
@@ -659,7 +660,7 @@ fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
     let mut steps = expected(vendor);
     for step in &mut steps {
         if let Step::Access(access) = step
-            && access.region == words::REGION
+            && access.region == regions::wifi_mac::REGION
             && let Some(offset) = moved(access.offset, case.vendor_queue(), case.our_queue())
         {
             access.offset = offset;
@@ -693,7 +694,7 @@ fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
 fn expected(vendor: &[Step]) -> Vec<Step> {
     let at = |step: &Step, place: (Offset, Direction)| {
         matches!(step, Step::Access(access)
-            if access.region == words::REGION && (access.offset, access.direction) == place)
+            if access.region == regions::wifi_mac::REGION && (access.offset, access.direction) == place)
     };
     let run_of = |places: &[(Offset, Direction)]| {
         vendor
@@ -717,7 +718,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         .filter(|(index, _)| !left_out.iter().flatten().any(|steps| steps.contains(index)))
         .map(|(_, step)| match *step {
             Step::Access(mut access)
-                if access.region == words::REGION && access.offset == PROTECTION =>
+                if access.region == regions::wifi_mac::REGION && access.offset == PROTECTION =>
             {
                 if access.direction == Direction::Write && asked.is_none() {
                     asked = Some(access.value & SOFTWARE_RTS != 0);
