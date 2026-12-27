@@ -14,7 +14,7 @@ EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
 |---|---|---|
 | a product, in the constant-time mode | one calculation | the interrupt |
 | a check, a sum | one calculation | the interrupt |
-| a map, a decompression | the contract's procedures: 286 and 268 multiplications modulo p in 37 and 35 turns | each multiplication's by its raw status, in a settle of 20 us |
+| a map, a decompression | the contract's procedures: 286 and 268 multiplications modulo p in 37 and 35 turns | each multiplication's by its raw status, in up to five looks of 20 us |
 
 - **What it is given.** The accelerator, lent, and its `Supply`: the interface
   by which the block asks its chip for the memories' power, the gate, the reset's
@@ -29,10 +29,13 @@ EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
   tasks after each turn of a procedure. The composition's `EccWaits` is
   the form for an executor, on an `IrqSignal`. A level between the handlers
   and the application would need its own; none has this engine.
-- **The limit** of a calculation that raises the interrupt is 3.6 million steps
-  of the block's clock, twice a product: 15 ms from 240 MHz and 90 ms from 40 MHz. The settle of
-  a multiplication modulo p was measured from 40 MHz up, and a chip that says it runs
-  the block slower does not build.
+- **The limit** of a calculation that raises the interrupt is 10 million steps
+  of the block's clock, 42 ms from 240 MHz and 250 ms from 40 MHz, and that of a multiplication
+  modulo p 100 us. Each is about twice the longest that was measured, at the highest level by which
+  a chip may protect this clock (on one board at one temperature); the driver does not ask for the
+  level. The multiplication was measured from 40 MHz up, and a chip that says it runs
+  the block slower does not build. A turn of eight multiplications then holds its executor for
+  0.4 ms from the crystal at that level, 0.14 ms without a protection, and 0.8 ms at the limit.
 - **A stop** ends the one operation. Its asker sees `EngineStopped`; what the
   block showed is the driver's record (`EccCurve::last_stop`), and the next
   operation begins as the first did.
