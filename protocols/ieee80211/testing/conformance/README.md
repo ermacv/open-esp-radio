@@ -98,6 +98,6 @@ bounded number of times, the clock going on between the polls of the first three
 one that does not end fails the property that met it.
 Behind each "not yet" of the first three the task was asked to run before it polls again.
 
-Whether a task was asked to run is the harness's to say (`task`, `asked_to_run`): of a port
+Whether a task was asked to run is the harness's to say (`task`, `asked`): of a port
 that keeps a waker by the wakes of the last one, of a port whose task is a level's by the pends
 of its line. The request is the port's own code's. A harness that makes one itself checks nothing.

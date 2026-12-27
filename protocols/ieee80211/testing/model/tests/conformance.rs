@@ -210,8 +210,11 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
         self.task = Arc::default();
         Waker::from(Arc::clone(&self.task))
     }
-    fn asked_to_run(&mut self) -> bool {
-        self.task.0.swap(0, Ordering::SeqCst) > 0
+    fn asked(&mut self) -> suite::Asked {
+        match self.task.0.swap(0, Ordering::SeqCst) {
+            0 => suite::Asked::Nothing,
+            _ => suite::Asked::ToRun,
+        }
     }
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel {
         channel(6)

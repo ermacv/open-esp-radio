@@ -766,7 +766,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         // The port's task polls at every entry of its line, and its waker is nobody's.
         Waker::noop().clone()
     }
-    fn asked_to_run(&mut self) -> bool {
+    fn asked(&mut self) -> suite::Asked {
         Asks::taken()
     }
     fn channel(&self) -> SupportedChannel<Caps> {
