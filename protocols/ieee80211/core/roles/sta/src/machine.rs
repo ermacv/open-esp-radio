@@ -6050,7 +6050,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         self.absence.is_home() && !power.asleep()
     }
 
-    /// A Probe Request that asks `asks`, whose answers are listened for until `until`.
     /// The operating classes of the station, which is on `channel`: those of the channels that it scans and
     /// of the 40 MHz ones that its request lets it join, which are its country's as its composition
     /// made them.
@@ -6062,7 +6061,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         SupportedOperatingClasses::new(channel, wide.chain(scanned))
     }
 
-    /// A Probe Request of a station in the mode `link`, or of one that has no network yet.
+    /// A Probe Request that asks `asks`, whose answers are listened for until `until`, of a station in the
+    /// mode `link`, or of one that has no network yet.
     fn encode_probe(
         &mut self,
         asks: Asks<C::Caps>,
