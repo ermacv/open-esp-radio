@@ -345,14 +345,20 @@ For example, `hil/probes/esp32s31-hart-1/src/main.rs:crate::run:panic-macro:pani
 names the first `panic!` in `run`. Unregistered-site diagnostics show the
 current `path:line:column` (1-based) for navigation. Stale keys identify sites
 which no longer exist and have no current coordinates.
-Each value has `owner` (the owning package's repository path)
-and nonempty `classes` (the spellings in the architecture's
-[fatal/reset contract](../../../docs/architecture.md#fatal-decisions-and-reset)).
-A site that admits a class our own software causes says in `leaves` by which
-request it goes; one that admits any other says in
-`stays` why it does not, a name of its `[stays]`; a site of both says both, and
-a name nobody uses fails.
-A shared dispatch mechanism can accept several classes. An entry containing
+Each value has `owner` (the owning package's repository path) and says one of two things:
+
+- **It decides an end**, and names its cause in nonempty `classes` (the spellings in the
+  architecture's [fatal/reset contract](../../../docs/architecture.md#fatal-decisions-and-reset)).
+  A class our own software causes is a debt: `leaves` says by which request it goes. Any other says
+  in `stays` why it does not, a name of the registry's `[stays]`; a site of both says both. The
+  panic's handler and what binds it stay by `language`, with the class `rust-panic` alone and no
+  request: the compiler asks for a handler. A panic itself is never kept so.
+- **It passes an end on**, whoever decided it: `stays = "mechanism"`, with no class, no request and no
+  proof. Only the platform's packages and a chip's bootstrap, which own the reset, have such a site.
+  One whose function names a class of the record or a reason of a named fault decides, and fails as a
+  mechanism.
+
+A name of `[stays]` that nobody uses fails. An entry containing
 `hardware-impossible` references a bounded `HW_PANIC_SOURCE:` statement in
 `[proofs]`; the checker validates the reference, not the hardware
 proposition. Every proof is cited in source as `HW_PANIC_SOURCE: <name>` and

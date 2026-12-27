@@ -9,8 +9,8 @@
 use core::num::NonZeroU16;
 
 use crate::registers::{
-    config, data_length, entry_peer_control, he_su_signal_a1, ht_descriptor_counts, plcp1,
-    protection,
+    config, data_length, entry_peer_control, he_su_signal_a1, he_su_signal_a2_length,
+    ht_descriptor_counts, plcp1, protection,
 };
 use oer_portable_values_bounded::Length;
 use oer_portable_values_bounded::bits::{U8, U16, U32};
@@ -284,6 +284,13 @@ impl MacHeApepLength {
     /// The octets.
     pub const fn get(self) -> u16 {
         self.0.get()
+    }
+
+    /// The octets as `HE_SU_SIGNAL_A2_LENGTH.APEP_LENGTH` holds them, which is wider: that the MAC
+    /// sends more than a halfword tells was not seen.
+    pub(super) const fn field(self) -> U32<{ he_su_signal_a2_length::APEP_LENGTH_WIDTH }> {
+        // The widening builds only while the field holds every halfword.
+        U32::<{ u16::BITS }>::field::<0>(word_of_u16(self.0.get())).widen()
     }
 }
 

@@ -18,7 +18,7 @@ fn the_hold_closes_the_gates_then_asks_for_the_stop() {
             });
             mac.core_enable.order(Fence::All);
             mac.control.modify_control(|w| {
-                w.set_no_retention_stop_request()
+                w.set_rx_block()
                     .set_tx_block_stop_request_low()
                     .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                     .set_tx_block_stop_request_high(TxBlockStopRequestHigh::StopAll.into());

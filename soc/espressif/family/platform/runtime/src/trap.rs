@@ -102,16 +102,24 @@ impl TrapRegisters {
 use crate::fault_record::Head;
 use crate::fault_record::{Class, Domain, View};
 use crate::starts::Start;
-use oer_protocols_host_link_line::{Hex, early_line};
+use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
 
 /// Numeric reason in the CPU-exception namespace.
 const CPU_EXCEPTION: u32 = 1;
-/// The exception record's words: the frame and `mscratch`.
-const EXCEPTION_WORDS: usize = 25;
+/// The exception record's words: the frame, `mscratch`, and the instruction of the refused access
+/// where `mepc` is another, else [`EXACT`].
+pub(crate) const EXCEPTION_WORDS: usize = 26;
+/// `mepc` is of the instruction that raised the exception: no instruction lies at zero.
+const EXACT: u32 = 0;
 
 /// The record of an exception on `hart`: its head and its words.
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
-fn exception_record(frame: &TrapFrame, hart: u32, mscratch: u32) -> (Head, [u32; EXCEPTION_WORDS]) {
+fn exception_record(
+    frame: &TrapFrame,
+    hart: u32,
+    mscratch: u32,
+    failed_access: Option<u32>,
+) -> (Head, [u32; EXCEPTION_WORDS]) {
     let words = [
         frame.ra,
         frame.t0,
@@ -138,6 +146,10 @@ fn exception_record(frame: &TrapFrame, hart: u32, mscratch: u32) -> (Head, [u32;
         frame.tcontrol,
         frame.mtval,
         mscratch,
+        match failed_access {
+            Some(instruction) => instruction,
+            None => EXACT,
+        },
     ];
     let head = Head {
         class: Class::CpuException,
@@ -173,6 +185,7 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(frame: &
                 frame,
                 oer_portable_machine_riscv::hart_id() as u32,
                 oer_portable_machine_riscv::read_mscratch() as u32,
+                P::failed_access(frame.mcause),
             );
             claim.record(&crate::panic::SLOT, head, &words)
         };
@@ -204,6 +217,9 @@ pub struct PreviousException {
     pub ra: u32,
     pub sp: u32,
     pub mscratch: u32,
+    /// The instruction of the refused access, where the hart was told of it only at `mepc`; none
+    /// where `mepc` is the instruction that raised the exception.
+    pub failed_access: Option<u32>,
     /// The start it ended.
     pub start: Option<Start>,
 }
@@ -213,7 +229,7 @@ pub(crate) fn previous_exception(view: &View<'_>) -> Option<PreviousException> {
     if view.reason != CPU_EXCEPTION || view.class != Class::CpuException {
         return None;
     }
-    let [ra, .., sp, mepc, mcause, _, _, mtval, mscratch] = view
+    let [ra, .., sp, mepc, mcause, _, _, mtval, mscratch, failed] = view
         .decode::<[u32; EXCEPTION_WORDS]>(Domain::CpuException)
         .ok()?;
     Some(PreviousException {
@@ -224,6 +240,7 @@ pub(crate) fn previous_exception(view: &View<'_>) -> Option<PreviousException> {
         ra,
         sp,
         mscratch,
+        failed_access: (failed != EXACT).then_some(failed),
         start: Start::new(view.start),
     })
 }
@@ -236,24 +253,29 @@ pub(crate) fn report_exception(
     if view.reason != CPU_EXCEPTION || view.class != Class::CpuException {
         return Err(());
     }
-    let [ra, .., mepc, mcause, _, _, mtval, mscratch] = view
+    let [ra, .., mepc, mcause, _, _, mtval, mscratch, failed] = view
         .decode::<[u32; EXCEPTION_WORDS]>(Domain::CpuException)
         .map_err(|_| ())?;
-    early
-        .line(&early_line!(
+    let mut say = |line: &EarlyLine| early.line(line).is_whole().then_some(()).ok_or(());
+    if failed != EXACT {
+        say(&early_line!(
             Error,
-            "start {} ended by an exception on hart {}: mcause={} mepc={} mtval={} ra={} mscratch={}",
+            "start {} had an access refused that was made at {}: the hart was told of it only at mepc",
             view.start,
-            view.hart,
-            Hex(mcause),
-            Hex(mepc),
-            Hex(mtval),
-            Hex(ra),
-            Hex(mscratch)
-        ))
-        .is_whole()
-        .then_some(())
-        .ok_or(())
+            Hex(failed)
+        ))?;
+    }
+    say(&early_line!(
+        Error,
+        "start {} ended by an exception on hart {}: mcause={} mepc={} mtval={} ra={} mscratch={}",
+        view.start,
+        view.hart,
+        Hex(mcause),
+        Hex(mepc),
+        Hex(mtval),
+        Hex(ra),
+        Hex(mscratch)
+    ))
 }
 
 #[cfg(test)]
@@ -263,14 +285,14 @@ pub(crate) mod tests {
     use crate::fault_record::{Record, Whole};
     /// The record of `frame()` on `hart`, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32) -> Record {
-        let (_, words) = exception_record(&frame(), hart, 0x4ff12340);
+        let (_, words) = exception_record(&frame(), hart, 0x4ff12340, None);
         let mut record = Record::EMPTY;
         let _ = Whole::write(&mut record, head(hart, start), &words);
         record
     }
     /// Its head.
     pub(crate) fn head(hart: u32, start: u32) -> Head {
-        let (head, _) = exception_record(&frame(), hart, 0);
+        let (head, _) = exception_record(&frame(), hart, 0, None);
         Head { start, ..head }
     }
     pub(crate) fn frame() -> TrapFrame {
@@ -338,6 +360,29 @@ pub(crate) mod tests {
         assert_eq!(early.said, ["7 1 0x5 0x4fe00004 0xdeadbeef 0x1 0x4ff12340"]);
         assert!(record.peek().is_err());
     }
+    /// An access that was told late has its own instruction in the record, and in a line before the
+    /// exception's; a refused line keeps both.
+    #[test]
+    fn a_late_told_access_is_told_by_its_own_instruction() {
+        let (head, words) = exception_record(&frame(), 0, 0, Some(0x4fdf_fff0));
+        let mut record = Record::EMPTY;
+        let _ = Whole::write(&mut record, Head { start: 3, ..head }, &words);
+        let told = previous_exception(&record.peek().unwrap()).unwrap();
+        assert_eq!(
+            (told.failed_access, told.mepc),
+            (Some(0x4fdf_fff0), frame().mepc)
+        );
+        for (room, taken) in [(1, false), (2, true)] {
+            let mut early = Console {
+                room,
+                said: Vec::new(),
+            };
+            let report = record.report(|view| report_exception(view, &mut early));
+            assert_eq!(report.is_ok(), taken);
+            assert_eq!(early.said[0], "3 0x4fdffff0");
+            assert_eq!(record.peek().is_err(), taken);
+        }
+    }
     #[test]
     fn the_previous_exception_is_read_without_clearing_and_only_from_its_record() {
         let frame = frame();
@@ -352,6 +397,7 @@ pub(crate) mod tests {
                 ra: frame.ra,
                 sp: frame.sp,
                 mscratch: 0x4ff12340,
+                failed_access: None,
                 start: Start::new(9),
             })
         );

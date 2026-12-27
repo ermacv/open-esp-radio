@@ -44,6 +44,11 @@ impl Platform for Twice {
     }
 
     #[inline(always)]
+    fn failed_access(mcause: u32) -> Option<u32> {
+        Port::failed_access(mcause)
+    }
+
+    #[inline(always)]
     fn observe(stop: Result<&Self::Stop<'_>, Self::StopError>) -> Self::Observed {
         // ORDERING: Relaxed: as `trap_again` says.
         if AGAIN.load(Relaxed) {
