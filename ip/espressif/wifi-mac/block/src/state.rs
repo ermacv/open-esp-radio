@@ -14,13 +14,17 @@
 //! is a pulse that was made. A state lends its MAC for the operations a chip's own code makes; none
 //! but a MAC that nothing was built over gives it out.
 
-use core::ops::{Deref, DerefMut};
+use core::{
+    marker::PhantomData,
+    ops::{Deref, DerefMut},
+};
 
 use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 
 use crate::receive::{ReceiveWalker, WalkerEdge};
 use crate::registers::resets;
+use crate::transmit::{Sends, Silent};
 use crate::{MAC_STOP_HOLD, Mac, TxPowerTable};
 
 /// A MAC whose block was not reset since its clocks came on, or whose clocks are off.
@@ -72,7 +76,7 @@ pub struct Prepared<P: Placement>(Mac<P>);
 /// }
 /// ```
 #[must_use = "an open MAC ends by its halt and its block's reset"]
-pub struct Open<P: Placement>(Mac<P>);
+pub struct Open<P: Placement, Q = Sends>(Mac<P>, PhantomData<Q>);
 
 /// A MAC on its way to its block's reset, nothing of it running. It is one of two:
 ///
@@ -132,7 +136,7 @@ impl<P: Placement> Prepared<P> {
         let Self(mut mac) = self;
         mac.init_transmit_power(powers);
         mac.open_core();
-        Open(mac)
+        Open(mac, PhantomData)
     }
 
     /// Give it up: nothing is written, since nothing of it runs ([`Halted`]).
@@ -142,6 +146,13 @@ impl<P: Placement> Prepared<P> {
 }
 
 impl<P: Placement> Open<P> {
+    /// The MAC of a port that sends nothing: the queues given up until its reset.
+    pub fn silent(self) -> Open<P, Silent> {
+        Open(self.0, PhantomData)
+    }
+}
+
+impl<P: Placement, Q> Open<P, Q> {
     /// Halt the MAC after the walker's `edge`: both its interrupt banks closed and what stands in
     /// them cleared, what the walker raised last among it; then its stop asked and held on `counter`
     /// for [`MAC_STOP_HOLD`]. Nothing is read: a MAC that never goes idle is halted as a healthy
@@ -162,7 +173,7 @@ impl<P: Placement> Open<P> {
     /// }
     /// ```
     pub fn halt<K: SettleCounter + ?Sized>(self, edge: WalkerEdge<P>, counter: &K) -> Halted<P> {
-        let Self(mut mac) = self;
+        let Self(mut mac, _) = self;
         mac.close_interrupts();
         let WalkerEdge { .. } = edge;
         mac.request_stop_without_power_save();
@@ -183,18 +194,18 @@ impl<P: Placement> Halted<P> {
     }
 }
 
-/// A state lends its MAC.
+/// A state lends its MAC. `of` makes it of one, for a run over a journal.
 macro_rules! lends {
-    ($($state:ident)*) => {
+    ($($state:ident $(<$right:ident>)?, |$mac:ident| $of:expr;)*) => {
         $(
-            impl<P: Placement> Deref for $state<P> {
+            impl<P: Placement $(, $right)?> Deref for $state<P $(, $right)?> {
                 type Target = Mac<P>;
                 fn deref(&self) -> &Mac<P> {
                     &self.0
                 }
             }
 
-            impl<P: Placement> DerefMut for $state<P> {
+            impl<P: Placement $(, $right)?> DerefMut for $state<P $(, $right)?> {
                 fn deref_mut(&mut self) -> &mut Mac<P> {
                     &mut self.0
                 }
@@ -203,8 +214,8 @@ macro_rules! lends {
             #[cfg(any(test, feature = "test-support"))]
             impl<P: Placement> $state<P> {
                 /// `mac` taken as in this state, for a run over a journal: nothing is written for it.
-                pub const fn of_modelled(mac: Mac<P>) -> Self {
-                    Self(mac)
+                pub const fn of_modelled($mac: Mac<P>) -> Self {
+                    $of
                 }
 
                 /// Its MAC, for a run over a journal that takes it in another state.
@@ -216,7 +227,27 @@ macro_rules! lends {
     };
 }
 
-lends! { Unreset AtReset Prepared Open Halted }
+lends! {
+    Unreset, |mac| Self(mac);
+    AtReset, |mac| Self(mac);
+    Prepared, |mac| Self(mac);
+    Open<Q>, |mac| Self(mac, PhantomData);
+    Halted, |mac| Self(mac);
+}
+
+impl<P: Placement> Open<P> {
+    /// Its MAC, for the queues that it lends.
+    pub(crate) const fn mac(&mut self) -> &mut Mac<P> {
+        &mut self.0
+    }
+}
+
+impl<P: Placement> AtReset<P> {
+    /// Its MAC, for the queues that it lends.
+    pub(crate) const fn mac(&mut self) -> &mut Mac<P> {
+        &mut self.0
+    }
+}
 
 #[cfg(test)]
 mod tests;

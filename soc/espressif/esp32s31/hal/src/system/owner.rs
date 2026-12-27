@@ -538,8 +538,8 @@ impl<M: MacPlacement, S> RadioAccess<M, S> {
     }
 }
 
-impl<M: MacPlacement> RadioAccess<M> {
-    pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M> {
+impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
+    pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M, Q> {
         wifi_mac::WifiMacHal::from_mac(&mut self.registers)
     }
 }
@@ -555,10 +555,10 @@ impl<M: MacPlacement, S: core::ops::Deref<Target = oer_ip_espressif_wifi_mac_blo
     }
 }
 
+#[cfg(test)]
 impl RadioAccess {
     /// Construct the running register owner inside an isolated validation
     /// image without exposing the underlying PAC owner.
-    #[cfg(test)]
     #[doc(hidden)]
     pub fn claim_for_host_test() -> Self {
         let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
@@ -566,7 +566,9 @@ impl RadioAccess {
         let (mac, _rx_dma) = partitions.wifi.into_parts();
         Self::from_clocked(mac.bring(|mac| Open::of_modelled(mac.into_modelled())))
     }
+}
 
+impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
     /// Replace the station TSF through this unique owner. A live HAL borrow
     /// prevents this transaction at compile time.
     pub fn set_station_tsf(&mut self, value: u64) {
@@ -600,7 +602,7 @@ pub struct ConnectedStaInterruptPrepared {
     pub(crate) _private: (),
 }
 
-impl RadioAccess {
+impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
     /// Disable vendor hardware beacon filtering before a connected STA
     /// epoch: CONTROL bits 2:0. The matching interrupt-enable field stays
     /// clear in every image the radio interrupt handler publishes.

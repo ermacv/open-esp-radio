@@ -28,21 +28,25 @@
 
 use core::mem::MaybeUninit;
 
-use oer_ip_espressif_wifi_mac_block::{
-    TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
-};
 use oer_portable_memory_dma::{
+    DmaRef,
     arena::{Arena, Brand, Keeps, Whole},
     placed::Placed,
 };
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 
-use crate::layouts::{
-    DmaRef, DmaWindow, WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
-    WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryMut,
+use crate::receive::{FLOOR, FRAME_AT};
+use crate::registers::layouts::{
+    WifiTxDmaDescriptor, WifiTxDmaDescriptorBuffer, WifiTxDmaDescriptorControl,
+    WifiTxDmaDescriptorNext, WifiTxMetadataEntry, WifiTxMetadataEntryControl,
+    WifiTxMetadataEntryMut,
 };
-use oer_ip_espressif_wifi_mac_block::receive::{FLOOR, FRAME_AT};
+use crate::{TX_CCMP_MIC_BYTES, TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu};
+
+mod queues;
+
+pub use queues::{Sends, Silent, TxQueues};
 
 #[cfg(test)]
 mod tests;
@@ -51,13 +55,21 @@ mod tests;
 /// entry's `MPDU_LEN`.
 const FIELD: usize = WifiTxDmaDescriptorControl::SIZE_MAX as usize;
 
+/// The largest MPDU length a descriptor's 14-bit `LENGTH` field (bits 27:14
+/// of the control word) encodes; the vendor encodes no longer unit.
+pub const MAX_ENCODED_MPDU_LEN: usize = WifiTxDmaDescriptorControl::LENGTH_MAX as usize;
+
+/// The longest MPDU of a buffer of `size` octets, without its MIC and FCS, received or to be sent:
+/// behind it lies their room. A buffer too short for any has none.
+pub const fn longest_mpdu(size: usize) -> usize {
+    size.saturating_sub(FRAME_AT).saturating_sub(TX_TAIL_BYTES)
+}
+
 const _: () = {
     if WifiTxDmaDescriptorControl::LENGTH_MAX != WifiTxDmaDescriptorControl::SIZE_MAX {
         panic!("a descriptor's length and size fields are as wide");
     }
-    if crate::layouts::WifiTxMetadataEntryControl::MPDU_LEN_WIDTH
-        != WifiTxDmaDescriptorControl::SIZE_WIDTH
-    {
+    if WifiTxMetadataEntryControl::MPDU_LEN_WIDTH != WifiTxDmaDescriptorControl::SIZE_WIDTH {
         panic!("the entry's MPDU_LEN is as wide as a descriptor's length");
     }
 };
@@ -72,7 +84,7 @@ const _: () = {
 };
 
 /// The descriptors of `N` places. Declared by the image with the layout's `dma_static!`.
-pub type TxTable<const N: usize> = [WifiTxDmaDescriptor; N];
+pub type TxTable<M, const N: usize> = [WifiTxDmaDescriptor<M>; N];
 
 /// A frame's room, its owner's: a buffer of the arena of `B` held whole, for an MPDU of at most
 /// `BYTES` octets. Two words.
@@ -83,9 +95,8 @@ pub type TxTable<const N: usize> = [WifiTxDmaDescriptor; N];
 /// use oer_ip_espressif_wifi_mac_block::TxMic;
 /// use oer_portable_memory_dma::arena::Brand;
 /// use oer_portable_values_bounded::{Index, Length};
-/// use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{TxInstallation, TxRoom};
-/// fn of_another<A: Brand<Window = DmaWindow>, B: Brand<Window = DmaWindow>>(
+/// use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxRoom};
+/// fn of_another<A: Brand, B: Brand>(
 ///     installation: &mut TxInstallation<A, 512, 2, 52>,
 ///     room: &mut TxRoom<B, 512, 52>,
 /// ) {
@@ -94,14 +105,14 @@ pub type TxTable<const N: usize> = [WifiTxDmaDescriptor; N];
 /// ```
 pub struct TxRoom<B: Brand, const PLACE: usize, const BYTES: usize>(Whole<B, PLACE>);
 
-impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const BYTES: usize> TxRoom<B, PLACE, BYTES> {
+impl<B: Brand, const PLACE: usize, const BYTES: usize> TxRoom<B, PLACE, BYTES> {
     /// The room of the buffer `whole`.
     pub const fn of(whole: Whole<B, PLACE>) -> Self {
         const {
             if B::FLOOR != FLOOR {
                 panic!("a buffer's floor is the MAC's");
             }
-            if BYTES != super::longest_mpdu(B::SIZE) {
+            if BYTES != longest_mpdu(B::SIZE) {
                 panic!("a room is a whole buffer: its longest MPDU is the buffer's");
             }
         }
@@ -155,12 +166,10 @@ impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const BYTES: usize> TxRoo
     }
 }
 
-impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const BYTES: usize> AsMut<[u8]>
-    for TxRoom<B, PLACE, BYTES>
-{
+impl<B: Brand, const PLACE: usize, const BYTES: usize> AsMut<[u8]> for TxRoom<B, PLACE, BYTES> {
     /// The MPDU's room.
     fn as_mut(&mut self) -> &mut [u8] {
-        let mpdu = TX_ENTRY_BYTES..TX_ENTRY_BYTES + BYTES;
+        let mpdu = TX_ENTRY_BYTES..const { TX_ENTRY_BYTES + BYTES };
         self.0.bytes_mut().get_mut(mpdu).unwrap_or(&mut [])
     }
 }
@@ -217,12 +226,12 @@ impl TxExtraDelimiters {
 /// of its rooms, for its life.
 pub struct TxInstallation<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize> {
     arena: Arena<B, PLACE>,
-    descriptors: &'static [WifiTxDmaDescriptor; N],
+    descriptors: &'static [WifiTxDmaDescriptor<B::Window>; N],
     /// Where the hardware reads the descriptors.
-    at: DmaRef<[WifiTxDmaDescriptor; N]>,
+    at: DmaRef<[WifiTxDmaDescriptor<B::Window>; N]>,
 }
 
-impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const N: usize, const BYTES: usize>
+impl<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize>
     TxInstallation<B, PLACE, N, BYTES>
 {
     /// The installation over `table`, built in `into`, for rooms of `arena`: every descriptor is
@@ -230,7 +239,7 @@ impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const N: usize, const BYT
     pub fn claim(
         into: &mut MaybeUninit<Self>,
         arena: Arena<B, PLACE>,
-        table: Placed<TxTable<N>>,
+        table: Placed<TxTable<B::Window, N>>,
     ) -> Occupied<'_, Self> {
         let (descriptors, at) = table.into_parts();
         for descriptor in &*descriptors {
@@ -323,8 +332,15 @@ impl<B: Brand<Window = DmaWindow>, const PLACE: usize, const N: usize, const BYT
         })
     }
 
+    /// The place whose descriptor lies at the low twenty bits `address`, as a queue's control word
+    /// and a link hold it, for a test.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn place_at(&self, address: u32) -> Option<Index<N>> {
+        Index::every().find(|at| self.head(*at).address().get() & 0xf_ffff == address)
+    }
+
     /// The address of the descriptor at `at`: a chain's head for a start.
-    pub fn head(&self, at: Index<N>) -> DmaRef<WifiTxDmaDescriptor> {
+    pub(crate) fn head(&self, at: Index<N>) -> DmaRef<WifiTxDmaDescriptor<B::Window>> {
         self.at.element(at)
     }
 }

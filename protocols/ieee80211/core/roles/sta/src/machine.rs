@@ -107,13 +107,12 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
-use oer_protocols_ieee80211_core_upper_mac::phy_mode::{PeerFormat, PhyMode};
-use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::channel_switch::{
     ChannelSwitch, ChannelSwitchMode, SupportedOperatingClasses, parse_channel_switch_action,
 };
@@ -145,7 +144,8 @@ use {
 };
 
 use crate::association::{
-    NotNegotiated, StaAssociatedPeer, StaHePower, StaPhyRequest, erp_protection, negotiate,
+    NotNegotiated, StaAssociatedPeer, StaAssociatedPeerError, StaHePower, StaPhyRequest,
+    erp_protection, negotiate,
 };
 use crate::receive::{Management, Received, observe_scan};
 // The machine's tests build receive metadata through `use super::*`.
@@ -454,6 +454,9 @@ pub enum StaDisconnectReason {
     /// HE element, or no longer admits HE20. The station keeps no other
     /// link in its place.
     HeNotGranted,
+    /// The access point answered an HT request without HT Capabilities, and the profile's request
+    /// admits no non-HT link.
+    HtNotGranted,
     /// The access point's EDCA set in its Association Response contradicts
     /// itself (an ECWmin above its ECWmax) or holds an AIFSN or a TXOP limit
     /// past the interface's ([`SupportedEdca::received`]): the station sends
@@ -513,6 +516,7 @@ impl StaDisconnectReason {
             | Self::Arbiter(_)
             | Self::Sae(_)
             | Self::HeNotGranted
+            | Self::HtNotGranted
             | Self::UnsupportedEdca
             | Self::DeadlineOverflow
             | Self::NoAdmittedAccessCategory
@@ -1056,7 +1060,7 @@ impl<T: StaTypes, C: InstanceChannel> State<T, C> {
             qos: new.qos,
             peer: new.peer,
             standing: new.standing,
-            bss: bss_data(&new.peer, (new.edca, new.rate)),
+            bss: bss_data(&new.peer, new.channel.channel(), (new.edca, new.rate)),
             moves: Moves::Stays,
             rests: Rests::No,
             power: PowerSaveView::Awake,
@@ -1578,10 +1582,11 @@ fn data_link_up<T: StaTypes, C: InstanceChannel>(
     connected.stands() && absence.is_home() && !connected.power.asleep()
 }
 
-/// The network's rules of the air as the association of `peer` found them, with the EDCA set in
+/// The network's rules of the air on `channel` as the association of `peer` found them, with the EDCA set in
 /// force and the rate of the station's own frames.
 fn bss_data<M: SignalMetadata, K: Ieee80211Capabilities>(
     peer: &Peer<M>,
+    channel: Channel,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
 ) -> BssData<K> {
     let associated = &peer.associated;
@@ -1589,8 +1594,7 @@ fn bss_data<M: SignalMetadata, K: Ieee80211Capabilities>(
         // The access point's contention, the standard's MSDU lifetimes.
         edca,
         protection: associated.protection,
-        // The join chose the channel by the width that the access point named then.
-        widest: Widest::Channel,
+        widest: associated.widest(channel),
         color: associated
             .format
             .he()
@@ -1605,30 +1609,25 @@ fn bss_data<M: SignalMetadata, K: Ieee80211Capabilities>(
 ///
 /// - **ERP protection** is this beacon's: without an ERP element the network asks for none
 ///   (IEEE Std 802.11-2024, Table 10-26).
-/// - **HT Protection and the width** are those of the last HT Operation element: a beacon without
-///   one leaves them (11.15.4.2). Where the element names no second channel, or not the one that
-///   the station stands on, or lets nobody send at 40 MHz, PPDUs go at 20.
+/// - **HT Protection** is that of the last HT Operation element: a beacon without one leaves it.
+/// - **The width** is of what the access point, `associated`, said last ([`StaAssociatedPeer::widest`]),
+///   this beacon included.
 /// - **The threshold of time** is the last HE Operation element's that said one (26.2.1), and holds
-///   for a station that associated as an HE one, `format` says.
+///   for a station that associated as an HE one.
 fn ruled<C: InstanceChannel>(
     rules: BssData<C::Caps>,
     beacon: &StaBeaconFrame<'_>,
     channel: C,
-    format: &PeerFormat,
+    associated: &StaAssociatedPeer,
 ) -> BssData<C::Caps> {
     let said = beacon.observation.operation;
     let mut next = rules;
     next.protection.erp = erp_protection(beacon.erp);
-    if let HtOperationSaid::Operates { width, protection } = said.ht {
-        let stands = channel.channel().width();
+    if let HtOperationSaid::Operates { protection, .. } = said.ht {
         next.protection.ht = protection;
-        next.widest = if stands == ChannelWidth::Mhz20 || stands == width {
-            Widest::Channel
-        } else {
-            Widest::Mhz20
-        };
     }
-    if format.he().is_some() {
+    next.widest = associated.widest(channel.channel());
+    if associated.format.he().is_some() {
         let threshold = rules.protection.he_txop_rts_threshold;
         next.protection.he_txop_rts_threshold = threshold.after(said.he_txop_rts);
     }
@@ -1642,13 +1641,14 @@ fn ruled<C: InstanceChannel>(
 fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
     header: oer_protocols_ieee80211_wire::data::DataHeaderTemplate,
     peer: &Peer<M>,
+    channel: Channel,
     (edca, rate): (SupportedEdca<K>, LegacyRate),
     management: FrameProtection,
     tx: Option<&StaTxBlockAck>,
 ) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<K> {
     let associated = &peer.associated;
     oer_protocols_ieee80211_core_datapath::plane::DataLink {
-        bss: bss_data(peer, (edca, rate)),
+        bss: bss_data(peer, channel, (edca, rate)),
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             header,
             retry: tx.map(StaTxBlockAck::retry_members),
@@ -4216,7 +4216,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                             }
                             StaAssociationEvent::Associated { response } => {
                                 let key = key.duplicate();
-                                associated(join, &response, meta, key)
+                                let formats = self.profile.phy.formats();
+                                associated(join, formats, &response, meta, key)
                             }
                         }
                     }
@@ -4406,8 +4407,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 connected.peer.associated.edca = edca;
                 connected.bss.edca = supported;
             }
-            let format = &connected.peer.associated.format;
-            connected.bss = ruled(connected.bss, &beacon, connected.channel, format);
+            let associated = &mut connected.peer.associated;
+            let said = beacon.observation.operation;
+            associated.width.hears(said.ht, said.class);
+            connected.bss = ruled(connected.bss, &beacon, connected.channel, associated);
             if connected.power.beacon(beacon.observation.tim) == PowerSaveDecision::SendActive
                 && connected.transmission != Transmission::Waking
             {
@@ -5949,6 +5952,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 *self.link = LinkCustody::Made(link_data(
                     header,
                     &peer,
+                    channel.channel(),
                     (edca, rate),
                     FrameProtection::Unprotected,
                     tx,
@@ -6003,8 +6007,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     Some(_) => FrameProtection::Protected,
                     None => FrameProtection::Unprotected,
                 };
-                *self.link =
-                    LinkCustody::Made(link_data(header, &peer, (edca, rate), management, tx));
+                *self.link = LinkCustody::Made(link_data(
+                    header,
+                    &peer,
+                    channel.channel(),
+                    (edca, rate),
+                    management,
+                    tx,
+                ));
                 Change::Handshake(NewHandshake {
                     spp: rsn.spp,
                     bssid,
@@ -6309,9 +6319,10 @@ fn leave_handshake<T: StaTypes, C: InstanceChannel>(
 ) -> Change<T, C> {
     leave_handshake_because(handshake, StaDisconnectReason::HandshakeFailed, reason_code)
 }
-/// The join whose access point took the station with `response`, which came with `meta`.
+/// The join of a station whose request admits `formats`, whose access point took it with `response`, which came with `meta`.
 fn associated<T: StaTypes, C: InstanceChannel>(
     join: &mut Join<T, C>,
+    formats: Set<oer_protocols_ieee80211_contracts_lower_mac::PhyFormat>,
     response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
     meta: T::RxMeta,
     key: AssociationKey,
@@ -6320,15 +6331,15 @@ fn associated<T: StaTypes, C: InstanceChannel>(
         &join.access_point,
         join.erp,
         response,
-        join.phy,
+        (formats, join.phy),
         join.channel,
     ) {
         Ok(associated) => associated,
         Err(error) => {
-            return leave_unkeyed(if error.he() {
-                StaDisconnectReason::HeNotGranted
-            } else {
-                StaDisconnectReason::AssociationFailed
+            return leave_unkeyed(match error {
+                StaAssociatedPeerError::HtNotGranted => StaDisconnectReason::HtNotGranted,
+                error if error.he() => StaDisconnectReason::HeNotGranted,
+                _ => StaDisconnectReason::AssociationFailed,
             });
         }
     };

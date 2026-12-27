@@ -4,6 +4,7 @@
 use core::{marker::PhantomData, mem::MaybeUninit};
 
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
+use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_memory_dma::{
     arena::{Arena, Brand, Handle, HandleSet, Home},
     placed::Placed,
@@ -44,13 +45,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
-    radio::ieee80211::{
-        dma::{
-            longest_mpdu,
-            transmit::{TxRoom, TxTable},
-        },
-        registers::{Chip, WifiRxDmaRegisters},
-    },
+    radio::ieee80211::registers::{Chip, WifiRxDmaRegisters},
     system::cycles::CycleCounter,
 };
 use oer_soc_espressif_family_interrupt_table::Closed;
@@ -114,7 +109,7 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
     static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_TABLE: TxTable<BUFFERS> = zeroed in block "port_probe_tx_table", for OfTxTable;
+    static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "port_probe_tx_table", for OfTxTable;
 }
 
 /// Where a loan of the port's comes home.
@@ -270,7 +265,7 @@ pub(crate) struct Memory {
     pub(crate) rx: RxParts,
     pub(crate) book: &'static mut TxBook,
     /// The transmit descriptors, which become the installation on the port's task over the arena.
-    pub(crate) table: Placed<TxTable<BUFFERS>>,
+    pub(crate) table: Placed<TxTable<DmaWindow, BUFFERS>>,
     pub(crate) arena: Arena<PortBuffers, PLACE>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) port: &'static mut Ground<PORT_OCTETS>,

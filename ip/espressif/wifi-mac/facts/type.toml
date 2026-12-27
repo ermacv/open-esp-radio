@@ -5651,7 +5651,7 @@ sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_DBG_READ_TX_SIG", "IEEE80211_HT_
 provenance = "observed"
 
 [review.entity."HT_SIGNAL%s.LENGTH"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_DBG_READ_TX_SIG", "IEEE80211_HT_SIG", "HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29", "HIL_VENDOR_HT_AMPDU_PPDU", "HIL_OPEN_HT_SINGLE_EXTREMES_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29"]
+sources = ["BLOB_LIBPP_TWO_ENDS_OF_A_CHAIN_20261227", "HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227", "BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBPP_DBG_READ_TX_SIG", "IEEE80211_HT_SIG", "HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29", "HIL_VENDOR_HT_AMPDU_PPDU", "HIL_OPEN_HT_SINGLE_EXTREMES_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29"]
 provenance = "observed"
 
 [review.entity."HT_SIGNAL%s.SMOOTHING"]
@@ -5886,13 +5886,13 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."HT_DESCRIPTOR_COUNTS%s.DESCRIPTOR_COUNT_A"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
+sources = ["BLOB_LIBPP_TWO_ENDS_OF_A_CHAIN_20261227", "BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
 
 [review.entity."HT_DESCRIPTOR_COUNTS%s.DESCRIPTOR_COUNT_B"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
+sources = ["BLOB_LIBPP_TWO_ENDS_OF_A_CHAIN_20261227", "BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
 
 [review.entity."HT_DESCRIPTOR_COUNTS%s.DESCRIPTOR_COUNT_A_COPY"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
+sources = ["BLOB_LIBPP_TWO_ENDS_OF_A_CHAIN_20261227", "BLOB_LIBPP_HAL_MAC_TX", "HIL_VENDOR_CONNECTED_VECTOR_2026_07_29", "HIL_OPEN_HT_AMPDU_DIRECT_2026_07_29", "HIL_OPEN_HT_AMPDU_32_RETRY_2026_07_29"]
 
 [review.entity."HT_DESCRIPTOR_COUNTS%s.BIT_21_OPAQUE"]
 sources = ["S31_MMIO_MANUAL_20105390", "VENDOR_WIFI_DESCRIPTOR_COUNT_PACKING"]
@@ -6068,7 +6068,17 @@ sources = ["S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_20105
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."PRIMARY%s.BITS_24_31_OPAQUE"]
+[review.entity."PRIMARY%s.BIT_24_OPAQUE"]
+sources = ["S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_201054C0", "S31_MMIO_USE_2010553C", "S31_MMIO_DECLARED_201053C8"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."PRIMARY%s.WENT_BANDWIDTH"]
+sources = ["BLOB_LIBPP_TWO_ENDS_OF_A_CHAIN_20261227", "HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."PRIMARY%s.BITS_27_31_OPAQUE"]
 sources = ["S31_MMIO_USE_201053C8", "S31_MMIO_USE_20105444", "S31_MMIO_USE_201054C0", "S31_MMIO_USE_2010553C", "S31_MMIO_DECLARED_201053C8"]
 accuracy = "exact"
 completeness = "partial"
@@ -14488,7 +14498,7 @@ description = "Standard HT-SIG1 channel-width bit: zero selects 20 MHz and one s
 name = "LENGTH"
 bits = "23:8"
 class = "plain"
-description = "Sixteen-bit HT length printed by complete dbg_read_tx_sig."
+description = "Sixteen-bit HT length printed by complete dbg_read_tx_sig. The octets of the chain at 20 MHz: at 40 MHz the MAC takes DATA_LENGTH.HT40_LENGTH, on the air too."
 write-range = { min = 0x0, max = 0xffff }
 
 [[registers.fields]]
@@ -14824,21 +14834,21 @@ description = "Complete libpp[hal_mac_tx.o]::mac_tx_set_htsig constructs the bas
 name = "DESCRIPTOR_COUNT_A"
 bits = "6:0"
 class = "plain"
-description = "Seven-bit descriptor byte 0x2a copied by complete libpp[hal_mac_tx.o]::mac_tx_set_htsig."
+description = "Seven-bit descriptor byte 0x2a copied by complete libpp[hal_mac_tx.o]::mac_tx_set_htsig. The frames of the chain at 20 MHz, where a chain at 40 MHz has two ends."
 write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
 name = "DESCRIPTOR_COUNT_B"
 bits = "13:7"
 class = "plain"
-description = "Seven-bit descriptor byte 0x2e copied by complete libpp[hal_mac_tx.o]::mac_tx_set_htsig."
+description = "Seven-bit descriptor byte 0x2e copied by complete libpp[hal_mac_tx.o]::mac_tx_set_htsig. The frames of the chain at 40 MHz."
 write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
 name = "DESCRIPTOR_COUNT_A_COPY"
 bits = "20:14"
 class = "plain"
-description = "Second copy of descriptor byte 0x2a written by complete libpp[hal_mac_tx.o]::mac_tx_set_htsig."
+description = "Second copy of descriptor byte 0x2a written by complete libpp[hal_mac_tx.o]::mac_tx_set_htsig. It has the value of DESCRIPTOR_COUNT_A."
 write-range = { min = 0x0, max = 0x7f }
 
 [[registers.fields]]
@@ -15103,8 +15113,20 @@ class = "read-only"
 description = "Observed source use; the individual hardware meaning is unknown."
 
 [[registers.fields]]
-name = "BITS_24_31_OPAQUE"
-bits = "31:24"
+name = "BIT_24_OPAQUE"
+bits = "24"
+class = "read-only"
+description = "Observed source use; the individual hardware meaning is unknown."
+
+[[registers.fields]]
+name = "WENT_BANDWIDTH"
+bits = "26:25"
+class = "read-only"
+description = "The width at which the chain went, as libpp[hal_mac_tx.o]::hal_mac_tx_is_cbw40 reads it: 40 MHz where it is not zero. It has read zero behind each chain at a rate of 20 MHz and one behind each at 40 MHz, a busy second channel among them; two and three were never seen."
+
+[[registers.fields]]
+name = "BITS_27_31_OPAQUE"
+bits = "31:27"
 class = "read-only"
 description = "Observed source use; the individual hardware meaning is unknown."
 

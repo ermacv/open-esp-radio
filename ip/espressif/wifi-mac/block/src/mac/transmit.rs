@@ -822,7 +822,7 @@ pub struct MacTxBlockAckCompletion {
 pub const MAC_TX_ABORT_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<16>();
 
-/// How one queue's abort ([`Mac::abort_mac_tx`]) ended.
+/// How one queue's abort ([`abort_tx_queue`](crate::transmit::TxQueues::abort_tx_queue)) ended.
 #[derive(Debug, Eq, PartialEq)]
 pub enum MacTxAbortOutcome<T> {
     /// VALID was already clear: the MAC took the PPDU before CCA was forced.
@@ -835,7 +835,7 @@ pub enum MacTxAbortOutcome<T> {
 /// Proof that an abort disabled one queue while it was still valid, so the
 /// queue no longer owns its TX chain.
 ///
-/// It borrows the register owner and is made only by [`Mac::abort_mac_tx`]. It carries no
+/// It borrows the register owner and is made only by [`abort_tx_queue`](crate::transmit::TxQueues::abort_tx_queue). It carries no
 /// descriptor address: the abort reads none back to decide.
 pub struct MacTxQueueAborted<'registers> {
     _registers: PhantomData<&'registers mut ()>,
@@ -850,7 +850,7 @@ impl MacTxQueueAborted<'_> {
 }
 
 /// One read of what ended on the ordinary queues: the completions of all
-/// four, then their collisions and their timeout edges ([`Mac::mac_tx_ends`]).
+/// four, then their collisions and their timeout edges ([`tx_ends`](crate::transmit::TxQueues::tx_ends)).
 /// Reading acknowledges nothing.
 #[derive(Debug, Eq, PartialEq)]
 pub struct MacTxEnds {
@@ -1439,7 +1439,7 @@ impl<P: Placement> Mac<P> {
 
     /// What ended on the ordinary queues: `COMPLETE_STATE` read once, then
     /// `QUEUE_STATE` once.
-    pub fn mac_tx_ends(&self) -> MacTxEnds {
+    pub(crate) fn mac_tx_ends(&self) -> MacTxEnds {
         let common = &self.tx_common;
         let completed = queue::completed(common);
         let [collided, timed_out] = queue::not_sent(common);
@@ -1451,7 +1451,7 @@ impl<P: Placement> Mac<P> {
     }
 
     /// Take the completion of the queue read `completed` and acknowledge it.
-    pub fn take_mac_tx_completion(
+    pub(crate) fn take_mac_tx_completion(
         &mut self,
         completed: MacTxCompleted,
     ) -> MacTxCompletionObservation {
@@ -1535,7 +1535,7 @@ impl<P: Placement> Mac<P> {
     /// to be needed: the queue is not started again before both are done.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`.
-    pub fn take_mac_block_ack_completion(
+    pub(crate) fn take_mac_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
     ) -> MacTxBlockAckCompletion {
@@ -1555,7 +1555,7 @@ impl<P: Placement> Mac<P> {
     /// `HW_WIFIMAC_TX_COLLISION_CAUSE_IS_AN_EVENT_20261226`; the pinned `libpp.a`,
     /// `lmacProcessCollisions_task`: `hal_mac_txq_disable` (+0x44), then `hal_mac_clr_txq_state`
     /// of the collisions (+0x74).
-    pub fn take_collided_mac_tx<M: DmaWindow>(&mut self, collided: MacTxCollided)
+    pub(crate) fn take_collided_mac_tx<M: DmaWindow>(&mut self, collided: MacTxCollided)
     where
         P: Reaches<M>,
     {
@@ -1577,7 +1577,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete `libpp[lmac.o]::lmacStopTransmit`
     /// (`PROMOTED_LMAC_TX`): CCA forced, the 16 us delay, VALID sampled and
     /// cleared, CCA released, the queue disabled only if it was valid.
-    pub fn abort_mac_tx<
+    pub(crate) fn abort_mac_tx<
         'registers,
         M: DmaWindow,
         K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
@@ -1598,7 +1598,7 @@ impl<P: Placement> Mac<P> {
     /// Take `queue` back though its timeout's edge has not risen: the sequence of
     /// [`Self::abort_mac_tx`]. The caller's own state is the proof that the queue holds a chain. One
     /// that the MAC already took, its VALID clear, is on the air, and nothing is written for it.
-    pub fn take_back_mac_tx<
+    pub(crate) fn take_back_mac_tx<
         M: DmaWindow,
         K: oer_portable_time_contracts_settle::SettleCounter + ?Sized,
     >(
@@ -1675,7 +1675,7 @@ impl<P: Placement> Mac<P> {
     /// HE Control (`BLOB_LIBPP_MAC_TX_SET_TB`). An RTS is asked for by
     /// [`Self::start_chain_mac_tx`], where the vendor asks here
     /// (`BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`).
-    pub fn program_ppdu<M: DmaWindow>(
+    pub(crate) fn program_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
         head: DmaRef<WifiTxDmaDescriptor<M>>,
@@ -1699,7 +1699,7 @@ impl<P: Placement> Mac<P> {
     /// (`hal_mac_tx_config_timeout`, `hal_mac_tx_set_ppdu`, the EDCA and
     /// protection writes), then the publication prefix of
     /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`.
-    pub fn start_chain_mac_tx<M: DmaWindow>(
+    pub(crate) fn start_chain_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
         head: DmaRef<WifiTxDmaDescriptor<M>>,

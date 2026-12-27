@@ -124,6 +124,7 @@ fn decodes_erp_ht_and_he_protection_fields() {
                 protection: HtProtectionMode::Nonmember,
             },
             he_txop_rts: TxopRtsSaid::At(crate::he::HeTxopDurationRtsThreshold::new(64).unwrap()),
+            class: OperatingClassSaid::Nothing,
         }
     );
     assert!(parsed.erp.unwrap().information().eq([0x07]));
@@ -154,6 +155,22 @@ fn decodes_erp_ht_and_he_protection_fields() {
             }
         );
     }
+}
+
+/// A beacon names the operating class that its BSS is in, before those that it could be in.
+#[test]
+fn a_beacon_names_its_operating_class() {
+    let class = |elements: &[u8]| {
+        let frame = beacon(elements);
+        let parsed = parse_sta_beacon(&frame, Eui48::new(BSSID), aid(1), Band::Ghz2_4);
+        parsed.unwrap().observation.operation.class
+    };
+    assert_eq!(
+        class(&[59, 3, 83, 81, 84]),
+        OperatingClassSaid::Operates(crate::channel_switch::OperatingClass::GHZ2_4_MHZ40_ABOVE)
+    );
+    assert_eq!(class(&[59, 0]), OperatingClassSaid::Nothing);
+    assert_eq!(class(&[]), OperatingClassSaid::Nothing);
 }
 
 /// The BSS is 40 MHz wide where it names its second channel and lets its stations send on both

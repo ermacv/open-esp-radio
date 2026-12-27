@@ -14,7 +14,8 @@ use oer_protocols_ieee802_wire::Eui48;
 use crate::{
     ap::profile::{Advertisement, ApChannel, LegacyRates},
     channel::Band,
-    channel_switch::{CHANNEL_SWITCH_ELEMENTS_CAPACITY, ChannelSwitch},
+    channel_switch::{CHANNEL_SWITCH_ELEMENTS_CAPACITY, ChannelSwitch, SupportedOperatingClasses},
+    country::{BssCountry, COUNTRY_ELEMENT_CAPACITY},
     element::ElementId,
     encoding::FrameParts,
     extensions::wmm::WMM_PARAMETER_ELEMENT_LEN,
@@ -51,7 +52,9 @@ pub const AP_PROBE_RESPONSE_CAPACITY: usize = FIXED_LEN
     // The DSSS Parameter Set and ERP elements.
     + 3
     + 3
+    + COUNTRY_ELEMENT_CAPACITY
     + CHANNEL_SWITCH_ELEMENTS_CAPACITY
+    + SupportedOperatingClasses::CAPACITY
     + RSNE_CAPACITY
     + 2
     + LegacyRates::EXTENDED_LEN as usize
@@ -192,6 +195,8 @@ pub struct ApBss<'a> {
     pub access_point: Eui48,
     pub ssid: &'a Ssid,
     pub channel: ApChannel,
+    /// Where the network may be.
+    pub country: &'a BssCountry,
     pub interval: BeaconInterval,
     pub security: BssSecurityElements,
     /// The ERP and HT Operation elements' protection.
@@ -378,6 +383,11 @@ impl ApBss<'_> {
     /// WMM's, last. The Secondary Channel Offset is in neither table: it goes
     /// with the Channel Switch Announcement it belongs to.
     ///
+    /// An access point of HT, of any width, has operating classes (IEEE Std 802.11-2024, 11.15.3.1),
+    /// and says the one that it is in by a Country and a Supported Operating Classes element
+    /// (10.22.3). That is the class of the channel the network is on: one that it moves to is said
+    /// there.
+    ///
     /// SOURCE: IEEE Std 802.11-2020, 9.3.3.1 (elements go in the order
     /// specified), 9.3.3.2, Table 9-32 (Beacon) and 9.3.3.10, Table 9-39
     /// (Probe Response), which order these elements alike.
@@ -407,6 +417,7 @@ impl ApBss<'_> {
             self.advertisement.legacy_rates.supported(),
             if ghz2_4 { &dsss } else { &[] },
             // The TIM goes here ([`Self::before_tim`]).
+            self.country.as_bytes(),
             announcement,
             if ghz2_4 { &erp } else { &[] },
             &[
@@ -416,6 +427,7 @@ impl ApBss<'_> {
             self.advertisement.legacy_rates.extended(),
             self.security.rsne(),
             extended,
+            SupportedOperatingClasses::of(channel, self.country.classes()).as_bytes(),
             &ht_capability_ie(self.advertisement.ht, channel),
             &ht_operation_ie(channel, self.protection.ht),
             self.security.rsnxe(),

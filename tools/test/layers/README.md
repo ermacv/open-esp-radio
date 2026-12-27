@@ -421,8 +421,8 @@ roots, as the HAL scan below does, and compares what it finds with its list:
   `WAITING_DEVIATIONS` lists the files that still wait.
 - `hal_code_that_decides_is_listed_and_only_shrinks`: the production lines
   of each `HAL_DECISIONS` entry, a file or a directory whose production files
-  count together; under `radio/ieee80211/dma/` every production file is an
-  entry of its own, so no new file joins there.
+  count together; under `radio/ieee80211/dma/`, whose files the MAC's unit has,
+  every production file would be an entry of its own, so none comes back.
 - `library_code_holds_no_trait_object`: the keyword `dyn` in every package
   under `portable/`, `protocols/`, `soc/`, `hil/images`, `hil/services`
   and in `oer` and `hil/agent`, build scripts aside (`TRAIT_OBJECTS`).

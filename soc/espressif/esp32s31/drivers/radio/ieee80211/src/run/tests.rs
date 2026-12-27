@@ -5,6 +5,7 @@
 extern crate std;
 
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
+use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
@@ -15,7 +16,6 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model:
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::NoTransmit;
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
@@ -28,7 +28,7 @@ use crate::NoHandler;
 type Model = MacActivityModel<AsWritten>;
 type Log = JournalLog<Model, Unmarked>;
 type Placement<'l> = JournalPlacement<'l, Model, Unmarked>;
-type TestRun<'l> = MacRun<Placement<'l>, NoTransmit>;
+type TestRun<'l> = MacRun<Placement<'l>, Silent>;
 
 const READY: BusyFor = BusyFor::Time(Duration::from_micros(3));
 
@@ -70,7 +70,7 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
 }
 
 /// A run up over the parts, which sends nothing, its walker taken as started.
-fn up(access: RadioAccess<Placement<'_>>) -> TestRun<'_> {
+fn up(access: OpenAccess<Placement<'_>>) -> TestRun<'_> {
     MacRun::start(
         OpenMac::for_journal(access).without_transmit(),
         &WalkerEnabled::of_modelled_ring(),
@@ -180,7 +180,7 @@ fn powers() -> TxPowerTable {
 }
 
 /// A run whose MAC is quiet.
-fn quiet<'l>(log: &Log, access: RadioAccess<Placement<'l>>) -> TestRun<'l> {
+fn quiet<'l>(log: &Log, access: OpenAccess<Placement<'l>>) -> TestRun<'l> {
     let mut run = up(access);
     let Run::Up(up) = run.now() else {
         panic!("the MAC runs")

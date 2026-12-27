@@ -1,5 +1,6 @@
 //! TSF transactions serialized by the single Wi-Fi register owner.
 
+use oer_ip_espressif_wifi_mac_block::Open;
 use oer_portable_machine_mmio::{Fence, Placement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::{WifiMacTsfLoad, sta_tsf_control::StaTsfMode};
@@ -120,7 +121,7 @@ const fn tsf_words(value: u64) -> (u32, u32) {
     (value as u32, (value >> 32) as u32)
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// Return one coherent access-point TSF snapshot.
     ///
     /// The exclusive register owner covers select, both shared readback

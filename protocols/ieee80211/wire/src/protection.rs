@@ -59,17 +59,6 @@ pub enum HtProtectionMode {
 }
 
 impl HtProtectionMode {
-    /// Decode a complete 24-byte HT Operation element.
-    pub const fn from_operation_ie(operation: Option<&[u8; 24]>) -> Self {
-        let Some(operation) = operation else {
-            return Self::None;
-        };
-        if operation[0] != 61 || operation[1] != 22 {
-            return Self::None;
-        }
-        Self::from_field(operation[4])
-    }
-
     /// Decode the low two bits of HT Operation Information byte one.
     pub const fn from_field(field: u8) -> Self {
         match HtProtectionInformation::from_bytes([field]).mode() {

@@ -81,6 +81,7 @@ use oer_protocols_ieee80211_wire::ap::profile::{
 };
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
+use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
@@ -426,6 +427,7 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
                 &ADVERTISEMENT,
             )
             .unwrap(),
+            country: &COUNTRY,
             interval: BeaconInterval::new(TimeUnits::new(100)).unwrap(),
             dtim: DtimPeriod::new(1).unwrap(),
             security: BssSecurityElements::OPEN,
@@ -658,10 +660,26 @@ const ADVERTISEMENT: Advertisement = {
     }
 };
 
+/// What the network says of its country, whose channels are 1 and 6.
+static COUNTRY: BssCountry = {
+    const fn channel(number: u8) -> Channel {
+        match Channel::ghz2_4(number, ChannelWidth::Mhz20) {
+            Ok(channel) => channel,
+            Err(_) => panic!("a channel"),
+        }
+    }
+    let domain = &oer_protocols_radio_regulatory::TEST_DOMAIN;
+    match BssChannel::<ModelCaps>::all(domain, &ADVERTISEMENT, [channel(1), channel(6)]) {
+        Ok(channels) => BssChannel::country(&channels),
+        Err(_) => panic!("the domain permits them"),
+    }
+};
+
 fn config() -> ApConfig<ModelCaps> {
     ApConfig {
         address: address(OWN),
         advertisement: ADVERTISEMENT,
+        country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {
             association: Duration::from_secs(15),

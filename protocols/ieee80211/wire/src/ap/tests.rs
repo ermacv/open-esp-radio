@@ -28,6 +28,7 @@ fn response(answer: ApAssociationAnswer) -> ApAssociationResponse<'static> {
         answer,
         sequence: seq(8),
         channel: Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz20).unwrap(),
+        country: &crate::country::tests::TEST_COUNTRY,
         peer_ht: None,
         security: LinkProtection::Ccmp,
         elements: crate::security::BssSecurityElements::OPEN,
@@ -42,6 +43,9 @@ fn asked(kind: ApAssociationKind) -> ApAssociationAsked {
         wmm: WmmInformation::Present,
     }
 }
+
+/// The octets of the classes' element of a network that can be in one.
+const CLASSES: usize = 4;
 
 /// The body of `response`: what follows its header.
 fn body(response: &ApAssociationResponse<'_>) -> std::vec::Vec<u8> {
@@ -83,12 +87,12 @@ fn the_elements_go_in_the_order_of_their_frames_table() {
     // The rates, the ERP, the Timeout Interval, the HT Capabilities and
     // Operation, the RSNXE of a BSS that advertises one, WMM.
     for (answer, channel, elements_of, order) in [
-        (accepted, ghz2_4, open, &[1, 50, 42, 45, 61, 221][..]),
-        (refused, ghz2_4, open, &[1, 50, 42, 45, 61, 221]),
-        (later, ghz2_4, open, &[1, 50, 42, 56, 45, 61, 221]),
-        (later, ghz5, open, &[1, 50, 56, 45, 61, 221]),
-        (accepted, ghz2_4, sae, &[1, 50, 42, 45, 61, 244, 221]),
-        (later, ghz2_4, sae, &[1, 50, 42, 56, 45, 61, 244, 221]),
+        (accepted, ghz2_4, open, &[1, 50, 42, 59, 45, 61, 221][..]),
+        (refused, ghz2_4, open, &[1, 50, 42, 59, 45, 61, 221]),
+        (later, ghz2_4, open, &[1, 50, 42, 56, 59, 45, 61, 221]),
+        (later, ghz5, open, &[1, 50, 56, 59, 45, 61, 221]),
+        (accepted, ghz2_4, sae, &[1, 50, 42, 59, 45, 61, 244, 221]),
+        (later, ghz2_4, sae, &[1, 50, 42, 56, 59, 45, 61, 244, 221]),
     ] {
         for kind in [
             ApAssociationKind::Association,
@@ -156,7 +160,9 @@ fn a_refusal_for_now_names_its_comeback_time() {
         ))
     }
     .write(&mut frame);
-    assert_eq!(length.get(), AP_ASSOCIATION_RESPONSE_LEN);
+    // Its network can be in one class, and the capacity has the most.
+    let longest = AP_ASSOCIATION_RESPONSE_LEN - SupportedOperatingClasses::CAPACITY + CLASSES;
+    assert_eq!(length.get(), longest);
     let read = crate::station::association::parse_association_response(
         &frame,
         Eui48::new([2, 0, 0, 0, 0, 2]),
@@ -178,7 +184,7 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
         AssociationId::new(1).unwrap(),
     ));
     let ht20 = body(&accepted);
-    assert_eq!(ht20.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN);
+    assert_eq!(ht20.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN + CLASSES);
     assert_eq!(&ht20[4..6], &0xc001_u16.to_le_bytes());
     assert!(ht20.windows(2).any(|window| window == [45, 26]));
     assert!(ht20.windows(3).any(|window| window == [61, 22, 6]));
@@ -204,6 +210,9 @@ fn association_response_owns_status_aid_and_ht_channel_capability() {
         channel: Channel::ghz2_4(6, crate::channel::ChannelWidth::Mhz40Below).unwrap(),
         ..accepted
     });
+    // The class is that of the channel, of those that the network can be in.
+    assert!(elements(&ht20).contains(&&[59, 2, 81, 81][..]));
+    assert!(elements(&ht40).contains(&&[59, 2, 84, 81][..]));
     assert!(ht40.windows(4).any(|window| window == [45, 26, 0x6e, 0x10]));
     assert!(ht40.windows(4).any(|window| window == [61, 22, 6, 0x07]));
     let ht40 = capability(&ht40);
@@ -228,7 +237,7 @@ fn a_5_ghz_association_response_carries_no_erp_element() {
         channel: Channel::ghz5(36, crate::channel::ChannelWidth::Mhz20).unwrap(),
         ..accepted
     });
-    assert_eq!(ghz5.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN - 3);
+    assert_eq!(ghz5.len(), AP_ASSOCIATION_RESPONSE_BODY_LEN + CLASSES - 3);
     assert!(elements(&ghz5).iter().all(|element| element[0] != 42));
     assert!(ghz5.windows(3).any(|window| window == [61, 22, 36]));
 }

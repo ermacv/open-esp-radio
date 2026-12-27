@@ -305,6 +305,26 @@ fn a_probe_says_what_the_station_is() {
     }
 }
 
+/// An access point that answers an HT request without HT has a non-HT link with a station whose request
+/// admits one; another's connect ends, and says why.
+#[test]
+fn an_access_point_that_does_not_grant_ht_has_a_non_ht_link_or_none() {
+    for (formats, links) in [(PHY_NON_HT_AND_HT, true), (PHY_HT, false)] {
+        installed(|mint| {
+            let beacon = access_point_beacon(PhyFormat::Ht);
+            let (mut world, _) = associating(mint, request(formats, Width::Mhz20), &beacon);
+            world.receive(at(31), &open_association_response());
+            world.run(at(31));
+            assert_eq!(world.station.is_connected(), links);
+            assert_eq!(connected_phy(&world), links.then_some(PhyMode::NON_HT));
+            let reason = StaCommandOutcome::ConnectFailed(StaDisconnectReason::HtNotGranted);
+            let ended = |outcome: &StaCommandOutcome| *outcome == reason;
+            let mut ends = world.completed.iter().map(|terminal| &terminal.outcome);
+            assert_eq!(ends.any(ended), !links);
+        });
+    }
+}
+
 #[test]
 fn an_access_point_that_does_not_grant_he_is_no_link() {
     // An HE request answered without the HE Operation, or without the HE
@@ -1267,31 +1287,57 @@ fn the_width_and_the_protection_follow_every_beacon() {
         world.run(at(31));
         assert_eq!(connected_phy(&world), Some(PhyMode::ht(Width::Mhz40)));
         let joined = rules(&world);
-        assert_eq!(joined.widest, Widest::Channel);
+        // It named no operating class of 40 MHz yet.
+        assert_eq!(joined.widest, Widest::Mhz20);
         told(&mut world);
         let none = ErpProtection::NONE;
         let erp = ErpProtection::from_information(Some(0x03));
         let below = ChannelWidth::Mhz40Below;
-        for (turn, (elements, widest, ht, erp)) in [
+        let [above, twenty] = [83, 81];
+        for (turn, (elements, class, widest, ht, erp)) in [
+            // It names one, and nothing else.
+            (None, Some(above), Widest::Channel, Mode::None, none),
             // The network narrows, and its members ask for more.
             (
                 Some((narrow, Mode::NonHtMixed)),
+                None,
                 Widest::Mhz20,
                 Mode::NonHtMixed,
                 erp,
             ),
             // No HT Operation element: those of the last one stay, and ERP's go.
-            (None, Widest::Mhz20, Mode::NonHtMixed, none),
+            (None, None, Widest::Mhz20, Mode::NonHtMixed, none),
             // It is wide again.
             (
                 Some((wide, Mode::TwentyMhz)),
+                None,
                 Widest::Channel,
                 Mode::TwentyMhz,
                 none,
             ),
             // Its second channel is not the one that the station stands on.
-            (Some((below, Mode::None)), Widest::Mhz20, Mode::None, none),
-            (Some((wide, Mode::None)), Widest::Channel, Mode::None, none),
+            (
+                Some((below, Mode::None)),
+                None,
+                Widest::Mhz20,
+                Mode::None,
+                none,
+            ),
+            (
+                Some((wide, Mode::None)),
+                None,
+                Widest::Channel,
+                Mode::None,
+                none,
+            ),
+            // Its class is of 20 MHz, whatever its HT Operation element says.
+            (
+                Some((wide, Mode::None)),
+                Some(twenty),
+                Widest::Mhz20,
+                Mode::None,
+                none,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -1299,6 +1345,9 @@ fn the_width_and_the_protection_follow_every_beacon() {
             let mut frame = beacon().to_vec();
             if let Some((width, mode)) = elements {
                 frame = with_element(&frame, &operation(width, mode));
+            }
+            if let Some(class) = class {
+                frame = with_element(&frame, &[59, 2, class, 81]);
             }
             if erp != none {
                 frame = with_element(&frame, &asks);

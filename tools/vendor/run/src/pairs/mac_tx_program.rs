@@ -1,5 +1,5 @@
 //! The pair of `hal_mac_tx_set_ppdu`: a queue's words of one PPDU, against the
-//! unit's (`Mac::program_ppdu`), in each of the three formats.
+//! unit's (`TxQueues::program_ppdu`), in each of the three formats.
 //!
 //! **The frame.** The vendor's function takes its queue's structure and a table
 //! of TXOPs, and reads the frame through five structures more. The pair lays
@@ -134,7 +134,7 @@ const fn powers(rate: u32, first: [u8; 2], second: [u8; 2]) -> Datum {
 pub const PAIR: Pair<Case> = Pair {
     name: "mac-tx-program",
     vendor: "hal_mac_tx_set_ppdu",
-    ours: "oer_ip_espressif_wifi_mac_block::Mac::program_ppdu",
+    ours: "oer_ip_espressif_wifi_mac_block::transmit::TxQueues::program_ppdu",
     start: Start::MacInstalled,
     first: None,
     arguments: |_| vec![(Reg::A0, QUEUE.get()), (Reg::A1, TXOPS.get())],
@@ -526,7 +526,7 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     let program = program(case)?;
     with_unit(log, memories, |mac| {
-        mac.program_ppdu(
+        mac.transmit().program_ppdu(
             MacTxQueueIndex::One,
             DmaRef::<WifiTxDmaDescriptor>::model(HEAD),
             program,
