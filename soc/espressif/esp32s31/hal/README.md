@@ -418,8 +418,8 @@ switches it on and off.
 `Hardware::aes`, transferred through the root's adoption resources, owns the
 unit's `Accelerator` (`ip/espressif/aes`) and its interrupt's part. Its gate
 and its reset are operations of the crypto clocks (`Hardware::crypto_clocks`,
-a device of `esp32s31/ip/hp-sys-clkrst`), set up once from their source, whose owner
-lends AES a view of its own (`AesClock`). `into_polled` keeps the interrupt's part unbound: it tells the end of a transfer by
+a group of `esp32s31/ip/hp-sys-clkrst`), made with the share of the 240 MHz reference; on, it is
+a guard, which lends AES a view of its own (`AesClock`) and switches the group off at its end. `into_polled` keeps the interrupt's part unbound: it tells the end of a transfer by
 DMA alone, and nothing transfers by DMA. `AesPolled::on` takes the clock.
 `oer-soc-espressif-esp32s31-drivers-aes` owns the sequence and waits.
 The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.

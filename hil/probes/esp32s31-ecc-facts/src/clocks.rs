@@ -1,23 +1,21 @@
-//! The words around the accelerator as they lie, and the clocks one command
-//! runs on.
+//! The words around the accelerator as they lie, and the source one command
+//! runs from.
 
 use oer_hil_services_ecc_facts::{Clocks, Level, Reference, Source};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{
-    ClockGate, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews, Reference240, Reset,
+    ClockGate, CryptoClocks, CryptoSource, Reset,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{EccMemories, EccSurroundings};
-use oer_soc_espressif_family_platform_runtime::name;
 
 /// The words as they lie.
 pub(crate) fn read(
     group: &CryptoClocks,
-    reference: &Reference240,
     around: &EccSurroundings,
     memories: &EccMemories,
 ) -> Clocks {
     let word = group.read();
     let divider = around.divider.read_dpa_ctrl0();
-    let reference = reference.read();
+    let reference = group.read_reference();
     let memory = memories.read();
     Clocks {
         open: [
@@ -50,60 +48,10 @@ pub(crate) fn read(
     }
 }
 
-/// The crypto clocks, whose owner goes by value from one source to another: a
-/// change takes it out of here and puts it back. The place is empty only
-/// within a call of this module; an empty one it finds is this probe's own
-/// fault.
-pub(crate) struct Group(Option<Held>);
-
-struct Held {
-    clocks: CryptoClocksOn,
-    /// The reference while the crystal is the source.
-    idle: Option<Reference240>,
-}
-
-impl Group {
-    /// The clocks set up from the crystal, as the image finds them.
-    pub(crate) fn new(clocks: CryptoClocks, reference: Reference240) -> Self {
-        Self(Some(Held {
-            clocks: clocks.set_up(CryptoSource::Crystal),
-            idle: Some(reference),
-        }))
-    }
-
-    /// Take the clocks down and set them up from `source`: clocks that are on
-    /// have no other way to another source. No block calculates meanwhile. The
-    /// views of the clocks that are on then.
-    pub(crate) fn select(&mut self, source: Source) -> CryptoViews<'_> {
-        let Some(held) = self.0.take() else {
-            crate::image::ends(name!("clocks"; 32))
-        };
-        let (group, was) = held.clocks.take_down();
-        let reference = match was {
-            CryptoSource::Reference240(reference) => Some(reference),
-            CryptoSource::Crystal => held.idle,
-        };
-        let (source, idle) = match (source, reference) {
-            (Source::Crystal, reference) => (CryptoSource::Crystal, reference),
-            (Source::Reference240, Some(reference)) => {
-                (CryptoSource::Reference240(reference), None)
-            }
-            (Source::Reference240, None) => crate::image::ends(name!("reference"; 32)),
-        };
-        self.0
-            .insert(Held {
-                clocks: group.set_up(source),
-                idle,
-            })
-            .clocks
-            .lend()
-    }
-
-    /// The views of the clocks as they are.
-    pub(crate) fn views(&mut self) -> CryptoViews<'_> {
-        match &mut self.0 {
-            Some(held) => held.clocks.lend(),
-            None => crate::image::ends(name!("clocks"; 32)),
-        }
+/// The driver's name of a command's source.
+pub(crate) const fn source(source: Source) -> CryptoSource {
+    match source {
+        Source::Crystal => CryptoSource::Crystal,
+        Source::Reference240 => CryptoSource::Reference240,
     }
 }

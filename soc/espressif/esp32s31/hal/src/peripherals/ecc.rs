@@ -65,7 +65,7 @@ where
     fn rate(&self) -> Hertz {
         match self.clock.source() {
             CryptoSource::Crystal => XTAL,
-            CryptoSource::Reference240(_) => REFERENCE_240,
+            CryptoSource::Reference240 => REFERENCE_240,
         }
     }
 

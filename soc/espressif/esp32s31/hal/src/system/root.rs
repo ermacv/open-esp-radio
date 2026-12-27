@@ -511,11 +511,9 @@ impl Root {
                     ),
                 ),
                 aes: crate::peripherals::aes::AesParts::new(aes),
-                crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
+                crypto_clocks: crate::peripherals::crypto_clocks::CryptoClockWords::new(
                     crypto_clock.crypto_clock,
-                ),
-                reference_240: crate::peripherals::crypto_clocks::Reference240::new(
-                    crypto_clock.reference240,
+                    crate::peripherals::crypto_clocks::Reference240::new(crypto_clock.reference240),
                 ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 system_timer: adoption::SystemTimerParts {

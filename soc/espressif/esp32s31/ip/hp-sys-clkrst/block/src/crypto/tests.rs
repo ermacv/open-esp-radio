@@ -9,6 +9,7 @@ use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::*;
+use crate::{BootClocks, HpSysClkrstBootClock};
 use crypto_ctrl0::RegCryptoClkSrcSel;
 
 type Log = JournalLog<AsWritten>;
@@ -31,20 +32,20 @@ enum Step {
 
 /// Runs `body` over words filled with `fill`; the steps its stores make, each
 /// store's in the order of the list above.
-fn steps(
-    fill: u32,
-    body: impl for<'a> FnOnce(CryptoClocks<Hooked<'a, Log>>, Reference240<Hooked<'a, Log>>),
-) -> Vec<Vec<Step>> {
+fn steps(fill: u32, body: impl for<'a> FnOnce(CryptoClocks<Hooked<'a, Log>>)) -> Vec<Vec<Step>> {
     let mut log = JournalLog::new(AsWritten);
     let memory = log.block(regions::hp_sys_clkrst::REGION, fill);
-    body(
-        CryptoClocks::new(CryptoClock::new(
-            Block::hooked(&log, memory).expect("the word"),
-        )),
+    let words = CryptoClockWords::new(
+        CryptoClock::new(Block::hooked(&log, memory).expect("the word")),
         Reference240::new(Reference240Word::new(
             Block::hooked(&log, memory).expect("the reference's word"),
         )),
     );
+    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(
+        Block::hooked(&log, memory).expect("the tree"),
+    ))
+    .share_out();
+    body(words.sharing(shares.crypto));
     // Each store read back through the parts' own getters, on fresh words.
     let mut before = std::collections::BTreeMap::new();
     let mut found = Vec::new();
@@ -143,29 +144,47 @@ fn changes(offset: Offset, was: u32, is: u32) -> Vec<Step> {
 use ClockGate::{Disabled, Enabled};
 use Reset::{Asserted, Released};
 
+/// What the guard's end leaves: the source before the gates.
+fn off() -> [Vec<Step>; 3] {
+    [
+        std::vec![Step::Source(RegCryptoClkSrcSel::Xtal)],
+        std::vec![Step::System(Disabled)],
+        std::vec![Step::Bus(Disabled)],
+    ]
+}
+
+/// The clocks go on from the reference, behind its gate, and off at the guard's end, the
+/// source before the gates; the reference stays open. What is on behind that is as the first.
 #[test]
-fn a_set_up_opens_the_reference_before_it_is_the_source() {
+fn a_guard_opens_the_reference_before_it_is_the_source_and_its_end_leaves_it_open() {
+    let on = [
+        std::vec![Step::System(Enabled)],
+        std::vec![Step::Bus(Enabled)],
+        std::vec![Step::Source(RegCryptoClkSrcSel::PllF240m)],
+        // Of a word of zeros nothing stands in reset.
+        std::vec![],
+    ];
+    let steps = steps(0, |mut clocks| {
+        for _ in 0..2 {
+            drop(clocks.on(CryptoSource::Reference240));
+        }
+    });
+    let [first, second] = [0, 8].map(|from| &steps[from..from + 8]);
     assert_eq!(
-        steps(0, |clocks, reference| {
-            let _on = clocks.set_up(CryptoSource::Reference240(reference));
-        }),
-        [
-            std::vec![Step::ReferenceOpen],
-            std::vec![Step::System(Enabled)],
-            std::vec![Step::Bus(Enabled)],
-            std::vec![Step::Source(RegCryptoClkSrcSel::PllF240m)],
-            // Of a word of zeros nothing stands in reset.
-            std::vec![],
-        ]
+        (steps.len(), &first[0]),
+        (16, &std::vec![Step::ReferenceOpen])
     );
+    for steps in [first, second] {
+        assert_eq!((&steps[1..5], &steps[5..]), (&on[..], &off()[..]));
+    }
 }
 
 #[test]
 fn the_crystal_needs_no_reference_and_replaces_another_source() {
     assert_eq!(
-        steps(u32::MAX, |clocks, _| {
-            let _on = clocks.set_up(CryptoSource::Crystal);
-        }),
+        steps(u32::MAX, |mut clocks| drop(
+            clocks.on(CryptoSource::Crystal)
+        ))[..4],
         [
             std::vec![],
             std::vec![],
@@ -175,40 +194,17 @@ fn the_crystal_needs_no_reference_and_replaces_another_source() {
     );
 }
 
-#[test]
-fn a_take_down_leaves_the_source_before_the_gates_and_gives_the_reference_back() {
-    let steps = steps(0, |clocks, reference| {
-        let (clocks, source) = clocks
-            .set_up(CryptoSource::Reference240(reference))
-            .take_down();
-        // What came back sets up again, as the first time.
-        assert!(matches!(source, CryptoSource::Reference240(_)));
-        let _on = clocks.set_up(source);
-    });
-    let (first, rest) = steps.split_at(5);
-    let (down, second) = rest.split_at(3);
-    assert_eq!(
-        down,
-        [
-            std::vec![Step::Source(RegCryptoClkSrcSel::Xtal)],
-            std::vec![Step::System(Disabled)],
-            std::vec![Step::Bus(Disabled)],
-        ]
-    );
-    assert_eq!(second[1..], first[1..]);
-}
-
 /// The steps of `body` on the views of clocks that are on, over words filled
 /// with `fill`.
 fn lent(
     fill: u32,
     body: impl for<'a, 'b> FnOnce(CryptoViews<'b, Hooked<'a, Log>>),
 ) -> Vec<Vec<Step>> {
-    let steps = steps(fill, |clocks, _| {
-        let mut clocks = clocks.set_up(CryptoSource::Crystal);
-        body(clocks.lend());
+    let steps = steps(fill, |mut clocks| {
+        body(clocks.on(CryptoSource::Crystal).lend());
     });
-    steps[4..].to_vec()
+    // Between the four stores of the set-up and the three of the guard's end.
+    steps[4..steps.len() - 3].to_vec()
 }
 
 #[test]
