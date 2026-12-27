@@ -35,6 +35,53 @@ const STROBE: usize = 8;
 
 core::arch::global_asm!(
     r#"
+    # Every pad without a delay first, where asked. t0 the flags.
+    .macro oer_none
+        andi t1, t0, 16
+        beqz t1, 9f
+        li a5, 0x2058401c
+        li t3, 11
+        li t2, 0xffffff0f
+    8:  lw t1, 0(a5)
+        li t4, 3
+        beq t3, t4, 7f
+        and t1, t1, t2
+        j 6f
+    7:  li t4, 0xffc3f87f
+        and t1, t1, t4
+    6:  sw t1, 0(a5)
+        addi a5, a5, 4
+        addi t3, t3, -1
+        bnez t3, 8b
+        lw t1, -4(a5)
+        fence iorw, iorw
+    9:
+    .endm
+    # Behind the pads, where asked: a wait, a read for nothing.
+    .macro oer_behind
+        andi t1, t0, 4
+        beqz t1, 9f
+        csrr t2, mcycle
+    8:  csrr t1, mcycle
+        sub t1, t1, t2
+        li t3, 1600
+        bltu t1, t3, 8b
+    9:  andi t1, t0, 8
+        beqz t1, 9f
+        li a6, 0x20503000
+        lw t1, 4(a0)
+        sw t1, 4(a6)
+        li t1, 0x40000
+        sw t1, 0(a6)
+        li t3, 10000
+    8:  lw t1, 0(a6)
+        slli t1, t1, 13
+        bgez t1, 9f
+        addi t3, t3, -1
+        bnez t3, 8b
+    9:
+    .endm
+
     .pushsection .rwtext.oer_still, "ax", @progbits
     .balign 4
     .globl oer_still
@@ -98,6 +145,7 @@ oer_still:
     andi t1, t0, 2
     beqz t1, 8f
     # The pads at the point looked at.
+    oer_none
     addi a4, a0, 8
     li a5, 0x2058401c
     li t3, 11
@@ -109,6 +157,7 @@ oer_still:
     bnez t3, 1b
     lw t1, -4(a5)
     fence iorw, iorw
+    oer_behind
     csrr t1, mcycle
     sw t1, 236(a0)
     # A block in two halves, through the port as the start's search left it.
@@ -142,6 +191,7 @@ oer_still:
 7:  csrr t1, mcycle
     sw t1, 240(a0)
     # The pads at the program's point.
+    oer_none
     addi a4, a0, 52
     li a5, 0x2058401c
     li t3, 11
@@ -153,6 +203,7 @@ oer_still:
     bnez t3, 1b
     lw t1, -4(a5)
     fence iorw, iorw
+    oer_behind
 8:  csrr t1, mcycle
     sw t1, 244(a0)
     lw t1, 0x30(a2)
@@ -172,6 +223,8 @@ oer_still:
     csrs mstatus, t6
     ret
     .size oer_still, . - oer_still
+    .purgem oer_none
+    .purgem oer_behind
     .popsection
     .pushsection .stack_sizes, "o", @progbits, .rwtext.oer_still
     .word oer_still
@@ -471,14 +524,14 @@ impl Looks {
 
 /// Hart 0's part: `looks` of them.
 #[inline(never)]
-pub fn run(what: Do, predictor: bool, looks: u32, code: u8) -> Stilled {
+pub fn run(what: Do, (predictor, way): (bool, u32), looks: u32, code: u8) -> Stilled {
     let pads = pads();
     let home = stands(&pads);
     let mut run = Looks {
         pads,
         home,
         block: 3,
-        flags: if predictor { 0 } else { PREDICTOR_OFF },
+        flags: way | if predictor { 0 } else { PREDICTOR_OFF },
         said: Stilled {
             code,
             home,

@@ -350,6 +350,8 @@ pub struct Walk {
     /// MEASURE
     pub what: Do,
     pub predictor: bool,
+    /// How the pads go: 4 a wait of 5 us behind, 8 a block read for nothing, 16 by no delay first.
+    pub way: u32,
 }
 
 /// MEASURE: what is done in each stillness.

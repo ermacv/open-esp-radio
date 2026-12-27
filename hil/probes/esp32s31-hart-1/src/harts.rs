@@ -613,7 +613,8 @@ impl Askings {
             job,
             mut beside,
         } = self;
-        let looks = || crate::still::run(asked.what, asked.predictor, asked.reads, code);
+        let looks =
+            || crate::still::run(asked.what, (asked.predictor, asked.way), asked.reads, code);
         let stilled = match asked.other {
             Other::Rests => looks(),
             Other::Walks => {
