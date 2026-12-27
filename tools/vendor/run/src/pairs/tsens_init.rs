@@ -55,6 +55,7 @@ pub const PAIR: Pair<Cold> = Pair {
     differences: &[
         "phy_set_tsens_power is ESP-IDF's override, from its source",
         "the override's range write is the reading's",
+        "in a whole run, it stands before the registration",
     ],
     expected: super::Expected::Call(expected),
 };

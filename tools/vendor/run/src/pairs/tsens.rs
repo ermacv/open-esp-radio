@@ -86,7 +86,10 @@ pub const PAIR: Pair<Case> = Pair {
     models,
     run_ours,
     answered: &[],
-    differences: &["a DAC outside the table ends the read"],
+    differences: &[
+        "a DAC outside the table ends the read",
+        "in a whole run, that of a tracking pass stands before the pass",
+    ],
     expected: super::Expected::Call(expected),
 };
 
