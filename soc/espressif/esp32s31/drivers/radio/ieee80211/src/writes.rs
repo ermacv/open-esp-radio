@@ -378,7 +378,7 @@ impl LinkWrites {
         let interface = self.interface(role);
         interface.keys = interface.keys.decrement();
         // Read behind the write: a frame that began under the key began no later.
-        *interface.removed(at) = Keys::Removed(mac.mac_local_time().now());
+        *interface.removed(at) = Keys::Removed(mac.mac_local_time());
         if interface.rule == Rule::Off {
             self.end_cipher(mac, role);
         }

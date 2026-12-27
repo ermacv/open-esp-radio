@@ -108,8 +108,8 @@ task's, open for a run. The handler samples STATUS, raises what it holds in a
 latch, and acknowledges the sample; a fatal assertion's RAW word is kept
 (the first until the window takes it). The handler pends the keeper for a receive; the window
 takes the latch each round, and fails where the handler left its line closed for a cause that
-stands or for nothing seen. The power bank is bound to no line; each run opens its enable
-and masks it at its end.
+stands or for nothing seen. The power bank is bound to no line, and nothing of this image
+opens it: Wi-Fi's coming up closes its enable.
 
 The port is the radio level's one task (a level task on line 17, P2,
 its timer TIMG0 T0 on line 18, P4); the session is a task of the application's

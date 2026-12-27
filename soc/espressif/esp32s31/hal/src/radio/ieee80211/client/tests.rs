@@ -13,7 +13,7 @@ use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_wifi_mac_block::{receive::WalkerEdge, registers::resets};
 use oer_portable_machine_mmio::ResetLine;
 use oer_portable_machine_model::{
-    Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs,
+    Access, AsWritten, Direction, JournalLog, Unmarked, compare_runs, offset,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
@@ -94,8 +94,10 @@ fn the_level_is_clocks_then_power_and_back() {
             });
         },
         |log| {
-            over(log, |_, mut domain, _| {
-                domain.wifi_clocked().power_up();
+            over(log, |_, mut domain, mut wifi| {
+                let _powered = domain.wifi_clocked().power_up();
+                // Its bank, the last of the way up.
+                wifi.mac.power_interrupts.mask_all_power_interrupts();
                 domain.reset_wifi_mac_block(WIDTH, |line| pulse(line));
                 let mut clocked = domain.wifi_clocked();
                 clocked.power_down();
@@ -112,11 +114,11 @@ fn the_level_is_clocks_then_power_and_back() {
 fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
     let mut log = Log::new(AsWritten);
     over(&mut log, |log, mut domain, _| {
-        let mut clocked = domain.wifi_clocked();
+        let clocked = domain.wifi_clocked();
         let from = log.accesses().len();
-        clocked.power_up();
+        let _powered = clocked.power_up();
         let selected = writes(log).len();
-        clocked.power_down();
+        domain.wifi_clocked().power_down();
         assert!(writes(log).len() > selected);
         let made = log.accesses().split_off(from);
         for word in &made {
@@ -160,6 +162,33 @@ fn a_life_let_go_takes_the_level_down() {
         },
     );
     assert_eq!(parted, None);
+}
+
+/// The WDEVPWR bank lies outside the reset of the MAC's block. Whoever left a cause open, an earlier
+/// program or the life before, a coming up closes it, and behind the bus and the gate that it needs.
+#[test]
+fn each_coming_up_closes_the_power_bank() {
+    let enable = |log: &Log| {
+        let offset = offset!(oer_soc_espressif_esp32s31_pac::modem_pwr::enable::OFFSET);
+        log.word(regions::modem_pwr::REGION, offset)
+            .expect("the block's word")
+    };
+    let mut log = Log::new(AsWritten);
+    // Every cause open, as a chip's word may be found.
+    let memories = RadioMemories::new(&mut log, u32::MAX);
+    let log = &log;
+    let mut wifi = wifi_off(log, memories).expect("each memory holds its block's window");
+    with_domain(log, memories, |mut domain| {
+        for _ in 0..2 {
+            assert_ne!(enable(log), 0, "a cause stands open");
+            (wifi, ()) = at_once(wifi.on(&mut domain, async |_, mut mac| {
+                assert_eq!(enable(log), 0);
+                mac.power_interrupts.enable_station_tbtt_interrupt();
+                (mac.into(), ())
+            }));
+        }
+    })
+    .expect("each memory holds its block's window");
 }
 
 /// The second life writes what the first did, and nothing of Wi-Fi is on

@@ -54,7 +54,7 @@ crosses the link.
 | --- | --- | --- | --- |
 | Monotonic CPU time (`Monotonic`) | the system timer, as an image's executor reads it (`oer-soc-espressif-family-platform-executor`) | `oer_portable_time_values::Instant` | itself |
 | The boot's (`Boot`) | the system timer from its own zero, before the image has a clock | `oer_soc_espressif_family_boot::wait::BootInstant` | the image's lies 2^31 µs later on the same counter; nothing converts one to the other |
-| ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`MacLocalTime`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet; the port compares two readings of it, a frame's and a key's removal (`MacTime`) |
+| ESP32-S31 Wi-Fi MAC local time | the MAC's local time register (`RadioAccess::mac_local_time`) | `Ieee80211Stamp`, of a received frame (`RxMeta::timestamp`) | none in the code: no port says a frame's time yet; the port compares two readings of it, a frame's and a key's removal (`MacTime`) |
 | A settle's counter (`SettleTime`) | the counter a driver's settles are counted on: on a chip the hart's cycles, at the adopted rate | `oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PollSpan`, a poll's length; it has no instants | none: a poll's time and a wait's do not add |
 | An interface's TSF | the MAC's TSF of that interface | `TsfInstant` | an access point's: by the instant of its zero, which its start answers (`TsfIs::Running` of `oer-protocols-ieee80211-contracts-lower-mac`); a station's: none in the code |
 | FTM | the exchange's timestamps | `FtmTimestampPs`, 48-bit picosecond wire values | none |
@@ -86,7 +86,8 @@ crosses the link.
   removal. A consumer that needs
   the reception time converts the stamp.
 - Hardware counters and alarms belong to their driver and reach the layers
-  above as read-only capabilities (`MacLocalTime`) or port operations.
+  above as readings of what is clocked (`RadioAccess::mac_local_time`, of an open MAC) or port
+  operations.
 - Nothing on the chip reads a global clock: every layer reads and waits through the
   `oer-portable-time-contracts-clock` ports, takes its timer from its owner or caller, and is
   tested with `oer-portable-time-model`. The program lends the first one

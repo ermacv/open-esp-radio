@@ -3,7 +3,6 @@
 use crate::radio::phy::i2c::PhyAdcRate;
 use crate::{Future, RadioPhyRegisters};
 
-use crate::radio::ieee80211::registers::{MacInterruptEventRegisters, MacPowerInterruptRegisters};
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, route::PhyRouteState};
 use crate::types::TxIqMismatchPolarity;
@@ -476,32 +475,6 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
     <PlacementOf<A> as crate::radio::phy::registers::RadioPlacement>::I2cRam,
 > {
     sealed::SharedPhyAccess::bus_mut(access)
-}
-
-/// What the root hands out of the Wi-Fi MAC's interrupts beside the MAC: its handler's words,
-/// and the WDEVPWR bank. The enables of the MAC's two banks are the MAC's own.
-#[must_use = "the Wi-Fi interrupt words are the MAC handler's and the receive port's"]
-pub struct WifiInterruptBanks {
-    /// The MAC bank's events (`MODEM_WIFI_MAC`): the MAC handler's.
-    pub mac_events: MacInterruptEventRegisters,
-    /// The WDEVPWR bank (`MODEM_WIFI_PWR`).
-    pub power: MacPowerInterruptRegisters,
-}
-
-impl WifiInterruptBanks {
-    /// Take the WDEVPWR bank from the root's partition, and the handler's copy of the MAC bank's
-    /// event words. This performs no MMIO.
-    pub(crate) const fn new(
-        partition: oer_soc_espressif_esp32s31_pac::ownership::WifiInterruptPeripherals,
-        events: oer_ip_espressif_wifi_mac_block::registers::InterruptEvents<
-            oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::WifiMac>,
-        >,
-    ) -> Self {
-        Self {
-            mac_events: <MacInterruptEventRegisters>::new(events),
-            power: crate::radio::ieee80211::registers::power_interrupt_bank(partition),
-        }
-    }
 }
 
 /// Executor-neutral interrupt/event edge.

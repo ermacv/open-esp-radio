@@ -52,9 +52,18 @@ No other code writes a word of the MAC: its divisions are given away as it is pu
 its causes by their names, and its acknowledgement. `Open::quiet` (`src/state.rs`) asks an open MAC to
 stop and waits until it is idle, for a channel's tune.
 
+## The clocks
+
+The block switches no clock on and does not say that it is on. It names the two that it asks for
+(`clocks::Mac`, `clocks::Bus`), and the owner of their words gives a value that lives as long as they
+run; a chip says which value that is of its instance (`ClockedBy`). A MAC whose clocks are off (`Off`)
+offers no operation, so a write into a closed bus, which is lost without a word, is not written. The proof
+is the state from there on: nothing is carried beside the MAC. What no type holds is that the clocks
+stay on under a MAC that was handed on: the owner of the level awaits its return.
+
 ## The start
 
-`src/state.rs` has the MAC's life, a state a type: `Unreset`, `AtReset`, `Starting`, `Ready`,
+`src/state.rs` has the MAC's life, a state a type: `Off`, `Unreset`, `AtReset`, `Starting`, `Ready`,
 `Prepared`, `Open`, `Halted`. The start is three steps of it. `AtReset::start` switches the walker off
 and asks the MAC to start; `Starting::look` reads its answer once, and how often and how long is its
 caller's; `Ready::configure` makes the whole of `hal_init`'s configuration, in the vendor's order, in one
@@ -128,6 +137,7 @@ its MAC, so an edge of one halts no other:
 
 | Step | Takes | Gives |
 |---|---|---|
+| `Off::clocked` | itself, the proof of its two clocks (`ClockedBy`) | `Unreset` |
 | `Unreset::first_reset` | itself, the line that holds this block | `AtReset` |
 | `AtReset::start` | itself, the walker's registers lent, whose enable it clears | `Starting` |
 | `Starting::look` | itself | `Look`: `Ready`, or `Starting` again |
@@ -139,6 +149,7 @@ its MAC, so an edge of one halts no other:
 | `RxRing::stop_walker` | `WalkerEnabled` | `WalkerEdge` |
 | `Open::halt` | itself, `WalkerEdge` | `Halted` |
 | `Halted::reset` | itself, the line that holds this block | `AtReset` |
+| `Unreset::off`, `AtReset::off` | itself, before its clocks go | `Off` |
 | `RxRing::release` | the ring, `&AtReset` | `RxRingParts`, every buffer's handle |
 | `Open::silent` | itself | `Open`, without the queues |
 

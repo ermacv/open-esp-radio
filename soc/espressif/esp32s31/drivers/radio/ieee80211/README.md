@@ -96,9 +96,9 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   (`MacSeen::listen`), the first of a stop closes it, and a port let go closes it by the guard. A
   port that polls its MAC has none (`NoHandler`).
 - **The enables of the MAC's two banks** are the MAC's own: the run's start clears what stands and
-  enables the causes that the handler serves, its halt closes both. The power bank stays closed:
-  its one cause is the station's beat, which nobody starts yet. Its owner holds the enable as a
-  guard of two states, `Masked` and `Unmasked`, whose drop masks every source (`power`).
+  enables the causes that the handler serves, its halt closes both. The power bank is closed as Wi-Fi
+  comes up and stays so: its one cause is the station's beat, which nobody starts yet. The open MAC lends it
+  (`power_interrupts`), and who opens it holds the enable as a guard of two states, `Masked` and `Unmasked`, whose drop masks every source (`power`).
 - **The MAC's run** (`run::MacRun`) is a place that holds the MAC's
   registers. `now` lends the view
   of the state it is in: `Up`, which may `quiet`; `Quiet`, which may `resume` by its channel's powers;

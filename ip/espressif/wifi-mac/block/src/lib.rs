@@ -31,7 +31,8 @@ mod state;
 pub mod transmit;
 
 pub use state::{
-    Addresses, AtReset, Beside, Halted, Look, MacBusy, Open, Prepared, Ready, Starting, Unreset,
+    Addresses, AtReset, Beside, ClockedBy, Halted, Look, MacBusy, Off, Open, Prepared, Ready,
+    Starting, Unreset, clocks,
 };
 
 pub use mac::{

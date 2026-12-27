@@ -7,7 +7,7 @@
 //! by default, or host memory in a test, which runs the same operations.
 
 use oer_ip_espressif_wifi_mac_block::{
-    Divisions, Mac, Open, Unreset,
+    ClockedBy, Divisions, Mac, Off, Open, Unreset, clocks,
     receive::{Limits, ReceiveWalker},
     registers::resets,
 };
@@ -30,6 +30,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 
 use crate::layouts::DmaWindow;
+use crate::radio::domain::WifiPowered;
 use crate::radio::phy::registers::RadioPlacement;
 
 mod sealed {
@@ -57,10 +58,13 @@ pub trait MacPlacement: sealed::Sealed {
     /// The placement of the radio's shared words, the line of this MAC's reset among them.
     type Radio: RadioPlacement;
     /// The placement of the parts of `WIFI_MAC`, whose descriptors lie in the
-    /// chip's DMA window, and whose block the line of [`Self::Radio`] holds in its reset.
+    /// chip's DMA window, whose block the line of [`Self::Radio`] holds in its reset, and whose clocks
+    /// run while that domain says so.
     type Mac: Placement
         + Reaches<DmaWindow>
-        + for<'l> ResetBy<resets::Mac, MacResetLine<'l, <Self::Radio as RadioPlacement>::ModemSyscon>>;
+        + for<'l> ResetBy<resets::Mac, MacResetLine<'l, <Self::Radio as RadioPlacement>::ModemSyscon>>
+        + for<'c> ClockedBy<clocks::Mac, WifiPowered<'c, Self::Radio>>
+        + for<'c> ClockedBy<clocks::Bus, WifiPowered<'c, Self::Radio>>;
     /// The placement of the parts of `MODEM_PWR`.
     type Power: Placement;
     /// The placement of the parts of `WIFI_BB`.
@@ -86,6 +90,27 @@ impl<'a> MacPlacement for HostMemory<'a> {
     type BasebandRx = oer_portable_machine_mmio::Host<'a>;
 }
 
+/// Wi-Fi's modem clock module holds both of the MAC's clocks.
+impl ClockedBy<clocks::Mac, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
+    for At<instances::WifiMac>
+{
+}
+impl ClockedBy<clocks::Bus, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
+    for At<instances::WifiMac>
+{
+}
+
+#[cfg(test)]
+impl<'a> ClockedBy<clocks::Mac, WifiPowered<'_, crate::radio::phy::registers::HostPlacement<'a>>>
+    for oer_portable_machine_mmio::Host<'a>
+{
+}
+#[cfg(test)]
+impl<'a> ClockedBy<clocks::Bus, WifiPowered<'_, crate::radio::phy::registers::HostPlacement<'a>>>
+    for oer_portable_machine_mmio::Host<'a>
+{
+}
+
 /// The words of one instance in host memory, each `fill`.
 #[cfg(test)]
 fn host_words(size: usize, fill: u32) -> std::vec::Vec<u32> {
@@ -107,7 +132,7 @@ macro_rules! mac_blocks {
             timers: Timers,
         }
 
-        impl RadioAccess<Chip, Unreset<At<instances::WifiMac>>> {
+        impl RadioAccess<Chip, Off<At<instances::WifiMac>>> {
             /// Assemble the Wi-Fi register set from the partitions of the PAC root. This performs no
             /// MMIO.
             pub(crate) fn new(
@@ -120,17 +145,19 @@ macro_rules! mac_blocks {
                 WifiMacInterfacePeripherals {
                     wifi_mac_interface_address,
                 }: WifiMacInterfacePeripherals,
-                local_time: MacLocalTime,
+                interrupts: WifiInterruptPeripherals,
+                local_time: MacLocalTimePeripherals,
             ) -> Self {
                 Self {
-                    mac: Unreset::of(Mac::of(Divisions {
+                    mac: Off::of(Mac::of(Divisions {
                         $($mac: $mac_part,)*
                         interface_address: wifi_mac_interface_address,
                     })),
                     power: WifiPowerWords { $($power: $power_part,)* timers: Timers::Stopped },
                     baseband: wifi_phy_rate_oracle_wifi_bb,
                     baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
-                    local_time,
+                    power_interrupts: power_interrupt_bank(interrupts),
+                    local_time: MacLocalTime::new(local_time),
                 }
             }
         }
@@ -157,6 +184,14 @@ macro_rules! mac_blocks {
                     baseband: WifiPhyRateOracleWifiBb::new(Block::hooked(log, memories.wifi_bb)?),
                     baseband_rx: WifiPhyRateOracleWifiBbBrx::new(
                         Block::hooked(log, memories.wifi_bb_brx)?,
+                    ),
+                    power_interrupts: MacPowerInterruptRegisters::new(
+                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
+                            Block::hooked(log, memories.modem_pwr)?,
+                        ),
+                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::new(
+                            Block::hooked(log, memories.modem_pwr)?,
+                        ),
                     ),
                     local_time: MacLocalTime::hooked(log, memories.modem_pwr)?,
                 })
@@ -231,12 +266,7 @@ macro_rules! mac_blocks {
                             .expect("the part's host words"),
                         baseband_rx: WifiPhyRateOracleWifiBbBrx::host(&mut self.wifi_phy_rate_oracle_wifi_bb_brx)
                             .expect("the part's host words"),
-                        local_time: MacLocalTime(
-                            WifiMacLocalTime::host(&mut self.local_time)
-                                .expect("the part's host words"),
-                        ),
-                    },
-                    power_interrupt: MacPowerInterruptRegisters::new(
+                    power_interrupts: MacPowerInterruptRegisters::new(
                         oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::host(
                             &mut self.power_interrupt_enable,
                         )
@@ -246,6 +276,11 @@ macro_rules! mac_blocks {
                         )
                             .expect("the part's host words"),
                     ),
+                        local_time: MacLocalTime(
+                            WifiMacLocalTime::host(&mut self.local_time)
+                                .expect("the part's host words"),
+                        ),
+                    },
                 }
             }
         }
@@ -337,7 +372,6 @@ fn host_changes(
 #[cfg(test)]
 pub(crate) struct HostOwners<'a> {
     pub(crate) registers: RadioAccess<HostMemory<'a>>,
-    pub(crate) power_interrupt: MacPowerInterruptRegisters<HostMemory<'a>>,
 }
 
 /// The Wi-Fi MAC's free-running counter, which wraps at 32 bits, some 71 minutes: what
@@ -348,20 +382,9 @@ pub enum MacTime {}
 /// SOURCE: HIL_OPEN_MAC_LOCAL_TIME_RATE_2026_10_03.
 pub const MAC_TIME_RATE: CounterRate<MacTime> = CounterRate::new(Hertz::constant::<1_000_000>());
 
-/// The read of the free-running Wi-Fi MAC local-time counter.
-///
-/// The generated part is a `Copy` reader: reading the counter has no side
-/// effect and no part writes it, so the Wi-Fi MAC's owner, whose receive
-/// timestamps count in it, gives copies of it to what asks the time.
-pub struct MacLocalTime<P: Placement = At<instances::ModemPwr>>(WifiMacLocalTime<P>);
-
-impl<P: Placement> Clone for MacLocalTime<P> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P: Placement> Copy for MacLocalTime<P> {}
+/// The read of the free-running Wi-Fi MAC local-time counter: its owner's, which an open MAC asks for
+/// it ([`RadioAccess::mac_local_time`]). Behind a closed clock the word is no time.
+pub(crate) struct MacLocalTime<P: Placement = At<instances::ModemPwr>>(WifiMacLocalTime<P>);
 
 impl MacLocalTime {
     /// Take the counter's read from its partition. This performs no MMIO.
@@ -391,14 +414,8 @@ impl<P: Placement> MacLocalTime<P> {
     /// The counter now.
     ///
     /// SOURCE: ROM_REV0_PHY_WAIT_I2C_SDM_STABLE, BLOB_LIBPP_MAC_LOCAL_TIME.
-    pub fn now(self) -> Reading<MacTime> {
+    fn now(&self) -> Reading<MacTime> {
         Reading::new(self.0.read_counter().value())
-    }
-}
-
-impl<P: Placement> core::fmt::Debug for MacLocalTime<P> {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str("MacLocalTime")
     }
 }
 
@@ -436,7 +453,9 @@ pub struct RadioAccess<M: MacPlacement = Chip, S = Open<<M as MacPlacement>::Mac
     pub(crate) baseband: WifiPhyRateOracleWifiBb<M::Baseband>,
     /// The noise floor's words of the baseband's receiver.
     pub(crate) baseband_rx: WifiPhyRateOracleWifiBbBrx<M::BasebandRx>,
-    local_time: MacLocalTime<M::Power>,
+    /// The WDEVPWR interrupt bank: closed as Wi-Fi comes up.
+    pub(crate) power_interrupts: MacPowerInterruptRegisters<M>,
+    pub(crate) local_time: MacLocalTime<M::Power>,
 }
 
 impl<M: MacPlacement, S> RadioAccess<M, S> {
@@ -453,6 +472,7 @@ impl<M: MacPlacement, S> RadioAccess<M, S> {
             power,
             baseband,
             baseband_rx,
+            power_interrupts,
             local_time,
         } = self;
         let beside = RadioAccess {
@@ -460,6 +480,7 @@ impl<M: MacPlacement, S> RadioAccess<M, S> {
             power,
             baseband,
             baseband_rx,
+            power_interrupts,
             local_time,
         };
         (mac, beside)
@@ -472,11 +493,6 @@ impl<M: MacPlacement, S> RadioAccess<M, S> {
     {
         &self.mac
     }
-
-    /// The MAC local-time read the Wi-Fi registers hold a copy of.
-    pub const fn mac_local_time(&self) -> MacLocalTime<M::Power> {
-        self.local_time
-    }
 }
 
 impl<M: MacPlacement> RadioAccess<M, ()> {
@@ -487,6 +503,7 @@ impl<M: MacPlacement> RadioAccess<M, ()> {
             power,
             baseband,
             baseband_rx,
+            power_interrupts,
             local_time,
         } = self;
         RadioAccess {
@@ -494,8 +511,30 @@ impl<M: MacPlacement> RadioAccess<M, ()> {
             power,
             baseband,
             baseband_rx,
+            power_interrupts,
             local_time,
         }
+    }
+}
+
+impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
+    /// The MAC's local time now, whose readings the receive headers carry.
+    pub fn mac_local_time(&self) -> Reading<MacTime> {
+        self.local_time.now()
+    }
+}
+
+impl<M: MacPlacement> RadioAccess<M, Off<M::Mac>> {
+    /// Wi-Fi's registers with its clocks on and its power gate open, as `powered` shows. The WDEVPWR
+    /// bank is closed here, at each coming up: its enable lies outside the reset of the MAC's block,
+    /// and an earlier program or an earlier run may have left a cause open.
+    pub(crate) fn clocked(
+        self,
+        powered: &WifiPowered<'_, M::Radio>,
+    ) -> RadioAccess<M, Unreset<M::Mac>> {
+        let mut access = self.bring(|mac| mac.clocked(powered));
+        access.power_interrupts.mask_all_power_interrupts();
+        access
     }
 }
 
@@ -516,9 +555,7 @@ pub(crate) type MacResetLine<'l, P> =
     oer_soc_espressif_esp32s31_pac::modem_syscon::ModemSysconResetsWifiMac<'l, P>;
 
 /// The Wi-Fi power interrupt's bank, as the root hands it out.
-pub(crate) const fn power_interrupt_bank(
-    partition: WifiInterruptPeripherals,
-) -> MacPowerInterruptRegisters {
+const fn power_interrupt_bank(partition: WifiInterruptPeripherals) -> MacPowerInterruptRegisters {
     let WifiInterruptPeripherals {
         wifi_mac_power_interrupt_enable,
         wifi_mac_power_interrupt_events,

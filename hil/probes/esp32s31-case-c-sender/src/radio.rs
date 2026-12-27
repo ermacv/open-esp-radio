@@ -18,7 +18,6 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{SarSide, TemperatureDevice};
 use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
-    radio::ieee80211::registers::MacPowerInterruptRegisters,
     radio::ieee80211::{
         client::WifiOff,
         init::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy},
@@ -65,7 +64,6 @@ pub struct PortParts {
     /// The receive walker's registers.
     pub(crate) walker: WifiRxDmaRegisters,
     /// The power bank: a run of the MAC opens it.
-    pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) identity: Identity,
     /// The settle counter at the adopted CPU rate.
     pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
@@ -83,7 +81,6 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Polic
 pub(crate) fn split(
     place: &'static mut MaybeUninit<Radio>,
     radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
-    power_irq: MacPowerInterruptRegisters,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (SessionParts, PortParts) {
@@ -108,7 +105,6 @@ pub(crate) fn split(
         },
         PortParts {
             walker,
-            power_irq,
             identity,
             cycles,
         },

@@ -39,7 +39,7 @@ use oer_soc_espressif_esp32s31_hal::{
         usb_serial_jtag::ConsoleInterrupt,
     },
     radio::phy::power_words::ModemBus,
-    system::{cores::Cores, owner::WifiInterruptBanks, platform::LinePend},
+    system::{cores::Cores, platform::LinePend},
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{
@@ -405,7 +405,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let lines = chip.pend_lines;
     let pend = || RadioPend::of_task(&bound, lines.line::<17>());
     let from_wifi = || RadioFromWifi::of_task(&bound, lines.line::<17>());
-    let WifiInterruptBanks { mac_events, power } = chip.wifi_interrupts;
+    let mac_events = chip.mac_events;
     let (raise, seen) = mac_hand_over(SEEN.take(seen), FATAL.take(fatal), from_wifi(), from_wifi());
     let wifi_line = hart.router().bind(
         wifi,
@@ -427,17 +427,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         mut session,
         PortParts {
             walker,
-            power_irq,
             identity,
             cycles,
         },
-    ) = radio::split(
-        RADIO.take(radio_place),
-        chip.radio,
-        power,
-        identity,
-        chip.cycles,
-    );
+    ) = radio::split(RADIO.take(radio_place), chip.radio, identity, chip.cycles);
     let (link, mut session_link) = LINK
         .take(link)
         .write(Link::new(|| RadioNotify::new(pend())))
@@ -456,7 +449,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             RadioStart {
                 around: Around {
                     wifi_line,
-                    power_irq,
                     identity,
                     cycles,
                     clock: time.clock,

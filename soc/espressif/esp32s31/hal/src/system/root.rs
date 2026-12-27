@@ -60,14 +60,15 @@ use crate::{
         usb_serial_jtag as usb,
     },
     radio::domain::RadioDomain,
-    radio::ieee80211::client::UnresetMac,
-    radio::ieee80211::registers::{MacLocalTime, RadioAccess, WifiRxDmaRegisters, receive_walker},
+    radio::ieee80211::client::MacAtRest,
+    radio::ieee80211::registers::{
+        MacInterruptEventRegisters, RadioAccess, WifiRxDmaRegisters, receive_walker,
+    },
     radio::modem::SharedRadioRegisters,
     radio::phy::{RadioPhyRegisters, registration::PhyRegistration, route::PhyRouteState},
     system::boot::{
         AnalogBus, BootClockTree, Clocks, FlashParts as BootFlashParts, PsramParts, Soc,
     },
-    system::owner::WifiInterruptBanks,
     system::platform::{
         InterruptBlocks,
         core_control::{CoreControlRegisters, Uart0ClockRegisters},
@@ -561,10 +562,7 @@ impl Root {
                         work: self.hart1_work,
                     }
                 },
-                wifi_interrupts: WifiInterruptBanks::new(
-                    wifi_interrupts,
-                    wifi_mac.wifi_mac_interrupt_events,
-                ),
+                mac_events: <MacInterruptEventRegisters>::new(wifi_mac.wifi_mac_interrupt_events),
                 flash: adoption::FlashParts {
                     clock: FlashControllerClock::new(hp_sys_clkrst_flash_clock),
                     cache_side: spi0_flash,
@@ -576,6 +574,7 @@ impl Root {
                         wifi_mac,
                         wifi_mac_interface,
                         wifi_rx_dma,
+                        wifi_interrupts,
                         mac_local_time,
                         radio_phy,
                         coexistence,
@@ -725,6 +724,7 @@ struct RadioParts {
     wifi_mac: oer_soc_espressif_esp32s31_pac::ownership::WifiMacPeripherals,
     wifi_mac_interface: oer_soc_espressif_esp32s31_pac::ownership::WifiMacInterfacePeripherals,
     wifi_rx_dma: oer_soc_espressif_esp32s31_pac::ownership::WifiRxDmaPeripherals,
+    wifi_interrupts: oer_soc_espressif_esp32s31_pac::ownership::WifiInterruptPeripherals,
     mac_local_time: MacLocalTimePeripherals,
     radio_phy: oer_soc_espressif_esp32s31_pac::ownership::RadioPhyPeripherals,
     coexistence: oer_soc_espressif_esp32s31_pac::ownership::CoexistencePeripherals,
@@ -763,6 +763,7 @@ impl RadioPartitions {
             wifi_mac,
             wifi_mac_interface,
             wifi_rx_dma,
+            wifi_interrupts,
             mac_local_time,
             radio_phy,
             coexistence,
@@ -785,7 +786,8 @@ impl RadioPartitions {
                 mac: RadioAccess::new(
                     wifi_mac,
                     wifi_mac_interface,
-                    MacLocalTime::new(mac_local_time),
+                    wifi_interrupts,
+                    mac_local_time,
                 ),
                 rx_dma: receive_walker(wifi_rx_dma, Limits::round(dma)),
             },
@@ -917,6 +919,7 @@ impl RadioHardware {
             wifi_mac,
             wifi_mac_interface,
             wifi_rx_dma,
+            wifi_interrupts,
             mac_local_time,
             radio_phy,
             coexistence,
@@ -931,6 +934,7 @@ impl RadioHardware {
                 wifi_mac,
                 wifi_mac_interface,
                 wifi_rx_dma,
+                wifi_interrupts,
                 mac_local_time,
                 radio_phy,
                 coexistence,
@@ -959,21 +963,16 @@ impl RadioHardware {
 /// The Wi-Fi MAC's partitions, taken from a concurrent split.
 #[must_use = "dropping a radio partition permanently loses its register authority"]
 pub struct WifiPartition {
-    mac: UnresetMac,
+    mac: MacAtRest,
     rx_dma: WifiRxDmaRegisters,
 }
 
 impl WifiPartition {
-    /// The Wi-Fi MAC local-time counter: the clock of receive timestamps.
-    pub const fn mac_local_time(&self) -> MacLocalTime {
-        self.mac.mac_local_time()
-    }
-
-    pub(crate) fn into_parts(self) -> (UnresetMac, WifiRxDmaRegisters) {
+    pub(crate) fn into_parts(self) -> (MacAtRest, WifiRxDmaRegisters) {
         (self.mac, self.rx_dma)
     }
 
-    pub(crate) const fn from_parts(mac: UnresetMac, rx_dma: WifiRxDmaRegisters) -> Self {
+    pub(crate) const fn from_parts(mac: MacAtRest, rx_dma: WifiRxDmaRegisters) -> Self {
         Self { mac, rx_dma }
     }
 }

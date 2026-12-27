@@ -8,7 +8,6 @@ use core::{
     num::NonZeroU8,
     task::{Context, Poll, Waker},
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPowerInterruptRegisters;
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
@@ -62,7 +61,6 @@ const BETWEEN_PROBES: Duration = Duration::from_millis(10);
 pub(crate) struct Around {
     /// The right to the MAC's handler.
     pub(crate) wifi_line: Line<crate::image::WifiIrq>,
-    pub(crate) power_irq: MacPowerInterruptRegisters,
     pub(crate) identity: Identity,
     pub(crate) cycles: CycleCounter,
     /// The clock of the timer that `serve` waits on, by which the port says when a TSF was zero.
@@ -96,14 +94,11 @@ pub(crate) async fn serve(
     } = memory;
     let Around {
         wifi_line,
-        power_irq,
         identity,
         cycles,
         clock,
         work,
     } = around;
-    // Nobody of this image opens the power bank.
-    power_irq.mask_all_power_interrupts();
     let (sources, mac) = radio::cold(*identity);
     let Some(channel) = channel(crate::channel::CHANNEL) else {
         // The domain permits the channel.

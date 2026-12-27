@@ -44,7 +44,7 @@
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::{
-    AtReset, Halted, Open, Prepared, Ready, Starting, TxPowerTable, Unreset,
+    AtReset, Halted, Off, Open, Prepared, Ready, Starting, TxPowerTable, Unreset,
     receive::{RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled, WalkerStart},
     transmit::{Sends, Silent, TxQueues},
 };
@@ -53,7 +53,7 @@ use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, RadioAccess, WifiPowerWords, WifiRxDmaRegisters,
+    Chip, MacPlacement, MacPowerInterruptRegisters, RadioAccess, WifiPowerWords, WifiRxDmaRegisters,
 };
 use crate::radio::phy::{frequency::PhyChannelWidth, registers::RadioPlacement};
 use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
@@ -80,7 +80,7 @@ impl<P: RadioPlacement> LendsRadio for RadioDomain<P> {
 /// Construction performs no MMIO.
 #[must_use = "the Wi-Fi client retains its radio partition"]
 pub struct WifiOff<M: MacPlacement = Chip> {
-    mac: UnresetMac<M>,
+    mac: MacAtRest<M>,
 }
 
 impl WifiOff {
@@ -107,7 +107,7 @@ impl<M: MacPlacement> WifiOff<M> {
     /// switches on only what no other module holds and opens the modem's
     /// register bus at the first hold of anything; then its power gate opens
     /// and its low-power clock is selected. The baseband was reset at its
-    /// clock's first hold.
+    /// clock's first hold. Last, behind the proof of all that, the WDEVPWR interrupt bank is closed.
     /// Down, at the body's end or at this future's: the low-power clock at its
     /// reset values, the power gate, the clocks last.
     ///
@@ -120,7 +120,8 @@ impl<M: MacPlacement> WifiOff<M> {
     ///
     /// ```no_run
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// async fn powered<R: LendsRadio>(wifi: WifiOff, phy: &mut R) -> WifiOff {
+    /// use oer_soc_espressif_esp32s31_hal::radio::phy::registers::ChipPlacement;
+    /// async fn powered<R: LendsRadio<Placement = ChipPlacement>>(wifi: WifiOff, phy: &mut R) -> WifiOff {
     ///     let (wifi, ()) = wifi.on(phy, async |_on, mac| (mac.into(), ())).await;
     ///     wifi
     /// }
@@ -130,7 +131,8 @@ impl<M: MacPlacement> WifiOff<M> {
     ///
     /// ```compile_fail,E0308
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// async fn powered<R: LendsRadio>(wifi: WifiOff, phy: &mut R) {
+    /// use oer_soc_espressif_esp32s31_hal::radio::phy::registers::ChipPlacement;
+    /// async fn powered<R: LendsRadio<Placement = ChipPlacement>>(wifi: WifiOff, phy: &mut R) {
     ///     let _ = wifi.on(phy, async |_on, _mac| ()).await;
     /// }
     /// ```
@@ -139,21 +141,22 @@ impl<M: MacPlacement> WifiOff<M> {
     ///
     /// ```compile_fail,E0505
     /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{LendsRadio, WifiOff};
-    /// async fn powered<R: LendsRadio>(wifi: WifiOff, mut phy: R) {
+    /// use oer_soc_espressif_esp32s31_hal::radio::phy::registers::ChipPlacement;
+    /// async fn powered<R: LendsRadio<Placement = ChipPlacement>>(wifi: WifiOff, mut phy: R) {
     ///     let on = wifi.on(&mut phy, async |_on, mac| (mac.into(), ()));
     ///     drop(phy);
     ///     let _ = on.await;
     /// }
     /// ```
-    pub async fn on<R: LendsRadio, T>(
+    pub async fn on<R: LendsRadio<Placement = M::Radio>, T>(
         self,
         over: &mut R,
         body: impl AsyncFnOnce(&mut WifiOn<'_, R>, UnresetMac<M>) -> (MacAtRest<M>, T),
     ) -> (Self, T) {
         let Self { mac } = self;
-        let level = Level::up(over);
-        let (MacAtRest { access }, out) = body(&mut WifiOn { over: level.over }, mac).await;
-        (Self { mac: access }, out)
+        let (level, mac) = Level::up(over, mac);
+        let (mac, out) = body(&mut WifiOn { over: level.over }, mac).await;
+        (Self { mac }, out)
     }
 }
 
@@ -163,11 +166,14 @@ struct Level<'r, R: LendsRadio> {
 }
 
 impl<'r, R: LendsRadio> Level<'r, R> {
-    /// The guard is made before the level's first write.
-    fn up(over: &'r mut R) -> Self {
+    /// The guard is made before the level's first write, and `mac` is reached behind its last.
+    fn up<M>(over: &'r mut R, mac: MacAtRest<M>) -> (Self, UnresetMac<M>)
+    where
+        M: MacPlacement<Radio = R::Placement>,
+    {
         let level = Self { over };
-        level.over.radio().wifi_clocked().power_up();
-        level
+        let mac = mac.clocked(&level.over.radio().wifi_clocked().power_up());
+        (level, mac)
     }
 }
 
@@ -441,6 +447,11 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
         &mut self.power
     }
 
+    /// The WDEVPWR interrupt bank, lent: closed since Wi-Fi came up, but for what a run opens.
+    pub const fn power_interrupts(&mut self) -> &mut MacPowerInterruptRegisters<M> {
+        &mut self.power_interrupts
+    }
+
     /// Publish a receive ring of `parts` over this MAC, in its `place`
     /// ([`RxRing::publish_cold`]).
     pub fn publish_ring<
@@ -519,29 +530,17 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
 ///     halted.into()
 /// }
 /// ```
-#[must_use = "Wi-Fi's body gives the MAC back at rest"]
-pub struct MacAtRest<M: MacPlacement = Chip> {
-    access: RadioAccess<M, Unreset<M::Mac>>,
-}
-
-impl<M: MacPlacement> MacAtRest<M> {
-    /// The MAC's registers, to read.
-    pub const fn readings(&self) -> &RadioAccess<M, Unreset<M::Mac>> {
-        &self.access
-    }
-}
+pub type MacAtRest<M = Chip> = RadioAccess<M, Off<<M as MacPlacement>::Mac>>;
 
 impl<M: MacPlacement> From<UnresetMac<M>> for MacAtRest<M> {
     fn from(mac: UnresetMac<M>) -> Self {
-        Self { access: mac }
+        mac.bring(Unreset::off)
     }
 }
 
 impl<M: MacPlacement> From<ResetMac<M>> for MacAtRest<M> {
     fn from(mac: ResetMac<M>) -> Self {
-        Self {
-            access: mac.bring(AtReset::at_rest),
-        }
+        mac.bring(AtReset::off)
     }
 }
 
@@ -588,7 +587,7 @@ impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
 #[cfg(any(test, feature = "test-support"))]
 impl<M: MacPlacement> WifiOff<M> {
     /// Wi-Fi off over a journal's MAC registers.
-    pub(crate) const fn of_registers(mac: UnresetMac<M>) -> Self {
+    pub(crate) const fn of_registers(mac: MacAtRest<M>) -> Self {
         Self { mac }
     }
 }

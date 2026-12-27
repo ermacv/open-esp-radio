@@ -683,7 +683,7 @@ impl<M: MacPlacement> Reception for Heard<'_, M> {
     }
     fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
         self.writes
-            .verified((header, began), || self.mac.mac_local_time().now())
+            .verified((header, began), || self.mac.mac_local_time())
     }
     fn channel(&self) -> Channel {
         self.channel
@@ -857,10 +857,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         };
         let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
-        let began = self
-            .parts
-            .writes
-            .round_begins(|| mac.mac_local_time().now());
+        let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {
             writes: &self.parts.writes,
             channel: self.parts.channel.channel(),
