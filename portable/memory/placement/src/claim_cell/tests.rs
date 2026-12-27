@@ -23,32 +23,22 @@ fn a_hold_key_is_refused_from_keys_on() {
 
 #[test]
 fn an_empty_cell_refuses_every_claim() {
-    let cell = ClaimCell::<u32>::new();
+    let cell = ClaimCell::<u32, ()>::new();
     assert_eq!(cell.lend(|value| *value), Err(Claim::Empty));
     assert_eq!(cell.take(), Err(Claim::Empty));
     assert_eq!(cell.seal(|value| *value), Err(Claim::Empty));
 }
 
 #[test]
-fn a_cell_installs_once() {
-    let cell = ClaimCell::new();
-    assert_eq!(cell.install(1_u32), Ok(()));
-    assert_eq!(cell.install(2), Err(2), "the second value comes back");
-    assert_eq!(cell.lend(|value| *value), Ok(1));
-}
-
-#[test]
 fn a_lend_changes_the_value_and_frees_the_cell() {
-    let cell = ClaimCell::new();
-    cell.install([1_u32, 2]).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding([1_u32, 2]);
     assert_eq!(cell.lend(|value| value[1] = 5), Ok(()));
     assert_eq!(cell.lend(|value| *value), Ok([1, 5]));
 }
 
 #[test]
 fn a_lent_cell_refuses_every_claim_until_the_lend_ends() {
-    let cell = ClaimCell::new();
-    cell.install(7_u32).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding(7_u32);
     let inner = cell.lend(|_| {
         (
             cell.lend(|value| *value),
@@ -65,19 +55,16 @@ fn a_lent_cell_refuses_every_claim_until_the_lend_ends() {
 
 #[test]
 fn a_taken_value_never_comes_back() {
-    let cell = ClaimCell::new();
-    cell.install(9_u32).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding(9_u32);
     assert_eq!(cell.take(), Ok(9));
     assert_eq!(cell.lend(|value| *value), Err(Claim::Kept));
     assert_eq!(cell.take(), Err(Claim::Kept));
     assert_eq!(cell.seal(|value| *value), Err(Claim::Kept));
-    assert_eq!(cell.install(3), Err(3), "a kept cell installs nothing");
 }
 
 #[test]
 fn a_sealed_value_is_reached_once() {
-    let cell = ClaimCell::new();
-    cell.install(4_u32).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding(4_u32);
     assert_eq!(
         cell.seal(|value| {
             *value += 1;
@@ -95,18 +82,13 @@ fn the_cell_drops_the_value_it_still_holds_and_no_other() {
     let free = Rc::new(());
     let sealed = Rc::new(());
     let taken = Rc::new(());
+    drop(ClaimCell::<_, ()>::holding(Rc::clone(&free)));
     {
-        let cell = ClaimCell::new();
-        cell.install(Rc::clone(&free)).expect("installs");
-    }
-    {
-        let cell = ClaimCell::new();
-        cell.install(Rc::clone(&sealed)).expect("installs");
+        let cell = ClaimCell::<_, ()>::holding(Rc::clone(&sealed));
         cell.seal(|_| ()).expect("a free cell seals");
     }
     let kept = {
-        let cell = ClaimCell::new();
-        cell.install(Rc::clone(&taken)).expect("installs");
+        let cell = ClaimCell::<_, ()>::holding(Rc::clone(&taken));
         cell.take().expect("a free cell gives its value")
     };
     assert_eq!(Rc::strong_count(&free), 1);
@@ -118,8 +100,7 @@ fn the_cell_drops_the_value_it_still_holds_and_no_other() {
 
 #[test]
 fn a_held_value_lends_again_to_its_key_alone() {
-    let cell = ClaimCell::new();
-    cell.install(1_u32).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding(1_u32);
     assert_eq!(
         cell.hold(KEY_0, |value| {
             *value += 1;
@@ -150,8 +131,7 @@ fn a_held_value_lends_again_to_its_key_alone() {
 
 #[test]
 fn a_held_value_is_lent_to_one_call_of_its_key_at_a_time() {
-    let cell = ClaimCell::new();
-    cell.install(5_u32).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding(5_u32);
     let inner = cell.hold(KEY_1, |_| {
         (
             cell.hold(KEY_1, |value| *value),
@@ -173,13 +153,10 @@ fn a_held_value_is_lent_to_one_call_of_its_key_at_a_time() {
 }
 
 #[test]
-fn a_hold_is_refused_while_a_lend_runs_and_before_the_install() {
-    let cell = ClaimCell::new();
-    assert_eq!(
-        cell.hold(KEY_0, |value: &mut u32| *value),
-        Err(Claim::Empty)
-    );
-    cell.install(3).expect("an empty cell installs");
+fn a_hold_is_refused_while_a_lend_runs_and_before_the_value_is_there() {
+    let empty = ClaimCell::<u32, ()>::new();
+    assert_eq!(empty.hold(KEY_0, |value| *value), Err(Claim::Empty));
+    let cell = ClaimCell::<_, ()>::holding(3);
     assert_eq!(
         cell.lend(|_| cell.hold(KEY_0, |value| *value)),
         Ok(Err(Claim::Lent))
@@ -194,8 +171,7 @@ fn a_hold_is_refused_while_a_lend_runs_and_before_the_install() {
 fn the_cell_drops_a_held_value() {
     let value = Rc::new(());
     {
-        let cell = ClaimCell::new();
-        cell.install(Rc::clone(&value)).expect("installs");
+        let cell = ClaimCell::<_, ()>::holding(Rc::clone(&value));
         cell.hold(KEY_0, |_| ()).expect("a free cell holds");
     }
     assert_eq!(Rc::strong_count(&value), 1);
@@ -204,8 +180,7 @@ fn the_cell_drops_a_held_value() {
 #[test]
 fn contending_lends_and_keyed_holds_publish_complete_changes() {
     for keyed in [false, true] {
-        let cell = ClaimCell::new();
-        cell.install([0_usize; 2]).expect("an empty cell installs");
+        let cell = ClaimCell::<_, ()>::holding([0_usize; 2]);
         let completed = AtomicUsize::new(0);
         let start = Barrier::new(8);
         std::thread::scope(|scope| {
@@ -232,7 +207,7 @@ fn contending_lends_and_keyed_holds_publish_complete_changes() {
                             // after observing the idle held state.
                             Err(Claim::Lent | Claim::Kept) if keyed => {}
                             Err(Claim::Lent) => {}
-                            Err(error) => panic!("an installed cell stays accessible: {error:?}"),
+                            Err(error) => panic!("a filled cell stays accessible: {error:?}"),
                         }
                     }
                 });
@@ -260,8 +235,7 @@ fn contending_lends_and_keyed_holds_publish_complete_changes() {
 /// refused.
 #[test]
 fn another_key_is_refused_while_the_holders_call_is_inside() {
-    let cell = ClaimCell::new();
-    cell.install(7_u32).expect("an empty cell installs");
+    let cell = ClaimCell::<_, ()>::holding(7_u32);
     let inner = cell.hold(KEY_0, |_| cell.hold(KEY_1, |value| *value));
     assert_eq!(
         inner,
@@ -290,9 +264,7 @@ fn every_key_holds_its_own_cell_and_no_state_of_another_claim() {
         let key = HoldKey::new(index).expect("a key below KEYS");
         let other = HoldKey::new((index + 1) % KEYS).expect("a key below KEYS");
 
-        let held = ClaimCell::new();
-        held.install(u32::from(index))
-            .expect("an empty cell installs");
+        let held = ClaimCell::<_, ()>::holding(u32::from(index));
         assert_eq!(
             held.hold(key, |value| *value),
             Ok(Held {
@@ -325,8 +297,7 @@ fn every_key_holds_its_own_cell_and_no_state_of_another_claim() {
             "key {index}'s second call is lent alone: its own key waits, another is refused"
         );
 
-        let taken = ClaimCell::new();
-        taken.install(0_u32).expect("an empty cell installs");
+        let taken = ClaimCell::<_, ()>::holding(0_u32);
         taken.take().expect("a free cell is taken");
         assert_eq!(
             taken.hold(key, |value| *value),
@@ -334,8 +305,7 @@ fn every_key_holds_its_own_cell_and_no_state_of_another_claim() {
             "key {index} on a taken cell"
         );
 
-        let sealed = ClaimCell::new();
-        sealed.install(0_u32).expect("an empty cell installs");
+        let sealed = ClaimCell::<_, ()>::holding(0_u32);
         sealed.seal(|_| ()).expect("a free cell is sealed");
         assert_eq!(
             sealed.hold(key, |value| *value),

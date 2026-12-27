@@ -522,11 +522,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: evaluates the const proof that the line's byte lies in the CLIC",
     ),
     (
-        "soc/espressif/family/platform/executor/src/level/place.rs::_installed",
-        1,
-        "742/G",
-    ),
-    (
         "soc/espressif/esp32s31/composition/src/exception.rs::_written",
         1,
         "760/2",

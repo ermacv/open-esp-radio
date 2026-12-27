@@ -18,11 +18,8 @@
 //! Facts raised before the executor services them coalesce into one wake.
 //!
 //! [`FromHandler`] is a handler of the receiving executor's hart, which is above it as
-//! every handler is; [`FromOwnTask`] admits a task of the receiving executor itself, which
-//! cannot preempt the executor's round: it publishes facts and pends the
-//! next round, which services them in the executor's own context.
-//! A task on another hart raises none: it wakes the receiver's task as any other
-//! does. Construction checks each raiser's hart and
+//! every handler is. A task raises none, on whatever hart: it wakes the receiver's task as any
+//! other does. Construction checks each raiser's hart and
 //! executor at compile time, including runtime
 //! constructors through inline const evaluation at monomorphization.
 //!
@@ -33,7 +30,7 @@
 
 mod binding;
 mod cell;
-pub use binding::{FromHandler, FromOwnTask, Raisers};
+pub use binding::{FromHandler, Raisers};
 pub use cell::{AccessRefused, SignalList};
 
 use cell::SignalCore;
@@ -135,8 +132,7 @@ pub struct ForeignTask;
 
 impl<E: SignalExecutor, M: Member> IrqSignal<E, M> {
     /// A signal of `E` with no fact. `Target` is its executor's table entry;
-    /// `R` names every raising handler or task (`FromHandler`,
-    /// `FromOwnTask`, or nested pairs).
+    /// `R` names every raising handler (`FromHandler`, or nested pairs).
     /// The software source and the hart are checked
     /// at compile time. No scheduling metadata is stored in the signal.
     pub const fn new<R: Raisers, Target: crate::Entry>() -> Self
@@ -146,7 +142,7 @@ impl<E: SignalExecutor, M: Member> IrqSignal<E, M> {
         const {
             match binding::executor_hart::<E, Target>() {
                 Ok(hart) => {
-                    if let Err(why) = R::CONTEXTS.check(hart, E::SOURCE) {
+                    if let Err(why) = R::CONTEXTS.check(hart) {
                         panic!("{}", why)
                     }
                 }

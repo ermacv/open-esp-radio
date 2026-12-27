@@ -91,6 +91,7 @@ oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/bl
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv", features = ["test-support"] }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement", features = ["test-support"] }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../testing/models" }
