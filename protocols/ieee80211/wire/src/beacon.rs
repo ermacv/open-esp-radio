@@ -350,7 +350,7 @@ impl ApBss<'_> {
     ) -> [u8; FIXED_LEN] {
         let mut fixed = [0; FIXED_LEN];
         let access_point = self.access_point.octets();
-        let interval = crate::management::BeaconIntervalField::of(self.interval.units());
+        let interval = crate::management::BeaconIntervalField::of(self.interval);
         let capabilities = self
             .advertisement
             .capabilities(self.security.link_protection());

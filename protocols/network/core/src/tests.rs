@@ -59,8 +59,7 @@ enum PortFault {
     Full,
     /// Keeps no buffer it is asked to.
     KeepsNothing,
-    /// Writes every frame into one buffer it keeps, and the run of one octet
-    /// that buffer holds, as a port that keeps its buffers' runs does.
+    /// Writes every frame into one buffer it keeps.
     KeepsBuffer,
 }
 
@@ -99,10 +98,7 @@ struct Port {
     /// Frames to take, each held as said.
     received:
         std::collections::VecDeque<(Vec<u8>, oer_protocols_network_contracts_ethernet::Holding)>,
-    buffer: Option<(
-        Vec<u8>,
-        Option<oer_protocols_network_contracts_ethernet::Held>,
-    )>,
+    buffer: Option<Vec<u8>>,
 }
 
 /// A frame the tests' port lent, in its own octets.
@@ -214,13 +210,12 @@ impl FramePort for Port {
         }
         self.raised = false;
         let room = self.room.unwrap_or(BUFFER);
-        let (mut place, held) = self.buffer.take().unwrap_or_default();
+        let mut place = self.buffer.take().unwrap_or_default();
         place.resize(room, 0);
-        let mut slot = Slot::new(&mut place, held);
+        let mut slot = Slot::new(&mut place);
         let answer = write(Asked::ANY, &mut slot);
-        let held = slot.held();
         if self.faults.has(PortFault::KeepsBuffer) {
-            self.buffer = Some((place.clone(), held));
+            self.buffer = Some(place.clone());
         }
         self.answers.push(answer);
         if let Answer::Written { frame, more } = answer {
@@ -2033,6 +2028,7 @@ mod materialised;
 mod prepared;
 mod produced;
 mod serving;
+mod stations;
 mod streams;
 mod undelivered;
 

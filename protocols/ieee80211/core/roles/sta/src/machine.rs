@@ -107,7 +107,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_core_upper_mac::management::management_rate;
 use oer_protocols_ieee80211_core_upper_mac::management::{broadcast, unicast};
-use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::{PeerFormat, PhyMode};
 use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
@@ -115,7 +115,7 @@ use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
 use oer_protocols_ieee80211_wire::channel_switch::{
-    ChannelSwitch, ChannelSwitchMode, parse_channel_switch_action,
+    ChannelSwitch, ChannelSwitchMode, SupportedOperatingClasses, parse_channel_switch_action,
 };
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::eapol::Nonce;
@@ -406,7 +406,7 @@ pub enum StaNotice {
         /// The access point.
         bssid: Bssid,
         /// Its primary channel number.
-        channel: u8,
+        channel: Channel,
         /// The PHY the station associated in.
         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
     },
@@ -2728,7 +2728,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 if let Some(connect) = self.commands.awaited(StaCommand::Connect) {
                     connect.ends(StaCommandOutcome::Connected {
                         bssid: connected.bssid,
-                        channel: connected.channel.channel().number(),
+                        channel: connected.channel.channel(),
                         phy: connected.peer.associated.format.mode(),
                     });
                 }
@@ -3151,10 +3151,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn tuned(&self, channel: Channel) -> Option<C> {
         let scanned = self.config.channels.iter().map(|scanned| scanned.channel);
         let mut wide = self.config.wide_channels.iter().copied();
-        let stands = |other: &C| {
-            let other = other.channel();
-            (other.band(), other.number()) == (channel.band(), channel.number())
-        };
+        let stands = |other: &C| other.channel().primary() == channel.primary();
         wide.find(|wide| wide.channel() == channel)
             .or_else(|| scanned.into_iter().find(stands))
     }
@@ -3183,7 +3180,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 
     /// `state`'s step of a connect and the channel it is on.
-    fn connect_step(&self, state: &State<T, C>) -> (ConnectStep, Option<u8>) {
+    fn connect_step(&self, state: &State<T, C>) -> (ConnectStep, Option<Channel>) {
         match state {
             State::Scan(scan) => (
                 match scan.step {
@@ -3197,7 +3194,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         ConnectStep::ScanListen
                     }
                 },
-                Some(scan.visit.channel.channel().number()),
+                Some(scan.visit.channel.channel()),
             ),
             State::Join(join) => (
                 match join.step {
@@ -3210,7 +3207,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     JoinStep::Associate(..) => ConnectStep::Associate,
                     JoinStep::Associated(..) => ConnectStep::StartLink,
                 },
-                Some(join.channel.channel().number()),
+                Some(join.channel.channel()),
             ),
             State::Handshake(_) => (ConnectStep::Handshake, None),
             State::Connected(_) => (ConnectStep::Connected, None),
@@ -3860,7 +3857,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let scanned = channels
                     .iter()
                     .copied()
-                    .find(|scanned| scanned.channel.channel().number() == observation.channel)?;
+                    .find(|scanned| scanned.channel.channel().primary() == observation.channel)?;
                 Some((observation, rsn, scanned))
             })
         };
@@ -3901,14 +3898,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // Within the margin of the strongest: a known level no more than the
         // margin below it; an unknown level only beside an unknown strongest.
         let margin = self.config.access_point_margin;
-        let within_margin = |rssi: Option<i8>| match (rssi, strongest.observation.rssi) {
-            (Some(rssi), Some(strongest)) => Dbm::new(rssi).within(margin, Dbm::new(strongest)),
+        let within_margin = |rssi: Option<Dbm>| match (rssi, strongest.observation.rssi) {
+            (Some(rssi), Some(strongest)) => rssi.within(margin, strongest),
             (_, None) => true,
             (None, Some(_)) => false,
         };
         let beside = access_point_channel.and_then(|channel| {
             candidates()
-                .filter(|candidate| candidate.observation.channel == channel.channel().number())
+                .filter(|candidate| candidate.observation.channel == channel.channel().primary())
                 .filter(|candidate| within_margin(candidate.observation.rssi))
                 .max_by_key(|candidate| candidate.observation.rssi)
         });
@@ -4190,8 +4187,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 } else {
                     crate::events::Addressing::Overheard
                 };
-                let observation =
-                    observe_scan(&mut (*self.scan), now, management, &meta, Some(ssid));
+                let observation = observe_scan(&mut (*self.scan), management, &meta, Some(ssid));
                 report_scan(events, observation);
                 report(events, || StaEvent::ScanHeard {
                     at: now,
@@ -4349,7 +4345,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Some(BackgroundStep::HomeProbe { .. } | BackgroundStep::HomeListen { .. })
         );
         if away || home {
-            let observation = observe_scan(&mut (*self.scan), now, management, meta, None);
+            let observation = observe_scan(&mut (*self.scan), management, meta, None);
             report_scan(events, observation);
             if away {
                 return Change::Keep;
@@ -4377,7 +4373,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // heard. It is gone after as it had said so.
         if let Ok(StaBeaconFrame { observation, .. }) = &beacon
             && let Some(Ok(primary)) = observation.primary
-            && primary.number() != stands.number()
+            && primary != stands.primary()
         {
             if let Some(target) = self.tuned(primary) {
                 let mode = ChannelSwitchMode::Continue;
@@ -4508,7 +4504,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                     ScanStep::NeedProbe { until } => {
                         let probe = scan.visit.channel.active().map(|channel| {
-                            self.encode_probe(Asks::Everybody(channel), until, TxPurpose::Probe)
+                            self.encode_probe(
+                                Asks::Everybody(channel),
+                                None,
+                                until,
+                                TxPurpose::Probe,
+                            )
                         });
                         match probe {
                             Some(Ok(transmit)) => {
@@ -4898,7 +4899,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             connected.standing = Standing::Reports;
             let notice = StaNotice::Connected {
                 bssid: connected.bssid,
-                channel: connected.channel.channel().number(),
+                channel: connected.channel.channel(),
                 phy: connected.peer.associated.format.mode(),
             };
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
@@ -5056,12 +5057,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         let asks = match to {
             _ if silent => None,
-            ProbeTo::AccessPoint => Some(Asks::Bss(connected.bssid, connected.rate)),
+            ProbeTo::AccessPoint => Some(Asks::Bss(
+                connected.bssid,
+                connected.rate,
+                connected.channel.channel(),
+            )),
             ProbeTo::Everybody => connected.channel.active().map(Asks::Everybody),
         };
         let until = now.saturating_add(policy.probe);
+        let link = connected.peer.associated.format.mode();
         let purpose = TxPurpose::Connected(Sending::LinkProbe);
-        let probed = match asks.map(|asks| self.encode_probe(asks, until, purpose)) {
+        let probed = match asks.map(|asks| self.encode_probe(asks, Some(link), until, purpose)) {
             Some(Ok(transmit)) => {
                 connected.transmission = Transmission::Busy;
                 Watched::Owes(Ok(Owed::Command(transmit)))
@@ -5421,6 +5427,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 .scan_ends(Some(BackgroundScanEnd::DeadlineOverflow));
             return Ok(ActionProgress::Transition);
         }
+        let link = connected.peer.associated.format.mode();
         let bssid = connected.bssid;
         let home = connected.channel;
         let protection = connected
@@ -5465,7 +5472,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let until = back.unwrap_or_else(|| now.saturating_add(self.config.dwell));
                     match self.probe(
                         &mut connected.transmission,
-                        background.visit.channel,
+                        (background.visit.channel, link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -5489,7 +5496,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 {
                     match self.probe(
                         &mut connected.transmission,
-                        background.visit.channel,
+                        (background.visit.channel, link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -5534,11 +5541,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         Ok(owed.into())
     }
 
-    /// A Probe Request of the background scan, marked in flight.
+    /// A Probe Request of the background scan of a station in the mode `link`, marked in flight.
     fn probe(
         &mut self,
         transmission: &mut Transmission,
-        channel: C,
+        (channel, link): (C, PhyMode),
         until: Instant,
     ) -> Result<Probed<T, C>, StaDisconnectReason> {
         // Where the domain lets one only listen, the visit does.
@@ -5547,6 +5554,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         match self.encode_probe(
             Asks::Everybody(channel),
+            Some(link),
             until,
             TxPurpose::Connected(Sending::Probe),
         ) {
@@ -5811,6 +5819,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     StaAssociationPoll::Transmit(_) => {
                         let capabilities = self.config.association;
                         let phy = join.phy.elements(capabilities);
+                        let operates = self.operates(join.channel.channel());
                         let address = self.config.address;
                         let listen_interval = self.config.listen_interval.interval();
                         let access_point = &join.access_point;
@@ -5830,6 +5839,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                 sequence_number: UNNUMBERED,
                                 listen_interval,
                                 phy,
+                                operates,
                                 security: rsn,
                             }
                             .encode(frame, capabilities)
@@ -6040,10 +6050,23 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         self.absence.is_home() && !power.asleep()
     }
 
-    /// A Probe Request that asks `asks`, whose answers are listened for until `until`.
+    /// The operating classes of the station, which is on `channel`: those of the channels that it scans and
+    /// of the 40 MHz ones that its request lets it join, which are its country's as its composition
+    /// made them.
+    fn operates(&self, channel: Channel) -> SupportedOperatingClasses {
+        let wide = self.profile.phy.wide(&self.config.wide_channels);
+        let wide = wide.iter().map(|wide| wide.channel());
+        let scanned = self.config.channels.iter();
+        let scanned = scanned.map(|scanned| scanned.channel.channel());
+        SupportedOperatingClasses::new(channel, wide.chain(scanned))
+    }
+
+    /// A Probe Request that asks `asks`, whose answers are listened for until `until`, of a station in the
+    /// mode `link`, or of one that has no network yet.
     fn encode_probe(
         &mut self,
         asks: Asks<C::Caps>,
+        link: Option<PhyMode>,
         until: Instant,
         purpose: TxPurpose,
     ) -> Result<Command<T, C::Caps>, NotGiven> {
@@ -6055,6 +6078,16 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }));
         let address = self.config.address.get();
         let ssid = &self.profile.ssid;
+        let on = match &asks {
+            Asks::Everybody(channel) => channel.channel(),
+            Asks::Bss(_, _, channel) => *channel,
+        };
+        let operates = self.operates(on);
+        // Of a station that has a network, as its association said: that does not change while it lasts
+        // (IEEE Std 802.11-2024, 11.15.4.2).
+        let mode =
+            link.unwrap_or_else(|| self.profile.phy.unassociated(&self.config.wide_channels));
+        let ht_capability = mode.ht_capability(self.config.association);
         let (to, order) = match asks {
             Asks::Everybody(channel) => {
                 let rate = before_link(channel.channel()).ok_or(NotGiven::NoRate)?;
@@ -6067,7 +6100,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 };
                 (Eui48::BROADCAST, order)
             }
-            Asks::Bss(bssid, rate) => {
+            Asks::Bss(bssid, rate, _) => {
                 let order = management_order((rate, until), FrameProtection::Unprotected);
                 (bssid.get(), order)
             }
@@ -6080,6 +6113,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 sequence_number: UNNUMBERED,
                 ssid,
                 supported_rates: &rates,
+                operates,
+                ht_capability,
             }
             .encode(output)
             .ok()
@@ -6363,8 +6398,9 @@ fn leave_disabled<T: StaTypes, C: InstanceChannel>(_connected: &Connected<T, C>)
 enum Asks<K> {
     /// Whoever is on the channel. It is the first word there, so the channel is one to begin on.
     Everybody(ActiveChannel<K>),
-    /// The access point of the station's link, at the rate of the station's frames to it.
-    Bss(Bssid, LegacyRate),
+    /// The access point of the station's link, at the rate of the station's frames to it and on the
+    /// link's channel.
+    Bss(Bssid, LegacyRate, Channel),
 }
 
 /// What the watch over a link came to.
@@ -6450,9 +6486,9 @@ fn report_scan(events: &mut impl EventSink<StaEvent>, observation: crate::scan::
     use crate::scan::ScanObservation;
     let outcome = match observation {
         ScanObservation::Ignored => return,
-        ScanObservation::Inserted { .. } => ScanOutcome::Inserted,
-        ScanObservation::Updated { .. } => ScanOutcome::Updated,
-        ScanObservation::Duplicate { .. } => ScanOutcome::Duplicate,
+        ScanObservation::Inserted => ScanOutcome::Inserted,
+        ScanObservation::Updated => ScanOutcome::Updated,
+        ScanObservation::Duplicate => ScanOutcome::Duplicate,
         ScanObservation::Dropped => ScanOutcome::Dropped,
     };
     report(events, || StaEvent::ScanBssObserved(outcome));

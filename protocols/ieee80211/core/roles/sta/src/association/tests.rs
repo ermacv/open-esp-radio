@@ -54,6 +54,7 @@ mod associated_peer {
                     .unwrap(),
             )
             .unwrap(),
+            crate::scan::tests::INTERVAL,
         );
         access_point
             .set_supported_rates(&[0x82, 0x84, 0x8b, 0x96])
@@ -207,6 +208,41 @@ mod associated_peer {
         assert_eq!(edca(&access_point), WmmParameterSet::WMM_DEFAULT);
     }
 
+    /// In a 40 MHz network DSSS and CCK go only where its access point allows them, and at 20 MHz as ever.
+    #[test]
+    fn a_40_mhz_network_allows_dsss_or_does_not() {
+        use oer_protocols_ieee80211_contracts_lower_mac::Width;
+        use oer_protocols_ieee80211_wire::ht::HtCapabilityInfo;
+        let slowest = |allows, width| {
+            let mut access_point = he_access_point();
+            access_point
+                .set_extended_supported_rates(&[0x18, 0x30])
+                .unwrap();
+            let mut element = *access_point.ht_capability_ie_bytes().unwrap();
+            let info = HtCapabilityInfo::from_bytes([0; 2])
+                .with_width40(true)
+                .with_dsss_cck_40(allows);
+            element[2..4].copy_from_slice(&info.to_bytes());
+            access_point.set_ht_capability_ie(Some(element));
+            let on_air = match width {
+                Width::Mhz20 => ChannelWidth::Mhz20,
+                Width::Mhz40 => ChannelWidth::Mhz40Above,
+            };
+            let peer = access_point.ht_peer_capabilities().unwrap();
+            let link = StaAssociatedPeer::derive(
+                &access_point,
+                ErpProtection::NONE,
+                &response(0),
+                NegotiatedPhy::Ht { width, peer },
+                on(Channel::ghz2_4(6, on_air).unwrap()),
+            );
+            link.unwrap().legacy_rates.slowest().kbps()
+        };
+        assert_eq!(slowest(false, Width::Mhz40), 12_000);
+        assert_eq!(slowest(true, Width::Mhz40), 1_000);
+        assert_eq!(slowest(false, Width::Mhz20), 1_000);
+    }
+
     /// An access point is associated with only by a rate both sides have on the channel, and the
     /// link has no other.
     #[test]
@@ -321,6 +357,7 @@ mod associated_peer {
                     .unwrap(),
             )
             .unwrap(),
+            crate::scan::tests::INTERVAL,
         );
         access_point.capability_info =
             oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([

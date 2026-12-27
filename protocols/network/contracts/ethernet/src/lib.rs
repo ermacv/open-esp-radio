@@ -27,7 +27,7 @@ pub use frame::{
     Answer, Asked, Class, CopiedFrame, CopyPlace, FramePort, FrameSource, Holding, Keep, Lent,
     More, NeverHeld, NoPlace, PortWakes, Priorities, Priority, Reaches, Ready, Taken, Way,
 };
-pub use slot::{Filled, Held, Slot};
+pub use slot::{Filled, Slot};
 
 /// Link availability observed at the radio/network boundary.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

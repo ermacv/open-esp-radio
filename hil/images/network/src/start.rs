@@ -82,9 +82,13 @@ fn start(chip: Chip<Controller>) -> Result<Infallible, StartFault> {
     );
     pinned!(
         users = async {
-            let Ends { udp, tcp, counts } = ends;
-            pinned!(datagrams = echo::datagrams(udp));
-            pinned!(streams = echo::streams(tcp));
+            let Ends {
+                mut udp,
+                mut tcp,
+                counts,
+            } = ends;
+            pinned!(datagrams = echo::datagrams(&mut udp));
+            pinned!(streams = echo::streams(&mut tcp));
             pinned!(work = echo::work(asked.here(), counts));
             echo::until_the_network_ends(datagrams, streams, work).await;
         }

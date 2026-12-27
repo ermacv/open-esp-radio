@@ -54,7 +54,7 @@ pub struct StaBeaconObservation {
     /// The beacon's Timestamp field: the access point's TSF.
     pub timestamp: crate::tsf::TsfInstant,
     /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
-    pub interval: crate::tsf::TimeUnits,
+    pub interval: crate::tsf::BeaconInterval,
     pub capability_information: crate::management::CapabilityInformation,
     pub tim: Option<StaTimObservation>,
     pub operation: StaBeaconOperation,
@@ -184,10 +184,9 @@ pub fn parse_sta_beacon(
     {
         return Err(StaBeaconError::ForeignBssid);
     }
-    let interval = crate::management::BeaconIntervalField::from_bytes([i0, i1]).interval();
-    if interval == crate::tsf::TimeUnits::ZERO {
-        return Err(StaBeaconError::ZeroInterval);
-    }
+    let interval = crate::management::BeaconIntervalField::from_bytes([i0, i1])
+        .interval()
+        .ok_or(StaBeaconError::ZeroInterval)?;
 
     let mut tim = None;
     let mut operation = StaBeaconOperation::default();

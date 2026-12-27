@@ -229,6 +229,7 @@ fn open_ap_needs_no_security_ie() {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        crate::scan::tests::INTERVAL,
     );
     record.set_supported_rates(&[0x82]).unwrap();
     assert!(
@@ -258,13 +259,17 @@ fn access_point_with_rsn(akms: &[[u8; 4]], capabilities: u16) -> ScanRecord {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        crate::scan::tests::INTERVAL,
     );
     record.set_ssid(b"test").unwrap();
     record.bssid = oer_protocols_ieee80211_wire::address::Bssid::new(
         oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
     )
     .unwrap();
-    record.ds_channel = Some(6);
+    record.ds_channel = Some(oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(
+        6,
+        oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
+    ));
     record.capability_info = record.capability_info.with_privacy(true);
     record.rsn_ie_count = 1;
     record
@@ -428,12 +433,12 @@ fn an_open_profile_takes_no_protected_network() {
     let mismatch = Err(StaSecurityError::SecurityModeMismatch);
     let protected = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], 0);
     assert_eq!(open(&protected), mismatch);
-    let mut plain = ScanRecord::new(protected.bssid);
+    let mut plain = ScanRecord::new(protected.bssid, crate::scan::tests::INTERVAL);
     assert!(open(&plain).is_ok());
     plain.legacy_wpa = oer_protocols_ieee80211_wire::scan::ElementPresence::Present;
     assert_eq!(open(&plain), mismatch);
     // Its Privacy bit is clear and it has the element all the same.
-    let mut contradicts = ScanRecord::new(protected.bssid);
+    let mut contradicts = ScanRecord::new(protected.bssid, crate::scan::tests::INTERVAL);
     contradicts.rsn_ie_count = 1;
     assert_eq!(open(&contradicts), mismatch);
 }

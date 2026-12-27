@@ -144,7 +144,7 @@ fn in_memory<R>(test: impl FnOnce(&mut InMemory<'_>) -> R) -> R {
 
 /// Run `test` with the image's composition, and `streams` for its echo of streams.
 fn in_memory_with<R>(
-    streams: impl AsyncFnOnce(Tcp),
+    streams: impl AsyncFnOnce(&mut Tcp),
     test: impl FnOnce(&mut InMemory<'_>) -> R,
 ) -> R {
     let wire: &'static mut Cable = Box::leak(Box::new(Cable::empty()));
@@ -167,14 +167,18 @@ fn in_memory_with<R>(
     let right = NetworkClaim::of(right);
     let port = HostPort::new(port);
     let Made { service, ends } = network(right, place, port, Ticking(0), 7).unwrap();
-    let Ends { udp, tcp, counts } = ends;
+    let Ends {
+        mut udp,
+        mut tcp,
+        counts,
+    } = ends;
     let serve = pin!(async move {
         let _cause = service.run(clock, &mut ()).await;
     });
     let echoes = pin!(async move {
         echo::until_the_network_ends(
-            pin!(echo::datagrams(udp)),
-            pin!(streams(tcp)),
+            pin!(echo::datagrams(&mut udp)),
+            pin!(streams(&mut tcp)),
             pin!(echo::work(asked, counts)),
         )
         .await;
@@ -241,7 +245,7 @@ fn the_image_keeps_a_burst() {
 /// The scenario tells a wrong octet from a right one.
 #[test]
 fn a_stream_that_comes_back_otherwise_fails_the_case() {
-    let wrong = async |mut tcp: Tcp| {
+    let wrong = async |tcp: &mut Tcp| {
         let mut connection = tcp.accept().await.unwrap();
         let (mut writer, mut reader) = connection.halves();
         while let Said::Text(text) = reader.received().await {

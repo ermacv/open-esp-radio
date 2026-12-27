@@ -6,6 +6,7 @@ use oer_protocols_ieee80211_wire::{
     scan::ScanRecord,
     security::{AssociationAkm, Spp},
     station::*,
+    tsf::{BeaconInterval, TimeUnits},
 };
 const LOCAL: [u8; 6] = [0x02, 0, 0, 0x12, 0x34, 0x56];
 const BSSID: [u8; 6] = [0x30, 0x05, 0x5c, 0x11, 0x22, 0x33];
@@ -22,6 +23,13 @@ const TEST_ASSOCIATION_CAPABILITIES: AssociationCapabilities = AssociationCapabi
     he_extended: None,
     wmm: [0; 9],
 };
+
+/// The operating classes of a station on channel 6 alone.
+fn operates() -> oer_protocols_ieee80211_wire::channel_switch::SupportedOperatingClasses {
+    use oer_protocols_ieee80211_wire::channel::{Channel, ChannelWidth};
+    let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    oer_protocols_ieee80211_wire::channel_switch::SupportedOperatingClasses::new(channel, [channel])
+}
 
 /// An access point that receives the one-stream HT MCS.
 fn ht_peer() -> oer_protocols_ieee80211_wire::ht::HtPeerCapabilities {
@@ -88,13 +96,17 @@ fn access_point_with_rsn(akms: &[[u8; 4]], capabilities: u16) -> ScanRecord {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        BeaconInterval::new(TimeUnits::new(100)).unwrap(),
     );
     record.set_ssid(b"test").unwrap();
     record.bssid = oer_protocols_ieee80211_wire::address::Bssid::new(
         oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
     )
     .unwrap();
-    record.ds_channel = Some(6);
+    record.ds_channel = Some(oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(
+        6,
+        oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
+    ));
     record.capability_info = record.capability_info.with_privacy(true);
     record.rsn_ie_count = 1;
     record
@@ -135,6 +147,7 @@ fn association_request_contains_selected_rsn() {
         sequence_number: seq(2),
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES),
+        operates: operates(),
         security: &wpa2_rsn(),
     }
     .encode(&mut output, &TEST_ASSOCIATION_CAPABILITIES)
@@ -143,8 +156,11 @@ fn association_request_contains_selected_rsn() {
     assert_eq!(&output[0..2], &[0, 0]);
     assert_eq!(&output[4..10], &BSSID);
     assert_eq!(&output[28..34], &[0, 4, b't', b'e', b's', b't']);
+    // Behind it are the operating classes and the Extended Capabilities.
+    let end = length - 7;
+    assert_eq!(&output[end..length], &[59, 2, 81, 81, 127, 1, 0x04]);
     assert_eq!(
-        &output[length - SELECTED_RSN_IE_LEN..length],
+        &output[end - SELECTED_RSN_IE_LEN..end],
         &[
             48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 4,
         ]
@@ -173,13 +189,15 @@ fn association_encoder_uses_the_explicit_local_profile() {
             peer: ht_peer(),
         }
         .elements(&capabilities),
+        operates: operates(),
         security: &wpa2_rsn(),
     }
     .encode(&mut output, &capabilities)
     .unwrap()
     .len();
 
-    let elements = &output[length - 37..length];
+    let elements = &output[length - 40..length];
     assert_eq!(&elements[..6], &[45, 26, 0, 0, 0, 1]);
-    assert_eq!(&elements[28..], &[221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0]);
+    assert_eq!(&elements[28..31], &[127, 1, 0x04]);
+    assert_eq!(&elements[31..], &[221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0]);
 }

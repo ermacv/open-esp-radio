@@ -7,12 +7,14 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::address::Bssid;
-use crate::channel::{Channel, ChannelWidth};
+use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
 };
+use crate::management::{BeaconIntervalField, CapabilityInformation};
 use crate::protection::{ErpElements, ErpElementsError};
+use crate::tsf::BeaconInterval;
 use oer_protocols_ieee802_wire::IndividualAddress;
 
 pub const RSN_IE_CAPACITY: usize = 64;
@@ -114,20 +116,18 @@ pub struct ScanRecord {
     ssid_len: oer_portable_values_bounded::Length<32>,
     /// Individual infrastructure BSS address, validated while parsing.
     pub bssid: Bssid,
-    /// The DS Parameter Set's Current Channel; `None` when the frame carries
-    /// no such element. Which channel the BSS is on is the receiver's
+    /// The channel that the DS Parameter Set names in the band in which the frame was heard; `None` when
+    /// the frame carries no such element. Which channel the BSS is on is the receiver's
     /// decision.
-    pub ds_channel: Option<u8>,
+    pub ds_channel: Option<Result<Channel, ChannelError>>,
     /// Number of RSN elements observed in this bounded record.
     pub rsn_ie_count: u8,
     /// A legacy WPA vendor element (OUI 00:50:f2, type 1).
     pub legacy_wpa: ElementPresence,
     pub information_elements: ElementList,
     pub capability_info: crate::management::CapabilityInformation,
-    /// The access point's TSF when it sent this beacon or probe response.
-    pub timestamp: crate::tsf::TsfInstant,
     /// The Beacon Interval field (IEEE Std 802.11-2020 9.4.1.3).
-    pub beacon_interval: crate::tsf::TimeUnits,
+    pub beacon_interval: BeaconInterval,
     supported_rates: [u8; 8],
     supported_rates_len: oer_portable_values_bounded::Length<8>,
     extended_supported_rates: [u8; EXTENDED_RATES_CAPACITY],
@@ -157,9 +157,9 @@ impl ScanRecord {
         self.rsn_ie_count != 0
     }
 
-    /// A record's identity, before its information elements are decoded.
+    /// A record's identity and its beacons' interval, before its information elements are decoded.
     /// Empty table slots use `None`, never this record.
-    pub const fn new(bssid: Bssid) -> Self {
+    pub const fn new(bssid: Bssid, beacon_interval: BeaconInterval) -> Self {
         Self {
             ssid: [0; 32],
             ssid_len: oer_portable_values_bounded::Length::ZERO,
@@ -170,8 +170,7 @@ impl ScanRecord {
             legacy_wpa: ElementPresence::Absent,
             information_elements: ElementList::Complete,
             capability_info: crate::management::CapabilityInformation::from_bytes([0; 2]),
-            timestamp: crate::tsf::TsfInstant::EPOCH,
-            beacon_interval: crate::tsf::TimeUnits::ZERO,
+            beacon_interval,
             supported_rates: [0; 8],
             supported_rates_len: oer_portable_values_bounded::Length::ZERO,
             extended_supported_rates: [0; EXTENDED_RATES_CAPACITY],
@@ -225,6 +224,13 @@ impl ScanRecord {
     pub fn supports_ht_duplicate_mcs32(&self) -> bool {
         self.ht_peer_capabilities()
             .is_some_and(HtPeerCapabilities::supports_ht_duplicate_mcs32)
+    }
+
+    /// The MCSs that an HT station of the BSS has to have; none are named without an HT Operation
+    /// element.
+    pub fn basic_ht_mcs(&self) -> Option<crate::ht::BasicHtMcsSet> {
+        self.ht_operation_ie_bytes()
+            .map(crate::ht::BasicHtMcsSet::of)
     }
 
     pub fn ht_operation_ie_bytes(&self) -> Option<&[u8; HT_OPERATION_IE_LEN]> {
@@ -363,11 +369,11 @@ impl ScanRecord {
     }
 }
 
-/// Decode one beacon or probe response into an owned bounded record.
-pub fn parse_management(frame: &[u8]) -> Option<ScanRecord> {
+/// Decode one beacon or probe response, heard in `band`, into an owned bounded record.
+pub fn parse_management(frame: &[u8], band: Band) -> Option<ScanRecord> {
     let frame = ScanFrame::parse(frame)?;
-    let mut record = ScanRecord::new(frame.bssid());
-    frame.decode(&mut record);
+    let mut record = ScanRecord::new(frame.bssid(), frame.beacon_interval());
+    frame.decode(&mut record, band);
     Some(record)
 }
 
@@ -376,12 +382,14 @@ pub fn parse_management(frame: &[u8]) -> Option<ScanRecord> {
 #[derive(Clone, Copy, Debug)]
 pub struct ScanFrame<'a> {
     bssid: Bssid,
-    fixed: &'a [u8; 12],
+    beacon_interval: BeaconInterval,
+    capability_info: CapabilityInformation,
     elements: &'a [u8],
 }
 
 impl<'a> ScanFrame<'a> {
-    /// Read `frame`'s header; `None` for another frame or a malformed header.
+    /// Read `frame`'s header; `None` for another frame, a malformed header, or a beacon interval of zero,
+    /// which no BSS has.
     ///
     /// The fixed fields start where the decoded MAC header ends, so a frame
     /// with the Order bit set carries its HT Control field before them. They
@@ -399,10 +407,12 @@ impl<'a> ScanFrame<'a> {
             return None;
         }
         let mut reader = oer_portable_values_wire::Reader::new(header.body());
-        let fixed = reader.array::<12>().ok()?;
+        // The first eight are the access point's TSF, which nobody asks of a scan.
+        let &[_, _, _, _, _, _, _, _, i0, i1, c0, c1] = reader.array::<12>().ok()?;
         Some(Self {
             bssid: Bssid::new(IndividualAddress::new(header.address3())?)?,
-            fixed,
+            beacon_interval: BeaconIntervalField::from_bytes([i0, i1]).interval()?,
+            capability_info: CapabilityInformation::from_bytes([c0, c1]),
             elements: reader.remaining(),
         })
     }
@@ -412,6 +422,11 @@ impl<'a> ScanFrame<'a> {
         self.bssid
     }
 
+    /// How far its beacons are apart.
+    pub const fn beacon_interval(&self) -> BeaconInterval {
+        self.beacon_interval
+    }
+
     /// The frame's ERP elements, checked: a damaged element or an ERP element of another length is
     /// its typed error, and leaves the record valid. The receiver decides what it requires without
     /// one.
@@ -419,14 +434,9 @@ impl<'a> ScanFrame<'a> {
         ErpElements::parse(self.elements)
     }
 
-    /// Decode the frame into `record`, a new one of its BSS ([`ScanRecord::new`]).
-    pub fn decode(&self, record: &mut ScanRecord) {
-        let [t0, t1, t2, t3, t4, t5, t6, t7, i0, i1, c0, c1] = *self.fixed;
-        record.timestamp =
-            crate::tsf::TimestampField::from_bytes([t0, t1, t2, t3, t4, t5, t6, t7]).instant();
-        record.beacon_interval =
-            crate::management::BeaconIntervalField::from_bytes([i0, i1]).interval();
-        record.capability_info = crate::management::CapabilityInformation::from_bytes([c0, c1]);
+    /// Decode the frame, heard in `band`, into `record`, a new one of its BSS ([`ScanRecord::new`]).
+    pub fn decode(&self, record: &mut ScanRecord, band: Band) {
+        record.capability_info = self.capability_info;
         let mut elements = oer_portable_values_wire::Reader::new(self.elements);
         while let Ok(&element_header) = elements.array::<2>() {
             let [id, length] = element_header;
@@ -445,7 +455,9 @@ impl<'a> ScanFrame<'a> {
                         record.supported_rates_len = length;
                     }
                 }
-                (ElementId::DSSS_PARAMETER_SET, &[channel]) => record.ds_channel = Some(channel),
+                (ElementId::DSSS_PARAMETER_SET, &[number]) => {
+                    record.ds_channel = Some(Channel::new(band, number, ChannelWidth::Mhz20));
+                }
                 (ElementId::HT_CAPABILITIES, _) => {
                     if let Some(element) = exact_element(element_header, value) {
                         record.ht_capability_ie = Some(element);
@@ -599,6 +611,7 @@ mod record_tests {
     fn record() -> ScanRecord {
         ScanRecord::new(
             Bssid::new(IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1])).unwrap()).unwrap(),
+            BeaconInterval::new(crate::tsf::TimeUnits::new(100)).unwrap(),
         )
     }
 
@@ -658,11 +671,12 @@ mod record_tests {
     fn scanned(elements: &[u8]) -> ScanRecord {
         let mut frame = std::vec![0_u8; 36];
         frame[0] = 0x80;
+        frame[32] = 100;
         frame[4..10].fill(0xff);
         frame[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
         frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
         frame.extend_from_slice(elements);
-        parse_management(&frame).unwrap()
+        parse_management(&frame, crate::channel::Band::Ghz2_4).unwrap()
     }
 
     /// A complete element of `id` whose body is `body`.
@@ -704,7 +718,7 @@ mod record_tests {
             [
                 record.ssid_bytes() == b"ab",
                 record.supported_rates_bytes() == [0x82, 0x84],
-                record.ds_channel == Some(11),
+                record.ds_channel == Some(Channel::ghz2_4(11, ChannelWidth::Mhz20)),
                 record.ht_capability_ie_bytes().map(|ie| &ie[..]) == Some(&ht_capability[..]),
                 record.rsn() && record.rsn_ie_bytes() == rsn,
                 record.extended_supported_rates_bytes() == [0x6c],

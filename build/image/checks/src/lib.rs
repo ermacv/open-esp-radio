@@ -946,11 +946,6 @@ impl Gates {
                     )),
                 };
                 let reach = roots.clone();
-                let interrupt_labels: Vec<String> = interrupt_roots
-                    .iter()
-                    .flatten()
-                    .map(|root| root.label.clone())
-                    .collect();
                 threads.push(scope.spawn(move || {
                     context.timed("runtime: copies", move |context, piece| {
                         // A report beside the panic sites, from the same analysis
@@ -992,13 +987,9 @@ impl Gates {
                                     }
                                 }
                                 if self.copies {
-                                    let limits = copies::Limits {
-                                        any: context.policy.max_copy_bytes,
-                                        interrupt: context.policy.max_interrupt_copy_bytes,
-                                        interrupts: &interrupt_labels,
-                                    };
+                                    let limit = context.policy.max_copy_bytes;
                                     let result = match &reach {
-                                        Ok(_) => ran(copies::held(&copies, &limits)),
+                                        Ok(_) => ran(copies::held(&copies, limit)),
                                         Err(missing) => missing.clone(),
                                     };
                                     piece.results.push((COPIES.to_owned(), result));
