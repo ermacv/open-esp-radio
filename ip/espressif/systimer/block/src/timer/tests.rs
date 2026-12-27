@@ -163,12 +163,14 @@ fn each_interrupt_clears_its_own_bit_and_names_its_source() {
         let mut alarms = timer.start().expect("the latch is valid").alarms;
         alarms.alarm2.interrupt.acknowledge();
         alarms.alarm0.interrupt.acknowledge();
+        alarms.alarm1.interrupt.acknowledge();
     });
     assert_eq!(
-        stores[stores.len() - 2..],
+        stores[stores.len() - 3..],
         [
             (int_clr::OFFSET, int_clr::TARGET2_INT_CLR_MASK),
             (int_clr::OFFSET, int_clr::TARGET0_INT_CLR_MASK),
+            (int_clr::OFFSET, int_clr::TARGET1_INT_CLR_MASK),
         ]
     );
     struct Bound;
