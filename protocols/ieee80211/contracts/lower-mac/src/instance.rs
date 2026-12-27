@@ -40,7 +40,7 @@
 //! #         rates: RateSupport {
 //! #             dsss_cck: Support::Supported,
 //! #             ofdm: Support::Supported,
-//! #             ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
+//! #             ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7), ht_widths: Width::Mhz20.set(),
 //! #             he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
 //! #             he_dcm: Support::Unsupported,
 //! #             he_ldpc: Support::Unsupported,
@@ -146,7 +146,7 @@
 //! #         rates: RateSupport {
 //! #             dsss_cck: Support::Supported,
 //! #             ofdm: Support::Supported,
-//! #             ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
+//! #             ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7), ht_widths: Width::Mhz20.set(),
 //! #             he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
 //! #             he_dcm: Support::Unsupported,
 //! #             he_ldpc: Support::Unsupported,

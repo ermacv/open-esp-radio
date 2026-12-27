@@ -50,6 +50,7 @@ impl Ieee80211Capabilities for Caps {
             dsss_cck: Support::Supported,
             ofdm: Support::Supported,
             ht_max_mcs: HtMcs::new(7),
+            ht_widths: Width::Mhz20.set(),
             he_max_mcs: HeMcs::new(9),
             he_dcm: Support::Unsupported,
             he_ldpc: Support::Supported,
@@ -339,6 +340,10 @@ impl Ieee80211Capabilities for Wide {
         formats: FormatWidths {
             ht: Width::Mhz20.set().union(Width::Mhz40.set()),
             ..Caps::CAPS.formats
+        },
+        rates: RateSupport {
+            ht_widths: Width::Mhz20.set().union(Width::Mhz40.set()),
+            ..Caps::CAPS.rates
         },
         ..Caps::CAPS
     };

@@ -12,6 +12,7 @@ const CAPS: crate::LowerMacCapabilities = crate::LowerMacCapabilities {
         dsss_cck: crate::Support::Supported,
         ofdm: crate::Support::Supported,
         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
+        ht_widths: crate::Width::Mhz20.set(),
         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
 
         he_dcm: crate::Support::Unsupported,

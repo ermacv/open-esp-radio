@@ -2290,7 +2290,7 @@ impl<
     /// How often a frame of `peer`'s goes alone, by its controller's plan as wide as it goes on
     /// `channel`.
     fn transmissions(&self, peer: PeerOf<I, COUNT>, channel: Channel) -> u16 {
-        let width = width_on(channel, self.plane.bss().widest);
+        let width = width_on::<P::Caps>(channel, self.plane.bss().widest);
         self.plane
             .linked(peer)
             .map_or(0, |linked| linked.kept.rates.alone(width).transmissions())

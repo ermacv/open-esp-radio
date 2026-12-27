@@ -90,8 +90,9 @@ impl PhyFormat {
     }
 }
 
-/// The channel widths a backend sends and receives each PPDU format at: the
-/// pairs of a format and a width it offers.
+/// The channel widths a backend stands on and receives each PPDU format at: the
+/// pairs of a format and a width it offers. It sends at each of them too, but for HT, whose
+/// widths sent are [`RateSupport::ht_widths`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct FormatWidths {
     /// Non-HT.
@@ -172,6 +173,11 @@ pub struct RateSupport {
     pub ofdm: Support,
     /// The highest HT MCS; `None` without HT.
     pub ht_max_mcs: Option<HtMcs>,
+    /// The widths of the HT PPDUs that it sends, each of them one that it receives at
+    /// ([`FormatWidths::ht`]). They are fewer where a backend may not send at a width at which it
+    /// receives: before a PPDU of 40 MHz a station senses both channels (IEEE Std 802.11-2024,
+    /// 11.15.9).
+    pub ht_widths: Set<Width>,
     /// The highest HE SU MCS; `None` without HE.
     pub he_max_mcs: Option<HeMcs>,
     /// HE dual carrier modulation.
@@ -279,13 +285,19 @@ impl LowerMacCapabilities {
         self.rates.supports(rate)
             && !dsss_in_5ghz
             && match Width::of_bandwidth(rate.bandwidth()) {
-                Some(width) => self
-                    .formats
-                    .of(PhyFormat::of_rate(rate))
-                    .includes(width.set()),
+                Some(width) => match PhyFormat::of_rate(rate) {
+                    PhyFormat::Ht => self.rates.ht_widths,
+                    format => self.formats.of(format),
+                }
+                .includes(width.set()),
                 None => false,
             }
             && rate.bandwidth().mhz() <= channel.bandwidth_mhz()
+    }
+
+    /// Whether it sends HT at no width at which it does not receive it.
+    pub(crate) const fn sends_where_it_receives(self) -> bool {
+        self.formats.ht.includes(self.rates.ht_widths)
     }
 
     /// The largest minimum subframe an aggregate at a rate the backend sends
@@ -308,7 +320,8 @@ impl LowerMacCapabilities {
             && let Some(rate) = HtRate::new(mcs, width.bandwidth(), HtGuardInterval::Short)
         {
             index = index.saturating_add(1);
-            if self.formats.ht.includes(width.set()) && self.rates.supports(PhyRate::Ht(rate)) {
+            if self.rates.ht_widths.includes(width.set()) && self.rates.supports(PhyRate::Ht(rate))
+            {
                 largest = largest.longer(rate.minimum_subframe(MinimumMpduStartSpacing::Us16));
             }
         }
@@ -371,6 +384,7 @@ impl LowerMacCapabilities {
                 },
                 "rates.ht_max_mcs",
             ),
+            (can.ht_widths.includes(sends.ht_widths), "rates.ht_widths"),
             (
                 match (sends.he_max_mcs, can.he_max_mcs) {
                     (None, _) => true,
@@ -476,6 +490,8 @@ mod tests {
         phy::{Dcm, HeGiLtf, HeRate, HtGuardInterval, HtRate, SpatialStreams},
     };
 
+    const BOTH: Set<Width> = Width::Mhz20.set().union(Width::Mhz40.set());
+
     fn capabilities(ht: Set<Width>) -> LowerMacCapabilities {
         LowerMacCapabilities {
             bands: Band::Ghz2_4.set(),
@@ -488,6 +504,7 @@ mod tests {
                 dsss_cck: Support::Supported,
                 ofdm: Support::Supported,
                 ht_max_mcs: HtMcs::new(7),
+                ht_widths: ht,
                 he_max_mcs: HeMcs::new(9),
                 he_dcm: Support::Supported,
                 he_ldpc: Support::Supported,
@@ -558,7 +575,7 @@ mod tests {
             ..chip
         };
         type Caps = LowerMacCapabilities;
-        let more: [(&str, Caps, Caps); 10] = [
+        let more: [(&str, Caps, Caps); 11] = [
             (
                 "bands",
                 chip,
@@ -568,6 +585,14 @@ mod tests {
                 },
             ),
             ("formats.ht", capabilities(Width::Mhz40.set()), chip),
+            (
+                "rates.ht_widths",
+                capabilities(BOTH),
+                Caps {
+                    rates: capabilities(Width::Mhz20.set()).rates,
+                    ..capabilities(BOTH)
+                },
+            ),
             (
                 "rates.ht_max_mcs",
                 chip,
@@ -648,6 +673,11 @@ mod tests {
         assert_eq!(narrow.largest_minimum_subframe().get(), 230);
         let wide = capabilities(Width::Mhz20.set().union(Width::Mhz40.set()));
         assert_eq!(wide.largest_minimum_subframe().get(), 300);
+        let sends_narrow = LowerMacCapabilities {
+            rates: narrow.rates,
+            ..wide
+        };
+        assert_eq!(sends_narrow.largest_minimum_subframe().get(), 230);
         let no_he = LowerMacCapabilities {
             rates: RateSupport {
                 he_max_mcs: None,
@@ -691,5 +721,12 @@ mod tests {
         let narrow = capabilities(Width::Mhz20.set());
         assert!(!narrow.supports_rate(ht, channel));
         assert!(!narrow.supports_rate(he, channel));
+        // One that receives at 40 MHz and sends at 20 stands on the channel and has no such rate.
+        let sends_narrow = LowerMacCapabilities {
+            rates: narrow.rates,
+            ..wide
+        };
+        assert!(sends_narrow.supports_channel(channel));
+        assert!(!sends_narrow.supports_rate(ht, channel));
     }
 }

@@ -558,6 +558,7 @@ mod request {
                 dsss_cck: Support::Supported,
                 ofdm: Support::Supported,
                 ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
+                ht_widths: formats.ht,
                 he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
                 he_dcm: Support::Supported,
                 he_ldpc: Support::Supported,

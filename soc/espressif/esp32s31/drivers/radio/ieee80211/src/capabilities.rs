@@ -61,6 +61,11 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         dsss_cck: Support::Supported,
         ofdm: Support::Supported,
         ht_max_mcs: HtMcs::new(7),
+        // The MAC sends into a busy second channel and narrows no chain, so it may not send at 40 MHz
+        // (IEEE Std 802.11-2024, 11.15.9). It receives at 40 MHz.
+        // SOURCE(esp32s31): HW_WIFIMAC_SECOND_CHANNEL_NOT_SENSED_20261224,
+        // HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227.
+        ht_widths: Width::Mhz20.set(),
         he_max_mcs: HeMcs::new(9),
         he_dcm: Support::Unsupported,
         he_ldpc: Support::Unsupported,
@@ -108,6 +113,26 @@ const LONGEST_MPDU: usize = MAX_ENCODED_MPDU_LEN - TX_TAIL_BYTES;
 ///     };
 /// }
 /// narrowed::<Wide>();
+/// ```
+///
+/// ```compile_fail,E0080
+/// use oer_protocols_ieee80211_contracts_lower_mac::{
+///     Ieee80211Capabilities, LowerMacCapabilities, RateSupport, Width,
+/// };
+/// use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::{CAPS, narrowed};
+///
+/// /// HT sent at 40 MHz, at which the port only receives.
+/// struct Loud;
+/// impl Ieee80211Capabilities for Loud {
+///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+///         rates: RateSupport {
+///             ht_widths: Width::Mhz20.set().union(Width::Mhz40.set()),
+///             ..CAPS.rates
+///         },
+///         ..CAPS
+///     };
+/// }
+/// narrowed::<Loud>();
 /// ```
 pub const fn narrowed<K: Ieee80211Capabilities>() {
     const {

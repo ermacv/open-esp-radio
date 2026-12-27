@@ -500,7 +500,52 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
 
     /// The rate, when the port's capabilities send it on the channel: a check of the caller's
     /// value.
+    ///
+    /// A port that sends HT at a width at which it does not receive it does not build: a rate at 40 MHz
+    /// here, where HT is received at 20.
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_protocols_ieee80211_contracts_lower_mac::*;
+    /// # use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
+    /// # struct Louder;
+    /// # impl Ieee80211Capabilities for Louder {
+    /// #     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+    /// #         bands: Band::Ghz2_4.set(),
+    /// #         formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
+    /// #         rates: RateSupport {
+    /// #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    /// #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
+    /// #             ht_max_mcs: HtMcs::new(7), ht_widths: Width::Mhz20.set().union(Width::Mhz40.set()),
+    /// #             he_max_mcs: HeMcs::new(9),
+    /// #            
+    /// #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
+    /// #             spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE,
+    /// #         },
+    /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE,
+    /// #         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
+    /// #         tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
+    /// #         station_receive_filters: ReceiveRule::BSS_MEMBER,
+    /// #         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+    /// #         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
+    /// #         rx_block_ack_max_window: Some(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>()),
+    /// #         rx_amsdu_in_ampdu: true,
+    /// #         edca_max_aifsn: oer_portable_values_bounded::bits::U8::constant::<15>(),
+    /// #         edca_max_cw_exponent: oer_portable_values_bounded::bits::U8::constant::<10>(),
+    /// #         edca_max_txop_limit: oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit::new(u16::MAX),
+    /// #     };
+    /// # }
+    /// fn sent(on: &OnChannel<'_, Louder>, rate: PhyRate) -> bool {
+    ///     on.rate(rate).is_some()
+    /// }
+    /// # core::hint::black_box(sent as fn(&OnChannel<'_, Louder>, PhyRate) -> bool);
+    /// ```
     pub fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'c, K>> {
+        const {
+            if !K::CAPS.sends_where_it_receives() {
+                panic!("the port sends HT at a width at which it does not receive it");
+            }
+        }
         K::CAPS
             .supports_rate(rate, self.channel)
             .then(|| PortRate::checked(rate))
@@ -526,7 +571,7 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     /// #         rates: RateSupport {
     /// #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
     /// #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
-    /// #             ht_max_mcs: HtMcs::new(7),
+    /// #             ht_max_mcs: HtMcs::new(7), ht_widths: Width::Mhz20.set(),
     /// #             he_max_mcs: HeMcs::new(9),
     /// #            
     /// #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
@@ -565,7 +610,7 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     /// #         rates: RateSupport {
     /// #             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
     /// #             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
-    /// #             ht_max_mcs: HtMcs::new(7),
+    /// #             ht_max_mcs: HtMcs::new(7), ht_widths: Width::Mhz20.set(),
     /// #             he_max_mcs: HeMcs::new(9),
     /// #            
     /// #             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,

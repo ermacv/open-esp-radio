@@ -1501,7 +1501,7 @@ pub const fn sounding_report(
 /// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
 /// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7), ht_widths: Width::Mhz20.set(),
 /// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE },
 /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE, max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),
@@ -1535,7 +1535,7 @@ pub const fn sounding_report(
 /// # const fn caps(bands: Set<Band>) -> LowerMacCapabilities {
 /// #     LowerMacCapabilities {
 /// #         bands, formats: oer_protocols_ieee80211_contracts_lower_mac::FormatWidths { non_ht: Width::Mhz20.set(), ht: Width::Mhz20.set(), he: Width::Mhz20.set() },
-/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7),
+/// #         rates: RateSupport { dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, ht_max_mcs: HtMcs::new(7), ht_widths: Width::Mhz20.set(),
 /// #             he_max_mcs: HeMcs::new(9), he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
 /// #             he_ldpc: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported, spatial_streams: oer_protocols_ieee80211_wire::phy::SpatialStreams::ONE },
 /// #         ampdu: oer_protocols_ieee80211_contracts_lower_mac::AmpduCapabilities::NONE, max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2304>(),

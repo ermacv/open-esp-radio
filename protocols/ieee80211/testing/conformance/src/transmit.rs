@@ -296,6 +296,7 @@ const SUITE_CAPS: port::LowerMacCapabilities = port::LowerMacCapabilities {
         dsss_cck: port::Support::Supported,
         ofdm: port::Support::Supported,
         ht_max_mcs: oer_protocols_ieee80211_wire::phy::HtMcs::new(7),
+        ht_widths: port::Width::Mhz20.set(),
         he_max_mcs: oer_protocols_ieee80211_wire::phy::HeMcs::new(9),
 
         he_dcm: port::Support::Unsupported,

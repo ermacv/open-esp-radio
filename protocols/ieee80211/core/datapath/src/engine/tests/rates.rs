@@ -251,3 +251,34 @@ fn a_plan_that_the_channel_does_not_carry_goes_at_the_slowest_rate() {
         assert_eq!(goes(engine, &mut around, (CLIENT_A, 1)), slowest);
     });
 }
+
+/// On a channel of 40 MHz a rate is asked for as wide as the port sends, not as it receives: a
+/// rate asked wider is none of its, and the slowest one would go in its place.
+#[test]
+fn a_rate_is_asked_no_wider_than_the_port_sends() {
+    use super::super::rates::width_on;
+    use oer_protocols_ieee80211_contracts_lower_mac::{LowerMacCapabilities, RateSupport};
+    use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
+    struct SendsNarrow;
+    impl Ieee80211Capabilities for SendsNarrow {
+        const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+            rates: RateSupport {
+                ht_widths: Width::Mhz20.set(),
+                ..ModelCaps::CAPS.rates
+            },
+            ..ModelCaps::CAPS
+        };
+    }
+    let on = |width| Channel::ghz2_4(6, width).unwrap();
+    for above in [ChannelWidth::Mhz40Above, ChannelWidth::Mhz40Below] {
+        let above = on(above);
+        assert_eq!(width_on::<ModelCaps>(above, Widest::Channel), Width::Mhz40);
+        assert_eq!(width_on::<ModelCaps>(above, Widest::Mhz20), Width::Mhz20);
+        assert_eq!(
+            width_on::<SendsNarrow>(above, Widest::Channel),
+            Width::Mhz20
+        );
+    }
+    let twenty = on(ChannelWidth::Mhz20);
+    assert_eq!(width_on::<ModelCaps>(twenty, Widest::Channel), Width::Mhz20);
+}

@@ -14,12 +14,16 @@ use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use super::Kept;
 use crate::plane::{AggregateRates, DataPlan, PlanRates, PpduPlan};
 
-/// How wide a PPDU may go on `channel` where it may be `widest`. How wide the peer receives is its
-/// controller's to know.
-pub(super) const fn width_on(channel: Channel, widest: Widest) -> Width {
+/// How wide a PPDU of the port `K` may go on `channel` where it may be `widest`: at 40 MHz where the
+/// port sends so wide. How wide the peer receives is its controller's to know.
+pub(super) const fn width_on<K: Ieee80211Capabilities>(channel: Channel, widest: Widest) -> Width {
     match (widest, channel.width()) {
-        (Widest::Mhz20, _) | (Widest::Channel, ChannelWidth::Mhz20) => Width::Mhz20,
-        (Widest::Channel, ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) => Width::Mhz40,
+        (Widest::Channel, ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below)
+            if K::CAPS.rates.ht_widths.includes(Width::Mhz40.set()) =>
+        {
+            Width::Mhz40
+        }
+        (Widest::Mhz20 | Widest::Channel, _) => Width::Mhz20,
     }
 }
 
@@ -34,7 +38,7 @@ impl<'a, 'c, K: Ieee80211Capabilities> Minted<'a, 'c, K> {
     }
 
     fn width(&self, widest: Widest) -> Width {
-        width_on(self.0.channel(), widest)
+        width_on::<K>(self.0.channel(), widest)
     }
 }
 

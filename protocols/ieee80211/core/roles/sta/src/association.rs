@@ -215,15 +215,15 @@ pub fn negotiate<C: InstanceChannel>(
     let formats = request.formats();
     let peer = access_point.ht_peer_capabilities();
     let basic = access_point.basic_ht_mcs();
-    let has_basic = |on: Channel, bandwidth| {
-        basic.is_none_or(|basic| {
-            basic.is_within(|mcs| {
-                HtRate::new(mcs, bandwidth, HtGuardInterval::Normal)
-                    .is_some_and(|rate| C::Caps::CAPS.supports_rate(PhyRate::Ht(rate), on))
+    // An MCS is supported or not whatever the width, and the port may stand on a channel wider than
+    // what it sends.
+    let is_ht = basic.is_none_or(|basic| {
+        basic.is_within(|mcs| {
+            HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Normal).is_some_and(|rate| {
+                C::Caps::CAPS.supports_rate(PhyRate::Ht(rate), scanned.channel())
             })
         })
-    };
-    let is_ht = has_basic(scanned.channel(), PpduBandwidth::Mhz20);
+    });
     if formats.contains(PhyFormat::He) && is_ht && he_offered(access_point) {
         return Ok((
             scanned,
@@ -241,9 +241,7 @@ pub fn negotiate<C: InstanceChannel>(
         let primary = scanned.channel();
         let wide = access_point.wide_channel(primary).and_then(|operates| {
             let mut wide = request.wide(wide).iter().copied();
-            wide.find(|channel| {
-                channel.channel() == operates && has_basic(operates, PpduBandwidth::Mhz40)
-            })
+            wide.find(|channel| channel.channel() == operates)
         });
         return Ok(match wide {
             Some(channel) => (

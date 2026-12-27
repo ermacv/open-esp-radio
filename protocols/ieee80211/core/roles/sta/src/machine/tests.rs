@@ -78,6 +78,7 @@ impl Ieee80211Capabilities for Caps {
             dsss_cck: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ofdm: oer_protocols_ieee80211_contracts_lower_mac::Support::Supported,
             ht_max_mcs: HtMcs::new(7),
+            ht_widths: Width::Mhz20.set().union(Width::Mhz40.set()),
             he_max_mcs: HeMcs::new(9),
 
             he_dcm: oer_protocols_ieee80211_contracts_lower_mac::Support::Unsupported,
@@ -5007,6 +5008,46 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     assert_eq!(
         decided(&ht40, &empty, &[below]),
         Ok((scanned, PhyMode::NON_HT))
+    );
+}
+
+/// A backend that receives at 40 MHz and sends at 20.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct SendsNarrow;
+
+impl Ieee80211Capabilities for SendsNarrow {
+    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
+        rates: RateSupport {
+            ht_widths: Width::Mhz20.set(),
+            ..WideCaps::CAPS.rates
+        },
+        ..WideCaps::CAPS
+    };
+}
+
+/// The width of a join is that at which the port receives: one that sends at 20 MHz alone joins at
+/// 40, in a network that names basic HT rates too.
+#[test]
+fn a_port_that_sends_at_20_mhz_joins_at_40() {
+    let on = |width| active::<SendsNarrow>(Channel::ghz2_4(13, width).unwrap());
+    let below = on(ChannelWidth::Mhz40Below);
+    let mut offered = ht_access_point(Some(ChannelWidth::Mhz40Below));
+    let mut operation = *offered.ht_operation_ie_bytes().unwrap();
+    operation[8..10].copy_from_slice(&[0xff, 0]);
+    offered.set_ht_operation_ie(Some(operation));
+    let joined = negotiate(
+        &request::<SendsNarrow>(PHY_NON_HT_AND_HT, Width::Mhz40),
+        test_he_power(),
+        &offered,
+        &[below],
+        on(ChannelWidth::Mhz20),
+    );
+    assert_eq!(
+        joined.map(|(channel, phy)| (channel, phy.mode())),
+        Ok((
+            below,
+            oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::ht(Width::Mhz40)
+        ))
     );
 }
 

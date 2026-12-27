@@ -10,7 +10,8 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::capabilities::CAPS;
 use service::Rate;
 
-/// What the probe takes of the port: all of its forms, aggregates of its own buffers.
+/// What the probe takes of the port: all of its forms, aggregates of its own buffers. Built with
+/// `ht40` it sends HT at 40 MHz too.
 pub(super) struct Caps;
 
 impl Ieee80211Capabilities for Caps {
@@ -22,6 +23,14 @@ impl Ieee80211Capabilities for Caps {
         max_mpdu_length: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<
             { super::transmit::BYTES },
         >(),
+        // The port sends at 20 MHz alone, since the MAC does not mind the second channel. The pair
+        // needs a sender at 40 MHz for the receiver, which does receive so, and has the channel to
+        // itself.
+        #[cfg(feature = "ht40")]
+        rates: oer_protocols_ieee80211_contracts_lower_mac::RateSupport {
+            ht_widths: CAPS.formats.ht,
+            ..CAPS.rates
+        },
         ..CAPS
     };
 }

@@ -265,7 +265,8 @@ Module map:
   **Each beacon of the network rules what goes behind it.** The network's rules of the air are one value
   (`BssData`): the EDCA set, the protection, the width and the color. ERP protection is each beacon's
   own, and a beacon without the element asks for none. HT Protection is the last HT Operation element's.
-  In a link on a 40 MHz channel a PPDU goes at that width only where three things hold, and at 20 MHz
+  In a link on a 40 MHz channel a PPDU goes at that width only where the port sends so wide
+  (`RateSupport::ht_widths`; the S31's does not) and three things hold, and at 20 MHz
   otherwise, while the link receives at 40 all the same (IEEE Std 802.11-2024, 11.15.4.2): the access point receives 40 MHz; its last
   HT Operation element names the station's own second channel and lets its stations send on both; and the
   operating class that it named last is 83 or 84, the global table's two of 40 MHz at 2.4 GHz. Until it
