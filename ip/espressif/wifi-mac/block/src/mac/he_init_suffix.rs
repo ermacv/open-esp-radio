@@ -35,7 +35,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): `hal_he_init` offsets 0xb6..0xec, four ordered queue RMWs.
     fn clear_software_cts(&mut self) {
         for queue in MacTxQueueIndex::CATEGORIES {
-            self.tx_queue_control.modify_protection(queue.bank(), |w| {
+            self.words.modify_protection(queue.bank(), |w| {
                 w.set_software_cts(SoftwareCts::None);
             });
         }
@@ -50,29 +50,29 @@ impl<P: Placement> Mac<P> {
     /// phase produced `0x2010_4c7c = 0x1082_3c00` instead of the vendor auth
     /// image whose BSR portion is `0x0000_81c1`.
     pub fn init_buffer_status_report(&mut self) {
-        let init = &mut self.he_init_suffix;
-        init.modify_ersu_and_vht_control(|w| {
+        let words = &mut self.words;
+        words.modify_ersu_and_vht_control(|w| {
             w.set_bsr_enable();
         });
-        init.modify_he_default_control(|w| {
+        words.modify_he_default_control(|w| {
             w.set_bsr_update_enable();
         });
-        init.modify_ersu_and_vht_control(|w| {
+        words.modify_ersu_and_vht_control(|w| {
             w.set_ignore_valid_edca();
         });
-        init.modify_ersu_and_vht_control(|w| {
+        words.modify_ersu_and_vht_control(|w| {
             w.set_ignore_valid_tb();
         });
-        init.modify_ersu_and_vht_control(|w| {
+        words.modify_ersu_and_vht_control(|w| {
             w.set_qos_data_update_bsr();
         });
-        init.modify_ersu_and_vht_control(|w| {
+        words.modify_ersu_and_vht_control(|w| {
             w.clear_preac_no_resource_enable_bsr();
         });
-        init.modify_ersu_and_vht_control(|w| {
+        words.modify_ersu_and_vht_control(|w| {
             w.clear_ac_empty_single_bsr();
         });
-        init.modify_ersu_and_vht_control(|w| {
+        words.modify_ersu_and_vht_control(|w| {
             w.set_bsr_aci_high_comparison_method(BsrAciHighComparisonMethod::Method1.into());
         });
     }
@@ -88,7 +88,7 @@ impl<P: Placement> Mac<P> {
     /// complete-IE byte five bit zero `ER-SU-Disable`. That is the vendor-named
     /// `AUTO_ACK_ALLOW_ERSU` bit's `DISALLOWED`.
     pub fn set_extended_range_single_user(&mut self, allowed: AutoAckAllowErsu) {
-        self.he_init_suffix.modify_ersu_and_vht_control(|w| {
+        self.words.modify_ersu_and_vht_control(|w| {
             w.set_auto_ack_allow_ersu(allowed);
         });
         match allowed {
@@ -105,17 +105,17 @@ impl<P: Placement> Mac<P> {
     /// `libpp.a[hal_mac_ctl.o]::hal_he_set_ersu_ack_rate`, size `0x4e`.
     pub(super) fn set_extended_range_answer_rate(&mut self, rate: ErsuAckRate) {
         let octet = rate.into();
-        let init = &mut self.he_init_suffix;
-        init.modify_ersu_ack_rate(|w| {
+        let words = &mut self.words;
+        words.modify_ersu_ack_rate(|w| {
             w.set_rate_0(octet);
         });
-        init.modify_ersu_ack_rate(|w| {
+        words.modify_ersu_ack_rate(|w| {
             w.set_rate_1(octet);
         });
-        init.modify_ersu_ack_rate(|w| {
+        words.modify_ersu_ack_rate(|w| {
             w.set_rate_2(octet);
         });
-        init.modify_ersu_ack_rate(|w| {
+        words.modify_ersu_ack_rate(|w| {
             w.set_rate_3(octet);
         });
     }
@@ -132,23 +132,23 @@ impl<P: Placement> Mac<P> {
         first: U32<{ broadcast_ru_low::VALUE_WIDTH }>,
         second: U32<{ broadcast_ru_high::LOW_VALUE_WIDTH }>,
     ) {
-        let init = &mut self.he_init_suffix;
-        init.modify_broadcast_ru_low(|w| {
+        let words = &mut self.words;
+        words.modify_broadcast_ru_low(|w| {
             w.set_enable();
         });
-        init.modify_broadcast_ru_low(|w| {
+        words.modify_broadcast_ru_low(|w| {
             w.set_value(first);
         });
-        init.modify_broadcast_ru_high(|w| {
+        words.modify_broadcast_ru_high(|w| {
             w.set_low_enable();
         });
-        init.modify_broadcast_ru_high(|w| {
+        words.modify_broadcast_ru_high(|w| {
             w.set_low_value(second);
         });
-        init.modify_broadcast_ru_high(|w| {
+        words.modify_broadcast_ru_high(|w| {
             w.set_high_enable();
         });
-        init.modify_broadcast_ru_high(|w| {
+        words.modify_broadcast_ru_high(|w| {
             w.set_high_value(U32::ZERO);
         });
     }
@@ -171,11 +171,9 @@ impl<P: Placement> Mac<P> {
     /// block's reset: one context writes that word.
     pub(crate) fn init_he_suffix(&mut self) {
         self.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
-        let init = &mut self.he_init_suffix;
-
         // Here the vendor's hal_set_tx_min_pwr(-11): the chip's, at the block's
         // reset.
-        init.modify_he_default_control(|w| {
+        self.words.modify_he_default_control(|w| {
             w.set_mpdu_length_offset(U32::constant::<0x17c>());
         });
 
@@ -183,75 +181,73 @@ impl<P: Placement> Mac<P> {
         // +0xa0..0xb2: a whole zero word to each MPDU-length link word, in
         // ascending order (`clear_he_mpdu_length_links`). The older
         // oracle (BLOB_LIBPP_HAL_HE_INIT_SUFFIX) kept bits 31:21.
-        init.clear_he_mpdu_length_links();
+        self.words.clear_he_mpdu_length_links();
 
         self.clear_software_cts();
 
-        self.txrx_prefix.modify_mode_control(|w| {
+        self.words.modify_mode_control(|w| {
             w.set_bit_2_opaque();
         });
-        let init = &mut self.he_init_suffix;
-        init.modify_he_init_suffix_shared_enable_control(|w| {
+        self.words.modify_he_init_suffix_shared_enable_control(|w| {
             w.set_bit_31_opaque();
         });
-        init.modify_he_init_suffix_feature_edges(|w| {
+        self.words.modify_he_init_suffix_feature_edges(|w| {
             w.set_enable_1();
         });
-        init.modify_he_init_suffix_feature_edges(|w| {
+        self.words.modify_he_init_suffix_feature_edges(|w| {
             w.set_enable_0();
         });
-        init.modify_tx_mode_control(|w| {
+        self.words.modify_tx_mode_control(|w| {
             w.set_beacon_filter_frame_crc_state(U32::constant::<1>());
         });
 
         self.set_unassociated_resource_units();
-        let init = &mut self.he_init_suffix;
 
         // Complete hal_he_set_uora_parameter with packed argument byte 0x2b.
-        init.modify_uora_control(|w| {
+        self.words.modify_uora_control(|w| {
             w.set_low_window(U32::constant::<7>());
         });
-        init.modify_uora_control(|w| {
+        self.words.modify_uora_control(|w| {
             w.set_high_window(U32::constant::<31>());
         });
 
         // Here the vendor sets bit 17 of the channel TX-offset word: the chip's,
         // at the block's reset.
-        init.modify_dump_complete_hesigb(|w| {
+        self.words.modify_dump_complete_hesigb(|w| {
             w.clear_enable();
         });
         // SOURCE: BLOB_MAC_VHT_BW_SIGNALING_20261103. The current pinned
         // leaf changes the named enable and preserves the opaque bit 22.
-        init.modify_ersu_and_vht_control(|w| {
+        self.words.modify_ersu_and_vht_control(|w| {
             w.clear_vht_bw_signaling_rts();
         });
 
         // Two parent RMWs precede the complete clear leaf.
-        init.modify_multi_bssid_control(|w| {
+        self.words.modify_multi_bssid_control(|w| {
             w.clear_multi_bssid_enable();
         });
-        init.modify_multi_bssid_control(|w| {
+        self.words.modify_multi_bssid_control(|w| {
             w.clear_co_hosted_enable();
         });
 
         // Complete hal_he_clr_multi_bssid. Preserve its explicit guard read
         // and its repeated ENABLE update even though the parent just cleared
         // the same bit.
-        if !init.read_multi_bssid_control().co_hosted_enable() {
-            init.modify_multi_bssid_control(|w| {
+        if !self.words.read_multi_bssid_control().co_hosted_enable() {
+            self.words.modify_multi_bssid_control(|w| {
                 w.clear_multi_bssid_enable();
             });
-            init.modify_multi_bssid_control(|w| {
+            self.words.modify_multi_bssid_control(|w| {
                 w.set_multi_bssid_mask(0xff);
             });
-            init.modify_multi_bssid_control(|w| {
+            self.words.modify_multi_bssid_control(|w| {
                 w.set_bssid_byte_5(0);
             });
-            init.modify_multi_bssid_high(|w| {
+            self.words.modify_multi_bssid_high(|w| {
                 w.set_bssid_index(0);
             });
             for physical in Index::<8>::every().rev() {
-                init.modify_queue_control(physical, |w| {
+                self.words.modify_queue_control(physical, |w| {
                     w.clear_qos_null_to_translated_bss();
                 });
             }
@@ -259,11 +255,11 @@ impl<P: Placement> Mac<P> {
 
         // Complete hal_he_set_co_hosted_bss(0, 0), including its independent
         // guard read and the repeated hosted-mask OR.
-        if !init.read_multi_bssid_control().multi_bssid_enable() {
-            init.modify_multi_bssid_control(|w| {
+        if !self.words.read_multi_bssid_control().multi_bssid_enable() {
+            self.words.modify_multi_bssid_control(|w| {
                 w.clear_co_hosted_enable();
             });
-            init.modify_multi_bssid_control(|w| {
+            self.words.modify_multi_bssid_control(|w| {
                 w.set_multi_bssid_mask(0xff);
             });
         }

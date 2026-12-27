@@ -47,8 +47,8 @@ file each under `src/mac/`:
 | `promiscuous.rs` | promiscuous reception and its end |
 | `receive_statistics.rs` | the receive and hang counters, and their differences |
 
-No other code writes a word of the MAC: its divisions are given away as it is put together
-(`Mac::of`). `src/events.rs` is its handler's part of the first interrupt bank: a sample of what stands,
+No other code writes a word of the MAC: its words are given away as it is put together
+(`Mac::of`), all in one division, `MacWords`, since one owner has them. `src/events.rs` is its handler's part of the first interrupt bank: a sample of what stands,
 its causes by their names, and its acknowledgement. `Open::quiet` (`src/state.rs`) asks an open MAC to
 stop and waits until it is idle, for a channel's tune.
 
@@ -259,7 +259,8 @@ profile; the note that the vendor's NAN key profile uses it rests on
   `PRIMARY` too and has no handler: its enable stays zero.
 - **The clocks and the reset**, bound by role in the chip's register model.
 - **The owners.** The chip's policy names a division for each part it gives an
-  owner.
+  owner. A division is what one owner has: the MAC's words, the walker's, the events of each interrupt
+  bank, and the three below.
 
 ## Three words of two blocks
 

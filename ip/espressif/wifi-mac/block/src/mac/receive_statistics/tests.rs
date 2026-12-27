@@ -13,55 +13,54 @@ fn numbered(read: &Read) -> u32 {
 
 /// Every counter from its own register, in the decoder's order of the three groups.
 fn counters(mac: &Registers<'_>) -> ReceiveStatistics {
-    let words = &mac.rx_statistics;
-    let mpdu = words.read_mpdu_and_cfo();
-    let abort = words.read_abort();
-    let hang = mac.rx_hang_statistics.read_hang();
+    let mpdu = mac.words.read_mpdu_and_cfo();
+    let abort = mac.words.read_abort();
+    let hang = mac.words.read_hang();
     ReceiveStatistics {
         primary: PrimaryStatistics {
             mpdu_count: mpdu.mpdu_count(),
             cfo_accumulator: mpdu.cfo_accumulator().cast_signed(),
-            fcs_error: words.read_fcs_error().count(),
+            fcs_error: mac.words.read_fcs_error().count(),
             abort: abort.count(),
             abort_fcs_pass: abort.fcs_pass_count(),
-            he_sig_b_error: words.read_nrx_he_sig_b_error().count(),
-            same_bm_error: words.read_same_bm_error().count(),
-            signal_field: words.read_signal_field().count(),
-            end: words.read_end().count(),
-            data_success: words.read_data_success().count(),
-            other_unicast: words.read_other_unicast().count(),
-            buffer_full: words.read_buffer_full().count(),
-            fifo_overflow: words.read_fifo_overflow().count(),
-            tkip_error: words.read_tkip_error().count(),
-            bt_block_error: words.read_bt_block_error().count(),
-            frequency_hop_error: words.read_frequency_hop_error().count(),
-            last_unmatched_error: words.read_last_unmatched_error().count(),
-            ack_interrupt: words.read_ack_interrupt().count(),
-            rts_interrupt: words.read_rts_interrupt().count(),
+            he_sig_b_error: mac.words.read_nrx_he_sig_b_error().count(),
+            same_bm_error: mac.words.read_same_bm_error().count(),
+            signal_field: mac.words.read_signal_field().count(),
+            end: mac.words.read_end().count(),
+            data_success: mac.words.read_data_success().count(),
+            other_unicast: mac.words.read_other_unicast().count(),
+            buffer_full: mac.words.read_buffer_full().count(),
+            fifo_overflow: mac.words.read_fifo_overflow().count(),
+            tkip_error: mac.words.read_tkip_error().count(),
+            bt_block_error: mac.words.read_bt_block_error().count(),
+            frequency_hop_error: mac.words.read_frequency_hop_error().count(),
+            last_unmatched_error: mac.words.read_last_unmatched_error().count(),
+            ack_interrupt: mac.words.read_ack_interrupt().count(),
+            rts_interrupt: mac.words.read_rts_interrupt().count(),
         },
         decode_errors: DecodeErrorStatistics {
-            brx_agc: words.read_brx_error_agc().count(),
-            brx: words.read_brx_error().count(),
-            nrx: words.read_nrx_error().count(),
-            nrx_abort: words.read_nrx_error_abort().count(),
-            nrx_agc_exit: words.read_nrx_error_agc_exit().count(),
-            nrx_baseband_off: words.read_nrx_error_baseband_off().count(),
-            nrx_fdm_watchdog: words.read_nrx_error_fdm_watchdog().count(),
-            nrx_restart: words.read_nrx_error_restart().count(),
-            nrx_service: words.read_nrx_error_service().count(),
-            nrx_tx_over: words.read_nrx_error_tx_over().count(),
-            nrx_unsupported: words.read_nrx_unsupported().count(),
-            nrx_power_drop: words.read_nrx_error_power_drop().count(),
-            nrx_he_format: words.read_nrx_he_format().count(),
-            nrx_ht_sig: words.read_nrx_ht_sig_error().count(),
-            nrx_he_unsupported: words.read_nrx_he_unsupported().count(),
-            nrx_he_sig_a_crc: words.read_nrx_he_sig_a_crc().count(),
+            brx_agc: mac.words.read_brx_error_agc().count(),
+            brx: mac.words.read_brx_error().count(),
+            nrx: mac.words.read_nrx_error().count(),
+            nrx_abort: mac.words.read_nrx_error_abort().count(),
+            nrx_agc_exit: mac.words.read_nrx_error_agc_exit().count(),
+            nrx_baseband_off: mac.words.read_nrx_error_baseband_off().count(),
+            nrx_fdm_watchdog: mac.words.read_nrx_error_fdm_watchdog().count(),
+            nrx_restart: mac.words.read_nrx_error_restart().count(),
+            nrx_service: mac.words.read_nrx_error_service().count(),
+            nrx_tx_over: mac.words.read_nrx_error_tx_over().count(),
+            nrx_unsupported: mac.words.read_nrx_unsupported().count(),
+            nrx_power_drop: mac.words.read_nrx_error_power_drop().count(),
+            nrx_he_format: mac.words.read_nrx_he_format().count(),
+            nrx_ht_sig: mac.words.read_nrx_ht_sig_error().count(),
+            nrx_he_unsupported: mac.words.read_nrx_he_unsupported().count(),
+            nrx_he_sig_a_crc: mac.words.read_nrx_he_sig_a_crc().count(),
         },
         hang: HangStatistics {
             rx: hang.rx_count(),
             tx: hang.tx_count(),
-            rx_tx_hang: mac.rx_hang_statistics.read_rx_tx_hang().count(),
-            rx_tx_panic: mac.rx_hang_statistics.read_rx_tx_panic().count(),
+            rx_tx_hang: mac.words.read_rx_tx_hang().count(),
+            rx_tx_panic: mac.words.read_rx_tx_panic().count(),
         },
     }
 }
@@ -98,11 +97,10 @@ fn the_short_readings_read_no_other_word() {
             let _ = mac.receive_buffer_full_count();
         },
         |mac| {
-            let hangs = &mac.rx_hang_statistics;
-            let _ = hangs.read_hang();
-            let _ = hangs.read_rx_tx_hang();
-            let _ = hangs.read_rx_tx_panic();
-            let _ = mac.rx_statistics.read_buffer_full();
+            let _ = mac.words.read_hang();
+            let _ = mac.words.read_rx_tx_hang();
+            let _ = mac.words.read_rx_tx_panic();
+            let _ = mac.words.read_buffer_full();
         },
     );
 }

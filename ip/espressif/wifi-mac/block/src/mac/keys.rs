@@ -9,7 +9,7 @@ use super::{
     values::{MacAddress, MacKeyEntryIndex},
 };
 use crate::registers::{
-    CryptoControl, KeyTable, context2_crypto_control,
+    MacWords, context2_crypto_control,
     dictionaries::{Interface, SppAmsdu},
     entry_key_word_0, entry_key_word_1, entry_key_word_2, entry_key_word_3, entry_key_word_4,
     entry_key_word_5, entry_key_word_6, entry_key_word_7, entry_peer_control, entry_peer_low,
@@ -71,9 +71,7 @@ const fn control_of(interface: MacCryptoInterface) -> Index<3> {
     }
 }
 
-fn key_entry_validity<P: Placement>(
-    control: &CryptoControl<P>,
-) -> [bool; entry_peer_control::COUNT] {
+fn key_entry_validity<P: Placement>(control: &MacWords<P>) -> [bool; entry_peer_control::COUNT] {
     let validity = control.read_key_valid_bitmap();
     [
         validity.entry_0_valid(),
@@ -116,7 +114,7 @@ enum Validity {
 /// SOURCE(esp32s31): complete `libpp.a[hal_crypto.o]::hal_crypto_clr_key_entry`, whose first two accesses
 /// these are, and the store of `hal_crypto_set_key_entry`.
 fn publish_key_entry_validity<P: Placement>(
-    control: &mut CryptoControl<P>,
+    control: &mut MacWords<P>,
     index: MacKeyEntryIndex,
     validity: Validity,
 ) {
@@ -230,7 +228,7 @@ const fn bypass(bits_16_17: U32<1>) -> InterfaceControl {
 /// `libpp[hal_crypto.o]::hal_crypto_enable`, whose first store (+0x34) is of
 /// this word.
 fn store_interface_control<P: Placement>(
-    control: &mut CryptoControl<P>,
+    control: &mut MacWords<P>,
     index: Index<3>,
     value: InterfaceControl,
 ) {
@@ -292,7 +290,7 @@ struct PeerControl {
 ///
 /// SOURCE(esp32s31): `BLOB_KEY_ENTRY_WHOLE_STORES_20261224`.
 fn store_peer_control<P: Placement>(
-    table: &mut KeyTable<P>,
+    table: &mut MacWords<P>,
     index: MacKeyEntryIndex,
     value: PeerControl,
 ) {
@@ -323,7 +321,7 @@ fn store_peer_control<P: Placement>(
 
 /// Store the four key words of one entry, each whole.
 fn store_key_words<P: Placement>(
-    table: &mut KeyTable<P>,
+    table: &mut MacWords<P>,
     index: MacKeyEntryIndex,
     words: [u32; 4],
 ) {
@@ -337,7 +335,7 @@ fn store_key_words<P: Placement>(
 /// Zero all ten words of one key entry, in the vendor's order, none of them read.
 ///
 /// SOURCE(esp32s31): `BLOB_KEY_ENTRY_WHOLE_STORES_20261224`.
-fn clear_key_entry_words<P: Placement>(table: &mut KeyTable<P>, index: MacKeyEntryIndex) {
+fn clear_key_entry_words<P: Placement>(table: &mut MacWords<P>, index: MacKeyEntryIndex) {
     table.store_entry_peer_low(index, entry_peer_low::Whole { peer_low: 0 });
     store_peer_control(
         table,
@@ -361,7 +359,7 @@ fn clear_key_entry_words<P: Placement>(table: &mut KeyTable<P>, index: MacKeyEnt
 // Complete ordinary CCMP enable leaf. Each key installation passes the
 // association's SPP decision, as wDev_Insert_KeyEntry passes it to
 // hal_crypto_enable.
-fn enable_ccmp<P: Placement>(control: &mut CryptoControl<P>, index: Index<3>, spp: SppAmsdu) {
+fn enable_ccmp<P: Placement>(control: &mut MacWords<P>, index: Index<3>, spp: SppAmsdu) {
     store_interface_control(
         control,
         index,
@@ -388,7 +386,7 @@ fn enable_ccmp<P: Placement>(control: &mut CryptoControl<P>, index: Index<3>, sp
 impl<P: Placement> Mac<P> {
     /// Report whether one bounded hardware key-table entry is currently valid.
     pub fn ccmp_entry_is_valid(&self, index: MacKeyEntryIndex) -> bool {
-        index.read(&key_entry_validity(&self.crypto_control))
+        index.read(&key_entry_validity(&self.words))
     }
 
     /// Establish the common cold hardware-crypto bypass state.
@@ -396,18 +394,18 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_crypto.o]::hal_crypto_init`: five stores of whole words.
     pub(crate) fn initialize_crypto_bypass(&mut self) {
-        let control = &mut self.crypto_control;
+        let words = &mut self.words;
         for (interface, bits_16_17) in [
             (MacCryptoInterface::Station, U32::constant::<1>()),
             (MacCryptoInterface::AccessPoint, U32::constant::<1>()),
             (MacCryptoInterface::Context2, U32::ZERO),
         ] {
-            store_interface_control(control, control_of(interface), bypass(bits_16_17));
+            store_interface_control(words, control_of(interface), bypass(bits_16_17));
         }
-        control.store_word_080c_opaque(word_080c_opaque::Whole {
+        words.store_word_080c_opaque(word_080c_opaque::Whole {
             bits_0_31_opaque: 0,
         });
-        control.store_policy_control(policy_control::Whole {
+        words.store_policy_control(policy_control::Whole {
             bits_0_5_opaque: U32::ZERO,
             bits_6_21_opaque: 0,
             bits_22_31_opaque: U32::ZERO,
@@ -425,8 +423,8 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete `libpp[hal_crypto.o]::hal_crypto_enable` consumes
     /// SPP from `libpp[wdev.o]::wDev_Insert_KeyEntry` at +0x2e..+0x34.
     pub fn configure_ccmp_association(&mut self, interface: MacCryptoInterface, mode: SppAmsdu) {
-        enable_ccmp(&mut self.crypto_control, control_of(interface), mode);
-        self.crypto_control.order(Fence::All);
+        enable_ccmp(&mut self.words, control_of(interface), mode);
+        self.words.order(Fence::All);
     }
 
     /// End the interface's cipher: its word is the cold start's again, whose value of bits 16 and
@@ -440,9 +438,9 @@ impl<P: Placement> Mac<P> {
             MacCryptoInterface::Station | MacCryptoInterface::AccessPoint => U32::constant::<1>(),
             MacCryptoInterface::Context2 => U32::ZERO,
         };
-        let control = &mut self.crypto_control;
-        store_interface_control(control, control_of(interface), bypass(bits_16_17));
-        control.order(Fence::All);
+        let words = &mut self.words;
+        store_interface_control(words, control_of(interface), bypass(bits_16_17));
+        words.order(Fence::All);
     }
 
     /// Write one CCMP key into its entry, which holds none: its caller owns the entry's place.
@@ -474,12 +472,12 @@ impl<P: Placement> Mac<P> {
                 key_id,
             ),
         };
-        let table = &mut self.key_table;
-        clear_key_entry_words(table, index);
+        let words = &mut self.words;
+        clear_key_entry_words(words, index);
         let (peer_low, peer_high) = peer.words();
-        table.store_entry_peer_low(index, entry_peer_low::Whole { peer_low });
+        words.store_entry_peer_low(index, entry_peer_low::Whole { peer_low });
         store_peer_control(
-            table,
+            words,
             index,
             PeerControl {
                 peer_high,
@@ -510,7 +508,7 @@ impl<P: Placement> Mac<P> {
             d3,
         ] = *temporal_key;
         store_key_words(
-            table,
+            words,
             index,
             [
                 u32::from_le_bytes([a0, a1, a2, a3]),
@@ -520,12 +518,11 @@ impl<P: Placement> Mac<P> {
             ],
         );
 
-        let control = &mut self.crypto_control;
-        publish_key_entry_validity(control, index, Validity::Valid);
+        publish_key_entry_validity(words, index, Validity::Valid);
         if let MacInterfaceCipher::Ccmp(spp) = cipher {
-            enable_ccmp(control, control_of(interface), spp);
+            enable_ccmp(words, control_of(interface), spp);
         }
-        control.order(Fence::All);
+        words.order(Fence::All);
     }
 
     /// Invalidate and zero all ten words of one hardware key entry.
@@ -533,18 +530,18 @@ impl<P: Placement> Mac<P> {
     /// still lands after it as plain text, and one that begins later does not
     /// land (HW_RX_KEY_TAKEN_AS_THE_FRAME_BEGINS_20261223).
     pub fn clear_ccmp_entry(&mut self, index: MacKeyEntryIndex) {
-        publish_key_entry_validity(&mut self.crypto_control, index, Validity::Invalid);
-        clear_key_entry_words(&mut self.key_table, index);
-        self.key_table.order(Fence::All);
+        publish_key_entry_validity(&mut self.words, index, Validity::Invalid);
+        clear_key_entry_words(&mut self.words, index);
+        self.words.order(Fence::All);
     }
 
     /// Zero the ten words of every key entry, the MAC at its reset: no entry is
     /// valid, and the validity bitmap is not touched.
     pub fn erase_key_table(&mut self) {
         for index in Index::every() {
-            clear_key_entry_words(&mut self.key_table, index);
+            clear_key_entry_words(&mut self.words, index);
         }
-        self.key_table.order(Fence::All);
+        self.words.order(Fence::All);
     }
 }
 

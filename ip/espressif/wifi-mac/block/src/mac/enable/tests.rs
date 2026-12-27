@@ -13,17 +13,17 @@ fn the_hold_closes_the_gates_then_asks_for_the_stop() {
     same(
         |mac| mac.hold(),
         |mac| {
-            mac.core_enable.modify_core_enable_control(|w| {
+            mac.words.modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
             });
-            mac.core_enable.order(Fence::All);
-            mac.control.modify_control(|w| {
+            mac.words.order(Fence::All);
+            mac.words.modify_control(|w| {
                 w.set_rx_block()
                     .set_tx_block_stop_request_low()
                     .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                     .set_tx_block_stop_request_high(TxBlockStopRequestHigh::StopAll.into());
             });
-            mac.control.order(Fence::All);
+            mac.words.order(Fence::All);
         },
     );
 }
@@ -34,10 +34,10 @@ fn the_opening_opens_the_gates_alone() {
     same(
         |mac| mac.open_core(),
         |mac| {
-            mac.core_enable.modify_core_enable_control(|w| {
+            mac.words.modify_core_enable_control(|w| {
                 w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
             });
-            mac.core_enable.order(Fence::All);
+            mac.words.order(Fence::All);
         },
     );
 }

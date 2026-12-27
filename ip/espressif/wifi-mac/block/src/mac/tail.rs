@@ -18,15 +18,15 @@ impl<P: Placement> Mac<P> {
     pub(crate) fn init_tail(&mut self) {
         // This is deliberately a repeated edge: mac_txrx_init already set the
         // same bit, and complete hal_init samples and sets it again here.
-        self.txrx_prefix.modify_txrx_prefix_feature_edges(|w| {
+        self.words.modify_txrx_prefix_feature_edges(|w| {
             w.set_bit_28_opaque();
         });
 
         // Keep the fresh-read byte replacements separate and in blob order.
-        self.rx_csi_control.modify_rx_csi_control(|w| {
+        self.words.modify_rx_csi_control(|w| {
             w.set_bits_0_7_opaque(Bits0_7Opaque::Initialized);
         });
-        self.rx_csi_control.modify_rx_csi_control(|w| {
+        self.words.modify_rx_csi_control(|w| {
             w.set_bits_8_15_opaque(Bits8_15Opaque::Initialized);
         });
     }

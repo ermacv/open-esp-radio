@@ -18,14 +18,14 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, its first edge.
     pub(crate) fn request_cold_start(&mut self) {
-        self.cold_handshake.modify_cold_handshake_control(|w| {
+        self.words.modify_cold_handshake_control(|w| {
             w.set_request();
         });
     }
 
     /// Read the answer once.
     pub(crate) fn cold_start(&self) -> ColdStart {
-        if self.cold_handshake.read_cold_handshake_control().ready() {
+        if self.words.read_cold_handshake_control().ready() {
             ColdStart::Ready
         } else {
             ColdStart::Pending

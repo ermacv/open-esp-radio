@@ -10,9 +10,7 @@ use oer_portable_values_bounded::bits::U32;
 
 use super::MacTxProtection;
 use crate::mac::values::MacTxQueueIndex;
-use crate::registers::{
-    AcknowledgeMacTxCompletionConsumed, TxCommon, TxQueueControl, dictionaries::Interface,
-};
+use crate::registers::{AcknowledgeMacTxCompletionConsumed, MacWords, dictionaries::Interface};
 
 /// Replace both software request flags while the prepared queue is idle.
 ///
@@ -21,7 +19,7 @@ use crate::registers::{
 /// replaces any CTS/RTS request retained from a previous PHY or attempt.
 #[inline(always)]
 pub(super) fn configure_protection<P: Placement>(
-    control: &mut TxQueueControl<P>,
+    control: &mut MacWords<P>,
     queue: MacTxQueueIndex,
     protection: MacTxProtection,
 ) {
@@ -38,7 +36,7 @@ pub(super) fn configure_protection<P: Placement>(
 /// fresh-read update of the request bit.
 #[inline(always)]
 pub(super) fn clear_software_rts<P: Placement>(
-    registers: &mut TxQueueControl<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_protection(queue.bank(), |writer| {
@@ -48,7 +46,7 @@ pub(super) fn clear_software_rts<P: Placement>(
 
 #[inline(always)]
 pub(super) fn set_cca_force<P: Placement>(
-    registers: &mut TxCommon<P>,
+    registers: &mut MacWords<P>,
     value: U32<{ crate::registers::cca_control::FORCE_WIDTH }>,
 ) {
     registers.modify_cca_control(|writer| {
@@ -58,7 +56,7 @@ pub(super) fn set_cca_force<P: Placement>(
 
 /// The queues whose completion rose, all of one read.
 #[inline(always)]
-pub(super) fn completed<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueueIndex> {
+pub(super) fn completed<P: Placement>(registers: &MacWords<P>) -> Set<MacTxQueueIndex> {
     let state = registers.read_complete_state();
     Set::of_present([
         (state.queue_0(), MacTxQueueIndex::Zero),
@@ -71,7 +69,7 @@ pub(super) fn completed<P: Placement>(registers: &TxCommon<P>) -> Set<MacTxQueue
 
 /// The queues that lost an internal collision, then those whose timeout edge rose, all of one read.
 #[inline(always)]
-pub(super) fn not_sent<P: Placement>(registers: &TxCommon<P>) -> [Set<MacTxQueueIndex>; 2] {
+pub(super) fn not_sent<P: Placement>(registers: &MacWords<P>) -> [Set<MacTxQueueIndex>; 2] {
     let state = registers.read_queue_state();
     [
         Set::of_present([
@@ -93,7 +91,7 @@ pub(super) fn not_sent<P: Placement>(registers: &TxCommon<P>) -> [Set<MacTxQueue
 
 #[inline(always)]
 pub(super) fn completion_pending<P: Placement>(
-    registers: &TxCommon<P>,
+    registers: &MacWords<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_complete_state();
@@ -108,7 +106,7 @@ pub(super) fn completion_pending<P: Placement>(
 
 #[inline(always)]
 pub(super) fn collision_pending<P: Placement>(
-    registers: &TxCommon<P>,
+    registers: &MacWords<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_queue_state();
@@ -123,7 +121,7 @@ pub(super) fn collision_pending<P: Placement>(
 
 #[inline(always)]
 pub(super) fn timeout_pending<P: Placement>(
-    registers: &TxCommon<P>,
+    registers: &MacWords<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_queue_state();
@@ -138,7 +136,7 @@ pub(super) fn timeout_pending<P: Placement>(
 
 #[inline(always)]
 pub(super) fn queue_in_trigger_flow<P: Placement>(
-    registers: &TxCommon<P>,
+    registers: &MacWords<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
     let state = registers.read_queue_state();
@@ -170,7 +168,7 @@ const fn completion_event(queue: MacTxQueueIndex) -> AcknowledgeMacTxCompletionC
 /// `COMPLETE_CLEAR` and writes it back with the completed queue's bit set.
 #[inline(always)]
 pub(super) fn acknowledge_completion<P: Placement>(
-    registers: &mut TxCommon<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     let consumed = completion_event(queue);
@@ -180,7 +178,7 @@ pub(super) fn acknowledge_completion<P: Placement>(
 
 #[inline(always)]
 pub(super) fn acknowledge_collision<P: Placement>(
-    registers: &mut TxCommon<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     match queue {
@@ -194,7 +192,7 @@ pub(super) fn acknowledge_collision<P: Placement>(
 
 #[inline(always)]
 pub(super) fn acknowledge_timeout<P: Placement>(
-    registers: &mut TxCommon<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     match queue {
@@ -207,16 +205,13 @@ pub(super) fn acknowledge_timeout<P: Placement>(
 }
 
 #[inline(always)]
-pub(super) fn queue_valid<P: Placement>(
-    registers: &TxQueueControl<P>,
-    queue: MacTxQueueIndex,
-) -> bool {
+pub(super) fn queue_valid<P: Placement>(registers: &MacWords<P>, queue: MacTxQueueIndex) -> bool {
     registers.read_control_n(queue.bank()).valid()
 }
 
 #[inline(always)]
 pub(super) fn invalidate_queue<M: DmaWindow, P: Reaches<M>>(
-    registers: &mut TxQueueControl<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n::<M>(queue.bank(), |writer| {
@@ -226,7 +221,7 @@ pub(super) fn invalidate_queue<M: DmaWindow, P: Reaches<M>>(
 
 #[inline(always)]
 pub(super) fn disable_queue<M: DmaWindow, P: Reaches<M>>(
-    registers: &mut TxQueueControl<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n::<M>(queue.bank(), |writer| {
@@ -236,7 +231,7 @@ pub(super) fn disable_queue<M: DmaWindow, P: Reaches<M>>(
 
 #[inline(always)]
 pub(super) fn publish_queue<M: DmaWindow, P: Reaches<M>>(
-    registers: &mut TxQueueControl<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
     registers.modify_control_n::<M>(queue.bank(), |writer| {
@@ -250,7 +245,7 @@ pub(super) fn publish_queue<M: DmaWindow, P: Reaches<M>>(
 /// Each field is a separate fresh-read RMW edge in this exact order.
 #[inline(always)]
 pub(super) fn configure_edca<P: Placement>(
-    registers: &mut TxQueueControl<P>,
+    registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
     aifsn: U32<{ crate::registers::config::AIFSN_WIDTH }>,
     contention_window: U32<{ crate::registers::config::CONTENTION_WINDOW_WIDTH }>,

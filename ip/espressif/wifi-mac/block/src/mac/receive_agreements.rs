@@ -7,7 +7,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{Mac, MacAddress};
 use crate::registers::{
-    BlockAck, control_sequence, dictionaries::Interface, extra_softap_rx_block_ack_control,
+    MacWords, control_sequence, dictionaries::Interface, extra_softap_rx_block_ack_control,
     rx_block_ack_agreement_update::ExtraSoftapReadbackLatch, rx_block_ack_entry_control,
     rx_block_ack_entry_current_sequence, rx_block_ack_entry_peer_tail_and_policy,
 };
@@ -108,7 +108,7 @@ const fn extra_softap_index(
 /// stores of one ordinary entry: peer head, then peer tail with interface
 /// and window, bits 31:25 zero.
 fn store_rx_block_ack_peer<P: Placement>(
-    block: &mut BlockAck<P>,
+    block: &mut MacWords<P>,
     entry: Index<ENTRIES>,
     interface: Interface,
     peer: MacAddress,
@@ -128,7 +128,7 @@ fn store_rx_block_ack_peer<P: Placement>(
 
 /// Zero both bitmap load words of one ordinary entry: the
 /// `clear_rx_block_ack_bitmap_low_load` and `..._high_load` zero writes.
-fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut BlockAck<P>, entry: Index<ENTRIES>) {
+fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut MacWords<P>, entry: Index<ENTRIES>) {
     block.modify_rx_block_ack_entry_bitmap_low_load(entry, |w| {
         w.set_bitmap(0);
     });
@@ -138,7 +138,7 @@ fn clear_rx_block_ack_bitmap_load<P: Placement>(block: &mut BlockAck<P>, entry: 
 }
 
 /// The `clear_rx_block_ack_entry_control` zero write of one ordinary entry.
-fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut BlockAck<P>, entry: Index<ENTRIES>) {
+fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut MacWords<P>, entry: Index<ENTRIES>) {
     block.modify_rx_block_ack_entry_control(entry, |w| {
         w.clear_enable()
             .set_bits_1_11_opaque(U32::constant::<0>())
@@ -151,7 +151,7 @@ fn clear_rx_block_ack_entry_control<P: Placement>(block: &mut BlockAck<P>, entry
 
 /// The `request_rx_block_ack_entry_update` indexed bit set.
 fn request_rx_block_ack_entry_update<P: Placement>(
-    block: &mut BlockAck<P>,
+    block: &mut MacWords<P>,
     hardware_index: MacRxAgreementIndex,
 ) {
     let bit = rx_block_ack_update_bit(hardware_index);
@@ -164,7 +164,7 @@ fn request_rx_block_ack_entry_update<P: Placement>(
 /// The zero-based `rx_block_ack_active_control` store: enable, TID, write
 /// and valid set, every opaque field zero.
 fn publish_rx_block_ack_active_control<P: Placement>(
-    block: &mut BlockAck<P>,
+    block: &mut MacWords<P>,
     entry: Index<ENTRIES>,
     tid: U32<{ rx_block_ack_entry_control::TID_WIDTH }>,
 ) {
@@ -180,7 +180,7 @@ fn publish_rx_block_ack_active_control<P: Placement>(
 
 /// Zero both extra-SoftAP staging bitmap words: the
 /// `clear_extra_softap_rx_block_ack_bitmap_low` and `..._high` zero writes.
-fn clear_extra_softap_bitmap<P: Placement>(block: &mut BlockAck<P>) {
+fn clear_extra_softap_bitmap<P: Placement>(block: &mut MacWords<P>) {
     block.modify_extra_softap_rx_block_ack_bitmap_low(|w| {
         w.set_bitmap(0);
     });
@@ -191,7 +191,7 @@ fn clear_extra_softap_bitmap<P: Placement>(block: &mut BlockAck<P>) {
 
 /// Select one extra-SoftAP entry in the staging window.
 fn select_extra_softap_entry<P: Placement>(
-    block: &mut BlockAck<P>,
+    block: &mut MacWords<P>,
     index: U32<{ extra_softap_rx_block_ack_control::INDEX_WIDTH }>,
 ) {
     block.modify_extra_softap_rx_block_ack_control(|w| {
@@ -200,14 +200,14 @@ fn select_extra_softap_entry<P: Placement>(
 }
 
 /// Set or release the extra-SoftAP readback latch.
-fn set_extra_softap_latch<P: Placement>(block: &mut BlockAck<P>, latch: ExtraSoftapReadbackLatch) {
+fn set_extra_softap_latch<P: Placement>(block: &mut MacWords<P>, latch: ExtraSoftapReadbackLatch) {
     block.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_readback_latch(latch);
     });
 }
 
 /// Pulse the extra-SoftAP commit bit: set, then clear.
-fn commit_extra_softap_entry<P: Placement>(block: &mut BlockAck<P>) {
+fn commit_extra_softap_entry<P: Placement>(block: &mut MacWords<P>) {
     block.modify_rx_block_ack_agreement_update(|w| {
         w.set_extra_softap_commit();
     });
@@ -233,35 +233,35 @@ impl<P: Placement> Mac<P> {
         starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
         window: MacRxAgreementWindow,
     ) {
-        let block = &mut self.block_ack;
+        let words = &mut self.words;
         let entry = rx_block_ack_element(hardware_index);
-        store_rx_block_ack_peer(block, entry, interface, peer, window);
-        block.modify_rx_block_ack_entry_start_sequence_load(entry, |w| {
+        store_rx_block_ack_peer(words, entry, interface, peer, window);
+        words.modify_rx_block_ack_entry_start_sequence_load(entry, |w| {
             w.set_sequence(starting_sequence);
         });
-        block.modify_rx_block_ack_entry_control(entry, |w| {
+        words.modify_rx_block_ack_entry_control(entry, |w| {
             w.clear_valid();
         });
-        clear_rx_block_ack_bitmap_load(block, entry);
-        request_rx_block_ack_entry_update(block, hardware_index);
-        publish_rx_block_ack_active_control(block, entry, tid);
+        clear_rx_block_ack_bitmap_load(words, entry);
+        request_rx_block_ack_entry_update(words, hardware_index);
+        publish_rx_block_ack_active_control(words, entry, tid);
     }
 
     /// Delete one ordinary receive BlockAck entry.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_del_rx_ba`, size `0x72`.
     pub fn delete_rx_block_ack_entry(&mut self, hardware_index: MacRxAgreementIndex) {
-        let block = &mut self.block_ack;
+        let words = &mut self.words;
         let entry = rx_block_ack_element(hardware_index);
-        block.modify_rx_block_ack_entry_control(entry, |w| {
+        words.modify_rx_block_ack_entry_control(entry, |w| {
             w.clear_valid();
         });
-        clear_rx_block_ack_bitmap_load(block, entry);
-        block.modify_rx_block_ack_entry_control(entry, |w| {
+        clear_rx_block_ack_bitmap_load(words, entry);
+        words.modify_rx_block_ack_entry_control(entry, |w| {
             w.set_valid();
         });
         // The final full-word zero is a distinct observable edge in the blob.
-        clear_rx_block_ack_entry_control(block, entry);
+        clear_rx_block_ack_entry_control(words, entry);
     }
 
     /// Program one extra-SoftAP receive BlockAck entry through the shared
@@ -283,26 +283,26 @@ impl<P: Placement> Mac<P> {
         starting_sequence: U32<{ rx_block_ack_entry_current_sequence::SEQUENCE_WIDTH }>,
         window: MacRxAgreementWindow,
     ) {
-        let block = &mut self.block_ack;
+        let words = &mut self.words;
         let index = extra_softap_index(hardware_index);
         let (peer_head, peer_tail) = peer.words();
 
-        select_extra_softap_entry(block, index);
-        block.modify_extra_softap_rx_block_ack_peer_head(|w| {
+        select_extra_softap_entry(words, index);
+        words.modify_extra_softap_rx_block_ack_peer_head(|w| {
             w.set_peer_address_head(peer_head);
         });
-        block.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
+        words.modify_extra_softap_rx_block_ack_peer_tail_and_policy(|w| {
             w.set_peer_address_tail(peer_tail)
                 .set_interface(interface)
                 .set_window(window.0)
                 .set_bits_25_31_opaque(U32::constant::<0>());
         });
-        block.modify_extra_softap_rx_block_ack_start_sequence(|w| {
+        words.modify_extra_softap_rx_block_ack_start_sequence(|w| {
             w.set_sequence(starting_sequence);
         });
-        clear_extra_softap_bitmap(block);
+        clear_extra_softap_bitmap(words);
         // The zero-based `extra_softap_rx_block_ack_active_control` store.
-        block.modify_extra_softap_rx_block_ack_control(|w| {
+        words.modify_extra_softap_rx_block_ack_control(|w| {
             w.set_enable()
                 .set_bits_1_4_opaque(U32::constant::<0>())
                 .set_index(index)
@@ -313,36 +313,36 @@ impl<P: Placement> Mac<P> {
                 .set_valid();
         });
 
-        commit_extra_softap_entry(block);
-        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Latched);
+        commit_extra_softap_entry(words);
+        set_extra_softap_latch(words, ExtraSoftapReadbackLatch::Latched);
 
         // REDUNDANT: five reads of the entry just committed, in the vendor's order. Their values
         // feed his wifi_log alone (complete `hal_agreement_add_extra_softap_rx_ba`, the source
         // above). Whether the entry is whole without the reads under the latch no run has shown,
         // so they stay.
-        let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
-        let _ = block.read_extra_softap_rx_block_ack_peer_head();
-        let _ = block.read_extra_softap_rx_block_ack_start_sequence();
-        let _ = block.read_extra_softap_rx_block_ack_peer_tail_and_policy();
-        let _ = block.read_extra_softap_rx_block_ack_control();
+        let _ = words.read_extra_softap_rx_block_ack_peer_tail_and_policy();
+        let _ = words.read_extra_softap_rx_block_ack_peer_head();
+        let _ = words.read_extra_softap_rx_block_ack_start_sequence();
+        let _ = words.read_extra_softap_rx_block_ack_peer_tail_and_policy();
+        let _ = words.read_extra_softap_rx_block_ack_control();
 
-        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
+        set_extra_softap_latch(words, ExtraSoftapReadbackLatch::Released);
     }
 
     /// Delete one extra-SoftAP receive BlockAck entry.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_ampdu.o]::hal_agreement_del_extra_softap_rx_ba`, size `0x94`.
     pub fn delete_extra_softap_rx_block_ack_entry(&mut self, hardware_index: MacRxAgreementIndex) {
-        let block = &mut self.block_ack;
-        select_extra_softap_entry(block, extra_softap_index(hardware_index));
-        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Latched);
-        let _ = block.read_extra_softap_rx_block_ack_control();
-        set_extra_softap_latch(block, ExtraSoftapReadbackLatch::Released);
-        block.modify_extra_softap_rx_block_ack_control(|w| {
+        let words = &mut self.words;
+        select_extra_softap_entry(words, extra_softap_index(hardware_index));
+        set_extra_softap_latch(words, ExtraSoftapReadbackLatch::Latched);
+        let _ = words.read_extra_softap_rx_block_ack_control();
+        set_extra_softap_latch(words, ExtraSoftapReadbackLatch::Released);
+        words.modify_extra_softap_rx_block_ack_control(|w| {
             w.clear_valid();
         });
-        clear_extra_softap_bitmap(block);
-        commit_extra_softap_entry(block);
+        clear_extra_softap_bitmap(words);
+        commit_extra_softap_entry(words);
     }
 
     /// Sample both hardware-maintained and software-load words of one entry.
@@ -350,28 +350,28 @@ impl<P: Placement> Mac<P> {
         &self,
         hardware_index: MacRxAgreementIndex,
     ) -> MacRxAgreement {
-        let block = &self.block_ack;
+        let words = &self.words;
         let entry = rx_block_ack_element(hardware_index);
-        let control = block.read_rx_block_ack_entry_control(entry);
-        let [h0, h1, h2, h3] = block
+        let control = words.read_rx_block_ack_entry_control(entry);
+        let [h0, h1, h2, h3] = words
             .read_rx_block_ack_entry_peer_head(entry)
             .peer_address_head()
             .to_le_bytes();
-        let peer_tail_and_policy = block.read_rx_block_ack_entry_peer_tail_and_policy(entry);
+        let peer_tail_and_policy = words.read_rx_block_ack_entry_peer_tail_and_policy(entry);
         let [t0, t1] = peer_tail_and_policy.peer_address_tail().to_le_bytes();
         let bitmap_status = block_ack_bitmap(
-            block
+            words
                 .read_rx_block_ack_entry_bitmap_low_status(entry)
                 .bitmap(),
-            block
+            words
                 .read_rx_block_ack_entry_bitmap_high_status(entry)
                 .bitmap(),
         );
         let bitmap_load = block_ack_bitmap(
-            block
+            words
                 .read_rx_block_ack_entry_bitmap_low_load(entry)
                 .bitmap(),
-            block
+            words
                 .read_rx_block_ack_entry_bitmap_high_load(entry)
                 .bitmap(),
         );
@@ -381,10 +381,10 @@ impl<P: Placement> Mac<P> {
             peer: MacAddress::new([h0, h1, h2, h3, t0, t1]),
             interface: peer_tail_and_policy.interface(),
             window: peer_tail_and_policy.window(),
-            current_sequence: block
+            current_sequence: words
                 .read_rx_block_ack_entry_current_sequence(entry)
                 .sequence(),
-            loaded_start_sequence: block
+            loaded_start_sequence: words
                 .read_rx_block_ack_entry_start_sequence_load(entry)
                 .sequence(),
             bitmap_status,
@@ -398,12 +398,12 @@ impl<P: Placement> Mac<P> {
     /// two unqualified transmitter-address words remain evidence-only until
     /// their byte ordering is established and are not exposed by production.
     pub fn internal_tx_block_ack_snapshot(&self) -> MacInternalTxBlockAck {
-        let block = &self.internal_tx_block_ack;
-        let control = block.read_control_sequence();
+        let words = &self.words;
+        let control = words.read_control_sequence();
         MacInternalTxBlockAck {
             bitmap: block_ack_bitmap(
-                block.read_bitmap_low().bitmap(),
-                block.read_bitmap_high().bitmap(),
+                words.read_bitmap_low().bitmap(),
+                words.read_bitmap_high().bitmap(),
             ),
             fragment_number: control.fragment_number(),
             starting_sequence: control.starting_sequence(),

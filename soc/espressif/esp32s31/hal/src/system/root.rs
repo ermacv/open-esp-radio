@@ -351,7 +351,6 @@ impl Root {
             software_interrupt_3,
             interrupt_matrix,
             wifi_mac,
-            wifi_mac_interface,
             wifi_rx_dma,
             wifi_interrupts,
             mac_local_time,
@@ -580,7 +579,6 @@ impl Root {
                 radio: RadioHardware::new(RadioPartitions::compose(
                     RadioParts {
                         wifi_mac,
-                        wifi_mac_interface,
                         wifi_rx_dma,
                         wifi_interrupts,
                         mac_local_time,
@@ -730,7 +728,6 @@ pub struct Bootstrap {
 /// The radio's partitions of the root, as `take()` hands them out.
 struct RadioParts {
     wifi_mac: oer_soc_espressif_esp32s31_pac::ownership::WifiMacPeripherals,
-    wifi_mac_interface: oer_soc_espressif_esp32s31_pac::ownership::WifiMacInterfacePeripherals,
     wifi_rx_dma: oer_soc_espressif_esp32s31_pac::ownership::WifiRxDmaPeripherals,
     wifi_interrupts: oer_soc_espressif_esp32s31_pac::ownership::WifiInterruptPeripherals,
     mac_local_time: MacLocalTimePeripherals,
@@ -769,7 +766,6 @@ impl RadioPartitions {
     fn compose(parts: RadioParts, dma: core::ops::Range<usize>) -> Self {
         let RadioParts {
             wifi_mac,
-            wifi_mac_interface,
             wifi_rx_dma,
             wifi_interrupts,
             mac_local_time,
@@ -791,12 +787,7 @@ impl RadioPartitions {
         Self {
             shared,
             wifi: WifiPartition {
-                mac: RadioAccess::new(
-                    wifi_mac,
-                    wifi_mac_interface,
-                    wifi_interrupts,
-                    mac_local_time,
-                ),
+                mac: RadioAccess::new(wifi_mac, wifi_interrupts, mac_local_time),
                 rx_dma: receive_walker(wifi_rx_dma, Limits::round(dma)),
             },
             analog: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus::new(
@@ -925,7 +916,6 @@ impl RadioHardware {
     fn of_partitions(partitions: Partitions) -> Self {
         let Partitions {
             wifi_mac,
-            wifi_mac_interface,
             wifi_rx_dma,
             wifi_interrupts,
             mac_local_time,
@@ -940,7 +930,6 @@ impl RadioHardware {
         Self::new(RadioPartitions::compose(
             RadioParts {
                 wifi_mac,
-                wifi_mac_interface,
                 wifi_rx_dma,
                 wifi_interrupts,
                 mac_local_time,

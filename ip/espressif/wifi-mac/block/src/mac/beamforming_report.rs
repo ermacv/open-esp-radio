@@ -91,20 +91,20 @@ impl<P: Placement> Mac<P> {
             dcm,
             extended_range,
         } = rate.profile();
-        let report = &mut self.he_init_prefix;
-        report.modify_bf_report_rate(|w| {
+        let words = &mut self.words;
+        words.modify_bf_report_rate(|w| {
             w.set_qam16_rate(index)
                 .set_qam16_signal_mode(mode.into())
                 .set_qam16_dcm(dcm)
                 .set_qam16_ersu(extended_range);
         });
-        report.modify_bf_report_rate(|w| {
+        words.modify_bf_report_rate(|w| {
             w.set_qpsk_rate(index)
                 .set_qpsk_signal_mode(mode.into())
                 .set_qpsk_dcm(dcm)
                 .set_qpsk_ersu(extended_range);
         });
-        report.modify_bf_report_rate(|w| {
+        words.modify_bf_report_rate(|w| {
             w.set_bpsk_rate(index)
                 .set_bpsk_signal_mode(mode.into())
                 .set_bpsk_dcm(dcm)
