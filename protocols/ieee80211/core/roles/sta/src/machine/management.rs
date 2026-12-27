@@ -14,6 +14,7 @@ use oer_protocols_ieee80211_core_security_rsn::{
 };
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
+use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, parse_channel_switch_action};
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 use oer_protocols_ieee80211_wire::{
@@ -46,7 +47,13 @@ pub(super) struct SaQueryUnanswered;
 /// Whether the station asks its access point about the association.
 enum Query {
     Idle,
+    /// Something asks for it, and it begins as its first Request can go, with this transaction: the
+    /// standard counts its time from its beginning, and leaves that to the station (IEEE Std
+    /// 802.11-2024, 11.13).
+    Asked([u8; 4]),
     Running(RunningSaQuery),
+    /// It runs, and the station is silent since then: its time stands still.
+    Rests(RunningSaQuery, Instant),
 }
 
 /// All management events returned here were authenticated for this BSS.
@@ -54,6 +61,8 @@ pub(super) enum ManagementEvent {
     Disconnect(ReasonCode),
     Query(SaQuery),
     BlockAck(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction),
+    /// The network goes to another channel.
+    Switch(ChannelSwitch),
 }
 
 pub(super) struct ManagementProtection {
@@ -122,7 +131,11 @@ impl ManagementProtection {
             let reason = ReasonCodeField::from_bytes([lo, hi]).code();
             return Some(ManagementEvent::Disconnect(reason));
         }
-        // The Actions that the station takes are of one station.
+        // It goes to everybody (IEEE Std 802.11-2024, 11.8.8.1 and 11.9.1).
+        if let Ok(Some(switch)) = parse_channel_switch_action(body) {
+            return Some(ManagementEvent::Switch(switch));
+        }
+        // The other Actions that the station takes are of one station.
         if group {
             return None;
         }
@@ -134,14 +147,14 @@ impl ManagementProtection {
             })
     }
 
-    /// Ask the access point about the association, with a transaction of `random`.
+    /// The access point is to be asked about the association, with a transaction of `random`, as soon as
+    /// a frame can go. What asks for it meanwhile, or while it runs, asks for the same.
     ///
     /// # Errors
     ///
-    /// The link ends for this: `random` gave none, or the answer's deadline does not fit the clock.
+    /// The link ends for this: `random` gave none.
     pub(super) fn start_query<R: RandomSource>(
         &mut self,
-        now: Instant,
         random: &mut R,
     ) -> Result<(), StaDisconnectReason> {
         // A disconnect during a running procedure is ignored, as the vendor
@@ -149,12 +162,41 @@ impl ManagementProtection {
         if let Query::Idle = self.query {
             let transaction =
                 draw(random).map_err(|RandomRefused| StaDisconnectReason::NoRandom)?;
+            self.query = Query::Asked(transaction);
+        }
+        Ok(())
+    }
+
+    /// The station is silent at `now`: a procedure that runs rests.
+    pub(super) fn rests(&mut self, now: Instant) {
+        if let Query::Running(query) = self.query {
+            self.query = Query::Rests(query, now);
+        }
+    }
+
+    /// The station is silent no more at `now`: the procedure goes on where it stood.
+    pub(super) fn goes_on(&mut self, now: Instant) {
+        if let Query::Rests(query, since) = self.query {
+            self.query = Query::Running(query.delayed(now.saturating_duration_since(since)));
+        }
+    }
+
+    /// The frame that goes now, since one can: an answer to the access point before a Request of the
+    /// station's, the first of which begins the procedure.
+    ///
+    /// # Errors
+    ///
+    /// The link ends for this: the answer's deadline does not fit the clock.
+    pub(super) fn turn(&mut self, now: Instant) -> Result<Option<SaQuery>, StaDisconnectReason> {
+        if self.response.is_none()
+            && let Query::Asked(transaction) = self.query
+        {
             let query = RunningSaQuery::begin(now, transaction, &SA_QUERY)
                 .map_err(|SaQueryDeadlineOverflow| StaDisconnectReason::DeadlineOverflow)?;
             self.request = Some(query.transaction());
             self.query = Query::Running(query);
         }
-        Ok(())
+        Ok(self.pending())
     }
 
     pub(super) fn received_query(&mut self, query: SaQuery) {
@@ -165,7 +207,7 @@ impl ManagementProtection {
                 self.response.get_or_insert(transaction);
             }
             SaQuery::Response { transaction } => {
-                if let Query::Running(query) = &self.query
+                if let Query::Running(query) | Query::Rests(query, _) = &self.query
                     && query.matches(transaction) == SaQueryMatch::Answered
                 {
                     self.query = Query::Idle;
@@ -200,8 +242,7 @@ impl ManagementProtection {
         Ok(())
     }
 
-    /// The frame that is owed: an answer to the access point before a Request of the station's.
-    pub(super) fn pending(&self) -> Option<SaQuery> {
+    fn pending(&self) -> Option<SaQuery> {
         self.response
             .map(|transaction| SaQuery::Response { transaction })
             .or_else(|| {

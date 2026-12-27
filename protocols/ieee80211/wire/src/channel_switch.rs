@@ -293,7 +293,8 @@ pub fn parse_channel_switch(elements: &[u8]) -> Result<Option<ChannelSwitch>, Ch
 
 /// The announcement an action frame body carries: a Spectrum Management
 /// Channel Switch Announcement, or a Public Extended Channel Switch
-/// Announcement; `None` for any other action.
+/// Announcement or its protected dual (IEEE Std 802.11-2024, 9.6.2.6, 9.6.7.7 and 9.6.10); `None` for
+/// any other action. Whether the frame was protected is its caller's to know.
 pub fn parse_channel_switch_action(
     body: &[u8],
 ) -> Result<Option<ChannelSwitch>, ChannelSwitchError> {
@@ -307,9 +308,10 @@ pub fn parse_channel_switch_action(
         {
             parse_channel_switch(elements)
         }
-        (ActionCategory::PUBLIC, [mode, class, channel, count, elements @ ..])
-            if PublicAction::new(*action) == PublicAction::EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT =>
-        {
+        (
+            ActionCategory::PUBLIC | ActionCategory::PROTECTED_DUAL_OF_PUBLIC_ACTION,
+            [mode, class, channel, count, elements @ ..],
+        ) if PublicAction::new(*action) == PublicAction::EXTENDED_CHANNEL_SWITCH_ANNOUNCEMENT => {
             let secondary = parse_channel_switch(elements)?
                 .map_or(SecondaryChannelOffset::None, |announcement| {
                     announcement.secondary

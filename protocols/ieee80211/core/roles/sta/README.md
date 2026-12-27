@@ -376,6 +376,11 @@ that names another primary channel than the station's was sent there: it says th
 it is here. The target is one of the configuration's channels, at 40 MHz one of its wide ones and else its primary
 at 20 MHz. Where the station may not go it stays and no beacon ends its link: the silence does.
 
+An Action frame says it too, a Channel Switch Announcement or a Public Extended one (IEEE Std 802.11-2024, 9.6.2.6,
+9.6.7.7), counted by the interval that the beacons before it named, so up to one interval late: it does not say when
+the last one went. Where the link protects its management frames one of a robust category is taken by its proof alone,
+and the Public one, which has none, is as good as an open beacon.
+
 **The station is silent around that move.** Where the announcement asks its stations to stop transmitting nothing of
 theirs may go until the switch (IEEE Std 802.11-2024, 11.8.9). The station tells its engine to rest, and at the time
 that the announcement named, always, that this is over, whatever came of the move: a forged one is as good as it says
@@ -384,6 +389,11 @@ and so is the station (`Moves::Arrived`). A frame that came before the move is n
 station gives its engine no frame, since one would only end by its time; what it owes, a scan's word or an answer, goes
 behind the silence. The watch over the link sends no probe and counts on, so an access point that is not heard is lost at
 the same time as else.
+
+**An SA Query begins as its first Request can go**, and its time with it: the standard counts from the beginning, and
+leaves that to the station (11.13). What asks for one while the station is silent, away or has a frame out is remembered,
+once. One that runs as a silence begins rests with the station and goes on with the time that was left. So no time runs
+against the access point in which it cannot be asked, and a forged silence with a forged farewell behind it ends no link.
 
 The interface configuration carries `OwnAddress`; an Open Authentication
 request takes it separately from the peer's `Bssid`. Both wrap the MAC
@@ -665,4 +675,3 @@ Module tests exercise stale handshake and rule ends and what is said of a group 
 - **No modem sleep.** Only `power_save.rs` is in the machine: the station
   tells its access point its power state, and never sleeps. No power save
   on hardware.
-- **A switch is read from beacons alone**, not from the Action frames that announce it too.

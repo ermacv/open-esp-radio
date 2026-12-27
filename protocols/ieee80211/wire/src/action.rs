@@ -16,6 +16,10 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         PUBLIC = 4,
         /// SA Query.
         SA_QUERY = 8,
+        /// Protected Dual of Public Action: a Public Action that is robust.
+        ///
+        /// SOURCE: IEEE Std 802.11-2024, 9.6.10 and Table 9-81 (Category values).
+        PROTECTED_DUAL_OF_PUBLIC_ACTION = 9,
         /// S1G, which carries TWT.
         ///
         /// SOURCE: Linux v6.1 `include/linux/ieee80211.h`.
