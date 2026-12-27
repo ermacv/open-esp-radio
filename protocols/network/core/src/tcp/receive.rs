@@ -85,19 +85,18 @@ pub struct NoBlock;
 /// Text of the stream, in a block that is its reader's now.
 #[derive(Debug)]
 pub struct ReceivedText<'m, B, const SIZE: usize> {
+    /// It holds the text alone: what an earlier read had is before it.
     block: Block<'m, B, SIZE>,
-    /// Octets before the text, which an earlier read had.
-    skip: Length<SIZE>,
 }
 
 impl<'m, B, const SIZE: usize> ReceivedText<'m, B, SIZE> {
     /// The octets.
     #[must_use]
     pub fn octets(&self) -> &[u8] {
-        self.block.octets().get(self.skip.get()..).unwrap_or(&[])
+        self.block.octets()
     }
 
-    /// The block, to give back.
+    /// The block, which holds the text.
     #[must_use]
     pub fn into_block(self) -> Block<'m, B, SIZE> {
         self.block
@@ -277,24 +276,21 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     ) -> Result<Option<ReceivedText<'m, B, SIZE>>, NoBlock> {
         let skip = self.place(self.unread).octets();
         let end = self.place(self.next).octets().min(SIZE);
-        let (Ok(length), Ok(before)) = (Length::<SIZE>::new(end), Length::new(skip)) else {
-            return Ok(None);
-        };
         if skip >= end {
             return Ok(None);
         }
         let past = self.base.plus(Span::up_to(end));
         if end == SIZE || self.islands.is_empty() {
-            let Some(mut block) = self.cells.pop_front() else {
+            let text = self
+                .cells
+                .front_mut()
+                .map(|cell| cell.narrow(skip, end.saturating_sub(skip)));
+            let (Some(Ok(())), Some(block)) = (text, self.cells.pop_front()) else {
                 return Ok(None);
             };
-            block.hold(length);
             self.base = past;
             self.unread = past;
-            return Ok(Some(ReceivedText {
-                block,
-                skip: before,
-            }));
+            return Ok(Some(ReceivedText { block }));
         }
         let Some(text) = self
             .cells
@@ -309,10 +305,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
             return Err(NoBlock);
         }
         self.unread = past;
-        Ok(Some(ReceivedText {
-            block,
-            skip: Length::ZERO,
-        }))
+        Ok(Some(ReceivedText { block }))
     }
 
     /// How far `at` is past the first cell's first octet.

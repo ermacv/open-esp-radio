@@ -6,8 +6,8 @@ task that polls `Service::run`. The port is not the service's: each run is lent 
 end and begin while its network rests, and what comes between two runs waits in the port, by its own
 bounds.
 
-One task owns the core. A socket talks to it through queues, and blocks travel
-through them by value. A socket's lanes are its own, so one socket waits for no
+One task owns the core. A socket asks it by a queue of requests, in the order it asks, and blocks
+travel by value. A socket's lanes are its own, so one socket waits for no
 other's room. A local producer instead is called by the task itself, in its own
 turn: it needs no queue and no block.
 
@@ -52,7 +52,7 @@ point: before it a `Refused` with the block, after it one result. Nothing that
 takes a block is async, so a cancelled wait never loses one: `credit` and `room`
 wait, and `send` does not.
 
-Each credit has a lane of its own for its one result, and the
+A command's one result lies in its credit, where the
 `Observer` reads it with no socket: another task may wait for a result while the
 socket works, and a result outlives a dropped socket. `finished` waits and may be
 cancelled; `take` consumes the observer, so a result is read once and a credit's
@@ -222,20 +222,21 @@ connection reaches the next. A server of N connections at once has N seats.
 client's or for `listen`, once a turn or an end heard of the drop. Its share of the kept blocks stays the
 seat's meanwhile, so it always has them.
 
-**Blocks and words cross, and nothing else** (`streams/lanes.rs`). The core's handles
-stay with the service. A room or a text that is let go sends its block home, and a bell tells the
-service that the application has one less. Every lane has a slot for all that can enter it, so no call is
-refused for a full lane and the service waits for no application: a block of a seat is
-in one place at a time, and each word goes once in a connection. The depths are checked
-when the service compiles. Each lane ends with a last word, `Rested` for a connection
-that was left and `Gone` for a service that ended.
+**Blocks and states cross, and nothing else** (`streams/lanes.rs`). The core's handles
+stay with the service. A block brings its own link (`BlockLane`, the core's), so rooms and texts go
+by lanes that refuse none and have no depth to choose. What the application wants of its connection
+and how the connection stands are states, each written by one side and read by the other: a later
+one stands for those before it, so a word that nobody read is not in the way. A room or a text that
+is let go sends its block home, and a bell tells the
+service that the application has one less, which bounds how many it has. An application that leaves
+its connection takes all of it out of the lanes in that call, so the next one begins at once.
 
 **A dropped wait loses nothing.** `reserve`, `received` and `progress` take what lies in a
 lane, or leave it for the next call. A dropped `accept` still asks: who comes waits in the
 seat. `connect` and `close` hold the connection while they wait, so dropped they drop it,
 and a dropped connection resets its peer.
 
-**An end is said once,** in a slot of its own, after all the peer's text. The core's place
+**An end stands** until its connection is left, and is read after all the peer's text. The core's place
 is free from then on; until then an application holds it only by text it does not read.
 `close` answers a text that is unread, or comes later, with a RST (3.6.1, SHLD-3): its
 peer is not told that it arrived.
@@ -245,8 +246,8 @@ peer is not told that it arrived.
 A composition writes its numbers as a `Plan`: for each seat how many blocks it may write in
 and have unacknowledged, how many its window has, and how many texts its reader has out;
 how many strangers may wait for a seat, and the window of each until then; and what is left
-for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS`, `CELLS` and
-the lanes' `READ`.
+for datagrams. The numbers of a seat are its own, up to the table's `BLOCKS` and
+`CELLS`.
 
 The table's type has no numbers, so `claim_with_tcp` gives their proof beside it, `Holds`,
 which is of the brand's only table. `Kept::of` takes that and the pool as it was claimed, and
@@ -381,13 +382,14 @@ the service knows goes to its place first, and only then does the end show:
 
 An application may let go before the end or after it, in any order. `take_lanes` and `take_seat` hear
 of a drop by themselves, so no run is needed between. `Service::rests` waits until all of it is back:
-every block and loan home, every socket's lanes and every seat free. It is for who begins the next run
+every block and loan that they had is home, every socket's lanes and every seat free. It is for who begins the next run
 with nothing left of the last; a start that does not wait finds a place that is still held refused
 (`OpenRefused::NoSocket`).
 
-A port that copies received frames into the network's blocks has some of them. Its network ends by
-`Service::end_whole`, which asks for `PlacesHome`: `Service::recall` waits until the port gave them
-back, and gives it no more.
+A port that copies received frames into the network's blocks has some of them, and keeps them over an
+end: the next run over the same live port copies as the first did, and `rests` does not wait for
+them. `Service::recall` is for who takes the port down: it gives the port no more and waits until all
+came home.
 
 Dropping a `Socket` is an abort, without waiting. It lets go what it holds ahead and what lies in
 the lanes that it receives on, and tells the service, which

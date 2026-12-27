@@ -29,7 +29,7 @@ type Placed<'n, B> = Service<
     (),
     NoServer,
     &'n mut Table<'n, B>,
-    Seats<'n, 'n, B, SIZE, UP, DOWN, READ>,
+    Seats<'n, 'n, B, SIZE>,
 >;
 
 /// Who the rights of these tests are of.

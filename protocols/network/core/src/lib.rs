@@ -115,8 +115,8 @@ mod serial;
 mod tcp;
 
 pub use block::{
-    Block, BlockRefused, BlockStorage, BlockTooShort, Claimed, CoreBrand, GROUPS, Group, NewPool,
-    Pool, claim,
+    Block, BlockLane, BlockRefused, BlockStorage, BlockTooShort, Claimed, CoreBrand, GROUPS, Group,
+    NewPool, Pool, claim,
 };
 pub use block::{CopyPlaces, PlaceOfBlocks};
 pub use brand::{Brand, ImageNetwork, LocalNetwork, NetworkClaim, with_local_network};

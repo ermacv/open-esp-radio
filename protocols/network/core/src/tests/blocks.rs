@@ -8,7 +8,7 @@ use super::{
     BLOCKS, Port, SIZE, Stack, at, best_effort, claimed, filled, grouped, interface, peer,
 };
 use crate::tests::ported::NetworkOwner;
-use crate::{Block, BlockRefused, BlockTooShort, Group, with_local_network};
+use crate::{Block, BlockLane, BlockRefused, BlockTooShort, Group, with_local_network};
 
 #[test]
 fn every_block_is_taken_once_and_given_back() {
@@ -180,5 +180,34 @@ fn a_kept_block_is_the_streams_alone() {
         pool.give(second);
         pool.give(one);
         assert_eq!((pool.free(), pool.free_for(group)), (BLOCKS, BLOCKS - 2));
+    });
+}
+
+/// Blocks leave a lane in the order they came, however puts and takes follow each other, and what
+/// is in it as it goes comes home.
+#[test]
+fn a_lane_keeps_the_order_and_refuses_nothing() {
+    with_local_network(|right| {
+        let (mut pool, _brand, []) = grouped(right, []);
+        let lane = BlockLane::new();
+        assert!(lane.take().is_none());
+        let (mut put, mut taken) = (0_u8, 0_u8);
+        for (puts, takes) in [(1, 1), (3, 1), (2, 3), (BLOCKS - 1, 2), (2, 1)] {
+            for _ in 0..puts {
+                let mut block = pool.take().unwrap();
+                block.fill(&[put]).unwrap();
+                lane.put(block);
+                put += 1;
+            }
+            for _ in 0..takes {
+                assert_eq!(lane.take().unwrap().octets(), [taken]);
+                taken += 1;
+            }
+            pool.take_home();
+        }
+        assert_eq!(pool.outstanding(), usize::from(put - taken));
+        drop(lane);
+        pool.take_home();
+        assert_eq!(pool.free(), BLOCKS);
     });
 }

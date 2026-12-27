@@ -30,7 +30,7 @@ fn octet(at: usize) -> u8 {
     (at as u8).wrapping_mul(37) ^ (at >> 8) as u8
 }
 
-type One<'s, 'n, B> = Connection<'s, 'n, 'n, B, SIZE, UP, DOWN, READ>;
+type One<'s, 'n, B> = Connection<'s, 'n, 'n, B, SIZE>;
 
 /// `wait`, dropped after `millis`.
 async fn within<T>(

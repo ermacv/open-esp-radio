@@ -4,7 +4,7 @@ use core::ops::{Deref, DerefMut};
 
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
-use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource, NoPlace};
+use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
 use oer_protocols_network_core::{
     Connects, CoreBrand, Interface, NetEvent, NoServer, NoTcp, PlaceOfBlocks, Pool, Serves, Streams,
 };
@@ -261,9 +261,6 @@ impl<
     P: FramePort + FrameSource,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
 >
     Service<
         'a,
@@ -282,7 +279,7 @@ impl<
         (),
         S,
         X,
-        Seats<'a, 'm, B, SIZE, UP, DOWN, READ>,
+        Seats<'a, 'm, B, SIZE>,
     >
 {
     pub fn with_streams<W: Plan<SEATS>, const SEATS: usize>(
@@ -303,8 +300,8 @@ impl<
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
         kept: Kept<B, W, SEATS>,
-        seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
-    ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
+        seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS>,
+    ) -> (Self, [Seat<'a, 'm, B, SIZE>; SEATS]) {
         let NetworkOwner { net, port } = owner;
         let (net, seats) = crate::Service::with_streams(net, memory, stop, kept, seats);
         (Self { net, port }, seats)
@@ -427,10 +424,7 @@ impl<
     }
 
     /// The network ended.
-    pub fn ended(mut self) -> Self
-    where
-        P: FrameSource<CopyPlace = NoPlace>,
-    {
+    pub fn ended(mut self) -> Self {
         self.net.end();
         self
     }

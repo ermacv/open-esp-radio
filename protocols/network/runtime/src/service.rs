@@ -2,7 +2,6 @@
 
 use crate::boundary::{Queue, Receiver};
 use core::future::poll_fn;
-use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::mem::replace;
 use core::task::{Context, Poll};
@@ -13,7 +12,7 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource, NoPlace};
+use oer_protocols_network_contracts_ethernet::{CopyPlace as _, FramePort, FrameSource};
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
     Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
@@ -26,8 +25,8 @@ use crate::diagnostics::{Diagnostics, Stage, Tally};
 use crate::local::{LocalEnd, LocalRefused, NextOffers, Produce, Producer, Producers};
 use crate::observation::{Blocks, Credits, LocalEvent, PublishEnd, ServiceEvent, TurnEnd, seen};
 use crate::socket::{
-    Answer, Ending, LendingService, LendingSocket, Request, RestingLanes, RestingLendingLanes,
-    Sent, ServiceSide, SideOf, Socket,
+    Ending, LendingService, LendingSocket, Request, RestingLanes, RestingLendingLanes, Sent,
+    ServiceSide, SideOf, Socket,
 };
 use crate::streams::{Kept, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words};
 use crate::watch::{ConfigurationWatch, Says, Watch};
@@ -128,12 +127,6 @@ enum Copies<B, const SIZE: usize> {
     /// Counted toward this group.
     Into(Group<B>, CopyPlaces<SIZE>),
 }
-
-/// That a port has none of the blocks of network `B` that it copied received frames into, which
-/// [`Service::recall`] alone says and [`Service::end_whole`] asks for.
-#[derive(Debug)]
-#[must_use = "it ends the network whose port copies"]
-pub struct PlacesHome<B>(PhantomData<fn(B) -> B>);
 
 /// What a service does when memory runs out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -399,9 +392,6 @@ impl<
     P: FramePort + FrameSource,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
 >
     Service<
         'a,
@@ -420,7 +410,7 @@ impl<
         (),
         S,
         X,
-        Seats<'a, 'm, B, SIZE, UP, DOWN, READ>,
+        Seats<'a, 'm, B, SIZE>,
     >
 {
     /// As [`Self::new`], with the seats of `seats` ([`Seats::open`]), whose
@@ -436,8 +426,8 @@ impl<
         memory: MemoryPolicy,
         stop: Receiver<'a, (), 1>,
         kept: Kept<B, W, SEATS>,
-        seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS, UP, DOWN, READ>,
-    ) -> (Self, [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; SEATS]) {
+        seats: &'a mut SeatStorage<'a, 'm, B, SIZE, SEATS>,
+    ) -> (Self, [Seat<'a, 'm, B, SIZE>; SEATS]) {
         let (seats, given) = Seats::open(kept, seats);
         (Self::build(owner, memory, stop, (), seats), given)
     }
@@ -460,9 +450,6 @@ impl<
     D: Diagnostics,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
 >
     Service<
         'a,
@@ -481,7 +468,7 @@ impl<
         D,
         S,
         X,
-        Seats<'a, 'm, B, SIZE, UP, DOWN, READ>,
+        Seats<'a, 'm, B, SIZE>,
     >
 {
     /// Listen on a port for `seats`: they are servers from here on, and the
@@ -493,14 +480,14 @@ impl<
     pub fn listen<const N: usize>(
         &mut self,
         listen: Listen,
-        seats: [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; N],
-    ) -> Listens<'a, 'm, B, SIZE, UP, DOWN, READ, N> {
+        seats: [Seat<'a, 'm, B, SIZE>; N],
+    ) -> Listens<'a, 'm, B, SIZE, N> {
         self.seats.listen(&mut self.owner, listen, seats)
     }
 
     /// A seat that was dropped, for [`Seat::client`] or [`Self::listen`] again, with the share of
     /// the kept blocks that it had. `None` while no turn has heard of one.
-    pub fn take_seat(&mut self) -> Option<Seat<'a, 'm, B, SIZE, UP, DOWN, READ>> {
+    pub fn take_seat(&mut self) -> Option<Seat<'a, 'm, B, SIZE>> {
         self.seats.take_seat()
     }
 }
@@ -1194,7 +1181,7 @@ impl<
             || self.bound.iter().flatten().any(|bound| {
                 bound.waiting()
                     || !bound.ending.0.requests.is_empty()
-                    || !bound.ending.0.last.is_empty()
+                    || !bound.ending.0.last.is_out()
             })
     }
 
@@ -1334,7 +1321,7 @@ impl<
         let Some(bound) = index.slot(&mut self.bound) else {
             return;
         };
-        if let Some(side) = bound.ending.0.last.try_receive() {
+        if let Some(side) = bound.ending.0.last.take() {
             bound.abort(side, &mut self.owner);
             return;
         }
@@ -1591,22 +1578,16 @@ impl<
     }
 
     /// Give `port` no more blocks to copy into, and wait until it has given back every one: those
-    /// that lie with it empty, and those with a frame, which nobody reads any more. It ends at
+    /// that lie with it empty, and those with a frame, which nobody reads any more. Who takes the
+    /// port down asks this; a network that ends leaves them with it. It ends at
     /// once where the port has none, whether its radio runs or is gone. A later run gives none
     /// either, until [`Self::copy_into`].
     ///
     /// Dropped, it has lost nothing: what came home is in the pool, and it may be asked again.
-    pub async fn recall(&mut self, port: &mut P) -> PlacesHome<B> {
+    pub async fn recall(&mut self, port: &mut P) {
         self.copies = Copies::None;
         let pool = self.owner.pool();
         poll_fn(|cx| port.poll_home(cx, |place| pool.give(place.into_block()))).await;
-        PlacesHome(PhantomData)
-    }
-
-    /// End a network whose port copies into its blocks: as [`Self::end`], once they are `home`.
-    pub fn end_whole(&mut self, home: PlacesHome<B>) {
-        let PlacesHome(_) = home;
-        self.ends();
     }
 
     /// End what is open, and leave what a first run begins from: the next [`Self::run`] is as that
@@ -1614,51 +1595,13 @@ impl<
     ///
     /// Every result that is known goes to its place first. Then every command ends
     /// `Outcome::Retired`, what a socket sent and the service never saw with them, every connection
-    /// `Ending::Retired`, and every socket, seat and producer hears that it ended. The port has
-    /// nothing of this, and a watch hears that the address is gone.
+    /// `Ending::Retired`, and every socket, seat and producer hears that it ended. The port keeps
+    /// the blocks that it copies into, for the next run, and a watch hears that the address is gone.
     ///
     /// Nothing leaves its place, and nobody is waited for. What an application holds of the old run
     /// comes back as it lets that go: a block by itself, a socket's lanes by [`Self::take_lanes`],
     /// a seat by `take_seat`. [`Self::rests`] waits for all of them.
-    ///
-    /// A port that copies into the network's blocks may have some of them, so its network is ended
-    /// by [`Self::end_whole`] alone:
-    ///
-    /// ```compile_fail,E0271
-    /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
-    /// use oer_protocols_network_core::{Block, ImageNetwork};
-    /// use oer_protocols_network_runtime::Service;
-    /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 1536, 1, 1, 1, 1, 1, 1, 1, P>;
-    /// type Copied = Block<'static, ImageNetwork<()>, 1536>;
-    /// fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(mut service: Net<P>) {
-    ///     service.end();
-    /// }
-    /// ```
-    ///
-    /// With the proof it does:
-    ///
-    /// ```
-    /// use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
-    /// use oer_protocols_network_core::{Block, ImageNetwork};
-    /// use oer_protocols_network_runtime::Service;
-    /// type Net<P> = Service<'static, 'static, ImageNetwork<()>, 1536, 1, 1, 1, 1, 1, 1, 1, P>;
-    /// type Copied = Block<'static, ImageNetwork<()>, 1536>;
-    /// async fn ends<P: FramePort + FrameSource<CopyPlace = Copied>>(
-    ///     mut service: Net<P>,
-    ///     port: &mut P,
-    /// ) {
-    ///     let home = service.recall(port).await;
-    ///     service.end_whole(home);
-    /// }
-    /// ```
-    pub fn end(&mut self)
-    where
-        P: FrameSource<CopyPlace = NoPlace>,
-    {
-        self.ends();
-    }
-
-    fn ends(&mut self) {
+    pub fn end(&mut self) {
         while self.take_returns(&mut Tally::off()) != Returned::Nothing {}
         self.owner.ends();
         for bound in self.bound.iter_mut().flatten() {
@@ -1678,13 +1621,14 @@ impl<
 
     /// Wait until the applications have let go all that they had of an ended run: every block and
     /// every lent buffer is home, and every socket's lanes and every seat may be taken. One that is
-    /// held for ever keeps this waiting, and nothing expires. A cancelled wait loses nothing.
+    /// held for ever keeps this waiting, and nothing expires. The blocks that a port has to copy
+    /// into are no application's, and are not waited for. A cancelled wait loses nothing.
     pub async fn rests(&mut self) {
         poll_fn(|cx| {
             // Each source is asked until it has nothing, and `cx` hears its next from there on.
             let mut all = true;
             for bound in self.bound.iter_mut().flatten() {
-                while bound.ending.0.last.poll_ready(cx).is_ready() {
+                while bound.ending.0.last.poll(cx).is_ready() {
                     bound.hears_drop(&mut self.owner);
                 }
                 bound.ending.0.credits.hears_freed(cx);
@@ -1696,7 +1640,7 @@ impl<
                 pool.take_home();
             }
             pool.loans().take_back();
-            if all && pool.outstanding() == 0 && pool.loans().released() {
+            if all && pool.outstanding() == pool.at_port() && pool.loans().released() {
                 Poll::Ready(())
             } else {
                 Poll::Pending
@@ -1727,12 +1671,6 @@ enum Granted {
 impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const CREDITS: usize, H>
     Bound<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>
 {
-    /// Tell the socket. Its answer lane holds all it can be owed: the
-    /// reservations it may ask ahead, and a close.
-    fn answer(&mut self, answer: Answer<'m, B, SIZE>) {
-        let _room_is_proven = self.side.end().answers.try_send(answer);
-    }
-
     /// Whether the open socket is owed a block.
     fn waiting(&self) -> bool {
         self.stands.open().is_some_and(|open| open.reserving != 0)
@@ -1748,13 +1686,13 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             return Granted::Nothing;
         };
         open.reserving = open.reserving.saturating_sub(1);
-        self.answer(Answer::Reserved(block));
+        self.ending.0.told.grants(block);
         Granted::Block
     }
 
     /// The socket's close ended.
     fn closed(&mut self) {
-        self.answer(Answer::Closed);
+        self.ending.0.told.closes();
     }
 
     /// A datagram of `tag` the core never took ended with `sent`.
@@ -1896,7 +1834,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let ears = self.ending.0;
         let mut ready = ears.requests.poll_ready(cx).is_ready();
-        ready |= ears.last.poll_ready(cx).is_ready();
+        ready |= ears.last.poll(cx).is_ready();
         if let Delivery::Blocked = self.delivery {
             ready |= {
                 pinned!(arrivals = self.side.end().arrivals.ready());
@@ -1969,7 +1907,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             X,
         >,
     ) {
-        if let Some(side) = self.ending.0.last.try_receive() {
+        if let Some(side) = self.ending.0.last.take() {
             self.abort(side, owner);
         }
     }
