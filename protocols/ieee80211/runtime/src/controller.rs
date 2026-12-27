@@ -87,7 +87,7 @@ pub struct Turned {
     pub until: Option<Instant>,
     /// Raised when a command was given, or a frame went home: the radio's level is to be woken.
     pub radio: Signal,
-    /// Raised when frames may be left: the next turn is owed at once.
+    /// Raised when frames or commands of the application's may be left: the next turn is owed at once.
     pub again: Signal,
 }
 
@@ -141,10 +141,12 @@ where
         radio = Signal::Raised;
     }
     controller.due(now, beside.events);
-    if let Some(command) = above.command()
-        && let Err(refused) = controller.command(command)
-    {
-        above.refused(refused);
+    if let Some(command) = above.command() {
+        // Another may lie behind it, which nobody will tell of again.
+        again = Signal::Raised;
+        if let Err(refused) = controller.command(command) {
+            above.refused(refused);
+        }
     }
     radio = either(radio, carries_out(controller, lanes, above, beside));
     Turned {

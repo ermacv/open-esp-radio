@@ -891,6 +891,7 @@ fn shows(plan: &Plan<'_>) -> Shown {
                                     at: &mut at,
                                 };
                                 let now = application.now;
+                                let asks = application.asks.len();
                                 let turned = turn(
                                     &mut controller,
                                     &mut cut,
@@ -901,6 +902,10 @@ fn shows(plan: &Plan<'_>) -> Shown {
                                         events: &mut (),
                                         now,
                                     },
+                                );
+                                assert!(
+                                    application.asks.len() == asks || turned.again.is_raised(),
+                                    "another command may lie behind the one that was taken"
                                 );
                                 until = turned.until;
                                 let mut acted = core::mem::take(&mut level.woke);
