@@ -4,7 +4,7 @@ use core::cell::Cell;
 use std::{vec, vec::Vec};
 
 use super::*;
-use oer_soc_espressif_family_drivers_system_timer::Rate;
+use oer_ip_espressif_systimer_block::Rate;
 
 /// The tasks whose deadline has come by `now`, in their order.
 fn due(waits: &Waits, now: u64) -> Vec<u8> {
@@ -133,7 +133,7 @@ fn a_deadline_whose_alarm_came_on_an_unverified_read_is_loaded_again() {
     counter.at.set(480);
     counter.torn.set(true);
     held.came();
-    let now = oer_soc_espressif_family_drivers_system_timer::count(&counter);
+    let now = oer_ip_espressif_systimer_block::count(&counter);
     assert_eq!(due(&waits, now.count()), []);
     counter.torn.set(false);
     assert_eq!(held.settle(&waits, &mut loads, &counter), ahead);

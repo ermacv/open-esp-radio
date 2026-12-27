@@ -34,7 +34,7 @@ oer-soc-espressif-family-radio-power = { path = "../../family/radio/power" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-family-drivers-efuse = { path = "../../family/drivers/efuse" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
-oer-soc-espressif-family-drivers-system-timer = { path = "../../family/drivers/system-timer" }
+oer-ip-espressif-systimer-block = { path = "../../../../ip/espressif/systimer/block" }
 oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }

@@ -1,6 +1,6 @@
-# Imported by `cargo registers import` from the pinned vendor SVD and
-# ESP-IDF headers (registers/import.toml), with the curated refinements
-# merged into it; this file, not the import, is the source of truth.
+# The system timer's registers: imported from the pinned vendor SVD and
+# ESP-IDF headers, with the curated refinements merged in. This file is the
+# source of truth; what it cites is in sources.toml.
 
 [type]
 name = "SYSTIMER"

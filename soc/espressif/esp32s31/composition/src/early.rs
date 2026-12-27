@@ -1,5 +1,6 @@
 //! The lines that a program says before its console's device exists, by the lane 0.
 
+use oer_ip_espressif_systimer_block::{CounterLatch as _, count};
 use oer_protocols_host_link_device::lanes::stamp;
 use oer_protocols_host_link_line::{EarlyLine, Line};
 use oer_protocols_host_link_wire::{Before, Level, Stage, Stamp, Table, Turn};
@@ -9,7 +10,6 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_contracts_layout::texts;
 use oer_soc_espressif_family_contracts_platform::{EarlyFrames as _, EarlyLog, Written};
-use oer_soc_espressif_family_drivers_system_timer::{CounterLatch as _, count};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_platform_runtime::starts;
 
@@ -57,9 +57,7 @@ impl<'h> Booting<'h> {
 
     fn now(&self) -> Stamp {
         Stamp::of_micros(
-            SystimerCounter::<
-                oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerPlacement,
-            >::RATE
+            SystimerCounter::RATE
                 .counted(count(self.counter))
                 .as_micros(),
         )

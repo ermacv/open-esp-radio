@@ -12,6 +12,7 @@ use oer_hil_services_hart_1::{
     Miss, Missed, Other, ReadBy, Ring, RingBoth, Rung, Strayed, Wait, Waited, WaitsBy, Walk,
     WalkBy, Walked, Whole, Wrote,
 };
+use oer_ip_espressif_systimer_block::CounterLatch;
 use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
@@ -24,7 +25,6 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::{secondary, start::SystemClock};
 use oer_soc_espressif_esp32s31_drivers_cache::{ARBITRATION, CacheArbitration, L1Cache};
-use oer_soc_espressif_family_drivers_system_timer::CounterLatch;
 
 use crate::{
     clock::{self, Seen},

@@ -1139,10 +1139,6 @@ id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI_MEM_S_STRUCT_H_L753"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi_mem_s_struct.h:753 (file sha256 45fc15db411c71bdcd56a8bff90bc7ee46893c971dacfa2cf78b1d871c1dee9e): the line an imported fact cites."
 
 [[sources]]
-id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SYSTIMER_REG_H"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/systimer_reg.h, sha256 51d57c950c5e19c6a6b01a7c1bf8510e848c76031a8d0e7040b0d22265a2e4b8: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
-
-[[sources]]
 id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/trng_reg.h, sha256 87132234449ca62635625aa8b43ac91a7ecab810ba3016c483d32457dbb4d494: the register header whose definitions, field bit positions, access classes, defaults and descriptions the imported registers and fields take."
 

@@ -7,9 +7,9 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
 use super::{
-    CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Rate, Unverified, check, read,
+    Count, CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Rate, Unverified, check,
+    count, read,
 };
-use crate::{Count, count};
 
 /// A read the test expects to verify.
 fn verified(latch: &impl CounterLatch) -> u64 {

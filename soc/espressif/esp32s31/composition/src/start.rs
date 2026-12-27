@@ -31,6 +31,7 @@
 //! What a task needs that is larger than two words lies in `start`'s frame, and the
 //! task borrows it.
 
+use oer_ip_espressif_systimer_block::{AlarmPart, LatchStuck};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Right, pinned};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
@@ -54,7 +55,6 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_contracts_platform::{EarlyLog as _, HartLine};
-use oer_soc_espressif_family_drivers_system_timer::{AlarmPart, LatchStuck};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
     self as executor, Executor, Fault, HartAlarm, Root, Roots, RowAlarm, Waits, Wake,

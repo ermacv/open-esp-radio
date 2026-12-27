@@ -53,7 +53,7 @@ use crate::{
         entropy::EntropyRegisters,
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, SoftwareInterrupts},
-        system_timer::{BootstrapTimer, SystemTimer},
+        system_timer::{self, BootstrapTimer, SystemTimer},
         timer_group::{self, AlarmParts, Group0, Group1},
         usb_serial_jtag as usb,
     },
@@ -214,7 +214,7 @@ impl Root {
             lp_periclkrst_rng_init,
             hp_sys_clkrst_systimer,
         } = soc;
-        let SystemTimer { counter, .. } = SystemTimer::new(system_timer);
+        let SystemTimer { counter, .. } = system_timer::system_timer(system_timer);
         let timer = BootstrapTimer::new(hp_sys_clkrst_systimer, counter);
         let BootPeripherals {
             hp_sys_clkrst_boot_clock,
@@ -519,7 +519,7 @@ impl Root {
                 ),
                 ecc: crate::peripherals::ecc::EccParts::new(ecc),
                 system_timer: adoption::SystemTimerParts {
-                    timer: SystemTimer::new(system_timer),
+                    timer: system_timer::system_timer(system_timer),
                     clock: self.clock_counter,
                 },
                 timg0_alarm: timer_group::alarm0(timer_group0),

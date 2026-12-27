@@ -2053,6 +2053,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-hart-1",
+ "oer-ip-espressif-systimer-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
@@ -2070,7 +2071,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2243,6 +2243,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-timer-facts",
+ "oer-ip-espressif-systimer-block",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -2253,7 +2254,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2618,6 +2618,21 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "p256",
+]
+
+[[package]]
+name = "oer-ip-espressif-systimer-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+ "oer-portable-values-counter",
 ]
 
 [[package]]
@@ -3638,6 +3653,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-ip-espressif-systimer-block",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -3663,7 +3679,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-platform-layout",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-platform-bootstrap",
 ]
@@ -3675,6 +3690,7 @@ dependencies = [
  "bytemuck",
  "embassy-futures",
  "oer-ip-espressif-ecc-driver",
+ "oer-ip-espressif-systimer-block",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3690,7 +3706,6 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -3995,6 +4010,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
@@ -4037,7 +4053,6 @@ dependencies = [
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-efuse",
  "oer-soc-espressif-family-drivers-pmu",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
@@ -4301,6 +4316,7 @@ dependencies = [
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
@@ -4352,6 +4368,7 @@ dependencies = [
 name = "oer-soc-espressif-family-boot"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-systimer-block",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
@@ -4360,7 +4377,6 @@ dependencies = [
  "oer-portable-values-counter",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
- "oer-soc-espressif-family-drivers-system-timer",
 ]
 
 [[package]]
@@ -4399,16 +4415,6 @@ version = "0.1.0"
 name = "oer-soc-espressif-family-drivers-pmu"
 version = "0.1.0"
 dependencies = [
- "oer-portable-values-counter",
-]
-
-[[package]]
-name = "oer-soc-espressif-family-drivers-system-timer"
-version = "0.1.0"
-dependencies = [
- "oer-portable-time-contracts-clock",
- "oer-portable-time-model",
- "oer-portable-time-values",
  "oer-portable-values-counter",
 ]
 
@@ -4454,6 +4460,7 @@ dependencies = [
  "bytemuck",
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-ip-espressif-systimer-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
@@ -4468,7 +4475,6 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-system-timer",
 ]
 
 [[package]]
@@ -4476,6 +4482,7 @@ name = "oer-soc-espressif-family-platform-executor"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "oer-ip-espressif-systimer-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
@@ -4488,7 +4495,6 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
  "oer-tools-test-ui-cases",
@@ -4722,6 +4728,7 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
+ "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -4742,7 +4749,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
- "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]

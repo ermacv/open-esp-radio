@@ -17,9 +17,9 @@ use core::{
     task::{Context, Poll},
 };
 
+use oer_ip_espressif_systimer_block::{Count, CounterLatch, count};
 use oer_portable_time_contracts_clock::{Clock, Timer as WaitsFor, counted_at, image_instant};
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_family_drivers_system_timer::{Count, CounterLatch, count};
 
 use crate::{
     SoftwareInterrupt, Waits,

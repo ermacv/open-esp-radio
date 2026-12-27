@@ -1,5 +1,3 @@
-#![no_std]
-#![forbid(unsafe_code)]
 //! The read of the system timer's counter, which every context makes: strobe
 //! the latch of unit zero, wait the short settle until the latched value is
 //! valid, then read LO, HI, LO until the two LO reads agree with the latch
@@ -44,20 +42,16 @@
 
 use core::num::NonZeroU64;
 
-mod alarm;
-
-pub use alarm::{AlarmPart, AlarmTarget, Loaded, NEAR, arm, silence};
-
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::{Reading, Ticks};
 
-/// The system timer, by whose name its readings are told from another counter's.
-pub enum SystemTimer {}
+/// The system timer's counter, by whose name its readings are told from another counter's.
+pub enum Stepped {}
 /// Where its counter stands. It has 52 bits, which it fills in years, so of two readings the
 /// greater is the later.
-pub type Count = Reading<SystemTimer, u64>;
+pub type Count = Reading<Stepped, u64>;
 /// A span of its steps.
-pub type Counts = Ticks<SystemTimer, u64>;
+pub type Counts = Ticks<Stepped, u64>;
 
 /// The counter's rate: its steps in one microsecond, a whole number of them. A time of its
 /// reading is then one division by a constant.
@@ -68,7 +62,7 @@ impl Rate {
     /// `STEPS` in a microsecond, checked where it is monomorphized.
     ///
     /// ```compile_fail,E0080
-    /// let still = oer_soc_espressif_family_drivers_system_timer::Rate::constant::<0>();
+    /// let still = oer_ip_espressif_systimer_block::Rate::constant::<0>();
     /// # let _ = still;
     /// ```
     pub const fn constant<const STEPS: u64>() -> Self {
@@ -208,9 +202,6 @@ pub fn read(latch: &impl CounterLatch) -> Result<Count, Unverified> {
     };
     Err(Unverified { floor })
 }
-
-#[cfg(test)]
-extern crate std;
 
 #[cfg(test)]
 mod tests;

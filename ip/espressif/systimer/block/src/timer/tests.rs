@@ -3,15 +3,26 @@
 
 use std::vec::Vec;
 
-use oer_portable_machine_mmio::{Block, InterruptSource, hook::Hooked};
-use oer_portable_machine_model::{Answers, Direction, JournalBlock, JournalLog, Read, Write};
-use oer_soc_espressif_esp32s31_pac::systimer::{
-    self, comp_load, conf, int_clr, int_ena, target_conf, target_hi, target_lo, unit0_op,
+use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
+use oer_portable_machine_model::{
+    Answers, Direction, JournalBlock, JournalLog, Read, Region, Write,
 };
-use oer_soc_espressif_esp32s31_testing_models::regions::systimer::REGION;
-use oer_soc_espressif_family_drivers_system_timer::{AlarmPart, AlarmTarget, Count, LatchStuck};
+use oer_portable_values_address_space::Address;
 
-use super::{Started, SystemTimer, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2};
+use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
+use crate::{
+    AlarmPart, AlarmTarget, Count, LatchStuck,
+    registers::{
+        self, Outputs, SIZE, comp_load, conf, int_clr, int_ena, target_conf, target_hi, target_lo,
+        unit0_op,
+    },
+};
+
+/// Where the test's timer lies: a base of no chip.
+const REGION: Region = match Region::new("timer", Address::new(0x1000), SIZE) {
+    Some(region) => region,
+    None => panic!("the timer lies in the address space"),
+};
 
 /// The words of a timer whose counter stands, its latch valid or never.
 struct Chip {
@@ -35,28 +46,26 @@ impl Answers for Chip {
 type Log = JournalLog<Chip>;
 
 /// The timer over the block's memory in `log`.
-fn timer(log: &Log, memory: JournalBlock) -> SystemTimer<Hooked<'_, Log>> {
+fn timer(log: &Log, memory: JournalBlock) -> SystemTimer<Hooked<'_, Log>, 16> {
     macro_rules! part {
         ($part:ident) => {
-            systimer::$part::new(Block::hooked(log, memory).expect("the block's memory"))
+            registers::$part::new(Block::hooked(log, memory).expect("the block's memory"))
         };
     }
-    SystemTimer::of(
-        part!(SystimerGroup),
-        (
-            part!(SystimerTarget0),
-            part!(SystimerTarget1),
-            part!(SystimerTarget2),
-        ),
-        part!(SystimerCounter),
-        part!(SystimerInterrupts),
-    )
+    SystemTimer::new(Divisions {
+        group: part!(Group),
+        target0: part!(Target0),
+        target1: part!(Target1),
+        target2: part!(Target2),
+        latch: part!(CounterLatch),
+        events: part!(InterruptEvents),
+    })
 }
 
 /// What `body` stores in the timer's words, in its order, by a word's offset.
 fn stores(
     valid: bool,
-    body: impl for<'a> FnOnce(SystemTimer<Hooked<'a, Log>>),
+    body: impl for<'a> FnOnce(SystemTimer<Hooked<'a, Log>, 16>),
 ) -> Vec<(usize, u32)> {
     let mut log = JournalLog::new(Chip { valid });
     let memory = log.block(REGION, 0);
@@ -162,18 +171,22 @@ fn each_interrupt_clears_its_own_bit_and_names_its_source() {
             (int_clr::OFFSET, int_clr::TARGET0_INT_CLR_MASK),
         ]
     );
-    use oer_soc_espressif_esp32s31_pac::Interrupt;
+    struct Bound;
+    impl Instance for Bound {
+        const BASE: usize = 0x1000;
+    }
+    impl Outputs for Bound {
+        const TARGET0: SourceNumber = SourceNumber::new(7);
+        const TARGET1: SourceNumber = SourceNumber::new(8);
+        const TARGET2: SourceNumber = SourceNumber::new(9);
+    }
     assert_eq!(
         [
-            <SystimerAlarm0 as InterruptSource>::SOURCE,
-            <SystimerAlarm1 as InterruptSource>::SOURCE,
-            <SystimerAlarm2 as InterruptSource>::SOURCE,
+            <Interrupt0<At<Bound>> as InterruptSource>::SOURCE,
+            <Interrupt1<At<Bound>> as InterruptSource>::SOURCE,
+            <Interrupt2<At<Bound>> as InterruptSource>::SOURCE,
         ],
-        [
-            Interrupt::SYSTIMER_TARGET0.source(),
-            Interrupt::SYSTIMER_TARGET1.source(),
-            Interrupt::SYSTIMER_TARGET2.source(),
-        ]
+        [Bound::TARGET0, Bound::TARGET1, Bound::TARGET2]
     );
 }
 

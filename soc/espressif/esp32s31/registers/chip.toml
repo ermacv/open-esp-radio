@@ -65,7 +65,6 @@ types = [
     "types/spi-mem-s.toml",
     "types/spi1-mem-c.toml",
     "types/spi1-mem-s.toml",
-    "types/systimer.toml",
     "types/trng.toml",
     "types/txrf.toml",
     "types/uart.toml",
@@ -76,6 +75,7 @@ types = [
 units = [
     "ip/espressif/aes",
     "ip/espressif/ecc",
+    "ip/espressif/systimer",
     "ip/espressif/timg",
     "ip/espressif/tsens",
     "ip/espressif/usb-serial-jtag",

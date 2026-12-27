@@ -57,9 +57,10 @@ the USB endpoint's, the comparators', a timer group's `InterruptEnable`, the
 MAC's. The raw, status and clear words are one shared part, whose owner is
 `Copy`: the owner's and each handler's value reaches the same words. Which
 clear a handler strobes is its HAL type's to say (`SystimerAlarm0` strobes
-comparator 0's alone). The timer groups are a unit (`ip/espressif/timg`): its
-crate has their registers and divisions, and the PAC their two instances, the
-sources of their interrupts and the claim of the divisions that have an owner.
+comparator 0's alone). The timer groups and the system timer are units
+(`ip/espressif/timg`, `ip/espressif/systimer`): their crates have the registers
+and divisions, and the PAC their instances, the sources of their interrupts and
+the claim of the divisions that have an owner.
 
 The watchdog partition owns each group's clock/reset word. Runtime startup
 selects XTAL and enables T0 through the watchdog owner's narrow operation,

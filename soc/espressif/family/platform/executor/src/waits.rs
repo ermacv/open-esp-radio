@@ -6,9 +6,7 @@
 
 use core::cell::Cell;
 
-use oer_soc_espressif_family_drivers_system_timer::{
-    AlarmTarget, Count, CounterLatch, Loaded, arm, silence,
-};
+use oer_ip_espressif_systimer_block::{AlarmTarget, Count, CounterLatch, Loaded, arm, silence};
 
 use crate::task::{MAX_TASKS, TaskIndex};
 
