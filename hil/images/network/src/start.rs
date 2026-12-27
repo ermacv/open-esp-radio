@@ -4,7 +4,7 @@ use core::convert::Infallible;
 
 use oer::esp32s31::{
     Chip, Cycles, Entropy, First, InterruptTable, Interrupts, Name, Root, StartFault, Time, Waits,
-    console, name, program_fault,
+    console, name,
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer_hil_agent::{Mount, Writer};
@@ -13,7 +13,7 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_network::cable::Cable;
 use oer_hil_images_network::channel::{Channel, Notify};
-use oer_hil_images_network::place::{self, Ends, Made, NoNetwork, NotPlaced, Places, SEED};
+use oer_hil_images_network::place::{self, Ends, Made, NotPlaced, Places, SEED};
 use oer_hil_images_network::port::HostPort;
 use oer_hil_images_network::{echo, services};
 
@@ -65,7 +65,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         Cycles,
         SEED,
     )
-    .map_err(|refused| reason(NoNetwork::NotPlaced(refused)))?;
+    .map_err(reason)?;
     let (_clocks, shares) = chip.clocks.running();
     let mut console = console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
@@ -76,8 +76,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut port = HostPort::new(port.here());
     pinned!(
         network = async {
-            service.run(&mut port, &timer, &mut ()).await;
-            program_fault(chip.cores, reason(NoNetwork::Stopped))
+            // Nobody stops it: whatever ends a run, the next goes on.
+            loop {
+                service.run(&mut port, &timer, &mut ()).await;
+            }
         }
     );
     pinned!(
@@ -125,11 +127,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     )
 }
 
-/// The name of the image's end, by which the next start tells it.
-const fn reason(ended: NoNetwork) -> Name<32> {
-    match ended {
-        NoNetwork::NotPlaced(NotPlaced::Listen) => name!("network-listen"; 32),
-        NoNetwork::NotPlaced(NotPlaced::Bind) => name!("network-bind"; 32),
-        NoNetwork::Stopped => name!("network-stopped"; 32),
+/// Why the image did not start, by which the next start tells it.
+const fn reason(refused: NotPlaced) -> Name<32> {
+    match refused {
+        NotPlaced::Listen => name!("network-listen"; 32),
+        NotPlaced::Bind => name!("network-bind"; 32),
     }
 }

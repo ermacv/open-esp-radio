@@ -11,10 +11,8 @@ description = "The HIL image of a network on hart 1, whose Ethernet frames come 
 oer = { path = "../../../oer", features = ["console", "network", "second-hart"] }
 oer-hil-images-network = { path = "../network" }
 oer-hil-services-ethernet = { path = "../../services/ethernet" }
-oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-hil-agent = { path = "../../agent" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
-embassy-futures = "0.1.2"
 
 [lints]
 workspace = true

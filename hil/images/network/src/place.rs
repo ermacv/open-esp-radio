@@ -143,21 +143,13 @@ pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 's
 
 /// A call of the setup was refused. Every number of the network's is compared when
 /// it is built; what is left is the order of the calls, which every run shows alike.
+/// Without its network an image has nothing to do, so its start is refused by this.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotPlaced {
     /// The streams' port.
     Listen,
     /// The datagrams' port.
     Bind,
-}
-
-/// Why an image ends: without its network it has nothing to do. Its start gives each a name, by
-/// which the next start tells it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NoNetwork {
-    NotPlaced(NotPlaced),
-    /// It ended, though nobody stops it.
-    Stopped,
 }
 
 /// What the DHCP client's transaction numbers and the first sequence numbers
