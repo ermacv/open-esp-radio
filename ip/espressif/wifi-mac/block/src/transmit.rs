@@ -155,7 +155,7 @@ impl<B: Brand, const PLACE: usize, const BYTES: usize> TxRoom<B, PLACE, BYTES> {
         };
         // Both widths' counts alike: a chain goes at one width, whose count
         // its rate gave.
-        // SOURCE: the ROM's `ppProcTxSecFrame`, +0x124 and +0x128, stores
+        // SOURCE(esp32s31): the ROM's `ppProcTxSecFrame`, +0x124 and +0x128, stores
         // one count in both octets (`BLOB_LIBPP_TX_METADATA_ENTRY_20261117`).
         let delimiters = entry
             .delimiters()
