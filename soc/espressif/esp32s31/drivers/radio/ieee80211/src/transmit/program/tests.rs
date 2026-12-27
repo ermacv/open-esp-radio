@@ -3,6 +3,7 @@
 
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::{
     MacAifsn, MacBackoff, MacKeyEntryIndex, MacTxKey, MacTxPtiCount, MacTxTimeout, Pti, TxMic,
 };
@@ -15,7 +16,6 @@ use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, HeMcs, HtGuardInterval, HtMcs, PhyRate, SpatialStreams,
 };
-use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 
 use super::*;
 use crate::transmit::tests::minting;

@@ -129,16 +129,14 @@ impl CpuProfile {
             sys: 2,
             apb: 1,
         };
-        /// The rates of `dividers` behind the CPU PLL.
-        const fn of(dividers: BusDividers) -> ClockRates {
-            match rates(CPLL, dividers) {
-                Some(rates) => rates,
-                None => panic!("every branch of a profile runs"),
-            }
-        }
+        /// The rates of each behind the CPU PLL.
+        const RATES: (ClockRates, ClockRates) = match (rates(CPLL, SLOW), rates(CPLL, FAST)) {
+            (Some(slow), Some(fast)) => (slow, fast),
+            _ => panic!("every branch of a profile runs"),
+        };
         let (dividers, rates) = match self {
-            Self::Mhz160 => (SLOW, const { of(SLOW) }),
-            Self::Mhz320 => (FAST, const { of(FAST) }),
+            Self::Mhz160 => (SLOW, RATES.0),
+            Self::Mhz320 => (FAST, RATES.1),
         };
         CpuClockProfile {
             root: CpuRoot::Cpll,
@@ -167,11 +165,13 @@ const _: () = {
 // Every profile stands at its place in `CpuProfile::ALL`.
 const _: () = {
     let mut index = 0;
-    while index < CpuProfile::ALL.len() {
-        if CpuProfile::ALL[index].position() != index {
+    let mut left: &[CpuProfile] = &CpuProfile::ALL;
+    while let [profile, rest @ ..] = left {
+        if profile.position() != index {
             panic!("CpuProfile::ALL holds every profile at its position");
         }
         index += 1;
+        left = rest;
     }
 };
 

@@ -8,7 +8,7 @@ use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP, State};
+use super::{Entropy, EntropyError, EntropyRegisters, EntropyStatus, PROFILE, READ_GAP, State};
 
 /// A generator word whose bit 0, the health-error flag in the generator's
 /// status word, is clear.
@@ -184,8 +184,43 @@ fn the_generator_is_clocked_only_with_its_clock_enabled_and_its_reset_released()
                 .expect("host memory holds the blocks"),
             &counter,
         );
-        assert_eq!(entropy.status().clocked, clocked, "{gate:?} {reset:?}");
+        assert_eq!(
+            entropy.status() != EntropyStatus::Unclocked,
+            clocked,
+            "{gate:?} {reset:?}"
+        );
     }
 }
 
 mod restart;
+
+#[test]
+fn the_status_is_the_first_condition_that_does_not_hold() {
+    use oer_soc_espressif_esp32s31_pac::trng::int_raw;
+    use oer_soc_espressif_family_boot::drivers::entropy::Registers as _;
+    for (raised, last) in [
+        (0, EntropyStatus::Healthy),
+        (u32::MAX, EntropyStatus::Failed),
+    ] {
+        let mut trng = memory(instances::trng::SIZE, 0);
+        trng[int_raw::OFFSET / 4] = raised;
+        let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
+        let counter = VirtualCounter::new(0, 1);
+        let mut entropy = Entropy::new(
+            EntropyRegisters::host(&mut trng, &mut clock_words)
+                .expect("host memory holds the blocks"),
+            &counter,
+        );
+        entropy.registers.generator.open_bus_clock();
+        entropy.registers.generator.release_reset();
+        assert_eq!(entropy.status(), EntropyStatus::NotSampling);
+        entropy.registers.generator.enable_sampling();
+        assert_eq!(entropy.status(), EntropyStatus::Untested);
+        entropy.registers.generator.configure_noise(&PROFILE);
+        entropy
+            .registers
+            .generator
+            .configure_health_test(PROFILE.startup_samples);
+        assert_eq!(entropy.status(), last);
+    }
+}

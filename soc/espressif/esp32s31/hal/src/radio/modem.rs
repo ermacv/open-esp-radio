@@ -13,7 +13,7 @@ pub mod syscon;
 pub mod values;
 pub use super::coex::timer_bank::CoexGrantTimerRegisters;
 pub use clock_device::ModemClockDevice;
-pub use ownership::{ForeignWifiMacWords, SharedRadioRegisters};
+pub use ownership::SharedRadioRegisters;
 pub use syscon::*;
 
 // SOURCE: S31_MODEM_SYSCON_STRUCT, S31_MODEM_LPCON_STRUCT. State-map flags within a four-bit field.

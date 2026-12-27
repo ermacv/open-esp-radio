@@ -87,7 +87,7 @@ impl TxIqToneControlFields {
 
 /// A ten-bit tone selector's upper eight bits.
 const fn tone_selector_high(selector: u16) -> u8 {
-    (selector >> 2) as u8
+    U32::<8>::field::<2>(selector as u32).to_u8()
 }
 
 /// The first tone path's control fields of one vendor edge.
@@ -667,10 +667,10 @@ pub fn configure_forced_digital_gain<P: PhyPlacement>(
         w.set_force_digital_gain_enable(forcing);
     });
     clock.fe.modify_table_memory_index_source(|w| {
-        w.set_forced_digital_gain_0(gain_0 as u8);
+        w.set_forced_digital_gain_0(gain_0.cast_unsigned());
     });
     clock.fe.modify_table_memory_index_source(|w| {
-        w.set_forced_digital_gain_1(gain_1 as u8);
+        w.set_forced_digital_gain_1(gain_1.cast_unsigned());
     });
 }
 

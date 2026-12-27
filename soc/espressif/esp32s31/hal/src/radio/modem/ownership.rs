@@ -7,38 +7,6 @@ use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::ownership::{CoexistencePeripherals, SharedRadioPeripherals};
 
-/// The fields of the three words inside the `WIFI_MAC` block that are not
-/// the Wi-Fi MAC's (the PHY's channel offset word, the PHY's I2C TX rate
-/// word and the shared radio init word), as one observation reads them.
-///
-/// For a probe's observation of the block's reset: read without effect,
-/// decided on by nothing. `minimum_power` and `channel_bit_17` are the
-/// Wi-Fi cold preparation's in the first word, `init_low` its low twelve
-/// bits of the last; `init_bit_31` is the Bluetooth baseband's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ForeignWifiMacWords {
-    /// `CHANNEL_TX_OFFSET_CONTROL.PRIMARY_20_CHANNEL_OFFSET` [3:0], the PHY's.
-    pub primary_20_channel_offset: U32<4>,
-    /// `MINIMUM_POWER_LOW` [7:4].
-    pub minimum_power_low: U32<4>,
-    /// `MINIMUM_POWER_HIGH` [9:8].
-    pub minimum_power_high: U32<2>,
-    /// `BITS_10_16_OPAQUE` [16:10].
-    pub channel_bits_10_16: U32<7>,
-    /// `BIT_17_OPAQUE` [17].
-    pub channel_bit_17: bool,
-    /// `BITS_18_31_OPAQUE` [31:18].
-    pub channel_bits_18_31: U32<14>,
-    /// `I2C_TX_RATE_CONTROL.BITS_0_1_OPAQUE` [1:0], the PHY's.
-    pub i2c_bits_0_1: U32<2>,
-    /// `I2C_TX_RATE_CONTROL.BITS_18_25_OPAQUE` [25:18], the PHY's.
-    pub i2c_bits_18_25: u8,
-    /// `RADIO_INIT_CONTROL.BITS_0_11_OPAQUE` [11:0].
-    pub init_low: U32<12>,
-    /// `RADIO_INIT_CONTROL.BIT_31_OPAQUE` [31].
-    pub init_bit_31: bool,
-}
-
 /// Shared register ownership held by the radio domain (`RadioDomain`), at
 /// a placement: the chip's, or a host test's journal.
 pub struct SharedRadioRegisters<P: RadioPlacement = ChipPlacement> {
@@ -161,35 +129,6 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
         );
     }
 
-    /// Read the three foreign words of the `WIFI_MAC` block
-    /// ([`ForeignWifiMacWords`]), without effect.
-    pub fn foreign_wifi_mac_words(&self) -> ForeignWifiMacWords {
-        let parts = &self.radio_phy.peripherals;
-        let channel = parts
-            .phy_frequency_channel_oracle
-            .wifi_mac
-            .read_channel_tx_offset_control();
-        let i2c = parts
-            .phy_baseband_config_oracle
-            .wifi_mac
-            .read_i2c_tx_rate_control();
-        let init = self
-            .shared_radio
-            .shared_radio_init_control
-            .read_radio_init_control();
-        ForeignWifiMacWords {
-            primary_20_channel_offset: channel.primary_20_channel_offset(),
-            minimum_power_low: channel.minimum_power_low(),
-            minimum_power_high: channel.minimum_power_high(),
-            channel_bits_10_16: channel.bits_10_16_opaque(),
-            channel_bit_17: channel.bit_17_opaque(),
-            channel_bits_18_31: channel.bits_18_31_opaque(),
-            i2c_bits_0_1: i2c.bits_0_1_opaque(),
-            i2c_bits_18_25: i2c.bits_18_25_opaque(),
-            init_low: init.bits_0_11_opaque(),
-            init_bit_31: init.bit_31_opaque(),
-        }
-    }
     pub fn radio_phy_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         &mut self.radio_phy
     }

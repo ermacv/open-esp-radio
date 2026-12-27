@@ -140,23 +140,26 @@ impl EntropyRegisters {
     }
 }
 
-/// The generator's state as its owner reads it.
+/// The generator's state as its owner reads it: the first condition of a working source that
+/// does not hold, in the order they are read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct EntropyStatus {
-    /// The generator's clock runs and its reset is released.
-    pub clocked: bool,
-    /// Sampling and the output conditioner are on.
-    pub sampling: bool,
-    /// Health tests run on a selected noise source.
-    pub health_tested: bool,
+pub enum EntropyStatus {
+    /// Its owner stopped it, its clock is closed or its reset is held.
+    Unclocked,
+    /// Sampling or the output conditioner is off.
+    NotSampling,
+    /// No health test runs on a selected noise source.
+    Untested,
     /// A startup or continuous health test failed.
-    pub health_error: bool,
+    Failed,
+    /// Every condition of a working source holds.
+    Healthy,
 }
 
 impl EntropyStatus {
     /// Every condition of a working source holds.
     pub const fn is_healthy(self) -> bool {
-        self.clocked && self.sampling && self.health_tested && !self.health_error
+        matches!(self, Self::Healthy)
     }
 }
 
@@ -343,23 +346,23 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
     /// (`rng_ll_enable`: clocks, reset, sampling and health-test configuration).
     pub fn status(&self) -> EntropyStatus {
         if matches!(self.state, State::Stopped) {
-            return EntropyStatus {
-                clocked: false,
-                sampling: false,
-                health_tested: false,
-                health_error: true,
-            };
+            return EntropyStatus::Unclocked;
         }
         let clock = self.registers.generator.clock.read_rng_ctrl();
         let conf = self.registers.trng.read_conf();
         let debug = self.registers.trng.read_debug_conf();
-        EntropyStatus {
-            clocked: clock.lp_rng_clk_en() == ClockGate::Enabled
-                && clock.lp_rng_rst_en() == Reset::Released,
-            sampling: conf.sample_enable() && conf.noise_crc_en() && conf.random_output_mode(),
-            health_tested: debug.health_test_bypass() == HealthTestBypass::NotBypassed
-                && conf.noise_source_sel().get() != 0,
-            health_error: self.failed(),
+        if clock.lp_rng_clk_en() != ClockGate::Enabled || clock.lp_rng_rst_en() != Reset::Released {
+            EntropyStatus::Unclocked
+        } else if !(conf.sample_enable() && conf.noise_crc_en() && conf.random_output_mode()) {
+            EntropyStatus::NotSampling
+        } else if debug.health_test_bypass() != HealthTestBypass::NotBypassed
+            || conf.noise_source_sel().get() == 0
+        {
+            EntropyStatus::Untested
+        } else if self.failed() {
+            EntropyStatus::Failed
+        } else {
+            EntropyStatus::Healthy
         }
     }
 }

@@ -391,7 +391,7 @@ fn channel_14_then_6_leaves_the_application_s_maximum_on_6() {
     assert_eq!(caps, [Some(QuarterDbm::new(0x30)), None]);
     // Rate 0's target, 0x50 quarter dBm in the production profile: on 14
     // under the cap 0x30, on 6 the application's own.
-    let [first, ..] = oer_soc_espressif_esp32s31_hal::types::TxPowerEntry::every();
+    let [first, ..] = oer_ip_espressif_wifi_mac_block::TxPowerEntry::every();
     let at = |cap: Option<QuarterDbm>| {
         let ceiling = cap.unwrap_or(QuarterDbm::new(i8::MAX));
         profile.pair(first, ceiling).primary.get()

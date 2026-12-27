@@ -8,15 +8,9 @@
 /// operation of the MAC's unit takes the unit's own names, which its crate
 /// `oer_ip_espressif_wifi_mac_block` gives.
 pub use crate::radio::ieee80211::registers::{
-    AccessPointTsf, AccessPointTsfInstant, MacInterface, MacPowerInterruptCause,
-    MacPowerInterruptObservation, MacPowerInterruptSnapshot, SlowClockPeriod, StaTbttInterval,
-    StaTbttLead, StaTbttLeads, StaTbttSchedule, StationTsf, StationTsfInstant,
-};
-
-/// The entries of the Wi-Fi MAC's power table, which the PHY gives a power
-/// each.
-pub use oer_ip_espressif_wifi_mac_block::{
-    TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
+    AccessPointTsf, AccessPointTsfInstant, MacPowerInterruptCause, MacPowerInterruptObservation,
+    MacPowerInterruptSnapshot, SlowClockPeriod, StaTbttInterval, StaTbttLead, StaTbttLeads,
+    StaTbttSchedule, StationTsf, StationTsfInstant,
 };
 
 /// The generated names the HAL's public functions and fields take, under
