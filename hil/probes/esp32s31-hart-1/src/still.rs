@@ -388,6 +388,33 @@ impl Looks {
         }
         said.wrong_bits |= bits;
         said.wrong += u32::from(bits != 0);
+        if bits != 0 && said.moves == 0 {
+            // When it began and ended, how often it came back, in which blocks, and the first.
+            let [span, runs, first, blocks, place, second] = &mut said.trail;
+            if span[1] + 1 != said.looks {
+                runs[0] += 1;
+            }
+            if span[0] == 0 {
+                span[0] = said.looks;
+                runs[1] = self.block;
+                let mut kept = 0;
+                for (index, word) in P[DATA..DATA + 32].iter().enumerate() {
+                    let (read, due) = (word.load(Relaxed), data(self.block * 32 + index as u32));
+                    if read != due {
+                        if kept == 0 {
+                            *first = [read, due];
+                            place[0] = index as u32;
+                        } else if kept == 1 {
+                            *second = [read, due];
+                        }
+                        kept += 1;
+                    }
+                }
+                place[1] = kept;
+            }
+            span[1] = said.looks;
+            blocks[usize::from(self.block >= 32)] |= 1 << (self.block % 32);
+        }
         bits == 0
     }
 

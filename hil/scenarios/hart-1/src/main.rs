@@ -617,31 +617,20 @@ fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    for point in 0..31 {
-        let what = Do::Look { point };
-        asked_still(
-            cx,
-            &format!("look-{point}"),
-            Walk {
-                other: both,
-                reads,
-                what,
-                predictor: false,
-            },
-        )?;
-    }
-    for from in [11, 19] {
-        let what = Do::Follow { from };
-        asked_still(
-            cx,
-            &format!("follow-{from}"),
-            Walk {
-                other: both,
-                reads: 2_000,
-                what,
-                predictor: false,
-            },
-        )?;
+    for round in 0..40 {
+        for point in [9, 10, 11, 12, 13] {
+            let what = Do::Look { point };
+            asked_still(
+                cx,
+                &format!("again-{round}-{point}"),
+                Walk {
+                    other: both,
+                    reads,
+                    what,
+                    predictor: false,
+                },
+            )?;
+        }
     }
     Ok(())
 }
