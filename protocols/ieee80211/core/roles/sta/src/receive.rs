@@ -13,7 +13,6 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::EtherType;
 use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, RxMetadata};
 use oer_protocols_ieee80211_core_upper_mac::receive::{AdmittedData, Integrity, RxDropReason};
@@ -136,7 +135,7 @@ pub(crate) fn eapol<'f>(
     }))
 }
 
-/// Record `management`, received at `now`, in `scan`; with `network`, a
+/// Record `management` in `scan`; with `network`, a
 /// BSS the table does not hold yet enters it only when it names that SSID
 /// ([`ScanTable::observe_network`]).
 ///
@@ -145,22 +144,19 @@ pub(crate) fn eapol<'f>(
 /// recorded without one.
 pub fn observe_scan<const N: usize>(
     scan: &mut ScanTable<'_, N>,
-    now: Instant,
     management: Management<'_>,
     meta: &impl RxMetadata,
     network: Option<&[u8]>,
 ) -> ScanObservation {
     let common = meta.common();
     let rssi = match common.rssi_dbm {
-        RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => {
-            Some(rssi.get())
-        }
+        RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => Some(rssi),
         RxEvidence::Unavailable => None,
     };
-    let channel = common.channel.number();
+    let channel = common.channel;
     match network {
-        Some(ssid) => scan.observe_network(management.frame(), channel, rssi, Some(now), ssid),
-        None => scan.observe_management(management.frame(), channel, rssi, Some(now)),
+        Some(ssid) => scan.observe_network(management.frame(), channel, rssi, ssid),
+        None => scan.observe_management(management.frame(), channel, rssi),
     }
 }
 
@@ -181,9 +177,7 @@ pub(crate) fn scan_heard(
         },
         addressing,
         rssi: match meta.common().rssi_dbm {
-            RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => {
-                Some(rssi.get())
-            }
+            RxEvidence::HardwareObserved(rssi) | RxEvidence::ProtocolValidated(rssi) => Some(rssi),
             RxEvidence::Unavailable => None,
         },
     }

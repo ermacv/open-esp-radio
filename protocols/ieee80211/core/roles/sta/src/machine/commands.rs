@@ -157,7 +157,7 @@ pub enum BackgroundScanEnd {
 pub enum StaCommandOutcome {
     Connected {
         bssid: Bssid,
-        channel: u8,
+        channel: oer_protocols_ieee80211_wire::channel::Channel,
         /// The PHY mode the station associated in.
         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
     },

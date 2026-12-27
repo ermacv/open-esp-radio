@@ -434,6 +434,7 @@ impl EventSink<StaEvent> for Losses {
             StaEvent::RsnInputDropped(_) => self.rsn += 1,
             StaEvent::ScanBssObserved(outcome) => self.scan = Some(outcome),
             StaEvent::ConnectStep { step, channel, .. } => {
+                let channel = channel.map(Channel::number);
                 if self.steps.last() != Some(&(step, channel)) {
                     self.steps.push((step, channel));
                 }
@@ -1859,7 +1860,7 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
                             .unwrap()
                     )
                     .unwrap(),
-                    channel: 6,
+                    channel: channel(6).channel(),
                     phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                 }),
             ]
@@ -2064,7 +2065,7 @@ fn a_connect_reports_each_step_and_what_its_scan_heard() {
                     own: true,
                     frame: crate::events::ScanFrame::Beacon,
                     addressing: crate::events::Addressing::Overheard,
-                    rssi: Some(-40),
+                    rssi: Some(Dbm::new(-40)),
                 }
             ))
         );
@@ -2479,7 +2480,7 @@ fn scan_without_a_ds_element_uses_the_received_channel_configuration() {
             .observations()
             .find(|observation| observation.record.bssid.get() == Eui48::new(other_bssid))
             .unwrap();
-        assert_eq!(observation.channel, received_channel);
+        assert_eq!(observation.channel, channel(received_channel).channel());
     }
     installed(|mint| {
         let mut world = World::new(mint, 3);
@@ -2821,7 +2822,7 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                                 .unwrap()
                         )
                         .unwrap(),
-                        channel: 6,
+                        channel: channel(6).channel(),
                         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT,
                     }),
                 ]
@@ -4939,6 +4940,7 @@ fn ht_access_point(operation_width: Option<ChannelWidth>) -> ScanRecord {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        crate::scan::tests::INTERVAL,
     );
     if let Some(width) = operation_width {
         let channel = Channel::ghz2_4(13, width).unwrap();

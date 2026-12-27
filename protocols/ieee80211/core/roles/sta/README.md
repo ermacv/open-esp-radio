@@ -55,10 +55,8 @@ probe response the scan table took (`ScanBssObserved`), a connect's step
 frame the scan heard (`ScanHeard`), values of
 `events::StaEvent`. A refusal a call returns, such as an EAPOL frame's
 `StaRxError` or a preparation refusal the service passes to `returned`, is
-its caller's to count and is no event. The scan result keeps its typed
-completeness (`ScanSummary::completeness`: `Complete`, or `Truncated` when a
-new BSS found the table full); how many frames or BSSs a scan heard are
-events only.
+its caller's to count and is no event. How many frames or BSSs a scan heard, and
+that a new BSS found the table full (`ScanOutcome::Dropped`), are events only.
 
 Operation deadlines use checked monotonic arithmetic. Authentication,
 Association and handshake overflow end Connect with `DeadlineOverflow`.
@@ -87,8 +85,9 @@ MFPC under management protection, MFPR where the policy takes SAE alone, the H2E
 SAE, the group management cipher where the access point names it), whose
 RSN element and RSNXE `oer-protocols-ieee80211-wire` encodes (`station::SelectedRsn::rsn`).
 The scan table keeps each observation's signal level (`None` when the
-receiver reported none, ranked below every known level) and reception time
-beside its decoded `ScanRecord` (`scan::BssObservation`). A connect's scan
+receiver reported none, ranked below every known level) and its primary channel, with its band,
+beside its decoded `ScanRecord` (`scan::BssObservation`). A frame whose DS Parameter Set names no
+channel of the band where it was heard, or whose beacon interval is zero, is of no BSS. A connect's scan
 admits a BSS into its table (16 records) only when it names the profile's
 SSID, so other networks heard on earlier channels never crowd out its own;
 a held record is updated by any frame of its BSSID. A background scan

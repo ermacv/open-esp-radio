@@ -1,11 +1,11 @@
 use super::{Management, Received, classify, observe_scan};
 use crate::scan::ScanObservation;
 use crate::scan::tests::empty;
-use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{Channel, ChannelWidth, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
 use oer_protocols_ieee80211_wire::fuzz::{FULL, QUICK, inputs};
+use oer_protocols_ieee80211_wire::power::Dbm;
 use std::vec::Vec;
 
 const BSSID: [u8; 6] = [2, 2, 3, 4, 5, 6];
@@ -37,15 +37,16 @@ fn data() -> Vec<u8> {
     frame
 }
 
+/// The 2.4 GHz channel `number`, 20 MHz wide.
+fn on(number: u8) -> Channel {
+    Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap()
+}
+
 fn on_channel(number: u8, rssi: RxEvidence<i8>) -> RxMeta {
-    let mut meta = RxMeta::unavailable(Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap());
+    let mut meta = RxMeta::unavailable(on(number));
     meta.rssi_dbm = match rssi {
-        RxEvidence::HardwareObserved(rssi) => {
-            RxEvidence::HardwareObserved(oer_protocols_ieee80211_wire::power::Dbm::new(rssi))
-        }
-        RxEvidence::ProtocolValidated(rssi) => {
-            RxEvidence::ProtocolValidated(oer_protocols_ieee80211_wire::power::Dbm::new(rssi))
-        }
+        RxEvidence::HardwareObserved(rssi) => RxEvidence::HardwareObserved(Dbm::new(rssi)),
+        RxEvidence::ProtocolValidated(rssi) => RxEvidence::ProtocolValidated(Dbm::new(rssi)),
         RxEvidence::Unavailable => RxEvidence::Unavailable,
     };
     meta
@@ -103,39 +104,38 @@ fn classify_refuses_control_and_short_frames() {
 fn observe_scan_takes_the_configured_channel_without_a_ds_element() {
     let mut scan = empty::<2>();
     let beacon = management(8, &[]);
-    let now = Instant::from_micros(7_000);
     let meta = on_channel(6, RxEvidence::HardwareObserved(-40));
     assert_eq!(
-        observe_scan(&mut scan, now, classified_management(&beacon), &meta, None),
-        ScanObservation::Inserted { index: 0 }
+        observe_scan(&mut scan, classified_management(&beacon), &meta, None),
+        ScanObservation::Inserted
     );
     let record = scan.records().next().unwrap();
     assert_eq!(record.ds_channel, None);
-    assert_eq!(scan.observations().next().unwrap().channel, 6);
-    assert_eq!(scan.observations().next().unwrap().rssi, Some(-40));
-    assert_eq!(scan.observations().next().unwrap().received_at, Some(now));
+    assert_eq!(scan.observations().next().unwrap().channel, on(6));
+    assert_eq!(
+        scan.observations().next().unwrap().rssi,
+        Some(Dbm::new(-40))
+    );
     assert_eq!(record.ssid_bytes(), b"test");
 
     // With a DS Parameter Set the element names the channel.
     let mut scan = empty::<2>();
     let beacon = management(8, &[3, 1, 11]);
-    let _ = observe_scan(&mut scan, now, classified_management(&beacon), &meta, None);
-    assert_eq!(scan.observations().next().unwrap().channel, 11);
+    let _ = observe_scan(&mut scan, classified_management(&beacon), &meta, None);
+    assert_eq!(scan.observations().next().unwrap().channel, on(11));
 }
 
 #[test]
 fn observe_scan_records_an_unavailable_signal_as_none() {
     let beacon = management(8, &[]);
-    let now = Instant::from_micros(1);
     for (rssi, recorded) in [
         (RxEvidence::Unavailable, None),
-        (RxEvidence::HardwareObserved(-55), Some(-55)),
-        (RxEvidence::ProtocolValidated(-61), Some(-61)),
+        (RxEvidence::HardwareObserved(-55), Some(Dbm::new(-55))),
+        (RxEvidence::ProtocolValidated(-61), Some(Dbm::new(-61))),
     ] {
         let mut scan = empty::<1>();
         let _ = observe_scan(
             &mut scan,
-            now,
             classified_management(&beacon),
             &on_channel(1, rssi),
             None,
@@ -152,14 +152,13 @@ fn observe_scan_ignores_management_that_is_no_beacon_or_probe_response() {
     assert_eq!(
         observe_scan(
             &mut scan,
-            Instant::from_micros(1),
             classified_management(&authentication),
             &on_channel(1, RxEvidence::HardwareObserved(-40)),
             None,
         ),
         ScanObservation::Ignored
     );
-    assert_eq!(scan.summary().records, 0);
+    assert_eq!(scan.records().count(), 0);
 }
 
 fn classify_and_observe_never_panic(count: usize) {
@@ -182,7 +181,7 @@ fn classify_and_observe_never_panic(count: usize) {
             Ok(Received::Management(management)) => {
                 let _ = (management.subtype(), management.header().body());
                 assert_eq!(management.frame(), frame);
-                let _ = observe_scan(&mut scan, Instant::from_micros(1), management, &meta, None);
+                let _ = observe_scan(&mut scan, management, &meta, None);
             }
             Ok(Received::Data(header)) => assert!(header.control().is_data()),
             Err(reason) => assert_eq!(reason, RxDropReason::Header),

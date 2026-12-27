@@ -1,15 +1,16 @@
-use super::{ScanCompleteness, ScanObservation, ScanRoom, ScanTable};
-use oer_portable_time_values::Instant;
+use super::{ScanObservation, ScanRoom, ScanTable};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
-    channel::{Channel, ChannelWidth},
+    channel::{Band, Channel, ChannelWidth},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
+    power::Dbm,
     scan::{
         EXTENDED_RATES_CAPACITY, HE_CAPABILITY_IE_CAPACITY, HE_OPERATION_IE_CAPACITY,
         RSN_IE_CAPACITY, RSNXE_CAPACITY, ScanFrame, ScanRecord, ScanRecordError, WMM_IE_CAPACITY,
         he_default_packet_extension_duration, he_extended_range_single_user_disabled,
         parse_management,
     },
+    tsf::{BeaconInterval, TimeUnits},
 };
 
 /// An empty table of `N` networks.
@@ -22,6 +23,14 @@ fn channel(number: u8, width: ChannelWidth) -> Channel {
     Channel::ghz2_4(number, width).unwrap()
 }
 
+/// The same at 20 MHz.
+fn twenty(number: u8) -> Channel {
+    channel(number, ChannelWidth::Mhz20)
+}
+
+/// The interval of the tests' beacons.
+pub(crate) const INTERVAL: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap();
+
 /// Whether a network of this name is in the table.
 fn holds<const N: usize>(table: &ScanTable<'_, N>, ssid: &[u8]) -> bool {
     let mut heard = table.observations();
@@ -32,14 +41,15 @@ fn holds<const N: usize>(table: &ScanTable<'_, N>, ssid: &[u8]) -> bool {
 fn a_zero_bssid_cannot_enter_the_scan_table() {
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
-    assert!(parse_management(&frame).is_none());
+    assert!(parse_management(&frame, Band::Ghz2_4).is_none());
     let mut table = empty::<1>();
     assert_eq!(
-        table.observe_management(&frame, 1, Some(-40), None),
+        table.observe_management(&frame, twenty(1), Some(Dbm::new(-40))),
         ScanObservation::Ignored
     );
-    assert_eq!(table.summary().records, 0);
+    assert_eq!(table.records().count(), 0);
 }
 
 #[test]
@@ -47,14 +57,15 @@ fn vacant_scan_slots_never_appear_as_observations() {
     let mut table = empty::<2>();
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     assert_eq!(table.records().count(), 0);
-    for index in 0..2 {
-        frame[21] = index as u8 + 1;
+    for last in 1..=2 {
+        frame[21] = last;
         assert_eq!(
-            table.observe_management(&frame, 6, Some(-40), None),
-            ScanObservation::Inserted { index }
+            table.observe_management(&frame, twenty(6), Some(Dbm::new(-40))),
+            ScanObservation::Inserted
         );
     }
     assert_eq!(table.records().count(), 2);
@@ -63,8 +74,8 @@ fn vacant_scan_slots_never_appear_as_observations() {
     assert_eq!(table.records().count(), 0);
     assert!(!holds(&table, b"test"));
     assert_eq!(
-        table.observe_management(&frame, 6, Some(-40), None),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_management(&frame, twenty(6), Some(Dbm::new(-40))),
+        ScanObservation::Inserted
     );
     assert_eq!(table.records().count(), 1);
     assert_eq!(
@@ -78,6 +89,7 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
     let beacon = |bssid: u8, ssid: &[u8]| {
         let mut frame = std::vec![0_u8; 36];
         frame[0] = 0x80;
+        frame[32] = 100;
         frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, bssid]);
         frame.extend_from_slice(&[0, ssid.len() as u8]);
         frame.extend_from_slice(ssid);
@@ -87,28 +99,33 @@ fn a_connects_scan_keeps_its_table_for_its_network_however_crowded_the_air() {
     // Other networks heard first do not take the table's cells.
     for bssid in 1..=4 {
         assert_eq!(
-            table.observe_network(&beacon(bssid, b"other"), 1, Some(-30), None, b"lab"),
+            table.observe_network(
+                &beacon(bssid, b"other"),
+                twenty(1),
+                Some(Dbm::new(-30)),
+                b"lab"
+            ),
             ScanObservation::Ignored
         );
     }
     assert_eq!(
-        table.observe_network(&beacon(9, b"lab"), 13, Some(-60), None, b"lab"),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_network(&beacon(9, b"lab"), twenty(13), Some(Dbm::new(-60)), b"lab"),
+        ScanObservation::Inserted
     );
     // A held BSS is updated by its hidden beacon, keeping the SSID it had.
     assert_eq!(
-        table.observe_network(&beacon(9, b""), 13, Some(-58), None, b"lab"),
-        ScanObservation::Updated { index: 0 }
+        table.observe_network(&beacon(9, b""), twenty(13), Some(Dbm::new(-58)), b"lab"),
+        ScanObservation::Updated
     );
     assert!(holds(&table, b"lab"));
-    assert_eq!(table.summary().completeness, ScanCompleteness::Complete);
     // Without the network, the same air fills the table and loses it.
     let mut crowded = empty::<2>();
     for bssid in 1..=4 {
-        let _ = crowded.observe_management(&beacon(bssid, b"other"), 1, Some(-30), None);
+        let _ =
+            crowded.observe_management(&beacon(bssid, b"other"), twenty(1), Some(Dbm::new(-30)));
     }
     assert_eq!(
-        crowded.observe_management(&beacon(9, b"lab"), 13, Some(-60), None),
+        crowded.observe_management(&beacon(9, b"lab"), twenty(13), Some(Dbm::new(-60))),
         ScanObservation::Dropped
     );
     assert!(!holds(&crowded, b"lab"));
@@ -121,23 +138,24 @@ fn a_network_heard_again_keeps_its_position_whatever_cell_it_is_in() {
     let beacon = |bssid: u8, interval: u8| {
         let mut frame = std::vec![0_u8; 36];
         frame[0] = 0x80;
+        frame[32] = 100;
         frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, bssid]);
         frame[32] = interval;
         frame.extend_from_slice(&[0, 1, b'0' + bssid]);
         frame
     };
     let mut table = empty::<2>();
-    for (index, bssid) in [1, 2].into_iter().enumerate() {
-        let heard = table.observe_management(&beacon(bssid, 0), 1, None, None);
-        assert_eq!(heard, ScanObservation::Inserted { index });
+    for bssid in [1, 2] {
+        let heard = table.observe_management(&beacon(bssid, 100), twenty(1), None);
+        assert_eq!(heard, ScanObservation::Inserted);
     }
-    let mut last = [0, 0];
+    let mut last = [100, 100];
     for (interval, bssid) in (1..).zip([1, 1, 2, 1, 3, 2, 2, 3, 1]) {
-        let heard = table.observe_management(&beacon(bssid, interval), 1, None, None);
+        let heard = table.observe_management(&beacon(bssid, interval), twenty(1), None);
         match usize::from(bssid - 1) {
             2 => assert_eq!(heard, ScanObservation::Dropped),
             index => {
-                assert_eq!(heard, ScanObservation::Updated { index });
+                assert_eq!(heard, ScanObservation::Updated);
                 last[index] = interval;
             }
         }
@@ -149,9 +167,7 @@ fn a_network_heard_again_keeps_its_position_whatever_cell_it_is_in() {
             (
                 Eui48::new([2, 0, 0, 0, 0, bssid]),
                 std::vec![b'0' + bssid],
-                oer_protocols_ieee80211_wire::tsf::TimeUnits::new(
-                    last[usize::from(bssid) - 1].into(),
-                ),
+                BeaconInterval::new(TimeUnits::new(last[usize::from(bssid) - 1].into())).unwrap(),
             )
         });
         assert!(kept.eq(expected), "after {interval}");
@@ -159,69 +175,18 @@ fn a_network_heard_again_keeps_its_position_whatever_cell_it_is_in() {
 }
 
 #[test]
-fn get_returns_the_record_an_observation_names() {
-    let mut table = empty::<2>();
-    let mut frame = [0_u8; 42];
-    frame[0] = 0x80;
-    frame[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
-    frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
-    assert!(table.get(0).is_none());
-    let ScanObservation::Inserted { index } = table.observe_management(&frame, 6, Some(-40), None)
-    else {
-        panic!("the first observation is inserted");
-    };
-    frame[21] = 2;
-    let ScanObservation::Inserted { index: second } =
-        table.observe_management(&frame, 6, Some(-50), None)
-    else {
-        panic!("a second BSSID is inserted");
-    };
-    assert_eq!(
-        table.get(index).unwrap().bssid.get(),
-        Eui48::new([2, 0, 0, 0, 0, 1])
-    );
-    assert_eq!(table.observations().nth(second).unwrap().rssi, Some(-50));
-    assert!(table.get(2).is_none());
-    assert!(table.get(usize::MAX).is_none());
-    table.clear();
-    assert!(table.get(index).is_none());
-}
-
-#[test]
 fn a_group_bssid_cannot_enter_the_scan_table() {
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[16..22].copy_from_slice(&[3, 2, 3, 4, 5, 6]);
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
-    assert!(parse_management(&frame).is_none());
+    assert!(parse_management(&frame, Band::Ghz2_4).is_none());
     frame[16] = 2;
     assert_eq!(
-        parse_management(&frame).unwrap().bssid.get(),
+        parse_management(&frame, Band::Ghz2_4).unwrap().bssid.get(),
         Eui48::new([2, 2, 3, 4, 5, 6])
     );
-}
-
-#[test]
-fn a_record_keeps_the_time_of_its_latest_observation() {
-    let mut table = empty::<1>();
-    let mut frame = [0_u8; 42];
-    frame[0] = 0x80;
-    frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
-    frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
-    table.observe_management(&frame, 1, Some(-70), Some(Instant::from_micros(1_000)));
-    assert_eq!(
-        table.observations().next().unwrap().received_at,
-        Some(Instant::from_micros(1_000))
-    );
-    table.observe_management(&frame, 1, Some(-60), Some(Instant::from_micros(2_500)));
-    assert_eq!(
-        table.observations().next().unwrap().received_at,
-        Some(Instant::from_micros(2_500))
-    );
-    // The record's TSF comes from the latest frame, so does its reception
-    // time, even when the receiver has none for it.
-    table.observe_management(&frame, 1, Some(-60), None);
-    assert_eq!(table.observations().next().unwrap().received_at, None);
 }
 
 #[test]
@@ -257,6 +222,7 @@ fn extracts_ersu_argument_from_complete_he_operation_ie() {
 fn parses_beacon_into_owned_bounded_record() {
     let mut frame = [0_u8; 64];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     frame[24..32].copy_from_slice(&0x0123_4567_89ab_cdef_u64.to_le_bytes());
     frame[32..34].copy_from_slice(&100_u16.to_le_bytes());
@@ -264,7 +230,7 @@ fn parses_beacon_into_owned_bounded_record() {
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     frame[42..45].copy_from_slice(&[3, 1, 11]);
     frame[45..47].copy_from_slice(&[48, 0]);
-    let record = parse_management(&frame[..47]).unwrap();
+    let record = parse_management(&frame[..47], Band::Ghz2_4).unwrap();
     assert_eq!(record.ssid_bytes(), b"test");
     assert_eq!(
         record.bssid,
@@ -274,12 +240,8 @@ fn parses_beacon_into_owned_bounded_record() {
         )
         .unwrap()
     );
-    assert_eq!(record.ds_channel, Some(11));
-    assert_eq!(record.timestamp.as_micros(), 0x0123_4567_89ab_cdef);
-    assert_eq!(
-        record.beacon_interval,
-        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100)
-    );
+    assert_eq!(record.ds_channel, Some(Ok(twenty(11))));
+    assert_eq!(record.beacon_interval, INTERVAL);
     assert!(record.privacy());
     assert!(record.rsn());
 }
@@ -295,14 +257,10 @@ fn ht_control_beacon() -> std::vec::Vec<u8> {
 
 #[test]
 fn a_beacon_with_ht_control_parses_its_fixed_fields_after_it() {
-    let plain = parse_management(&rich_frame(8)).unwrap();
-    let record = parse_management(&ht_control_beacon()).unwrap();
+    let plain = parse_management(&rich_frame(8), Band::Ghz2_4).unwrap();
+    let record = parse_management(&ht_control_beacon(), Band::Ghz2_4).unwrap();
     assert_eq!(record.ssid_bytes(), b"test");
-    assert_eq!(
-        record.beacon_interval,
-        oer_protocols_ieee80211_wire::tsf::TimeUnits::new(100)
-    );
-    assert_eq!(record.timestamp.as_micros(), 0x0123_4567_89ab_cdef);
+    assert_eq!(record.beacon_interval, INTERVAL);
     assert_eq!(
         record.capability_info,
         oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([0x11, 0x00])
@@ -319,19 +277,20 @@ fn a_beacon_whose_ht_control_leaves_no_fixed_fields_is_ignored() {
     // The header with its HT Control field and eleven of the twelve fixed
     // bytes.
     frame.truncate(24 + 4 + 11);
-    assert!(parse_management(&frame).is_none());
+    assert!(parse_management(&frame, Band::Ghz2_4).is_none());
 }
 
 #[test]
 fn a_management_frame_of_another_protocol_version_is_ignored() {
     let mut frame = rich_frame(8);
     frame[0] |= 0x01;
-    assert!(parse_management(&frame).is_none());
+    assert!(parse_management(&frame, Band::Ghz2_4).is_none());
 }
 
 fn erp_beacon(information: &[u8]) -> std::vec::Vec<u8> {
     let mut frame = std::vec![0_u8; 40];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     frame[36..40].copy_from_slice(&[0, 2, b'a', b'p']);
     for information in information {
@@ -442,8 +401,8 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
     // A sound frame: Use Protection clear.
     let sound = erp_beacon(&[0x00]);
     assert!(matches!(
-        table.observe_management(&sound, 6, Some(-50), None),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_management(&sound, twenty(6), Some(Dbm::new(-50))),
+        ScanObservation::Inserted
     ));
     assert_eq!(erp(&table), ErpProtection::NONE);
     // The same BSS, the same signal, an element whose Length runs past the
@@ -452,8 +411,8 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
     let mut damaged = erp_beacon(&[0x00]);
     damaged.extend_from_slice(&[221, 9, 0]);
     assert_eq!(
-        table.observe_management(&damaged, 6, Some(-50), None),
-        ScanObservation::Updated { index: 0 }
+        table.observe_management(&damaged, twenty(6), Some(Dbm::new(-50))),
+        ScanObservation::Updated
     );
     let kept = table.observations().next().unwrap();
     assert!(
@@ -471,13 +430,13 @@ fn a_damaged_frame_keeps_the_record_but_fails_its_erp_closed_until_a_sound_one()
     );
     // Repeating the damaged frame changes nothing.
     assert_eq!(
-        table.observe_management(&damaged, 6, Some(-50), None),
-        ScanObservation::Duplicate { index: 0 }
+        table.observe_management(&damaged, twenty(6), Some(Dbm::new(-50))),
+        ScanObservation::Duplicate
     );
     // The next sound frame lifts the requirement again.
     assert_eq!(
-        table.observe_management(&sound, 6, Some(-50), None),
-        ScanObservation::Updated { index: 0 }
+        table.observe_management(&sound, twenty(6), Some(Dbm::new(-50))),
+        ScanObservation::Updated
     );
     assert_eq!(erp(&table), ErpProtection::NONE);
 }
@@ -487,8 +446,8 @@ fn the_scan_table_keeps_the_stations_erp_decision() {
     let mut table = empty::<1>();
     let frame = erp_beacon(&[0, 0, 0, 0, 0, 0x02]);
     assert!(matches!(
-        table.observe_management(&frame, 6, None, None),
-        ScanObservation::Inserted { .. }
+        table.observe_management(&frame, twenty(6), None),
+        ScanObservation::Inserted
     ));
     assert_eq!(
         table.observations().next().unwrap().erp,
@@ -508,6 +467,7 @@ fn ht40_geometry_requires_matching_capability_and_operation() {
                 .unwrap(),
         )
         .unwrap(),
+        INTERVAL,
     );
     let mut capability = [0; HT_CAPABILITY_IE_LEN];
     capability[0..4].copy_from_slice(&[45, 26, 0x02, 0]);
@@ -541,6 +501,7 @@ fn ht_short_guard_intervals_are_read_from_capability_info() {
                 .unwrap(),
         )
         .unwrap(),
+        INTERVAL,
     );
     let mut capability = [0; HT_CAPABILITY_IE_LEN];
     capability[0..4].copy_from_slice(&[45, 26, 1 << 5, 0]);
@@ -559,24 +520,30 @@ fn table_deduplicates_by_bssid_and_retains_latest_record() {
     let mut table = empty::<1>();
     let mut frame = [0_u8; 42];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     assert_eq!(
-        table.observe_management(&frame, 1, Some(-70), None),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_management(&frame, twenty(1), Some(Dbm::new(-70))),
+        ScanObservation::Inserted
     );
     assert_eq!(
-        table.observe_management(&frame, 1, Some(-30), None),
-        ScanObservation::Updated { index: 0 }
+        table.observe_management(&frame, twenty(1), Some(Dbm::new(-30))),
+        ScanObservation::Updated
     );
-    assert_eq!(table.observations().next().unwrap().rssi, Some(-30));
     assert_eq!(
-        table.observe_management(&frame, 1, Some(-60), None),
-        ScanObservation::Updated { index: 0 }
+        table.observations().next().unwrap().rssi,
+        Some(Dbm::new(-30))
     );
-    assert_eq!(table.observations().next().unwrap().rssi, Some(-60));
-    assert_eq!(table.summary().records, 1);
-    assert_eq!(table.summary().completeness, ScanCompleteness::Complete);
+    assert_eq!(
+        table.observe_management(&frame, twenty(1), Some(Dbm::new(-60))),
+        ScanObservation::Updated
+    );
+    assert_eq!(
+        table.observations().next().unwrap().rssi,
+        Some(Dbm::new(-60))
+    );
+    assert_eq!(table.records().count(), 1);
 }
 
 #[test]
@@ -584,6 +551,7 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
     let mut table = empty::<1>();
     let mut frame = [0_u8; 69];
     frame[0] = 0x80;
+    frame[32] = 100;
     frame[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     frame[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     frame[42..45].copy_from_slice(&[3, 1, 11]);
@@ -592,8 +560,8 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
     ]);
 
     assert_eq!(
-        table.observe_management(&frame, 11, Some(-30), None),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_management(&frame, twenty(11), Some(Dbm::new(-30))),
+        ScanObservation::Inserted
     );
     assert_eq!(
         table
@@ -608,8 +576,8 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
 
     frame[49] = 0;
     assert_eq!(
-        table.observe_management(&frame, 11, Some(-60), None),
-        ScanObservation::Updated { index: 0 }
+        table.observe_management(&frame, twenty(11), Some(Dbm::new(-60))),
+        ScanObservation::Updated
     );
     assert_eq!(
         table
@@ -621,7 +589,10 @@ fn weaker_latest_beacon_replaces_stale_ht_protection() {
             & 0x03,
         0
     );
-    assert_eq!(table.observations().next().unwrap().rssi, Some(-60));
+    assert_eq!(
+        table.observations().next().unwrap().rssi,
+        Some(Dbm::new(-60))
+    );
 }
 
 #[test]
@@ -629,32 +600,71 @@ fn latest_hidden_beacon_preserves_probe_response_ssid() {
     let mut table = empty::<1>();
     let mut probe = [0_u8; 42];
     probe[0] = 0x50;
+    probe[32] = 100;
     probe[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     probe[36..42].copy_from_slice(&[0, 4, b't', b'e', b's', b't']);
     assert_eq!(
-        table.observe_management(&probe, 1, Some(-40), None),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_management(&probe, twenty(1), Some(Dbm::new(-40))),
+        ScanObservation::Inserted
     );
 
     let mut beacon = [0_u8; 38];
     beacon[0] = 0x80;
+    beacon[32] = 100;
     beacon[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     beacon[36..38].copy_from_slice(&[0, 0]);
     assert_eq!(
-        table.observe_management(&beacon, 1, Some(-55), None),
-        ScanObservation::Updated { index: 0 }
+        table.observe_management(&beacon, twenty(1), Some(Dbm::new(-55))),
+        ScanObservation::Updated
     );
     assert_eq!(table.records().next().unwrap().ssid_bytes(), b"test");
-    assert_eq!(table.observations().next().unwrap().rssi, Some(-55));
+    assert_eq!(
+        table.observations().next().unwrap().rssi,
+        Some(Dbm::new(-55))
+    );
 
     // A network that names itself anew has the new name.
     let mut renamed = probe;
     renamed[38..42].copy_from_slice(b"next");
     assert_eq!(
-        table.observe_management(&renamed, 1, Some(-55), None),
-        ScanObservation::Updated { index: 0 }
+        table.observe_management(&renamed, twenty(1), Some(Dbm::new(-55))),
+        ScanObservation::Updated
     );
     assert_eq!(table.records().next().unwrap().ssid_bytes(), b"next");
+}
+
+/// A BSS is on the primary channel that its frame names in the band where it was heard, and on the
+/// receiver's where it names none, whatever width that has. One that names no channel of the band is
+/// nowhere, and a beacon interval of zero is no BSS's.
+#[test]
+fn a_bss_is_on_a_channel_of_the_band_where_it_was_heard() {
+    let named = |number: Option<u8>| {
+        let mut frame = erp_beacon(&[]);
+        if let Some(number) = number {
+            frame.extend_from_slice(&[3, 1, number]);
+        }
+        frame
+    };
+    let wide = Channel::ghz5(36, ChannelWidth::Mhz40Above).unwrap();
+    let ghz5 = |number| Channel::ghz5(number, ChannelWidth::Mhz20).unwrap();
+    for (names, heard_on, is_on) in [
+        (None, twenty(6), Some(twenty(6))),
+        (Some(7), twenty(6), Some(twenty(7))),
+        (None, wide, Some(ghz5(36))),
+        (Some(40), wide, Some(ghz5(40))),
+        (Some(15), twenty(6), None),
+        (Some(0), twenty(6), None),
+        (Some(6), wide, None),
+    ] {
+        let mut table = empty::<1>();
+        let heard = table.observe_management(&named(names), heard_on, None);
+        assert_eq!(heard == ScanObservation::Inserted, is_on.is_some());
+        let on = table.observations().next().map(|heard| heard.channel);
+        assert_eq!(on, is_on, "{names:?} on {heard_on:?}");
+    }
+    let mut none = named(None);
+    none[32] = 0;
+    assert!(ScanFrame::parse(&none).is_none());
 }
 
 /// A beacon (or, with `subtype` 5, a probe response) carrying every element
@@ -696,11 +706,13 @@ fn rich_frame(subtype: u8) -> std::vec::Vec<u8> {
 fn scan_seeds() -> std::vec::Vec<std::vec::Vec<u8>> {
     let mut beacon = std::vec![0_u8; 47];
     beacon[0] = 0x80;
+    beacon[32] = 100;
     beacon[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     beacon[34] = 0x10;
     beacon[36..47].copy_from_slice(&[0, 4, b't', b'e', b's', b't', 3, 1, 11, 48, 0]);
     let mut hidden = std::vec![0_u8; 38];
     hidden[0] = 0x80;
+    hidden[32] = 100;
     hidden[16..22].copy_from_slice(&[2, 2, 3, 4, 5, 6]);
     std::vec![
         rich_frame(8),
@@ -744,7 +756,7 @@ fn parse_management_never_panics(count: usize) {
     let seeds = scan_seeds();
     let seeds: std::vec::Vec<&[u8]> = seeds.iter().map(std::vec::Vec::as_slice).collect();
     oer_protocols_ieee80211_wire::fuzz::inputs(&seeds, count, 320, |frame| {
-        if let Some(record) = parse_management(frame) {
+        if let Some(record) = parse_management(frame, Band::Ghz2_4) {
             read_record(&record);
         }
     });
@@ -770,10 +782,8 @@ fn observe_management_never_panics(count: usize) {
     oer_protocols_ieee80211_wire::fuzz::inputs(&seeds, count, 320, |frame| {
         rssi = rssi.wrapping_sub(7);
         // Every seventh frame has no signal level.
-        let level = (rssi % 7 != 0).then_some(rssi);
-        if table.observe_management(frame, 1, level, Some(Instant::from_micros(1)))
-            != ScanObservation::Ignored
-        {
+        let level = (rssi % 7 != 0).then_some(Dbm::new(rssi));
+        if table.observe_management(frame, twenty(1), level) != ScanObservation::Ignored {
             observed += 1;
         }
         if observed.is_multiple_of(64) {
@@ -821,11 +831,11 @@ fn he_operation_readers_never_panic_on_received_bytes_full() {
 
 #[test]
 fn a_rich_frame_keeps_every_retained_element() {
-    let record = parse_management(&rich_frame(8)).unwrap();
+    let record = parse_management(&rich_frame(8), Band::Ghz2_4).unwrap();
     assert!(
         record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Complete
     );
-    assert_eq!(record.ds_channel, Some(6));
+    assert_eq!(record.ds_channel, Some(Ok(twenty(6))));
     assert_eq!(record.supported_rates_bytes().len(), 8);
     assert_eq!(
         record.extended_supported_rates_bytes(),
@@ -873,7 +883,7 @@ fn an_oversized_element_marks_the_record_truncated_and_keeps_the_stored_one() {
     // A 30-byte RSNXE exceeds its 16-byte capacity.
     frame.extend_from_slice(&[244, 28]);
     frame.extend_from_slice(&[0; 28]);
-    let record = parse_management(&frame).unwrap();
+    let record = parse_management(&frame, Band::Ghz2_4).unwrap();
     assert!(
         record.information_elements == oer_protocols_ieee80211_wire::scan::ElementList::Truncated
     );
@@ -929,6 +939,7 @@ fn a_setter_refuses_a_value_longer_than_its_buffer_and_keeps_the_record() {
                 .unwrap(),
         )
         .unwrap(),
+        INTERVAL,
     );
     for (set, get, capacity) in setters {
         let mut record = empty;
@@ -959,17 +970,15 @@ fn a_full_table_drops_a_new_bss_and_keeps_its_records() {
     let mut table = empty::<1>();
     let mut frame = rich_frame(8);
     assert_eq!(
-        table.observe_management(&frame, 1, Some(-40), None),
-        ScanObservation::Inserted { index: 0 }
+        table.observe_management(&frame, twenty(1), Some(Dbm::new(-40))),
+        ScanObservation::Inserted
     );
     frame[21] = 7;
     assert_eq!(
-        table.observe_management(&frame, 1, Some(-40), None),
+        table.observe_management(&frame, twenty(1), Some(Dbm::new(-40))),
         ScanObservation::Dropped
     );
-    assert_eq!(table.summary().records, 1);
-    assert_eq!(table.summary().completeness, ScanCompleteness::Truncated);
+    assert_eq!(table.records().count(), 1);
     assert_eq!(table.records().count(), 1);
     table.clear();
-    assert_eq!(table.summary().completeness, ScanCompleteness::Complete);
 }

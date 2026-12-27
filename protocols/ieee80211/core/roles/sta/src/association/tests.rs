@@ -54,6 +54,7 @@ mod associated_peer {
                     .unwrap(),
             )
             .unwrap(),
+            crate::scan::tests::INTERVAL,
         );
         access_point
             .set_supported_rates(&[0x82, 0x84, 0x8b, 0x96])
@@ -321,6 +322,7 @@ mod associated_peer {
                     .unwrap(),
             )
             .unwrap(),
+            crate::scan::tests::INTERVAL,
         );
         access_point.capability_info =
             oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([

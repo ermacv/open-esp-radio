@@ -127,6 +127,16 @@ impl Channel {
                 && other.width() == ChannelWidth::Mhz20)
     }
 
+    /// The primary channel alone, 20 MHz wide: where a BSS sends its beacons.
+    #[must_use]
+    pub const fn primary(self) -> Self {
+        match Self::new(self.band(), self.number(), ChannelWidth::Mhz20) {
+            Ok(primary) => primary,
+            // Each number of the table has its 20 MHz entry.
+            Err(_) => self,
+        }
+    }
+
     pub const fn width(self) -> ChannelWidth {
         self.0.entry().width
     }
