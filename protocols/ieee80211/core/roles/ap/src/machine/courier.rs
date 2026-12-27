@@ -5,6 +5,7 @@
 //! What is out says what is on its way: the machine keeps no second record of it.
 
 use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -57,6 +58,118 @@ pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: us
     /// The place in which the key of its group crosses.
     pub key: EmptyBssKeyRoom,
     pub clients: [ClientPermits<T>; CLIENTS],
+}
+
+impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIENTS> {
+    /// Give the blocks back to the port, which lent them: [`AccessPointReturns::next_return`] has the commands.
+    pub fn returns(self) -> AccessPointReturns<T, K, CLIENTS> {
+        let Self {
+            tickets:
+                BssTickets {
+                    frames: [one, two, three, four],
+                    start,
+                    protection,
+                    switch,
+                    stop,
+                },
+            blocks: [first, second, third, fourth],
+            bss,
+            key,
+            clients,
+        } = self;
+        AccessPointReturns {
+            frames: [
+                Returning::Here(one, first),
+                Returning::Here(two, second),
+                Returning::Here(three, third),
+                Returning::Here(four, fourth),
+            ],
+            start,
+            protection,
+            switch,
+            stop,
+            bss,
+            key,
+            clients,
+        }
+    }
+}
+
+/// Where a block is that goes back to the port.
+enum Returning<T: AccessPointTypes> {
+    Here(FrameTicket<BssTicket<T>>, T::Block),
+    Out,
+    Back(FrameTicket<BssTicket<T>>),
+}
+
+/// The permits of an access point whose blocks are on their way to the port.
+pub struct AccessPointReturns<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+    frames: [Returning<T>; GIVEN_FRAMES],
+    start: Ticket<bss_kind::Start, T>,
+    protection: Ticket<bss_kind::Protection, T>,
+    switch: Ticket<bss_kind::Switch, T>,
+    stop: Ticket<bss_kind::Stop, T>,
+    bss: EmptyBssRoom<K>,
+    key: EmptyBssKeyRoom,
+    clients: [ClientPermits<T>; CLIENTS],
+}
+
+/// What the return of one block comes to.
+pub enum BlockReturned<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+    /// Another is on its way yet.
+    Yet(AccessPointReturns<T, K, CLIENTS>),
+    /// The port has them all.
+    All(AccessPointLeft<T, K, CLIENTS>),
+}
+
+/// What an access point leaves whose blocks the port has again: every ticket of its lanes, for their
+/// reunion, and the places of what crossed.
+pub struct AccessPointLeft<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+    pub tickets: BssTickets<BssTicket<T>>,
+    pub bss: EmptyBssRoom<K>,
+    pub key: EmptyBssKeyRoom,
+    pub clients: [ClientPermits<T>; CLIENTS],
+}
+
+impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointReturns<T, K, CLIENTS> {
+    /// The command that gives the next block back.
+    pub fn next_return(&mut self) -> Option<BssCommand<BssTicket<T>, T::Block, K, CLIENTS>> {
+        self.frames
+            .iter_mut()
+            .find_map(|frame| match core::mem::replace(frame, Returning::Out) {
+                Returning::Here(ticket, block) => Some(BssCommand::Return(ticket, block)),
+                other @ (Returning::Out | Returning::Back(_)) => {
+                    *frame = other;
+                    None
+                }
+            })
+    }
+
+    /// The port has the block of the command that ended with `ticket`.
+    pub fn returned(mut self, ticket: FrameTicket<BssTicket<T>>) -> BlockReturned<T, K, CLIENTS> {
+        let at = ticket.at();
+        *at.slot(&mut self.frames) = Returning::Back(ticket);
+        match self.frames {
+            [
+                Returning::Back(one),
+                Returning::Back(two),
+                Returning::Back(three),
+                Returning::Back(four),
+            ] => BlockReturned::All(AccessPointLeft {
+                tickets: BssTickets {
+                    frames: [one, two, three, four],
+                    start: self.start,
+                    protection: self.protection,
+                    switch: self.switch,
+                    stop: self.stop,
+                },
+                bss: self.bss,
+                key: self.key,
+                clients: self.clients,
+            }),
+            frames => BlockReturned::Yet(Self { frames, ..self }),
+        }
+    }
 }
 
 /// Which frame is on its way.
@@ -440,13 +553,13 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         ticket: Ticket<bss_kind::Start, T>,
         starts: Starts<K>,
         key: Option<EmptyBssKeyRoom>,
-    ) -> Option<Result<(), NotStarted>> {
+    ) -> Option<Result<Instant, NotStarted>> {
         let has = self.permits_mut()?;
         if let Some(room) = key {
             let _: Option<()> = has.bss_key.back(room);
         }
         let starts = match starts {
-            Starts::Started => Ok(()),
+            Starts::Started(zero) => Ok(zero),
             Starts::Refused(why, room) => {
                 let _: Option<()> = has.facts.back(room);
                 Err(why)

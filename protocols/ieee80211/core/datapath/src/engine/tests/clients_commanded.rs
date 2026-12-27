@@ -36,6 +36,7 @@ pub(super) enum End {
     Protected(Done),
     Switches(Switches),
     Stopped,
+    Returned(usize),
     Linked(u8, Done),
     Released(u8, Done),
     Unlinked(u8),
@@ -164,11 +165,12 @@ pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> 
                 around.port.block_unused(block);
                 End::Frame(at.get(), end)
             }
-            BssEndWord::Started(Starts::Started, _) => End::Started(None),
+            BssEndWord::Started(Starts::Started(_), _) => End::Started(None),
             BssEndWord::Started(Starts::Refused(why, _), _) => End::Started(Some(why)),
             BssEndWord::Protected(done) => End::Protected(done),
             BssEndWord::Switches(switches) => End::Switches(switches),
             BssEndWord::Stopped(_) => End::Stopped,
+            BssEndWord::Returned(at) => End::Returned(at.get()),
         });
     }
     ends
@@ -187,6 +189,27 @@ fn sent(around: &Beside<'_>) -> Vec<u8> {
         .flat_map(|went| went.frames.iter())
         .map(|mpdu| *mpdu.last().unwrap())
         .collect()
+}
+
+/// Each block of an access point's frames is the port's again at once, whether the data flows or not, and its
+/// ticket is told.
+#[test]
+fn the_blocks_go_back_to_the_port_that_lent_them() {
+    for flows in [true, false] {
+        on_clients(|engine, mut around| {
+            if !flows {
+                let _ = stop_data!(engine, &mut around.turn());
+            }
+            let free = around.port.buffers_free();
+            let BssTickets { frames, .. } = tickets();
+            for ticket in frames {
+                let block = around.port.lend_block().unwrap();
+                let _ = engine.bss(BssCommand::Return(ticket, block), &mut around.turn());
+            }
+            assert_eq!(around.port.buffers_free(), free);
+            assert_eq!(ends(engine, &mut around), [0, 1, 2, 3].map(End::Returned));
+        });
+    }
 }
 
 /// The facts of a protected BSS.

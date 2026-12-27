@@ -134,6 +134,7 @@ impl Level for Scripted<'_, '_, '_, '_> {
         Stands {
             on: self.on.is_some(),
             linked: self.linked,
+            serves: false,
             opened: Some(self.opened),
         }
     }

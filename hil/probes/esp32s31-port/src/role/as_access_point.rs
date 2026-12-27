@@ -192,7 +192,7 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
                 on.ends.words.bss_key = Crossing::Home(room);
             }
             match starts {
-                Starts::Started => Ok(owed),
+                Starts::Started(_) => Ok(owed),
                 Starts::Refused(why, room) => {
                     on.ends.words.bss = Crossing::Home(room);
                     Err(match why {
@@ -203,7 +203,11 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
             }
         }
         Some(
-            BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Switches(..) | BssEnd::Stopped(..),
+            BssEnd::Frame(..)
+            | BssEnd::Protected(..)
+            | BssEnd::Switches(..)
+            | BssEnd::Stopped(..)
+            | BssEnd::Returned(..),
         )
         | None => Err(Refusal::StepFailed),
     }
@@ -285,7 +289,8 @@ pub(crate) fn leaves(end: AccessPointEnd<(), Caps, CLIENTS>, words: &mut Crossin
             BssEnd::Stopped(_, None)
             | BssEnd::Frame(..)
             | BssEnd::Protected(..)
-            | BssEnd::Switches(..),
+            | BssEnd::Switches(..)
+            | BssEnd::Returned(..),
         )
         | AccessPointEnd::Client(_)
         | AccessPointEnd::Query(_) => {}

@@ -25,10 +25,11 @@ use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, M
 use oer_protocols_ieee80211_core_installation::keeper::{
     NotStarted, RadioCommand, RadioEnded, RadioTickets,
 };
-use oer_protocols_ieee80211_core_installation::mover::Move;
-use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
+use oer_protocols_ieee80211_core_installation::mover::{Move, Window};
 use oer_protocols_radio_contracts_installation::PoolPath;
 
+pub mod access_point;
+pub mod both;
 pub mod permission;
 mod radio;
 pub mod retry;
@@ -61,8 +62,10 @@ pub enum On {
 pub enum Wants<C> {
     /// It is to run, on this channel first; nothing of a run before is out.
     Run(C),
-    /// What it does is enough for now, or something of theirs is out.
-    Waits,
+    /// What it does is enough for now.
+    Enough,
+    /// Something of theirs is out, whose end is waited for first.
+    Out,
     /// Nobody needs it, and nothing of theirs is out.
     Nothing,
     /// The same of roles that ended their run and gave every block back.
@@ -74,6 +77,13 @@ pub enum Wants<C> {
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
 pub struct BlocksHome(());
+
+impl BlocksHome {
+    /// Of a station and an access point, each with its own.
+    pub(crate) const fn of_both(_station: Self, _access_point: Self) -> Self {
+        Self(())
+    }
+}
 
 /// One step of the roles.
 #[doc(hidden)]
@@ -116,6 +126,8 @@ pub trait Roles<'id>: Sealed {
     where
         Self: 'a;
     type Completion;
+    /// What their machines say to the diagnostics.
+    type Event: Copy;
     /// What their lanes' tickets and memory go back as, once the installation is released.
     type Permits;
 
@@ -129,7 +141,7 @@ pub trait Roles<'id>: Sealed {
     #[doc(hidden)]
     fn goes_down(&mut self);
     #[doc(hidden)]
-    fn ended(&mut self, now: Instant, ended: Self::Ended, events: &mut impl EventSink<StaEvent>);
+    fn ended(&mut self, now: Instant, ended: Self::Ended, events: &mut impl EventSink<Self::Event>);
     /// Take what the arbiter decided; a move of the radio is given back as the radio is asked for it,
     /// `None` when it is not to be asked.
     #[doc(hidden)]
@@ -137,7 +149,8 @@ pub trait Roles<'id>: Sealed {
         &mut self,
         now: Instant,
         action: ArbiterAction<'id, Self::Channel, Self::ArbiterPath>,
-        events: &mut impl EventSink<StaEvent>,
+        arbiter: &mut Arbiter<'id, Self::Channel, Self::ArbiterPath>,
+        events: &mut impl EventSink<Self::Event>,
     ) -> Arbitrated<PortChannel<Self::Channel>>;
     #[doc(hidden)]
     fn receive<E: Aes128Engine, R: RandomSource>(
@@ -145,7 +158,7 @@ pub trait Roles<'id>: Sealed {
         now: Instant,
         unit: Self::Unit<'_>,
         lent: Lent<'_, E, R>,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<Self::Event>,
     ) -> Result<(), Self::Dropped<E::Stop>>;
     #[doc(hidden)]
     fn computed<R: RandomSource>(
@@ -153,11 +166,11 @@ pub trait Roles<'id>: Sealed {
         now: Instant,
         completion: Self::Completion,
         random: &mut R,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<Self::Event>,
     );
     /// Act on the deadlines that are over.
     #[doc(hidden)]
-    fn due(&mut self, now: Instant, events: &mut impl EventSink<StaEvent>);
+    fn due(&mut self, now: Instant, events: &mut impl EventSink<Self::Event>);
     #[doc(hidden)]
     fn deadline(&self) -> Option<Instant>;
     #[doc(hidden)]
@@ -179,7 +192,7 @@ pub trait Roles<'id>: Sealed {
         on: On,
         arbiter: &mut Arbiter<'id, Self::Channel, Self::ArbiterPath>,
         lent: Lent<'_, E, R>,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<Self::Event>,
     ) -> Step<Self::Order, Self::Told, Self::Operation<'_>>;
     /// Those of a run that is over begin anew, for the next one.
     #[doc(hidden)]
@@ -195,6 +208,18 @@ pub trait Roles<'id>: Sealed {
 
 /// A channel as the port is tuned to it.
 pub type PortChannel<C> = SupportedChannel<<C as InstanceChannel>::Caps>;
+
+/// The move of the port to `to`, from `from` on, where it stays.
+fn stays<C: InstanceChannel>(to: C, from: Instant) -> Move<PortChannel<C>> {
+    Move::Home {
+        to: to.supported(),
+        window: Window {
+            not_before: from,
+            // Nobody waits for it at a time of its own.
+            not_after: Instant::from_micros(u64::MAX),
+        },
+    }
+}
 
 /// Whether the controller goes on.
 #[doc(hidden)]
@@ -347,7 +372,7 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         &mut self,
         now: Instant,
         ended: R::Ended,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<R::Event>,
     ) {
         self.roles.ended(now, ended, events);
     }
@@ -371,7 +396,7 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         now: Instant,
         unit: R::Unit<'_>,
         lent: Lent<'_, E, N>,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<R::Event>,
     ) -> Result<(), R::Dropped<E::Stop>> {
         self.roles.receive(now, unit, lent, events)
     }
@@ -382,13 +407,13 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         now: Instant,
         completion: R::Completion,
         random: &mut N,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<R::Event>,
     ) {
         self.roles.computed(now, completion, random, events);
     }
 
     /// Act on the deadlines that are over at `now`.
-    pub fn due(&mut self, now: Instant, events: &mut impl EventSink<StaEvent>) {
+    pub fn due(&mut self, now: Instant, events: &mut impl EventSink<R::Event>) {
         self.roles.due(now, events);
     }
 
@@ -405,7 +430,7 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         &mut self,
         now: Instant,
         lent: Lent<'_, E, N>,
-        events: &mut impl EventSink<StaEvent>,
+        events: &mut impl EventSink<R::Event>,
     ) -> Option<Action<'_, 'id, R, T>> {
         // What the arbiter owes goes first: a role's step may wait for it.
         let decided = match core::mem::replace(&mut self.decided, Decided::Nothing) {
@@ -413,14 +438,16 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
             Decided::Nothing => self.arbiter.poll_action(now),
         };
         if let Some(action) = decided {
-            return Some(match self.roles.arbitrated(now, action, events) {
-                Arbitrated::Taken => Action::Again,
-                Arbitrated::Moves(order) => match self.radio.moves(order) {
-                    Some(command) => Action::Radio(command),
-                    None => self.not_begun(),
+            return Some(
+                match self.roles.arbitrated(now, action, self.arbiter, events) {
+                    Arbitrated::Taken => Action::Again,
+                    Arbitrated::Moves(order) => match self.radio.moves(order) {
+                        Some(command) => Action::Radio(command),
+                        None => self.not_begun(),
+                    },
+                    Arbitrated::StaysHere => self.not_begun(),
                 },
-                Arbitrated::StaysHere => self.not_begun(),
-            });
+            );
         }
         if let Life::Lives = self.life {
             self.roles.begins_anew();
@@ -475,7 +502,9 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
                 self.radio.halt()
             }
             (Wants::Gone(blocks), Life::ShutsDown(_)) => self.radio.release(blocks),
-            (Wants::Run(_) | Wants::Waits | Wants::Nothing | Wants::Gone(_), _) => None,
+            (Wants::Run(_) | Wants::Enough | Wants::Out | Wants::Nothing | Wants::Gone(_), _) => {
+                None
+            }
         }
     }
 

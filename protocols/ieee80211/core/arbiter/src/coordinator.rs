@@ -386,8 +386,9 @@ pub struct ChannelCoordinator<C> {
     policy: ApFollowPolicy,
     upstream: Upstream<C>,
     access_point: AccessPoint<C>,
-    /// The access point should run: the composition wants it, the search of a
-    /// lost upstream may have stopped it.
+    /// The access point should run: its owner wants it, the search of a
+    /// lost upstream may have stopped it. One that stopped by itself is wanted
+    /// again by its owner's word alone.
     wanted: bool,
     /// When the access point last announced a move to where the station
     /// joins.
@@ -438,11 +439,55 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
         self.last_follow = Some(now);
     }
 
-    /// The composition wants the access point to run: on the upstream's
-    /// channel once the station is connected.
-    pub fn want_access_point(&mut self) -> Option<CoordinatorAction<C>> {
+    /// Its owner wants the access point to run: on the upstream's channel beside a connected station,
+    /// and on `own` without one ([`Self::goes_home`]). One that gave way goes back to where it ran.
+    pub fn want_access_point(&mut self, own: C) -> Option<CoordinatorAction<C>> {
         self.wanted = true;
+        if let AccessPoint::Stopped(home @ Home::None) | AccessPoint::Stopping(home @ Home::None) =
+            &mut self.access_point
+        {
+            *home = Home::Kept(own);
+        }
         self.start_if_wanted()
+    }
+
+    /// The station has no link at `now` and asks for no channel: a wanted access point that does not run
+    /// goes to its own.
+    pub(super) fn goes_home(&mut self, now: Instant) -> Option<CoordinatorAction<C>> {
+        match self.upstream {
+            Upstream::None => self.station_without_link(now),
+            Upstream::Connected(_)
+            | Upstream::Leaving { .. }
+            | Upstream::Goes { .. }
+            | Upstream::Searching { .. } => None,
+        }
+    }
+
+    /// Its owner wants the access point no more: it stops, and nothing starts it or moves the port for
+    /// it.
+    pub fn unwant_access_point(&mut self) -> Option<CoordinatorAction<C>> {
+        self.wanted = false;
+        match &mut self.access_point {
+            AccessPoint::Stopped(home) | AccessPoint::Stopping(home) => {
+                *home = Home::None;
+                None
+            }
+            AccessPoint::Starting(_) | AccessPoint::Running(_) => {
+                self.access_point = AccessPoint::Stopping(Home::None);
+                Some(CoordinatorAction::StopAccessPoint)
+            }
+        }
+    }
+
+    /// Whether the port is to move for the access point's own way back.
+    pub(super) const fn is_awaited(&self) -> bool {
+        matches!(
+            (&self.access_point, &self.upstream),
+            (
+                AccessPoint::Stopped(Home::Awaits(..)) | AccessPoint::Stopping(Home::Awaits(..)),
+                Upstream::None | Upstream::Connected(_) | Upstream::Searching { .. }
+            )
+        )
     }
 
     /// The station connected to the upstream on `channel`.
@@ -498,6 +543,7 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
     pub fn access_point_stopped(&mut self) -> Option<CoordinatorAction<C>> {
         let was = core::mem::replace(&mut self.access_point, AccessPoint::Stopped(Home::None));
         let AccessPoint::Stopping(home) = was else {
+            self.wanted = false;
             // It goes with the upstream's switch, which it was to announce, all the same.
             return self.upstream_goes();
         };

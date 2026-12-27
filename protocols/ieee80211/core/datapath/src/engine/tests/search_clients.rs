@@ -291,6 +291,7 @@ impl World<'_, '_> {
                         self.reached.push(Fact::WithoutALink);
                     }
                 }
+                BssEndWord::Returned(_) => self.problems.push("C1 nobody gave a block back"),
                 BssEndWord::Stopped(_) => {
                     let state = self.around.port.state().access_point;
                     let keys = state.pairwise.iter().any(Option::is_some);
