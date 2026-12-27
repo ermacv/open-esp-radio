@@ -180,7 +180,9 @@ hart that is recorded runs, from either hart.
 
 The brownout detector is the IP block `oer-soc-espressif-esp32s31-ip-lp-ana-block`: the
 split makes its device (`BrownoutDetector`) for the bootstrap, whose binding
-lends it to the chip's brownout driver.
+lends it to the chip's brownout driver. The program gets it running (`Hardware::brownout`,
+`BrownoutOn`): its start compares the control words with the driver's and writes them anew only
+where they differ, and the driver switches it off and on.
 `boot::AnalogBus` is the bootstrap's analog bus, off: the master, its
 command memory and the master's clock (`boot::AnalogMasterClock`).
 `AnalogBus::on` switches the clock on and lends the master as
@@ -193,8 +195,8 @@ devices, which the bootstrap lends to the CPU clock's and the PSRAM's
 drivers) is no user of the bus. The clock and reset of the flash's controllers, of the
 PSRAM's and of the caches go with each of them. The brownout's threshold field is the detector's IP block's
 (`THRESHOLD`); its level is the bootstrap profile's const. Order and timeout
-live in `oer-soc-espressif-esp32s31-drivers-brownout`; the chip's waits,
-thresholds and actions live in `oer-soc-espressif-esp32s31-bootstrap`.
+live in `oer-soc-espressif-esp32s31-drivers-brownout`, with mode 0's settings, which both stages
+read; the chip's waits and threshold live in `oer-soc-espressif-esp32s31-bootstrap`.
 
 `boot::RadioPower` holds the PMU's radio words and puts the radio's power at its
 power-on value at every start: the RF circuits off (`PMU.RF_PWC`), the baseband's

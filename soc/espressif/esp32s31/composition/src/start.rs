@@ -34,6 +34,8 @@
 use oer_ip_espressif_systimer_access_order::{AlarmPart, LatchStuck};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Right, pinned};
+use oer_protocols_host_link_line::early_line;
+use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -301,6 +303,16 @@ impl Chip {
             .cores
             .leave_lock_ups_to_the_watchdog()
             .map_err(|_| StartFault::Named(name!("cores-not-free"; 32)))?;
+        // It runs since the bootstrap, which wrote the same words.
+        if brownout::taken(&mut hardware.brownout) == brownout::Found::Differs {
+            exception::tell(
+                &mut early::Booting::of(&mut hardware),
+                &early_line!(
+                    Error,
+                    "the brownout detector stood otherwise, and is set up anew"
+                ),
+            );
+        }
         // What the next start is told of this hart, by the loader's word already; what is
         // relied on is written here.
         hart1.monitor_clock.open();

@@ -130,7 +130,7 @@ pub fn tells_the_first_line(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The lines with values that the device said behind the first `before`.
-fn said_since<'c>(
+pub fn said_since<'c>(
     cx: &'c mut Cx<'_>,
     before: usize,
 ) -> Result<impl Iterator<Item = &'c SaidLine>, Failure> {

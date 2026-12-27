@@ -13,11 +13,13 @@ oer_protocols_host_link_wire::messages! {
     endpoint AskStart = "last-boot/start" => Started;
     endpoint LeaveUsb = "last-boot/leave-usb" => Leaving;
     endpoint AskConsole = "last-boot/console" => Console;
+    endpoint AskBrownout = "last-boot/brownout" => Brownout;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
     topic Leaving = "last-boot/leaving-usb";
     topic Console = "last-boot/console-is";
+    topic Brownout = "last-boot/brownout-is";
 }
 
 /// End the program.
@@ -141,6 +143,31 @@ pub enum Found {
     SetUp,
 }
 
+/// Ask what the program did with the brownout detector as it started: it read it, switched it off
+/// and on again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskBrownout;
+
+/// What the detector's control words were, read back each time.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Brownout {
+    /// As the start left the program.
+    pub started: Detector,
+    /// Behind the switch-off.
+    pub off: Detector,
+    /// Switched on again.
+    pub on: Detector,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Detector {
+    /// Armed, with every word as the bootstrap writes it.
+    On,
+    /// Its event is disarmed, and nothing of the chip is acted on.
+    Off,
+    Neither,
+}
+
 oer_protocols_host_link_device::service! {
     /// The requests of the last-boot service.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -149,5 +176,6 @@ oer_protocols_host_link_device::service! {
         AskStart(AskStart) => command ask_start,
         LeaveUsb(LeaveUsb) => command leave_usb,
         AskConsole(AskConsole) => command ask_console,
+        AskBrownout(AskBrownout) => command ask_brownout,
     }
 }

@@ -7,8 +7,8 @@ use core::convert::Infallible;
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskConsole, AskStart, CAUSES, End, Ending, FAULT, Failure, LOAD_ANSWERED,
-    LeaveUsb, Leaving, REFUSED, Request, SayWell, Started, Way,
+    self as service, AskBrownout, AskConsole, AskStart, CAUSES, End, Ending, FAULT, Failure,
+    LOAD_ANSWERED, LeaveUsb, Leaving, REFUSED, Request, SayWell, Started, Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -17,6 +17,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _, counted_at};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::brownout::{self, BrownoutDetector, BrownoutOn};
 use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
@@ -126,6 +127,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         alarm,
         trap,
     } = irq;
+    let brownout = switched(chip.brownout);
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
@@ -148,6 +150,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         leave,
         well: hart.well(),
         started,
+        brownout,
         console: service::Console {
             on: 0,
             found: service::Found::AsWanted,
@@ -180,6 +183,26 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         lines.irq0,
         (Root::new(host), Root::new(end)),
     )
+}
+
+/// The brownout detector as the start gave it, off, and on again, as it stays.
+fn switched(running: BrownoutOn) -> service::Brownout {
+    let read = |detector: &BrownoutDetector| {
+        if detector.found(brownout::SETTINGS) == brownout::Found::AsWanted {
+            service::Detector::On
+        } else if detector.mode0() == brownout::OFF && !detector.armed() {
+            service::Detector::Off
+        } else {
+            service::Detector::Neither
+        }
+    };
+    let mut running = running;
+    let started = read(running.detector());
+    let detector = brownout::off(running);
+    let off = read(&detector);
+    let mut running = brownout::on(detector);
+    let on = read(running.detector());
+    service::Brownout { started, off, on }
 }
 
 /// What the console's future serves the host with.
@@ -330,6 +353,7 @@ struct Asking {
     leave: WakingSpscSender<'static, Leave, 1, Notify, Notify>,
     well: Well,
     started: Started,
+    brownout: service::Brownout,
     console: service::Console,
 }
 
@@ -353,6 +377,10 @@ impl service::Commander for Asking {
 
     async fn ask_console(&mut self, _: AskConsole) -> service::Console {
         self.console
+    }
+
+    async fn ask_brownout(&mut self, _: AskBrownout) -> service::Brownout {
+        self.brownout
     }
 
     async fn say_well(&mut self, _: SayWell) -> service::Well {

@@ -409,10 +409,7 @@ impl Root {
             memspi2_psram_mmu,
             memspi3_psram,
             iomux_mspi_psram_pins,
-            // The brownout detector, which the bootstrap set up in mode 0
-            // (`drivers/brownout`): it watches the supply and resets the chip by
-            // itself. The runtime has no owner of it.
-            lp_ana_brownout: _,
+            lp_ana_brownout,
         } = boot;
         let SocPeripherals {
             // The access paths' filters, which the bootstrap opened.
@@ -507,6 +504,12 @@ impl Root {
                 )),
                 rights: self.rights,
                 table: self.table,
+                // Running since the bootstrap set it up (`drivers/brownout`).
+                brownout: oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutOn::handed_over(
+                    oer_soc_espressif_esp32s31_ip_lp_ana_block::BrownoutDetector::new(
+                        lp_ana_brownout,
+                    ),
+                ),
                 aes: crate::peripherals::aes::AesParts::new(aes),
                 crypto_clocks: crate::peripherals::crypto_clocks::CryptoClocks::new(
                     crypto_clock.crypto_clock,

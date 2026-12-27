@@ -19,6 +19,10 @@
 //! Like the vendor's, it reads nothing back. A threshold that does not end
 //! is the bus's fault, before the event is armed.
 //!
+//! The program that the bootstrap starts takes the detector running ([`taken`]), and may switch it
+//! off ([`off`]) and on again ([`on`]). None of the three touches the threshold: the bootstrap
+//! writes it once, and in a running program the analog bus it lies behind is the PHY's.
+//!
 //! SOURCE: ESP-IDF 4d59230d `esp_brownout_init`
 //! (`components/esp_hw_support/power_supply/brownout.c`), run at startup
 //! by `init_brownout` (`components/esp_system/startup_funcs.c`), in the
@@ -32,17 +36,80 @@ extern crate std;
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::{Fault, Master, routed_field, write_field};
 pub use oer_soc_espressif_esp32s31_ip_lp_ana_block::{
-    BrownoutDetector, FlashAction, Level, Mode0Settings, ResetAction, ResetLevel, RfAction,
-    THRESHOLD,
+    BrownoutDetector, BrownoutOn, FlashAction, Found, Level, Mode0Settings, ResetAction,
+    ResetLevel, RfAction, THRESHOLD,
 };
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
 mod tests;
 
-/// The policy: mode 0's configuration, the threshold's level and its
+/// Mode 0 as the application has it, in both stages: a system reset in hardware, with the flash
+/// suspended and the RF circuits off.
+///
+/// SOURCE: ESP-IDF 4d59230d `brownout.c` (`esp_brownout_init`, without
+/// `CONFIG_ESP_BROWNOUT_USE_INTR`), `brownout_hal.c`, `esp32s31/brownout_ll.h`: waits 2 and
+/// 0x3ff.
+pub const SETTINGS: Mode0Settings = Mode0Settings {
+    interrupt_wait: U32::constant::<2>(),
+    reset_wait: U32::constant::<0x3ff>(),
+    flash: FlashAction::FlashSuspended,
+    rf: RfAction::RfPoweredDown,
+    reset: ResetAction::Reset,
+    reset_level: ResetLevel::System,
+};
+
+/// Mode 0 of a detector that is off: it does nothing to the chip.
+///
+/// SOURCE: ESP-IDF 4d59230d `brownout.c`, `esp_brownout_disable`: `brownout_hal_config` of a
+/// configuration whose every member is zero.
+pub const OFF: Mode0Settings = Mode0Settings {
+    flash: FlashAction::FlashLeftOn,
+    rf: RfAction::RfLeftOn,
+    reset: ResetAction::NoReset,
+    ..SETTINGS
+};
+
+/// Take the detector over as the bootstrap left it: with the control words of [`SETTINGS`] it
+/// writes nothing. Otherwise it writes them all, the event's enable last.
+///
+/// The threshold is not compared. The bootstrap wrote it once, over the analog bus, which is the
+/// PHY's from here on, and nothing else in either stage writes it.
+pub fn taken<P: Placement>(running: &mut BrownoutOn<P>) -> Found {
+    let detector = running.detector();
+    let found = detector.found(SETTINGS);
+    if found == Found::Differs {
+        detector.configure_mode0(SETTINGS);
+        detector.enable_event();
+    }
+    found
+}
+
+/// Switch the detector off: from here on a supply that sinks resets nothing.
+///
+/// In the order of the vendor's `esp_brownout_disable`, which its deep sleep alone calls, without
+/// its write of level 0 to the threshold: that lies behind the PHY's bus, and a detector whose
+/// event and reset are off acts by no level.
+///
+/// SOURCE: ESP-IDF 4d59230d `brownout.c`, `brownout_hal.c`.
+pub fn off<P: Placement>(running: BrownoutOn<P>) -> BrownoutDetector<P> {
+    let mut detector = running.into_detector();
+    detector.configure_mode0(OFF);
+    detector.disable_event();
+    detector
+}
+
+/// Switch the detector on again, by the threshold that the bootstrap wrote.
+pub fn on<P: Placement>(mut detector: BrownoutDetector<P>) -> BrownoutOn<P> {
+    detector.configure_mode0(SETTINGS);
+    detector.enable_event();
+    BrownoutOn::handed_over(detector)
+}
+
+/// The bootstrap's policy: mode 0's configuration, the threshold's level and its
 /// write's wait.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Profile {

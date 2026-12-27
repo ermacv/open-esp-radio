@@ -15,6 +15,7 @@ oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-protocols-host-link-line = { path = "../../../../protocols/host-link/line" }
 oer-soc-espressif-esp32s31-drivers-aes = { path = "../drivers/aes" }
+oer-soc-espressif-esp32s31-drivers-brownout = { path = "../drivers/brownout" }
 oer-ip-espressif-ecc-driver = { path = "../../../../ip/espressif/ecc/driver" }
 embassy-futures = "0.1.2"
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }

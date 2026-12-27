@@ -4,9 +4,8 @@
 //! end before the event is armed, and the boot's deadline.
 
 use oer_portable_machine_mmio::Block;
-use oer_portable_machine_model::{Direction, Entry, JournalLog, Unmarked};
+use oer_portable_machine_model::{Access, Direction, Entry, JournalLog, Unmarked};
 use oer_portable_time_values::Duration;
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::{Address, Host},
@@ -31,14 +30,7 @@ const ANSWERED: u8 = 0b1010_0101;
 /// power-down, waits 2 and 0x3ff, a 1 ms bound a wait; the level about
 /// 2.4 V, code 7.
 const PROFILE: Profile = Profile {
-    settings: Mode0Settings {
-        interrupt_wait: U32::constant::<2>(),
-        reset_wait: U32::constant::<0x3ff>(),
-        flash: FlashAction::FlashSuspended,
-        rf: RfAction::RfPoweredDown,
-        reset: ResetAction::Reset,
-        reset_level: ResetLevel::System,
-    },
+    settings: SETTINGS,
     level: Level::Mv2400,
     threshold_wait: match BootWait::new("bod-threshold", Duration::from_millis(1)) {
         Ok(wait) => wait,
@@ -291,4 +283,223 @@ fn the_boot_s_deadline_ends_the_threshold_by_its_wait_s_name() {
         Err(WaitFailure::DeadlineExceeded("bod-threshold"))
     );
     assert!(!armed(&log));
+}
+
+/// What `drive` does to a detector whose words the bootstrap left, but for the reset's own bits:
+/// `before` changes them first. The journal, and the accesses of `drive` alone.
+fn driven(
+    before: impl FnOnce(&mut LpAnaBrownout<At<'_>>),
+    drive: impl FnOnce(BrownoutDetector<At<'_>>),
+) -> (Log, Vec<Access>) {
+    let mut log = JournalLog::new(AnalogMaster::new(
+        HostScript::Idle(HostIdle::AtFirstRead),
+        AnalogAsWritten::new(ANSWERED),
+    ));
+    let memory = log.block(regions::lp_ana_peri::REGION, 0);
+    let begun = {
+        let part = || LpAnaBrownout::new(Block::hooked(&log, memory).expect("the detector's"));
+        let mut detector = BrownoutDetector::new(part());
+        detector.configure_mode0(SETTINGS);
+        detector.enable_event();
+        before(&mut part());
+        let begun = log.accesses().len();
+        drive(BrownoutDetector::new(part()));
+        begun
+    };
+    let driven = log.accesses().split_off(begun);
+    (log, driven)
+}
+
+type At<'l> = oer_portable_machine_mmio::hook::Hooked<'l, Log>;
+
+/// A detector as the bootstrap left it is taken by reads alone.
+#[test]
+fn a_detector_that_stands_as_wanted_is_taken_without_a_write() {
+    let (_, accesses) = driven(
+        |_| {},
+        |detector| {
+            assert_eq!(
+                taken(&mut BrownoutOn::handed_over(detector)),
+                Found::AsWanted
+            );
+        },
+    );
+    assert!(!accesses.is_empty());
+    assert!(
+        accesses
+            .iter()
+            .all(|access| access.direction == Direction::Read)
+    );
+}
+
+/// Any word that differs has all of them written anew, the event's enable last, and the threshold's
+/// bus is left alone.
+#[test]
+fn a_detector_that_differs_is_set_up_anew_and_armed_last() {
+    let changes: [fn(&mut LpAnaBrownout<At<'_>>); 5] = [
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_reset_ena(ResetAction::NoReset);
+            })
+        },
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.clear_bod_mode0_intr_ena();
+            })
+        },
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_cnt_clr();
+            })
+        },
+        |part| {
+            part.modify_fib_enable(|w| {
+                w.set_bod_mode1_fib();
+            })
+        },
+        |part| {
+            part.modify_bod_mode1_cntl(|w| {
+                w.set_bod_mode1_reset_ena();
+            })
+        },
+    ];
+    for change in changes {
+        let (log, accesses) = driven(change, |detector| {
+            let mut running = BrownoutOn::handed_over(detector);
+            assert_eq!(taken(&mut running), Found::Differs);
+            assert_eq!(running.detector().found(SETTINGS), Found::AsWanted);
+        });
+        assert!(commands(&log).is_empty());
+        assert!(armed(&log));
+        let writes: Vec<_> = accesses
+            .into_iter()
+            .filter(|access| access.direction == Direction::Write)
+            .collect();
+        let (_, set_up) = driven(|_| {}, |mut detector| detector.configure_mode0(SETTINGS));
+        let without_the_enable = set_up
+            .into_iter()
+            .filter(|access| access.direction == Direction::Write)
+            .count();
+        assert_eq!(
+            writes.len(),
+            without_the_enable + 1,
+            "the enable is one more, and last"
+        );
+    }
+}
+
+/// The switch-off against `esp_brownout_disable`. **The vendor's steps are read and not run**: the
+/// function is in ESP-IDF's source alone, and no pinned archive and no ROM has its bytes, so the
+/// comparison with the vendor cannot run it. They are written here from the source, by the PAC's
+/// fields, each the read and the write that its bit field compiles to.
+///
+/// One step of the vendor's is not ours: `brownout_ll_set_threshold(0)`, over the analog bus, which
+/// is the PHY's in a running program.
+///
+/// SOURCE: ESP-IDF 4d59230d `esp_brownout_disable` (`components/esp_hw_support/power_supply/
+/// brownout.c`, without `CONFIG_ESP_BROWNOUT_USE_INTR`), `brownout_hal_config`
+/// (`components/esp_hal_pmu/brownout_hal.c`), and
+/// `components/esp_hal_pmu/esp32s31/include/hal/brownout_ll.h`.
+#[test]
+fn the_switch_off_is_the_vendor_s_but_for_the_threshold() {
+    let (_, switched) = driven(
+        |_| {},
+        |detector| {
+            let detector = off(BrownoutOn::handed_over(detector));
+            assert_eq!(detector.mode0(), OFF);
+            assert!(!detector.armed());
+        },
+    );
+    let (vendor, _) = driven(|_| {}, |_| {});
+    let begun = vendor.accesses().len();
+    let memory = vendor
+        .block_at(regions::lp_ana_peri::REGION.base())
+        .expect("the detector's")
+        .0;
+    let mut part = LpAnaBrownout::new(Block::hooked(&vendor, memory).expect("the detector's"));
+    // brownout_ll_ana_reset_enable(false)
+    part.modify_fib_enable(|w| {
+        w.clear_bod_mode1_fib();
+    });
+    part.modify_bod_mode1_cntl(|w| {
+        w.clear_bod_mode1_reset_ena();
+    });
+    let mode0: [fn(&mut LpAnaBrownout<At<'_>>); 9] = [
+        // brownout_ll_set_intr_wait_cycles(2)
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_intr_wait(U32::constant::<2>());
+            })
+        },
+        // brownout_ll_enable_flash_suspend(false)
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_close_flash_ena(FlashAction::FlashLeftOn);
+            })
+        },
+        // brownout_ll_enable_rf_power_down(false)
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_pd_rf_ena(RfAction::RfLeftOn);
+            })
+        },
+        // brownout_ll_clear_count()
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_cnt_clr();
+            })
+        },
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.clear_bod_mode0_cnt_clr();
+            })
+        },
+        // brownout_ll_reset_config(false, 0x3ff, BROWNOUT_RESET_LEVEL_SYSTEM)
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_reset_wait(U32::constant::<0x3ff>());
+            })
+        },
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_reset_ena(ResetAction::NoReset);
+            })
+        },
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.set_bod_mode0_reset_sel(ResetLevel::System);
+            })
+        },
+        // Here brownout_ll_set_threshold(0), which is not ours; then
+        // brownout_ll_bod_enable(false).
+        |part| {
+            part.modify_bod_mode0_cntl(|w| {
+                w.clear_bod_mode0_intr_ena();
+            })
+        },
+    ];
+    for step in mode0 {
+        step(&mut part);
+    }
+    // Behind the switch-off the test reads what it left.
+    let vendor = vendor.accesses().split_off(begun);
+    assert_eq!(switched[..vendor.len()], vendor[..]);
+    assert!(
+        switched[vendor.len()..]
+            .iter()
+            .all(|access| access.direction == Direction::Read)
+    );
+}
+
+/// Off and on again leaves the words that the bootstrap left.
+#[test]
+fn a_detector_that_is_switched_on_again_stands_as_at_the_start() {
+    let (log, _) = driven(
+        |_| {},
+        |detector| {
+            let mut again = on(off(BrownoutOn::handed_over(detector)));
+            assert_eq!(again.detector().found(SETTINGS), Found::AsWanted);
+        },
+    );
+    assert!(commands(&log).is_empty());
 }

@@ -61,6 +61,14 @@ pub mod aes {
     };
 }
 
+/// The brownout detector, on from the program's start (`Hardware::brownout`): its switch off, for a
+/// program that sinks its own supply, and on again. Let go, it watches on.
+pub mod brownout {
+    pub use oer_soc_espressif_esp32s31_composition::brownout::{
+        BrownoutDetector, BrownoutOn, off, on,
+    };
+}
+
 /// The clock of what a network counts.
 #[cfg(feature = "network")]
 pub use oer_soc_espressif_esp32s31_interrupt_table::Cycles;

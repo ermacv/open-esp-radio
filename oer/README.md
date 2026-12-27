@@ -84,6 +84,7 @@ A buffer handed over lies where its owner chose.
 | `esp32s31::host_link` (`host-link`) | the link over the console: `serve`, what it is mounted with, the boot's identity | `start.rs` |
 | `esp32s31::console` (`console`) | the USB Serial/JTAG as a device, and its byte stream while it is on | `start.rs` |
 | `esp32s31::aes` | the AES accelerator as one synchronous AES-128 engine | `start.rs` |
+| `esp32s31::brownout` | the brownout detector's switch off and on again; a program has it on from its start | whoever may sink the supply |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
 
 A name enters with its first reader. Two stand here before theirs, since a product has no

@@ -1,8 +1,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The brownout detector of `LP_ANA`: one device, [`BrownoutDetector`],
-//! over the PAC's `LpAnaBrownout` partition. Its atoms write: mode 0's
+//! The brownout detector of `LP_ANA`: one device over the PAC's `LpAnaBrownout`
+//! partition, [`BrownoutDetector`] while it is off or being set up, and [`BrownoutOn`]
+//! while it watches the supply. Its atoms write: mode 0's
 //! configuration, a fixed series in the vendor's order, and its event's
 //! enable. The detector's threshold lies in the analog register space:
 //! the block names its field, [`THRESHOLD`], as the PAC gives it,
@@ -77,7 +78,14 @@ pub struct Mode0Settings {
     pub reset_level: ResetLevel,
 }
 
-/// The brownout detector's control words.
+/// What an owner found in the detector's control words, against those that it wants.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Found {
+    AsWanted,
+    Differs,
+}
+
+/// The brownout detector's control words, off or being set up.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct BrownoutDetector<P: Placement = At<instances::LpAnaPeri>> {
     part: LpAnaBrownout<P>,
@@ -141,5 +149,70 @@ impl<P: Placement> BrownoutDetector<P> {
         self.part.modify_bod_mode0_cntl(|w| {
             w.set_bod_mode0_intr_ena();
         });
+    }
+
+    /// Disarm mode 0's event (`brownout_ll_bod_enable(false)`).
+    pub fn disable_event(&mut self) {
+        self.part.modify_bod_mode0_cntl(|w| {
+            w.clear_bod_mode0_intr_ena();
+        });
+    }
+
+    /// Mode 0's configuration, as the words hold it.
+    pub fn mode0(&self) -> Mode0Settings {
+        let mode0 = self.part.read_bod_mode0_cntl();
+        Mode0Settings {
+            interrupt_wait: mode0.bod_mode0_intr_wait(),
+            reset_wait: mode0.bod_mode0_reset_wait(),
+            flash: mode0.bod_mode0_close_flash_ena(),
+            rf: mode0.bod_mode0_pd_rf_ena(),
+            reset: mode0.bod_mode0_reset_ena(),
+            reset_level: mode0.bod_mode0_reset_sel(),
+        }
+    }
+
+    /// Whether mode 0's event is armed.
+    pub fn armed(&self) -> bool {
+        self.part.read_bod_mode0_cntl().bod_mode0_intr_ena()
+    }
+
+    /// Whether the control words are what [`Self::configure_mode0`] of `settings` and
+    /// [`Self::enable_event`] leave. The threshold is not among them: it lies behind the analog
+    /// bus.
+    pub fn found(&self, settings: Mode0Settings) -> Found {
+        if self.mode0() == settings
+            && self.armed()
+            && !self.part.read_bod_mode0_cntl().bod_mode0_cnt_clr()
+            && !self.part.read_fib_enable().bod_mode1_fib()
+            && !self.part.read_bod_mode1_cntl().bod_mode1_reset_ena()
+        {
+            Found::AsWanted
+        } else {
+            Found::Differs
+        }
+    }
+}
+
+/// The detector while it watches the supply. It is no guard: a program that lets it go leaves the
+/// supply watched.
+#[must_use = "dropping it leaves the detector on, and no owner to switch it off"]
+pub struct BrownoutOn<P: Placement = At<instances::LpAnaPeri>> {
+    detector: BrownoutDetector<P>,
+}
+
+impl<P: Placement> BrownoutOn<P> {
+    /// The detector as an earlier stage hands it over, running.
+    pub const fn handed_over(detector: BrownoutDetector<P>) -> Self {
+        Self { detector }
+    }
+
+    /// The device, for its driver.
+    pub const fn detector(&mut self) -> &mut BrownoutDetector<P> {
+        &mut self.detector
+    }
+
+    /// The device back, for its driver, which switched it off.
+    pub fn into_detector(self) -> BrownoutDetector<P> {
+        self.detector
     }
 }

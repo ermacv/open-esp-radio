@@ -77,3 +77,7 @@ attributes give no access, so there the load itself faults.
 
 Every step is measured before any is judged. A start that ends in the bootstrap is not made
 here: the host's tests of the retained words hold it.
+
+A sixth, `the-supply-is-watched`, reads the brownout detector's control words behind a restart: the
+program finds them as the bootstrap writes them, so its start says nothing of them. It switched the
+detector off and on again, and the words were each time what was written. No supply is made to sink.
