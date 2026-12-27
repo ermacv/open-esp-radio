@@ -21,7 +21,7 @@ the second ([`hil-network-two-harts`](../hil/images/network-two-harts/README.md)
 has no Wi-Fi role in the built tree ([oer](../oer/README.md)), so no port over the radio is in
 an image. What a composition gives an instance is what its types ask for:
 
-- the blocks (`BlockPlace`) and the right to their brand: a right of the program's own,
+- the blocks (`BlockStorage`) and the right to their brand: a right of the program's own,
   which the network's statics name (`ImageNetwork`) and which the program has once;
 - the lanes of each socket (`SocketLanes`, `LendingLanes`) and of each TCP
   seat (`SeatStorage`), the table of connections (`ConnectionStorage`) and

@@ -41,7 +41,7 @@ fn refusal_script<'n, Net: Brand + 'n>(right: NetworkClaim<Net>, diagnostics: Pr
         service.retire()
     };
     let (mut ended, results) = run_tasks(clock, serve, drive);
-    home(&mut ended, &mut sockets);
+    home(&mut ended, sockets);
     let sent = wire.0.borrow().sent.clone();
     let steps = policy.0.borrow().clone();
     (sent, results, steps)

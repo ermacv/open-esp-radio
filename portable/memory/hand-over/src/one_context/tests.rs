@@ -114,3 +114,17 @@ fn a_bell_counts_and_tells() {
     bell.ring();
     assert_eq!(woken.times(), 2);
 }
+
+/// Hushed, it counts and wakes nobody, and who asks again hears of all that rang.
+#[test]
+fn a_hushed_bell_counts_and_wakes_nobody() {
+    let bell = Bell::new();
+    let woken = Arc::new(Woken::default());
+    let waker = Waker::from(woken.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(bell.poll(&mut cx).is_pending());
+    bell.hush();
+    bell.ring();
+    assert_eq!((woken.times(), bell.count()), (0, 1));
+    assert!(bell.poll(&mut cx).is_ready());
+}

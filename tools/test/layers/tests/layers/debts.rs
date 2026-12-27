@@ -572,13 +572,8 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: which of the two waits ended first: what waits is read after it",
     ),
     (
-        "protocols/network/runtime/src/service.rs::_ready",
-        1,
-        "correct: each socket hears its next return; one that came before is taken right below",
-    ),
-    (
         "protocols/network/runtime/src/service.rs::_room_is_proven",
-        2,
+        1,
         "759/2",
     ),
     (
@@ -595,11 +590,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "protocols/network/runtime/src/socket.rs::_either",
         1,
         "correct: which of the waits ended first: what waits is read after it",
-    ),
-    (
-        "protocols/network/runtime/src/socket.rs::_first_use",
-        1,
-        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket/lent.rs::_any",

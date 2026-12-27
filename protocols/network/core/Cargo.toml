@@ -9,6 +9,8 @@ description = "A sans-IO network core: interfaces, neighbors, IPv4, UDP and TCP"
 readme = "README.md"
 
 [dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
+oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }

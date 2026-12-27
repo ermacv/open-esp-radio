@@ -2,46 +2,32 @@
 //! loan of the socket's credit.
 //!
 //! A lent buffer goes back to its port when the application drops its
-//! [`Lent`], and only then is its loan counted back, so a credit frees once
-//! its memory has. The service gives the loan to the pool's account at its
-//! next pass, a turn or a pass of its wait; after the service, the [`LateSocket`](super::LateSocket) it
-//! left does, for whoever holds the pool. Nothing here waits for a buffer: a
-//! stop ends the service with loans still out, and they count until they
-//! return.
+//! [`Lent`], and only then does its loan count itself back, so a credit frees once
+//! its memory has. The pool's account finds it at its next look, whichever service has the pool
+//! then, or none. Nothing here waits for a buffer: a stop ends the service with loans still out,
+//! and they count until they return.
 
 use core::mem::MaybeUninit;
 use core::ops::Range;
-use core::task::{Context, Poll};
 
-use crate::boundary::{Bell, Queue, Receiver, Sender};
+use crate::boundary::{Queue, Receiver, Sender};
 use embassy_futures::select::select4;
 use oer_protocols_network_contracts_ethernet::{EthernetFrame, FrameLengthError};
-use oer_protocols_network_core::{
-    Arrival, Datagram, GROUPS, LentDatagram, Loan, Loans, Remote, Undelivered,
-};
+use oer_protocols_network_core::{Arrival, Datagram, LentDatagram, Loan, Remote, Undelivered};
 
 use super::{Socket, SocketClosed, SocketLanes, lanes};
 
-/// Counts its buffer back when dropped.
-struct Back<'a>(&'a Bell);
-
-impl Drop for Back<'_> {
-    fn drop(&mut self) {
-        self.0.ring();
-    }
-}
-
 /// A datagram in a port's buffer, lent to the application. Dropping it gives
 /// the buffer back to the port, then counts its loan back.
-pub struct Lent<'a, H> {
+pub struct Lent<'m, B, H> {
     frame: H,
     data: Range<usize>,
     remote: Remote,
     /// After `frame`: fields drop in order, so the buffer is back first.
-    _back: Back<'a>,
+    _loan: Loan<'m, B>,
 }
 
-impl<H: EthernetFrame> Lent<'_, H> {
+impl<B, H: EthernetFrame> Lent<'_, B, H> {
     /// Who sent it.
     pub const fn remote(&self) -> Remote {
         self.remote
@@ -60,7 +46,7 @@ impl<H: EthernetFrame> Lent<'_, H> {
     }
 }
 
-impl<H> core::fmt::Debug for Lent<'_, H> {
+impl<B, H> core::fmt::Debug for Lent<'_, B, H> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
             .debug_struct("Lent")
@@ -72,12 +58,12 @@ impl<H> core::fmt::Debug for Lent<'_, H> {
 
 /// What a lending socket receives.
 #[derive(Debug)]
-pub enum Received<'a, 'm, B, const SIZE: usize, H> {
+pub enum Received<'m, B, const SIZE: usize, H> {
     /// A copy in a block of the socket's group: what the device copied for
     /// its form.
     Copied(Datagram<'m, B, SIZE>),
     /// A datagram in the port's own buffer.
-    Lent(Lent<'a, H>),
+    Lent(Lent<'m, B, H>),
     /// A datagram this socket sent did not arrive.
     Undelivered(Undelivered),
 }
@@ -94,8 +80,7 @@ pub struct LendingLanes<
     H,
 > {
     pub(crate) lanes: SocketLanes<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    pub(crate) lent: Queue<Lent<'a, H>, RECEIVED>,
-    pub(crate) returns: Bell,
+    pub(crate) lent: Queue<Lent<'m, B, H>, RECEIVED>,
 }
 
 impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CREDITS: usize, H>
@@ -106,30 +91,22 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
         place.write(Self {
             lanes: SocketLanes::empty(),
             lent: Queue::empty(),
-            returns: Bell::new(),
         })
     }
 }
 
-/// The service's end of a lending socket's loans: the lane, and the loans of
-/// what it lent, at most its credit, which the lane holds.
-pub(crate) struct LentEnd<'a, B, H, const RECEIVED: usize> {
-    lent: Sender<'a, Lent<'a, H>, RECEIVED>,
-    returns: &'a Bell,
-    loans: [Option<Loan<B>>; RECEIVED],
-}
+/// The service's end of a lending socket's loans: the lane, which holds as many as its credit.
+pub(crate) struct LentEnd<'a, 'm, B, H, const RECEIVED: usize>(
+    Sender<'a, Lent<'m, B, H>, RECEIVED>,
+);
 
-impl<'a, B, H, const RECEIVED: usize> LentEnd<'a, B, H, RECEIVED> {
+impl<'m, B, H, const RECEIVED: usize> LentEnd<'_, 'm, B, H, RECEIVED> {
     /// Hand `datagram` to the socket.
     ///
     /// # Errors
     /// The lane had no room: the datagram is dropped, its buffer back with
     /// the port, and its loan counted back.
-    pub(crate) fn lend(
-        &mut self,
-        datagram: LentDatagram<B, H>,
-        account: &mut Loans<B, GROUPS>,
-    ) -> Result<(), LentLaneFull> {
+    pub(crate) fn lend(&mut self, datagram: LentDatagram<'m, B, H>) -> Result<(), LentLaneFull> {
         let LentDatagram {
             remote,
             data,
@@ -137,83 +114,20 @@ impl<'a, B, H, const RECEIVED: usize> LentEnd<'a, B, H, RECEIVED> {
             loan,
             ..
         } = datagram;
-        let Some(place) = self.loans.iter_mut().find(|place| place.is_none()) else {
-            // More out than the credit, which the lane bounds: the buffer
-            // goes back before its loan.
-            drop(frame);
-            account.give_back(loan);
-            return Err(LentLaneFull);
-        };
-        *place = Some(loan);
-        let lent = Lent {
-            frame,
-            data,
-            remote,
-            _back: Back(self.returns),
-        };
-        // A refused one drops here, and counts itself back.
-        self.lent.try_send(lent).map_err(|_| LentLaneFull)
-    }
-
-    /// Give back to `account` the loans whose buffers came back.
-    pub(crate) fn collect(&mut self, account: &mut Loans<B, GROUPS>) {
-        give_back(self.returns, &mut self.loans, account);
-    }
-
-    /// Ready if a return waits; `cx` hears the next.
-    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
-        self.returns.poll(cx)
-    }
-
-    /// What outlives the service: the loans still out.
-    pub(crate) fn into_late(self) -> LateLoans<'a, B, RECEIVED> {
-        LateLoans {
-            returns: self.returns,
-            loans: self.loans,
-        }
+        self.0
+            .try_send(Lent {
+                frame,
+                data,
+                remote,
+                _loan: loan,
+            })
+            .map_err(|_| LentLaneFull)
     }
 }
 
 /// The lent lane had no room.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct LentLaneFull;
-
-/// Give back as many of `loans` as `returns` counts.
-fn give_back<B, const RECEIVED: usize>(
-    returns: &Bell,
-    loans: &mut [Option<Loan<B>>; RECEIVED],
-    account: &mut Loans<B, GROUPS>,
-) {
-    let mut taken = loans.iter_mut().filter_map(Option::take);
-    for _ in 0..returns.take() {
-        let Some(loan) = taken.next() else {
-            break;
-        };
-        account.give_back(loan);
-    }
-}
-
-/// A lending socket's loans after its service: they come back to whoever
-/// holds the pool.
-pub(crate) struct LateLoans<'a, B, const RECEIVED: usize> {
-    returns: &'a Bell,
-    loans: [Option<Loan<B>>; RECEIVED],
-}
-
-impl<B, const RECEIVED: usize> LateLoans<'_, B, RECEIVED> {
-    pub(crate) fn collect(&mut self, account: &mut Loans<B, GROUPS>) {
-        give_back(self.returns, &mut self.loans, account);
-    }
-
-    /// Whether every loan came back.
-    pub(crate) fn settled(&self) -> bool {
-        self.loans.iter().all(Option::is_none)
-    }
-
-    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
-        self.returns.poll(cx)
-    }
-}
 
 /// Split `storage` into the application's socket and the service's ends.
 pub(crate) fn lending_lanes<
@@ -230,12 +144,11 @@ pub(crate) fn lending_lanes<
 ) -> (
     LendingSocket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS, H>,
     super::ServiceEnd<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    LentEnd<'a, B, H, RECEIVED>,
+    LentEnd<'a, 'm, B, H, RECEIVED>,
 ) {
     let LendingLanes {
         lanes: socket_lanes,
         lent,
-        returns,
     } = storage;
     let (socket, end) = lanes(socket_lanes);
     let (sender, receiver) = lent.split();
@@ -246,11 +159,7 @@ pub(crate) fn lending_lanes<
             copy_next: false,
         },
         end,
-        LentEnd {
-            lent: sender,
-            returns,
-            loans: [const { None }; RECEIVED],
-        },
+        LentEnd(sender),
     )
 }
 
@@ -271,7 +180,7 @@ pub struct LendingSocket<
     H,
 > {
     socket: Socket<'a, 'm, B, SIZE, DEPTH, RECEIVED, CREDITS>,
-    lent: Receiver<'a, Lent<'a, H>, RECEIVED>,
+    lent: Receiver<'a, Lent<'m, B, H>, RECEIVED>,
     /// The copies' lane goes first at the next receive: the last one took a
     /// loan.
     copy_next: bool,
@@ -281,9 +190,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     for LendingSocket<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS, H>
 {
     fn drop(&mut self) {
-        while let Some(lent) = self.lent.try_receive() {
-            drop(lent);
-        }
+        while self.lent.try_receive().is_some() {}
     }
 }
 
@@ -308,7 +215,7 @@ impl<
     ///
     /// # Errors
     /// [`SocketClosed`], once all that arrived was read.
-    pub async fn receive(&mut self) -> Result<Received<'a, 'm, B, SIZE, H>, SocketClosed> {
+    pub async fn receive(&mut self) -> Result<Received<'m, B, SIZE, H>, SocketClosed> {
         loop {
             // In this order: nothing follows a close in the lanes.
             self.socket.take_answers();
@@ -318,13 +225,10 @@ impl<
             if self.socket.life == super::Life::Closed {
                 return Err(SocketClosed);
             }
-            let Some(inbound) = &mut self.socket.inbound else {
-                return Err(SocketClosed);
-            };
             let _any = select4(
                 self.lent.ready(),
-                inbound.arrivals.ready(),
-                inbound.answers.ready(),
+                self.socket.arrivals.ready(),
+                self.socket.answers.ready(),
                 self.socket.credits.ended(),
             )
             .await;
@@ -332,26 +236,20 @@ impl<
     }
 
     /// [`Self::receive`] without waiting: the next arrival if one is here.
-    pub fn try_receive(&mut self) -> Option<Received<'a, 'm, B, SIZE, H>> {
+    pub fn try_receive(&mut self) -> Option<Received<'m, B, SIZE, H>> {
         self.socket.take_answers();
         self.take()
     }
 
     /// The next datagram of the two lanes, the one whose turn it is first.
-    fn take(&mut self) -> Option<Received<'a, 'm, B, SIZE, H>> {
+    fn take(&mut self) -> Option<Received<'m, B, SIZE, H>> {
         let lent = &self.lent;
-        let copies = self
-            .socket
-            .inbound
-            .as_ref()
-            .map(|inbound| &inbound.arrivals);
+        let copies = &self.socket.arrivals;
         let copied = || {
-            copies
-                .and_then(|lane| lane.try_receive())
-                .map(|arrival| match arrival {
-                    Arrival::Datagram(datagram) => Received::Copied(datagram),
-                    Arrival::Undelivered(word) => Received::Undelivered(word),
-                })
+            copies.try_receive().map(|arrival| match arrival {
+                Arrival::Datagram(datagram) => Received::Copied(datagram),
+                Arrival::Undelivered(word) => Received::Undelivered(word),
+            })
         };
         let loaned = || lent.try_receive().map(Received::Lent);
         let received = if self.copy_next {
@@ -376,7 +274,8 @@ mod tests {
         EthernetFrame, EthernetFrameView, FrameLengthError,
     };
     use oer_protocols_network_core::{
-        Arrival, BlockPlace, Brand, Datagram, NetworkClaim, Pool, Remote, claim, with_local_network,
+        Arrival, BlockStorage, Brand, Datagram, NetworkClaim, Pool, Remote, claim,
+        with_local_network,
     };
     use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -409,12 +308,12 @@ mod tests {
     struct Ends<'n, B> {
         socket: Socket<'n, B>,
         end: ServiceEnd<'n, 'n, B, SIZE, 4, LANE, 2>,
-        lent: LentEnd<'n, B, Frame, LANE>,
+        lent: LentEnd<'n, 'n, B, Frame, LANE>,
         pool: Pool<'n, B, SIZE, 1>,
     }
 
     fn ends<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Ends<'n, B> {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 1]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 1>::uninit()));
         let (mut pool, _brand) = claim(right, memory);
         pool.loans().pool(LANE, 0).unwrap();
         pool.loans().grant(0, LANE).unwrap();
@@ -450,13 +349,13 @@ mod tests {
                 frame: Frame(std::vec![n as u8]),
                 loan,
             };
-            ends.lent.lend(datagram, ends.pool.loans()).unwrap();
+            ends.lent.lend(datagram).unwrap();
         }
     }
 
     /// What each receive gave: `true` for the copy.
     fn order<'n, B: 'n>(
-        receive: impl FnMut() -> Option<Received<'n, 'n, B, SIZE, Frame>>,
+        receive: impl FnMut() -> Option<Received<'n, B, SIZE, Frame>>,
     ) -> Vec<bool> {
         core::iter::from_fn(receive)
             .map(|received| matches!(received, Received::Copied(_)))

@@ -3,7 +3,7 @@
 
 use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_core::BlockPlace;
+use oer_protocols_network_core::BlockStorage;
 use oer_protocols_network_core::NetEvent;
 use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -43,9 +43,7 @@ fn flow<'n, B: Brand + 'n>(
     WirePort,
     Sender<'n, (), 1>,
 ) {
-    let memory = Box::leak(Box::new(
-        [const { BlockPlace::<SIZE>::uninit() }; FLOW_BLOCKS],
-    ));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, FLOW_BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
@@ -227,7 +225,7 @@ fn an_unpaced_sender_s_turns_take_its_reserves_and_sends_within_the_budget() {
             reserves <= DATAGRAMS.div_ceil(RESERVE_AHEAD / 2) + 1,
             "{reserves} reservations for {DATAGRAMS} datagrams"
         );
-        assert_eq!(took(RequestKind::Release) + took(RequestKind::Close), 0);
+        assert_eq!(took(RequestKind::Close), 0);
 
         for turn in &turns {
             assert!(turn.took.len() <= TURN_COMMANDS, "{turn:?}");
@@ -284,29 +282,6 @@ fn an_unpaced_sender_s_turns_take_its_reserves_and_sends_within_the_budget() {
     });
 }
 
-/// Take `count` blocks into the application's hands, one a turn of `run`,
-/// leaving nothing asked.
-fn hold<'n, B: 'n, R: Future>(
-    socket: &mut FlowSocket<'n, B>,
-    run: &mut core::pin::Pin<&mut R>,
-    count: usize,
-) -> Vec<Block<'n, B, SIZE>> {
-    // One at a time: a look-ahead of one asks only when it finds none.
-    socket.reserve_ahead(1);
-    let mut held = Vec::new();
-    let mut awaited = Awaited::new("block");
-    while held.len() < count {
-        match socket.try_reserve().unwrap() {
-            Some(block) => held.push(block),
-            None => {
-                awaited.turn();
-                pass(run);
-            }
-        }
-    }
-    held
-}
-
 #[test]
 fn a_spent_budget_counts_only_while_the_lane_holds_more() {
     let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
@@ -315,19 +290,21 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         let mut seen = Seen::default();
         {
             let mut run = pin!(service.run(clock, &mut seen));
-            for block in hold(&mut socket, &mut run, TURN_COMMANDS) {
-                socket.release(block).ok().unwrap();
+            pass(&mut run);
+            for ahead in 1..=TURN_COMMANDS {
+                socket.reserve_ahead(ahead);
+                assert!(socket.try_reserve().unwrap().is_none());
             }
             pass(&mut run);
         }
-        let release = ServiceEvent::Took(RequestKind::Release);
+        let one = ServiceEvent::Took(RequestKind::Reserve { blocks: 1 });
         assert_eq!(
             seen.0[seen.0.len() - 7..],
             [
-                release,
-                release,
-                release,
-                release,
+                one,
+                one,
+                one,
+                one,
                 ServiceEvent::Published(PublishEnd::Chose),
                 ServiceEvent::TurnEnded(TurnEnd {
                     blocks: crate::Blocks::Free,
@@ -344,20 +321,20 @@ fn a_spent_budget_counts_only_while_the_lane_holds_more() {
         let mut seen = Seen::default();
         {
             let mut run = pin!(service.run(clock, &mut seen));
-            for block in hold(&mut socket, &mut run, TURN_COMMANDS + 1) {
-                socket.release(block).ok().unwrap();
+            pass(&mut run);
+            for ahead in 1..=TURN_COMMANDS + 1 {
+                socket.reserve_ahead(ahead);
+                assert!(socket.try_reserve().unwrap().is_none());
             }
             pass(&mut run);
             pass(&mut run);
         }
+        const ONE: RequestKind = RequestKind::Reserve { blocks: 1 };
         let turns = turns(&seen.0);
-        // The two turns the releases took.
+        // The two turns the requests took.
         let last = &turns[turns.len() - 2..];
-        assert_eq!(
-            (last[0].took(RequestKind::Release), last[0].spent),
-            (TURN_COMMANDS, 1)
-        );
-        assert_eq!((last[1].took(RequestKind::Release), last[1].spent), (1, 0));
+        assert_eq!((last[0].took(ONE), last[0].spent), (TURN_COMMANDS, 1));
+        assert_eq!((last[1].took(ONE), last[1].spent), (1, 0));
     });
 }
 
@@ -512,9 +489,7 @@ fn each_turn_tells_the_frames_it_took_in() {
 #[test]
 fn ready_work_the_port_has_no_room_for_leaves_the_service_waiting() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new(
-            [const { BlockPlace::<SIZE>::uninit() }; FLOW_BLOCKS],
-        ));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, FLOW_BLOCKS>::uninit()));
         let (pool, brand) = claim(right, memory);
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);

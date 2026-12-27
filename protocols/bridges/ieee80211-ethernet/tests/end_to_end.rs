@@ -51,7 +51,7 @@ use oer_protocols_network_contracts_ethernet::{
     LinkState, More, PortWakes as _, Priority, Slot, Taken, Way,
 };
 use oer_protocols_network_core::{
-    Age, Arrival, Block, BlockPlace, CopyPlaces, Interface as Address, Ipv4, Mtu, NetworkOwner,
+    Age, Arrival, Block, BlockStorage, CopyPlaces, Interface as Address, Ipv4, Mtu, NetworkOwner,
     Outcome, PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{MemoryPolicy, Sent, Service, SocketLanes, StopLane};
@@ -508,7 +508,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             clock.advance_to(NOW);
             let free = model.buffers_free().get();
             let mut cx = Context::from_waker(Waker::noop());
-            let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+            let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
             let (pool, brand) = claim(right, memory);
             let interface = Address::new(
                 Eui48::new(OWN),
@@ -554,7 +554,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                                 panic!("an answer comes");
                             };
                             assert_eq!(datagram.block.octets(), [expected; 60]);
-                            socket.release(datagram.block).ok().unwrap();
+                            drop(datagram.block);
                         }
                     }
                 }

@@ -115,7 +115,7 @@ fn words_and_datagrams_come_in_their_order() {
                         Arrival::Datagram(datagram) => {
                             assert!(!word_now);
                             assert_eq!(datagram.block.octets(), [round]);
-                            socket.release(datagram.block).ok().unwrap();
+                            drop(datagram.block);
                         }
                     }
                 }
@@ -131,7 +131,7 @@ fn a_word_hides_no_block_from_its_owner() {
     with_local_network(|right| {
         let super::Bench {
             mut service,
-            mut socket,
+            socket,
             wire,
             stop,
             ..
@@ -147,7 +147,7 @@ fn a_word_hides_no_block_from_its_owner() {
         run_tasks(clock, service.run(clock, &mut ()), drive);
         let mut ended = service.retire();
         assert_eq!(ended.retired.pool.outstanding(), 1);
-        super::returned(&mut ended, &mut socket);
+        super::returned(&mut ended, socket);
     });
 }
 
@@ -174,7 +174,7 @@ fn a_dropped_socket_s_words_keep_no_block() {
         };
         run_tasks(clock, service.run(clock, &mut ()), drive);
         let mut ended = service.retire();
-        ended.collect();
+        ended.retired.pool.take_home();
         assert_eq!(ended.retired.pool.outstanding(), 0);
     });
 }

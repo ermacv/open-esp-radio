@@ -80,23 +80,8 @@ pub type Net<'n, B> = Service<
     &'n mut Table<'n, B>,
     Seats<'n, 'n, B, SIZE, UP, DOWN, READ>,
 >;
-pub type NetEnded<'n, B> = Ended<
-    'n,
-    'n,
-    B,
-    SIZE,
-    2,
-    CREDITS,
-    POOL,
-    DEPTH,
-    RECEIVED,
-    WirePort,
-    (),
-    (),
-    NoServer,
-    &'n mut Table<'n, B>,
-    crate::SeatsLeft<'n, 'n, B, SIZE, UP, DOWN, READ>,
->;
+pub type NetEnded<'n, B> =
+    Ended<'n, B, SIZE, 2, CREDITS, POOL, WirePort, (), (), NoServer, &'n mut Table<'n, B>>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     dscp: Dscp::new(0).unwrap(),
@@ -141,7 +126,7 @@ pub fn owner_at<'n, B: Brand + 'n>(
     station: [u8; 6],
     address: [u8; 4],
 ) -> (OneOwner<'n, B>, WirePort, Holds<B, PLACES, GIVEN, CELLS>) {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let wire = WirePort::default();
     let interface = Interface::new(
         Eui48::new(station),
@@ -222,12 +207,12 @@ pub fn with_seats(
         };
         let mut opener = first.client();
         let (mut peer, clock) = (bench.peer, bench.clock);
-        let (ended, ()) = drive(bench.service, bench.stop, clock, async {
+        let (mut ended, ()) = drive(bench.service, bench.stop, clock, async {
             client(&mut opener, &mut server, &mut peer, clock).await;
             drop((opener, server, third));
         });
+        ended.retired.pool.take_home();
         assert_eq!(ended.retired.pool.free(), POOL, "every block is home");
-        assert!(ended.seats.is_empty());
     });
 }
 

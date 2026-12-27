@@ -58,6 +58,12 @@ pub struct TaskWaker {
     waker: Cell<Option<Waker>>,
 }
 
+impl TaskWaker {
+    fn forget(&self) {
+        drop(self.waker.take());
+    }
+}
+
 impl NotifyCell for TaskWaker {
     const EMPTY: Self = Self {
         waker: Cell::new(None),
@@ -112,6 +118,12 @@ impl Bell {
     /// That count, which begins anew.
     pub fn take(&self) -> u32 {
         self.rung.replace(0)
+    }
+
+    /// Nobody waits for it any more: until the next [`Self::poll`] a ring is counted and wakes
+    /// nobody.
+    pub fn hush(&self) {
+        self.waker.forget();
     }
 
     /// Whether it rang since then; if not, `cx` hears the next.

@@ -5,8 +5,10 @@
 //!
 //! - a block of the seat's `given` is in one place at a time: in `grants`, with
 //!   the application, in `up`, or in the core's store. The service grants one
-//!   only while those are fewer;
-//! - a block of its `read` is in `down`, with the application, or in `read`;
+//!   only while those are fewer: it hears by a bell that the application has one less;
+//! - a block of its `read` is in `down` or with the application, which says by another bell that
+//!   it has one less;
+//! - a block that is let go is the pool's by itself, whoever of the two has it;
 //! - each word goes once in a connection, and the next one's go only after
 //!   both [`Grant::Rested`] and [`Down::Rested`] were read.
 //!
@@ -15,7 +17,7 @@
 
 use core::cell::Cell;
 
-use crate::boundary::{Queue, Receiver, Sender, put};
+use crate::boundary::{Bell, Queue, Receiver, Sender, put};
 use oer_protocols_network_core::{
     Block, ConnectionOptions, Delivery, End, ReceivedText, Remote, StreamLength,
 };
@@ -60,8 +62,6 @@ pub(super) enum Up<'m, B, const SIZE: usize> {
     Opens,
     /// The stream's next text.
     Text(Block<'m, B, SIZE>),
-    /// A granted block that was not written.
-    Unused(Block<'m, B, SIZE>),
     /// It asks how its text fares.
     Asks,
     /// The stream ends after the texts before this.
@@ -110,6 +110,19 @@ pub(super) enum Answer {
 pub(super) struct Voice<'a, 'm, B, const SIZE: usize, const UP: usize> {
     pub(super) up: Sender<'a, Up<'m, B, SIZE>, UP>,
     pub(super) speaks: Cell<Speaks>,
+    /// Rung once for each granted block that the application has no more.
+    pub(super) rooms: &'a Bell,
+    /// The service ended: nobody hears `up` any more.
+    ended: &'a Bell,
+}
+
+impl<'m, B, const SIZE: usize, const UP: usize> Voice<'_, 'm, B, SIZE, UP> {
+    /// Tell the service, unless it ended: what the word brings is let go then.
+    pub(super) fn says(&self, up: Up<'m, B, SIZE>) {
+        if self.ended.count() == 0 {
+            put(&self.up, up);
+        }
+    }
 }
 
 /// Whether an application may still write.
@@ -175,7 +188,8 @@ pub(super) struct Side<
     pub(super) voice: Voice<'a, 'm, B, SIZE, UP>,
     pub(super) grants: Receiver<'a, Grant<'m, B, SIZE>, UP>,
     pub(super) down: Receiver<'a, Down<'m, B, SIZE>, DOWN>,
-    pub(super) read: Sender<'a, Block<'m, B, SIZE>, READ>,
+    /// Rung once for each text's block that the application has no more.
+    pub(super) read: &'a Bell,
     pub(super) answers: Receiver<'a, Answer, ANSWERS>,
     pub(super) life: Life,
     pub(super) heard: Heard,
@@ -194,7 +208,7 @@ impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: u
         self.life = Life::Leaves(Unread::Both);
         self.clears();
         if self.life != Life::Gone {
-            put(&self.voice.up, Up::Left);
+            self.voice.says(Up::Left);
         }
     }
 
@@ -208,7 +222,10 @@ impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: u
         let mut gone = self.heard == Heard::Gone;
         while let Some(grant) = self.grants.try_receive() {
             match grant {
-                Grant::Room(block) => put(&self.voice.up, Up::Unused(block)),
+                Grant::Room(block) => {
+                    drop(block);
+                    self.voice.rooms.ring();
+                }
                 Grant::Over => {}
                 Grant::Rested if unread == Unread::Grants => return self.rests(),
                 Grant::Rested => unread = Unread::Down,
@@ -217,7 +234,10 @@ impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: u
         }
         while let Some(down) = self.down.try_receive() {
             match down {
-                Down::Text(text) => put(&self.read, text.into_block()),
+                Down::Text(text) => {
+                    drop(text);
+                    self.read.ring();
+                }
                 Down::Opened(_) | Down::Refused(_) | Down::Finished | Down::Ended(_) => {}
                 Down::Rested if unread == Unread::Down => return self.rests(),
                 Down::Rested => unread = Unread::Grants,
@@ -239,18 +259,10 @@ impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: u
         self.life = Life::Rests;
     }
 
-    /// Give every block in here to `home`: nobody reads these lanes any more.
-    pub(super) fn empties(&self, mut home: impl FnMut(Block<'m, B, SIZE>)) {
-        while let Some(grant) = self.grants.try_receive() {
-            if let Grant::Room(block) = grant {
-                home(block);
-            }
-        }
-        while let Some(down) = self.down.try_receive() {
-            if let Down::Text(text) = down {
-                home(text.into_block());
-            }
-        }
+    /// Let go what is in here: nobody reads these lanes any more.
+    pub(super) fn empties(&self) {
+        while self.grants.try_receive().is_some() {}
+        while self.down.try_receive().is_some() {}
     }
 }
 
@@ -282,7 +294,9 @@ pub struct StreamLanes<
     up: Queue<Up<'m, B, SIZE>, UP>,
     grants: Queue<Grant<'m, B, SIZE>, UP>,
     down: Queue<Down<'m, B, SIZE>, DOWN>,
-    read: Queue<Block<'m, B, SIZE>, READ>,
+    rooms: Bell,
+    read: Bell,
+    ended: Bell,
     answers: Queue<Answer, ANSWERS>,
     /// A dropped seat's last message, used once.
     last: Queue<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
@@ -299,7 +313,9 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
             up: Queue::empty(),
             grants: Queue::empty(),
             down: Queue::empty(),
-            read: Queue::empty(),
+            rooms: Bell::new(),
+            read: Bell::new(),
+            ended: Bell::new(),
             answers: Queue::empty(),
             last: Queue::empty(),
             application: None,
@@ -319,8 +335,21 @@ pub(super) struct Ears<
 > {
     pub(super) call: Receiver<'a, Call, 1>,
     pub(super) up: Receiver<'a, Up<'m, B, SIZE>, UP>,
-    pub(super) read: Receiver<'a, Block<'m, B, SIZE>, READ>,
+    /// The blocks that the application has no more: granted ones, and texts'.
+    pub(super) rooms: &'a Bell,
+    pub(super) read: &'a Bell,
+    ended: &'a Bell,
     pub(super) last: Receiver<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
+}
+
+/// However the service ends, what it never heard is let go, and nothing comes after it.
+impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Drop
+    for Ears<'_, '_, B, SIZE, UP, DOWN, READ>
+{
+    fn drop(&mut self) {
+        while self.up.try_receive().is_some() {}
+        self.ended.ring();
+    }
 }
 
 /// The service's ends that speak. Whatever ends the service, a retirement or
@@ -365,16 +394,18 @@ pub(super) fn split<
         up,
         grants,
         down,
+        rooms,
         read,
+        ended,
         answers,
         last,
         application,
     } = lanes;
+    let (rooms, read, ended) = (&*rooms, &*read, &*ended);
     let (call_sender, call) = call.split();
     let (up_sender, up) = up.split();
     let (grants, grants_receiver) = grants.split();
     let (down, down_receiver) = down.split();
-    let (read_sender, read) = read.split();
     let (answers, answers_receiver) = answers.split();
     let (last_sender, last) = last.split();
     let side = application.insert(Side {
@@ -382,10 +413,12 @@ pub(super) fn split<
         voice: Voice {
             up: up_sender,
             speaks: Cell::new(Speaks::Stream),
+            rooms,
+            ended,
         },
         grants: grants_receiver,
         down: down_receiver,
-        read: read_sender,
+        read,
         answers: answers_receiver,
         life: Life::Rests,
         heard: Heard::Stream,
@@ -396,7 +429,9 @@ pub(super) fn split<
         Ears {
             call,
             up,
+            rooms,
             read,
+            ended,
             last,
         },
         Mouth {

@@ -115,7 +115,7 @@ fn a_slow_reader_stops_its_own_peer_alone() {
             }
             drop(two);
             for block in taken {
-                socket.release(block).ok().unwrap();
+                drop(block);
             }
             drop(socket);
             // The slow one reads at last.
@@ -216,7 +216,7 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
             drop(connection);
         });
         drop((client, second, third));
-        ended.collect();
+        ended.retired.pool.take_home();
         let mut pool = ended.retired.pool;
         let kept = Kept::<_, Shares, SEATS>::again(&mut pool, holds).unwrap();
         let wire = WirePort::default();
@@ -294,14 +294,14 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
                 }
             }
             let block = two.reserve().await.unwrap();
-            two.release(block).ok().unwrap();
+            drop(block);
             let evicted = result_of(sent.remove(0)).await;
             assert_eq!(
                 evicted,
                 Sent::Ended(Outcome::Evicted(Eviction::MemoryPressure))
             );
             for block in held {
-                one.release(block).ok().unwrap();
+                drop(block);
             }
             drop((seats, one, two));
         });
@@ -314,7 +314,7 @@ fn blocks_kept_for_the_streams_relieve_no_pressure() {
 #[test]
 fn a_network_without_connections_is_of_the_same_type() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; POOL]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::new(
@@ -354,7 +354,6 @@ fn a_network_without_connections_is_of_the_same_type() {
             assert_eq!(result_of(sent).await, Sent::Ended(Outcome::Accepted));
             drop(socket);
         });
-        assert!(ended.seats.is_empty());
         assert_eq!(ended.retired.pool.free(), POOL);
     });
 }

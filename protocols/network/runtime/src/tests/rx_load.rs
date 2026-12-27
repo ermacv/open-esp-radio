@@ -18,7 +18,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_model::VirtualClock;
 use oer_protocols_network_contracts_ethernet::Holding;
 use oer_protocols_network_core::{
-    BlockPlace, Interface, Ipv4, Mtu, NetEvent, NetworkOwner, PrefixLength, claim,
+    BlockStorage, Interface, Ipv4, Mtu, NetEvent, NetworkOwner, PrefixLength, claim,
     with_local_network,
 };
 use oer_protocols_network_wire::ip::Dscp;
@@ -62,7 +62,7 @@ impl EventSink<ServiceEvent> for Turns {
 #[test]
 fn a_receive_load_lends_every_frame_and_counts_its_turns() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
         let (mut pool, brand) = claim(right, memory);
         pool.loans().pool(CREDIT + 2, 2).unwrap();
         let interface = Interface::new(

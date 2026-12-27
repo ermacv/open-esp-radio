@@ -8,16 +8,14 @@ use core::future::poll_fn;
 use core::mem::MaybeUninit;
 use core::task::Poll;
 use embassy_futures::select::{select, select3};
-use oer_portable_memory_placement::pinned;
 use oer_portable_values_bounded::Index;
-use oer_protocols_network_core::{Arrival, Block, Outcome, Pool, Remote, SendRefusal};
+use oer_protocols_network_core::{Arrival, Block, Outcome, Remote, SendRefusal};
 
-pub(crate) use lent::{LateLoans, LentEnd, lending_lanes};
 pub use lent::{LendingLanes, LendingSocket, Lent, Received};
+pub(crate) use lent::{LentEnd, lending_lanes};
 
-/// The answers a socket can be owed at once: what it asked ahead, a close and
-/// a stop.
-const ANSWERS: usize = RESERVE_AHEAD + 2;
+/// The answers a socket can be owed at once: what it asked ahead, and a close.
+const ANSWERS: usize = RESERVE_AHEAD + 1;
 /// The most blocks a socket holds or asks for ahead of its sends.
 pub const RESERVE_AHEAD: usize = 16;
 
@@ -76,8 +74,6 @@ pub(crate) enum Request<'m, B, const SIZE: usize> {
     /// Free blocks, each granted on its own as one comes free. The request
     /// ends when all came, or with the socket's close, drop or service.
     Reserve(Batch),
-    /// A block back.
-    Release(Block<'m, B, SIZE>),
     /// A datagram, under its credit's tag.
     Send {
         tag: u8,
@@ -95,7 +91,6 @@ impl<B, const SIZE: usize> Request<'_, B, SIZE> {
             Self::Reserve(batch) => crate::RequestKind::Reserve {
                 blocks: batch.count(),
             },
-            Self::Release(_) => crate::RequestKind::Release,
             Self::Send { .. } => crate::RequestKind::Send,
             Self::Close => crate::RequestKind::Close,
         }
@@ -103,13 +98,10 @@ impl<B, const SIZE: usize> Request<'_, B, SIZE> {
 }
 
 /// What the service tells a socket.
-pub(crate) enum Answer<'a, 'm, B, const SIZE: usize, const DEPTH: usize> {
+pub(crate) enum Answer<'m, B, const SIZE: usize> {
     Reserved(Block<'m, B, SIZE>),
     /// The socket's close finished.
     Closed,
-    /// The service stopped. What the request lane still holds, it never saw:
-    /// the lane comes back.
-    Stopped(Receiver<'a, Request<'m, B, SIZE>, DEPTH>),
 }
 
 /// How a datagram ended.
@@ -239,11 +231,11 @@ pub struct SocketClosed;
 pub enum Refusal {
     /// For now: [`Socket::credit`] or [`Socket::room`] say when.
     Busy,
-    /// For good; the block goes to the pool's holder.
+    /// For good.
     Closed,
 }
 
-/// A block a socket did not take, back to its caller.
+/// A block a socket did not take, back to its caller: let go, it is the pool's.
 #[derive(Debug)]
 pub struct Refused<'m, B, const SIZE: usize> {
     pub reason: Refusal,
@@ -261,10 +253,10 @@ pub struct SocketLanes<
     const CREDITS: usize,
 > {
     requests: Queue<Request<'m, B, SIZE>, DEPTH>,
-    answers: Queue<Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
+    answers: Queue<Answer<'m, B, SIZE>, ANSWERS>,
     arrivals: Queue<Arrival<'m, B, SIZE>, RECEIVED>,
-    /// A dropped socket's last message, used once.
-    abandon: Queue<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    /// The socket was dropped.
+    abandoned: Bell,
     results: [Queue<Sent, 1>; CREDITS],
     /// Made when the lanes are split.
     credits: Option<Credits<'a, CREDITS>>,
@@ -283,7 +275,7 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
             requests: Queue::empty(),
             answers: Queue::empty(),
             arrivals: Queue::empty(),
-            abandon: Queue::empty(),
+            abandoned: Bell::new(),
             results: [const { Queue::empty() }; CREDITS],
             credits: None,
         }
@@ -326,39 +318,48 @@ pub(crate) fn lanes<
         requests,
         answers,
         arrivals,
-        abandon,
+        abandoned,
         results,
         credits,
     } = storage;
     let (request_sender, request_receiver) = requests.split();
     let (answer_sender, answer_receiver) = answers.split();
     let (arrival_sender, arrival_receiver) = arrivals.split();
-    let (abandon_sender, abandon_receiver) = abandon.split();
+    let abandoned = &*abandoned;
     let credits = &*credits.insert(Credits::new(results));
     (
         Socket {
             requests: request_sender,
-            inbound: Some(Inbound {
-                answers: answer_receiver,
-                arrivals: arrival_receiver,
-                reserved: [const { None }; RESERVE_AHEAD],
-                stopped: None,
-            }),
-            abandon: abandon_sender,
+            answers: answer_receiver,
+            arrivals: arrival_receiver,
+            reserved: [const { None }; RESERVE_AHEAD],
+            abandoned,
             credits,
             reserving: 0,
             ahead: Batch::clamped(1),
             life: Life::Open,
         },
         ServiceEnd {
-            requests: request_receiver,
+            requests: Requests(request_receiver),
             answers: answer_sender,
             arrivals: arrival_sender,
-            abandon: abandon_receiver,
+            abandoned,
             credits,
-            ending: Ending(credits),
+            _ending: Ending(credits),
         },
     )
+}
+
+/// What a socket asks, as the service hears it. However the service ends, what it never saw is let
+/// go with this, and what was sent then ends by [`Ending`].
+pub(crate) struct Requests<'a, 'm, B, const SIZE: usize, const DEPTH: usize>(
+    pub(crate) Receiver<'a, Request<'m, B, SIZE>, DEPTH>,
+);
+
+impl<B, const SIZE: usize, const DEPTH: usize> Drop for Requests<'_, '_, B, SIZE, DEPTH> {
+    fn drop(&mut self) {
+        while self.0.try_receive().is_some() {}
+    }
 }
 
 /// The service's end of one socket's lanes.
@@ -371,12 +372,12 @@ pub(crate) struct ServiceEnd<
     const RECEIVED: usize,
     const CREDITS: usize,
 > {
-    pub(crate) requests: Receiver<'a, Request<'m, B, SIZE>, DEPTH>,
-    pub(crate) answers: Sender<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
+    pub(crate) requests: Requests<'a, 'm, B, SIZE, DEPTH>,
+    pub(crate) answers: Sender<'a, Answer<'m, B, SIZE>, ANSWERS>,
     pub(crate) arrivals: Sender<'a, Arrival<'m, B, SIZE>, RECEIVED>,
-    pub(crate) abandon: Receiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    pub(crate) abandoned: &'a Bell,
     pub(crate) credits: &'a Credits<'a, CREDITS>,
-    pub(crate) ending: Ending<'a, CREDITS>,
+    pub(crate) _ending: Ending<'a, CREDITS>,
 }
 
 /// The right to a datagram's one result, which needs no socket. Reading
@@ -434,126 +435,6 @@ impl Drop for Observer<'_> {
     }
 }
 
-/// What a socket receives on, and the blocks in it: a dropped socket's last
-/// message hands all this over, so every block keeps an owner.
-pub(crate) struct Inbound<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize> {
-    answers: Receiver<'a, Answer<'a, 'm, B, SIZE, DEPTH>, ANSWERS>,
-    arrivals: Receiver<'a, Arrival<'m, B, SIZE>, RECEIVED>,
-    reserved: [Option<Block<'m, B, SIZE>>; RESERVE_AHEAD],
-    /// The request lane, after a stop.
-    stopped: Option<Receiver<'a, Request<'m, B, SIZE>, DEPTH>>,
-}
-
-/// Give what `requests` holds to `pool`, and name the commands' tags.
-pub(crate) fn drain_requests<'m, B, const SIZE: usize, const DEPTH: usize, const BLOCKS: usize>(
-    requests: &Receiver<'_, Request<'m, B, SIZE>, DEPTH>,
-    pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    mut command: impl FnMut(u8),
-) {
-    while let Some(request) = requests.try_receive() {
-        match request {
-            Request::Send { tag, block, .. } => {
-                pool.give(block);
-                command(tag);
-            }
-            Request::Release(block) => pool.give(block),
-            Request::Reserve(_) | Request::Close => {}
-        }
-    }
-}
-
-impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
-    Inbound<'_, 'm, B, SIZE, DEPTH, RECEIVED>
-{
-    /// Give every block in here to `pool`. The commands of a lane that came
-    /// after a stop end by that stop.
-    pub(crate) fn drain<const BLOCKS: usize>(mut self, pool: &mut Pool<'m, B, SIZE, BLOCKS>) {
-        for block in self.reserved.iter_mut().filter_map(Option::take) {
-            pool.give(block);
-        }
-        while let Some(answer) = self.answers.try_receive() {
-            match answer {
-                Answer::Reserved(block) => pool.give(block),
-                Answer::Stopped(requests) => drain_requests(&requests, pool, |_| {}),
-                Answer::Closed => {}
-            }
-        }
-        if let Some(requests) = &self.stopped {
-            drain_requests(requests, pool, |_| {});
-        }
-        while let Some(arrival) = self.arrivals.try_receive() {
-            if let Arrival::Datagram(datagram) = arrival {
-                pool.give(datagram.block);
-            }
-        }
-    }
-}
-
-/// Whether a [`LateSocket`] still brings something home.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LateSocketState {
-    /// Its socket, or a loan, is still out.
-    Owes,
-    /// Nothing is out: it may go.
-    Settled,
-}
-
-/// What a stop leaves of a socket: if the socket is dropped later, this
-/// gives the pool's holder what it held, and a lending socket's loans as
-/// their buffers come back.
-pub struct LateSocket<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize> {
-    pub(crate) abandon: Receiver<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
-    /// The socket was dropped, and its lanes drained.
-    pub(crate) dropped: bool,
-    pub(crate) loans: Option<LateLoans<'a, B, RECEIVED>>,
-}
-
-impl<'m, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize>
-    LateSocket<'_, 'm, B, SIZE, DEPTH, RECEIVED>
-{
-    /// Bring home what came back: a dropped socket's blocks, and the loans of
-    /// lent buffers back with their port.
-    pub fn collect<const BLOCKS: usize>(
-        &mut self,
-        pool: &mut Pool<'m, B, SIZE, BLOCKS>,
-    ) -> LateSocketState {
-        if !self.dropped
-            && let Some(inbound) = self.abandon.try_receive()
-        {
-            inbound.drain(pool);
-            self.dropped = true;
-        }
-        if let Some(loans) = &mut self.loans {
-            loans.collect(pool.loans());
-        }
-        if self.dropped && self.loans.as_ref().is_none_or(LateLoans::settled) {
-            LateSocketState::Settled
-        } else {
-            LateSocketState::Owes
-        }
-    }
-
-    /// Ready if anything came back to collect; `cx` hears the next.
-    pub(crate) fn poll(&mut self, cx: &mut core::task::Context<'_>) -> Poll<()> {
-        let mut ready = false;
-        if !self.dropped {
-            ready |= {
-                pinned!(abandon = self.abandon.ready());
-                abandon.poll(cx)
-            }
-            .is_ready();
-        }
-        if let Some(loans) = &self.loans {
-            ready |= loans.poll(cx).is_ready();
-        }
-        if ready {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
-    }
-}
-
 /// Where a socket is in its life.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Life {
@@ -565,9 +446,8 @@ enum Life {
 }
 
 /// What an application holds of a socket. Dropping it aborts the socket
-/// without waiting: its accepted commands still reach their results, and its
-/// lanes' blocks go back to the pool. A block in the application's hands stays
-/// there, for the pool's holder.
+/// without waiting: its accepted commands still reach their results, and what
+/// it has not read is let go. A block in the application's hands is its own.
 pub struct Socket<
     'a,
     'm,
@@ -578,9 +458,11 @@ pub struct Socket<
     const CREDITS: usize,
 > {
     requests: Sender<'a, Request<'m, B, SIZE>, DEPTH>,
-    /// `None` only inside `drop`.
-    inbound: Option<Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>>,
-    abandon: Sender<'a, Inbound<'a, 'm, B, SIZE, DEPTH, RECEIVED>, 1>,
+    answers: Receiver<'a, Answer<'m, B, SIZE>, ANSWERS>,
+    arrivals: Receiver<'a, Arrival<'m, B, SIZE>, RECEIVED>,
+    /// The blocks that came and wait here.
+    reserved: [Option<Block<'m, B, SIZE>>; RESERVE_AHEAD],
+    abandoned: &'a Bell,
     credits: &'a Credits<'a, CREDITS>,
     /// Reservations asked and not answered.
     reserving: usize,
@@ -594,10 +476,11 @@ impl<B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, const CRED
     for Socket<'_, '_, B, SIZE, DEPTH, RECEIVED, CREDITS>
 {
     fn drop(&mut self) {
-        if let Some(inbound) = self.inbound.take() {
-            // This lane's one use, so it has room.
-            let _first_use = self.abandon.try_send(inbound);
-        }
+        // Nobody reads these lanes any more: an open socket's service puts nothing in them once it
+        // heard this, and it hears this before it would.
+        while self.answers.try_receive().is_some() {}
+        while self.arrivals.try_receive().is_some() {}
+        self.abandoned.ring();
     }
 }
 
@@ -606,23 +489,16 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 {
     /// Take what the service said.
     fn take_answers(&mut self) {
-        let Some(inbound) = &mut self.inbound else {
-            return;
-        };
-        while let Some(answer) = inbound.answers.try_receive() {
+        while let Some(answer) = self.answers.try_receive() {
             match answer {
                 Answer::Reserved(block) => {
                     self.reserving = self.reserving.saturating_sub(1);
                     // As many places as a socket may ask for blocks.
-                    if let Some(place) = inbound.reserved.iter_mut().find(|place| place.is_none()) {
+                    if let Some(place) = self.reserved.iter_mut().find(|place| place.is_none()) {
                         *place = Some(block);
                     }
                 }
                 Answer::Closed => self.life = Life::Closed,
-                Answer::Stopped(requests) => {
-                    self.life = Life::Closed;
-                    inbound.stopped = Some(requests);
-                }
             }
         }
         // After the lane: a service's last answer comes before this word.
@@ -633,9 +509,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
     /// Wait for the service's next word, or its end.
     async fn answered(&mut self) {
-        if let Some(inbound) = &mut self.inbound {
-            let _either = select(inbound.answers.ready(), self.credits.ended()).await;
-        }
+        let _either = select(self.answers.ready(), self.credits.ended()).await;
     }
 
     /// Hold up to `blocks` ready, at most [`RESERVE_AHEAD`] and at least one,
@@ -650,25 +524,14 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
 
     /// A reservation that came, if any.
     fn take_reserved(&mut self) -> Option<Block<'m, B, SIZE>> {
-        let block = self
-            .inbound
-            .as_mut()?
-            .reserved
-            .iter_mut()
-            .find_map(Option::take)?;
+        let block = self.reserved.iter_mut().find_map(Option::take)?;
         self.refill();
         Some(block)
     }
 
     /// The blocks that came and wait here.
     fn ready(&self) -> usize {
-        self.inbound.as_ref().map_or(0, |lanes| {
-            lanes
-                .reserved
-                .iter()
-                .filter(|place| place.is_some())
-                .count()
-        })
+        self.reserved.iter().flatten().count()
     }
 
     /// A block was taken: ask again once half the look-ahead is gone, ready
@@ -726,9 +589,6 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     pub async fn room(&mut self) -> Result<(), SocketClosed> {
         loop {
             self.take_answers();
-            let Some(inbound) = &mut self.inbound else {
-                return Err(SocketClosed);
-            };
             if self.credits.is_ended() {
                 return Err(SocketClosed);
             }
@@ -737,7 +597,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
             }
             let _any = select3(
                 self.requests.ready(),
-                inbound.answers.ready(),
+                self.answers.ready(),
                 self.credits.ended(),
             )
             .await;
@@ -818,8 +678,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// Commit a datagram. Writing it into the lane is the acceptance point:
     /// before it a [`Refused`] with the block, after it one result, which
     /// the returned [`Observer`] holds the right to. A command the service
-    /// never saw before it stopped ends [`Outcome::Retired`], and its block
-    /// comes back through [`Socket::reclaim`].
+    /// never saw before it stopped ends [`Outcome::Retired`].
     ///
     /// # Errors
     /// [`Refused`].
@@ -864,18 +723,15 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
         loop {
             // In this order: nothing follows a close in the lane.
             self.take_answers();
-            let Some(inbound) = &mut self.inbound else {
-                return Err(SocketClosed);
-            };
-            if let Some(arrival) = inbound.arrivals.try_receive() {
+            if let Some(arrival) = self.arrivals.try_receive() {
                 return Ok(arrival);
             }
             if self.life == Life::Closed {
                 return Err(SocketClosed);
             }
             let _any = select3(
-                inbound.arrivals.ready(),
-                inbound.answers.ready(),
+                self.arrivals.ready(),
+                self.answers.ready(),
                 self.credits.ended(),
             )
             .await;
@@ -885,31 +741,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// [`Self::receive`] without waiting: the next arrival if one is here.
     pub fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
         self.take_answers();
-        self.inbound.as_mut()?.arrivals.try_receive()
-    }
-
-    /// Give a block back.
-    ///
-    /// # Errors
-    /// [`Refused`].
-    pub fn release(&mut self, block: Block<'m, B, SIZE>) -> Result<(), Refused<'m, B, SIZE>> {
-        self.take_answers();
-        if self.credits.is_ended() {
-            return Err(Refused {
-                reason: Refusal::Closed,
-                block,
-            });
-        }
-        match self.requests.try_reserve() {
-            Some(permit) => {
-                permit.send(Request::Release(block));
-                Ok(())
-            }
-            None => Err(Refused {
-                reason: Refusal::Busy,
-                block,
-            }),
-        }
+        self.arrivals.try_receive()
     }
 
     /// End the socket, and wait for that. A stop ends it too.
@@ -934,32 +766,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const RECEIVED: usize, co
     /// Arrivals in the lane.
     #[cfg(test)]
     pub(crate) fn received(&self) -> usize {
-        self.inbound
-            .as_ref()
-            .map_or(0, |lanes| lanes.arrivals.len())
-    }
-
-    /// After a stop, the next block its lanes hold, one call each: a
-    /// reservation that came, a command or a release the service never saw,
-    /// and a datagram not read. It goes to the pool's holder.
-    pub fn reclaim(&mut self) -> Option<Block<'m, B, SIZE>> {
-        self.take_answers();
-        let inbound = self.inbound.as_mut()?;
-        let requests = inbound.stopped.as_ref()?;
-        if let Some(block) = inbound.reserved.iter_mut().find_map(Option::take) {
-            return Some(block);
-        }
-        while let Some(request) = requests.try_receive() {
-            if let Request::Release(block) | Request::Send { block, .. } = request {
-                return Some(block);
-            }
-        }
-        while let Some(arrival) = inbound.arrivals.try_receive() {
-            if let Arrival::Datagram(datagram) = arrival {
-                return Some(datagram.block);
-            }
-        }
-        None
+        self.arrivals.len()
     }
 }
 

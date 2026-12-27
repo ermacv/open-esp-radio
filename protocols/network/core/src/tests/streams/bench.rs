@@ -22,7 +22,7 @@ use oer_protocols_network_wire::transport::Ports;
 use super::super::dhcp::{answered, asked};
 use super::super::{Dropped, LOCAL, OUR_IP, PEER, PEER_IP, Passes, Port, arp_frame, at, interface};
 use crate::{
-    BlockPlace, Brand, Claimed, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
+    BlockStorage, Brand, Claimed, ClosedWindow, Coalesce, ConnectionId, ConnectionOptions,
     ConnectionStorage, Connections, End, Ending, Interface, LocalNetwork, NetworkClaim,
     NetworkOwner, NoServer, Progress, Read, Remote, Secret, TcpTerms, Unsent, WindowBlocks,
     claim_with_tcp, with_local_network,
@@ -93,9 +93,7 @@ pub fn claims<'t, B: Brand + 't>(
 fn claims_of<'t, B: Brand + 't, const SEGMENTS: usize>(
     right: NetworkClaim<B>,
 ) -> (Claimed<'static, B, SIZE, POOL>, Table<'t, B>) {
-    let blocks = std::boxed::Box::leak(std::boxed::Box::new(
-        [const { BlockPlace::<SIZE>::uninit() }; POOL],
-    ));
+    let blocks = std::boxed::Box::leak(std::boxed::Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let storage: &'t mut Storage<'t, B, SEGMENTS> =
         ConnectionStorage::place(std::boxed::Box::leak(std::boxed::Box::new_uninit()));
     let ((pool, brand), (table, _)) =

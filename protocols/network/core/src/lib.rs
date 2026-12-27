@@ -8,9 +8,9 @@
 //! ([`with_local_network`]).
 //!
 //! ```compile_fail,E0521
-//! # use oer_protocols_network_core::{BlockPlace, Core, Interface, claim, with_local_network};
+//! # use oer_protocols_network_core::{BlockStorage, Core, Interface, claim, with_local_network};
 //! # use oer_protocols_network_wire::ip::Dscp;
-//! # fn f<'m>(a: &'m mut [BlockPlace<'m, 64>; 1], b: &'m mut [BlockPlace<'m, 64>; 1], interface: Interface) {
+//! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>, interface: Interface) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
 //!         let (_, brand) = claim(first, a);
@@ -27,8 +27,8 @@
 //! Nor does another network's block:
 //!
 //! ```compile_fail,E0521
-//! # use oer_protocols_network_core::{BlockPlace, claim, with_local_network};
-//! # fn f<'m>(a: &'m mut [BlockPlace<'m, 64>; 1], b: &'m mut [BlockPlace<'m, 64>; 1]) {
+//! # use oer_protocols_network_core::{BlockStorage, claim, with_local_network};
+//! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
 //!         let (mut first, _) = claim(first, a);
@@ -43,8 +43,8 @@
 //! Nor its group:
 //!
 //! ```compile_fail,E0521
-//! # use oer_protocols_network_core::{BlockPlace, claim, with_local_network};
-//! # fn f<'m>(a: &'m mut [BlockPlace<'m, 64>; 1], b: &'m mut [BlockPlace<'m, 64>; 1]) {
+//! # use oer_protocols_network_core::{BlockStorage, claim, with_local_network};
+//! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
 //!         let (mut first, _) = claim(first, a);
@@ -70,9 +70,9 @@
 //! The same calls, each within its brand, compile in two scopes at once:
 //!
 //! ```
-//! # use oer_protocols_network_core::{BlockPlace, Core, Interface, claim, with_local_network};
+//! # use oer_protocols_network_core::{BlockStorage, Core, Interface, claim, with_local_network};
 //! # use oer_protocols_network_wire::ip::Dscp;
-//! # fn f<'m>(a: &'m mut [BlockPlace<'m, 64>; 1], b: &'m mut [BlockPlace<'m, 64>; 1], interface: Interface) {
+//! # fn f<'m>(a: &'m mut BlockStorage<'m, 64, 1>, b: &'m mut BlockStorage<'m, 64, 1>, interface: Interface) {
 //! with_local_network(|first| {
 //!     with_local_network(|second| {
 //!         let (mut pool, brand) = claim(first, a);
@@ -113,7 +113,7 @@ mod serial;
 mod tcp;
 
 pub use block::{
-    Block, BlockPlace, BlockRefused, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
+    Block, BlockRefused, BlockStorage, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
     GroupsFull, NewPool, Pool, claim,
 };
 pub use block::{CopyPlaces, PlaceOfBlocks};

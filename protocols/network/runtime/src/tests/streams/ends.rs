@@ -344,3 +344,83 @@ fn every_seat_may_have_a_listener_of_its_own() {
         assert_eq!(ended.retired.pool.free(), POOL);
     });
 }
+
+/// A seat's room and text in hands, a text in each direction in its lanes, and its service: every
+/// block is home, whichever of the two goes first.
+#[test]
+fn a_seat_s_blocks_come_home_whoever_goes_first() {
+    for service_first in [true, false] {
+        with_local_network(|right| {
+            let Bench {
+                mut service,
+                seats: [seat, second, third],
+                mut peer,
+                stop,
+                clock,
+                ..
+            } = bench(right);
+            let mut client = seat.client();
+            let (ended, gone) = (core::cell::Cell::new(false), core::cell::Cell::new(false));
+            let waits = async |flag: &core::cell::Cell<bool>| {
+                while !flag.get() {
+                    yield_now().await;
+                }
+            };
+            let serve = async {
+                service.run(clock, &mut ()).await;
+                if !service_first {
+                    waits(&gone).await;
+                }
+                let retired = service.retire();
+                ended.set(true);
+                retired
+            };
+            let drive = async {
+                let remote = peer.remote();
+                let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+                let mut connection = connection.ok().unwrap();
+                let (mut writer, mut reader) = connection.halves();
+                peer.says(b"read");
+                let Said::Text(text) = reader.received().await else {
+                    panic!("a text came");
+                };
+                peer.says(b"unread");
+                settle().await;
+                let mut room = writer.reserve().await.unwrap();
+                let mut unseen = writer.reserve().await.unwrap();
+                unseen.fill(b"never seen").unwrap();
+                stop.try_send(()).ok().unwrap();
+                unseen.send().unwrap();
+                if service_first {
+                    waits(&ended).await;
+                }
+                assert_eq!(
+                    text.octets(),
+                    b"read",
+                    "it is there for as long as it is held"
+                );
+                drop(text);
+                if service_first {
+                    // Nobody hears it any more: it is let go, and nothing is refused.
+                    room.fill(b"late").unwrap();
+                    assert!(room.send().is_ok());
+                    while writer.reserve().await.is_ok() {}
+                } else {
+                    drop(room);
+                }
+                drop(connection);
+                drop((client, second, third));
+                gone.set(true);
+            };
+            let (mut ended, ()) = run_tasks(clock, serve, drive);
+            let pool = &mut ended.retired.pool;
+            pool.take_home();
+            assert_eq!(
+                pool.held(Group::streams()),
+                0,
+                "the service first: {service_first}"
+            );
+            assert_eq!(pool.free(), POOL);
+        });
+    }
+}

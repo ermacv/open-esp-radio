@@ -37,7 +37,7 @@ fn credit_script<'n, Net: Brand + 'n>(
     };
     run_tasks(clock, service.run(clock, &mut events), drive);
     let mut ended = service.retire();
-    ended.collect();
+    ended.retired.pool.take_home();
     assert_eq!(lent_out(&wire), 0);
     let tape = tape.0.borrow().clone();
     (probe.total(), events.0.0, tape)
@@ -117,9 +117,7 @@ fn a_late_loan_counts_though_its_socket_is_held() {
             held
         };
         let (_, held) = run_tasks(clock, service.run(clock, &mut Drops::default()), drive);
-        let mut ended = service.retire();
-        let late = ended.sockets.each_mut().map(Option::take);
-        let retired = ended.retired;
+        let retired = service.retire().retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
             Ipv4::new(
@@ -136,9 +134,6 @@ fn a_late_loan_counts_though_its_socket_is_held() {
         let probe = Probe::on();
         let next: TestPair<'_, _, BLOCKS> = Service::new(owner, MemoryPolicy::KEEP, stopping);
         let mut next = next.with_diagnostics(probe.clone());
-        for late in late.into_iter().flatten() {
-            next.adopt(late).ok().unwrap();
-        }
         let drive = async {
             settle().await;
             drop(held);

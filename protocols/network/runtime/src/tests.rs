@@ -26,7 +26,7 @@ use oer_protocols_network_contracts_ethernet::{
     Taken, Way,
 };
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
+    Block, BlockStorage, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
     OpenRefused, Outcome, PrefixLength, Remote, SendRefusal, claim, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -41,8 +41,8 @@ use oer_protocols_network_wire::dhcp::{
 };
 
 use crate::{
-    ConfigurationWatch, Ended, LateSocketState, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal,
-    ReturnLane, Returner, Sent, Service, Socket, SocketClosed, SocketLanes, StopLane,
+    ConfigurationWatch, Ended, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal, Sent, Service,
+    Socket, SocketClosed, SocketLanes, StopLane,
 };
 
 /// Longer than any of these tests: what a work's age does has tests of its own.
@@ -486,7 +486,7 @@ fn dhcp_messages(sent: &[Vec<u8>]) -> Vec<(MessageType, u32)> {
 type TestSocket<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS>;
 type TestService<'n, B> =
     Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, BLOCKS, DEPTH, RECEIVED, WirePort>;
-type TestEnded<'n, B> = Ended<'n, 'n, B, SIZE, 1, CREDITS, BLOCKS, DEPTH, RECEIVED, WirePort>;
+type TestEnded<'n, B> = Ended<'n, B, SIZE, 1, CREDITS, BLOCKS, WirePort>;
 
 /// A stack of brand `B`, its one socket, and the test's handles.
 struct Bench<'n, B> {
@@ -498,7 +498,7 @@ struct Bench<'n, B> {
 }
 
 fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let wire = WirePort::default();
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
@@ -684,6 +684,14 @@ pub(crate) fn datagram<B, const SIZE: usize>(
     }
 }
 
+/// Have `socket` ask for `count` blocks, each by a request of its own: it has none ready.
+fn ask_ones<'n, B: 'n>(socket: &mut TestSocket<'n, B>, count: usize) {
+    for ahead in 1..=count {
+        socket.reserve_ahead(ahead);
+        assert!(socket.try_reserve().unwrap().is_none());
+    }
+}
+
 async fn settle() {
     for _ in 0..16 {
         yield_now().await;
@@ -721,11 +729,10 @@ async fn send_one<'n, B: 'n>(socket: &mut TestSocket<'n, B>, data: &[u8]) -> Sen
     result_of(send(socket, data).await).await
 }
 
-/// Every block the service did not see again comes back from the socket.
-fn returned<'n, B: 'n>(ended: &mut TestEnded<'n, B>, socket: &mut TestSocket<'n, B>) {
-    while let Some(block) = socket.reclaim() {
-        ended.retired.pool.give(block);
-    }
+/// Every block that lies in the socket's lanes goes home with it.
+fn returned<'n, B: 'n>(ended: &mut TestEnded<'n, B>, socket: TestSocket<'n, B>) {
+    drop(socket);
+    ended.retired.pool.take_home();
     assert_eq!(ended.retired.pool.outstanding(), 0);
 }
 
@@ -759,7 +766,7 @@ fn a_datagram_goes_from_a_socket_through_the_service_to_the_port() {
 #[test]
 fn a_received_datagram_reaches_the_socket_and_its_block_returns() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, wire| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, wire| {
             {
                 let mut wire = wire.0.borrow_mut();
                 wire.incoming.push_back(udp_frame(5000, b"in"));
@@ -768,9 +775,9 @@ fn a_received_datagram_reaches_the_socket_and_its_block_returns() {
             let datagram = datagram(socket.receive().await.unwrap());
             assert_eq!(datagram.block.octets(), b"in");
             assert_eq!(datagram.remote, peer());
-            socket.release(datagram.block).ok().unwrap();
+            drop(datagram.block);
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -971,7 +978,7 @@ fn a_reservation_waits_for_a_block_to_return() {
                     yield_now().await;
                 }
             }
-            socket.release(held.pop().unwrap()).ok().unwrap();
+            drop(held.pop().unwrap());
             held.push(socket.reserve().await.unwrap());
         });
     });
@@ -1006,7 +1013,7 @@ fn time_ends_a_neighbor_that_never_answers() {
 #[test]
 fn a_close_ends_the_socket_and_later_commands_are_refused() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, _| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, _| {
             let block = socket.reserve().await.unwrap();
             socket.close().await;
             assert!(socket.closed());
@@ -1014,9 +1021,9 @@ fn a_close_ends_the_socket_and_later_commands_are_refused() {
             let refused = socket.send(peer(), block).err().unwrap();
             assert_eq!(refused.reason, Refusal::Closed);
             assert_eq!(socket.receive().await.err(), Some(SocketClosed));
-            socket.release(refused.block).ok().unwrap();
+            drop(refused.block);
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -1112,8 +1119,7 @@ fn a_datagram_written_as_the_service_stops_ends_retired_and_its_block_returns() 
         let (mut ended, observer) = run_tasks(clock, serve(service, clock, &mut events), drive);
         assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
         assert_eq!(ended.retired.pool.outstanding(), 1);
-        returned(&mut ended, &mut socket);
-        assert!(socket.reclaim().is_none());
+        returned(&mut ended, socket);
         assert!(datagrams(&wire.0.borrow()).is_empty());
     });
 }
@@ -1121,14 +1127,14 @@ fn a_datagram_written_as_the_service_stops_ends_retired_and_its_block_returns() 
 #[test]
 fn a_late_application_gets_its_blocks_back_after_a_stop() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, wire| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, wire| {
             arrive(wire, 1);
             while socket.received() == 0 {
                 yield_now().await;
             }
         });
         assert_eq!(ended.retired.pool.outstanding(), 1);
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -1148,7 +1154,7 @@ fn a_dropped_socket_ends_its_commands_and_returns_its_blocks() {
                 let unseen = socket.send(peer(), block).ok().unwrap();
                 {
                     let waiting = pin!(socket.reserve());
-                    let _ = waiting.poll(&mut Context::from_waker(Waker::noop()));
+                    drop(waiting.poll(&mut Context::from_waker(Waker::noop())));
                 }
                 drop(socket);
                 let (seen, unseen) = (result_of(seen).await, result_of(unseen).await);
@@ -1205,8 +1211,9 @@ fn a_socket_dropped_as_the_service_stops_loses_no_block() {
             drop(socket);
             observer
         };
-        let (ended, observer) = run_tasks(clock, serve(service, clock, &mut events), drive);
+        let (mut ended, observer) = run_tasks(clock, serve(service, clock, &mut events), drive);
         assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
+        ended.retired.pool.take_home();
         assert_eq!(ended.retired.pool.outstanding(), 0);
     });
 }
@@ -1241,27 +1248,6 @@ fn a_stop_alone_wakes_an_observer_of_a_command_it_never_saw() {
 }
 
 #[test]
-fn a_socket_dropped_after_a_stop_leaves_its_blocks_to_the_late_socket() {
-    with_local_network(|right| {
-        let (mut ended, socket, ()) = run(bench(right), async |socket, wire| {
-            arrive(wire, 1);
-            while socket.received() == 0 {
-                yield_now().await;
-            }
-        });
-        let Ended {
-            retired, sockets, ..
-        } = &mut ended;
-        let late = sockets[0].as_mut().unwrap();
-        assert_eq!(late.collect(&mut retired.pool), LateSocketState::Owes);
-        assert_eq!(retired.pool.outstanding(), 1);
-        drop(socket);
-        assert_eq!(late.collect(&mut retired.pool), LateSocketState::Settled);
-        assert_eq!(retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
 fn a_full_datagram_lane_wakes_the_service_when_it_is_read() {
     with_local_network(|right| {
         let _ended = run(bench(right), async |socket, wire| {
@@ -1284,7 +1270,7 @@ fn a_full_datagram_lane_wakes_the_service_when_it_is_read() {
 #[test]
 fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -1460,7 +1446,7 @@ fn a_cancelled_run_leaves_every_owner_with_its_service() {
         assert_eq!(count.0.load(Ordering::SeqCst), 1, "its retirement does");
         assert_eq!(known.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
         assert_eq!(unseen.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
         assert_eq!(datagrams(&wire.0.borrow()).len(), 1);
         let retired = ended.retired;
         let owner = NetworkOwner::new(
@@ -1537,7 +1523,7 @@ fn a_run_that_ended_serves_no_more() {
         assert!(wire.0.borrow().sent.is_empty());
         let mut ended = service.retire();
         assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -1555,15 +1541,12 @@ fn a_service_end_ends_a_full_lane_wait<'n, B: Brand + 'n>(
     let mut events = ();
     let mut blocks = {
         let mut run = pin!(service.run(clock, &mut events));
-        blocks_by_hand(&mut socket, &mut run, BLOCKS)
+        blocks_by_hand(&mut socket, &mut run, 2)
     };
     wire.0.borrow_mut().switches.on(WireSwitch::Full);
+    ask_ones(&mut socket, DEPTH - 2);
     let first = socket.send(peer(), blocks.pop().unwrap()).ok().unwrap();
     let second = socket.send(peer(), blocks.pop().unwrap()).ok().unwrap();
-    socket.release(blocks.pop().unwrap()).ok().unwrap();
-    socket.release(blocks.pop().unwrap()).ok().unwrap();
-    let cx = &mut Context::from_waker(Waker::noop());
-    assert!(pin!(socket.reserve()).poll(cx).is_pending());
     let (roomy, room_waker) = counter();
     let room_cx = &mut Context::from_waker(&room_waker);
     let mut room = pin!(socket.room());
@@ -1592,7 +1575,7 @@ fn a_dropped_service_ends_a_full_lane_wait() {
 #[test]
 fn sockets_waiting_for_blocks_take_turns() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 1]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 1>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -1627,12 +1610,12 @@ fn sockets_waiting_for_blocks_take_turns() {
                 // The second asks while the first holds the one block.
                 assert!(pin!(second.reserve()).poll(cx).is_pending());
                 settle().await;
-                first.release(block).ok().unwrap();
+                drop(block);
                 // The first asks at once, and the second was first in line.
                 assert!(pin!(first.reserve()).poll(cx).is_pending());
                 let block = second.reserve().await.unwrap();
                 settle().await;
-                second.release(block).ok().unwrap();
+                drop(block);
             }
             stop.try_send(()).ok().unwrap();
         };
@@ -1643,7 +1626,7 @@ fn sockets_waiting_for_blocks_take_turns() {
 #[test]
 fn three_sockets_waiting_for_two_blocks_all_take_turns() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -1691,7 +1674,7 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
                     let ready = pin!(socket.reserve()).poll(cx);
                     if let Poll::Ready(Ok(block)) = ready {
                         got[index] += 1;
-                        socket.release(block).ok().unwrap();
+                        drop(block);
                     }
                 }
             }
@@ -1717,7 +1700,7 @@ fn pair<'n, B: Brand + 'n>(
     WirePort,
     Sender<'n, (), 1>,
 ) {
-    let storage_of_blocks = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
+    let storage_of_blocks = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
     let (pool, brand) = claim(right, storage_of_blocks);
     let interface = Interface::new(
         Eui48::new(LOCAL),
@@ -1763,7 +1746,7 @@ fn a_group_past_its_limit_waits_with_blocks_free() {
                 pin!(second.reserve()).poll(cx).is_pending(),
                 "one is free, and its limit is one"
             );
-            second.release(held).ok().unwrap();
+            drop(held);
             let again = second.reserve().await.unwrap();
             stop.try_send(()).ok().unwrap();
             again
@@ -1798,7 +1781,7 @@ fn blocks_an_application_holds_are_never_evicted() {
             stop.try_send(()).ok().unwrap();
             held
         };
-        let _ = run_tasks(clock, service.run(clock, &mut events), drive);
+        drop(run_tasks(clock, service.run(clock, &mut events), drive));
     });
 }
 
@@ -1822,7 +1805,7 @@ fn a_received_datagram_counts_toward_its_group() {
                 pin!(second.reserve()).poll(cx).is_pending(),
                 "the one it may hold is the one it received"
             );
-            second.release(datagram.block).ok().unwrap();
+            drop(datagram.block);
             let block = second.reserve().await.unwrap();
             stop.try_send(()).ok().unwrap();
             block
@@ -1902,7 +1885,7 @@ fn a_group_evicts_nothing_of_its_own_for_itself() {
 #[test]
 fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 3]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 3>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -1985,11 +1968,11 @@ fn on_a_pair<'n, B: Brand + 'n, R>(
 }
 
 #[test]
-fn a_block_returned_through_another_socket_frees_its_group() {
+fn a_block_let_go_frees_its_group() {
     with_local_network(|right| {
-        on_a_pair(right, 1, async |[mut other, mut limited], _, cx| {
+        on_a_pair(right, 1, async |[_other, mut limited], _, cx| {
             let block = limited.reserve().await.unwrap();
-            other.release(block).ok().unwrap();
+            drop(block);
             settle().await;
             assert!(pin!(limited.reserve()).poll(cx).is_pending());
             settle().await;
@@ -2019,7 +2002,7 @@ fn another_groups_block_returned_here_frees_nothing_of_this_group() {
         on_a_pair(right, 1, async |[mut other, mut limited], _, cx| {
             let held = limited.reserve().await.unwrap();
             let foreign = other.reserve().await.unwrap();
-            limited.release(foreign).ok().unwrap();
+            drop(foreign);
             settle().await;
             assert!(pin!(limited.reserve()).poll(cx).is_pending());
             settle().await;
@@ -2035,7 +2018,7 @@ fn another_groups_block_returned_here_frees_nothing_of_this_group() {
 #[test]
 fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -2067,7 +2050,7 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
             assert!(pin!(second.reserve()).poll(cx).is_pending());
             settle().await;
             assert!(pin!(second.reserve()).poll(cx).is_pending(), "one is held");
-            second.release(held).ok().unwrap();
+            drop(held);
             settle().await;
             assert!(
                 pin!(second.reserve()).poll(cx).is_ready(),
@@ -2103,7 +2086,7 @@ fn received_data_stays_within_its_groups_limit() {
 #[test]
 fn a_group_has_one_limit_however_many_sockets_it_has() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 2]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 2>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -2153,7 +2136,7 @@ fn before_the_service<'n, B: Brand + 'n>(
     right: NetworkClaim<B>,
     held: usize,
 ) -> BeforeTheService<'n, B> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 3]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, 3>::uninit()));
     let (mut pool, brand) = claim(right, memory);
     let absent = pool.group(usize::MAX).unwrap();
     let blocks = (0..held).map(|_| pool.take_as(absent).unwrap()).collect();
@@ -2270,422 +2253,10 @@ fn pressure_leaves_a_lighter_group_alone_when_the_heaviest_is_in_hands() {
     });
 }
 
-/// A pair's pieces with a return lane.
-fn returning<'n, B: Brand + 'n>(
-    right: NetworkClaim<B>,
-    limit: usize,
-) -> (
-    TestPair<'n, B, 2>,
-    [TestSocket<'n, B>; 2],
-    Sender<'n, (), 1>,
-    Returner<'n, 'n, B, SIZE, 2>,
-) {
-    let (mut service, sockets, _, stop) = pair(right, limit, MemoryPolicy::KEEP);
-    let (returner, end) = ReturnLane::place(Box::leak(Box::new_uninit())).split();
-    service.attach_returns(end).ok().unwrap();
-    (service, sockets, stop, returner)
-}
-
-#[test]
-fn a_block_goes_home_with_no_socket_and_wakes_who_waits() {
-    with_local_network(|right| {
-        let (mut service, [_other, mut limited], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let cx = &mut Context::from_waker(Waker::noop());
-        let drive = async {
-            let held = limited.reserve().await.unwrap();
-            assert!(pin!(limited.reserve()).poll(cx).is_pending());
-            settle().await;
-            returner.give(held).ok().unwrap();
-            let again = limited.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            again
-        };
-        let _kept = run_tasks(clock, service.run(clock, &mut events), drive);
-    });
-}
-
-#[test]
-fn the_return_lane_holds_every_block() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let blocks = [
-                other.reserve().await.unwrap(),
-                other.reserve().await.unwrap(),
-            ];
-            for block in blocks {
-                returner.give(block).ok().unwrap();
-            }
-            stop.try_send(()).ok().unwrap();
-        };
-        let ((), ()) = run_tasks(clock, service.run(clock, &mut events), drive);
-        let mut ended = service.retire();
-        ended.collect();
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn a_block_outlives_its_service_and_reaches_the_next() {
-    with_local_network(|right| {
-        let (mut service, [_first, mut second], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let held = second.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            held
-        };
-        let (_, held) = run_tasks(clock, service.run(clock, &mut events), drive);
-        let ended = service.retire();
-        let retired = ended.retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        next.attach_returns(ended.returns.unwrap()).ok().unwrap();
-        let dscp = Dscp::default();
-        let group = held.group();
-        let mut socket = next.bind(5002, dscp, group, storage()).ok().unwrap();
-        let cx = &mut Context::from_waker(Waker::noop());
-        let drive = async {
-            assert!(pin!(socket.reserve()).poll(cx).is_pending());
-            settle().await;
-            assert!(
-                pin!(socket.reserve()).poll(cx).is_pending(),
-                "the limit holds"
-            );
-            returner.give(held).ok().unwrap();
-            let block = socket.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            block
-        };
-        let _kept = run_tasks(clock, next.run(clock, &mut events), drive);
-    });
-}
-
-#[test]
-fn an_adopted_socket_brings_its_blocks_to_the_running_service() {
-    with_local_network(|right| {
-        let (mut service, [mut first, mut second], _, stop) =
-            pair(right, usize::MAX, MemoryPolicy::KEEP);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let cx = &mut Context::from_waker(Waker::noop());
-        let drive = async {
-            // Each block stays unread in its socket's lanes.
-            assert!(pin!(first.reserve()).poll(cx).is_pending());
-            assert!(pin!(second.reserve()).poll(cx).is_pending());
-            settle().await;
-            stop.try_send(()).ok().unwrap();
-        };
-        run_tasks(clock, service.run(clock, &mut events), drive);
-        let mut ended = service.retire();
-        let late = ended.sockets.each_mut().map(|late| late.take().unwrap());
-        assert_eq!(ended.retired.pool.outstanding(), 2);
-        let retired = ended.retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        let [one, two] = late;
-        next.adopt(one).ok().unwrap();
-        next.adopt(two).ok().unwrap();
-        let dscp = Dscp::default();
-        let mut socket = next
-            .bind(5002, dscp, Group::shared(), storage())
-            .ok()
-            .unwrap();
-        let drive = async {
-            assert!(pin!(socket.reserve()).poll(cx).is_pending());
-            settle().await;
-            assert!(pin!(socket.reserve()).poll(cx).is_pending(), "both are out");
-            drop(first);
-            // Only the dropped socket's message can wake the service now.
-            let block = socket.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            block
-        };
-        let (_, block) = run_tasks(clock, next.run(clock, &mut events), drive);
-        let mut ended = next.retire();
-        drop(second);
-        ended.collect();
-        assert_eq!(ended.retired.pool.outstanding(), 1, "the block in hand");
-        ended.retired.pool.give(block);
-    });
-}
-
-#[test]
-fn a_retirement_brings_home_what_has_arrived() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let block = other.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            block
-        };
-        let (_, block) = run_tasks(clock, service.run(clock, &mut events), drive);
-        returner.give(block).ok().unwrap();
-        let ended = service.retire();
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn adopted_sockets_not_yet_dropped_go_on_to_the_next_service() {
-    with_local_network(|right| {
-        let (service, sockets, _, _stop) = pair(right, usize::MAX, MemoryPolicy::KEEP);
-        let mut ended = service.retire();
-        let [one, two] = ended.sockets.each_mut().map(|late| late.take().unwrap());
-        let retired = ended.retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        next.adopt(one).ok().unwrap();
-        next.adopt(two).ok().unwrap();
-        let (service, _late_sockets, _, _stop) = (next, sockets, (), ());
-        let mut ended = service.retire();
-        let adopted = ended.adopted.each_mut().map(Option::take);
-        assert!(
-            adopted.iter().all(Option::is_some),
-            "they stay for the next"
-        );
-    });
-}
-
-#[test]
-fn a_second_return_lane_is_refused_and_the_first_stays() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let (_, spare) = ReturnLane::place(Box::leak(Box::new_uninit())).split();
-        assert!(service.attach_returns(spare).is_err());
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let block = other.reserve().await.unwrap();
-            returner.give(block).ok().unwrap();
-            settle().await;
-            stop.try_send(()).ok().unwrap();
-        };
-        run_tasks(clock, service.run(clock, &mut events), drive);
-        assert_eq!(service.retire().retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn a_block_arriving_after_the_retirement_is_collected() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let block = other.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            block
-        };
-        let (_, block) = run_tasks(clock, service.run(clock, &mut events), drive);
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.outstanding(), 1);
-        returner.give(block).ok().unwrap();
-        ended.collect();
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn an_adopted_socket_goes_on_through_a_second_service() {
-    with_local_network(|right| {
-        let (mut service, [mut first, _second], _, stop) =
-            pair(right, usize::MAX, MemoryPolicy::KEEP);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let cx = &mut Context::from_waker(Waker::noop());
-        let drive = async {
-            assert!(pin!(first.reserve()).poll(cx).is_pending());
-            settle().await;
-            stop.try_send(()).ok().unwrap();
-        };
-        run_tasks(clock, service.run(clock, &mut events), drive);
-        let mut ended = service.retire();
-        let late = ended.sockets[0].take().unwrap();
-        let retired = ended.retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (_, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut middle: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        middle.adopt(late).ok().unwrap();
-        let mut ended = middle.retire();
-        assert_eq!(ended.retired.pool.outstanding(), 1, "not dropped yet");
-        let late = ended.adopted[0].take().unwrap();
-        let retired = ended.retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut last: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        last.adopt(late).ok().unwrap();
-        let mut socket = last
-            .bind(5002, Dscp::default(), Group::shared(), storage())
-            .ok()
-            .unwrap();
-        let drive = async {
-            let held = socket.reserve().await.unwrap();
-            assert!(pin!(socket.reserve()).poll(cx).is_pending());
-            settle().await;
-            drop(first);
-            // Only the dropped socket can free the second block, and the service
-            // is running.
-            let returned = socket.reserve().await.unwrap();
-            stop.try_send(()).ok().unwrap();
-            (held, returned)
-        };
-        let (_, (one, two)) = run_tasks(clock, last.run(clock, &mut events), drive);
-        let mut ended = last.retire();
-        assert_eq!(ended.retired.pool.outstanding(), 2);
-        ended.retired.pool.give(one);
-        ended.retired.pool.give(two);
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn a_dropped_service_closes_the_lane_and_what_it_accepted_stays_within_reach() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let blocks = [
-                other.reserve().await.unwrap(),
-                other.reserve().await.unwrap(),
-            ];
-            stop.try_send(()).ok().unwrap();
-            blocks
-        };
-        let (_, [accepted, refused]) = run_tasks(clock, service.run(clock, &mut events), drive);
-        assert!(returner.give(accepted).is_ok());
-        drop(service);
-        let not_home = returner.give(refused).err().unwrap();
-        assert_eq!(not_home.0.octets(), []);
-        assert!(
-            returner.reclaim().is_some(),
-            "what it accepted is reachable"
-        );
-    });
-}
-
-#[test]
-fn a_cancelled_run_closes_no_lane() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], _, returner) = returning(right, 1);
-        let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let block = {
-            let mut run = pin!(service.run(clock, &mut events));
-            let mut reserve = pin!(other.reserve());
-            let cx = &mut Context::from_waker(Waker::noop());
-            let mut awaited = Awaited::new("block");
-            loop {
-                if let Poll::Ready(block) = reserve.as_mut().poll(cx) {
-                    break block.unwrap();
-                }
-                awaited.turn();
-                assert!(run.as_mut().poll(cx).is_pending());
-            }
-        };
-        assert!(
-            returner.give(block).is_ok(),
-            "the run is gone, its service is not"
-        );
-        assert_eq!(service.retire().retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn a_close_at_the_end_of_all_keeps_what_was_accepted_and_refuses_the_rest() {
-    with_local_network(|right| {
-        let (mut service, [mut other, _limited], stop, returner) = returning(right, 1);
-        let clock = Box::leak(Box::new(VirtualClock::new()));
-        let mut events = ();
-        let drive = async {
-            let blocks = [
-                other.reserve().await.unwrap(),
-                other.reserve().await.unwrap(),
-            ];
-            stop.try_send(()).ok().unwrap();
-            blocks
-        };
-        let (_, [accepted, refused]) = run_tasks(clock, service.run(clock, &mut events), drive);
-        let mut ended = service.retire();
-        assert!(returner.give(accepted).is_ok());
-        ended.close_returns();
-        assert_eq!(ended.retired.pool.outstanding(), 1);
-        let not_home = returner.give(refused).err().unwrap();
-        ended.retired.pool.give(not_home.0);
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-    });
-}
-
 #[test]
 fn a_receive_loan_stays_owed_across_a_retired_service() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
         let (mut pool, brand) = claim(right, memory);
         pool.loans().pool(2, 0).unwrap();
         pool.loans().grant(0, 1).unwrap();
@@ -2735,7 +2306,7 @@ fn a_frame_the_port_rejects_for_good_ends_and_the_service_goes_on() {
 #[test]
 fn a_final_refusal_passes_the_turn_to_the_next_socket() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; 4]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, 4>::uninit()));
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
@@ -2828,7 +2399,7 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
 #[test]
 fn a_block_asked_without_waiting_comes_on_a_later_call() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, _| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, _| {
             assert!(socket.try_reserve().unwrap().is_none(), "asked, not there");
             assert!(socket.try_reserve().unwrap().is_none(), "asked once");
             let block = loop {
@@ -2837,42 +2408,42 @@ fn a_block_asked_without_waiting_comes_on_a_later_call() {
                 }
                 yield_now().await;
             };
-            socket.release(block).ok().unwrap();
+            drop(block);
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
 #[test]
 fn a_socket_asked_to_hold_blocks_ahead_has_them_without_a_turn() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, _| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, _| {
             socket.reserve_ahead(3);
             let first = socket.reserve().await.unwrap();
             settle().await;
             assert!(socket.try_reserve().unwrap().is_some_and(|block| {
-                socket.release(block).ok().unwrap();
+                drop(block);
                 true
             }));
             let second = socket.try_reserve().unwrap().unwrap();
-            socket.release(first).ok().unwrap();
-            socket.release(second).ok().unwrap();
+            drop(first);
+            drop(second);
             settle().await;
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
 #[test]
 fn blocks_held_ahead_come_home_when_the_service_stops() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, _| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, _| {
             socket.reserve_ahead(RESERVE_AHEAD);
             let block = socket.reserve().await.unwrap();
             settle().await;
-            socket.release(block).ok().unwrap();
+            drop(block);
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -2884,38 +2455,32 @@ fn a_dropped_socket_gives_back_the_blocks_it_held_ahead() {
             socket.reserve_ahead(4);
             let block = socket.reserve().await.unwrap();
             settle().await;
-            socket.release(block).ok().unwrap();
+            drop(block);
         });
-        drop(socket);
-        let late = ended.sockets.first_mut().unwrap().as_mut().unwrap();
-        assert_eq!(
-            late.collect(&mut ended.retired.pool),
-            LateSocketState::Settled
-        );
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        returned(&mut ended, socket);
     });
 }
 
 #[test]
 fn a_socket_cannot_ask_ahead_past_the_lane_of_answers() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, _| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, _| {
             socket.reserve_ahead(usize::MAX);
             let block = socket.reserve().await.unwrap();
             settle().await;
             let mut held = 0;
             while let Some(block) = socket.try_reserve().unwrap() {
-                socket.release(block).ok().unwrap();
+                drop(block);
                 held += 1;
                 settle().await;
                 if held == RESERVE_AHEAD * 4 {
                     break;
                 }
             }
-            socket.release(block).ok().unwrap();
+            drop(block);
             settle().await;
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -2936,7 +2501,7 @@ fn a_reservation_asked_without_waiting_ends_with_its_service() {
 #[test]
 fn a_datagram_is_taken_without_waiting_once_it_is_here() {
     with_local_network(|right| {
-        let (mut ended, mut socket, octets) = run(bench(right), async |socket, wire| {
+        let (mut ended, socket, octets) = run(bench(right), async |socket, wire| {
             assert!(socket.try_receive().is_none(), "nothing here yet");
             {
                 let mut wire = wire.0.borrow_mut();
@@ -2950,11 +2515,11 @@ fn a_datagram_is_taken_without_waiting_once_it_is_here() {
                 yield_now().await;
             };
             let octets = datagram.block.octets().to_vec();
-            socket.release(datagram.block).ok().unwrap();
+            drop(datagram.block);
             octets
         });
         assert_eq!(octets, b"here");
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -3049,7 +2614,7 @@ fn a_buffer_that_comes_too_late_goes_back_unused() {
 #[test]
 fn a_refused_frame_stays_ready_and_goes_when_the_port_has_room() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, wire| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, wire| {
             open_port(wire, Room::Full);
             let observer = send(socket, b"late").await;
             settle().await;
@@ -3059,7 +2624,7 @@ fn a_refused_frame_stays_ready_and_goes_when_the_port_has_room() {
             assert_eq!(result_of(observer).await, Sent::Ended(Outcome::Accepted));
             assert_eq!(datagrams(&wire.0.borrow()), [b"late".to_vec()]);
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -3067,7 +2632,7 @@ fn a_refused_frame_stays_ready_and_goes_when_the_port_has_room() {
 #[test]
 fn a_failed_fill_ends_its_datagram_rejected_and_the_service_goes_on() {
     with_local_network(|right| {
-        let (mut ended, mut socket, ()) = run(bench(right), async |socket, wire| {
+        let (mut ended, socket, ()) = run(bench(right), async |socket, wire| {
             send_one(socket, b"resolved").await;
             wire.0.borrow_mut().room = Some(10);
             let sent = send_one(socket, b"too long for its room").await;
@@ -3076,7 +2641,7 @@ fn a_failed_fill_ends_its_datagram_rejected_and_the_service_goes_on() {
             let next = send_one(socket, b"after").await;
             assert_eq!(next, Sent::Ended(Outcome::Accepted));
         });
-        returned(&mut ended, &mut socket);
+        returned(&mut ended, socket);
     });
 }
 
@@ -3116,6 +2681,7 @@ fn a_cancelled_run_keeps_what_the_port_took() {
 
 mod arbiter;
 mod copies;
+mod ends;
 mod lending;
 mod local;
 mod paced;
@@ -3132,7 +2698,7 @@ mod undelivered;
 #[test]
 fn a_lease_ends_in_the_service_s_own_wait_and_the_watch_tells() {
     with_local_network(|right| {
-        let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
         let (pool, brand) = claim(right, memory);
         let wire = WirePort::default();
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);

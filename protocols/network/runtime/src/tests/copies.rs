@@ -75,7 +75,7 @@ fn a_datagram_that_a_copying_socket_receives_is_copied_once() {
             comes(wire, udp_frame(5000, &mark()));
             let came = datagram(socket.receive().await.unwrap());
             assert_eq!(came.block.octets(), mark());
-            socket.release(came.block).unwrap();
+            drop(came.block);
             settle().await;
         });
         // The port's buffer, which went home, and the block.

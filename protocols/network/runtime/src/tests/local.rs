@@ -31,7 +31,7 @@ use oer_protocols_network_contracts_ethernet::{
     PortWakes, Priority, Slot, Way,
 };
 use oer_protocols_network_core::{
-    Block, BlockPlace, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
+    Block, BlockStorage, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
     NetworkOwner, Outcome, Payload, PrefixLength, Remote, SendRefusal, TagState, Undelivered,
     WorkId, claim, with_local_network,
 };
@@ -528,7 +528,7 @@ fn bench_on<'n, B: Brand + 'n, const C: usize>(
     right: NetworkClaim<B>,
     interface: Interface,
 ) -> Bench<'n, B, C> {
-    let memory = Box::leak(Box::new([const { BlockPlace::<SIZE>::uninit() }; BLOCKS]));
+    let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
     let (pool, brand) = claim(right, memory);
     let line = LocalPort::default();
     let owner = NetworkOwner::new(brand, interface, pool, line.clone());
@@ -1890,8 +1890,8 @@ fn after_a_declining_fill_the_producer_s_next_work_goes_unwoken() {
 }
 
 /// The owner's case: the producer is held on `NeighborsFull`, then starts a
-/// new generation with a broadcast ready, and a block comes home by the
-/// return lane at the same moment. The pass that takes the return also sees
+/// new generation with a broadcast ready, and a block comes home at the same
+/// moment. The pass that takes the return also sees
 /// the producer's change, by its own reading: the broadcast goes without
 /// any other wake.
 #[test]
@@ -1905,9 +1905,6 @@ fn a_producer_s_change_that_comes_with_a_return_is_not_lost_to_it() {
             clock,
             ..
         } = direct(right);
-        let lane = crate::ReturnLane::place(Box::leak(Box::new_uninit()));
-        let (returner, end) = lane.split();
-        assert!(service.attach_returns(end).is_ok());
         let mut events = ();
         let mut run = pin!(service.run(clock, &mut events));
         let (count, waker) = counter();
@@ -1931,7 +1928,7 @@ fn a_producer_s_change_that_comes_with_a_return_is_not_lost_to_it() {
         script.0.borrow_mut().generation = 1;
         script.push(next, broadcast(), 16);
         script.wake();
-        returner.give(spare).ok().unwrap();
+        drop(spare);
         settle(&mut run, &count, &waker);
         assert_eq!(line.produced(), [data_of(next, 16)], "the broadcast went");
     });

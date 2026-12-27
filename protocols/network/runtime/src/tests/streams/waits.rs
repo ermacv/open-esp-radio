@@ -498,12 +498,11 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
     let Some(mut ended) = ended else {
         return;
     };
-    ended.collect();
+    ended.retired.pool.take_home();
     assert_eq!(
         ended.retired.pool.free(),
         POOL,
         "{at:?}: every block is home"
     );
-    assert!(ended.seats.is_empty());
     assert!(Kept::<_, Shares, SEATS>::again(&mut ended.retired.pool, holds).is_ok());
 }
