@@ -2,8 +2,8 @@
 use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
     CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, InterruptBlocks,
-    MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters, SoftwareInterrupts,
-    SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters, WifiInterruptBanks,
+    MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioHardware, ResetCauseRegisters,
+    SoftwareInterrupts, SystemTimer, Timg0AlarmParts, Timg1AlarmParts, Uart0ClockRegisters,
 };
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
 use crate::peripherals::usb_serial_jtag::EarlyConsole;
@@ -83,7 +83,7 @@ pub struct RuntimeResources {
     pub(super) core_voltage: super::CoreVoltageParts,
     pub(super) reset_cause: ResetCauseRegisters,
     pub(super) hart1: Hart1Parts,
-    pub(super) wifi_interrupts: WifiInterruptBanks,
+    pub(super) mac_events: MacInterruptEventRegisters,
     pub(super) radio: RadioHardware,
     pub(super) flash: FlashParts,
     pub(super) cache: L1Cache,
@@ -179,7 +179,7 @@ pub struct Hardware {
     /// nothing; to let the parts go writes nothing either, and the loop runs on.
     pub core_voltage: super::CoreVoltageParts,
     pub reset_cause: ResetCauseRegisters,
-    pub wifi_interrupts: WifiInterruptBanks,
+    pub mac_events: MacInterruptEventRegisters,
     pub radio: RadioHardware,
     /// The settle counter at the harts' rate ([`Clocks::HARTS`]): a copy for each driver
     /// that settles.
@@ -242,7 +242,7 @@ impl Port for RuntimePort {
             core_voltage,
             reset_cause,
             hart1,
-            wifi_interrupts,
+            mac_events,
             radio,
             flash,
             cache,
@@ -274,7 +274,7 @@ impl Port for RuntimePort {
                 sleep,
                 core_voltage,
                 reset_cause,
-                wifi_interrupts,
+                mac_events,
                 radio,
                 cycles: crate::system::cycles::CycleCounter::new(
                     oer_portable_time_values::CounterRate::new(Clocks::HARTS),

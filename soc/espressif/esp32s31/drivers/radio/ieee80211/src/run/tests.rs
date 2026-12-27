@@ -296,14 +296,13 @@ fn a_halted_mac_let_go_touches_nothing() {
 fn a_run_leaves_the_power_bank_closed() {
     over(READY, 0, |log, parts| {
         let MacParts {
-            access,
+            mut access,
             mut walker,
-            mut power,
             ..
         } = parts;
         let bank: Vec<_> = {
             let from = log.accesses().len();
-            power.clear_standing_power_interrupts();
+            access.power_interrupts().clear_standing_power_interrupts();
             let touched = log.accesses().into_iter().skip(from);
             touched
                 .map(|access| (access.region, access.offset))

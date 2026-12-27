@@ -213,7 +213,15 @@ pub(crate) struct WifiClocked<'r, P: RadioPlacement> {
     radio: &'r mut RadioDomain<P>,
 }
 
-impl<P: RadioPlacement> WifiClocked<'_, P> {
+/// Wi-Fi's clocks held and its power gate open: the proof by which its MAC, and Wi-Fi's words of the
+/// blocks beside it, are reached at all
+/// ([`ClockedBy`](oer_ip_espressif_wifi_mac_block::ClockedBy)). Only the domain makes one, and it
+/// borrows the domain, whose accounting keeps the clocks.
+pub struct WifiPowered<'r, P: RadioPlacement> {
+    _radio: &'r RadioDomain<P>,
+}
+
+impl<'r, P: RadioPlacement> WifiClocked<'r, P> {
     /// Wi-Fi's power-up, its own two things: its power gate opens, then its low-power clock is
     /// selected.
     ///
@@ -226,12 +234,13 @@ impl<P: RadioPlacement> WifiClocked<'_, P> {
     /// 2026-12-25 ours does not. Each has a reset of its own before its first use: the baseband's
     /// at its clock's first hold (`enable_wifi_baseband`), the MAC's in `WifiOn::first_reset`.
     /// SOURCE: HW_S31_WIFI_START_WITHOUT_THE_COMMON_PULSE_20261225.
-    pub(crate) fn power_up(&mut self) {
+    pub(crate) fn power_up(self) -> WifiPowered<'r, P> {
         let registers = &mut self.radio.state_mut().registers;
         registers.platform.open_wifi_power();
         oer_soc_espressif_family_radio_power::clocks::select_wifi_low_power_clock(
             &mut registers.radio_phy,
         );
+        WifiPowered { _radio: self.radio }
     }
 
     /// Wi-Fi's power-down: its low-power clock deselected to its reset

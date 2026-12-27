@@ -43,12 +43,13 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
 #[test]
 fn the_bank_opens_without_what_was_latched() {
     over(0, |log, parts| {
-        let MacParts { mut power, .. } = parts;
+        let MacParts { mut access, .. } = parts;
+        let power = access.power_interrupts();
         let mut steps = writes_of(log, || power.mask_all_power_interrupts());
         steps.extend(writes_of(log, || power.clear_standing_power_interrupts()));
         steps.extend(writes_of(log, || power.enable_station_tbtt_interrupt()));
         let from = log.accesses().len();
-        let open = Masked::take(&mut power).publish(PowerEvents::StationTbtt);
+        let open = Masked::take(power).publish(PowerEvents::StationTbtt);
         assert_eq!(writes(log, from), steps);
         drop(open);
     });
@@ -59,8 +60,9 @@ fn the_bank_opens_without_what_was_latched() {
 #[test]
 fn an_opening_clears_what_it_sampled_after_the_mask() {
     over(0x5a5a_5a5a, |log, parts| {
-        let MacParts { mut power, .. } = parts;
-        let masked = Masked::take(&mut power);
+        let MacParts { mut access, .. } = parts;
+        let power = access.power_interrupts();
+        let masked = Masked::take(power);
         let from = log.accesses().len();
         let open = masked.publish(PowerEvents::StationTbtt);
         let made = log.accesses().split_off(from);

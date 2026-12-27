@@ -5,7 +5,10 @@
 use oer_portable_machine_mmio::{HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalLog};
 
+use oer_ip_espressif_wifi_mac_block::{ClockedBy, clocks};
+
 use super::{MacPlacement, RadioAccess, sealed};
+use crate::radio::domain::WifiPowered;
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
 impl<A: Answers, M: Copy> sealed::Sealed for JournalPlacement<'_, A, M> {}
@@ -16,6 +19,15 @@ impl<'a, A: Answers, M: Copy> MacPlacement for JournalPlacement<'a, A, M> {
     type Power = Hooked<'a, JournalLog<A, M>>;
     type Baseband = Hooked<'a, JournalLog<A, M>>;
     type BasebandRx = Hooked<'a, JournalLog<A, M>>;
+}
+
+impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Mac, WifiPowered<'_, JournalPlacement<'a, A, M>>>
+    for Hooked<'a, JournalLog<A, M>>
+{
+}
+impl<'a, A: Answers, M: Copy> ClockedBy<clocks::Bus, WifiPowered<'_, JournalPlacement<'a, A, M>>>
+    for Hooked<'a, JournalLog<A, M>>
+{
 }
 
 /// The DMA memory of the image that a journal's run stands for.
@@ -45,8 +57,8 @@ pub fn with_unit<'l, A: Answers, M: Copy, R>(
 }
 
 /// What a run of the MAC holds and its stop needs, all over one journal: the
-/// radio's domain, the MAC's registers taken as clocked, the
-/// receive walker's registers and the power bank.
+/// radio's domain, the MAC's registers taken as clocked and the
+/// receive walker's registers.
 pub struct MacParts<'l, A: Answers, M: Copy> {
     /// The radio's domain, which resets the MAC's block.
     pub radio: crate::radio::domain::RadioDomain<JournalPlacement<'l, A, M>>,
@@ -54,8 +66,6 @@ pub struct MacParts<'l, A: Answers, M: Copy> {
     pub access: RadioAccess<JournalPlacement<'l, A, M>>,
     /// The walker's registers.
     pub walker: super::WifiRxDmaRegisters<JournalPlacement<'l, A, M>>,
-    /// The power bank.
-    pub power: super::MacPowerInterruptRegisters<JournalPlacement<'l, A, M>>,
 }
 
 /// Give `run` a run's [`MacParts`] over `memories` of `log`.
@@ -71,20 +81,11 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
         ),
         oer_ip_espressif_wifi_mac_block::receive::Limits::round(DMA_MEMORY),
     );
-    let power = super::MacPowerInterruptRegisters::new(
-        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
-            oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
-        ),
-        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::new(
-            oer_portable_machine_mmio::Block::hooked(log, memories.modem_pwr)?,
-        ),
-    );
     crate::radio::phy::registers::journal::with_domain(log, memories, |radio| {
         run(MacParts {
             radio,
             access,
             walker,
-            power,
         })
     })
 }
@@ -96,7 +97,7 @@ pub fn wifi_off<'l, A: Answers, M: Copy>(
 ) -> Result<crate::radio::ieee80211::client::WifiOff<JournalPlacement<'l, A, M>>, HostTooSmall> {
     Ok(crate::radio::ieee80211::client::WifiOff::of_registers(
         RadioAccess::hooked(log, memories)?
-            .bring(|mac| oer_ip_espressif_wifi_mac_block::Unreset::of(mac.into_modelled())),
+            .bring(|mac| oer_ip_espressif_wifi_mac_block::Off::of(mac.into_modelled())),
     ))
 }
 

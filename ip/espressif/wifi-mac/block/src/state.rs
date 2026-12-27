@@ -3,8 +3,9 @@
 //!
 //! | State | What its block is | What it becomes |
 //! |---|---|---|
-//! | [`Unreset`] | not reset since it was clocked | [`AtReset`], by its first reset |
-//! | [`AtReset`] | at its reset | [`Starting`], its walker off |
+//! | [`Off`] | its clocks off, or about to go | [`Unreset`], by the proof of its clocks |
+//! | [`Unreset`] | clocked, not reset since | [`AtReset`], by its first reset; let go, [`Off`] |
+//! | [`AtReset`] | at its reset | [`Starting`], its walker off; let go, [`Off`] |
 //! | [`Starting`] | asked to start | [`Ready`], by a look at its answer; given up, [`Halted`] |
 //! | [`Ready`] | ready, not configured | [`Prepared`], by its configuration |
 //! | [`Prepared`] | configured, its walker off, its core held | [`Open`]; given up, [`Halted`] |
@@ -30,7 +31,47 @@ use crate::registers::{dictionaries::Interface, resets};
 use crate::transmit::{Sends, Silent};
 use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacActivity, MacAddress, TxPowerTable};
 
-/// A MAC whose block was not reset since its clocks came on, or whose clocks are off.
+/// The clocks that the block asks for, by their roles in its facts.
+pub mod clocks {
+    /// The MAC's own.
+    pub enum Mac {}
+    /// Its register bus's.
+    pub enum Bus {}
+}
+
+/// A placement whose clock of the role `R` runs as long as a value of `C` exists: the owner of the
+/// clock's word makes one, and says here of which instance it is the proof.
+///
+/// The block switches no clock on and does not say that it is on. It names what it needs, and what it
+/// is given shows it.
+pub trait ClockedBy<R, C>: Placement {}
+
+/// A MAC whose clocks are off, or are let go: nothing of it is read or written, for behind a closed
+/// clock a write is lost and says nothing of it.
+///
+/// It offers no operation:
+///
+/// ```compile_fail,E0599
+/// use oer_ip_espressif_wifi_mac_block::Off;
+/// use oer_portable_machine_mmio::Placement;
+/// fn asked<P: Placement>(mac: &Off<P>) -> bool {
+///     mac.activity().is_idle()
+/// }
+/// ```
+///
+/// and becomes one that does by the proof of both its clocks alone:
+///
+/// ```compile_fail,E0277
+/// use oer_ip_espressif_wifi_mac_block::{Off, Unreset};
+/// use oer_portable_machine_mmio::Placement;
+/// fn unproven<P: Placement>(mac: Off<P>) -> Unreset<P> {
+///     mac.clocked(&())
+/// }
+/// ```
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct Off<P: Placement>(Mac<P>);
+
+/// A MAC whose block was not reset since its clocks came on.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Unreset<P: Placement>(Mac<P>);
 
@@ -168,10 +209,25 @@ fn pulse(line: &impl ResetLine<resets::Mac>) {
     line.release();
 }
 
-impl<P: Placement> Unreset<P> {
+impl<P: Placement> Off<P> {
     /// `mac`, of which nothing is known.
     pub const fn of(mac: Mac<P>) -> Self {
         Self(mac)
+    }
+
+    /// The MAC with its clocks on, as `_clocks` shows. Nothing is written.
+    pub fn clocked<C>(self, _clocks: &C) -> Unreset<P>
+    where
+        P: ClockedBy<clocks::Mac, C> + ClockedBy<clocks::Bus, C>,
+    {
+        Unreset(self.0)
+    }
+}
+
+impl<P: Placement> Unreset<P> {
+    /// The MAC let go as its clocks left it, before they go off.
+    pub fn off(self) -> Off<P> {
+        Off(self.0)
     }
 
     /// The block's first reset since its clocks came on.
@@ -198,8 +254,8 @@ impl<P: Placement> AtReset<P> {
     }
 
     /// The MAC let go as its reset left it, to be reset first when its clocks come on again.
-    pub fn at_rest(self) -> Unreset<P> {
-        Unreset(self.0)
+    pub fn off(self) -> Off<P> {
+        Off(self.0)
     }
 }
 

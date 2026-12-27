@@ -59,8 +59,9 @@ new file joins it. The scan does not find driver code without such a marker.
 Wi-Fi's level (`radio::ieee80211::client`) is one guard over what lends the
 radio's domain, the PHY's guard: `WifiOff::on` powers Wi-Fi up and holds its
 modem clocks for the length of a body, and every way out of the body takes them
-down. The body is given the MAC's part, whose type says what its block is, and
-gives it back at rest: a MAC whose core is open comes back only through its
+down. Behind the clocks and the power gate it closes the WDEVPWR interrupt bank, whose enable lies
+outside the reset of the MAC's block. The body is given the MAC's part, whose type says what its block is, and
+gives it back off (`MacAtRest`), with no operation: a MAC whose core is open comes back only through its
 halt and its block's reset.
 
 The reset of the Wi-Fi MAC's block is that level's to ask (`WifiOn::first_reset`, and

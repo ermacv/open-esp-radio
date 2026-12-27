@@ -659,11 +659,7 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     /// The MAC's counter goes on by a tick: where it stands now.
     fn ticks(&mut self) -> Reading<MacTime> {
         self.time = self.time.after(Ticks::new(1));
-        set_word(
-            &self.session,
-            |mac| mac.mac_local_time().now(),
-            self.time.count(),
-        );
+        set_word(&self.session, |mac| mac.mac_local_time(), self.time.count());
         self.time
     }
 

@@ -15,7 +15,8 @@ fn the_power_bank_enables_the_station_tbtt_alone() {
     let mut after = before.clone();
     after
         .owners()
-        .power_interrupt
+        .registers
+        .power_interrupts
         .enable_station_tbtt_interrupt();
     let changes = before.changes(&after);
     assert_eq!(values(&changes, "power_interrupt_enable"), [1 << 3]);
@@ -28,7 +29,10 @@ fn masking_the_power_bank_writes_the_zero_enable_and_clears_nothing() {
     let mut after = before.clone();
     {
         let mut owners = after.owners();
-        owners.power_interrupt.mask_all_power_interrupts();
+        owners
+            .registers
+            .power_interrupts
+            .mask_all_power_interrupts();
     }
     let changes = before.changes(&after);
     // Its enable word, now zero; no clear word is stored.
@@ -48,7 +52,8 @@ fn clearing_power_masks_the_bank_and_acknowledges_what_stands_in_raw() {
     let mut after = before.clone();
     after
         .owners()
-        .power_interrupt
+        .registers
+        .power_interrupts
         .clear_standing_power_interrupts();
     let changes = before.changes(&after);
     assert_eq!(values(&changes, "power_interrupt_enable"), [0]);
@@ -72,10 +77,11 @@ fn an_empty_sample_acknowledges_nothing() {
     let mut after = before.clone();
     {
         let mut owners = after.owners();
-        let snapshot = owners.power_interrupt.power_interrupt_status();
+        let snapshot = owners.registers.power_interrupts.power_interrupt_status();
         assert!(snapshot.observation().is_empty());
         owners
-            .power_interrupt
+            .registers
+            .power_interrupts
             .acknowledge_power_interrupts(snapshot);
     }
     // The empty acknowledgements store zero over the zero clear words.
@@ -88,7 +94,8 @@ fn a_full_status_reads_every_cause() {
     let owners = words.owners();
     use super::MacPowerInterruptCause;
     let power = owners
-        .power_interrupt
+        .registers
+        .power_interrupts
         .power_interrupt_status()
         .observation();
     assert!(

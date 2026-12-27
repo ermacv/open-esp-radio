@@ -201,10 +201,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let own = hart.waits(&waits, time.clock, interrupts.app_alarm, time.alarm1);
     // The MAC has no handler here: the session polls, and what a run's banks raise reaches no
     // line.
-    let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
-        mac_events: _,
-        power: power_irq,
-    } = chip.wifi_interrupts;
     let software = chip.software_interrupts;
     // The radio level's task: its line bound disabled, TIMG0 T0's
     // interrupt bound to its handler above it.
@@ -259,13 +255,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ap,
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
-    let (mut session, parts) = split(
-        RADIO.take(radio_place),
-        chip.radio,
-        power_irq,
-        identity,
-        chip.cycles,
-    );
+    let (mut session, parts) = split(RADIO.take(radio_place), chip.radio, identity, chip.cycles);
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (release, mut released) = RELEASE.take(release).split();
@@ -953,7 +943,6 @@ async fn serving<'e, 'id>(
 ) -> Left<'e> {
     let PortParts {
         mut walker,
-        mut power_irq,
         identity,
         cycles,
     } = parts;
@@ -994,8 +983,6 @@ async fn serving<'e, 'id>(
         arena,
         ring,
     };
-    // Nobody of this image opens the power bank.
-    power_irq.mask_all_power_interrupts();
     let (mut run, mut ring, enabled) = begin::<_, BYTES, RING, SERVED, _>(
         (prepared, cold.powers.table()),
         |open| open,

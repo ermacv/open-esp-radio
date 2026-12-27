@@ -82,7 +82,7 @@ fn walker_off(walker: &mut RxDma<Placed<'_>>) {
 fn a_reset_is_a_pulse_of_the_line_and_a_start_switches_the_walker_off_first() {
     same(
         |log, mac, walker| {
-            let reset = Unreset::of(mac).first_reset(&Reset(log));
+            let reset = Unreset::of_modelled(mac).first_reset(&Reset(log));
             let _starting = reset.start(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
         },
         |log, mut mac, mut walker| {

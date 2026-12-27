@@ -59,7 +59,7 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     radio::ieee80211::{
         client::{OpenMac, PreparedMac},
-        registers::{MacInterruptEventRegisters, MacPowerInterruptRegisters, WifiRxDmaRegisters},
+        registers::{MacInterruptEventRegisters, WifiRxDmaRegisters},
     },
 };
 use oer_soc_espressif_family_interrupt_table::{Line, Open};
@@ -408,11 +408,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, interrupts.app_alarm, time.alarm1);
     // The MAC bank's events bound to their handler above the radio task, its line closed until a
-    // run listens; no line routes the power bank.
-    let oer_soc_espressif_esp32s31_hal::system::owner::WifiInterruptBanks {
-        mac_events,
-        power: power_irq,
-    } = chip.wifi_interrupts;
+    // run listens; no line routes the power bank, which Wi-Fi's coming up closes.
+    let mac_events = chip.mac_events;
     let pend_lines = chip.pend_lines;
     // The receive keeper's level task (P3): its line bound disabled; its
     // pend by the MAC handler above it and by the radio task below it.
@@ -510,13 +507,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ap,
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
-    let (session, parts) = split(
-        RADIO.take(radio_place),
-        chip.radio,
-        power_irq,
-        identity,
-        chip.cycles,
-    );
+    let (session, parts) = split(RADIO.take(radio_place), chip.radio, identity, chip.cycles);
     let notify = || RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let (link, mut session_link) = LINK.take(link).write(Link::new(notify)).split();
     let (asks, mut inbox) = ASKS.take(asks).split();
@@ -2239,13 +2230,6 @@ struct RingRest {
     question: crate::receive::StateQuestion,
 }
 
-/// The right to the MAC's handler, which a run opens, and the power bank, which stays closed, in the
-/// worker's frame.
-struct Banks {
-    line: Line<WifiIrq>,
-    power: MacPowerInterruptRegisters,
-}
-
 /// The port up: the keeper running over the published ring, and the MAC's run,
 /// which sends nothing.
 struct RingUp<'e> {
@@ -2278,7 +2262,7 @@ async fn prepared(
 fn begun<'e, 'a: 'e>(
     rest: Occupied<'static, RingRest>,
     (prepared, powers): (PreparedMac, TxPowerTable),
-    banks: &'e mut Banks,
+    line: &'e mut Line<WifiIrq>,
     kept: &mut Kept<'a>,
 ) -> RingUp<'e> {
     let (
@@ -2290,8 +2274,6 @@ fn begun<'e, 'a: 'e>(
         },
         lies,
     ) = rest.vacate();
-    // Nobody of this image opens the power bank.
-    banks.power.mask_all_power_interrupts();
     let (run, ring, enabled) = begin::<_, BYTES, RING, RING_LONGEST, _>(
         (prepared, &powers),
         OpenMac::without_transmit,
@@ -2307,7 +2289,7 @@ fn begun<'e, 'a: 'e>(
         enabled,
         kept.own.hart(),
     );
-    let line = kept.seen.listen(banks.line.closed(kept.own.hart()));
+    let line = kept.seen.listen(line.closed(kept.own.hart()));
     RingUp {
         running,
         line,
@@ -2386,7 +2368,6 @@ fn worker<'a>(
 ) -> impl Future<Output = Returned> + 'a {
     let PortParts {
         walker,
-        power_irq,
         identity,
         cycles,
     } = parts;
@@ -2396,7 +2377,7 @@ fn worker<'a>(
         handles,
         place,
         seen,
-        wifi_line,
+        mut wifi_line,
         receive,
         keeper,
         question,
@@ -2405,10 +2386,6 @@ fn worker<'a>(
     } = ring;
     // What an earlier start kept is another's.
     *stored = PortStored::default();
-    let mut banks = Banks {
-        line: wifi_line,
-        power: power_irq,
-    };
     let mut kept = Kept {
         timer: RadioTimer::new(waits, cycles),
         cycles,
@@ -2463,11 +2440,9 @@ fn worker<'a>(
                             },
                             lies,
                         ) = rest.vacate();
-                        let Banks { line, power } = banks;
                         return Returned {
                             parts: PortParts {
                                 walker,
-                                power_irq: power,
                                 identity,
                                 cycles,
                             },
@@ -2478,7 +2453,7 @@ fn worker<'a>(
                                 handles,
                                 place,
                                 seen: kept.seen,
-                                wifi_line: line,
+                                wifi_line,
                                 receive: kept.receive,
                                 keeper: at,
                                 question,
@@ -2499,7 +2474,7 @@ fn worker<'a>(
             commands = loop {
                 match prepared(&mut rest.parts.walker, &mut kept).await {
                     Ok((mac, waited)) => {
-                        let up = begun(rest, mac, &mut banks, &mut kept);
+                        let up = begun(rest, mac, &mut wifi_line, &mut kept);
                         let (down, end) = apart!(running(up, waited, begins, &mut kept));
                         rest = down;
                         match end {
