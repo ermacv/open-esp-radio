@@ -29,6 +29,7 @@
 //! what the port does not do.
 
 use oer_ip_espressif_wifi_mac_block::TX_TAIL_BYTES;
+use oer_ip_espressif_wifi_mac_block::transmit::MAX_ENCODED_MPDU_LEN;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, AmpduLengthTable, Band, ChainLength, FormatWidths, Ieee80211Capabilities,
@@ -40,7 +41,6 @@ use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, SpatialStreams};
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::Tid;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::descriptor::MAX_ENCODED_MPDU_LEN;
 
 /// The longest A-MPDU at each rate: HT up to its longest PSDU (IEEE Std 802.11-2024, 9.4.2.54.3:
 /// 2^16 - 1 octets) and HE as many, which the queue's length holds. The rate's longest PPDU bounds

@@ -2,7 +2,7 @@
 //! register accesses. The model is told of the writes to each queue's
 //! control word, to the completion acknowledge and to the clears of the timeout and the collision,
 //! and it answers their reads. Every other word of `WIFI_MAC` reads as
-//! written. A written field is read through the PAC's host placement over
+//! written. A written field is read through the block's host placement over
 //! a copy of the block. A read-only field is placed by its generated mask
 //! over the word as written.
 //!
@@ -32,7 +32,7 @@
 use core::cell::{Cell, RefCell};
 use oer_ip_espressif_wifi_mac_block::{MacKeyEntryIndex, MacTxQueueIndex};
 
-use alloc::{vec, vec::Vec};
+use std::{vec, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_block::registers::{
     TxQueueControl, TxQueueVector, complete_clear, complete_state, config, control_n, plcp1,
@@ -44,15 +44,20 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     tx_block_ack_transmitter_address_high_q0, tx_block_ack_transmitter_address_high_q1,
     tx_block_ack_transmitter_address_high_q2, tx_block_ack_transmitter_address_high_q3,
 };
-use oer_portable_machine_model::{Answers, Read, Write, offset};
+use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
+use oer_portable_memory_dma::DmaWindow;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::instances;
-
-use crate::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_testing_models::regions;
 
 /// The words of the block a copy holds: the block's window.
-const WIFI_MAC_WORDS: usize = instances::wifi_mac::SIZE / 4;
+const WIFI_MAC_WORDS: usize = oer_ip_espressif_wifi_mac_block::registers::SIZE / 4;
+
+/// The memory of a descriptor's address in the copy: a copy reaches any, and the model moves
+/// none of its bits.
+enum Kept {}
+
+impl DmaWindow for Kept {
+    const RANGE: core::ops::Range<u32> = 0..1 << 20;
+}
 
 /// Where one queue's chain stands, as the hardware holds it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -128,14 +133,17 @@ struct Queue {
 pub struct MacTransmitQueues<A> {
     queues: [Queue; 4],
     started: RefCell<Vec<Started>>,
+    /// The block's region in the journal.
+    region: Region,
     /// The answers of the words no model owns.
     pub rest: A,
 }
 
 impl<A> MacTransmitQueues<A> {
-    /// Every queue idle, over `rest`.
-    pub fn new(rest: A) -> Self {
+    /// Every queue idle, over `rest`, the block at `region`.
+    pub fn new(region: Region, rest: A) -> Self {
         Self {
+            region,
             queues: Default::default(),
             started: RefCell::default(),
             rest,
@@ -383,7 +391,7 @@ impl<A> MacTransmitQueues<A> {
 
 impl<A: Answers> Answers for MacTransmitQueues<A> {
     fn kept(&self, write: &Write) -> u32 {
-        if write.region == regions::wifi_mac::REGION {
+        if write.region == self.region {
             write.word
         } else {
             self.rest.kept(write)
@@ -391,7 +399,7 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
     }
 
     fn written(&self, write: &Write) {
-        if write.region == regions::wifi_mac::REGION {
+        if write.region == self.region {
             Self::written(self, write);
         }
         // The model under it has words of the same block.
@@ -399,7 +407,7 @@ impl<A: Answers> Answers for MacTransmitQueues<A> {
     }
 
     fn answer(&self, read: &Read) -> u32 {
-        if read.region == regions::wifi_mac::REGION
+        if read.region == self.region
             && let Some(answer) = Self::answer(self, read)
         {
             return answer;
@@ -458,11 +466,17 @@ fn each_queue(masks: [u32; 4]) -> impl Iterator<Item = (MacTxQueueIndex, u32)> {
     QUEUES.into_iter().zip(masks)
 }
 
+/// The index in the block of `queue`'s word of an array of four, `stride` octets apart from
+/// `first`.
+fn word_of(first: usize, stride: usize, queue: MacTxQueueIndex) -> usize {
+    first.saturating_add(stride.saturating_mul(queue.bank().get())) / 4
+}
+
 /// The queue whose word of an array of four, `stride` octets apart from `first`,
 /// lies at byte `at`, if one does.
 fn queue_at(at: u32, first: usize, stride: usize) -> Option<MacTxQueueIndex> {
     QUEUES.into_iter().find(|queue| {
-        (first + stride * queue.bank().get()) / 4 == usize::try_from(at / 4).unwrap_or(usize::MAX)
+        word_of(first, stride, *queue) == usize::try_from(at / 4).unwrap_or(usize::MAX)
     })
 }
 
@@ -477,12 +491,12 @@ fn result_queue(at: u32) -> Option<MacTxQueueIndex> {
 }
 
 /// What `queue`'s publication by the control word `control` started, `config` its
-/// other word and `plcp1` its vector's: each read through the PAC's part over a copy of the block.
+/// other word and `plcp1` its vector's: each read through the unit's division over a copy of the block.
 fn publication(queue: MacTxQueueIndex, control: u32, config: u32, plcp1: u32) -> Option<Started> {
     let mut words = vec![0; WIFI_MAC_WORDS];
     *words.get_mut(control_word(queue))? = control;
-    *words.get_mut((config::OFFSET + config::STRIDE * queue.bank().get()) / 4)? = config;
-    *words.get_mut((plcp1::OFFSET + plcp1::STRIDE * queue.bank().get()) / 4)? = plcp1;
+    *words.get_mut(word_of(config::OFFSET, config::STRIDE, queue))? = config;
+    *words.get_mut(word_of(plcp1::OFFSET, plcp1::STRIDE, queue))? = plcp1;
     let key = TxQueueVector::host(&mut words)
         .ok()?
         .read_plcp1(queue.bank())
@@ -577,7 +591,7 @@ fn with_control(queue: MacTxQueueIndex, word: u32, enable: bool, valid: bool) ->
     *words.get_mut(control_word(queue))? = word;
     TxQueueControl::host(&mut words).ok()?.modify_control_n(
         queue.bank(),
-        |w: &mut control_n::W<DmaWindow>| {
+        |w: &mut control_n::W<Kept>| {
             w.assign_enable(enable).assign_valid(valid);
         },
     );
@@ -586,5 +600,5 @@ fn with_control(queue: MacTxQueueIndex, word: u32, enable: bool, valid: bool) ->
 
 /// The word index of `queue`'s control word in the block.
 fn control_word(queue: MacTxQueueIndex) -> usize {
-    (control_n::OFFSET + control_n::STRIDE * queue.bank().get()) / 4
+    word_of(control_n::OFFSET, control_n::STRIDE, queue)
 }

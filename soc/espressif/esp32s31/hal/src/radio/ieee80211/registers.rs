@@ -501,8 +501,6 @@ pub mod phy_rate;
 pub mod slow_clock;
 pub mod softap_tsf;
 pub mod tsf;
-#[cfg(any(test, feature = "test-support"))]
-pub mod tx_model;
 
 pub use interrupt::{
     ClearedMacInterrupts, ConnectedStaWithoutPowerSavePrepared, MacInterruptCause,

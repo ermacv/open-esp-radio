@@ -107,7 +107,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
     that the PHY may tune. It takes the proof that no chain is out
     (`NothingOut`), which the shut gate's view, the transmit half's answer
     (`TxAir::nothing_out`) make; a run whose opening gave its queues up
-    (`NoTransmit`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
+    (`Silent`) asks for no proof (`quiet_unsent`). The walker, the ring, its keeper and the banks stay as they are.
   - `halt` ends the run from any state: the MAC's timers stopped (the station's
     TBTT and TSF, the access point's TSF), its own banks closed and
     cleared, the MAC asked to stop. It takes the handler's closed line as the proof that nobody
@@ -168,3 +168,17 @@ adapter. Its code
 builds and is tested on the host over a scripted ring (`KeeperRing`). The
 HAL's ring implements `KeeperRing` (`HalRing`); a port publishes and releases it itself as
 `PublishedRing` (`OwnRing`, at rest `RingRest`).
+
+## Protection and what is sent again
+
+Every publication, a frame's alone and an aggregate's, carries its caller's exchange of protection:
+none, a CTS-to-self or an RTS with its CTS, with the legacy rate of that control frame. The upper MAC
+and the family's policy choose them; the driver gives the calibrated power of the rate. The MAC makes
+the RTS or the CTS and its Duration from the queue's request and the programmed PPDU. A management
+frame sent by its plan (`ManagementTxPlan`) keeps the plan's rate and has no protection.
+
+A CTS timeout means that the data was not sent. Whether it goes again is the caller's plan, a
+management frame's of a fixed rate within the budget it was given. A CTS
+timeout and a collision never set the MPDU's Retry bit; an ACK timeout sets it before the next
+publication, and later ones keep it. An aggregate that goes again after its protection failed keeps
+every MPDU unchanged, the Retry bit among it.

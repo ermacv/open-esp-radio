@@ -32,6 +32,7 @@ use core::num::NonZeroU8;
 use core::task::{Context, Poll};
 
 use crate::transmit::ResponseSnr;
+use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxRoom};
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -57,7 +58,6 @@ use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{OpenMac, ResetMac},
-    dma::transmit::{TxInstallation, TxRoom},
     init::{MacColdSources, MacColdStartConfig},
     mac::WifiMacHal,
     registers::{MacPlacement, MacTime},

@@ -1,5 +1,5 @@
 //! The two pairs of `lmacStopTransmit`: the vendor's stop of a queue's chain, against ours without
-//! the timeout's edge (`Mac::take_back_mac_tx`), which the port calls at a chain's bound and as its
+//! the timeout's edge (`TxQueues::take_back_tx`), which the port calls at a chain's bound and as its
 //! gate closes. One pair is of a queue that waits for the air still, the other of one whose chain
 //! the MAC has.
 //!
@@ -51,7 +51,7 @@ pub const ON_AIR: Pair<Of> = Pair {
 const BASE: Pair<Of> = Pair {
     name: "",
     vendor: "lmacStopTransmit",
-    ours: "oer_ip_espressif_wifi_mac_block::Mac::take_back_mac_tx",
+    ours: "oer_ip_espressif_wifi_mac_block::transmit::TxQueues::take_back_tx",
     start: Start::Mac,
     first: None,
     arguments: |Of(queue)| vec![(super::Reg::A0, queue as u32)],
@@ -77,9 +77,8 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     with_unit(log, memories, |mac| {
         let _stopped = mac
-            .take_back_mac_tx::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, _>(
-                queue, counter,
-            );
+            .transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
+            .take_back_tx(queue, counter);
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))

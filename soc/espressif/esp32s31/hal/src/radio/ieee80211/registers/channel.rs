@@ -2,6 +2,7 @@
 //! leaves.
 
 use crate::types::MacPowerSaveTxBlock as PowerSaveTxBlock;
+use oer_ip_espressif_wifi_mac_block::Open;
 use oer_portable_machine_mmio::Fence;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::regdma_control::ActiveLink;
 
@@ -83,7 +84,7 @@ impl<M: MacPlacement, S: Deref<Target = Mac<M::Mac>>> WifiRadioRegisters<M, S> {
     }
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// Block or unblock the TX queues for station power management.
     ///
     /// SOURCE: complete pinned `libpp[pm.o]::pm_coex_go_to_sleep` and

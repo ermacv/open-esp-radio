@@ -11,6 +11,7 @@ use oer_ip_espressif_wifi_mac_block::{
     MacInterfaceCipher, MacKeyEntryIndex, MacOrdinaryTxQueueSnapshot, MacRxAgreement,
     MacRxAgreementIndex, MacRxAgreementWindow, MacTxPtiProgram, MacTxQueueIndex, Pti,
 };
+use oer_ip_espressif_wifi_mac_block::{Open, transmit::Sends};
 
 pub use crate::radio::ieee80211::registers::channel::MacActivity;
 
@@ -67,12 +68,14 @@ pub struct MacBusy {
 /// needs the MAC open is the open MAC's own
 /// ([`OpenMac`](crate::radio::ieee80211::client::OpenMac)): its receive, its
 /// quiet and its queues.
-pub struct WifiMacHal<'registers, M: MacPlacement = Chip> {
-    registers: &'registers mut WifiRadioRegisters<M>,
+pub struct WifiMacHal<'registers, M: MacPlacement = Chip, Q = Sends> {
+    registers: &'registers mut WifiRadioRegisters<M, Open<M::Mac, Q>>,
 }
 
-impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
-    pub(crate) fn from_mac(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
+impl<'registers, M: MacPlacement, Q> WifiMacHal<'registers, M, Q> {
+    pub(crate) fn from_mac(
+        registers: &'registers mut WifiRadioRegisters<M, Open<M::Mac, Q>>,
+    ) -> Self {
         Self { registers }
     }
 
@@ -80,7 +83,7 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     /// journal of register accesses
     /// ([`with_mac`](crate::radio::ieee80211::registers::journal::with_mac)).
     #[cfg(any(test, feature = "test-support"))]
-    pub fn over(registers: &'registers mut WifiRadioRegisters<M>) -> Self {
+    pub fn over(registers: &'registers mut WifiRadioRegisters<M, Open<M::Mac, Q>>) -> Self {
         Self { registers }
     }
 
@@ -171,12 +174,12 @@ impl<'registers, M: MacPlacement> WifiMacHal<'registers, M> {
     }
 }
 
-impl<M: MacPlacement> WifiMacHal<'_, M> {
-    fn pac(&self) -> &WifiRadioRegisters<M> {
+impl<M: MacPlacement, Q> WifiMacHal<'_, M, Q> {
+    fn pac(&self) -> &WifiRadioRegisters<M, Open<M::Mac, Q>> {
         self.registers
     }
 
-    fn pac_mut(&mut self) -> &mut WifiRadioRegisters<M> {
+    fn pac_mut(&mut self) -> &mut WifiRadioRegisters<M, Open<M::Mac, Q>> {
         self.registers
     }
 

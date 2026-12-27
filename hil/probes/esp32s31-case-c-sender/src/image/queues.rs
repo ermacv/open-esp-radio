@@ -16,6 +16,8 @@ use crate::lanes::{AtStop, Ended, Interrupt, Lane, Status, count, first};
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
+use oer_ip_espressif_wifi_mac_block::transmit::longest_mpdu;
+use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxPublication, TxRoom, TxTable};
 use oer_ip_espressif_wifi_mac_block::{
     MAC_TX_ABORT_SETTLE, MacAifsn, MacBackoff, MacKeyEntryIndex, MacLegacyLength, MacLegacyRate,
     MacLegacyTxParameters, MacLegacyTxProgram, MacLegacyTxResponse, MacTxControlFrame, MacTxKey,
@@ -33,10 +35,6 @@ use oer_portable_values_bounded::bits::{U16, U32};
 use oer_portable_values_bounded::{Index, Length};
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiTxDmaDescriptor};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::longest_mpdu;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxInstallation, TxPublication, TxRoom, TxTable,
-};
 use oer_soc_espressif_esp32s31_hal::types::MacInterface;
 use service::{LaneEnds, Order, QueueRan, QueueRun};
 
@@ -69,7 +67,7 @@ oer_portable_memory_dma::arena! {
         in block "case_c_sender_queues", for super::OfQueues;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TABLE: TxTable<2> = zeroed in block "case_c_sender_queues_table", for super::OfQueuesTable;
+    static TABLE: TxTable<DmaWindow, 2> = zeroed in block "case_c_sender_queues_table", for super::OfQueuesTable;
 }
 static INSTALLATION: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -526,6 +524,9 @@ fn program(
 /// The runs' frames: two buffers, one a lane.
 pub(super) struct Frames {
     installation: Occupied<'static, Installation>,
+    /// Where the hardware reads its descriptors: queues 4 to 7 are started here, by no operation
+    /// of the unit's.
+    descriptors: DmaRef<TxTable<DmaWindow, 2>>,
     rooms: [FrameRoom; 2],
 }
 
@@ -551,9 +552,12 @@ impl Frames {
         let (Some(first), Some(second)) = (fresh.next(), fresh.next()) else {
             return Err((PHASE, 7));
         };
-        let installation = Installation::claim(into, arena, TABLE.take(table));
+        let table = TABLE.take(table);
+        let descriptors = table.at();
+        let installation = Installation::claim(into, arena, table);
         Ok(Self {
             installation,
+            descriptors,
             rooms: [first, second].map(|handle| TxRoom::of(arena.whole(handle))),
         })
     }
@@ -584,7 +588,7 @@ impl Frames {
                 program(&running.lane, psdu, powers),
             ),
             Bank::High(at) => {
-                blocks.start_high(&running.lane, at, self.installation.head(buffer), powers)
+                blocks.start_high(&running.lane, at, self.descriptors.element(buffer), powers)
             }
         }
     }
