@@ -3,7 +3,7 @@
 //! points give.
 
 use super::*;
-use crate::{AddressState, Configuration, DhcpDrop, DhcpState, Ipv4, LeaseFault};
+use crate::{AddressState, Configuration, DhcpDrop, DhcpState, Ipv4, LeaseFault, PrefixLength};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::Class;
@@ -410,7 +410,7 @@ fn configuration<B>(stack: &Stack<B>) -> Configuration {
 fn leased_ipv4() -> Ipv4 {
     Ipv4::new(
         Ipv4Address::new(OFFERED),
-        24,
+        PrefixLength::constant::<24>(),
         Some(Ipv4Address::new(SERVER_IP)),
     )
     .unwrap()
@@ -501,6 +501,21 @@ fn a_link_up_discovers_at_once_and_an_ack_binds_the_lease() {
         let block = filled(stack.pool(), b"late");
         stack.send(at(2), &socket, peer(), block).unwrap();
     });
+}
+
+/// RFC 2132, 9.10: what a datagram of the link carries behind the largest headers, and never
+/// less than 576, which every host takes in fragments.
+#[test]
+fn a_narrow_link_still_takes_the_least_message_there_is() {
+    for (mtu, told) in [(1500, 1432_u16), (645, 577), (643, 576), (68, 576)] {
+        let mtu = Mtu::new(mtu).unwrap();
+        let interface = Interface::dhcp(Eui48::new(LOCAL), mtu, AGE, 7);
+        world_on!(interface, |stack| {
+            link_up(stack, 1);
+            let option = one(stack, at(0)).option(OptionCode::MAXIMUM_MESSAGE_SIZE);
+            assert_eq!(option, Some(told.to_be_bytes().to_vec()));
+        });
+    }
 }
 
 #[test]

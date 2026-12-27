@@ -1,7 +1,9 @@
 //! Our datagrams against smoltcp's: what it says of a port nobody has, and what a
 //! router says of a datagram too large for its way.
 
-use oer_protocols_network_core::{Arrival, DatagramSize, Ipv4, Mtu, Undelivered, WhyUndelivered};
+use oer_protocols_network_core::{
+    Arrival, DatagramSize, Ipv4, Mtu, PrefixLength, Undelivered, WhyUndelivered,
+};
 use smoltcp::socket::udp;
 
 use super::*;
@@ -28,7 +30,12 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
         );
         let interface: Interface<NoServer> = Interface::new(
             Eui48::new(OURS),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );

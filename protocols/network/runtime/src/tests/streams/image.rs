@@ -6,7 +6,7 @@ use core::mem::MaybeUninit;
 use bytemuck::Zeroable;
 use oer_portable_memory_placement::zeroed::zeroed;
 use oer_portable_memory_placement::{Next, Rights, Test};
-use oer_protocols_network_core::{Arrival, ImageNetwork, Ipv4, Mtu};
+use oer_protocols_network_core::{Arrival, ImageNetwork, Ipv4, Mtu, PrefixLength};
 
 use super::*;
 use crate::{Opening, Watch};
@@ -66,7 +66,12 @@ fn open<B: Brand + 'static>(
     let (kept, pool) = Kept::<_, Shares, SEATS>::of(pool, holds);
     let interface = Interface::new(
         Eui48::new(LOCAL),
-        Ipv4::new(Ipv4Address::new(address), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(address),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     );

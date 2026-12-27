@@ -6,6 +6,7 @@ use crate::{ConfigurationWatch, Service, StopLane};
 use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
+use oer_protocols_network_core::PrefixLength;
 use oer_protocols_network_core::{
     Ipv4, LeaseTable, LeaseTime, Link, Mtu, Probe, Server, Servers, Serving, ServingMtu, Terms,
 };
@@ -64,7 +65,12 @@ fn carry(from: &WirePort, taken: &mut usize, to: &WirePort) {
 #[test]
 fn a_station_leases_from_an_access_point_in_the_same_task() {
     let terms = Terms::<2>::new(Serving {
-        address: Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        address: Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         first: Ipv4Address::new(FIRST),
         router: Some(Ipv4Address::new(OUR_IP)),
         servers: Servers::default(),

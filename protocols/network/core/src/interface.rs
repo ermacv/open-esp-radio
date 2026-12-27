@@ -2,6 +2,7 @@
 
 use crate::dhcp::server::{NoServer, Server};
 use oer_portable_time_values::Duration;
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -69,9 +70,12 @@ pub(crate) enum Addressing<S> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ipv4 {
     address: Ipv4Address,
-    prefix: u8,
+    prefix: PrefixLength,
     gateway: Option<Ipv4Address>,
 }
+
+/// How many leading bits of an IPv4 address name its network.
+pub type PrefixLength = Length<32>;
 
 /// The longest datagram an interface sends: its link's MTU. A constant of the
 /// composition's, made where it is a constant.
@@ -81,6 +85,9 @@ pub struct Mtu(u16);
 impl Mtu {
     /// SOURCE: RFC 894: 1500 octets over an Ethernet.
     pub const ETHERNET: Self = Self(1500);
+
+    /// The datagram that every host takes whole, 576 octets (RFC 791, 3.1; RFC 2131, 2).
+    pub(crate) const EVERY_HOSTS: Self = Self(576);
 
     /// `octets`, or `None` if they do not carry the least datagram every module
     /// forwards whole, 68 octets (RFC 791, 3.2).
@@ -110,7 +117,7 @@ impl ServingMtu {
     /// `mtu`, or `None` if it is shorter than that.
     #[must_use]
     pub const fn new(mtu: Mtu) -> Option<Self> {
-        if mtu.octets() < Server::MTU {
+        if mtu.octets() < Mtu::EVERY_HOSTS.octets() {
             None
         } else {
             Some(Self(mtu))
@@ -121,8 +128,6 @@ impl ServingMtu {
 /// An address that no interface has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Ipv4Refused {
-    /// An IPv4 prefix has at most 32 bits.
-    Prefix(u8),
     /// The gateway does not lie on the interface's network.
     Gateway,
 }
@@ -132,12 +137,9 @@ impl Ipv4 {
     /// [`Ipv4Refused`].
     pub const fn new(
         address: Ipv4Address,
-        prefix: u8,
+        prefix: PrefixLength,
         gateway: Option<Ipv4Address>,
     ) -> Result<Self, Ipv4Refused> {
-        if prefix > 32 {
-            return Err(Ipv4Refused::Prefix(prefix));
-        }
         let ipv4 = Self {
             address,
             prefix,
@@ -155,7 +157,7 @@ impl Ipv4 {
         self.address
     }
 
-    pub const fn prefix(&self) -> u8 {
+    pub const fn prefix(&self) -> PrefixLength {
         self.prefix
     }
 
@@ -165,27 +167,38 @@ impl Ipv4 {
 
     /// The network's mask: the prefix's leading ones. A prefix of zero has
     /// none, as a shift by the whole width gives no bits.
-    pub(crate) const fn mask(&self) -> u32 {
-        match u32::MAX.checked_shl(32_u32.wrapping_sub(self.prefix as u32)) {
+    pub(crate) const fn mask(&self) -> Ipv4Address {
+        let hosts = 32_u32.wrapping_sub(self.prefix.to_u32());
+        Ipv4Address::from_bits(match u32::MAX.checked_shl(hosts) {
             Some(mask) => mask,
             None => 0,
-        }
+        })
+    }
+
+    /// The bits of `address` that name a host of the network.
+    const fn host_of(&self, address: Ipv4Address) -> u32 {
+        address.bits() & self.most_host()
+    }
+
+    /// The host's bits, each one: the last of the network's numbers.
+    const fn most_host(&self) -> u32 {
+        !self.mask().bits()
     }
 
     pub(crate) const fn on_link(&self, address: Ipv4Address) -> bool {
-        (address.bits() ^ self.address.bits()) & self.mask() == 0
+        (address.bits() ^ self.address.bits()) & self.mask().bits() == 0
     }
 
     /// The network's own broadcast address. Prefixes of 31 and 32 bits have
     /// none, RFC 3021.
     pub(crate) const fn is_directed_broadcast(&self, address: Ipv4Address) -> bool {
-        !self.mask() > 1 && self.on_link(address) && address.bits() | self.mask() == u32::MAX
+        self.most_host() > 1 && self.on_link(address) && self.host_of(address) == self.most_host()
     }
 
     /// The network's own number, all host bits zero, RFC 1122, 3.2.1.3 (b),
     /// for prefixes with host bits to spare, RFC 3021.
     pub(crate) const fn is_network(&self, address: Ipv4Address) -> bool {
-        !self.mask() > 1 && self.on_link(address) && address.bits() & !self.mask() == 0
+        self.most_host() > 1 && self.on_link(address) && self.host_of(address) == 0
     }
 
     /// The neighbor a datagram to `address` goes through; `None` when no
@@ -243,7 +256,8 @@ pub(crate) const fn is_unicast(address: Ipv4Address) -> bool {
 mod tests {
     use super::*;
 
-    fn ipv4(prefix: u8) -> Ipv4 {
+    fn ipv4(prefix: usize) -> Ipv4 {
+        let prefix = PrefixLength::new(prefix).unwrap();
         Ipv4::new(Ipv4Address::new([192, 0, 2, 5]), prefix, None).unwrap()
     }
 

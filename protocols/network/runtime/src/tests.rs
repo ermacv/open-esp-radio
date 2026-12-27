@@ -27,7 +27,7 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     Block, BlockPlace, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
-    OpenRefused, Outcome, Remote, SendRefusal, claim, with_local_network,
+    OpenRefused, Outcome, PrefixLength, Remote, SendRefusal, claim, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -504,7 +504,12 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let interface = Interface::new(
         Eui48::new(LOCAL),
-        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     );
@@ -1283,7 +1288,12 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -1457,7 +1467,12 @@ fn a_cancelled_run_leaves_every_owner_with_its_service() {
             retired.brand,
             Interface::new(
                 Eui48::new(LOCAL),
-                Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+                Ipv4::new(
+                    Ipv4Address::new(OUR_IP),
+                    PrefixLength::constant::<24>(),
+                    None,
+                )
+                .unwrap(),
                 Mtu::ETHERNET,
                 AGE,
             ),
@@ -1581,7 +1596,12 @@ fn sockets_waiting_for_blocks_take_turns() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -1627,7 +1647,12 @@ fn three_sockets_waiting_for_two_blocks_all_take_turns() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -1696,7 +1721,12 @@ fn pair<'n, B: Brand + 'n>(
     let (pool, brand) = claim(right, storage_of_blocks);
     let interface = Interface::new(
         Eui48::new(LOCAL),
-        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     );
@@ -1876,7 +1906,12 @@ fn pressure_spares_a_group_that_holds_less_however_old_its_work() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2004,7 +2039,12 @@ fn a_dropped_socket_leaves_its_blocks_charged_until_they_return() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2067,7 +2107,12 @@ fn a_group_has_one_limit_however_many_sockets_it_has() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2114,7 +2159,12 @@ fn before_the_service<'n, B: Brand + 'n>(
     let blocks = (0..held).map(|_| pool.take_as(absent).unwrap()).collect();
     let interface = Interface::new(
         Eui48::new(LOCAL),
-        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     );
@@ -2295,7 +2345,12 @@ fn a_block_outlives_its_service_and_reaches_the_next() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2345,7 +2400,12 @@ fn an_adopted_socket_brings_its_blocks_to_the_running_service() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2406,7 +2466,12 @@ fn adopted_sockets_not_yet_dropped_go_on_to_the_next_service() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2483,7 +2548,12 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2497,7 +2567,12 @@ fn an_adopted_socket_goes_on_through_a_second_service() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2618,7 +2693,12 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
         let wire = WirePort::default();
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2659,7 +2739,12 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
         let (pool, brand) = claim(right, memory);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -2897,7 +2982,12 @@ fn a_new_service_starts_on_what_a_stopped_one_handed_on() {
             retired.brand,
             Interface::new(
                 Eui48::new(LOCAL),
-                Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+                Ipv4::new(
+                    Ipv4Address::new(OUR_IP),
+                    PrefixLength::constant::<24>(),
+                    None,
+                )
+                .unwrap(),
                 Mtu::ETHERNET,
                 AGE,
             ),

@@ -26,7 +26,7 @@ use oer_protocols_network_wire::dhcp::{
     MessageType, Op, OptionCode, Seconds,
 };
 
-use super::{DNS_SERVERS, INFINITE, Servers};
+use super::{DNS_SERVERS, INFINITE, MessageLength, Servers};
 use crate::interface::{Ipv4, is_unicast};
 use crate::serial::{Serial, Serials};
 
@@ -402,14 +402,14 @@ struct Stray {
 /// ```
 /// use oer_portable_time_values::Duration;
 /// use oer_protocols_network_core::{
-///     Ipv4, LeaseTable, LeaseTime, Link, Probe, Servers, Serving, Terms,
+///     Ipv4, LeaseTable, LeaseTime, Link, PrefixLength, Probe, Servers, Serving, Terms,
 /// };
 /// use oer_protocols_network_wire::address::Ipv4Address;
 ///
 /// const ADDRESS: Ipv4Address = Ipv4Address::new([192, 0, 2, 1]);
 /// const TERMS: Terms<8> = {
-///     let Ok(address) = Ipv4::new(ADDRESS, 24, None) else {
-///         panic!("a prefix of 24 bits")
+///     let Ok(address) = Ipv4::new(ADDRESS, PrefixLength::constant::<24>(), None) else {
+///         panic!("an address without a gateway")
 ///     };
 ///     let Some(lease) = LeaseTime::from_secs(3600) else {
 ///         panic!("a lease of an hour")
@@ -573,7 +573,7 @@ pub struct Due {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DueFrame {
     /// A reply of `length` octets, to the station `peer`.
-    Reply { length: usize, peer: Eui48 },
+    Reply { length: MessageLength, peer: Eui48 },
     /// An ARP request, to every station.
     Probe,
 }
@@ -654,10 +654,7 @@ impl Reply<'_> {
             each(OptionCode::LEASE_TIME, &lease.told().to_bytes());
         }
         if !matches!(self.answer, Answer::Nak) {
-            each(
-                OptionCode::SUBNET_MASK,
-                Ipv4Address::from_bits(ipv4.mask()).as_octets(),
-            );
+            each(OptionCode::SUBNET_MASK, ipv4.mask().as_octets());
             if let Some(router) = &self.serving.router {
                 each(OptionCode::ROUTER, router.as_octets());
             }
@@ -679,17 +676,18 @@ impl Reply<'_> {
 
 /// What a reply of a server is to the core: its octets and its way.
 pub trait ServerReply {
-    fn length(&self) -> usize;
+    fn length(&self) -> MessageLength;
     fn source(&self) -> Ipv4Address;
     fn route(&self) -> Way;
     fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error>;
 }
 
 impl ServerReply for Reply<'_> {
-    fn length(&self) -> usize {
+    fn length(&self) -> MessageLength {
         let mut length = HEADER_LEN.saturating_add(1);
         self.options(|_, data| length = length.saturating_add(2).saturating_add(data.len()));
-        length
+        // The longest is shown to fit, below.
+        MessageLength::clamped(length)
     }
 
     fn source(&self) -> Ipv4Address {
@@ -1343,8 +1341,8 @@ impl Serves for NoServer {}
 
 pub(crate) mod sealed {
     use super::{
-        Cast, Due, DueFrame, IndividualAddress, Instant, Ipv4, NoServer, Probe, ProbeStep, Reply,
-        Serial, Serials, Server, ServerEvent, ServerReply, Way,
+        Cast, Due, DueFrame, IndividualAddress, Instant, Ipv4, MessageLength, NoServer, Probe,
+        ProbeStep, Reply, Serial, Serials, Server, ServerEvent, ServerReply, Way,
     };
     use oer_portable_values_wire::{Error, Writer};
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -1573,7 +1571,7 @@ pub(crate) mod sealed {
     }
 
     impl ServerReply for NoServer {
-        fn length(&self) -> usize {
+        fn length(&self) -> MessageLength {
             match *self {}
         }
 
@@ -1591,20 +1589,13 @@ pub(crate) mod sealed {
     }
 }
 
-impl Server<'_> {
-    /// RFC 2131, 2: every client takes a message of one IPv4 datagram of 576
-    /// octets, and the longest reply fits one.
-    pub(crate) const MTU: u16 = 576;
-}
-
 /// The longest reply fits what every client takes: type, server, lease,
 /// mask, router, domain name servers, identifier, end.
 const _: () = {
-    const HEADERS: usize = 20 + 8;
     const ADDRESS: usize = 2 + Ipv4Address::LEN;
     const LONGEST: usize =
         HEADER_LEN + 3 + 4 * ADDRESS + 2 + DNS_SERVERS * Ipv4Address::LEN + 2 + IDENTIFIER + 1;
-    if HEADERS + LONGEST > Server::MTU as usize {
+    if MessageLength::new(LONGEST).is_err() {
         panic!("the longest reply fits a datagram of 576 octets");
     }
 };

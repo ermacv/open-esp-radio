@@ -2,7 +2,7 @@
 //! waits as long as that besides. The port of these tests lends nothing until it is told.
 
 use super::*;
-use crate::{Age, IcmpDrop};
+use crate::{Age, IcmpDrop, PrefixLength};
 use oer_protocols_network_contracts_ethernet::Priorities;
 
 /// The interface's.
@@ -90,7 +90,12 @@ impl EventSink<NetEvent> for Heard {
 fn world(test: impl for<'n> FnOnce(&mut Net<LocalNetwork<'n>>)) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let ipv4 = Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap();
+        let ipv4 = Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap();
         let age = Age::new(SHORT).unwrap();
         let interface = Interface::new(Eui48::new(LOCAL), ipv4, Mtu::ETHERNET, age);
         let mut net: Net<_> = NetworkOwner::new(brand, interface, pool, Radio::default());

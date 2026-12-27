@@ -3,7 +3,7 @@
 use super::*;
 use crate::NoSeats;
 use oer_protocols_network_core::NoConnections;
-use oer_protocols_network_core::{Ipv4, Mtu};
+use oer_protocols_network_core::{Ipv4, Mtu, PrefixLength};
 
 /// How many rooms a connection has at once: its seat's, whatever the peer or
 /// a neighbor does; and how much window a peer hears of.
@@ -223,7 +223,12 @@ fn the_next_service_waits_for_the_blocks_of_the_last() {
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -314,7 +319,12 @@ fn a_network_without_connections_is_of_the_same_type() {
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );

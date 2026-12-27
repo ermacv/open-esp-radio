@@ -14,7 +14,7 @@ use oer_portable_time_model::VirtualClock;
 use oer_protocols_network_contracts_ethernet::{CopyReason, Holding};
 use oer_protocols_network_core::{
     BlockPlace, Brand, Group, Interface, Ipv4, LoansRefused, Mtu, NetEvent, NetworkClaim,
-    NetworkOwner, NotLent, OpenRefused, claim, with_local_network,
+    NetworkOwner, NotLent, OpenRefused, PrefixLength, claim, with_local_network,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -101,7 +101,12 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     pool.loans().pool(buffers, reserve).unwrap();
     let interface = Interface::new(
         Eui48::new(LOCAL),
-        Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(OUR_IP),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     );
@@ -345,7 +350,12 @@ fn a_late_return_reaches_the_next_service_that_adopted_the_socket() {
         let retired = ended.retired;
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );
@@ -386,7 +396,12 @@ fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
         pool.loans().pool(2, 1).unwrap();
         let interface = Interface::new(
             Eui48::new(LOCAL),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );

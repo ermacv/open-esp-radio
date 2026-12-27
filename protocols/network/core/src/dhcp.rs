@@ -31,7 +31,10 @@ use oer_protocols_network_wire::dhcp::{
 
 pub(crate) mod server;
 
-use crate::interface::{Ipv4, is_unicast};
+use oer_protocols_network_wire::ip::IPV4_HEADER_LEN;
+use oer_protocols_network_wire::transport::UDP_HEADER_LEN;
+
+use crate::interface::{Ipv4, PrefixLength, is_unicast};
 use crate::serial::{Serial, Serials};
 
 /// The first wait for an OFFER: a first DISCOVER can reach an access point
@@ -64,10 +67,14 @@ const PARAMETERS: [u8; 3] = [
 const HARDWARE_ETHERNET: HardwareType = HardwareType::ETHERNET;
 /// The largest IPv4 header, RFC 791, 3.1 (IHL of 15 words), and UDP's.
 const HEADERS_MOST: u16 = 60 + 8;
+/// The octets of a message of either side, at most what a datagram that every host takes carries
+/// behind the least headers.
+pub(crate) type MessageLength =
+    Length<{ Mtu::EVERY_HOSTS.octets() as usize - IPV4_HEADER_LEN - UDP_HEADER_LEN }>;
 /// The domain name servers a lease keeps.
 pub const DNS_SERVERS: usize = 3;
-/// RFC 2131, 3.3: a lease time of all ones is infinite. It is kept as its
-/// value in seconds, some 136 years.
+/// RFC 2131, 3.3: a lease time of all ones is infinite. The client keeps it for its
+/// value in seconds, some 136 years, as any other; a server does not give it.
 const INFINITE: u32 = u32::MAX;
 
 /// The client's state, RFC 2131, 4.4, Figure 5, with the lease it holds.
@@ -235,22 +242,22 @@ pub(crate) struct Outgoing {
     requested: Option<Ipv4Address>,
     server: Option<Ipv4Address>,
     hardware: Eui48,
-    largest: u16,
+    largest: MessageSize,
     pub(crate) source: Ipv4Address,
     pub(crate) destination: Ipv4Address,
 }
 
 impl Outgoing {
     /// The message's octets.
-    pub(crate) const fn length(&self) -> usize {
+    pub(crate) const fn length(&self) -> MessageLength {
         /// Message type, client identifier, maximum size, parameters, end.
         const ALWAYS: usize = HEADER_LEN + 3 + 9 + 4 + (2 + PARAMETERS.len()) + 1;
         /// An address option.
         const ADDRESS: usize = 6;
         match (self.requested.is_some(), self.server.is_some()) {
-            (false, false) => ALWAYS,
-            (true, false) | (false, true) => ALWAYS + ADDRESS,
-            (true, true) => ALWAYS + 2 * ADDRESS,
+            (false, false) => Length::constant::<ALWAYS>(),
+            (true, false) | (false, true) => Length::constant::<{ ALWAYS + ADDRESS }>(),
+            (true, true) => Length::constant::<{ ALWAYS + 2 * ADDRESS }>(),
         }
     }
 
@@ -289,9 +296,7 @@ impl Outgoing {
         dhcp::write_option(
             writer,
             OptionCode::MAXIMUM_MESSAGE_SIZE,
-            &MessageSize::from_bytes([0; 2])
-                .with_octets(self.largest)
-                .to_bytes(),
+            &self.largest.to_bytes(),
         )?;
         dhcp::write_option(writer, OptionCode::PARAMETER_REQUEST_LIST, &PARAMETERS)?;
         dhcp::write_end(writer)
@@ -427,7 +432,8 @@ enum Step {
 #[derive(Debug)]
 pub(crate) struct Client {
     hardware: Eui48,
-    largest: u16,
+    /// The longest message it takes, told to the server.
+    largest: MessageSize,
     random: Random,
     phase: Phase,
     xid: u32,
@@ -461,7 +467,11 @@ impl Client {
             hardware,
             // RFC 2132, 9.10: what one IPv4 datagram of the MTU carries
             // with the largest headers, and no less than 576.
-            largest: mtu.octets().saturating_sub(HEADERS_MOST).max(576),
+            largest: MessageSize::from_bytes([0; 2]).with_octets(
+                mtu.octets()
+                    .saturating_sub(HEADERS_MOST)
+                    .max(Mtu::EVERY_HOSTS.octets()),
+            ),
             random,
             phase: Phase::Init,
             xid,
@@ -835,9 +845,12 @@ fn lease(
         return Err(LeaseFault::Address);
     }
     let mask = address_of(message.option(OptionCode::SUBNET_MASK)).ok_or(LeaseFault::Mask)?;
-    let mask = mask.bits();
-    let prefix = u8::try_from(mask.leading_ones()).map_err(|_| LeaseFault::Mask)?;
-    if mask.checked_shl(u32::from(prefix)).unwrap_or(0) != 0 {
+    let ones = mask.bits().leading_ones();
+    let prefix = usize::try_from(ones)
+        .ok()
+        .and_then(|ones| PrefixLength::new(ones).ok())
+        .ok_or(LeaseFault::Mask)?;
+    if mask.bits().checked_shl(ones).unwrap_or(0) != 0 {
         return Err(LeaseFault::Mask);
     }
     // The first router that is a host, in the server's order of preference,
@@ -893,11 +906,7 @@ fn lease(
     let length = seconds(OptionCode::LEASE_TIME)
         .filter(|seconds| *seconds != 0)
         .ok_or(LeaseFault::Time)?;
-    let length = if length == INFINITE {
-        Duration::from_secs(INFINITE)
-    } else {
-        Duration::from_secs(length)
-    };
+    let length = Duration::from_secs(length);
     let (renew, rebind) = times(
         length,
         seconds(OptionCode::RENEWAL_TIME).map(Duration::from_secs),

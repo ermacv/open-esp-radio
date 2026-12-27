@@ -14,8 +14,8 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     BlockPlace, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, End, Ending,
-    Interface, Ipv4, ListenOptions, Mtu, NetworkOwner, NoServer, Progress, Read, Remote, Secret,
-    TcpTerms, WindowBlocks, claim_with_tcp, with_local_network,
+    Interface, Ipv4, ListenOptions, Mtu, NetworkOwner, NoServer, PrefixLength, Progress, Read,
+    Remote, Secret, TcpTerms, WindowBlocks, claim_with_tcp, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::Checksum;
@@ -238,7 +238,12 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             claim_with_tcp(right, &mut storage, table, terms.unwrap(), secret);
         let interface: Interface<NoServer> = Interface::new(
             Eui48::new(OURS),
-            Ipv4::new(Ipv4Address::new(OUR_IP), 24, None).unwrap(),
+            Ipv4::new(
+                Ipv4Address::new(OUR_IP),
+                PrefixLength::constant::<24>(),
+                None,
+            )
+            .unwrap(),
             Mtu::ETHERNET,
             AGE,
         );

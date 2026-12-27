@@ -16,6 +16,7 @@ use crate::{
 use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
+use oer_protocols_network_core::PrefixLength;
 use oer_protocols_network_core::{
     BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
     Connections, Delivery, End, Ending, Holds, Ipv4, ListenRefused, Mtu, NoServer, Secret,
@@ -144,7 +145,12 @@ pub fn owner_at<'n, B: Brand + 'n>(
     let wire = WirePort::default();
     let interface = Interface::new(
         Eui48::new(station),
-        Ipv4::new(Ipv4Address::new(address), 24, None).unwrap(),
+        Ipv4::new(
+            Ipv4Address::new(address),
+            PrefixLength::constant::<24>(),
+            None,
+        )
+        .unwrap(),
         Mtu::ETHERNET,
         AGE,
     );
