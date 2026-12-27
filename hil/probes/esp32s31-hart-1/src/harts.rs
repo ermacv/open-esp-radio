@@ -1,4 +1,4 @@
-//! What lies between the harts, and the tasks at both ends of it: four exchanges, whose
+//! What lies between the harts, and the tasks at both ends of it: five exchanges, whose
 //! ends wake each other's tasks.
 
 use core::{
@@ -8,15 +8,16 @@ use core::{
     task::{Context, Poll},
 };
 use oer_hil_services_hart_1::{
-    Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Half, Harts, Lies, Miss,
-    Missed, Other, ReadBy, Ring, RingBoth, Rung, Strayed, Wait, Waited, WaitsBy, Walk, WalkBy,
-    Walked, Whole, Wrote,
+    Arbitration, COPIED, COPY_READS, Clocked, Copied, Copy, Crossed, Entered, Half, Harts, Lies,
+    Miss, Missed, Other, ReadBy, Ring, RingBoth, Rung, Strayed, Wait, Waited, WaitsBy, Walk,
+    WalkBy, Walked, Whole, Wrote,
 };
 use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,
     exchange::{Answering, Asked, Asking, Exchange, Given},
 };
+use oer_portable_memory_placement::Occupied;
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
@@ -90,6 +91,8 @@ pub enum Ask<Q> {
 pub enum Job {
     /// It asks hart 0 so many questions.
     Ask(u32),
+    /// It asks the task of hart 0's level so many.
+    AskLevel(u32),
     /// It opens a line without a row, whose source stands.
     Stray,
     /// Its part of a run at the doors between the harts.
@@ -171,6 +174,7 @@ impl AtOnce {
 /// What came of a job.
 pub enum Did {
     Asked(Run),
+    Entered(Entries),
     Strayed(Strayed),
     Came(Came),
     Ended,
@@ -185,9 +189,48 @@ pub struct Run {
     wrong: u32,
 }
 
-/// Where hart 1's asking end is: a question spends it, and its answer gives it back.
-pub enum Up {
-    Here(Asks<Ask<u32>, u32>),
+/// Whose wakes cross, and how many questions make them.
+pub enum Crossing {
+    /// Both harts ask each other at the same time.
+    Executors(u32),
+    /// Hart 1 asks the task of hart 0's level.
+    Level(u32),
+}
+
+/// What came of a [`Crossing`].
+pub enum HasCrossed {
+    Executors(Crossed),
+    Level(Entered),
+}
+
+impl HasCrossed {
+    /// The questions whose answer was not theirs.
+    pub const fn wrong(&self) -> u32 {
+        match self {
+            Self::Executors(crossed) => crossed.wrong,
+            Self::Level(entered) => entered.wrong,
+        }
+    }
+}
+
+/// How the questions to the level's task went.
+#[derive(Default)]
+pub struct Entries {
+    /// From before a question to the task that has it.
+    longest_micros: u32,
+    all_micros: u32,
+    wrong: u32,
+}
+
+/// When a question was asked, and when the level's task had it.
+pub struct Had {
+    asked: Instant,
+    at: Instant,
+}
+
+/// Where an asking end of hart 1 is: a question spends it, and its answer gives it back.
+pub enum Up<Q: 'static, A: 'static> {
+    Here(Asks<Q, A>),
     InWork,
 }
 
@@ -197,6 +240,8 @@ pub struct Shared {
     down: Between<Ask<u32>, u32>,
     /// Hart 1's.
     up: Between<Ask<u32>, u32>,
+    /// Hart 1's to the task of hart 0's level.
+    level: Between<Ask<Instant>, Had>,
     /// What hart 1 does, and how it went once it has asked.
     job: Between<Ask<Job>, Did>,
     /// Hart 1 does something beside hart 0, and says how it went.
@@ -207,6 +252,7 @@ pub struct Shared {
 pub struct Ends0 {
     pub asking: Askings,
     pub up: Answers<Ask<u32>, u32>,
+    pub level: LevelEnd,
 }
 
 /// What hart 0 asks by.
@@ -220,7 +266,8 @@ pub struct Askings {
 pub struct Ends1 {
     pub down: Answers<Ask<u32>, u32>,
     pub job: Answers<Ask<Job>, Did>,
-    pub up: Up,
+    pub up: Up<Ask<u32>, u32>,
+    pub level: Up<Ask<Instant>, Had>,
     pub beside: Answers<Ask<Beside>, Was>,
 }
 
@@ -230,6 +277,7 @@ impl Shared {
         Self {
             down: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
             up: Exchange::with_notifies(Told::new(to_hart0), Told::new(to_hart1)),
+            level: Exchange::with_notifies(Told::new(to_hart0), Told::new(to_hart1)),
             job: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
             beside: Exchange::with_notifies(Told::new(to_hart1), Told::new(to_hart0)),
         }
@@ -238,6 +286,7 @@ impl Shared {
     pub fn split(&'static mut self) -> (Ends0, Ends1) {
         let (asks_down, answers_down) = self.down.split();
         let (asks_up, answers_up) = self.up.split();
+        let (asks_level, answers_level) = self.level.split();
         let (asks_job, answers_job) = self.job.split();
         let (asks_beside, answers_beside) = self.beside.split();
         (
@@ -248,15 +297,55 @@ impl Shared {
                     beside: asks_beside,
                 },
                 up: answers_up,
+                level: answers_level,
             },
             Ends1 {
                 down: answers_down,
                 job: answers_job,
                 up: Up::Here(asks_up),
+                level: Up::Here(asks_level),
                 beside: answers_beside,
             },
         )
     }
+}
+
+/// The level's task's end.
+pub type LevelEnd = Answers<Ask<Instant>, Had>;
+
+/// What the level's task starts with, in its place for the program's life.
+pub type LevelStart = (LevelEnd, SystemClock);
+
+/// Say of every question when it was had, until the end: what the level's task does.
+pub async fn had(mut start: Occupied<'static, LevelStart>) {
+    let (end, clock) = &mut *start;
+    while let (Ask::This(asked), reply) = end.next().await {
+        reply.answer(Had {
+            asked,
+            at: clock.now(),
+        });
+    }
+}
+
+/// Ask the level's task `rounds` questions, each after the answer of the one before.
+async fn ask_level(
+    mut end: Asks<Ask<Instant>, Had>,
+    rounds: u32,
+    clock: &impl Clock,
+) -> (Entries, Asks<Ask<Instant>, Had>) {
+    let mut entries = Entries::default();
+    for _ in 0..rounds {
+        let asked = clock.now();
+        let had;
+        (had, end) = end.ask(Ask::This(asked)).answered().await;
+        if had.asked != asked || had.at < asked {
+            entries.wrong = entries.wrong.saturating_add(1);
+        }
+        let entry = micros(had.at.saturating_duration_since(asked));
+        entries.longest_micros = entries.longest_micros.max(entry);
+        entries.all_micros = entries.all_micros.saturating_add(entry);
+    }
+    (entries, end)
 }
 
 /// Answer every question with its complement, until the end.
@@ -299,7 +388,8 @@ async fn ask(
 /// timer.
 pub async fn work(
     jobs: &mut Answers<Ask<Job>, Did>,
-    up: &mut Up,
+    up: &mut Up<Ask<u32>, u32>,
+    level: &mut Up<Ask<Instant>, Had>,
     timer: impl Timer,
     on: &OnHart<1>,
 ) {
@@ -317,6 +407,16 @@ pub async fn work(
                     *up = Up::Here(back);
                 }
                 reply.answer(Did::Asked(run));
+            }
+            (Ask::This(Job::AskLevel(rounds)), reply) => {
+                // It is there, as the one above.
+                let mut entries = Entries::default();
+                if let Up::Here(end) = core::mem::replace(level, Up::InWork) {
+                    let back;
+                    (entries, back) = ask_level(end, rounds, &timer).await;
+                    *level = Up::Here(back);
+                }
+                reply.answer(Did::Entered(entries));
             }
             (Ask::This(Job::Stray), reply) => {
                 reply.answer(Did::Strayed(stray::on_hart1(on)));
@@ -438,23 +538,28 @@ impl Askings {
         Ok(Self { down, job, beside })
     }
 
-    /// Have both harts ask each other `rounds` questions at the same time.
+    /// Have the harts wake each other's tasks as `asked`.
     ///
     /// # Errors
     /// They did not end before `deadline`.
     pub async fn cross(
         self,
-        rounds: u32,
+        asked: Crossing,
         wakes: &Wakes,
         timer: &impl Timer,
         deadline: Instant,
-    ) -> Result<(Crossed, Self), Late> {
+    ) -> Result<(HasCrossed, Self), Late> {
         let Self { down, job, beside } = self;
         wakes.taken();
         let began = timer.now();
-        let asked = job.ask(Ask::This(Job::Ask(rounds)));
+        let (its, own) = match asked {
+            Crossing::Executors(rounds) => (Job::Ask(rounds), rounds),
+            // This hart asks nothing.
+            Crossing::Level(rounds) => (Job::AskLevel(rounds), 0),
+        };
+        let asked = job.ask(Ask::This(its));
         let (run0, down) = {
-            pinned!(mut asking = ask(down, rounds, timer));
+            pinned!(mut asking = ask(down, own, timer));
             pinned!(mut late = timer.wait_until(deadline));
             poll_fn(|cx| match asking.as_mut().poll(cx) {
                 Poll::Ready(asked) => Poll::Ready(Ok(asked)),
@@ -463,22 +568,26 @@ impl Askings {
             .await?
         };
         let (did, job) = within(asked, timer, deadline).await?;
-        let Did::Asked(run1) = did else {
-            return Err(Late);
-        };
         let took = timer.now().saturating_duration_since(began);
         let (to_hart0, to_hart1) = wakes.taken();
-        Ok((
-            Crossed {
+        let crossed = match did {
+            Did::Asked(run1) => HasCrossed::Executors(Crossed {
                 to_hart0,
                 to_hart1,
                 wrong: run0.wrong.saturating_add(run1.wrong),
                 slowest0_micros: micros(run0.longest),
                 slowest1_micros: micros(run1.longest),
                 took_micros: micros(took),
-            },
-            Self { down, job, beside },
-        ))
+            }),
+            Did::Entered(entries) => HasCrossed::Level(Entered {
+                wakes: to_hart0,
+                wrong: entries.wrong,
+                longest_micros: entries.longest_micros,
+                all_micros: entries.all_micros,
+            }),
+            _ => return Err(Late),
+        };
+        Ok((crossed, Self { down, job, beside }))
     }
 
     /// Have hart 1 poll its word while this hart walks its memory, `reads` times, with the

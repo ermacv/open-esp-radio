@@ -39,4 +39,4 @@ git-fetch-with-cli = true
 # The firmware crates that declare a level's task (`level_task!`) keep its future in a static of
 # its own type, `type_alias_impl_trait`. The list is the crates that take an
 # unstable feature, no more and no fewer (the layer tests).
-RUSTC_BOOTSTRAP = "oer_build_image_compiler_facts,oer_hil_probes_esp32s31_rx_ring,oer_hil_probes_esp32s31_case_c_sender,oer_hil_probes_esp32s31_port"
+RUSTC_BOOTSTRAP = "oer_build_image_compiler_facts,oer_hil_probes_esp32s31_rx_ring,oer_hil_probes_esp32s31_case_c_sender,oer_hil_probes_esp32s31_port,oer_hil_probes_esp32s31_hart_1"

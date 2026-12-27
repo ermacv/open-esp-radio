@@ -26,7 +26,8 @@ pub trait Binding: Sized + 'static {
     }
     /// The pend of a level task's line on hart 0, as the chip's controller
     /// gives it.
-    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>;
+    type LevelPend: oer_soc_espressif_family_interrupt_table::TaskLinePend<0>
+        + oer_soc_espressif_family_interrupt_table::PendFromHart1;
 }
 
 /// What every context reads of the executor's platform, each in a cell that the one right to

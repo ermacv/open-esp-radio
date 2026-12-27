@@ -31,7 +31,7 @@
 
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_esp32s31_pac::{
-    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending},
+    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending, ClicPendingOther},
     instances,
     interrupt_core::{self, InterruptCore0, InterruptCore1},
 };
@@ -123,7 +123,7 @@ pub(crate) struct MatrixParts {
     pub(crate) clic: Clic,
     pub(crate) clic_observer: ClicObserver,
     /// Hart 0's pending bytes, in their static place.
-    pub(crate) clic_pending: &'static ClicPending<0>,
+    pub(crate) clic_pending: &'static Hart0Pending,
     /// Hart 0's enable bytes, in their static place.
     pub(crate) clic_enables: &'static ClicEnables<0>,
     pub(crate) interrupt_core0: InterruptCore0,
@@ -301,7 +301,10 @@ impl InterruptBlocks {
                 Hart0Routes::new(interrupt_core0),
                 clic,
                 None,
-                HartLines::new(clic_pending, clic_enables),
+                Hart0Lines {
+                    pending: clic_pending,
+                    enables: clic_enables,
+                },
             ),
         }
     }
@@ -399,6 +402,7 @@ route_bank!(Hart1Routes, InterruptCore1, 1);
 
 /// Hart `H`'s CLIC pending and enable bytes in their static places: the
 /// HAL's holder of the PAC's two owners.
+#[derive(Clone, Copy)]
 pub struct HartLines<const H: u8> {
     pending: &'static ClicPending<H>,
     enables: &'static ClicEnables<H>,
@@ -414,8 +418,43 @@ impl<const H: u8> HartLines<H> {
     }
 }
 
+/// Hart 0's pending bytes as each hart reaches them, in one static place: the line of a level's
+/// task is pended from either hart, by a handle of one word.
+pub struct Hart0Pending<P: Placement = At<instances::Clic>, W: Placement = At<instances::ClicOther>>
+{
+    own: ClicPending<0, P>,
+    from_hart_1: ClicPendingOther<1, W>,
+}
+
+impl<P: Placement, W: Placement> Hart0Pending<P, W> {
+    /// The root's pairing.
+    pub(crate) const fn new(own: ClicPending<0, P>, from_hart_1: ClicPendingOther<1, W>) -> Self {
+        Self { own, from_hart_1 }
+    }
+
+    /// Pend line `index` from hart 1: what hart 1 wrote before is in memory first, and the
+    /// line's entry reads it behind its own `fence o, rw`. The store faults while the other hart is
+    /// held in its reset; hart 0 is not, while hart 1 has code to run.
+    ///
+    /// SOURCE: `HW_S31_DOORS_BETWEEN_HARTS_20261227` (the line enters as by a pend of its own
+    /// hart, by this order); `HW_S31_DOORS_OF_A_HELD_HART_20261227` (the fault).
+    #[inline(always)]
+    fn pend_from_hart_1(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<1>) {
+        self.from_hart_1
+            .order(oer_portable_machine_mmio::Fence::MemoryThenDevice);
+        self.from_hart_1.pend_other_line(index, hart);
+    }
+}
+
+/// Hart 0's CLIC pending and enable bytes in their static places.
+#[derive(Clone, Copy)]
+pub struct Hart0Lines {
+    pending: &'static Hart0Pending,
+    enables: &'static ClicEnables<0>,
+}
+
 /// A hart's pending and enable bytes, as its controller stores them:
-/// [`HartLines`] on the chip, or a host test's two owners over their memory.
+/// [`Hart0Lines`] and hart 1's [`HartLines`] on the chip, or a host test's two owners over their memory.
 /// Sealed: only a hart's line bytes are.
 pub trait LineStores<const H: u8>:
     line_stores::Sealed + LineBytes<Line, Byte: Clone + Send + Sync + 'static>
@@ -429,6 +468,7 @@ pub trait LineStores<const H: u8>:
 mod line_stores {
     pub trait Sealed {}
     impl<const H: u8> Sealed for super::HartLines<H> {}
+    impl Sealed for super::Hart0Lines {}
 }
 
 impl<const H: u8> LineBytes<Line> for HartLines<H> {
@@ -445,6 +485,24 @@ impl<const H: u8> LineStores<H> for HartLines<H> {
     }
     #[inline(always)]
     fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<H>) {
+        self.enables.disable_line(index, hart);
+    }
+}
+
+impl LineBytes<Line> for Hart0Lines {
+    type Byte = LineEnable<0>;
+    fn byte(&self, line: Line) -> LineEnable<0> {
+        EnableByte::new(self.enables, line.ctrl)
+    }
+}
+
+impl LineStores<0> for Hart0Lines {
+    #[inline(always)]
+    fn clear(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<0>) {
+        self.pending.own.clear_line(index, hart);
+    }
+    #[inline(always)]
+    fn disable(&self, index: Index<{ clic::ip::COUNT }>, hart: &OnHart<0>) {
         self.enables.disable_line(index, hart);
     }
 }
@@ -619,33 +677,25 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
     }
 }
 
-impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
+impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H> + Clone> InterruptGrant<B, H, C, P> {
     /// The hart's rows of table `T`, for who binds them before the hart has its
     /// controller, or from another hart: a bind writes no register.
     pub(crate) fn rows<T: oer_soc_espressif_family_interrupt_table::Table>(
         &self,
-    ) -> oer_soc_espressif_family_interrupt_table::Rows<InterruptController<B, H, C>, H, T> {
-        oer_soc_espressif_family_interrupt_table::Rows::new(HartLines::new(
-            self.bytes.pending,
-            self.bytes.enables,
-        ))
-    }
-
-    /// The hart's pend lines, over the pending bytes the grant holds for
-    /// its controller.
-    pub(crate) const fn pend_lines(&self) -> PendLines<'static, H> {
-        PendLines::new(self.bytes.pending)
+    ) -> oer_soc_espressif_family_interrupt_table::Rows<InterruptController<B, H, C, P>, H, T> {
+        oer_soc_espressif_family_interrupt_table::Rows::new(self.bytes.clone())
     }
 }
 
-/// Hart `H`'s pend lines: the one thing it does is give the pend handle of
-/// a line fixed at build ([`LinePend`]). It holds the hart's pending bytes
+/// Hart 0's pend lines: the one thing it does is give the pend handle of
+/// a line fixed at build ([`LinePend`]). It holds the hart's pending bytes, as each hart reaches
+/// them,
 /// and gives no clear, no index made at run time and no access to them: a
 /// clear is the controller's, when it writes a task's line, and its control's.
 ///
 /// ```
 /// use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
-/// fn keeper(lines: &PendLines<'static, 0>) -> LinePend<'static, 0, 34> {
+/// fn keeper(lines: &PendLines<'static>) -> LinePend<'static, 34> {
 ///     lines.line()
 /// }
 /// # let _: fn(_) -> _ = keeper;
@@ -655,69 +705,88 @@ impl<B: RouteBank, const H: u8, C: Placement> InterruptGrant<B, H, C> {
 ///
 /// ```compile_fail,E0080
 /// use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
-/// fn past(lines: &PendLines<'static, 0>) -> LinePend<'static, 0, 48> {
+/// fn past(lines: &PendLines<'static>) -> LinePend<'static, 48> {
 ///     lines.line()
 /// }
 /// # let past: fn(_) -> _ = past;
 /// # core::hint::black_box(past);
 /// ```
-pub struct PendLines<'b, const H: u8, P: Placement = At<instances::Clic>> {
-    bytes: &'b ClicPending<H, P>,
+pub struct PendLines<
+    'b,
+    P: Placement = At<instances::Clic>,
+    W: Placement = At<instances::ClicOther>,
+> {
+    bytes: &'b Hart0Pending<P, W>,
 }
 
-impl<'b, const H: u8, P: Placement> PendLines<'b, H, P> {
-    /// The pend lines over hart `H`'s pending bytes (on the chip, in their
+impl<'b, P: Placement, W: Placement> PendLines<'b, P, W> {
+    /// The pend lines over hart 0's pending bytes (on the chip, in their
     /// static place).
-    pub(crate) const fn new(bytes: &'b ClicPending<H, P>) -> Self {
+    pub(crate) const fn new(bytes: &'b Hart0Pending<P, W>) -> Self {
         Self { bytes }
     }
 
-    /// The pend handle of line `LINE` on hart `H`.
-    pub const fn line<const LINE: u8>(&self) -> LinePend<'b, H, LINE, P> {
-        LinePend::new(self.bytes)
+    /// The pend handle of line `LINE`.
+    pub const fn line<const LINE: u8>(&self) -> LinePend<'b, LINE, P, W> {
+        let _index = LinePend::<LINE, P, W>::INDEX;
+        LinePend { bytes: self.bytes }
     }
 }
 
-/// The handle of one line's pending byte on hart `H`, the line fixed at
-/// build: a level task's raisers pend its line through it, and it reaches
+/// The handle of the pending byte of one line of hart 0, the line fixed at
+/// build: a level task's raisers pend its line through it, from either hart, and it reaches
 /// no other line
 /// ([`PendLine`](oer_soc_espressif_family_interrupt_table::PendLine)).
 /// The hart's [`PendLines`] give it; outside the HAL a line is pended
 /// through the task's `Pend`.
-pub struct LinePend<'b, const H: u8, const LINE: u8, P: Placement = At<instances::Clic>> {
-    bytes: &'b ClicPending<H, P>,
+pub struct LinePend<
+    'b,
+    const LINE: u8,
+    P: Placement = At<instances::Clic>,
+    W: Placement = At<instances::ClicOther>,
+> {
+    bytes: &'b Hart0Pending<P, W>,
 }
 
-impl<'b, const H: u8, const LINE: u8, P: Placement> LinePend<'b, H, LINE, P> {
+impl<const LINE: u8, P: Placement, W: Placement> LinePend<'_, LINE, P, W> {
     /// Line `LINE`'s element of the pending bytes, made at build.
     const INDEX: Index<{ clic::ip::COUNT }> = match Index::new(LINE as usize) {
         Ok(index) => index,
         Err(_) => panic!("a line's pending byte lies in the CLIC"),
     };
 
-    /// The handle of line `LINE` in hart `H`'s pending bytes.
-    pub(crate) const fn new(bytes: &'b ClicPending<H, P>) -> Self {
-        let _index = Self::INDEX;
-        Self { bytes }
+    /// Store line `LINE`'s pending byte as pended, from hart 0.
+    #[inline(always)]
+    pub(crate) fn pend(&self, hart: &OnHart<0>) {
+        self.bytes.own.pend_line(Self::INDEX, hart);
     }
 
-    /// Store line `LINE`'s pending byte as pended, on hart `H`'s copy.
+    /// The same from hart 1.
     #[inline(always)]
-    pub(crate) fn pend(&self, hart: &OnHart<H>) {
-        self.bytes.pend_line(Self::INDEX, hart);
+    pub(crate) fn pend_from_hart_1(&self, hart: &OnHart<1>) {
+        self.bytes.pend_from_hart_1(Self::INDEX, hart);
     }
 }
 
-impl<const H: u8, const LINE: u8, P: Placement>
-    oer_soc_espressif_family_interrupt_table::PendLine<H> for LinePend<'_, H, LINE, P>
+impl<const LINE: u8, P: Placement, W: Placement>
+    oer_soc_espressif_family_interrupt_table::PendLine<0> for LinePend<'_, LINE, P, W>
 where
-    ClicPending<H, P>: Sync,
+    Hart0Pending<P, W>: Sync,
 {
     const LINE: u8 = LINE;
 
     #[inline(always)]
-    fn pend(&self, hart: &OnHart<H>) {
+    fn pend(&self, hart: &OnHart<0>) {
         Self::pend(self, hart);
+    }
+}
+
+impl<const LINE: u8, P: Placement, W: Placement>
+    oer_soc_espressif_family_interrupt_table::PendFromHart1 for LinePend<'_, LINE, P, W>
+{
+    #[inline(always)]
+    fn pend_from_hart_1(&self, hart: &OnHart<1>) {
+        Self::pend_from_hart_1(self, hart);
     }
 }
 
@@ -735,7 +804,7 @@ pub struct InterruptController<
     B: RouteBank = Hart0Routes,
     const H: u8 = 0,
     C: Placement = At<instances::Clic>,
-    P: LineStores<H> = HartLines<H>,
+    P = Hart0Lines,
 > {
     matrix: B,
     clic: Clic<C>,
@@ -749,9 +818,9 @@ pub struct InterruptController<
 }
 
 /// Hart 1's controller.
-pub type Hart1Controller = InterruptController<Hart1Routes, 1>;
+pub type Hart1Controller = InterruptController<Hart1Routes, 1, At<instances::Clic>, HartLines<1>>;
 /// Hart 0's grant.
-pub type Hart0Grant = InterruptGrant<Hart0Routes, 0>;
+pub type Hart0Grant = InterruptGrant<Hart0Routes, 0, At<instances::Clic>, Hart0Lines>;
 /// Hart 1's grant, over its bank's, its CLIC's and its pending bytes'
 /// placements.
 pub type Hart1Grant<M = At<instances::InterruptCore1>, K = At<instances::Clic>, G = HartLines<1>> =
@@ -800,31 +869,35 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
     }
 }
 
-/// One task line's pend on hart `H`, its line fixed at the bind: the store
-/// of its pending byte pended, shared by the line's raisers and a level
+/// One task line's pend on hart 0, its line fixed at the bind: the store
+/// of its pending byte pended, from either hart, shared by the line's raisers and a level
 /// waker's slot ([`oer_soc_espressif_family_interrupt_table::TaskLinePend`]).
 #[derive(Clone)]
-pub struct TaskPend<const H: u8> {
-    pending: &'static ClicPending<H>,
+pub struct TaskPend {
+    pending: &'static Hart0Pending,
     index: Index<{ clic::ip::COUNT }>,
 }
 
-impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLinePend<H> for TaskPend<H>
-where
-    ClicPending<H>: Sync,
-{
+impl oer_soc_espressif_family_interrupt_table::TaskLinePend<0> for TaskPend {
     #[inline(always)]
-    fn pend(&self, hart: &OnHart<H>) {
-        self.pending.pend_line(self.index, hart);
+    fn pend(&self, hart: &OnHart<0>) {
+        self.pending.own.pend_line(self.index, hart);
     }
 }
 
-/// One task line's control on hart `H`, its line fixed at the bind: the
+impl oer_soc_espressif_family_interrupt_table::PendFromHart1 for TaskPend {
+    #[inline(always)]
+    fn pend_from_hart_1(&self, hart: &OnHart<1>) {
+        self.pending.pend_from_hart_1(self.index, hart);
+    }
+}
+
+/// One task line's control on hart 0, its line fixed at the bind: the
 /// stores of its enable and pending bytes its one holder makes, given once
 /// by the bind ([`oer_soc_espressif_family_interrupt_table::TaskLineControl`]).
-pub struct TaskControl<const H: u8> {
-    pending: &'static ClicPending<H>,
-    enables: &'static ClicEnables<H>,
+pub struct TaskControl {
+    pending: &'static ClicPending<0>,
+    enables: &'static ClicEnables<0>,
     index: Index<{ clic::ip::COUNT }>,
 }
 
@@ -836,19 +909,17 @@ pub struct TaskControl<const H: u8> {
 // it. An entry comes at the first instruction behind the store at the latest.
 // SOURCE: `HW_S31_CLIC_LINE_BYTES_20261119` (a store of the byte changes no
 // other); `HW_S31_CLIC_ENTRY_BEHIND_A_CLOSING_STORE_20261225` (the delay).
-unsafe impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineControl<H>
-    for TaskControl<H>
-{
+unsafe impl oer_soc_espressif_family_interrupt_table::TaskLineControl<0> for TaskControl {
     #[inline(always)]
-    fn enable(&mut self, hart: &OnHart<H>) {
+    fn enable(&mut self, hart: &OnHart<0>) {
         self.enables.enable_line(self.index, hart);
     }
     #[inline(always)]
-    fn disable(&mut self, hart: &OnHart<H>) {
+    fn disable(&mut self, hart: &OnHart<0>) {
         self.enables.disable_line(self.index, hart);
     }
     #[inline(always)]
-    fn clear(&mut self, hart: &OnHart<H>) {
+    fn clear(&mut self, hart: &OnHart<0>) {
         self.pending.clear_line(self.index, hart);
     }
 }
@@ -857,25 +928,21 @@ unsafe impl<const H: u8> oer_soc_espressif_family_interrupt_table::TaskLineContr
 // SAFETY: the install stored the line's enable byte zero before `write_line` wrote it as a
 // task's, which stores no enable byte, and the control is that line's index's.
 // The router gives each line to one entry, so no other right to it is made.
-unsafe impl<B: RouteBank, const H: u8, C: Placement>
-    oer_soc_espressif_family_interrupt_table::TaskController<H>
-    for InterruptController<B, H, C, HartLines<H>>
-where
-    ClicPending<H>: Sync,
+unsafe impl<B: RouteBank, C: Placement> oer_soc_espressif_family_interrupt_table::TaskController<0>
+    for InterruptController<B, 0, C, Hart0Lines>
 {
-    type TaskPend = TaskPend<H>;
-    type TaskControl = TaskControl<H>;
+    type TaskPend = TaskPend;
+    type TaskControl = TaskControl;
 
-    fn task_line(&self, line: Line) -> (TaskPend<H>, TaskControl<H>) {
+    fn task_line(&self, line: Line) -> (TaskPend, TaskControl) {
+        let Hart0Lines { pending, enables } = self.bytes;
+        let index = line.ctrl;
         (
-            TaskPend {
-                pending: self.bytes.pending,
-                index: line.ctrl,
-            },
+            TaskPend { pending, index },
             TaskControl {
-                pending: self.bytes.pending,
-                enables: self.bytes.enables,
-                index: line.ctrl,
+                pending: &pending.own,
+                enables,
+                index,
             },
         )
     }

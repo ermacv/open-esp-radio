@@ -236,7 +236,7 @@ mod tests {
         for failed in [
             End::Panic(panicked),
             End::Fault(PreviousFault {
-                reason: panic::FaultReason::WakerCrossedHarts,
+                reason: panic::FaultReason::CounterLatchStuck,
                 hart: 1,
                 observations: [0; 4],
             }),

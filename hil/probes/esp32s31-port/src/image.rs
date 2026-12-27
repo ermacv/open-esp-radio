@@ -65,7 +65,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
 }
 
 /// The radio level's line.
-type RadioLinePend = LinePend<'static, 0, 17>;
+type RadioLinePend = LinePend<'static, 17>;
 /// A pend of the radio level by its timer's handler, or by a task below it.
 type RadioPend = Pend<RadioTask, RadioAlarm, WakeToken, RadioLinePend, 0>;
 /// The timer's interrupt with the pend that it raises.

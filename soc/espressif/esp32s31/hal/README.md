@@ -31,10 +31,10 @@ nothing until `into_controller`, which takes the proof of its own hart
 handoff. Hart 0's level bits are set when the root splits the partition on
 the boot hart, hart 1's when hart 1 makes its controller. Each hart's
 pending bytes lie in one static place that its grant holds for its
-controller; the image reaches them only as the hart's `PendLines` (hart
-0's in `Hardware`, hart 1's from its `LaunchPermit`), which gives the pend
+controller; the image reaches them only as hart 0's `PendLines` (in `Hardware`), which gives the pend
 handle of a line fixed at build (`LinePend`) and nothing else: no clear,
-no index made at run time, no access to the part. Ordinary blocks are `peripherals::<block>`:
+no index made at run time, no access to the part. Beside them lies hart 1's way to hart 0's
+pending bytes, its window (`CLIC_OTHER`), by which a level's task of hart 0 is woken from hart 1. Ordinary blocks are `peripherals::<block>`:
 `aes`, `analog_bus`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
 `system_timer`, `timer_group`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership

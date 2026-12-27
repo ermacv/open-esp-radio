@@ -103,7 +103,8 @@ mod line;
 pub use line::{Closed, Leaves, Line, LineByte, Open, Placed};
 mod task;
 pub use task::{
-    TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend, TaskPart,
+    PendFromHart1, TaskBound, TaskController, TaskEntry, TaskHost, TaskLineControl, TaskLinePend,
+    TaskPart,
 };
 mod router;
 pub use router::{Controller, Holds, LineBytes, Router, Rows, WithPend};
@@ -1719,6 +1720,7 @@ macro_rules! __fake_controller {
             Disable,
             Clear,
             Pend,
+            PendFromHart1,
         }
 
         /// The fake log of every task line's stores.
@@ -1740,6 +1742,12 @@ macro_rules! __fake_controller {
         impl<const H: u8> $crate::TaskLinePend<H> for FakeTaskPend {
             fn pend(&self, _hart: &$crate::__private::OnHart<H>) {
                 store(&self.log, self.line, TaskWrite::Pend);
+            }
+        }
+
+        impl $crate::PendFromHart1 for FakeTaskPend {
+            fn pend_from_hart_1(&self, _hart: &$crate::__private::OnHart<1>) {
+                store(&self.log, self.line, TaskWrite::PendFromHart1);
             }
         }
 

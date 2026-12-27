@@ -27,9 +27,10 @@
 //! the slot's alignment, which the place checks at build, where a task's
 //! word is odd ([`wake_level`]).
 //!
-//! **Hart 0.** A level's task, its owner and its raisers are on hart 0, and
+//! **Hart 0.** A level's task and its owner are on hart 0, and
 //! the module names it: `OnHart<0>`, the binding's `LevelPend:
-//! TaskLinePend<0>`, and `Wakes::level_hart` where no proof is held (the
+//! TaskLinePend<0>`. A wake comes from either hart, each by its own store of the line's pending
+//! byte, and `Wakes::waking_hart` says which where no proof is held (the
 //! level waker's wake, `LevelNotify`). A task's raise of the task below
 //! takes the proof its own level holds (`OwnLevel`, made in its future from
 //! its entry's). It is a choice, not the
@@ -39,8 +40,8 @@
 //! its hart as its own const parameter, checked against the entry's in a
 //! const block, as `Pend` is. A level's task on hart 1 needs that
 //! parameter on the host, the hart's controller giving its task lines
-//! (`TaskController<1>`), and a binding's pend of hart 1 for the waker,
-//! whose `level_hart` then proves hart 1.
+//! (`TaskController<1>`), and a binding's pend of hart 1 for the waker. Hart 0's wake of it needs
+//! a proof that hart 1 is not held in its reset, which nothing gives today.
 #![expect(
     unsafe_code,
     reason = "the level waker is made from the place's pend slot and reads it back from its word, and the place's bind, entry and return to rest are called under their contracts"
@@ -57,14 +58,14 @@ use core::{
 
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_soc_espressif_family_interrupt_table::{
-    Here, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
+    Here, PendFromHart1, Router, TaskController, TaskEntry, TaskLineControl, TaskLinePend,
 };
 mod place;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_values::{Duration, Instant};
 use place::LevelOwner;
 
-use crate::task::{PollBoundary, Wakes};
+use crate::task::{PollBoundary, Wakes, WakingHart};
 
 mod next_entry;
 pub use next_entry::NextEntry;
@@ -256,6 +257,9 @@ pub fn enter<H: LevelHost>(here: Here<'_, H::Entry>) {
 /// lies beyond it.
 #[inline(never)]
 fn level_entry<H: LevelHost>(_: PollBoundary, hart: OnHart<0>) {
+    // What the other hart wrote before it pended the line is read behind the entry that its store
+    // made. SOURCE: `HW_S31_DOORS_BETWEEN_HARTS_20261227` ran in this order.
+    oer_portable_machine_riscv::fence_o_rw();
     let place = H::place();
     let waker = level_waker::<H::Binding>(place.wake_data());
     let mut context = Context::from_waker(&waker);
@@ -281,11 +285,9 @@ fn level_waker<W: Wakes>(data: *const ()) -> Waker {
 }
 
 /// The level kind of the one vtable's wake: pend the line whose pend slot
-/// `data` is, on its hart. A wake on another hart takes the crossed-wake
-/// fault, where an executor's waker reaches its hart: a line's pending byte is its own
-/// hart's alone.
+/// `data` is, from the hart that wakes.
 ///
-/// It reads the hart at run time (`Wakes::level_hart`) because a waker
+/// It reads the hart at run time (`Wakes::waking_hart`) because a waker
 /// carries only its word: a `Waker` is `Send`, so it holds no proof. It
 /// lives with the futures inside a level task that await through a waker.
 pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
@@ -294,19 +296,18 @@ pub(crate) fn wake_level<W: Wakes>(data: *const ()) {
     // place whose pend is binding `W`'s (the place's entry makes the waker
     // only after its bind, from `LevelHost::Binding = W`).
     let pend = unsafe { place::level_pend_at::<W::LevelPend>(data) };
-    match W::level_hart() {
-        Ok(hart) => pend.pend(&hart),
-        Err(current) => W::refuse_crossed_level_wake(current),
+    match W::waking_hart() {
+        WakingHart::Hart0(hart) => pend.pend(&hart),
+        WakingHart::Hart1(hart) => pend.pend_from_hart_1(&hart),
     }
 }
 
 /// The notify of a hand-over's end that level task `T` waits on: a pend of
 /// its line through its [`Pend`](oer_soc_espressif_family_interrupt_table::Pend),
-/// whose type names the raisers; it stores no waker, so a task's
-/// registration does nothing. A notify on another hart than 0 takes the
-/// crossed-wake fault.
+/// whose type names the raisers of hart 0; it stores no waker, so a task's
+/// registration does nothing. A task of hart 1 may be at the other end too.
 ///
-/// It reads the hart at run time (`Wakes::level_hart`) because it is a
+/// It reads the hart at run time (`Wakes::waking_hart`) because it is a
 /// queue end's notify (`QueueNotify::notify(&self)`), made before the level
 /// task and carried to it in its start, so it holds no proof. It lives with
 /// the owner's hand-over to the radio level's task in the pair
@@ -332,14 +333,15 @@ where
     T: oer_soc_espressif_family_interrupt_table::Entry,
     R: oer_soc_espressif_family_interrupt_table::Entry,
     X: oer_soc_espressif_family_interrupt_table::Entry,
-    L: oer_soc_espressif_family_interrupt_table::PendLine<0>,
+    L: oer_soc_espressif_family_interrupt_table::PendLine<0>
+        + oer_soc_espressif_family_interrupt_table::PendFromHart1,
     oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>: Sync,
 {
     fn register(&self, _cx: &mut Context<'_>) {}
     fn notify(&self) {
-        match B::level_hart() {
-            Ok(hart) => self.pend.from_task(&hart),
-            Err(current) => B::refuse_crossed_level_wake(current),
+        match B::waking_hart() {
+            WakingHart::Hart0(hart) => self.pend.from_task(&hart),
+            WakingHart::Hart1(hart) => self.pend.from_hart_1(&hart),
         }
     }
 }
@@ -347,8 +349,8 @@ where
 /// A level task's raise of the level task below it on its hart: a pend of
 /// the lower task's line through its
 /// [`Pend`](oer_soc_espressif_family_interrupt_table::Pend), whose raiser
-/// above (`R`) is the raising level task, checked at build. A raise on
-/// another hart than 0 takes the crossed-wake fault.
+/// above (`R`) is the raising level task, checked at build. It is on that hart by the proof of its
+/// own level.
 pub struct LevelRaise<B, T, R, X, L> {
     own: OwnLevel,
     pend: oer_soc_espressif_family_interrupt_table::Pend<T, R, X, L, 0>,

@@ -3,7 +3,6 @@ use core::{marker::PhantomData, task::Context};
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, HartLine};
 use oer_soc_espressif_family_interrupt_table::signal::SignalList;
 
-use crate::Fault;
 use oer_soc_espressif_family_interrupt_table::ExecutionContext;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, InterruptSource, Leaves, Line, LineByte, SourceNumber,
@@ -20,7 +19,6 @@ use crate::chip::{
 use crate::context::Running;
 use crate::own::{Next, Serve, WaitsBy};
 use crate::task::{Current, Ready, TaskId, TaskIndex};
-use oer_portable_machine_riscv::OtherHart;
 
 use oer_soc_espressif_family_contracts_platform::HARTS;
 
@@ -440,7 +438,7 @@ impl_executor_constructors!(1, Line1, Line1Right, install_line_1);
 
 /// Make executor `swi` run again: it sees its work flag at its next wake. On another hart
 /// than its own the executor's software interrupt is raised, which its table entry routes to
-/// its hart: the one way from hart to hart.
+/// its hart.
 pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     // ORDERING: Release: what the waker wrote before (a task's ready mark) is
     // seen by the executor whose `Acquire` load in `wait_for_work` finds 1.
@@ -449,12 +447,6 @@ pub(crate) fn pend<B: Binding>(swi: SoftwareInterrupt) {
     if swi.index() != current_hart::<B>().get() {
         raise_interrupt::<B>(swi);
     }
-}
-
-/// A level's waker woken on hart `current`, not on its own: the crossed-wake fault,
-/// recorded and reset.
-pub(crate) fn refuse_crossed_level_wake<B: Binding>(current: OtherHart) {
-    Fault::WakerCrossedHarts { current }.reset::<PortOf<B>>();
 }
 
 /// Pend executor `swi` for a task its ready mask holds. In the executor's

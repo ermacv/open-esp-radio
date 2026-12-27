@@ -10,17 +10,17 @@ use core::{
 
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_hart_1::{
-    self as service, Clock, Clocked, Copied, Copy, Cross, Crossed, Hang, Hanging, Held, Hold,
-    Holding, Kept, Lock, Locking, Looked, Looks, Miss, Missed, NOT_HELD, RUNG_LATER, RUNG_NEVER,
-    RUNG_PASSED, Ran, Request, Ring, RingBoth, Rung, RungBoth, Runs, SILENT, STUCK, State, Stray,
-    Strayed, TrapBoth, Trapping, Upkeep, Wait, Waited, Walk, Walked, Which, Whole, Window,
-    Windowed, Wrote,
+    self as service, Clock, Clocked, Copied, Copy, Cross, Crossed, Entered, Hang, Hanging, Held,
+    Hold, Holding, Kept, Level, Lock, Locking, Looked, Looks, Miss, Missed, NOT_HELD, RUNG_LATER,
+    RUNG_NEVER, RUNG_PASSED, Ran, Request, Ring, RingBoth, Rung, RungBoth, Runs, SILENT, STUCK,
+    State, Stray, Strayed, TrapBoth, Trapping, Upkeep, Wait, Waited, Walk, Walked, Which, Whole,
+    Window, Windowed, Wrote,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
     AtomicWaker, WakingSpscQueue, WakingSpscReceiver, WakingSpscSender,
 };
-use oer_portable_memory_placement::{Next, Place, pinned};
+use oer_portable_memory_placement::{Next, Occupied, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_composition::console::Binding;
@@ -41,8 +41,10 @@ use oer_soc_espressif_esp32s31_hal::system::{
     cores::Cores,
     platform::{Hart, Port, SecondaryHart},
 };
-use oer_soc_espressif_family_interrupt_table::Leaves;
-use oer_soc_espressif_family_platform_executor::{HartAlarm, Root, Waits};
+use oer_soc_espressif_family_interrupt_table::{Leaves, TaskPart};
+use oer_soc_espressif_family_platform_executor::{
+    self as executor, HartAlarm, Root, Waits, level::OwnLevel,
+};
 use oer_soc_espressif_family_platform_runtime::placed_static;
 use oer_soc_espressif_family_platform_runtime::{Handoff, Name, name};
 
@@ -50,7 +52,10 @@ use crate::{
     clock::Seen,
     copies::{self, Controller},
     doors::{self, Bell, Below, Beside, ByFromCpu, ByMsip, ByPend},
-    harts::{self, Askings, AtOnce, Came, Ends0, Ends1, Hung, Late, Part, Shared, Wakes},
+    harts::{
+        self, Askings, AtOnce, Came, Crossing, Ends0, Ends1, HasCrossed, Hung, Late, Part, Shared,
+        Wakes,
+    },
     stray,
     words::{Differs, Own, Words},
 };
@@ -64,7 +69,9 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
     },
     handler_attributes: [];
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; door: 2; beside: 3; }
+    contexts { app: 1; door: 2; beside: 3; level: 4; }
+    /// The task that hart 1 wakes.
+    level: LevelToken = TaskPart => LevelTask, line 20, context level, hart 0, Task;
     /// The doors between the harts (`doors.rs`): on each hart, a line below them, theirs and one
     /// above.
     below0: Below0Token = Below<0> => Below::<0>::enter, line 16, context app, hart 0, Hardware;
@@ -110,6 +117,20 @@ fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
     CONSOLE.interrupt(part)
 }
 
+oer_soc_espressif_family_platform_executor::level_task! {
+    LevelTask: LevelToken, Esp32s31 {
+        start: LevelStart, future: LevelFuture, output: (),
+    } = level_future;
+}
+
+type LevelStart = Occupied<'static, harts::LevelStart>;
+/// The future of the level's task.
+type LevelFuture = impl Future<Output = ()>;
+#[define_opaque(LevelFuture)]
+fn level_future(start: LevelStart, _: OwnLevel) -> LevelFuture {
+    harts::had(start)
+}
+
 /// The console's state: only the console's future touches it.
 static WRITER: Place<First, Writer> = Place::new(Writer::new());
 /// What the host asks, on its way to the future that asks hart 1, and what comes back.
@@ -118,6 +139,7 @@ type Crossings = WakingSpscQueue<Crossed, 1, Notify, Notify>;
 type Windoweds = WakingSpscQueue<Windowed, 1, Notify, Notify>;
 type Rungs = WakingSpscQueue<Rung, 1, Notify, Notify>;
 type Boths = WakingSpscQueue<RungBoth, 1, Notify, Notify>;
+type Enterings = WakingSpscQueue<Entered, 1, Notify, Notify>;
 type Misses = WakingSpscQueue<Missed, 1, Notify, Notify>;
 type Rans = WakingSpscQueue<Ran, 1, Notify, Notify>;
 type Lookeds = WakingSpscQueue<Looked, 1, Notify, Notify>;
@@ -150,12 +172,16 @@ pub type ForCopies = Next<Next<Next<Next<FromWrotes>>>>;
 static WINDOWEDS: Place<Next<ForCopies>, Windoweds> = Place::new(WakingSpscQueue::new());
 static RUNGS: Place<Next<Next<ForCopies>>, Rungs> = Place::new(WakingSpscQueue::new());
 static BOTHS: Place<Next<Next<Next<ForCopies>>>, Boths> = Place::new(WakingSpscQueue::new());
+type FromEnterings = Next<Next<Next<Next<ForCopies>>>>;
+static ENTERINGS: Place<FromEnterings, Enterings> = Place::new(WakingSpscQueue::new());
+static LEVEL_START: Place<Next<FromEnterings>, MaybeUninit<harts::LevelStart>> =
+    Place::new(MaybeUninit::uninit());
 /// What hart 1 is lent for each of its runs.
 static PARTS: Place<Next<Next<Next<FromShared>>>, MaybeUninit<Parts>> =
     Place::new(MaybeUninit::uninit());
 
 enum Order {
-    Cross(u32),
+    Cross(Crossing),
     Window,
     Ring(Ring),
     RingBoth(RingBoth),
@@ -254,6 +280,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         cpu1,
         beside1,
         wake,
+        level,
         console_usb,
         alarm,
         alarm1,
@@ -283,12 +310,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (nodes, rights) = rights.next();
     let (windoweds, rights) = rights.next();
     let (rungs, rights) = rights.next();
-    let (boths, _rights) = rights.next();
+    let (boths, rights) = rights.next();
+    let (enterings, rights) = rights.next();
+    let (level_start, _rights) = rights.next();
     let (order, ordered) = ORDERS.take(orders).split();
     let (crossed, crossing) = CROSSINGS.take(crossings).split();
     let (windowed, windowing) = WINDOWEDS.take(windoweds).split();
     let (rung, ringing) = RUNGS.take(rungs).split();
     let (both, both_ring) = BOTHS.take(boths).split();
+    let (entered, entering) = ENTERINGS.take(enterings).split();
     let (missed, missing) = MISSES.take(misses).split();
     let (ran, running) = RANS.take(rans).split();
     let (looked, looking) = LOOKEDS.take(lookeds).split();
@@ -299,7 +329,19 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (waited, waiting) = WAITEDS.take(waiteds).split();
     let (copied, copying) = COPIEDS.take(copieds).split();
     let (kept, keeping) = KEPTS.take(kepts).split();
-    let (Ends0 { asking, up }, ends) = SHARED.take(shared).split();
+    let (
+        Ends0 {
+            asking,
+            up,
+            level: end,
+        },
+        ends,
+    ) = SHARED.take(shared).split();
+    // The level's task runs for the program's life: its line stays here with it.
+    let (mut level, resting, _bound) =
+        executor::level::bind::<LevelTask, _, 0, _>(hart.router(), level);
+    let start = Occupied::fill(LEVEL_START.take(level_start), (end, time.clock));
+    level.start(resting, start, &on_hart);
 
     let lines = chip.software_interrupts;
     let alarm = hart1.alarm(time.clock, alarm1, time.alarm1);
@@ -341,6 +383,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         windowing,
         ringing,
         both_ring,
+        entering,
         missing,
         running,
         looking,
@@ -382,6 +425,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         windowed,
         rung,
         both,
+        entered,
         missed,
         ran,
         looked,
@@ -442,7 +486,15 @@ fn second(hart: &mut OnHart1<'_, Second>, lent: Lent) -> Lent {
     let alarm = {
         let ends = &mut parts.ends;
         pinned!(answers = harts::answer(&mut ends.down));
-        pinned!(works = harts::work(&mut ends.job, &mut ends.up, own.timer(), &on,));
+        pinned!(
+            works = harts::work(
+                &mut ends.job,
+                &mut ends.up,
+                &mut ends.level,
+                own.timer(),
+                &on,
+            )
+        );
         pinned!(polls = harts::beside(&mut ends.beside, &AT_ONCE, own.timer(), clock));
         hart.run(
             own,
@@ -523,6 +575,7 @@ struct Bench<'t> {
     windowed: WakingSpscSender<'static, Windowed, 1, Notify, Notify>,
     rung: WakingSpscSender<'static, Rung, 1, Notify, Notify>,
     both: WakingSpscSender<'static, RungBoth, 1, Notify, Notify>,
+    entered: WakingSpscSender<'static, Entered, 1, Notify, Notify>,
     missed: WakingSpscSender<'static, Missed, 1, Notify, Notify>,
     ran: WakingSpscSender<'static, Ran, 1, Notify, Notify>,
     looked: WakingSpscSender<'static, Looked, 1, Notify, Notify>,
@@ -562,11 +615,18 @@ impl Bench<'_> {
             };
             let deadline = self.after(RUN);
             match order {
-                Order::Cross(rounds) => {
-                    match asking.cross(rounds, &WAKES, &self.timer, deadline).await {
+                Order::Cross(asked) => {
+                    match asking.cross(asked, &WAKES, &self.timer, deadline).await {
                         Ok((crossed, end)) => {
                             asking = end;
-                            self.crossed.ready().await.send(crossed);
+                            match crossed {
+                                HasCrossed::Executors(crossed) => {
+                                    self.crossed.ready().await.send(crossed);
+                                }
+                                HasCrossed::Level(entered) => {
+                                    self.entered.ready().await.send(entered);
+                                }
+                            }
                         }
                         Err(Late) => return stuck(),
                     }
@@ -906,8 +966,10 @@ async fn runs(
     for _ in 0..rounds {
         let run = timer.now();
         let Serving { running, asking } = serving;
-        let (crossed, asking) = asking.cross(QUESTIONS, &WAKES, timer, deadline).await?;
-        ran.wrong = ran.wrong.saturating_add(crossed.wrong);
+        let (crossed, asking) = asking
+            .cross(Crossing::Executors(QUESTIONS), &WAKES, timer, deadline)
+            .await?;
+        ran.wrong = ran.wrong.saturating_add(crossed.wrong());
         let resting = Serving { running, asking }.end(timer, deadline).await?;
         ran.set = resting.lent.parts.before.set();
         if let (words, Some(first)) = resting.lent.parts.differing {
@@ -995,6 +1057,7 @@ struct Ordering {
     windowing: WakingSpscReceiver<'static, Windowed, 1, Notify, Notify>,
     ringing: WakingSpscReceiver<'static, Rung, 1, Notify, Notify>,
     both_ring: WakingSpscReceiver<'static, RungBoth, 1, Notify, Notify>,
+    entering: WakingSpscReceiver<'static, Entered, 1, Notify, Notify>,
     missing: WakingSpscReceiver<'static, Missed, 1, Notify, Notify>,
     running: WakingSpscReceiver<'static, Ran, 1, Notify, Notify>,
     looking: WakingSpscReceiver<'static, Looked, 1, Notify, Notify>,
@@ -1019,7 +1082,10 @@ async fn back<T>(end: &mut WakingSpscReceiver<'static, T, 1, Notify, Notify>) ->
 
 impl service::Commander for Ordering {
     async fn cross(&mut self, Cross { rounds }: Cross) -> Crossed {
-        self.order.ready().await.send(Order::Cross(rounds));
+        self.order
+            .ready()
+            .await
+            .send(Order::Cross(Crossing::Executors(rounds)));
         back(&mut self.crossing).await
     }
 
@@ -1041,6 +1107,14 @@ impl service::Commander for Ordering {
     async fn hold(&mut self, asked: Hold) -> Holding {
         self.order.ready().await.send(Order::Hold(asked));
         Holding
+    }
+
+    async fn level(&mut self, Level { rounds }: Level) -> Entered {
+        self.order
+            .ready()
+            .await
+            .send(Order::Cross(Crossing::Level(rounds)));
+        back(&mut self.entering).await
     }
 
     async fn miss(&mut self, asked: Miss) -> Missed {

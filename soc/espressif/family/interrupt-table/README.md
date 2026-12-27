@@ -89,7 +89,7 @@ A level task's entry of the `Task` form names its host for its part's place
 (`TaskPart => Host, …, Task`, class `LevelTask`): it has no cell, its vector
 enters the host (`TaskHost`), its line is written by the hart's start
 hardware-vectored, positive-edge and its pending byte cleared, and
-`Router::bind_task_line` gives, once, the line closed, the line's pend (`TaskLinePend`: shared, what the
+`Router::bind_task_line` gives, once, the line closed, the line's pend (`TaskLinePend`, and `PendFromHart1` for hart 0's: shared, what the
 raisers and a waker's slot hold) and its control (`TaskLineControl`: enable,
 disable and clear, by `&mut`, its one holder's) with the proof of the bind
 (`TaskBound`). A handler that raises a level task holds its `Pend` in its
