@@ -21,7 +21,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE: BLOB_LIBPP_HAL_DISABLE_MAC for what closes the gates: the one
     /// function of the vendor's that does, and no function of its libraries
     /// calls it. BLOB_LIBPP_HAL_INIT_PREFIX for its start.
-    pub fn hold(&mut self) {
+    pub(crate) fn hold(&mut self) {
         self.core_enable.modify_core_enable_control(|w| {
             w.set_bits_4_7_opaque(Bits4_7Opaque::Disabled);
         });
@@ -32,7 +32,7 @@ impl<P: Placement> Mac<P> {
     /// Clock the prepared MAC core without releasing its runtime stop.
     /// SOURCE: BLOB_LIBPP_HAL_ENABLE_MAC. Runtime orders this edge before
     /// BASE while MAC RX remains held until the later live-walker resume.
-    pub fn open_core(&mut self) {
+    pub(crate) fn open_core(&mut self) {
         self.core_enable.modify_core_enable_control(|w| {
             w.set_bits_4_7_opaque(Bits4_7Opaque::Enabled);
         });

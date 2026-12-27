@@ -980,7 +980,7 @@ fn pattern(frame: &[u8], written: usize, kind: u8) -> Seen {
 /// The recipient's Block Ack agreement with `sender` in the entry of the MAC that `request`
 /// names, opened or closed as it asks: the entry after the opening, or before the removal.
 fn agreement<Q>(
-    access: &mut oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenAccess<
+    access: &mut oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::OpenMac<
         oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip,
         Q,
     >,
@@ -2267,7 +2267,7 @@ async fn prepared(
     let mut cold = Cold::of(kept.identity)?;
     let first = &mut kept.stored.first_words;
     let (mac, waited) = apart!(kept.questions.start(walker, &mut cold, &kept.timer, |mac| {
-        first.get_or_insert_with(|| taken_back(&mac.readings().taken_back_words()));
+        first.get_or_insert_with(|| taken_back(&mac.taken_back_words()));
     },))?;
     Ok(((mac, *cold.powers.table()), waited))
 }
@@ -2353,7 +2353,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     };
     let crate::own_run::Stopped { mac, parts, place } =
         stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
-    kept.stored.stop_words = Some((words, taken_back(&mac.readings().taken_back_words())));
+    kept.stored.stop_words = Some((words, taken_back(&mac.taken_back_words())));
     kept.questions
         .home
         .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
@@ -2680,7 +2680,7 @@ async fn running<'x>(
             }
             ReceiverCommand::Agreement(request) => {
                 let agreed = match kept.stored.sender {
-                    Some(sender) => agreement(up.run.access(), sender, request),
+                    Some(sender) => agreement(up.run.open(), sender, request),
                     None => service::Agreed::Refused(Refusal::NoSender),
                 };
                 answer(id, || agreed)

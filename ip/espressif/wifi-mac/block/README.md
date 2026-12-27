@@ -21,7 +21,7 @@ file each under `src/mac/`:
 
 | File | Operations |
 |---|---|
-| `cold_start.rs` | the cold handshake's request and its answer |
+| `cold_start.rs` | the cold handshake's request and its answer, of the start alone |
 | `enable.rs` | `hold` through the configuration, `open_core` |
 | `stop.rs` | the stop request without power save and its release |
 | `txrx_init.rs` | `mac_txrx_init`: its direct prefix, its three callbacks, its direct suffix |
@@ -46,6 +46,16 @@ file each under `src/mac/`:
 | `receive_statistics.rs` | the receive and hang counters, and their differences |
 
 The chip's other operations of the MAC reach its divisions by name.
+
+## The start
+
+`src/state.rs` has the MAC's life, a state a type: `Unreset`, `AtReset`, `Starting`, `Ready`,
+`Prepared`, `Open`, `Halted`. The start is three steps of it. `AtReset::start` switches the walker off
+and asks the MAC to start; `Starting::look` reads its answer once, and how often and how long is its
+caller's; `Ready::configure` makes the whole of `hal_init`'s configuration, in the vendor's order, in one
+stretch. In the middle of that the vendor writes two words of other blocks and asks its system twice. The
+unit names neither: it asks its caller there (`Beside`), so the order is written in one place. The pieces
+that only a start makes are the unit's own; a MAC that starts or is ready lends no other operation.
 
 A test runs an operation and the generated accessors with literal values over two
 journals, from words of zeros and of ones, and compares every access and fence.
@@ -114,8 +124,10 @@ its MAC, so an edge of one halts no other:
 | Step | Takes | Gives |
 |---|---|---|
 | `Unreset::first_reset` | itself, the line that holds this block | `AtReset` |
-| `AtReset::prepared` | itself, the walker's registers lent, whose enable it clears | `Prepared` |
-| `Prepared::give_up` | itself | `Halted` |
+| `AtReset::start` | itself, the walker's registers lent, whose enable it clears | `Starting` |
+| `Starting::look` | itself | `Look`: `Ready`, or `Starting` again |
+| `Ready::configure` | itself, the walker's registers lent, what lies beside it (`Beside`), the two addresses | `Prepared` |
+| `Starting::give_up`, `Prepared::give_up` | itself | `Halted` |
 | `Prepared::open` | itself, the tuned channel's powers | `Open` |
 | `RxRing::publish_cold` | `RxRingParts`, `&mut Open` | the ring, `WalkerStart` |
 | `RxRing::enable_walker` | `WalkerStart` | `WalkerEnabled` |

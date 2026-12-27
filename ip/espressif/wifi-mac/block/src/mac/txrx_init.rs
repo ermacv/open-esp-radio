@@ -41,7 +41,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`,
     /// offsets `0x08..0xd0`. Callback effects and the direct suffix remain
     /// outside this deliberately bounded operation.
-    pub fn init_txrx_prefix(&mut self) {
+    pub(crate) fn init_txrx_prefix(&mut self) {
         let init = &mut self.txrx_prefix;
 
         init.modify_txrx_prefix_feature_edges(|w| {
@@ -116,7 +116,7 @@ impl<P: Placement> Mac<P> {
     /// (`BLOB_COLD_START_WHOLE_STORES_20261224`).
     ///
     /// The typed slot proves the complete vendor range `0..=10`.
-    pub fn init_txrx_callbacks(&mut self, delay_slot: DelaySlot) {
+    pub(crate) fn init_txrx_callbacks(&mut self, delay_slot: DelaySlot) {
         let delay_slot = delay_slot.0;
 
         let callbacks = &mut self.txrx_callbacks;
@@ -169,7 +169,7 @@ impl<P: Placement> Mac<P> {
     /// `hal_he_set_bbrxhung_time(0)`: the baseband's receive hang time.
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_bbrxhung_time`.
-    pub fn set_bb_rx_hang_time(&mut self) {
+    pub(crate) fn set_bb_rx_hang_time(&mut self) {
         self.txrx_callbacks.modify_bb_rx_hang_control(|w| {
             w.set_hang_time(U32::constant::<0x00f>());
         });
@@ -184,7 +184,7 @@ impl<P: Placement> Mac<P> {
     /// initialization word's low twelve bits is the chip's, at the
     /// block's reset: the Bluetooth baseband
     /// writes that word too, and one context writes it.
-    pub fn init_txrx_suffix(&mut self) {
+    pub(crate) fn init_txrx_suffix(&mut self) {
         let callbacks = &mut self.txrx_callbacks;
         callbacks.modify_bb_rx_hang_control(|w| {
             w.set_bit_31_opaque();

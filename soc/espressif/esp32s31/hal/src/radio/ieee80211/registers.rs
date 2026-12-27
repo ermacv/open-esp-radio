@@ -436,6 +436,12 @@ pub struct WifiRadioRegisters<M: MacPlacement = Chip, S = Open<<M as MacPlacemen
 impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// The same registers with the MAC in the state `into` brings it to.
     pub(crate) fn bring<T>(self, into: impl FnOnce(S) -> T) -> WifiRadioRegisters<M, T> {
+        let (mac, beside) = self.part();
+        beside.with(into(mac))
+    }
+
+    /// The MAC, and Wi-Fi's words of the other blocks beside it.
+    pub(crate) fn part(self) -> (S, WifiRadioRegisters<M, ()>) {
         let Self {
             mac,
             power,
@@ -443,18 +449,39 @@ impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
             baseband_rx,
             local_time,
         } = self;
-        WifiRadioRegisters {
-            mac: into(mac),
+        let beside = WifiRadioRegisters {
+            mac: (),
             power,
             baseband,
             baseband_rx,
             local_time,
-        }
+        };
+        (mac, beside)
     }
 
     /// The MAC local-time read the Wi-Fi registers hold a copy of.
     pub const fn mac_local_time(&self) -> MacLocalTime<M::Power> {
         self.local_time
+    }
+}
+
+impl<M: MacPlacement> WifiRadioRegisters<M, ()> {
+    /// The register set whole again, its MAC `mac`.
+    pub(crate) fn with<S>(self, mac: S) -> WifiRadioRegisters<M, S> {
+        let Self {
+            mac: (),
+            power,
+            baseband,
+            baseband_rx,
+            local_time,
+        } = self;
+        WifiRadioRegisters {
+            mac,
+            power,
+            baseband,
+            baseband_rx,
+            local_time,
+        }
     }
 }
 

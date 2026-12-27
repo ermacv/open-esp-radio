@@ -165,8 +165,10 @@ pub(crate) fn cold(identity: Identity) -> (Sources, MacColdStartConfig) {
         delay_random: identity.seed,
     };
     let mac = MacColdStartConfig {
-        station_address: MacAddress::new(identity.station),
-        access_point_address: MacAddress::new(identity.ap),
+        addresses: oer_ip_espressif_wifi_mac_block::Addresses {
+            station: MacAddress::new(identity.station),
+            access_point: MacAddress::new(identity.ap),
+        },
         slow_clock: identity.slow_clock,
     };
     (sources, mac)

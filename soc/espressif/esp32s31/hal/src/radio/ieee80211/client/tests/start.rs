@@ -14,7 +14,8 @@ use std::boxed::Box;
 use std::vec::Vec;
 
 use oer_ip_espressif_wifi_mac_block::{
-    ColdPriorities, ColdStart, DelaySlot, Pti, TxPowerIndex, TxPowerPair, TxPowerTable,
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Pti, TxPowerIndex, TxPowerPair,
+    TxPowerTable,
     receive::{RxRingParts, RxTable},
     registers::{RxDma, cold_handshake_control, rx_control::WalkerEnable, rx_descriptor_base},
 };
@@ -36,7 +37,8 @@ use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, word
 use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
 
-use crate::types::{MacInterface, PhyLowRate, SlowClockPeriod};
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
+use crate::types::{PhyLowRate, SlowClockPeriod};
 
 const SIZE: usize = 128;
 const RING: usize = 4;
@@ -113,8 +115,10 @@ fn product<B: Brand<Window = DmaWindow, Place = ArenaPlace<B, BYTES>, Right: OfO
         access, mut walker, ..
     } = parts;
     let config = MacColdStartConfig {
-        station_address: MacAddress::new(STATION),
-        access_point_address: MacAddress::new(ACCESS_POINT),
+        addresses: Addresses {
+            station: MacAddress::new(STATION),
+            access_point: MacAddress::new(ACCESS_POINT),
+        },
         slow_clock: slow_clock(),
     };
     let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
@@ -169,63 +173,61 @@ fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
     walker.order(Fence::All);
 }
 
-/// The same, operation by operation.
+/// What the configuration asks beside the MAC, each answer written out.
+struct Written<'c, M: MacPlacement>(&'c mut WifiRadioRegisters<M, ()>);
+
+impl<M: MacPlacement> Beside for Written<'_, M> {
+    fn delay(&mut self) -> DelaySlot {
+        DelaySlot::from_random(3)
+    }
+    fn low_rate_off(&mut self) {
+        self.0.configure_phy_low_rate(PhyLowRate::Disabled);
+    }
+    fn follow_slow_clock(&mut self) {
+        self.0.start_timer_update_by_slow_clock(slow_clock());
+    }
+    fn priorities(&mut self) -> ColdPriorities {
+        let [one, two, three, four] = [
+            Pti::from_bits(U32::constant::<1>()),
+            Pti::from_bits(U32::constant::<2>()),
+            Pti::from_bits(U32::constant::<3>()),
+            Pti::from_bits(U32::constant::<4>()),
+        ];
+        ColdPriorities {
+            receive_ack: two,
+            default: four,
+            trigger_based: [one, two, two, two, one, one, one],
+            beamforming: [one, two, two],
+            multi_target: [three, three],
+        }
+    }
+}
+
+/// The same, by the unit's own states with what lies beside them, then operation by operation. What
+/// the configuration writes, and in which order, is the unit's test
+/// (`a_configuration_makes_each_operation_once_in_its_order`).
 ///
-/// SOURCE: complete pinned `libpp.a[hal_mac.o]::hal_init` for the preparation's
-/// order from the ready edge to the coexistence's priorities, and
-/// `BLOB_LIBPP_MAC_CHANNEL_SWITCH` for the release; the core's hold, its opening
-/// and the walker's first clear are this HAL's.
+/// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH` for the release; the core's opening and the walker's first
+/// clear are ours.
 fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     let MacParts {
-        mut access, walker, ..
+        access, mut walker, ..
     } = parts;
+    let (mac, mut beside) = access.into_registers().part();
+    let mac = AtReset::of_modelled(mac.into_modelled());
+    let Look::Ready(ready) = mac.start(&mut walker).look() else {
+        panic!("the edge is there");
+    };
+    let mac = ready.configure(
+        &mut walker,
+        &mut Written(&mut beside),
+        Addresses {
+            station: MacAddress::new(STATION),
+            access_point: MacAddress::new(ACCESS_POINT),
+        },
+    );
+    let mut registers = beside.with(mac.open(&powers()));
     let mut walker = walker.into_modelled();
-    let registers = &mut access.registers;
-    walker_enable(&mut walker, WalkerEnable::Disabled);
-    walker.order(Fence::All);
-    registers.mac.request_cold_start();
-    assert_eq!(registers.mac.cold_start(), ColdStart::Ready);
-    registers.mac.hold();
-    registers.mac.init_txrx_prefix();
-    registers.mac.init_txrx_callbacks(DelaySlot::from_random(3));
-    registers.mac.init_txrx_suffix();
-    walker_enable(&mut walker, WalkerEnable::Disabled);
-    registers.mac.init_receive_policies();
-    registers.mac.init_he_prefix();
-    registers.mac.init_he_suffix();
-    registers.mac.init_last_rx_buffer();
-    registers.configure_phy_low_rate(PhyLowRate::Disabled);
-    registers.mac.set_bb_rx_hang_time();
-    registers.mac.initialize_crypto_bypass();
-    registers.mac.init_antenna();
-    registers.mac.init_tail();
-    walker.modify_rx_control(|w| {
-        w.set_rxbuf_reload_use_hw_beacon_enable();
-    });
-    registers.start_timer_update_by_slow_clock(slow_clock());
-    let [one, two, three, four] = [
-        Pti::from_bits(U32::constant::<1>()),
-        Pti::from_bits(U32::constant::<2>()),
-        Pti::from_bits(U32::constant::<3>()),
-        Pti::from_bits(U32::constant::<4>()),
-    ];
-    registers.mac.init_priorities(ColdPriorities {
-        receive_ack: two,
-        default: four,
-        trigger_based: [one, two, two, two, one, one, one],
-        beamforming: [one, two, two],
-        multi_target: [three, three],
-    });
-    registers
-        .mac
-        .publish_address(MacInterface::Station, MacAddress::new(STATION));
-    registers
-        .mac
-        .publish_address(MacInterface::AccessPoint, MacAddress::new(ACCESS_POINT));
-    registers.mac.disable_receive_policies();
-    // The powers, and the core's opening.
-    registers.mac.init_transmit_power(&powers());
-    registers.mac.open_core();
     // The ring's cold publication: BASE is its first descriptor, written once
     // the descriptors are in memory.
     walker_published(&mut walker);

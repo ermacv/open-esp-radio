@@ -5,17 +5,25 @@ use oer_portable_machine_mmio::{Block, Fence, ResetLine, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Read, compare_runs};
 use oer_portable_time_contracts_settle::{Settle, hold};
 
-use super::{AtReset, Open, Prepared, Unreset};
+use super::{Addresses, AtReset, Beside, Look, Open, Prepared, Ready, Starting, Unreset};
 use crate::receive::tests::region;
 use crate::receive::{Limits, ReceiveWalker, WalkerEdge};
-use crate::registers::{RxDma, resets, rx_control::WalkerEnable};
-use crate::{MAC_STOP_HOLD, Mac, TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable};
+use crate::registers::{RxDma, dictionaries::Interface, resets, rx_control::WalkerEnable};
+use crate::{
+    ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacAddress, Pti, TX_POWER_ENTRY_COUNT,
+    TxPowerIndex, TxPowerPair, TxPowerTable,
+};
 
-/// The line's two steps.
+/// What stands among the accesses: the line's two steps, and what a configuration asks of what lies
+/// beside the MAC.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Line {
     Held,
     LetGo,
+    Delay,
+    LowRateOff,
+    SlowClock,
+    Priorities,
 }
 
 type Log = JournalLog<fn(&Read) -> u32, Line>;
@@ -69,18 +77,115 @@ fn walker_off(walker: &mut RxDma<Placed<'_>>) {
 }
 
 #[test]
-fn a_reset_is_a_pulse_of_the_line_and_a_preparation_switches_the_walker_off() {
+fn a_reset_is_a_pulse_of_the_line_and_a_start_switches_the_walker_off_first() {
     same(
         |log, mac, walker| {
             let reset = Unreset::of(mac).first_reset(&Reset(log));
-            let _prepared = reset.prepared(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
+            let _starting = reset.start(&mut ReceiveWalker::new(walker, Limits::round(0..0)));
         },
-        |log, _, mut walker| {
+        |log, mut mac, mut walker| {
             log.mark(Line::Held);
             log.mark(Line::LetGo);
             walker_off(&mut walker);
+            mac.request_cold_start();
         },
     );
+}
+
+/// What lies beside the MAC, each question a mark, each answer another number.
+struct Asked<'l>(&'l Log);
+
+const DELAY: DelaySlot = DelaySlot::from_random(14);
+
+/// The priorities, no two that stand beside each other the same.
+fn priorities() -> ColdPriorities {
+    let pti = |number| Pti::new(number).expect("four bits");
+    ColdPriorities {
+        receive_ack: pti(1),
+        default: pti(2),
+        trigger_based: [3, 4, 5, 6, 7, 8, 9].map(pti),
+        beamforming: [10, 11, 12].map(pti),
+        multi_target: [13, 14].map(pti),
+    }
+}
+
+impl Beside for Asked<'_> {
+    fn delay(&mut self) -> DelaySlot {
+        self.0.mark(Line::Delay);
+        DELAY
+    }
+    fn low_rate_off(&mut self) {
+        self.0.mark(Line::LowRateOff);
+    }
+    fn follow_slow_clock(&mut self) {
+        self.0.mark(Line::SlowClock);
+    }
+    fn priorities(&mut self) -> ColdPriorities {
+        self.0.mark(Line::Priorities);
+        priorities()
+    }
+}
+
+/// The configuration makes each of its operations once, in the vendor's order, and asks what lies
+/// beside the MAC where the vendor does.
+///
+/// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, from the ready edge to the
+/// coexistence's priorities; the core's hold is this unit's.
+#[test]
+fn a_configuration_makes_each_operation_once_in_its_order() {
+    const STATION: MacAddress = MacAddress::new([2, 0, 0, 0, 0, 1]);
+    const ACCESS_POINT: MacAddress = MacAddress::new([2, 0, 0, 0, 0, 2]);
+    same(
+        |log, mac, walker| {
+            let addresses = Addresses {
+                station: STATION,
+                access_point: ACCESS_POINT,
+            };
+            let mut walker = ReceiveWalker::new(walker, Limits::round(0..0));
+            let _prepared = Ready(mac).configure(&mut walker, &mut Asked(log), addresses);
+        },
+        |log, mut mac, mut walker| {
+            mac.hold();
+            mac.init_txrx_prefix();
+            log.mark(Line::Delay);
+            mac.init_txrx_callbacks(DELAY);
+            mac.init_txrx_suffix();
+            walker.modify_rx_control(|w| {
+                w.set_walker_enable(WalkerEnable::Disabled);
+            });
+            mac.init_receive_policies();
+            mac.init_he_prefix();
+            mac.init_he_suffix();
+            mac.init_last_rx_buffer();
+            log.mark(Line::LowRateOff);
+            mac.set_bb_rx_hang_time();
+            mac.initialize_crypto_bypass();
+            mac.init_antenna();
+            mac.init_tail();
+            walker.modify_rx_control(|w| {
+                w.set_rxbuf_reload_use_hw_beacon_enable();
+            });
+            log.mark(Line::SlowClock);
+            log.mark(Line::Priorities);
+            mac.init_priorities(priorities());
+            mac.publish_address(Interface::Station, STATION);
+            mac.publish_address(Interface::AccessPoint, ACCESS_POINT);
+            mac.disable_receive_policies();
+        },
+    );
+}
+
+/// The handshake's word is read once a look, and says whether the MAC is ready.
+#[test]
+fn a_look_reads_the_answer_once() {
+    for (fill, comes) in [(0, false), (u32::MAX, true)] {
+        let mut log = Log::marked(Read::written as fn(&Read) -> u32);
+        over(&mut log, fill, |log, mac, _| {
+            let looked = Starting(mac).look();
+            assert_eq!(matches!(looked, Look::Ready(_)), comes);
+            assert_eq!(log.accesses().len(), 1);
+        });
+    }
 }
 
 #[test]

@@ -26,7 +26,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
-        client::{HaltedMac, OpenAccess, OpenMac, PreparedMac, ResetMac},
+        client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
         init::MacColdStartConfig,
         registers::{Chip, MacPlacement, WifiRxDmaRegisters},
     },
@@ -272,7 +272,7 @@ impl<N: QueueNotify> Questions<N> {
 /// The station's receive policy under which a frame addressed to the
 /// station is taken and acknowledged whatever its BSSID: the HAL's scan
 /// transition with the broadcast BSSID.
-fn station_policy<Q>(access: &mut OpenAccess<Chip, Q>) {
+fn station_policy<Q>(access: &mut OpenMac<Chip, Q>) {
     let broadcast = oer_ip_espressif_wifi_mac_block::MacBssid::new([0xff; 6]);
     access
         .wifi_mac_hal()
@@ -310,7 +310,7 @@ where
     let mut open = sending(prepared.open(powers));
     let (mut ring, start) = open.publish_ring::<LONGEST, _, _, _, _>(place, parts);
     open.wifi_mac_hal().configure_open_promiscuous_receive();
-    station_policy(open.access());
+    station_policy(&mut open);
     let enabled = ring.enable_walker(start);
     let run = MacRun::start(open, &enabled);
     (run, ring, enabled)

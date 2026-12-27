@@ -32,7 +32,7 @@ mod values;
 
 pub use beamforming_report::MacBeamformingReportRate;
 pub use coex_init::{ColdPriorities, Priorities, Pti};
-pub use cold_start::ColdStart;
+pub(crate) use cold_start::ColdStart;
 pub use he_association::{
     MacAssociationId, MacHeAssociation, MacHeDefaultPacketExtension, MacHePacketPadding,
     MacHePacketPaddings, MacHePeerConfig, MacMaxCoHostedBssidIndicator, MacMinimumMpduStartSpacing,

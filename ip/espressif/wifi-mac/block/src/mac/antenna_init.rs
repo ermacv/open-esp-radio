@@ -14,7 +14,7 @@ impl<P: Placement> Mac<P> {
     /// `0x201051ac` with a `0x7c` stride: the queue vectors' four
     /// `LENGTH_CONTROL` words, then the antenna part's four `BANK_CONTROL`
     /// words, each from its last element down.
-    pub fn init_antenna(&mut self) {
+    pub(crate) fn init_antenna(&mut self) {
         // First complete reverse traversal: one fresh-read edge per word.
         for bank in Index::<4>::every().rev() {
             self.tx_queue_vector.modify_length_control(bank, |w| {

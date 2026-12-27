@@ -17,7 +17,7 @@ impl<P: Placement> Mac<P> {
     /// PHY's AGC word is not the MAC's owner's: the chip performs it at the
     /// block's reset.
     /// It stops immediately before the parent calls `hal_init_tx_pwr`.
-    pub fn init_he_prefix(&mut self) {
+    pub(crate) fn init_he_prefix(&mut self) {
         let options = &mut self.he_init_suffix;
         // SOURCE(esp32s31): BLOB_LIBPP_HAL_HE_INIT_PIN_20261108, `hal_he_init`
         // +0x0e..0x18 clears bit 31, then +0x1a..0x24 clears bit 30 alone.

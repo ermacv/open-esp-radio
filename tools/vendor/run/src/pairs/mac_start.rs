@@ -266,8 +266,10 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     with_mac_parts(log, memories, |mut parts| {
         let config = MacColdStartConfig {
-            station_address: MacAddress::new(STATION),
-            access_point_address: MacAddress::new(ACCESS_POINT),
+            addresses: oer_ip_espressif_wifi_mac_block::Addresses {
+                station: MacAddress::new(STATION),
+                access_point: MacAddress::new(ACCESS_POINT),
+            },
             slow_clock: SLOW_CLOCK,
         };
         let starting = ResetMac::for_journal(parts.access).begin_cold_start(&mut parts.walker);

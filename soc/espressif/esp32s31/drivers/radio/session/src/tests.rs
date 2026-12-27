@@ -344,7 +344,7 @@ impl Rig {
         })
         .expect("each memory holds its block's window");
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        HaltedMac::halt(OpenMac::for_journal(access), edge, self.log)
+        OpenMac::for_journal(access).halt(edge, self.log)
     }
 
     fn wifi(&self) -> WifiOff<Placed> {

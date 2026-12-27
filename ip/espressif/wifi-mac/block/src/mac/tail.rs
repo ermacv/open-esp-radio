@@ -15,7 +15,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
     /// `0xcc..0x12a`.
-    pub fn init_tail(&mut self) {
+    pub(crate) fn init_tail(&mut self) {
         // This is deliberately a repeated edge: mac_txrx_init already set the
         // same bit, and complete hal_init samples and sets it again here.
         self.txrx_prefix.modify_txrx_prefix_feature_edges(|w| {

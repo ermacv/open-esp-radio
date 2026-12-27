@@ -79,7 +79,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`,
     /// offsets `0x12e..0x190`, and all complete `hal_coex.o`/`hal_mac_ctl.o`
     /// setter leaves reached by that tail.
-    pub fn init_priorities(&mut self, priorities: ColdPriorities) {
+    pub(crate) fn init_priorities(&mut self, priorities: ColdPriorities) {
         let ColdPriorities {
             receive_ack,
             default,
