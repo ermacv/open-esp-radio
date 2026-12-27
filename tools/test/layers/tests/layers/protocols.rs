@@ -881,7 +881,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "protocols/ieee80211/core/security/cipher",
         "protocols/ieee80211/core/security/rsn",
         "protocols/ieee80211/core/roles/ap",
-        "soc/espressif/esp32s31/drivers/aes",
+        "ip/espressif/aes/driver",
         "hil/services/aes",
         "hil/probes/esp32s31-case-c-sender",
         "portable/crypto/contracts/engine",

@@ -20,17 +20,20 @@ use zeroize::Zeroize;
 /// The RustCrypto AES-128 block primitive. It holds no key between runs.
 pub struct SoftwareAes128;
 
-/// [`SoftwareAes128`] with a key loaded; the key schedule is erased on drop.
+/// [`SoftwareAes128`] with its key; the key schedule is erased on drop.
 pub struct SoftwareAes128Keyed(Aes128);
 
 impl Aes128Engine for SoftwareAes128 {
     type Stop = core::convert::Infallible;
     type Keyed<'a> = SoftwareAes128Keyed;
 
-    fn load(&mut self, key: &Aes128Key) -> Result<SoftwareAes128Keyed, Self::Stop> {
-        Ok(SoftwareAes128Keyed(Aes128::new(&GenericArray::from(
-            *key.as_bytes(),
-        ))))
+    fn with_key<'a, T>(
+        &'a mut self,
+        key: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
+        let mut keyed = SoftwareAes128Keyed(Aes128::new(&GenericArray::from(*key.as_bytes())));
+        Ok(body(&mut keyed))
     }
 }
 
@@ -78,12 +81,13 @@ mod tests {
             0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4,
             0xc5, 0x5a,
         ];
-        let Ok(mut keyed) = SoftwareAes128.load(&key);
-        let mut block = plaintext;
-        let Ok(()) = keyed.encrypt(&mut block);
-        assert_eq!(block, ciphertext);
-        let Ok(()) = keyed.decrypt(&mut block);
-        assert_eq!(block, plaintext);
+        let Ok(()) = SoftwareAes128.with_key(&key, |keyed| {
+            let mut block = plaintext;
+            let Ok(()) = keyed.encrypt(&mut block);
+            assert_eq!(block, ciphertext);
+            let Ok(()) = keyed.decrypt(&mut block);
+            assert_eq!(block, plaintext);
+        });
     }
 
     #[test]

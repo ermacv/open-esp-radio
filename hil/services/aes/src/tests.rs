@@ -24,8 +24,12 @@ impl BlockEngine for Keyed {
 impl Aes128Engine for Software {
     type Stop = EngineStopped;
     type Keyed<'a> = Keyed;
-    fn load(&mut self, key: &Aes128Key) -> Result<Keyed, EngineStopped> {
-        Ok(Keyed(aes::Aes128::new(key.as_bytes().into())))
+    fn with_key<'a, T>(
+        &'a mut self,
+        key: &Aes128Key,
+        body: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
+        Ok(body(&mut Keyed(aes::Aes128::new(key.as_bytes().into()))))
     }
 }
 
@@ -79,7 +83,11 @@ impl BlockEngine for Never {
 impl Aes128Engine for Refusing {
     type Stop = EngineStopped;
     type Keyed<'a> = Never;
-    fn load(&mut self, _: &Aes128Key) -> Result<Never, EngineStopped> {
+    fn with_key<'a, T>(
+        &'a mut self,
+        _: &Aes128Key,
+        _: impl FnOnce(&mut Self::Keyed<'a>) -> T,
+    ) -> Result<T, Self::Stop> {
         self.last = self.observed;
         Err(EngineStopped)
     }

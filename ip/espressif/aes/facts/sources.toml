@@ -12,3 +12,8 @@ description = "SOURCE: ESP32-S31 TRM pre-release v0.1 (2026-09-21), https://docu
 [[sources]]
 id = "TRM_S31_V02_AES"
 description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.pdf (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), chapter 13: DMA_ENABLE 0=Typical AES, 1=DMA-AES (table 13.4-1); FREE, 1 by default, lets the RSA_DS module reset a current operation and take AES, 0 prevents it (13.4, note); INT_ENA 1 enables the interrupt at the end of a DMA-AES computation, by default disabled (13.6); PSEUDO_EN 0/1 (the pseudo-round function)."
+
+[[sources]]
+id = "HW734_S31_CRYPTO_LEVELS_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, the measuring image of branch measure/734-p8-the-levels over the probe esp32s31-ecc-facts, 2026-12-27, hart 0 at 320 MHz, the level set by HP_SYS_CLKRST.DPA_CTRL0 alone. 4096 blocks of AES-128 a cell, all right, from the start to the read that saw STATE idle, the most: from the crystal 284, 452, 614 and 1004 cycles at levels 0 to 3 (0.9, 1.4, 1.9 and 3.1 us); from the 240 MHz reference 116, 131, 140 and 224 (0.4, 0.4, 0.4 and 0.7 us). One board at one temperature."

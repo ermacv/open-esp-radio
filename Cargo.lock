@@ -2580,6 +2580,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-aes-driver"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "oer-ip-espressif-aes-block",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+ "oer-portable-values-counter",
+ "zeroize",
+]
+
+[[package]]
 name = "oer-ip-espressif-ecc-block"
 version = "0.1.0"
 dependencies = [
@@ -3698,6 +3715,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "embassy-futures",
+ "oer-ip-espressif-aes-driver",
  "oer-ip-espressif-ecc-driver",
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-riscv",
@@ -3710,7 +3728,6 @@ dependencies = [
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
- "oer-soc-espressif-esp32s31-drivers-aes",
  "oer-soc-espressif-esp32s31-drivers-brownout",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
@@ -3723,19 +3740,6 @@ dependencies = [
  "oer-soc-espressif-family-platform-runtime",
  "oer-tools-test-ui-cases",
  "static_cell",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-drivers-aes"
-version = "0.1.0"
-dependencies = [
- "aes",
- "oer-portable-crypto-contracts-engine",
- "oer-portable-crypto-modes",
- "oer-portable-time-contracts-settle",
- "oer-portable-values-counter",
- "oer-soc-espressif-esp32s31-hal",
- "zeroize",
 ]
 
 [[package]]

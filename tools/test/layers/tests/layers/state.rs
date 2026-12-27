@@ -855,7 +855,7 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         RECORD,
     ),
     (
-        "soc/espressif/esp32s31/drivers/aes/src/lib.rs::AesBlocks.last_stop",
+        "ip/espressif/aes/driver/src/lib.rs::AesBlocks.last_stop",
         RECORD,
     ),
     (
