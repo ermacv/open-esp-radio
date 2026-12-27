@@ -1,43 +1,29 @@
-use crate::radio::ieee80211::registers::HostWords;
+//! The operations of the MAC's bank in the modem's power block, over the journal of register accesses.
 
-/// The value each changed word of one part holds, in memory order.
-fn values(changes: &[(&'static str, usize, u32)], part: &str) -> std::vec::Vec<u32> {
-    changes
-        .iter()
-        .filter(|(changed, _, _)| *changed == part)
-        .map(|(_, _, value)| *value)
-        .collect()
-}
+use oer_portable_machine_model::offset;
+use oer_soc_espressif_esp32s31_pac::modem_pwr::{clear, enable, raw};
+
+use crate::radio::ieee80211::registers::over::Registers;
 
 #[test]
 fn the_power_bank_enables_the_station_tbtt_alone() {
-    let before = HostWords::filled(0);
-    let mut after = before.clone();
-    after
+    let words = Registers::filled(0);
+    words
         .owners()
-        .registers
         .power_interrupts
         .enable_station_tbtt_interrupt();
-    let changes = before.changes(&after);
-    assert_eq!(values(&changes, "power_interrupt_enable"), [1 << 3]);
-    assert_eq!(changes.len(), 1);
+    assert_eq!(words.changes(), [("modem_pwr", enable::OFFSET, 1 << 3)]);
 }
 
 #[test]
 fn masking_the_power_bank_writes_the_zero_enable_and_clears_nothing() {
-    let before = HostWords::filled(u32::MAX);
-    let mut after = before.clone();
+    let words = Registers::filled(u32::MAX);
     {
-        let mut owners = after.owners();
-        owners
-            .registers
-            .power_interrupts
-            .mask_all_power_interrupts();
+        let mut registers = words.owners();
+        registers.power_interrupts.mask_all_power_interrupts();
     }
-    let changes = before.changes(&after);
     // Its enable word, now zero; no clear word is stored.
-    assert_eq!(values(&changes, "power_interrupt_enable"), [0]);
-    assert_eq!(changes.len(), 1);
+    assert_eq!(words.changes(), [("modem_pwr", enable::OFFSET, 0)]);
 }
 
 /// What stands in RAW is stored into the clear word, no lane more; STATUS,
@@ -45,56 +31,44 @@ fn masking_the_power_bank_writes_the_zero_enable_and_clears_nothing() {
 #[test]
 fn clearing_power_masks_the_bank_and_acknowledges_what_stands_in_raw() {
     const STANDING: u32 = 0x0002_0018;
-    let raw = oer_soc_espressif_esp32s31_pac::modem_pwr::raw::OFFSET / size_of::<u32>();
-    let mut before = HostWords::filled(0);
-    before.power_interrupt_enable.fill(u32::MAX);
-    before.power_interrupt_events[raw] = STANDING;
-    let mut after = before.clone();
-    after
+    let words = Registers::filled(0)
+        .with_power(offset!(enable::OFFSET), u32::MAX)
+        .with_power(offset!(raw::OFFSET), STANDING);
+    words
         .owners()
-        .registers
         .power_interrupts
         .clear_standing_power_interrupts();
-    let changes = before.changes(&after);
-    assert_eq!(values(&changes, "power_interrupt_enable"), [0]);
-    assert_eq!(
-        changes
-            .iter()
-            .filter(|(part, _, _)| *part == "power_interrupt_events")
-            .map(|(_, offset, value)| (*offset, *value))
-            .collect::<std::vec::Vec<_>>(),
-        [(
-            oer_soc_espressif_esp32s31_pac::modem_pwr::clear::OFFSET,
-            STANDING
-        )]
-    );
-    assert_eq!(changes.len(), 2);
+    let mut changes = words.changes();
+    changes.sort_unstable();
+    let mut expected = [
+        ("modem_pwr", enable::OFFSET, 0),
+        ("modem_pwr", clear::OFFSET, STANDING),
+    ];
+    expected.sort_unstable();
+    assert_eq!(changes, expected);
 }
 
 #[test]
 fn an_empty_sample_acknowledges_nothing() {
-    let before = HostWords::filled(0);
-    let mut after = before.clone();
+    let words = Registers::filled(0);
     {
-        let mut owners = after.owners();
-        let snapshot = owners.registers.power_interrupts.power_interrupt_status();
+        let mut registers = words.owners();
+        let snapshot = registers.power_interrupts.power_interrupt_status();
         assert!(snapshot.observation().is_empty());
-        owners
-            .registers
+        registers
             .power_interrupts
             .acknowledge_power_interrupts(snapshot);
     }
     // The empty acknowledgements store zero over the zero clear words.
-    assert!(before.changes(&after).is_empty());
+    assert!(words.changes().is_empty());
 }
 
 #[test]
 fn a_full_status_reads_every_cause() {
-    let mut words = HostWords::filled(u32::MAX);
-    let owners = words.owners();
+    let words = Registers::filled(u32::MAX);
+    let registers = words.owners();
     use super::MacPowerInterruptCause;
-    let power = owners
-        .registers
+    let power = registers
         .power_interrupts
         .power_interrupt_status()
         .observation();

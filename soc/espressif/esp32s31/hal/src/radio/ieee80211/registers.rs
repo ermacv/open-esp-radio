@@ -4,7 +4,7 @@
 //! partitions of `oer_soc_espressif_esp32s31_pac::take`; every operation is a sequence of
 //! the parts' field accessors, each vendor step with its `SOURCE:`. The
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
-//! by default, or host memory in a test, which runs the same operations.
+//! by default, or a journal's memories in a test, which runs the same operations.
 
 use oer_ip_espressif_wifi_mac_block::{
     ClockedBy, Divisions, Mac, Off, Open, Unreset, clocks,
@@ -39,20 +39,15 @@ mod sealed {
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod journal;
+#[cfg(test)]
+pub(crate) mod over;
 
 /// The chip's Wi-Fi MAC parts at their fixed addresses: the owners' default.
 pub enum Chip {}
 
 impl sealed::Sealed for Chip {}
 
-/// Every Wi-Fi MAC part in host memory, for tests of the operations.
-#[cfg(test)]
-pub(crate) struct HostMemory<'a>(core::marker::PhantomData<&'a mut [u32]>);
-
-#[cfg(test)]
-impl sealed::Sealed for HostMemory<'_> {}
-
-/// Where the Wi-Fi MAC parts live: [`Chip`], or host memory in a test. One
+/// Where the Wi-Fi MAC parts live: [`Chip`], or the memories of a journal in a test. One
 /// placement per instance the parts lie in. Only this module implements it.
 pub trait MacPlacement: sealed::Sealed {
     /// The placement of the radio's shared words, the line of this MAC's reset among them.
@@ -81,15 +76,6 @@ impl MacPlacement for Chip {
     type BasebandRx = At<instances::WifiBbBrx>;
 }
 
-#[cfg(test)]
-impl<'a> MacPlacement for HostMemory<'a> {
-    type Radio = crate::radio::phy::registers::HostPlacement<'a>;
-    type Mac = oer_portable_machine_mmio::Host<'a>;
-    type Power = oer_portable_machine_mmio::Host<'a>;
-    type Baseband = oer_portable_machine_mmio::Host<'a>;
-    type BasebandRx = oer_portable_machine_mmio::Host<'a>;
-}
-
 /// Wi-Fi's modem clock module holds both of the MAC's clocks.
 impl ClockedBy<clocks::Mac, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
     for At<instances::WifiMac>
@@ -98,23 +84,6 @@ impl ClockedBy<clocks::Mac, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
 impl ClockedBy<clocks::Bus, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
     for At<instances::WifiMac>
 {
-}
-
-#[cfg(test)]
-impl<'a> ClockedBy<clocks::Mac, WifiPowered<'_, crate::radio::phy::registers::HostPlacement<'a>>>
-    for oer_portable_machine_mmio::Host<'a>
-{
-}
-#[cfg(test)]
-impl<'a> ClockedBy<clocks::Bus, WifiPowered<'_, crate::radio::phy::registers::HostPlacement<'a>>>
-    for oer_portable_machine_mmio::Host<'a>
-{
-}
-
-/// The words of one instance in host memory, each `fill`.
-#[cfg(test)]
-fn host_words(size: usize, fill: u32) -> std::vec::Vec<u32> {
-    std::vec![fill; size.div_ceil(4)]
 }
 
 macro_rules! mac_blocks {
@@ -197,93 +166,6 @@ macro_rules! mac_blocks {
                 })
             }
         }
-
-        /// Host memory standing in for every Wi-Fi part: one instance's
-        /// words per part, so a test compares every word each operation
-        /// leaves.
-        #[cfg(test)]
-        #[derive(Clone, Debug, Eq, PartialEq)]
-        pub(crate) struct HostWords {
-            $(pub(crate) $mac_part: std::vec::Vec<u32>,)*
-            $(pub(crate) $power_part: std::vec::Vec<u32>,)*
-            pub(crate) wifi_phy_rate_oracle_wifi_bb: std::vec::Vec<u32>,
-            pub(crate) wifi_phy_rate_oracle_wifi_bb_brx: std::vec::Vec<u32>,
-            pub(crate) interface_address: std::vec::Vec<u32>,
-            pub(crate) local_time: std::vec::Vec<u32>,
-            pub(crate) power_interrupt_enable: std::vec::Vec<u32>,
-            pub(crate) power_interrupt_events: std::vec::Vec<u32>,
-        }
-
-        #[cfg(test)]
-        impl HostWords {
-            /// Every part's words, each `fill`.
-            pub(crate) fn filled(fill: u32) -> Self {
-                let mac = || host_words(instances::wifi_mac::SIZE, fill);
-                let power = || host_words(instances::modem_pwr::SIZE, fill);
-                Self {
-                    $($mac_part: mac(),)*
-                    $($power_part: power(),)*
-                    wifi_phy_rate_oracle_wifi_bb: host_words(instances::wifi_bb::SIZE, fill),
-                    wifi_phy_rate_oracle_wifi_bb_brx: host_words(instances::wifi_bb_brx::SIZE, fill),
-                    interface_address: mac(),
-                    local_time: power(),
-                    power_interrupt_enable: power(),
-                    power_interrupt_events: power(),
-                }
-            }
-
-            /// Every changed word as `(part, byte offset, new value)`, in
-            /// part and memory order.
-            pub(crate) fn changes(&self, after: &Self) -> std::vec::Vec<(&'static str, usize, u32)> {
-                let mut changes = std::vec::Vec::new();
-                $(host_changes(stringify!($mac_part), &self.$mac_part, &after.$mac_part, &mut changes);)*
-                $(host_changes(stringify!($power_part), &self.$power_part, &after.$power_part, &mut changes);)*
-                host_changes("wifi_phy_rate_oracle_wifi_bb", &self.wifi_phy_rate_oracle_wifi_bb, &after.wifi_phy_rate_oracle_wifi_bb, &mut changes);
-                host_changes("wifi_phy_rate_oracle_wifi_bb_brx", &self.wifi_phy_rate_oracle_wifi_bb_brx, &after.wifi_phy_rate_oracle_wifi_bb_brx, &mut changes);
-                host_changes("interface_address", &self.interface_address, &after.interface_address, &mut changes);
-                host_changes("local_time", &self.local_time, &after.local_time, &mut changes);
-                host_changes("power_interrupt_enable", &self.power_interrupt_enable, &after.power_interrupt_enable, &mut changes);
-                host_changes("power_interrupt_events", &self.power_interrupt_events, &after.power_interrupt_events, &mut changes);
-                changes
-            }
-
-            /// The owners over this memory.
-            pub(crate) fn owners(&mut self) -> HostOwners<'_> {
-                HostOwners {
-                    registers: RadioAccess {
-                        mac: Open::of_modelled(Mac::of(Divisions {
-                            $($mac: oer_ip_espressif_wifi_mac_block::registers::$mac_block::host(&mut self.$mac_part)
-                                .expect("the part's host words"),)*
-                            interface_address: oer_ip_espressif_wifi_mac_block::registers::InterfaceAddress::host(&mut self.interface_address)
-                                .expect("the part's host words"),
-                        })),
-                        power: WifiPowerWords {
-                            $($power: $power_block::host(&mut self.$power_part)
-                                .expect("the part's host words"),)*
-                            timers: Timers::Stopped,
-                        },
-                        baseband: WifiPhyRateOracleWifiBb::host(&mut self.wifi_phy_rate_oracle_wifi_bb)
-                            .expect("the part's host words"),
-                        baseband_rx: WifiPhyRateOracleWifiBbBrx::host(&mut self.wifi_phy_rate_oracle_wifi_bb_brx)
-                            .expect("the part's host words"),
-                        power_interrupts: MacPowerInterruptRegisters::new(
-                            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::host(
-                                &mut self.power_interrupt_enable,
-                            )
-                                .expect("the part's host words"),
-                            oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::host(
-                                &mut self.power_interrupt_events,
-                            )
-                                .expect("the part's host words"),
-                        ),
-                        local_time: MacLocalTime(
-                            WifiMacLocalTime::host(&mut self.local_time)
-                                .expect("the part's host words"),
-                        ),
-                    },
-                }
-            }
-        }
     };
 }
 
@@ -349,27 +231,6 @@ mac_blocks! {
         #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
         tsf_timer = wifi_mac_tsf_timer: WifiMacTsfTimer,
     }
-}
-
-/// Append the changed words of one part's memory.
-#[cfg(test)]
-fn host_changes(
-    part: &'static str,
-    before: &[u32],
-    after: &[u32],
-    changes: &mut std::vec::Vec<(&'static str, usize, u32)>,
-) {
-    for (word, (before, after)) in before.iter().zip(after).enumerate() {
-        if before != after {
-            changes.push((part, word * 4, *after));
-        }
-    }
-}
-
-/// The Wi-Fi owners over [`HostWords`].
-#[cfg(test)]
-pub(crate) struct HostOwners<'a> {
-    pub(crate) registers: RadioAccess<HostMemory<'a>>,
 }
 
 /// The Wi-Fi MAC's free-running counter, which wraps at 32 bits, some 71 minutes: what

@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::task::Wake;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
-use oer_ip_espressif_wifi_mac_model::transmit::MacTransmitQueues;
+use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
+use oer_ip_espressif_wifi_mac_model::edge::MacReadyEdge;
 use oer_ip_espressif_wifi_mac_model::walker::{MacReceiveWalker, Reached};
-use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Read, Unmarked, Write};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::Duration;
@@ -34,28 +34,10 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
 use super::asks::Asks;
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
 
-/// The memory that it reaches is of another arena in each test.
-type Walker = MacReceiveWalker<Rc<dyn Reached>, Edge>;
-pub(super) type Model = MacTransmitQueues<MacActivityModel<Walker>>;
+/// The memory that its receive walker reaches is of another arena in each test.
+pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>>;
 pub(super) type Log = JournalLog<Model, Unmarked>;
 pub(super) type Mac = JournalPlacement<'static, Model, Unmarked>;
-
-/// Whether the MAC's ready edge comes.
-#[derive(Debug)]
-pub(super) struct Edge(Rc<Cell<bool>>);
-
-impl Answers for Edge {
-    fn written(&self, write: &Write) {
-        AsWritten.written(write);
-    }
-    fn answer(&self, read: &Read) -> u32 {
-        match read.region == words::REGION && read.offset == words::COLD_HANDSHAKE {
-            true if self.0.get() => u32::MAX,
-            true => 0,
-            false => read.written(),
-        }
-    }
-}
 
 /// The port's counter: the time of whatever registers the MAC has now.
 #[derive(Clone, Copy)]
@@ -93,7 +75,8 @@ pub(super) struct Session {
     log: &'static Cell<&'static Log>,
     memories: Cell<RadioMemories>,
     radio: RefCell<Option<RadioDomain<Mac>>>,
-    ready: Rc<Cell<bool>>,
+    /// Whether each MAC's ready edge comes.
+    ready: Cell<bool>,
     /// What each MAC's receive walker reaches.
     memory: Rc<dyn Reached>,
     /// How often the ring was served.
@@ -135,14 +118,13 @@ impl Session {
     pub(super) fn new(memory: Rc<dyn Reached>) -> (Rc<Self>, PortLink<Asks, Mac>) {
         let link = Box::leak(Box::new(Link::new(|| Asks)));
         let (port, session) = link.split();
-        let ready = Rc::new(Cell::new(true));
-        let (log, memories) = registers(&ready, Rc::clone(&memory));
+        let (log, memories) = registers(Rc::clone(&memory));
         let session = Rc::new(Self {
             link: RefCell::new(session),
             log: Box::leak(Box::new(Cell::new(log))),
             memories: Cell::new(memories),
             radio: RefCell::new(None),
-            ready,
+            ready: Cell::new(true),
             memory,
             services: Cell::new(0),
             keeps: Cell::new(false),
@@ -173,8 +155,10 @@ impl Session {
     }
 
     /// The MAC's receive walker.
-    pub(super) fn receiver(&self) -> &'static Walker {
-        &self.log().answers().rest.rest
+    pub(super) fn receiver(
+        &self,
+    ) -> &'static MacReceiveWalker<Rc<dyn Reached>, MacReadyEdge<AsWritten>> {
+        self.log().answers().receiver()
     }
 
     fn parts(&self) -> MacParts<'static, Model, Unmarked> {
@@ -197,11 +181,12 @@ impl Session {
     /// Whether the MAC's ready edge comes from now on.
     pub(super) fn edge(&self, comes: bool) {
         self.ready.set(comes);
+        self.log().answers().ready().stands(comes);
     }
 
     /// The MAC does not go idle before its reset.
     pub(super) fn stays_busy(&self) {
-        self.log().answers().rest.stay(BusyFor::Ever);
+        self.log().answers().activity().stay(BusyFor::Ever);
     }
 
     fn holds(&self, question: Question) -> bool {
@@ -259,7 +244,8 @@ impl Session {
                     Home::NotReady(_) => Went::NotReady,
                 });
                 if !self.keeps.get() {
-                    let (log, memories) = registers(&self.ready, Rc::clone(&self.memory));
+                    let (log, memories) = registers(Rc::clone(&self.memory));
+                    log.answers().ready().stands(self.ready.get());
                     self.log.set(log);
                     self.memories.set(memories);
                 }
@@ -277,7 +263,7 @@ pub(super) fn apart() -> (
     &'static Log,
     oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess<Mac>,
 ) {
-    let (log, memories) = registers(&Rc::new(Cell::new(true)), Rc::new(Nowhere));
+    let (log, memories) = registers(Rc::new(Nowhere));
     let parts =
         with_mac_parts(log, memories, |parts| parts).expect("each memory holds its block's window");
     (log, parts.access)
@@ -296,17 +282,9 @@ impl Reached for Nowhere {
 }
 
 /// A MAC's registers at its reset.
-fn registers(ready: &Rc<Cell<bool>>, memory: Rc<dyn Reached>) -> (&'static Log, RadioMemories) {
+fn registers(memory: Rc<dyn Reached>) -> (&'static Log, RadioMemories) {
     let busy = BusyFor::Time(Duration::from_micros(3));
-    let activity = MacActivityModel::new(
-        words::REGION,
-        busy,
-        MacReceiveWalker::new(words::REGION, memory, Edge(Rc::clone(ready))),
-    );
-    let mut log = Log::new(MacTransmitQueues::new(
-        oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
-        activity,
-    ));
+    let mut log = Log::new(Model::at_reset(words::REGION, memory, busy));
     let memories = RadioMemories::new(&mut log, 0);
     (Box::leak(Box::new(log)), memories)
 }

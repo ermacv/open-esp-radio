@@ -17,10 +17,11 @@ use oer_ip_espressif_wifi_mac_block::{
     Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Pti, TxPowerIndex, TxPowerPair,
     TxPowerTable,
     receive::{RxRingParts, RxTable},
-    registers::{RxDma, cold_handshake_control, rx_control::WalkerEnable, rx_descriptor_base},
+    registers::{RxDma, rx_control::WalkerEnable, rx_descriptor_base},
 };
+use oer_ip_espressif_wifi_mac_model::edge::MacReadyEdge;
 use oer_portable_machine_mmio::{Fence, Placement, Reaches};
-use oer_portable_machine_model::{JournalLog, Read, Unmarked, compare_runs};
+use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_memory_dma::DmaRef;
 use oer_portable_memory_dma::arena::{Arena, ArenaPlace, Brand, Handle};
 use oer_portable_memory_dma::placed::SharedPlaced;
@@ -48,17 +49,9 @@ const LONGEST: usize = (RING - 2) * SIZE;
 /// The table's model address, apart from the arena's.
 const TABLE_BASE: u32 = oer_portable_memory_dma::placed::host_base::<DmaWindow>() + 0x1_0000;
 
-type Answer = fn(&Read) -> u32;
-type Log = JournalLog<Answer, Unmarked>;
-
 /// Every word as written, and the MAC ready at its first question.
-fn ready(read: &Read) -> u32 {
-    if read.region == words::REGION && read.offset == words::COLD_HANDSHAKE {
-        U32::<1>::constant::<1>().place::<{ cold_handshake_control::READY_START }>(read.written())
-    } else {
-        read.written()
-    }
-}
+type Answer = MacReadyEdge<AsWritten>;
+type Log = JournalLog<Answer, Unmarked>;
 
 /// A platform whose every answer is another number.
 struct Sources;
@@ -272,7 +265,7 @@ brand!(over_ones);
 
 #[test]
 fn the_start_makes_each_operation_once_in_its_order() {
-    let answers: fn() -> Answer = || ready;
+    let answers = || MacReadyEdge::new(words::REGION, AsWritten);
     let from_zeros = compare_runs(
         answers,
         |log| over(log, 0, product::<over_zeros::Rx>),
