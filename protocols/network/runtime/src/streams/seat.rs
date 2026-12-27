@@ -6,7 +6,7 @@ use oer_protocols_network_core::{ConnectRefused, ConnectionOptions, End, Remote}
 use super::connection::Connection;
 use super::lanes::{Call, Down, Life, ListenerNumber, Side, SideOf, Unread, Up};
 
-/// The service ended: it was retired, or dropped. For good.
+/// The network ended, or its service was dropped: for this seat, for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ServiceGone;
 

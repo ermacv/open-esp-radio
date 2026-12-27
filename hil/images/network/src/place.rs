@@ -167,14 +167,13 @@ pub enum NoNetwork {
 pub const SEED: u64 = 0x0724_0862;
 
 /// Make the network of `right` in `places`: its service, for its task, and its
-/// users' ends. It leases its address by DHCP, asking from `seed` on.
+/// users' ends. Its port is lent to its run. It leases its address by DHCP, asking from `seed` on.
 ///
 /// # Errors
 /// [`NotPlaced`].
 pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: ReadingClock>(
     right: NetworkClaim<B>,
     places: &'static mut Places<B, P, C>,
-    port: P,
     clock: C,
     seed: u64,
 ) -> Result<Made<B, P, C>, NotPlaced> {
@@ -195,7 +194,6 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: Rea
             brand,
             pool,
             interface,
-            port,
             tcp,
             memory: MemoryPolicy::KEEP,
             stop,

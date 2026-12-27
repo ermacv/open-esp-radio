@@ -148,13 +148,7 @@ impl<B: Brand> Own<B> {
     /// Power off and on: what it leased is forgotten, and used no more.
     fn restarts(&mut self) {
         self.epoch += 1;
-        let retired = self.stack.take().unwrap().retire();
-        self.stack = Some(NetworkOwner::new(
-            retired.brand,
-            Self::interface(self.hardware, self.epoch),
-            retired.pool,
-            Port::default(),
-        ));
+        self.stack.as_mut().unwrap().again();
         self.up = true;
     }
 }

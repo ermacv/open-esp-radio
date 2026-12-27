@@ -7,9 +7,8 @@ use std::vec::Vec;
 use super::{
     BLOCKS, Port, SIZE, Stack, at, best_effort, claimed, filled, grouped, interface, peer,
 };
-use crate::{
-    Block, BlockRefused, BlockTooShort, BlocksOut, Group, NetworkOwner, with_local_network,
-};
+use crate::tests::ported::NetworkOwner;
+use crate::{Block, BlockRefused, BlockTooShort, Group, with_local_network};
 
 #[test]
 fn every_block_is_taken_once_and_given_back() {
@@ -119,18 +118,9 @@ fn a_retired_core_s_blocks_count_for_the_next_over_the_same_pool() {
         let _command = stack.send(at(0), &socket, peer(), queued).unwrap();
         let kept = filled(stack.pool(), b"kept");
         let _lost = filled(stack.pool(), b"lost");
-        let retired = stack.retire();
-        assert_eq!(
-            retired.pool.outstanding(),
-            2,
-            "the core's own came back, the holders' did not"
-        );
-        let mut next: Stack<_> = NetworkOwner::new(
-            retired.brand,
-            interface([192, 0, 2, 1], 24, None),
-            retired.pool,
-            Port::default(),
-        );
+        stack.again();
+        let mut next = stack;
+        // The core's own came back, the holders' did not.
         assert_eq!(
             (next.pool().free(), next.pool().outstanding()),
             (BLOCKS - 2, 2)
@@ -155,7 +145,7 @@ fn a_kept_block_is_the_streams_alone() {
     with_local_network(|right| {
         let (mut pool, _brand, [group]) = grouped(right, [BLOCKS]);
         let streams = Group::streams();
-        pool.keep(2).unwrap();
+        pool.keep(2);
         assert_eq!(pool.free_for(streams), BLOCKS);
         for other in [group, Group::shared()] {
             assert_eq!(pool.free_for(other), BLOCKS - 2);
@@ -187,14 +177,8 @@ fn a_kept_block_is_the_streams_alone() {
         assert_eq!(pool.held(streams), 2);
         assert_eq!(pool.heaviest(), Some((group, 1)));
         pool.give(first);
-        // Nothing is kept anew while some are out.
-        assert_eq!(pool.keep(1), Err(BlocksOut));
         pool.give(second);
-        assert_eq!(pool.keep(BLOCKS), Err(BlocksOut), "one is not free");
-        pool.keep_none();
-        assert_eq!(pool.free_for(group), BLOCKS - 1);
         pool.give(one);
-        pool.keep(BLOCKS).unwrap();
-        assert!(pool.take().is_err());
+        assert_eq!((pool.free(), pool.free_for(group)), (BLOCKS, BLOCKS - 2));
     });
 }

@@ -26,8 +26,8 @@ use oer_protocols_network_contracts_ethernet::{
     Taken, Way,
 };
 use oer_protocols_network_core::{
-    Block, BlockStorage, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, NetworkOwner,
-    OpenRefused, Outcome, PrefixLength, Remote, SendRefusal, claim, with_local_network,
+    Block, BlockStorage, Brand, Eviction, Group, Interface, Ipv4, Mtu, NetworkClaim, OpenRefused,
+    Outcome, PrefixLength, Remote, SendRefusal, claim, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -40,9 +40,10 @@ use oer_protocols_network_wire::dhcp::{
     self, DhcpMessage, Fixed, Flags, HardwareType, MessageType, Op, OptionCode,
 };
 
+use self::ported::{NetworkOwner, Service};
 use crate::{
-    ConfigurationWatch, Ended, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal, RestingLanes, Sent,
-    Service, Socket, SocketClosed, SocketLanes, StopLane,
+    ConfigurationWatch, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal, RestingLanes, Sent, Socket,
+    SocketClosed, SocketLanes, StopLane,
 };
 
 /// Longer than any of these tests: what a work's age does has tests of its own.
@@ -486,7 +487,6 @@ fn dhcp_messages(sent: &[Vec<u8>]) -> Vec<(MessageType, u32)> {
 type TestSocket<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS>;
 type TestService<'n, B> =
     Service<'n, 'n, B, SIZE, 1, CREDITS, RECEIVED, 2, BLOCKS, DEPTH, RECEIVED, WirePort>;
-type TestEnded<'n, B> = Ended<'n, B, SIZE, 1, CREDITS, BLOCKS, WirePort>;
 
 /// A stack of brand `B`, its one socket, and the test's handles.
 struct Bench<'n, B> {
@@ -620,16 +620,16 @@ async fn serve<'n, B: 'n>(
     mut service: TestService<'n, B>,
     clock: &VirtualClock,
     events: &mut (),
-) -> TestEnded<'n, B> {
+) -> TestService<'n, B> {
     let _cause = service.run(clock, events).await;
-    service.retire()
+    service.ended()
 }
 
 /// Run `client` beside the service until it ends, then stop the service.
 fn run<'n, B: 'n, R>(
     bench: Bench<'n, B>,
     client: impl AsyncFnOnce(&mut TestSocket<'n, B>, &WirePort) -> R,
-) -> (TestEnded<'n, B>, TestSocket<'n, B>, R) {
+) -> (TestService<'n, B>, TestSocket<'n, B>, R) {
     let Bench {
         service,
         mut socket,
@@ -651,7 +651,7 @@ fn run<'n, B: 'n, R>(
 fn run_owning<'n, B: 'n, R>(
     bench: Bench<'n, B>,
     client: impl AsyncFnOnce(TestSocket<'n, B>, &WirePort) -> R,
-) -> (TestEnded<'n, B>, R) {
+) -> (TestService<'n, B>, R) {
     let Bench {
         service,
         socket,
@@ -731,10 +731,10 @@ async fn send_one<'n, B: 'n>(socket: &mut TestSocket<'n, B>, data: &[u8]) -> Sen
 }
 
 /// Every block that lies in the socket's lanes goes home with it.
-fn returned<'n, B: 'n>(ended: &mut TestEnded<'n, B>, socket: TestSocket<'n, B>) {
+fn returned<'n, B: 'n>(ended: &mut TestService<'n, B>, socket: TestSocket<'n, B>) {
     drop(socket);
-    ended.retired.pool.take_home();
-    assert_eq!(ended.retired.pool.outstanding(), 0);
+    ended.pool().take_home();
+    assert_eq!(ended.pool().outstanding(), 0);
 }
 
 /// A waker that counts, for one named notification.
@@ -988,7 +988,7 @@ fn a_reservation_waits_for_a_block_to_return() {
 #[test]
 fn a_datagram_the_core_refuses_ends_with_that_reason() {
     with_local_network(|right| {
-        let (ended, _, sent) = run(bench(right), async |socket, _| {
+        let (mut ended, _, sent) = run(bench(right), async |socket, _| {
             let block = socket.reserve().await.unwrap();
             let far = Remote {
                 address: Ipv4Address::new([198, 51, 100, 1]),
@@ -997,7 +997,7 @@ fn a_datagram_the_core_refuses_ends_with_that_reason() {
             result_of(socket.send(far, block).ok().unwrap()).await
         });
         assert_eq!(sent, Sent::Refused(SendRefusal::NoRoute));
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -1041,21 +1041,17 @@ fn a_stop_publishes_nothing_more_and_each_result_arrives_after_it() {
                 settle().await;
                 (known, running, held)
             });
-        open_port(&ended.retired.port.clone(), Room::Free);
+        open_port(&ended.port.clone(), Room::Free);
         assert_eq!(
-            datagrams(&ended.retired.port.0.borrow()),
+            datagrams(&ended.port.0.borrow()),
             [b"known".to_vec()],
             "a port with room again gets nothing"
         );
         assert_eq!(known.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
         assert_eq!(running.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        assert_eq!(
-            ended.retired.pool.outstanding(),
-            1,
-            "the application's block"
-        );
-        ended.retired.pool.give(held);
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        assert_eq!(ended.pool().outstanding(), 1, "the application's block");
+        ended.pool().give(held);
+        assert_eq!(ended.pool().outstanding(), 0);
         assert!(socket.closed());
     });
 }
@@ -1119,7 +1115,7 @@ fn a_datagram_written_as_the_service_stops_ends_retired_and_its_block_returns() 
         };
         let (mut ended, observer) = run_tasks(clock, serve(service, clock, &mut events), drive);
         assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        assert_eq!(ended.retired.pool.outstanding(), 1);
+        assert_eq!(ended.pool().outstanding(), 0, "nobody holds it");
         returned(&mut ended, socket);
         assert!(datagrams(&wire.0.borrow()).is_empty());
     });
@@ -1134,7 +1130,7 @@ fn a_late_application_gets_its_blocks_back_after_a_stop() {
                 yield_now().await;
             }
         });
-        assert_eq!(ended.retired.pool.outstanding(), 1);
+        assert_eq!(ended.pool().outstanding(), 1);
         returned(&mut ended, socket);
     });
 }
@@ -1165,14 +1161,10 @@ fn a_dropped_socket_ends_its_commands_and_returns_its_blocks() {
             });
         assert_eq!(seen, Sent::Ended(Outcome::Closed));
         assert_eq!(unseen, Sent::Ended(Outcome::Closed));
-        assert_eq!(
-            ended.retired.pool.outstanding(),
-            1,
-            "the application's block"
-        );
-        ended.retired.pool.give(held);
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-        assert!(datagrams(&ended.retired.port.0.borrow()).is_empty());
+        assert_eq!(ended.pool().outstanding(), 1, "the application's block");
+        ended.pool().give(held);
+        assert_eq!(ended.pool().outstanding(), 0);
+        assert!(datagrams(&ended.port.0.borrow()).is_empty());
     });
 }
 
@@ -1214,8 +1206,8 @@ fn a_socket_dropped_as_the_service_stops_loses_no_block() {
         };
         let (mut ended, observer) = run_tasks(clock, serve(service, clock, &mut events), drive);
         assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        ended.retired.pool.take_home();
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        ended.pool().take_home();
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -1444,33 +1436,12 @@ fn a_cancelled_run_leaves_every_owner_with_its_service() {
             "a cancelled run ends nothing"
         );
         assert!(!socket.closed());
-        let mut ended = service.retire();
+        let mut ended = service.ended();
         assert_eq!(count.0.load(Ordering::SeqCst), 1, "its retirement does");
         assert_eq!(known.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
         assert_eq!(unseen.take().ok(), Some(Sent::Ended(Outcome::Retired)));
         returned(&mut ended, socket);
         assert_eq!(datagrams(&wire.0.borrow()).len(), 1);
-        let retired = ended.retired;
-        let owner = NetworkOwner::new(
-            retired.brand,
-            Interface::new(
-                Eui48::new(LOCAL),
-                Ipv4::new(
-                    Ipv4Address::new(OUR_IP),
-                    PrefixLength::constant::<24>(),
-                    None,
-                )
-                .unwrap(),
-                Mtu::ETHERNET,
-                AGE,
-            ),
-            retired.pool,
-            retired.port,
-        );
-        let (_, _, sent) = run(bench_on(owner, wire), async |socket, _| {
-            send_one(socket, b"next").await
-        });
-        assert_eq!(sent, Sent::Ended(Outcome::Accepted));
     });
 }
 
@@ -1501,7 +1472,7 @@ fn a_cancelled_run_may_start_again() {
 }
 
 #[test]
-fn a_run_that_ended_serves_no_more() {
+fn a_stopped_run_may_start_again() {
     with_local_network(|right| {
         let Bench {
             mut service,
@@ -1520,12 +1491,15 @@ fn a_run_that_ended_serves_no_more() {
         let ended = pin!(service.run(clock, &mut events)).poll(cx);
         assert_eq!(ended, Poll::Ready(()));
         let observer = socket.send(peer(), block).ok().unwrap();
-        let again = pin!(service.run(clock, &mut events)).poll(cx);
-        assert_eq!(again, Poll::Ready(()));
-        assert!(wire.0.borrow().sent.is_empty());
-        let mut ended = service.retire();
-        assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Retired)));
-        returned(&mut ended, socket);
+        assert!(wire.0.borrow().sent.is_empty(), "nothing runs");
+        let drive = async {
+            let sent = result_of(observer).await;
+            stop.try_send(()).ok().unwrap();
+            sent
+        };
+        let ((), sent) = run_tasks(clock, service.run(clock, &mut events), drive);
+        assert_eq!(sent, Sent::Ended(Outcome::Accepted), "a stop ends nothing");
+        returned(&mut service.ended(), socket);
     });
 }
 
@@ -1563,7 +1537,7 @@ fn a_service_end_ends_a_full_lane_wait<'n, B: Brand + 'n>(
 #[test]
 fn a_retirement_ends_a_full_lane_wait() {
     with_local_network(|right| {
-        a_service_end_ends_a_full_lane_wait(right, |service| drop(service.retire()));
+        a_service_end_ends_a_full_lane_wait(right, |service| drop(service.ended()));
     });
 }
 
@@ -2281,7 +2255,7 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
         );
         let owner = NetworkOwner::new(brand, interface, pool, wire.clone());
         let (mut ended, _, ()) = run(bench_on(owner, wire), async |_, _| {});
-        let loans = ended.retired.pool.loans();
+        let loans = ended.pool().loans();
         assert_eq!(loans.outstanding(), 1);
         assert!(loans.grant(2).is_err());
         loans.give_back(held);
@@ -2293,7 +2267,7 @@ fn a_receive_loan_stays_owed_across_a_retired_service() {
 #[test]
 fn a_frame_the_port_rejects_for_good_ends_and_the_service_goes_on() {
     with_local_network(|right| {
-        let (ended, _, sent) = run(bench(right), async |socket, wire| {
+        let (mut ended, _, sent) = run(bench(right), async |socket, wire| {
             send_one(socket, b"resolved").await;
             wire.0.borrow_mut().room = Some(0);
             let rejected = send_one(socket, b"never").await;
@@ -2305,7 +2279,7 @@ fn a_frame_the_port_rejects_for_good_ends_and_the_service_goes_on() {
             rejected
         });
         assert_eq!(sent, Sent::Ended(Outcome::Rejected));
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -2398,8 +2372,8 @@ fn a_final_refusal_passes_the_turn_to_the_next_socket() {
             ],
             "after the first socket's final refusal, the second socket's turn"
         );
-        let ended = service.retire();
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -2495,13 +2469,13 @@ fn a_socket_cannot_ask_ahead_past_the_lane_of_answers() {
 fn a_reservation_asked_without_waiting_ends_with_its_service() {
     with_local_network(|right| {
         let bench = bench(right);
-        let (ended, mut socket, ()) = run(bench, async |_, _| {});
+        let (mut ended, mut socket, ()) = run(bench, async |_, _| {});
         assert_eq!(
             socket.try_reserve().map(|block| block.is_some()),
             Err(SocketClosed)
         );
         assert!(socket.try_receive().is_none());
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -2533,47 +2507,12 @@ fn a_datagram_is_taken_without_waiting_once_it_is_here() {
 #[test]
 fn a_neighbor_request_the_port_rejects_ends_the_datagram_at_once() {
     with_local_network(|right| {
-        let (ended, _, sent) = run(bench(right), async |socket, wire| {
+        let (mut ended, _, sent) = run(bench(right), async |socket, wire| {
             wire.0.borrow_mut().room = Some(0);
             send_one(socket, b"never").await
         });
         assert_eq!(sent, Sent::Ended(Outcome::Rejected));
-        assert_eq!(ended.retired.pool.outstanding(), 0);
-    });
-}
-
-#[test]
-fn a_new_service_starts_on_what_a_stopped_one_handed_on() {
-    with_local_network(|right| {
-        let (ended, _, _) = run(bench(right), async |socket, _| {
-            send_one(socket, b"first").await
-        });
-        let retired = ended.retired;
-        let wire = retired.port.clone();
-        let owner = NetworkOwner::new(
-            retired.brand,
-            Interface::new(
-                Eui48::new(LOCAL),
-                Ipv4::new(
-                    Ipv4Address::new(OUR_IP),
-                    PrefixLength::constant::<24>(),
-                    None,
-                )
-                .unwrap(),
-                Mtu::ETHERNET,
-                AGE,
-            ),
-            retired.pool,
-            retired.port,
-        );
-        let (_, _, sent) = run(bench_on(owner, wire.clone()), async |socket, _| {
-            send_one(socket, b"second").await
-        });
-        assert_eq!(sent, Sent::Ended(Outcome::Accepted));
-        assert_eq!(
-            datagrams(&wire.0.borrow()),
-            [b"first".to_vec(), b"second".to_vec()]
-        );
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -2677,7 +2616,7 @@ fn a_cancelled_run_keeps_what_the_port_took() {
             }
             assert_eq!(observer.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
         }
-        let _ended = service.retire();
+        let _ended = service.ended();
         assert_eq!(
             wire.0.borrow().sent.len(),
             2,
@@ -2693,6 +2632,7 @@ mod lending;
 mod local;
 mod paced;
 mod placed;
+mod ported;
 mod probe;
 mod publish;
 mod reserve;
@@ -2822,4 +2762,74 @@ fn two_networks_of_their_own_brands_stop_one_while_the_other_runs() {
 /// Both futures to their ends, polled together.
 async fn futures_join<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     embassy_futures::join::join(a, b).await
+}
+
+/// The next run asks for an address anew, and the same watch says it: at the end between them there
+/// is none.
+#[test]
+fn the_next_run_has_a_lease_of_its_own_and_the_same_watch_says_it() {
+    with_local_network(|right| {
+        let memory = Box::leak(Box::new(BlockStorage::<SIZE, BLOCKS>::uninit()));
+        let (pool, brand) = claim(right, memory);
+        let wire = WirePort::default();
+        wire.0.borrow_mut().switches.on(WireSwitch::Answers);
+        let interface = Interface::dhcp(Eui48::new(LOCAL), Mtu::ETHERNET, AGE, 3);
+        let owner = NetworkOwner::new(brand, interface, pool.plain(), wire.clone());
+        let Bench {
+            mut service,
+            stop,
+            clock,
+            ..
+        } = bench_on(owner, wire.clone());
+        let mut watch = service.watch(Box::leak(Box::new(ConfigurationWatch::new())));
+        let mut asked = Vec::new();
+        let mut versions = Vec::new();
+        for _ in 0..3 {
+            let from = wire.0.borrow().sent.len();
+            let application = async {
+                let mut answered = Awaited::new("address");
+                let mut left = [
+                    (MessageType::Discover, MessageType::Offer),
+                    (MessageType::Request, MessageType::Ack),
+                ]
+                .into_iter()
+                .peekable();
+                loop {
+                    answered.turn();
+                    let sent = dhcp_messages(&wire.0.borrow().sent[from..]);
+                    if let Some(&(to, says)) = left.peek()
+                        && let Some((_, xid)) = sent.iter().find(|(sent, _)| *sent == to)
+                    {
+                        let mut line = wire.0.borrow_mut();
+                        line.incoming.push_back(dhcp_reply(says, *xid, 600));
+                        line.wake();
+                        left.next();
+                        asked.push((to, *xid));
+                    }
+                    if watch.read().is_some_and(|now| now.lease().is_some()) {
+                        break;
+                    }
+                    yield_now().await;
+                }
+                stop.try_send(()).ok().unwrap();
+            };
+            run_tasks(clock, service.run(clock, &mut ()), application);
+            let cx = &mut Context::from_waker(Waker::noop());
+            assert!(matches!(
+                pin!(watch.changed()).poll(cx),
+                Poll::Ready(Some(now)) if now.ipv4().is_some()
+            ));
+            versions.push(watch.read().unwrap().version);
+            assert!(pin!(watch.changed()).poll(cx).is_pending());
+            service.end();
+            assert_eq!(watch.read(), None);
+            assert!(matches!(pin!(watch.changed()).poll(cx), Poll::Ready(None)));
+        }
+        assert_eq!(asked.len(), 6, "each run asked for its own: {asked:?}");
+        assert_eq!(
+            versions,
+            [1, 3, 5],
+            "an address that came, and one that went"
+        );
+    });
 }

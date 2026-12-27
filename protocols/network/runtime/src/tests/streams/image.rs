@@ -9,7 +9,28 @@ use oer_portable_memory_placement::{Next, Rights, Test};
 use oer_protocols_network_core::{Arrival, ImageNetwork, Ipv4, Mtu, PrefixLength};
 
 use super::*;
-use crate::{Opening, Watch};
+use crate::{Opening, Service, Watch};
+
+/// A network's service, whose port the image has beside it.
+type Placed<'n, B> = Service<
+    'n,
+    'n,
+    B,
+    SIZE,
+    2,
+    CREDITS,
+    RECEIVED,
+    3,
+    POOL,
+    DEPTH,
+    RECEIVED,
+    WirePort,
+    (),
+    (),
+    NoServer,
+    &'n mut Table<'n, B>,
+    Seats<'n, 'n, B, SIZE, UP, DOWN, READ>,
+>;
 
 /// Who the rights of these tests are of.
 struct ThisImage;
@@ -31,7 +52,7 @@ struct Places<B: Brand + 'static> {
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
     watch: MaybeUninit<ConfigurationWatch>,
-    service: MaybeUninit<Net<'static, B>>,
+    service: MaybeUninit<Placed<'static, B>>,
 }
 
 /// The boot's zeroes, on the test's heap.
@@ -55,8 +76,7 @@ fn open<B: Brand + 'static>(
     places: &'static mut Places<B>,
     memory: MemoryPolicy,
     address: [u8; 4],
-    wire: &WirePort,
-) -> (&'static mut Net<'static, B>, Ends<B>) {
+) -> (&'static mut Placed<'static, B>, Ends<B>) {
     let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
     let ((pool, brand), (table, holds)) = claim_with_tcp(
         right,
@@ -86,7 +106,6 @@ fn open<B: Brand + 'static>(
             brand,
             pool,
             interface,
-            port: wire.clone(),
             tcp: table,
             memory,
             stop: stopping,
@@ -189,8 +208,8 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
     }
     let station: NetworkClaim<Station> = NetworkClaim::of(station);
     let access: NetworkClaim<Access> = NetworkClaim::of(access);
-    let (first, ends) = open(station, places(), MemoryPolicy::KEEP, OUR_IP, &one);
-    let (second, others) = open(access, places(), MemoryPolicy::KEEP, OUR_IP, &other);
+    let (first, ends) = open(station, places(), MemoryPolicy::KEEP, OUR_IP);
+    let (second, others) = open(access, places(), MemoryPolicy::KEEP, OUR_IP);
     let mut peer = Peer::on(one.clone());
     let app = task(echo(ends));
     let meets = async {
@@ -207,12 +226,14 @@ fn an_image_places_two_networks_and_runs_each_beside_its_application() {
         settle().await;
     };
     let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
-    let served = task(async move { first.run(clock, &mut ()).await });
+    let mut port = one.clone();
+    let served = task(async move { first.run(&mut port, clock, &mut ()).await });
     let ((), (echoed, ())) = run_tasks(clock, served, join(app, meets));
     assert_eq!(echoed, 6);
     // The other's are of its own brand, for the same code.
+    let mut port = other;
     drop((
-        task(async move { second.run(clock, &mut ()).await }),
+        task(async move { second.run(&mut port, clock, &mut ()).await }),
         task(echo_for_good(others)),
     ));
 }
@@ -228,7 +249,7 @@ fn a_placed_service_evicts_as_its_policy_says() {
     let policy = MemoryPolicy {
         evict_after: Some(Duration::from_millis(50)),
     };
-    let (service, ends) = open(right, places(), policy, OUR_IP, &wire);
+    let (service, ends) = open(right, places(), policy, OUR_IP);
     let Ends {
         mut udp,
         light,
@@ -266,5 +287,5 @@ fn a_placed_service_evicts_as_its_policy_says() {
         }
         stop.try_send(()).ok().unwrap();
     };
-    let ((), ()) = run_tasks(clock, service.run(clock, &mut ()), app);
+    let ((), ()) = run_tasks(clock, service.run(&mut wire.clone(), clock, &mut ()), app);
 }

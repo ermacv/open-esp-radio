@@ -28,7 +28,7 @@ packet lies there from the first octet on, and a datagram's block goes to its so
 its data where they lie; it counts toward the socket's group from then on. For any other frame the
 block goes home. The right to give blocks (`CopyPlaces`) is made of the interface's MTU, so each
 holds a whole packet, and the pool's last one is never given. All of them come home before a service
-that gives any is retired (`Service::recall`, `Service::retire_whole`).
+that gives any ends (`Service::recall`, `Service::end_whole`).
 
 **What waits ends.** A datagram and an echo reply have an age, a policy value of the interface's
 (`Age`, given with it and without a default), from their acceptance on. One for a neighbor that
@@ -107,7 +107,7 @@ without walking every place:
 | `next_declared_end` tells a declared work's end | ended → free: its outcome and tag come back once; another work's end on the way is told and stays |
 | `take_result`, or `drop_observer` of a finished work | ended or none → free |
 | `close` | the close's place → ended, after every running end it caused |
-| `retire` | every place → `RetiredResults`, a running one as `Retired`, a declared one with its tag (`take_declared`) |
+| `ends` | running → ended, as `Retired`; `begins` leaves an unread result for its holder |
 
 So a place is never on two chains, and an end is told once: only a running
 work goes to the ended chain. A chain holds places, not owners. `demands`, the
@@ -225,8 +225,8 @@ What holds it is one of four:
 Each message reads the table at its own time; only a probe's wait has a timer. The range, the
 router, the domain name servers and the four times are given values; `Terms`
 checks them once, at compile time where they are constants. Nothing the radio knows reaches the server: a
-client that leaves loses no lease. A retired core gives the server back
-(`Retired::server`), and the next core goes on with its leases.
+client that leaves loses no lease. An end leaves the leases
+as they are, and the next run goes on with them.
 
 - **An address new to its client is asked for on the link first** (2.2 and
   3.1 (2), a SHOULD): one ARP request, and the OFFER follows when nobody
@@ -326,7 +326,7 @@ are pairs of them:
 TIME-WAIT is no state of a connection: the pair rests in the table, in a record
 without a place and without a block. A place is free once its holder took the
 end, so nothing late meets a later connection. What came in order before a
-peer's close stays to be read until then. A core that retires over such a text
+peer's close stays to be read until then. A core whose run ends over such a text
 says `Retired` and not `Finished`: its holder does not have everything.
 
 An open here never takes a pair that a connection, a handshake or TIME-WAIT has,
@@ -591,7 +591,7 @@ copied into a block, never the pool's last free one, at most `ECHOES` owed
 and `ECHO_RATE` accepted a second. A reply waits for its neighbor as a
 datagram does, and ends with its block home when the port takes it or
 refuses it for good, its neighbor never answers, the address changes or the
-core retires; each end that freed its neighbor moves `neighbors_changed`. The
+core's run ends; each end that freed its neighbor moves `neighbors_changed`. The
 infinite lease of RFC 2131, 3.3 is kept as its value, some 136 years, not as
 a lease without end. Everything
 else (broadcast echoes, other types, malformed, too long, over a bound) is
@@ -655,10 +655,9 @@ waits, and a grant chosen for the old address goes stale. A neighbor that expire
 is asked again, and one that does not answer ends the datagram with
 `Outcome::Unreachable`.
 
-`retire` ends a core and hands on what it held, each to its own owner: blocks to
-the pool, the brand to the next core, the port back, and every unread result to
-`RetiredResults`, so a confirmed result does not depend on having been read in
-time. A datagram still running ends `Outcome::Retired`. Blocks applications hold
-stay out (`Pool::outstanding`) and can return later. Serials go on across cores,
-so an old handle finds `CommandState::Gone` at the next core and its result in
-`RetiredResults`.
+`NetworkOwner::ends` ends what is open, and `NetworkOwner::begins` leaves what a new core is, in the
+same place: `new` begins by it too. Between the two the owner of the core tells every end: a datagram
+that still ran ended `Outcome::Retired`, a connection `Ending::Retired`, and a result that is known
+does not depend on having been read in time. The core's blocks are in the pool then. Those that
+applications hold stay out (`Pool::outstanding`) and return later. Serials go on across the runs,
+so an old handle finds `CommandState::Gone`.

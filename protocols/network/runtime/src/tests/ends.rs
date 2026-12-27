@@ -127,16 +127,16 @@ fn a_block_comes_home_from_wherever_it_lies_whoever_goes_first() {
                             // Nothing drives the service meanwhile: what they let go waits for
                             // its end.
                             let has = theirs(socket, has);
-                            let retired = service.retire().retired;
+                            let retired = service.ended();
                             assert!(has.is_none_or(|sent| sent == Sent::Ended(Outcome::Retired)));
                             retired
                         }
                         First::Service => {
-                            let mut retired = service.retire().retired;
-                            retired.pool.take_home();
+                            let mut retired = service.ended();
+                            retired.pool().take_home();
                             // What was sent and never seen went with the service.
                             let out = usize::from(!matches!(lies, Lies::Sent));
-                            assert_eq!(retired.pool.outstanding(), out, "{case}");
+                            assert_eq!(retired.pool().outstanding(), out, "{case}");
                             assert_eq!(
                                 socket.try_reserve().is_err(),
                                 !matches!(lies, Lies::Granted)
@@ -146,9 +146,9 @@ fn a_block_comes_home_from_wherever_it_lies_whoever_goes_first() {
                             retired
                         }
                     };
-                    retired.pool.take_home();
-                    assert_eq!(retired.pool.outstanding(), 0, "{case}");
-                    assert_eq!(retired.pool.free(), BLOCKS, "{case}");
+                    retired.pool().take_home();
+                    assert_eq!(retired.pool().outstanding(), 0, "{case}");
+                    assert_eq!(retired.pool().free(), BLOCKS, "{case}");
                 });
             }
         }
@@ -227,7 +227,8 @@ fn a_block_let_go_wakes_the_service_for_who_waits() {
             again
         };
         let (_, again) = run_tasks(clock, service.run(clock, &mut events), drive);
-        let mut pool = service.retire().retired.pool;
+        let mut pool = service.ended();
+        let pool = pool.pool();
         assert_eq!(pool.outstanding(), 1);
         drop(again);
         assert_eq!(pool.take_home(), 1);
@@ -239,7 +240,7 @@ fn a_block_let_go_wakes_the_service_for_who_waits() {
 #[test]
 fn a_block_let_go_reaches_the_service_that_has_the_pool_then() {
     with_local_network(|right| {
-        let (mut service, [_first, mut second], _, stop) = pair(right, 1, MemoryPolicy::KEEP);
+        let (mut service, [first, mut second], _, stop) = pair(right, 1, MemoryPolicy::KEEP);
         let clock = Box::leak(Box::new(VirtualClock::new()));
         let mut events = ();
         let drive = async {
@@ -248,26 +249,11 @@ fn a_block_let_go_reaches_the_service_that_has_the_pool_then() {
             held
         };
         let (_, held) = run_tasks(clock, service.run(clock, &mut events), drive);
-        let retired = service.retire().retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut next: TestPair<'_, _, 2> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut next = service.ended();
+        drop((first, second));
+        let lanes = next.take_lanes().unwrap();
         let group = held.group();
-        let mut socket = next
-            .bind(5002, Dscp::default(), group, storage())
-            .ok()
-            .unwrap();
+        let mut socket = next.bind(5002, Dscp::default(), group, lanes).ok().unwrap();
         let cx = &mut Context::from_waker(Waker::noop());
         let drive = async {
             assert!(pin!(socket.reserve()).poll(cx).is_pending());
@@ -281,7 +267,8 @@ fn a_block_let_go_reaches_the_service_that_has_the_pool_then() {
         };
         let (_, block) = run_tasks(clock, next.run(clock, &mut events), drive);
         drop((block, socket));
-        let mut pool = next.retire().retired.pool;
+        let mut pool = next.ended();
+        let pool = pool.pool();
         pool.take_home();
         assert_eq!(pool.outstanding(), 0);
     });
@@ -311,7 +298,8 @@ fn a_socket_lets_all_go_that_it_held_ahead() {
             if first == First::Theirs {
                 socket = None;
             }
-            let mut pool = service.retire().retired.pool;
+            let mut pool = service.ended();
+            let pool = pool.pool();
             drop(socket);
             pool.take_home();
             assert_eq!((pool.outstanding(), pool.free()), (0, BLOCKS));
@@ -347,7 +335,8 @@ fn an_observer_outlives_its_socket_and_its_service() {
                 observer = None;
             }
             drop(socket);
-            let mut pool = service.retire().retired.pool;
+            let mut pool = service.ended();
+            let pool = pool.pool();
             if let Some(observer) = observer {
                 let sent = observer.take().ok();
                 assert_eq!(sent, Some(Sent::Ended(Outcome::Accepted)));

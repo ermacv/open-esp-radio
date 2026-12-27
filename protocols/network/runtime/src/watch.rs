@@ -7,12 +7,12 @@ use oer_protocols_network_core::Configuration;
 use crate::boundary::Latest;
 
 /// Where a service says the interface's address at the end of every turn that
-/// changed it ([`Core::configuration_changes`]). The service's end, by retirement
-/// or drop, ends the watch for good.
+/// changed it ([`Core::configuration_changes`]). The network's end says that the address is gone, and
+/// its next run says one again; the service's drop ends the watch for good.
 ///
 /// [`Core::configuration_changes`]: oer_protocols_network_core::Core::configuration_changes
 pub struct ConfigurationWatch {
-    /// `None` once the service ended, as the lease leaves with its core.
+    /// `None` while the network is ended, as the lease goes with it.
     latest: Latest<Option<Configuration>>,
 }
 
@@ -49,11 +49,15 @@ impl Says<'_> {
     pub(crate) fn say(&self, configuration: Configuration) {
         self.latest.say(Some(configuration));
     }
+
+    pub(crate) fn gone(&self) {
+        self.latest.say(None);
+    }
 }
 
 impl Drop for Says<'_> {
     fn drop(&mut self) {
-        self.latest.say(None);
+        self.gone();
     }
 }
 
@@ -63,14 +67,15 @@ pub struct Watch<'a> {
 }
 
 impl Watch<'_> {
-    /// The address now, its version and its lease; `None` once the service ended.
+    /// The address now, its version and its lease; `None` once the network ended, and
+    /// until its next run.
     #[must_use]
     pub fn read(&self) -> Option<Configuration> {
         self.latest.read()
     }
 
     /// Wait until something was said since this was last asked, the first word
-    /// among it: the address, or `None` at once whenever the service has ended.
+    /// among it: the address, or `None` at once while the network is ended.
     pub async fn changed(&mut self) -> Option<Configuration> {
         poll_fn(|cx| self.latest.poll_said(cx)).await;
         let said = self.latest.read();

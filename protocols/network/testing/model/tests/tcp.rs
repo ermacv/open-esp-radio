@@ -248,17 +248,12 @@ fn run(case: Case, seed: u64) -> (End, u64) {
             AGE,
         );
         let went = Rc::new(RefCell::new(Vec::new()));
-        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, _, (), _, _> =
-            NetworkOwner::with_tcp(
-                brand,
-                interface,
-                pool.plain(),
-                Port {
-                    went: Rc::clone(&went),
-                    raised: false,
-                },
-                table,
-            );
+        let mut port = Port {
+            went: Rc::clone(&went),
+            raised: false,
+        };
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 1, 2, POOL, (), _, _> =
+            NetworkOwner::with_tcp(brand, interface, pool.plain(), table);
 
         let mut chance = Chance(seed);
         let mut wire = Wire::default();
@@ -403,9 +398,10 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                 socket.close();
             }
             peer.poll(time, &mut wire, &mut sockets);
-            net.tick(at(now), &mut ());
+            net.tick(&port, at(now), &mut ());
             while let Some(demand) = net.poll_demand(at(now)) {
                 net.transmit(
+                    &mut port,
                     at(now),
                     demand.grant(),
                     |_, (), _| unreachable!(),

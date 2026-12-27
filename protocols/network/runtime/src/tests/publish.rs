@@ -3,6 +3,7 @@
 //! stop or a cancelled run.
 
 use crate::tests::Room;
+use crate::tests::ported::{NetworkOwner, Service};
 use core::cell::Cell;
 use core::future::poll_fn;
 use oer_protocols_ieee802_wire::Eui48;
@@ -34,7 +35,6 @@ type PlanService<'n, B, D = ()> = Service<
     (),
     D,
 >;
-type PlanEnded<'n, B> = Ended<'n, B, SIZE, 2, PLAN_CREDITS, PLAN_BLOCKS, WirePort>;
 
 /// What the service's sink heard of its publishing, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -216,7 +216,7 @@ fn a_refusal_in_the_middle_of_a_turn_loses_nothing() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (mut ended, results) = run_tasks(clock, serve, drive);
         assert!(
@@ -232,10 +232,13 @@ fn a_refusal_in_the_middle_of_a_turn_loses_nothing() {
 }
 
 /// Every block comes home and the pool has them all.
-fn home<'n, B: 'n>(ended: &mut PlanEnded<'n, B>, sockets: [PlanSocket<'n, B>; 2]) {
+fn home<'n, B: 'n, D: crate::Diagnostics>(
+    ended: &mut PlanService<'n, B, D>,
+    sockets: [PlanSocket<'n, B>; 2],
+) {
     drop(sockets);
-    ended.retired.pool.take_home();
-    assert_eq!(ended.retired.pool.outstanding(), 0);
+    ended.pool().take_home();
+    assert_eq!(ended.pool().outstanding(), 0);
 }
 
 /// How a test ends its service.
@@ -290,7 +293,7 @@ fn an_end_with_ready_work_unsent_returns_every_owner<'n, Net: Brand + 'n>(
             })
             .await;
         }
-        service.retire()
+        service.ended()
     };
     let (mut ended, observers) = run_tasks(clock, serve, drive);
     let results: Vec<_> = observers
@@ -366,7 +369,7 @@ fn one_turn_sends_its_budget_in_turn() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
         assert_eq!(policy.count(Step::Accepted), 8 + 2);

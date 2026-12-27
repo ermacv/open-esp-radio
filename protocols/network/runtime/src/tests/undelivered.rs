@@ -145,8 +145,8 @@ fn a_word_hides_no_block_from_its_owner() {
             stop.try_send(()).ok().unwrap();
         };
         run_tasks(clock, service.run(clock, &mut ()), drive);
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.outstanding(), 1);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().outstanding(), 1);
         super::returned(&mut ended, socket);
     });
 }
@@ -173,8 +173,8 @@ fn a_dropped_socket_s_words_keep_no_block() {
             stop.try_send(()).ok().unwrap();
         };
         run_tasks(clock, service.run(clock, &mut ()), drive);
-        let mut ended = service.retire();
-        ended.retired.pool.take_home();
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        let mut ended = service.ended();
+        ended.pool().take_home();
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }

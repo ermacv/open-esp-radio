@@ -40,17 +40,12 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
             AGE,
         );
         let went = Rc::new(RefCell::new(Vec::new()));
-        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, POOL, _, (), _, _> =
-            NetworkOwner::with_tcp(
-                brand,
-                interface,
-                pool.plain(),
-                Port {
-                    went: Rc::clone(&went),
-                    raised: false,
-                },
-                table,
-            );
+        let mut port = Port {
+            went: Rc::clone(&went),
+            raised: false,
+        };
+        let mut net: NetworkOwner<'_, _, SIZE, 1, 1, 2, 2, POOL, (), _, _> =
+            NetworkOwner::with_tcp(brand, interface, pool.plain(), table);
         let ours = net.open(5000, Dscp::default()).unwrap();
 
         let mut wire = Wire::default();
@@ -74,20 +69,21 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
         let theirs = sockets.add(socket);
 
         let (mut heard, mut received) = (Vec::new(), Vec::new());
-        for (number, (port, length)) in datagrams.iter().enumerate() {
+        for (number, (to, length)) in datagrams.iter().enumerate() {
             let now = number as u64 * 10;
             let time = smoltcp::time::Instant::from_millis(now.cast_signed());
             let mut block = net.pool().take().unwrap();
             block.fill(&vec![number as u8; *length]).unwrap();
             let remote = Remote {
                 address: Ipv4Address::new(THEIR_IP),
-                port: *port,
+                port: *to,
             };
             let command = net.send(at(now), &ours, remote, block).unwrap();
             // A question to the neighbor and its answer come before the datagram.
             for _ in 0..4 {
                 while let Some(demand) = net.poll_demand(at(now)) {
                     net.transmit(
+                        &mut port,
                         at(now),
                         demand.grant(),
                         |_, (), _| unreachable!(),

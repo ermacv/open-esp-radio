@@ -183,8 +183,7 @@ fn side<'n, B: Brand + 'n>(
     WirePort,
     Sender<'n, (), 1>,
 ) {
-    let (mut owner, wire, holds) = owner_at(right, station, address);
-    let kept = Kept::<_, Shares, SEATS>::again(owner.pool(), holds).unwrap();
+    let (owner, wire, kept) = owner_at::<_, Shares, SEATS>(right, station, address);
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let (service, seats) =
         Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
@@ -237,9 +236,9 @@ fn walk(seed: u64, met: &RefCell<Met>) {
                 join(ours.run(clock, &mut ()), theirs.run(clock, &mut ())).await;
             };
             run_tasks(clock, networks, join(applications, air));
-            let (ours, theirs) = (ours.retire(), theirs.retire());
-            assert_eq!(ours.retired.pool.free(), POOL, "seed {seed}");
-            assert_eq!(theirs.retired.pool.free(), POOL, "seed {seed}");
+            let (mut ours, mut theirs) = (ours.ended(), theirs.ended());
+            assert_eq!(ours.pool().free(), POOL, "seed {seed}");
+            assert_eq!(theirs.pool().free(), POOL, "seed {seed}");
         });
     });
 }

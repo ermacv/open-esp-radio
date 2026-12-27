@@ -166,7 +166,6 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
     let made = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
-        HostPort::new(wire.here()),
         Cycles,
         SEED,
     );
@@ -178,10 +177,11 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
     let own = alarm.waits(&waits);
     let timer = own.timer();
     let ended = Bell::new();
+    let mut port = HostPort::new(wire.here());
     {
         pinned!(
             network = async {
-                service.run(&timer, &mut ()).await;
+                service.run(&mut port, &timer, &mut ()).await;
                 ended.ring();
             }
         );
@@ -196,7 +196,7 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) -> NoNetwork {
                 pinned!(streams = echo::streams(&mut tcp, &timer));
                 pinned!(work = echo::work(asked.here(), counts));
                 pinned!(users = echo::until_the_network_ends(datagrams, streams, work));
-                // The sockets do not end with a service that nobody retires.
+                // The sockets do not end with a run: nobody ends the network.
                 select(users, poll_fn(|cx| ended.poll(cx))).await;
             }
         );

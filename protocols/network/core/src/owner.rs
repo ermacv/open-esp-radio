@@ -1,11 +1,11 @@
-//! The one owner of a core, its pool and its port.
+//! The one owner of a core and its pool, which is lent the port for each use of it.
 
 use crate::block::{CopyPlaces, PlaceOfBlocks};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, PortWakes, Taken, Way,
+    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Taken, Way,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -17,7 +17,7 @@ use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Arrival, CommandId, CommandState, Configuration, Core, DatagramSize, Declined, Demand, Ends,
     Evicted, Eviction, FillFailed, Flow, Grant, NetEvent, OpenRefused, Outcome, Queued, Remote,
-    RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
+    SendRefusal, SendRefused, SocketId, StaleSocket, TagState, Undelivered, WorkId,
 };
 use crate::payload::Payload;
 use crate::tcp::table::{NoTcp, Streams};
@@ -26,53 +26,6 @@ use crate::tcp::{
     ListenRefused, ListenerId, NoBlock, NotEnded, Progress, Read, Stored, WindowBlocks,
     WriteRefused,
 };
-
-/// What a retired core hands on, each to its own owner.
-#[derive(Debug)]
-pub struct Retired<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const BLOCKS: usize,
-    P,
-    T = (),
-    S = NoServer,
-    X = NoTcp,
-> {
-    /// Its results, whenever their observers come.
-    pub results: RetiredResults<B, SOCKETS, CREDITS, T>,
-    pub pool: Pool<'m, B, SIZE, BLOCKS>,
-    pub brand: CoreBrand<B>,
-    pub port: P,
-    /// The interface's DHCP server with its leases, if it had one: the next
-    /// core of this interface goes on with it.
-    pub server: Option<S>,
-    /// Its connections' table, with an end for each, or [`NoTcp`].
-    pub tcp: X,
-}
-
-impl<
-    'm,
-    B,
-    const SIZE: usize,
-    const SOCKETS: usize,
-    const CREDITS: usize,
-    const BLOCKS: usize,
-    P,
-    T,
-    S,
-    X: Connects<'m, B, SIZE>,
-> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>
-{
-    /// The end of a connection of the core, which the retirement gave it if
-    /// nothing else had: [`Ending::Retired`](crate::Ending::Retired). A peer's
-    /// close is said only if all before it was read.
-    pub fn take_end(&mut self, id: ConnectionId<B>) -> End {
-        self.tcp.leave(id, &mut self.pool)
-    }
-}
 
 /// A frame that was written in the port's buffer.
 #[derive(Debug, Eq, PartialEq)]
@@ -149,7 +102,7 @@ fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> boo
     asked.has(destination, P::priority(dscp))
 }
 
-/// The sole owner of a core, its pool and its port: the core takes and gives
+/// The sole owner of a core and its pool: the core takes and gives
 /// values, and one method joins a frame, the port's buffer and the
 /// core's commitment, so no frame leaves unknown to the core.
 #[derive(Debug)]
@@ -162,14 +115,12 @@ pub struct NetworkOwner<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     const BLOCKS: usize,
-    P,
     T = (),
     S = NoServer,
     X = NoTcp,
 > {
     core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
     pool: Pool<'m, B, SIZE, BLOCKS>,
-    port: P,
 }
 
 impl<
@@ -181,19 +132,17 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     const BLOCKS: usize,
-    P: FramePort,
     T: Copy,
     S: Serves,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S>
 {
     /// The owner of `brand`'s core, which carries no connections.
     pub fn new(
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE, BLOCKS>,
-        port: P,
     ) -> Self {
-        Self::with_tcp(brand, interface, pool, port, NoTcp)
+        Self::with_tcp(brand, interface, pool, NoTcp)
     }
 }
 
@@ -206,11 +155,10 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     const BLOCKS: usize,
-    P: FramePort,
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
 {
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
@@ -218,13 +166,11 @@ impl<
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE, BLOCKS>,
-        port: P,
         tcp: X,
     ) -> Self {
         Self {
             core: Core::with_tcp(brand, interface, tcp),
             pool,
-            port,
         }
     }
 
@@ -232,13 +178,14 @@ impl<
     /// datagram [`Outcome::Unreachable`](crate::Outcome::Unreachable). The first that waits comes
     /// back, for [`Self::publish`].
     #[inline(never)]
-    pub fn raise<C: Count + ?Sized>(
+    pub fn raise<P: FramePort, C: Count + ?Sized>(
         &mut self,
+        port: &mut P,
         now: Instant,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Option<Grant<B>> {
-        let Self { core, pool, port } = self;
+        let Self { core, pool } = self;
         // Certainly no work: nothing is walked.
         if core.idle() {
             return None;
@@ -284,8 +231,9 @@ impl<
     ///
     /// # Errors
     /// [`Unsent`].
-    pub fn publish<C: Count + ?Sized>(
+    pub fn publish<P: FramePort, C: Count + ?Sized>(
         &mut self,
+        port: &mut P,
         now: Instant,
         expected: Option<Grant<B>>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
@@ -302,7 +250,7 @@ impl<
                     core.first(now, takes, count).map(Demand::grant)
                 })
         };
-        self.fill(now, picks, produce, &goes, count)
+        self.fill(port, now, picks, produce, &goes, count)
     }
 
     /// Send the granted work and no other, if the port lends a buffer for it now: for a port with
@@ -310,15 +258,16 @@ impl<
     ///
     /// # Errors
     /// [`Unsent`].
-    pub fn transmit<C: Count + ?Sized>(
+    pub fn transmit<P: FramePort, C: Count + ?Sized>(
         &mut self,
+        port: &mut P,
         now: Instant,
         grant: Grant<B>,
         produce: impl FnOnce(WorkId, T, &mut Payload<'_>) -> Result<(), Declined>,
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
-        if raised(&mut self.port, &grant) == Way::Nowhere {
+        if raised(port, &grant) == Way::Nowhere {
             self.core
                 .reject(now, &grant, Outcome::Unreachable, &mut self.pool);
             return Err(Unsent::Nowhere);
@@ -327,12 +276,13 @@ impl<
                      asked: Asked| {
             Some(grant).filter(|grant| is_for::<P>(asked, grant.goes_to()))
         };
-        self.fill(now, picks, produce, &goes, count)
+        self.fill(port, now, picks, produce, &goes, count)
     }
 
     /// Fill the next buffer that the port lends with the work that `picks` finds for it.
-    fn fill<C: Count + ?Sized>(
+    fn fill<P: FramePort, C: Count + ?Sized>(
         &mut self,
+        port: &mut P,
         now: Instant,
         picks: impl FnOnce(
             &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
@@ -342,7 +292,7 @@ impl<
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
     ) -> Result<Transmitted<B, T>, Unsent> {
-        let Self { core, pool, port } = self;
+        let Self { core, pool } = self;
         // What the call below says, if the port has a buffer.
         let mut sent = Err(Unsent::NoBuffer);
         let lent = port.lend(|asked, slot| {
@@ -389,21 +339,22 @@ impl<
     }
 
     /// Advance to `now`; see [`Core::tick`]. What waited too long ends.
-    pub fn tick(&mut self, now: Instant, events: &mut impl EventSink<NetEvent>) {
+    pub fn tick(
+        &mut self,
+        port: &impl FramePort,
+        now: Instant,
+        events: &mut impl EventSink<NetEvent>,
+    ) {
         self.core.tick(now, &mut self.pool, events);
         if self.core.oldest().is_some_and(|until| until <= now) {
-            let port = &self.port;
             let sleeps = |station| port.sleeps(station);
             self.core.expire(now, sleeps, &mut self.pool, events);
         }
     }
 
     /// Tell the core the port's link at `now`; see [`Core::link`].
-    pub fn observe_link(&mut self, now: Instant)
-    where
-        P: FrameSource,
-    {
-        self.core.link(now, self.port.link());
+    pub fn observe_link(&mut self, port: &impl FrameSource, now: Instant) {
+        self.core.link(now, port.link());
     }
 
     /// See [`Core::configuration`].
@@ -473,8 +424,9 @@ impl<
     /// dropped with [`NotLent`] counted, and its buffer stays the port's.
     /// `count` hears a refusal for want of credit with the loans then out
     /// ([`Count::no_credit`]).
-    pub fn take_frame<C: Count + ?Sized>(
+    pub fn take_frame<P, C: Count + ?Sized>(
         &mut self,
+        port: &mut P,
         now: Instant,
         events: &mut impl EventSink<NetEvent>,
         count: &C,
@@ -485,7 +437,7 @@ impl<
         let core = &mut self.core;
         let pool = &mut self.pool;
         let mut lent = None;
-        let taken = self.port.take_frame(|frame, holding| {
+        let taken = port.take_frame(|frame, holding| {
             let Some(to) = core.input_view(now, frame, holding, pool, events) else {
                 return Keep::Drop;
             };
@@ -549,12 +501,12 @@ impl<
 
     /// Give the port blocks to copy into, for as many frames as it has a cell for, counted toward
     /// `group`: never the pool's last one, which control work needs.
-    pub fn give_places(&mut self, group: Group<B>, _right: CopyPlaces<SIZE>)
+    pub fn give_places<P>(&mut self, port: &mut P, group: Group<B>, _right: CopyPlaces<SIZE>)
     where
         P: FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
     {
         let pool = &mut self.pool;
-        self.port.take_places(|| {
+        port.take_places(|| {
             P::CopyPlace::of(|| {
                 if pool.free() > 1 {
                     pool.take_as(group).ok()
@@ -563,25 +515,6 @@ impl<
                 }
             })
         });
-    }
-
-    /// The port, and the pool that the blocks it copies into come home to: for whoever waits for
-    /// them, since the core waits for nothing.
-    pub const fn port_and_pool(&mut self) -> (&mut P, &mut Pool<'m, B, SIZE, BLOCKS>) {
-        (&mut self.port, &mut self.pool)
-    }
-
-    /// End a burst of publications.
-    pub fn flush(&mut self) {
-        self.port.flush();
-    }
-
-    /// The port's wakes, for whoever waits on it: the core waits for nothing.
-    pub const fn port_wakes(&mut self) -> &mut impl PortWakes
-    where
-        P: PortWakes,
-    {
-        &mut self.port
     }
 
     /// See [`Core::open`].
@@ -735,34 +668,14 @@ impl<
         &mut self.pool
     }
 
-    /// The port, to read.
-    pub const fn port(&self) -> &P {
-        &self.port
+    /// See [`Core::ends`].
+    pub fn ends(&mut self) {
+        self.core.ends(&mut self.pool);
     }
 
-    /// End the core: results, pool, the next core's brand and the port all
-    /// come back. See [`Core::retire`].
-    pub fn retire(self) -> Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X> {
-        let Self {
-            core,
-            mut pool,
-            port,
-            ..
-        } = self;
-        let (results, brand, server, tcp) = core.retire(&mut pool);
-        Retired {
-            results,
-            pool,
-            brand,
-            port,
-            server,
-            tcp,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) const fn port_mut(&mut self) -> &mut P {
-        &mut self.port
+    /// See [`Core::begins`].
+    pub fn begins(&mut self) {
+        self.core.begins();
     }
 }
 
@@ -775,12 +688,18 @@ impl<
     const RECEIVED: usize,
     const NEIGHBORS: usize,
     const BLOCKS: usize,
-    P: FramePort,
     T: Copy,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, P, T, S, X>
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, BLOCKS, T, S, X>
 {
+    /// The end of a connection behind [`Self::ends`], which gave it one if nothing else had:
+    /// [`Ending::Retired`](crate::Ending::Retired). A peer's close is said only if all before it was
+    /// read.
+    pub fn leave(&mut self, id: ConnectionId<B>) -> End {
+        self.core.leave(id, &mut self.pool)
+    }
+
     /// See [`Core::connect`].
     ///
     /// # Errors

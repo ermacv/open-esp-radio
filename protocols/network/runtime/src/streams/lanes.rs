@@ -365,12 +365,35 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
     for Ears<'_, '_, B, SIZE, UP, DOWN, READ>
 {
     fn drop(&mut self) {
-        while self.up.try_receive().is_some() {}
-        self.ended.ring();
+        self.ends();
     }
 }
 
-/// The service's ends that speak. Whatever ends the service, a retirement or
+impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
+    Ears<'_, '_, B, SIZE, UP, DOWN, READ>
+{
+    /// Hear nothing any more: what was said and not heard is let go.
+    pub(super) fn ends(&self) {
+        while self.up.try_receive().is_some() {}
+        self.ended.ring();
+    }
+
+    /// Whether [`Self::ends`] came.
+    pub(super) const fn is_over(&self) -> bool {
+        self.ended.count() != 0
+    }
+
+    /// As a new seat's, whose last holder is gone.
+    pub(super) fn again(&self) {
+        while self.call.try_receive().is_some() {}
+        while self.up.try_receive().is_some() {}
+        self.rooms.take();
+        self.read.take();
+        self.ended.take();
+    }
+}
+
+/// The service's ends that speak. Whatever ends the network, [`Service::end`](crate::Service::end) or
 /// a drop, each lane has its last word from this.
 pub(super) struct Mouth<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize> {
     pub(super) grants: Sender<'a, Grant<'m, B, SIZE>, UP>,
@@ -382,6 +405,13 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize> Drop
     for Mouth<'_, '_, B, SIZE, UP, DOWN>
 {
     fn drop(&mut self) {
+        self.ends();
+    }
+}
+
+impl<B, const SIZE: usize, const UP: usize, const DOWN: usize> Mouth<'_, '_, B, SIZE, UP, DOWN> {
+    /// The last word in each lane.
+    pub(super) fn ends(&self) {
         put(&self.grants, Grant::Gone);
         put(&self.down, Down::Gone);
         put(&self.answers, Answer::Over);

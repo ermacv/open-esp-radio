@@ -140,7 +140,7 @@ impl CopyPlace for Place {
 const SIZE: usize = 1500;
 const BLOCKS: usize = 16;
 type Net<'n, 'p, B> =
-    Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, &'p mut Port<'p, Block<'n, B, SIZE>>>;
+    Service<'n, 'n, B, SIZE, 2, 4, 4, 2, BLOCKS, 8, 4, Port<'p, Block<'n, B, SIZE>>>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -525,7 +525,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                 Mtu::ETHERNET,
                 Age::new(Duration::from_secs(60)).unwrap(),
             );
-            let owner = NetworkOwner::new(brand, interface, pool, port);
+            let owner = NetworkOwner::new(brand, interface, pool);
             let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
             let mut service: Net<'_, '_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
             service.copy_into(copies, PLACES);
@@ -566,9 +566,10 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             {
                 let mut network = pin!(async {
                     match runs {
-                        Runs::Whole => service.run(clock, &mut events).await,
+                        Runs::Whole => service.run(port, clock, &mut events).await,
                         Runs::Anew => {
-                            poll_fn(|cx| pin!(service.run(clock, &mut events)).poll(cx)).await;
+                            poll_fn(|cx| pin!(service.run(port, clock, &mut events)).poll(cx))
+                                .await;
                         }
                     }
                 });
@@ -662,7 +663,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             if meanwhile == Meanwhile::Stopped {
                 assert!(model.buffers_free().get() < free);
                 let home = {
-                    let mut recall = pin!(service.recall());
+                    let mut recall = pin!(service.recall(port));
                     assert!(recall.as_mut().poll(&mut cx).is_pending());
                     assert!(radio_woken.take(), "the radio hears of its buffers");
                     pass!(engine, radio, model, &mut cx);
@@ -671,8 +672,8 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                     };
                     home
                 };
-                let ended = service.retire_whole(home);
-                assert_eq!(ended.retired.pool.held(copies), 0);
+                service.end_whole(home);
+                assert_eq!(service.pool().held(copies), 0);
             }
             assert_eq!(model.buffers_free().get(), free);
             assert_eq!(model.places_held(), 0);

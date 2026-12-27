@@ -62,8 +62,8 @@ fn a_datagram_that_a_socket_sends_is_copied_once() {
             );
         });
         // Its own block, which the application wrote in, and the port's buffer.
-        let places = blocks(&mut ended.retired.pool, &mark());
-        assert_eq!(places + sent(&ended.retired.port, &mark()), 1 + 1);
+        let places = blocks(ended.pool(), &mark());
+        assert_eq!(places + sent(&ended.port, &mark()), 1 + 1);
         drop(socket);
     });
 }
@@ -79,7 +79,7 @@ fn a_datagram_that_a_copying_socket_receives_is_copied_once() {
             settle().await;
         });
         // The port's buffer, which went home, and the block.
-        assert_eq!(1 + blocks(&mut ended.retired.pool, &mark()), 1 + 1);
+        assert_eq!(1 + blocks(ended.pool(), &mark()), 1 + 1);
         drop(socket);
     });
 }
@@ -92,8 +92,8 @@ fn a_ping_is_copied_twice() {
             comes(wire, super::local::pings(&mark()));
             settle().await;
         });
-        let places = 1 + blocks(&mut ended.retired.pool, &mark());
-        assert_eq!(places + sent(&ended.retired.port, &mark()), 1 + 2);
+        let places = 1 + blocks(ended.pool(), &mark());
+        assert_eq!(places + sent(&ended.port, &mark()), 1 + 2);
         drop(socket);
     });
 }
@@ -121,8 +121,8 @@ fn a_text_that_tcp_sends_is_copied_once_each_time_it_goes() {
                 super::streams::pass(clock, 100).await;
             }
         });
-        assert_eq!(sent(&ended.retired.port, &mark()), 2);
-        assert_eq!(blocks::<_, SIZE, POOL>(&mut ended.retired.pool, &mark()), 1);
+        assert_eq!(sent(&ended.port, &mark()), 2);
+        assert_eq!(blocks::<_, SIZE, POOL>(ended.pool(), &mark()), 1);
     });
 }
 
@@ -149,7 +149,7 @@ fn received(more: impl FnOnce(&mut super::streams::peer::Peer)) -> usize {
             assert_eq!(text.octets(), mark());
             drop(text);
         });
-        blocks::<_, SIZE, POOL>(&mut ended.retired.pool, &mark())
+        blocks::<_, SIZE, POOL>(ended.pool(), &mark())
     })
 }
 

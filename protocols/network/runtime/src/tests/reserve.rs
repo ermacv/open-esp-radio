@@ -3,6 +3,7 @@
 //! own expected count of where every block is, and checks it against what
 //! the sockets and the pool's holder see.
 
+use crate::tests::ported::{NetworkOwner, Service};
 use oer_portable_records_contracts_events::EventSink;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_core::BlockStorage;
@@ -20,7 +21,6 @@ type Svc<'n, B> =
     Service<'n, 'n, B, SIZE, 3, CREDITS, RECEIVED, 2, POOL, DEPTH, RECEIVED, WirePort>;
 type Sock<'n, B> = TestSocket<'n, B>;
 type Held<'n, B> = Vec<Block<'n, B, SIZE>>;
-type Ended3<'n, B> = Ended<'n, B, SIZE, 3, CREDITS, POOL, WirePort>;
 
 /// The blocks each reservation the service took asked for, in order.
 #[derive(Default)]
@@ -136,18 +136,18 @@ fn ones(count: usize) -> Vec<u8> {
 }
 
 /// After a retirement: `socket` goes, and what lay in its lanes: how many blocks came home.
-fn let_go<'n, B: 'n>(ended: &mut Ended3<'n, B>, socket: TestSocket<'n, B>) -> usize {
-    ended.retired.pool.take_home();
+fn let_go<'n, B: 'n>(ended: &mut Svc<'n, B>, socket: TestSocket<'n, B>) -> usize {
+    ended.pool().take_home();
     drop(socket);
-    ended.retired.pool.take_home()
+    ended.pool().take_home()
 }
 
 /// After a retirement: everything in hands goes home, and the pool is whole,
 /// with no group charged.
-fn whole<'n, B: 'n>(ended: &mut Ended3<'n, B>, groups: [Group<B>; 2], hands: [Held<'n, B>; 3]) {
+fn whole<'n, B: 'n>(ended: &mut Svc<'n, B>, groups: [Group<B>; 2], hands: [Held<'n, B>; 3]) {
     drop(hands);
-    ended.retired.pool.take_home();
-    let pool = &ended.retired.pool;
+    ended.pool().take_home();
+    let pool = &*ended.pool();
     assert_eq!((pool.free(), pool.outstanding()), (POOL, 0));
     for group in groups.into_iter().chain([Group::shared()]) {
         assert_eq!(pool.held(group), 0);
@@ -196,9 +196,9 @@ fn a_reservation_is_granted_block_by_block_as_blocks_come_home() {
             asked.0, expected,
             "the holder's, the socket's, and the two its takes renewed"
         );
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.free(), 0);
-        assert_eq!(ended.retired.pool.held(groups[0]), 5);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().free(), 0);
+        assert_eq!(ended.pool().held(groups[0]), 5);
         assert_eq!(
             let_go(&mut ended, first),
             1,
@@ -249,9 +249,9 @@ fn a_cancelled_wait_keeps_what_its_request_is_granted() {
         let mut expected = ones(POOL);
         expected.extend([4, 2]);
         assert_eq!(asked.0, expected);
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.free(), 0);
-        assert_eq!(ended.retired.pool.held(groups[0]), 2);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().free(), 0);
+        assert_eq!(ended.pool().held(groups[0]), 2);
         assert_eq!(
             let_go(&mut ended, first),
             0,
@@ -299,13 +299,9 @@ fn a_close_keeps_what_was_granted_and_ends_what_was_not() {
             assert_eq!(first.try_reserve().err(), Some(SocketClosed));
         }
         assert_eq!(taken.len(), 1, "what was granted stays the socket's");
-        let mut ended = service.retire();
-        assert_eq!(
-            ended.retired.pool.free(),
-            3,
-            "none is granted after the close"
-        );
-        assert_eq!(ended.retired.pool.held(groups[0]), 1);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().free(), 3, "none is granted after the close");
+        assert_eq!(ended.pool().held(groups[0]), 1);
         whole(&mut ended, groups, [held, taken, Vec::new()]);
     });
 }
@@ -359,9 +355,9 @@ fn blocks_granted_while_the_close_waits_in_the_lane_stay_the_socket_s() {
             "a closing socket's takes ask for nothing"
         );
         assert_eq!(taken.len(), 3, "granted before the close was taken");
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.free(), 2, "none is granted after it");
-        assert_eq!(ended.retired.pool.held(groups[0]), 3);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().free(), 2, "none is granted after it");
+        assert_eq!(ended.pool().held(groups[0]), 3);
         whole(&mut ended, groups, [held, taken, Vec::new()]);
     });
 }
@@ -395,8 +391,8 @@ fn a_retirement_ends_what_is_owed_and_every_granted_block_comes_back_once() {
         let mut expected = ones(POOL - 1);
         expected.push(4);
         assert_eq!(asked.0, expected, "the second's request was never taken");
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.outstanding(), POOL);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().outstanding(), POOL);
         // What was granted before the end is there still, and nothing after it.
         let granted = first.try_reserve().unwrap().unwrap();
         assert_eq!(first.try_reserve().err(), Some(SocketClosed));
@@ -438,8 +434,8 @@ fn a_reservation_past_its_group_s_limit_waits_with_blocks_free() {
         }
         assert_eq!(taken.len(), 2);
         assert_eq!(asked.0, [4, 2], "the second take asks for the two it took");
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.held(groups[0]), 2);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().held(groups[0]), 2);
         whole(&mut ended, groups, [taken, Vec::new(), Vec::new()]);
     });
 }
@@ -494,7 +490,7 @@ fn two_groups_short_of_blocks_share_them_block_by_block_whatever_they_ask() {
         assert_eq!(asked.0[..POOL], ones(POOL));
         assert_eq!(asked.0[POOL..POOL + 2], [16, 1]);
         assert!(asked.0[POOL + 2..].iter().all(|blocks| *blocks == 1));
-        let mut ended = service.retire();
+        let mut ended = service.ended();
         let [first_hand, second_hand] = hands;
         whole(&mut ended, groups, [held, first_hand, second_hand]);
     });
@@ -538,7 +534,7 @@ fn a_refill_leaves_the_lane_s_last_place_to_what_needs_it_more() {
         }
         assert_eq!(asked.0, [4, 2, 3], "no refill took the last place");
         assert!(first.closed(), "the close did");
-        let mut ended = service.retire();
+        let mut ended = service.ended();
         let_go(&mut ended, first);
         whole(&mut ended, groups, [hand, Vec::new(), Vec::new()]);
     });

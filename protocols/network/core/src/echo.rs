@@ -78,6 +78,13 @@ pub(crate) struct Echoes<'m, B, const SIZE: usize> {
 }
 
 impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
+    /// As a new one, with none owed.
+    pub(crate) fn begins(&mut self) {
+        self.take_all(drop);
+        self.window = Instant::from_micros(0);
+        self.accepted = 0;
+    }
+
     pub(crate) const fn new() -> Self {
         Self {
             owed: [const { None }; ECHOES],

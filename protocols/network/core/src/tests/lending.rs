@@ -207,8 +207,13 @@ fn a_lender_s_place_is_no_socket_s_number() {
     with_local_network(|right| {
         let (mut pool, brand) = claimed(right);
         pool.loans().pool(crate::LENDERS, 0).unwrap();
-        let mut stack: crate::NetworkOwner<'static, _, SIZE, 20, 1, 1, 2, BLOCKS, Port> =
-            crate::NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
+        let mut stack: super::ported::NetworkOwner<'static, _, SIZE, 20, 1, 1, 2, BLOCKS, Port> =
+            super::ported::NetworkOwner::new(
+                brand,
+                interface(OUR_IP, 24, None),
+                pool,
+                Port::default(),
+            );
         for port in 0..10 {
             stack.open(5000 + port, best_effort()).unwrap();
         }

@@ -36,17 +36,17 @@ an image. What a composition gives an instance is what its types ask for:
   DHCP to others from a table the composition lends (`Interface::serving`), or
   leased by the core's DHCP client (`Interface::dhcp`), whose seed the image
   draws;
+- the port, which is the composition's: `Service::run` is lent it;
 - the task that polls `Service::run`. An image makes the service in its place
-  (`Service::place`) in its start and gives the executor the future that runs it;
-  who retires a service (`Service::retire`) makes it by
-  value. A socket lives on its network's hart.
+  (`Service::place`) in its start and gives the executor the future that runs it.
+  A socket lives on its network's hart.
 
 Two ends:
 
 - A UDP send completes when the port accepts the datagram
   (`Outcome::Accepted`): API completion is not delivery on air.
-- A network's stop hands on what it held: `Service::retire` returns the port,
-  the pool and every result. The network holds no buffer of the port's between two calls, so
+- A network's end (`Service::end`) is in its place: every socket, connection and producer hears it,
+  and the next run is as the first. The network holds no buffer of the port's between two calls, so
   the port has them all.
 
 ## Owners

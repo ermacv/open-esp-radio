@@ -2,7 +2,7 @@
 //! serves DHCP, and a station's, whose interface leases, over one type.
 
 use super::*;
-use crate::{ConfigurationWatch, Service, StopLane};
+use crate::{ConfigurationWatch, StopLane};
 use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
@@ -113,8 +113,6 @@ fn a_station_leases_from_an_access_point_in_the_same_task() {
             };
             let (_ends, address) = run_tasks(&clock, networks, air);
             assert_eq!(address, Ipv4Address::new(FIRST));
-            assert!(access.retire().retired.server.is_some());
-            assert!(station.retire().retired.server.is_none());
         });
     });
 }

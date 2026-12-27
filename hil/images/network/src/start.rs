@@ -62,7 +62,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let Made { service, ends } = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
-        HostPort::new(port.here()),
         Cycles,
         SEED,
     )
@@ -74,9 +73,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let mut asks = services::Asks(asks.here());
 
     let timer = own.timer();
+    let mut port = HostPort::new(port.here());
     pinned!(
         network = async {
-            service.run(&timer, &mut ()).await;
+            service.run(&mut port, &timer, &mut ()).await;
             program_fault(chip.cores, reason(NoNetwork::Stopped))
         }
     );
