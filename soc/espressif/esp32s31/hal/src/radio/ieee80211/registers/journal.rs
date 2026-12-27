@@ -66,6 +66,8 @@ pub struct MacParts<'l, A: Answers, M: Copy> {
     pub access: RadioAccess<JournalPlacement<'l, A, M>>,
     /// The walker's registers.
     pub walker: super::WifiRxDmaRegisters<JournalPlacement<'l, A, M>>,
+    /// The first interrupt bank's words that the handler has.
+    pub events: super::MacInterruptEventRegisters<JournalPlacement<'l, A, M>>,
 }
 
 /// Give `run` a run's [`MacParts`] over `memories` of `log`.
@@ -81,11 +83,17 @@ pub fn with_mac_parts<'l, A: Answers, M: Copy, R>(
         ),
         oer_ip_espressif_wifi_mac_block::receive::Limits::round(DMA_MEMORY),
     );
+    let events = super::MacInterruptEventRegisters::<JournalPlacement<'l, A, M>>::new(
+        oer_ip_espressif_wifi_mac_block::registers::InterruptEvents::new(
+            oer_portable_machine_mmio::Block::hooked(log, memories.wifi_mac)?,
+        ),
+    );
     crate::radio::phy::registers::journal::with_domain(log, memories, |radio| {
         run(MacParts {
             radio,
             access,
             walker,
+            events,
         })
     })
 }
@@ -114,6 +122,8 @@ pub mod words {
 
     /// The bank's enable word.
     pub const INTERRUPT_ENABLE: Offset = offset!(wifi_mac::enable::OFFSET);
+    /// The bank's status word.
+    pub const INTERRUPT_STATUS: Offset = offset!(wifi_mac::status::OFFSET);
     /// The bank's raw word.
     pub const INTERRUPT_RAW: Offset = offset!(wifi_mac::raw::OFFSET);
     /// The second bank's enable word.

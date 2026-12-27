@@ -65,8 +65,8 @@ pub mod transmit;
 pub mod wifi;
 pub mod writes;
 pub use mac::{
-    Behind, ClosedLine, HandlerPend, LOOKS, MacEvents, MacRaise, MacSeen, NoHandler, OpenLine,
-    mac_hand_over, wifi_interrupt,
+    ClosedLine, HandlerPend, HandlerRaise, LOOKS, MacRaise, MacSeen, NoHandler, OpenLine,
+    mac_entry, mac_hand_over, wifi_interrupt,
 };
 pub use port::Receive;
 pub use ring::{HalRing, OwnRing, PublishedRing, RingRest};

@@ -14,7 +14,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::MacHeApepLength;
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_protocols_ieee80211_wire::phy::{
     Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams,
 };
@@ -139,7 +139,7 @@ fn models(_case: Case) -> Devices {
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        super::written(),
     )
 }
 

@@ -7,19 +7,24 @@ use core::task::Context;
 use std::boxed::Box;
 use std::sync::{Mutex, Once, PoisonError};
 
-use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_protocols_ieee80211_testing_conformance::Asked;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Router};
 
 use crate::mac::tests::{FakeController, InterruptTable, WholePart, WholeToken, tokens};
-use crate::mac::{Behind, HandlerPend, MacEvents, MacRaise, wifi_interrupt};
+use crate::mac::{HandlerPend, MacRaise, wifi_interrupt};
+
+use super::session::Mac;
+
+/// The words of the MAC's first interrupt bank that its handler has.
+pub(super) type Events = MacInterruptEventRegisters<Mac>;
 
 std::thread_local! {
     /// The requests since they were asked for last, of the test that this thread runs.
     static ASKED: Cell<u32> = const { Cell::new(0) };
-    /// What the MAC's handler raises in, and what its bank shows at the next entry.
-    static HANDLER: RefCell<Option<(MacRaise<Asks, Asks>, Bank)>> = const { RefCell::new(None) };
+    /// What the MAC's handler raises in, and its bank's words.
+    static HANDLER: RefCell<Option<(MacRaise<Asks, Asks>, Events)>> = const { RefCell::new(None) };
 }
 
 /// A request that the port's task runs: what pends its line in an image.
@@ -55,49 +60,21 @@ impl<R: Entry> HandlerPend<R> for Asks {
     }
 }
 
-/// The MAC's bank: it shows this until it is acknowledged.
-struct Bank(MacInterruptSeenSet);
-
-impl MacEvents for Bank {
-    type Status = MacInterruptSeenSet;
-    type Cleared = MacInterruptSeenSet;
-
-    fn status(&self) -> MacInterruptSeenSet {
-        self.0
-    }
-    fn seen(status: &MacInterruptSeenSet) -> MacInterruptSeenSet {
-        *status
-    }
-    fn acknowledge(&mut self, status: MacInterruptSeenSet) -> MacInterruptSeenSet {
-        self.0 = MacInterruptSeenSet::EMPTY;
-        status
-    }
-    fn behind(status: &MacInterruptSeenSet, cleared: MacInterruptSeenSet) -> Behind {
-        match status.intersection(cleared).is_empty() {
-            true => Behind::Down,
-            false => Behind::UpAgain,
-        }
-    }
-    fn raw_word(&self) -> u32 {
-        0xfa7a1
-    }
-}
-
 /// The driver's handler over the bank and the raise of this thread's test.
 pub(crate) fn entered(here: Here<'_, WholeToken>) -> Leaves {
     HANDLER.with_borrow_mut(|handler| {
-        let (raise, bank) = handler.as_mut().expect("a bench has its handler");
-        wifi_interrupt(bank, raise, here)
+        let (raise, events) = handler.as_mut().expect("a bench has its handler");
+        wifi_interrupt(events, raise, here)
     })
 }
 
-/// The handler of a new bench raises in `raise`.
-pub(super) fn listens(raise: MacRaise<Asks, Asks>) {
-    HANDLER.set(Some((raise, Bank(MacInterruptSeenSet::EMPTY))));
+/// The handler of a new bench raises in `raise`, over the bank of `events`.
+pub(super) fn listens(raise: MacRaise<Asks, Asks>, events: Events) {
+    HANDLER.set(Some((raise, events)));
 }
 
-/// The MAC raises `seen`, and its line enters the handler.
-pub(super) fn rises(seen: MacInterruptSeenSet) {
+/// The MAC's line enters the handler, over the bank of `events`: a MAC that was reset has new ones.
+pub(super) fn enters(events: Events) {
     static BOUND: Once = Once::new();
     /// The line enters once at a time, and the tests run beside each other.
     static LINE: Mutex<()> = Mutex::new(());
@@ -110,8 +87,7 @@ pub(super) fn rises(seen: MacInterruptSeenSet) {
         Box::leak(Box::new(router.bind(token, WholePart)));
     });
     HANDLER.with_borrow_mut(|handler| {
-        let (_, bank) = handler.as_mut().expect("a bench has its handler");
-        bank.0 = seen;
+        handler.as_mut().expect("a bench has its handler").1 = events;
     });
     let _line = LINE.lock().unwrap_or_else(PoisonError::into_inner);
     oer_soc_espressif_family_interrupt_table::__enter!(WholeToken);

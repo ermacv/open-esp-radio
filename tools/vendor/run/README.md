@@ -233,6 +233,7 @@ where a pair is refused or the tool could not run.
 | `dco-rx-gain-table` | `phy_set_rx_gain_table`, the same | the same, the AGC's two limits behind it | the same |
 | `dco-one-step` | `phy_pbus_rx_dco_cal_1step_new`, the same | `ControlCleared` within | the same |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
+| `mac-interrupt` | the ROM's `wDev_ProcessFiq` over a bank whose causes stand until they are cleared: each cause alone and two together, one that rises again and another that rises behind the clear, and none; what serves a cause answered | the driver's `mac_entry` | nothing but the first bank is asked, and nothing else is cleared; another cause behind the clear is left for an entry of its own; a fatal assertion has the RAW word read beside it, and ends the entry; an entry ends behind three looks at a cause that stands |
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | the unit's `Open::quiet` | the activity is not read before the request; the poll of the activity has a bound |
 | `chain-taken-back` | libpp's `lmacStopTransmit` over a queue that waits | `TxQueues::take_back_tx` | VALID is asked first; an edge and a collision that rose meanwhile are cleared |
 | `chain-on-air` | the same over a queue whose chain the MAC has | the same | nothing is written over a chain that is on the air |
@@ -264,7 +265,7 @@ segment holds, so that a run that reached one would stop there. `systimer-target
 of the ROM alone, runs in that image too. `mac-start` runs
 the library's `wdev_funcs_init` first, which fills the ROM's table of the MAC's
 functions, and so do `mac-tx-program`, `beacon-queue`, `move-powers`, `single-ended`,
-`aggregate-ended`, `tx-error` and `rts-error`; nothing runs before the others.
+`aggregate-ended`, `tx-error`, `rts-error` and `mac-interrupt`; nothing runs before the others.
 
 **In a whole run** the vendor's run marks each call of a pair's function
 (`Mark::PairedBegan`, `Mark::PairedEnded`), and the pair's expectation stands

@@ -21,6 +21,7 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
+use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
 use oer_portable_machine_model::{
     Access, AsWritten, Direction, Entry, EntryIndex, JournalLog, Region, RunDuration,
 };
@@ -49,6 +50,7 @@ pub mod interface_edca;
 pub mod interface_end;
 pub mod key_end;
 mod key_installed;
+pub mod mac_interrupt;
 pub mod mac_quiet;
 pub mod mac_start;
 pub mod mac_stop;
@@ -72,7 +74,13 @@ pub mod txdc_pwdet;
 pub mod txdc_search;
 
 /// The models a pair's sides run over.
-pub type Devices = PhyDevices<AsWritten>;
+pub type Devices = PhyDevices<MacInterruptBank<AsWritten>>;
+
+/// The words of a pair's models that no device of theirs owns, the MAC's interrupt bank among them: as
+/// they were written.
+pub const fn written() -> MacInterruptBank<AsWritten> {
+    MacInterruptBank::as_written(regions::wifi_mac::REGION, AsWritten)
+}
 
 /// One step of a side: a command of the analog bus, another access, what
 /// the code asks of time there, or, after them, an octet it left in a
@@ -1029,6 +1037,8 @@ pub enum Paired {
     RxAgreementMoved,
     /// `wDev_Insert_KeyEntry`, a key written into its entry, against ours.
     KeyInstalled,
+    /// `wDev_ProcessFiq`, an entry of the MAC's interrupt, against ours.
+    MacInterrupt,
     /// `hal_crypto_clr_key_entry`, against our removal of an interface's last key.
     KeyEnd,
     /// `hal_crypto_clr_key_entry`, then `ic_set_rx_policy`: an access point's key and its rule at its
@@ -1051,7 +1061,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1083,6 +1093,7 @@ impl Paired {
         Self::RxAgreementEnded,
         Self::RxAgreementMoved,
         Self::KeyInstalled,
+        Self::MacInterrupt,
         Self::KeyEnd,
         Self::InterfaceEnd,
         Self::StationRuleEnd,
@@ -1127,6 +1138,7 @@ impl Paired {
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.name,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.name,
             Self::KeyInstalled => key_installed::PAIR.name,
+            Self::MacInterrupt => mac_interrupt::PAIR.name,
             Self::KeyEnd => key_end::PAIR.name,
             Self::InterfaceEnd => interface_end::PAIR.name,
             Self::StationRuleEnd => station_rule_end::PAIR.name,
@@ -1172,6 +1184,7 @@ impl Paired {
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.vendor,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.vendor,
             Self::KeyInstalled => key_installed::PAIR.vendor,
+            Self::MacInterrupt => mac_interrupt::PAIR.vendor,
             Self::KeyEnd => key_end::PAIR.vendor,
             Self::InterfaceEnd => interface_end::PAIR.vendor,
             Self::StationRuleEnd => station_rule_end::PAIR.vendor,
@@ -1219,6 +1232,7 @@ impl Paired {
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.standing(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.standing(),
             Self::KeyInstalled => key_installed::PAIR.standing(),
+            Self::MacInterrupt => mac_interrupt::PAIR.standing(),
             Self::KeyEnd => key_end::PAIR.standing(),
             Self::InterfaceEnd => interface_end::PAIR.standing(),
             Self::StationRuleEnd => station_rule_end::PAIR.standing(),
@@ -1264,6 +1278,7 @@ impl Paired {
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.differences.len(),
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.differences.len(),
             Self::KeyInstalled => key_installed::PAIR.differences.len(),
+            Self::MacInterrupt => mac_interrupt::PAIR.differences.len(),
             Self::KeyEnd => key_end::PAIR.differences.len(),
             Self::InterfaceEnd => interface_end::PAIR.differences.len(),
             Self::StationRuleEnd => station_rule_end::PAIR.differences.len(),
@@ -1309,6 +1324,7 @@ impl Paired {
             Self::RxAgreementEnded => rx_agreement_ended::PAIR.start,
             Self::RxAgreementMoved => rx_agreement_moved::PAIR.start,
             Self::KeyInstalled => key_installed::PAIR.start,
+            Self::MacInterrupt => mac_interrupt::PAIR.start,
             Self::KeyEnd => key_end::PAIR.start,
             Self::InterfaceEnd => interface_end::PAIR.start,
             Self::StationRuleEnd => station_rule_end::PAIR.start,
@@ -1444,6 +1460,9 @@ impl Paired {
                 })
             }
             Self::KeyInstalled => report(&key_installed::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::MacInterrupt => report(&mac_interrupt::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::KeyEnd => report(&key_end::PAIR, image, functions, hold, |case| {

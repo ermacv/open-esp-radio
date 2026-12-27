@@ -10,9 +10,7 @@
 
 use oer_analysis_journal_run::planes::{Mark, Time};
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{
-    Access, AsWritten, Direction, JournalLog, Region, RunDuration, Width,
-};
+use oer_portable_machine_model::{Access, Direction, JournalLog, Region, RunDuration, Width};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -81,7 +79,7 @@ fn models(_case: Cold) -> Devices {
             HostScript::Idle(HostIdle::AtFirstRead),
             AnalogAsWritten::new(0),
         ),
-        AsWritten,
+        super::written(),
     )
 }
 

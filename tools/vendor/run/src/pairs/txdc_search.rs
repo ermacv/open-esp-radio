@@ -3,7 +3,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -78,7 +78,7 @@ fn models(case: Detector) -> Devices {
     let mut devices = PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        super::written(),
     );
     devices.fe.sar = Sar::new(case.script());
     devices
