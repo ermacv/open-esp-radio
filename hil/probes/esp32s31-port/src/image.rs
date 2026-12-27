@@ -53,13 +53,13 @@ use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_task: 2; radio_irq: 4; }
+    contexts { app: 1; radio_executor: 2; radio: 4; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    radio: RadioTask = TaskPart => RadioLevel, line 17, context radio_task, hart 0, Task;
-    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio_irq, hart 0, Hardware;
+    radio: RadioTask = TaskPart => RadioLevel, line 17, context radio_executor, hart 0, Task;
+    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio, hart 0, Hardware;
     // Four words, no state: the handler's ends of its two hand-overs and two pends of the port's
     // task, which serves the ring itself.
-    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio_irq, hart 0, Hardware, words 4;
+    wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }

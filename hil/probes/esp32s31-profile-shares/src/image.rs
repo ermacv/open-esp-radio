@@ -30,12 +30,12 @@ use crate::spins::{self, Spins};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; spins: 2; sampler: 6; }
+    contexts { app: 1; spins: 2; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     spin: SpinToken = AlarmInterrupt<Group0> => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
-    sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context sampler, hart 0, Hardware;
+    sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context profile, hart 0, Hardware;
     wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
 }
 

@@ -166,8 +166,6 @@ pub struct Facts {
     pub memory: Option<Memory>,
     /// The interrupt contract the interrupt-stack check reads.
     pub interrupts: Option<InterruptContract>,
-    /// The image's interrupt layout, on a chip that `oer` names.
-    pub interrupt_layout: Option<InterruptLayout>,
     /// The ROM the stack analyses read; `None` for a chip without a pinned
     /// ROM ELF.
     pub rom: Option<Rom>,
@@ -247,7 +245,6 @@ struct Stated {
     lp_fast_source: Option<LpFastSource>,
     memory: Option<StatedMemory>,
     interrupts: Option<InterruptContract>,
-    interrupt_layout: Option<InterruptLayout>,
     rom: Option<Rom>,
     placement: Option<Placement>,
     core_start: Option<CoreStart>,
@@ -495,7 +492,6 @@ impl Facts {
             lp_fast_source: stated.lp_fast_source,
             memory,
             interrupts: stated.interrupts,
-            interrupt_layout: stated.interrupt_layout,
             rom: stated.rom,
             placement: stated.placement,
             core_start: stated.core_start,
