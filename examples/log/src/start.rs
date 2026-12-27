@@ -17,7 +17,7 @@ static LANE: Place<Next<First>, LanePlace<16>> =
     Place::new(LanePlace::new(Logs::FromTheStart(Level::Info)));
 
 /// MEASURE
-static ROWS: Place<Next<Next<First>>, [[u32; 8]; 40]> = Place::new([[0; 8]; 40]);
+static ROWS: Place<Next<Next<First>>, [[u32; 8]; 48]> = Place::new([[0; 8]; 48]);
 
 image_keys! {
     /// What the link answers by itself: the program serves nothing of its own.
