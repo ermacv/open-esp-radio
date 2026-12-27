@@ -64,12 +64,13 @@ pub async fn streams<B: Brand>(tcp: &mut Tcp<B>) {
 
 /// Answer each question with what was counted since the last.
 pub async fn work<W: QueueNotify, P: QueueNotify>(
+    trial: impl Fn(Worked) -> Worked,
     mut asked: End<Worked, Work, 1, W, P>,
     counts: CountsReader<'static>,
 ) -> ! {
     loop {
         let Work = asked.receive().await;
-        asked.send(worked(&counts.take())).await;
+        asked.send(trial(worked(&counts.take()))).await;
     }
 }
 

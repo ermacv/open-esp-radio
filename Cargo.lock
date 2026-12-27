@@ -1914,6 +1914,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-scenarios-network",
  "oer-hil-services-ethernet",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -1921,6 +1922,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+ "oer-soc-espressif-esp32s31-hal",
  "postcard",
 ]
 
