@@ -85,8 +85,8 @@ const TABLE_AT: u32 = ARENA_AT + 0x1_0000;
 /// The ring's buffers, one a staging place and one in reserve, and the transmit side's.
 const COUNT: usize = RING + STAGING + 1 + FRAMES;
 const PLACE: usize = COUNT * SIZE;
-/// A long place, which these cases join nothing into.
-const LONG: usize = HEADER + 128;
+/// A long place: a frame over two buffers, of which there is one.
+const LONG: usize = 2 * SIZE;
 const DOWN: usize = STAGING + 2;
 
 /// The set of these tests' image: the port's, with their buffers.
@@ -788,6 +788,10 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn land(&mut self, bytes: &[u8]) {
         self.arrives(bytes, header(bytes.len()));
     }
+    fn land_long(&mut self, bytes: &[u8]) {
+        assert!(HEADER + bytes.len() > SIZE, "it takes several");
+        self.land(bytes);
+    }
     fn land_sealed(&mut self, bytes: &[u8]) {
         // The header that it is served with says that no MIC was checked.
         self.land(bytes);
@@ -1211,6 +1215,9 @@ cases! {
         |stand, rights| suite::what_lands_is_handed_as_it_landed(&mut stand, rights);
     a_unit_is_in_one_place: StationModel, "wifi_test_unit",
         |stand, rights| suite::a_unit_is_in_one_place(&mut stand, rights);
+    a_frame_of_several_buffers_is_handed_joined: StationModel, "wifi_test_joined",
+        |stand, rights| suite::a_frame_of_several_buffers_is_handed_joined(
+            &mut stand, rights, 200, 1);
     a_dropped_unit_keeps_its_place_until_the_stop: StationModel, "wifi_test_dropped",
         |stand, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(&mut stand, rights);
     a_buffer_being_written_keeps_the_memory_out: StationModel, "wifi_test_written",

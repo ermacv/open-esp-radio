@@ -19,9 +19,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
-    AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_PLACES,
-    MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock, ModelCaps, ModelPort,
-    ModelRoom, Programmed, Served, Stamp, StationAccessPointModel, StationModel, Switched,
+    AccessPointModel, Air, Anomaly, Fault, HardwareState, InterfaceState, MODEL_JOINED,
+    MODEL_PLACES, MODEL_SHORT_AMPDU_MCS, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock, ModelCaps,
+    ModelPort, ModelRoom, Programmed, Served, Stamp, StationAccessPointModel, StationModel,
+    Switched,
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtRate, LegacyRate, PpduBandwidth};
@@ -222,6 +223,10 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn land(&mut self, bytes: &[u8]) {
         self.port
             .land(bytes, RxMeta::unavailable(channel(6).channel()));
+    }
+    fn land_long(&mut self, bytes: &[u8]) {
+        self.port
+            .land_joined(bytes, RxMeta::unavailable(channel(6).channel()));
     }
     fn land_sealed(&mut self, bytes: &[u8]) {
         let meta = RxMeta::unavailable(channel(6).channel());
@@ -547,6 +552,13 @@ fn the_transmit_fact_stands_until_the_settlement() {
 #[test]
 fn a_unit_is_in_one_place() {
     installed(|mut model, rights| suite::a_unit_is_in_one_place(&mut model, rights));
+}
+
+#[test]
+fn a_frame_of_several_buffers_is_handed_joined() {
+    installed(|mut model, rights| {
+        suite::a_frame_of_several_buffers_is_handed_joined(&mut model, rights, 200, MODEL_JOINED);
+    });
 }
 
 #[test]
@@ -1560,6 +1572,14 @@ fails! { life:
     a_dropped_unit_fails_when_a_round_frees_its_place: DroppedFreesPlace,
         "nobody learned whose place that was",
         |model, rights| suite::a_dropped_unit_keeps_its_place_until_the_stop(model, rights);
+    a_frame_of_several_buffers_fails_when_it_is_staged_past_its_places: JoinedPastItsPlaces,
+        "no place is left for another",
+        |model, rights| suite::a_frame_of_several_buffers_is_handed_joined(
+            model, rights, 200, MODEL_JOINED);
+    a_frame_of_several_buffers_fails_when_it_is_passed: JoinedIsPassed,
+        "no place is left for another",
+        |model, rights| suite::a_frame_of_several_buffers_is_handed_joined(
+            model, rights, 200, MODEL_JOINED);
     a_buffer_being_written_fails_when_it_is_forgotten: LentForgotten,
         "a buffer lent keeps the memory out",
         |model, rights| suite::a_buffer_being_written_keeps_the_memory_out(model, rights);

@@ -74,6 +74,8 @@ pub trait Harness<'id, L: Layout> {
     /// The hardware passes a received MPDU: it lands on the ring. What of it a round is handed
     /// is the port's to say, by its interfaces' rules.
     fn land(&mut self, bytes: &[u8]);
+    /// The same of an MPDU that lies over several of the ring's buffers.
+    fn land_long(&mut self, bytes: &[u8]);
     /// Land the MPDU of `bytes`, which says that it is protected, sealed as it was sent: the
     /// hardware has no key for it.
     fn land_sealed(&mut self, bytes: &[u8]);
@@ -2482,6 +2484,77 @@ pub fn a_unit_is_in_one_place<'id, H, const G: usize, const A: usize>(
     let _ = round.close();
     assert_eq!(places_free(harness), staging, "every place is free");
     assert!(harness.port().poll_units_home(&mut cx()).is_ready());
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+}
+
+/// **A frame over several buffers is handed joined, whole and in its turn**: `long` octets behind a
+/// frame's header lie over several, and `few` such units have a place at once. With each of those
+/// places taken the next such unit stays in the ring with all that is behind it, whatever staging
+/// places are free, and comes as one is given back.
+pub fn a_frame_of_several_buffers_is_handed_joined<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+    long: usize,
+    few: usize,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    assert!(few < staging, "a staging place is free beside the joined");
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    // Each octet of its body tells where it lies.
+    let tagged = |tag: u8| {
+        let mut frame = data_mpdu(long);
+        let body = frame.iter_mut().skip(QOS_DATA.len());
+        for (octet, at) in body.zip(0_u8..=u8::MAX) {
+            *octet = at ^ tag;
+        }
+        frame
+    };
+    // What the rounds hand, each round's units one after the other and each given back.
+    let handed = |harness: &mut H| {
+        let mut rounds = Vec::new();
+        loop {
+            let mut round = Round::open(harness.port(), NOW);
+            let mut units = Vec::new();
+            while let Some(unit) = round.staged() {
+                let joined = matches!(unit, UnitHandle::Joined(_));
+                units.push((joined, round.unit(&unit).bytes.to_vec()));
+                round.release(unit);
+            }
+            let rest = round.close();
+            rounds.push(units);
+            if rest == Rest::Signal {
+                return rounds;
+            }
+        }
+    };
+    harness.land(&data_mpdu(20));
+    harness.land_long(&tagged(1));
+    harness.land(&data_mpdu(30));
+    assert_eq!(
+        handed(harness).concat(),
+        [
+            (false, data_mpdu(20)),
+            (true, tagged(1)),
+            (false, data_mpdu(30))
+        ],
+        "each as it landed, and the one over several buffers joined"
+    );
+    let longs = || (0_u8..).take(few.saturating_add(1)).map(tagged);
+    longs().for_each(|frame| harness.land_long(&frame));
+    harness.land(&data_mpdu(20));
+    let rounds = handed(harness);
+    assert_eq!(
+        rounds.first().map(Vec::len),
+        Some(few),
+        "no place is left for another, and what is behind it waits"
+    );
+    let all = longs().map(|frame| (true, frame));
+    let all: Vec<_> = all.chain([(false, data_mpdu(20))]).collect();
+    assert_eq!(rounds.concat(), all, "each comes in its turn");
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
 }
