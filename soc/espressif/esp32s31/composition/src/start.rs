@@ -31,8 +31,6 @@
 //! What a task needs that is larger than two words lies in `start`'s frame, and the
 //! task borrows it.
 
-use core::marker::PhantomData;
-
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Right, pinned};
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
@@ -49,7 +47,7 @@ use oer_soc_espressif_esp32s31_hal::{
         },
     },
     system::{
-        cores::{Cores, StopError, StopTheWorld},
+        cores::Cores,
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
         root::{Cpu0Line, Hardware, Hart1Parts, ProgramMemory, Root as ChipRoot, SystemTimerParts},
     },
@@ -70,9 +68,8 @@ use oer_soc_espressif_family_platform_runtime::{Name, name};
 
 pub use oer_soc_espressif_family_platform_runtime::{
     last::{Before, End, Reason},
-    panic::{PanicDetails, PanicRecord},
-    retained_fault::Claim,
-    trap::{Beside, PreviousException, TrapFrame},
+    panic::PanicRecord,
+    trap::PreviousException,
 };
 
 use crate::{
@@ -129,55 +126,15 @@ impl Time {
     }
 }
 
-/// The chip as the boot left it, whole: what a program is entered with. `O` is what
-/// the program observes at its own end, which its `main` names.
-pub struct Chip<O = Nothing> {
+/// The chip as the boot left it, whole: what a program is entered with.
+pub struct Chip {
     entered: Entered<Port>,
     root: ChipRoot,
     causes: ResetCauses,
     starts: u32,
-    _observes: PhantomData<fn() -> O>,
 }
 
-/// Whether the other hart stood still for an observation.
-pub type Stopped<'a, 'w> = Result<&'a StopTheWorld<'w>, StopError>;
-
-/// What a program records beside the runtime's own record when it ends by a panic or
-/// an exception. It runs on the fatal path, from SRAM.
-pub trait Observe {
-    /// After a panic's record.
-    fn panic(_claim: &Claim<'_>, _details: &PanicDetails<'_>, _stop: Stopped<'_, '_>) {}
-    /// After an exception's record.
-    /// It may write what it reads beside that record.
-    fn exception(
-        _claim: &Claim<'_>,
-        _frame: &TrapFrame,
-        _stop: Stopped<'_, '_>,
-        _beside: &mut Beside<'_>,
-    ) {
-    }
-}
-
-/// No more than the runtime's own record.
-pub struct Nothing;
-impl Observe for Nothing {}
-
-/// The interrupt controller's words after an exception ([`exception::capture`]). It
-/// needs more of the interrupt stack than the runtime's record alone.
-pub struct Controller;
-impl Observe for Controller {
-    #[inline(always)]
-    fn exception(
-        claim: &Claim<'_>,
-        frame: &TrapFrame,
-        stop: Stopped<'_, '_>,
-        beside: &mut Beside<'_>,
-    ) {
-        exception::capture(claim, frame, stop, beside);
-    }
-}
-
-/// A CPU exception's trap, with what the hook read after it, where that was written whole.
+/// A CPU exception's trap, with what the chip read after it, where that was written whole.
 pub type Trapped = (PreviousException, Option<exception::Observed>);
 
 /// How the last start ended, and how many ended so in a row: what a program decides by
@@ -219,7 +176,7 @@ impl Last {
     }
 }
 
-/// How the start before this one ended, with the hook's observations of an exception.
+/// How the start before this one ended, with the chip's observations of an exception.
 fn end() -> End<Trapped> {
     last::end().with(|trap| {
         // One record holds both, so what was read is this trap's.
@@ -263,7 +220,7 @@ fn say_the_last(mut early: early::Booting<'_>, causes: ResetCauses, stood: &[Sto
     }
 }
 
-impl<O> Chip<O> {
+impl Chip {
     /// Below the program: the entry makes it once, from the boot's one hand-over.
     #[doc(hidden)]
     pub fn received(handoff: Handoff<Port>) -> Self {
@@ -275,7 +232,6 @@ impl<O> Chip<O> {
             root,
             causes,
             starts: count(causes),
-            _observes: PhantomData,
         }
     }
 
@@ -550,62 +506,21 @@ impl From<Hart1Failure> for StartFault {
     }
 }
 
-/// What [`entry!`](crate::entry) calls below the program: the type of its `main` says what is
-/// observed.
+/// What [`entry!`](crate::entry) calls below the program.
 #[doc(hidden)]
 pub mod __entry {
-    use super::{Beside, Chip, Claim, Observe, PanicDetails, Stopped, TrapFrame};
     pub use oer_soc_espressif_esp32s31_hal::system::platform::Port;
     pub use oer_soc_espressif_family_platform_runtime::{Handoff, entry};
-
-    #[inline(always)]
-    pub fn enter<O: Observe, R>(main: impl FnOnce(Chip<O>) -> R, handoff: Handoff<Port>) -> R {
-        main(Chip::received(handoff))
-    }
-    #[inline(always)]
-    pub fn panicked<O: Observe, R>(
-        _main: impl FnOnce(Chip<O>) -> R,
-        claim: &Claim<'_>,
-        details: &PanicDetails<'_>,
-        stop: Stopped<'_, '_>,
-    ) {
-        O::panic(claim, details, stop);
-    }
-    #[inline(always)]
-    pub fn trapped<O: Observe, R>(
-        _main: impl FnOnce(Chip<O>) -> R,
-        claim: &Claim<'_>,
-        frame: &TrapFrame,
-        stop: Stopped<'_, '_>,
-        beside: &mut Beside<'_>,
-    ) {
-        O::exception(claim, frame, stop, beside);
-    }
 }
 
-/// Enter the program at `$main`, a `fn(Chip<O>) -> !`. It places the entry's symbol and
-/// the two fault handlers, and decides nothing.
+/// Enter the program at `$main`, a `fn(Chip) -> !`. It places the entry's symbol and
+/// the two fault handlers, which run no code of the program, and decides nothing.
 #[macro_export]
 macro_rules! entry {
     ($main:path) => {
-        $crate::start::__entry::entry!(
-            __received,
-            $crate::start::__entry::Port,
-            hook = __panicked,
-            exception = |claim, frame, stop, beside| {
-                $crate::start::__entry::trapped($main, claim, frame, stop, beside)
-            }
-        );
+        $crate::start::__entry::entry!(__received, $crate::start::__entry::Port);
         fn __received(handoff: $crate::start::__entry::Handoff<$crate::start::__entry::Port>) -> ! {
-            $crate::start::__entry::enter($main, handoff)
-        }
-        #[inline(always)]
-        fn __panicked(
-            claim: &$crate::start::Claim<'_>,
-            details: &$crate::start::PanicDetails<'_>,
-            stop: $crate::start::Stopped<'_, '_>,
-        ) {
-            $crate::start::__entry::panicked($main, claim, details, stop)
+            $main($crate::start::Chip::received(handoff))
         }
     };
 }

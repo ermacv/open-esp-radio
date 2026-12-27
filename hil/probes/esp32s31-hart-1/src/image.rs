@@ -5,7 +5,7 @@
 use core::{
     convert::Infallible,
     mem::MaybeUninit,
-    sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    sync::atomic::{AtomicBool, AtomicU32},
 };
 
 use oer_hil_agent::{Mount, Writer};
@@ -27,10 +27,7 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     second,
     secondary::{Alarm1, Hart1, Hart1Running, OnHart1, Wake1},
-    start::{
-        Alarm0, Beside, Chip, Claim, First, Observe, StartFault, Stopped, SystemClock, Time, Timer,
-        TrapFrame, Wake0, program_fault,
-    },
+    start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer, Wake0, program_fault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_hal::peripherals::{
@@ -38,10 +35,11 @@ use oer_soc_espressif_esp32s31_hal::peripherals::{
     system_timer::{SystimerAlarm0, SystimerAlarm1},
     usb_serial_jtag::ConsoleInterrupt,
 };
+use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{HartAlarm, Root, Waits};
 use oer_soc_espressif_family_platform_runtime::placed_static;
-use oer_soc_espressif_family_platform_runtime::{Name, name};
+use oer_soc_espressif_family_platform_runtime::{Handoff, Name, name};
 
 use crate::{
     clock::Seen,
@@ -177,36 +175,21 @@ enum Does {
     Nothing,
 }
 
-oer_soc_espressif_esp32s31_composition::entry!(main);
+oer_soc_espressif_family_platform_runtime::entry!(entered, Port, ends = crate::ends::Twice);
 second!(Second: Lent => second, table InterruptTable);
 
-placed_static! {
-    /// Whether the next exception's hook raises another.
-    static AGAIN: AtomicBool = AtomicBool::new(false), in critical_data "hart_1_again";
+/// The program, as `start::entry!` enters any: the fatal paths alone go over the probe's platform.
+fn entered(handoff: Handoff<Port>) -> ! {
+    main(Chip::received(handoff))
 }
 
-/// What this program does at its own exception: where it was asked, another inside the
-/// handler, which has stopped the other hart by then.
-struct Twice;
-
-impl Observe for Twice {
-    #[inline(always)]
-    fn exception(_: &Claim<'_>, _: &TrapFrame, _: Stopped<'_, '_>, _: &mut Beside<'_>) {
-        // ORDERING: Relaxed: hart 0 stored it before the question that has hart 1 trap, and
-        // the hand-over of a question orders what came before it.
-        if AGAIN.load(Relaxed) {
-            oer_portable_machine_riscv::illegal_instruction()
-        }
-    }
-}
-
-fn main(chip: Chip<Twice>) -> ! {
+fn main(chip: Chip) -> ! {
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
 /// Bring the probe up and run it for good.
-fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
@@ -607,8 +590,7 @@ impl Bench<'_> {
                 Order::Lock => {
                     // The answer goes out before it. Hart 0 waits, and is stopped so.
                     let at = self.after(Duration::from_millis(100));
-                    // ORDERING: Relaxed: the question to hart 1 orders it, as the hook says.
-                    AGAIN.store(true, Relaxed);
+                    crate::ends::trap_again();
                     asking.trap(at);
                     self.wait_on().await
                 }

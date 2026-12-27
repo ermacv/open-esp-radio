@@ -13,7 +13,7 @@ pub use oer_soc_espressif_esp32s31_composition::stood::{Exception, Lockup, Stood
 /// What `main` is given, and the steps of a start.
 pub use oer_soc_espressif_esp32s31_composition::{
     entry,
-    start::{Chip, Controller, First, Hart0, Nothing, StartFault, Time, Timer},
+    start::{Chip, First, Hart0, StartFault, Time, Timer},
 };
 /// The interrupt table and its tokens.
 pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts};

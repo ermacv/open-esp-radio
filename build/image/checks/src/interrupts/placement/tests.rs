@@ -199,7 +199,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
     let (bytes, stacks) = data_elf();
     let elf = Executable::read(&bytes).unwrap();
     // The fixture's text is empty: no access, every address as made.
-    let references = cached_hook_references(
+    let references = cached_references(
         &elf,
         &[Function {
             address: oer_portable_values_address_space::Address::new(0),
@@ -237,7 +237,7 @@ fn psram_data_references_use_the_whole_sized_object_once_and_ignore_sram() {
             .unwrap()
     );
     assert!(
-        cached_hook_references(
+        cached_references(
             &elf,
             &[],
             &BTreeSet::new(),
@@ -442,7 +442,7 @@ fn executable(mut bytes: Vec<u8>) -> Vec<u8> {
 
 /// An image whose code lies in cached memory, with retained relocations:
 /// a hardware handler, an executor's and a level task's strict code each
-/// making a cached data address, and the panic hook making a cached code
+/// making a cached data address, and the panic handler making a cached code
 /// address (a callee passed on) and a cached data address beside it. The
 /// placement names `classes`' contexts, each strict over its function.
 mod terminal {
@@ -453,7 +453,7 @@ mod terminal {
     const HANDLER: u64 = 0;
     const EXECUTOR: u64 = 8;
     const TASK: u64 = 16;
-    const HOOK: u64 = 24;
+    const PANIC: u64 = 24;
     const CALLEE: u64 = 32;
 
     struct Fixture {
@@ -483,13 +483,13 @@ mod terminal {
         let cell = datum(&mut writer, "handler_cell", 0);
         let executor = datum(&mut writer, "executor_cell", 0x10);
         let task = datum(&mut writer, "task_cell", 0x20);
-        let constant = datum(&mut writer, "hook_constant", 0x30);
+        let constant = datum(&mut writer, "panic_constant", 0x30);
         for (at, symbol) in [
             (HANDLER, cell),
             (EXECUTOR, executor),
             (TASK, task),
-            (HOOK, callee),
-            (HOOK + 4, constant),
+            (PANIC, callee),
+            (PANIC + 4, constant),
         ] {
             writer
                 .add_relocation(
@@ -527,10 +527,10 @@ mod terminal {
 
     /// The references `terminal_data` gives for the fixture, its contexts
     /// of `classes` (`None` the exception) each strict over the function at
-    /// its offset, with the panic hook named `hook`.
+    /// its offset, with the panic handler named `panic`.
     fn references(
         classes: &[(Option<Class>, u64)],
-        hook: &str,
+        panic: &str,
     ) -> (Fixture, Vec<crate::interrupts::Reference>) {
         let fixture = fixture();
         let address = |offset: u64| u32::try_from(fixture.text + offset).unwrap();
@@ -538,7 +538,7 @@ mod terminal {
             (HANDLER, "handler"),
             (EXECUTOR, "executor_poll"),
             (TASK, "level_task"),
-            (HOOK, hook),
+            (PANIC, panic),
             (CALLEE, "callee"),
         ]
         .into_iter()
@@ -636,15 +636,15 @@ mod terminal {
     }
 
     #[test]
-    fn the_hook_passes_a_code_address_on_but_refuses_the_data_beside_it() {
-        let (fixture, references) = references(&[], "oer_platform_panic_hook");
-        let hook = u32::try_from(fixture.text + HOOK).unwrap();
-        // The callee's address, made at HOOK, is code: not refused.
+    fn the_panic_handler_passes_a_code_address_on_but_refuses_the_data_beside_it() {
+        let (fixture, references) = references(&[], "__rustc::rust_begin_unwind");
+        let panic = u32::try_from(fixture.text + PANIC).unwrap();
+        // The callee's address, made at PANIC, is code: not refused.
         assert_eq!(
             references,
             [(
-                Address::new(hook),
-                Address::new(hook + 4),
+                Address::new(panic),
+                Address::new(panic + 4),
                 wide(fixture.data + 0x30)
             )]
         );

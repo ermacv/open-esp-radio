@@ -104,17 +104,19 @@ does not exist.
 
 The panic handler records bounded binary details in retained memory without
 formatting. Interrupt-context records omit text and location metadata that
-may be cached; task-context records can retain them. An optional hook receives
-`PanicDetails` and the winning terminal claim after capture with the local hart
-masked and the others stopped, or the stop failure. Hooks and their callees/data
-stay in SRAM or retained memory and take no locks. The image resets. A panic
-inside this path finds the claim held: it records nothing, calls no hook and
+may be cached; task-context records can retain them. The image resets. A panic
+inside this path finds the claim held: it records nothing and
 resets, so the first record stays.
+
+No code of the image runs between a fault and the reset. What an image wants to know after one
+it keeps in retained memory as it runs, and its next start reads that beside the record. A probe
+that needs a fatal path to fail at a step gives `entry!` a platform of its own (`ends = …`), which
+wraps the chip's.
 
 The exception entry captures `mcause`, `mepc` and `mtval` in the existing
 96-byte frame before Rust/platform work. It writes the record in its slot before the
-other hart's stop and the image's hook, then resets. What the hook reads goes beside the
-record, as its supplement, and never touches it. A second exception inside the handler does
+other hart's stop, then resets. What the chip's port reads of its interrupt blocks after that stop
+(`Platform::observe`) goes beside the record, as its supplement, and never touches it. A second exception inside the handler does
 not enter it: the hart locks, and while the switch that the loader sets stands it is reset
 alone; the record stays. So as many exception frames count in an interrupt stack's bound as
 the chip's facts say (`exception-frames`, one on the S31), and the image check refuses the
@@ -159,7 +161,7 @@ reported, never a gate.
 first. `claim` answers at once: the exclusive terminal claim, or `Taken`. A path that finds
 the other hart's claim halts, masked: the claimant stops its hart or resets the chip, and the
 record it writes is not torn by a second reset; the RTC watchdog is the last resort. A path
-that finds its own hart's claim, or the claim of a hart that halted (`fatal_halt`), resets
+that finds its own hart's claim resets
 at once and records nothing. The winning claim stands until the reset.
 
 Every staged fault slot uses `fault_record::Record`, layout version 3:
@@ -174,7 +176,7 @@ previous-layout decoder.
 
 `panic::peek_previous` only reads: it returns a retained panic and writes or
 clears nothing. Every other retained fault is reported by `adoption::run`
-by the early writer it is lent, an exception with what its hook read beside it in
+by the early writer it is lent, an exception with what the chip read beside it in
 one report: a line that is refused, of either, keeps both. The diagnostics renderers clear an
 ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole

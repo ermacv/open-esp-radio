@@ -4,8 +4,7 @@
 //! **One hart records.** The election holds the hart that came first. The other, whose path
 //! finds that claim, masks its interrupts and waits: the claimant stops it or resets the
 //! chip, and what the claimant writes is not torn by a second reset. The RTC watchdog is
-//! the last resort. A claimant whose path does not end in a reset ([`Ends::Halt`]) is not
-//! waited for. A path that finds its own hart's claim is a fault inside that hart's fatal
+//! the last resort. A path that finds its own hart's claim is a fault inside that hart's fatal
 //! path, and resets at once.
 //!
 //! A boot has one terminal, so the number of its start ([`crate::starts`]) names it:
@@ -17,36 +16,22 @@ use oer_portable_memory_placement::retained::{RetainedCell, RetainedGuard};
 
 use crate::starts::Start;
 
-/// How the path of a claim ends.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Ends {
-    /// The chip is reset.
-    Reset,
-    /// Its hart stops, and the other goes on.
-    Halt,
-}
-
 /// Why a path did not get this boot's terminal.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Taken {
     /// By the other hart, whose path resets the chip: this one waits for it.
     Awaited,
-    /// By this hart, whose path this one interrupted, or by the other's, which halted: no
-    /// reset but this path's comes.
+    /// By this hart, whose path this one interrupted: no reset but this path's comes.
     Unawaited,
 }
 
 /// Nobody has claimed the terminal.
 const FREE: u32 = 0;
 
-/// The election's word of `hart`'s claim: one more than its number and how it ends, so
-/// that hart 0's is not [`FREE`].
-const fn claimed(hart: u32, ends: Ends) -> u32 {
-    let ends = match ends {
-        Ends::Reset => 0,
-        Ends::Halt => 1,
-    };
-    (hart << 1 | ends).wrapping_add(1)
+/// The election's word of `hart`'s claim: one more than its number, so that hart 0's is not
+/// [`FREE`].
+const fn claimed(hart: u32) -> u32 {
+    hart.wrapping_add(1)
 }
 
 pub(crate) struct Election {
@@ -71,20 +56,12 @@ impl Election {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
-    /// Claim this boot's terminal, which is start `start`'s, for a path of `hart` that
-    /// `ends` so.
-    pub fn claim(&self, hart: u32, ends: Ends, start: Option<Start>) -> Result<Claim<'_>, Taken> {
+    /// Claim this boot's terminal, which is start `start`'s, for a path of `hart`.
+    pub fn claim(&self, hart: u32, start: Option<Start>) -> Result<Claim<'_>, Taken> {
         self.holder
-            .compare_exchange(
-                FREE,
-                claimed(hart, ends),
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            )
+            .compare_exchange(FREE, claimed(hart), Ordering::SeqCst, Ordering::SeqCst)
             .map_err(|holder| {
-                let own = [claimed(hart, Ends::Reset), claimed(hart, Ends::Halt)].contains(&holder);
-                let halted = holder.wrapping_sub(1) & 1 != 0;
-                if own || halted {
+                if holder == claimed(hart) {
                     Taken::Unawaited
                 } else {
                     Taken::Awaited
@@ -180,8 +157,8 @@ pub(crate) struct Held<'c> {
     _slot: Option<RetainedGuard<'c, Record>>,
 }
 
-/// Go to the path's `end` with `record` held: nothing of this boot writes over it, and no
-/// hook clears it.
+/// Go to the path's `end` with `record` held: nothing of this boot writes over it, and
+/// nothing clears it.
 #[cfg(any(test, target_arch = "riscv32"))]
 pub(crate) fn holding<G, R>(record: G, end: impl FnOnce() -> R) -> R {
     let out = end();
@@ -197,10 +174,9 @@ crate::placed_static! {
     static ELECTION: Election = Election::new(), in critical_data "terminal_election";
 }
 #[cfg(target_arch = "riscv32")]
-pub(crate) fn claim(ends: Ends) -> Result<Claim<'static>, Taken> {
+pub(crate) fn claim() -> Result<Claim<'static>, Taken> {
     ELECTION.claim(
         oer_portable_machine_riscv::hart_id() as u32,
-        ends,
         crate::starts::this(),
     )
 }
@@ -221,34 +197,17 @@ mod tests {
         assert!(!boot.begin_reset());
         assert!(Election::new().begin_reset());
     }
-    /// Both harts, each way a claim ends: who waits and who resets.
     #[test]
-    fn only_the_other_hart_s_claim_that_ends_in_a_reset_is_waited_for() {
+    fn only_the_other_hart_s_claim_is_waited_for() {
         for hart in [0, 1] {
             let other = 1 - hart;
             let boot = Election::new();
             {
-                let _first = boot.claim(hart, Ends::Reset, None).unwrap();
+                let _first = boot.claim(hart, None).unwrap();
             }
             // Dropped or not, the claim stands until the reset.
-            assert_eq!(
-                boot.claim(other, Ends::Reset, None).err(),
-                Some(Taken::Awaited)
-            );
-            assert_eq!(
-                boot.claim(hart, Ends::Reset, None).err(),
-                Some(Taken::Unawaited)
-            );
-            let boot = Election::new();
-            let _halted = boot.claim(hart, Ends::Halt, None).unwrap();
-            assert_eq!(
-                boot.claim(other, Ends::Reset, None).err(),
-                Some(Taken::Unawaited)
-            );
-            assert_eq!(
-                boot.claim(hart, Ends::Reset, None).err(),
-                Some(Taken::Unawaited)
-            );
+            assert_eq!(boot.claim(other, None).err(), Some(Taken::Awaited));
+            assert_eq!(boot.claim(hart, None).err(), Some(Taken::Unawaited));
         }
     }
 
@@ -270,7 +229,7 @@ mod tests {
             start: 0,
         };
         let boot = Election::new();
-        let claim = boot.claim(0, Ends::Reset, Start::new(41)).unwrap();
+        let claim = boot.claim(0, Start::new(41)).unwrap();
         for cell in [&FIRST, &SECOND] {
             let mut recorded = claim.record(cell, head, &[1]);
             assert!(

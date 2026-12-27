@@ -23,7 +23,7 @@
 //!
 //! The boot evidence says how the last start ended, as one value, and how many
 //! came in a row. Of an exception it has the trap's
-//! registers apart from what the exception hook read after the stop.
+//! registers apart from what the chip read after the stop.
 
 pub use oer_protocols_hil_agent::{lent, line};
 pub use oer_protocols_host_link_device::lanes;

@@ -2069,6 +2069,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-platform-layout",
+ "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-drivers-system-timer",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2112,6 +2113,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -4338,6 +4340,7 @@ dependencies = [
 name = "oer-soc-espressif-family-contracts-platform"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-portable-machine-mmio",

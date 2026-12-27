@@ -171,7 +171,9 @@ enum Told {
     Refused(&'static str),
     /// An exception on an instruction that is none, with what was read after it.
     IllegalInstruction,
-    /// The same on an interrupt stack.
+    /// The same, whose path failed before that reading was whole: its registers alone.
+    IllegalInstructionAlone,
+    /// The first on an interrupt stack.
     IllegalInstructionInAnInterrupt,
     /// An access fault of the load from an unmapped page, by its address.
     RefusedLoad,
@@ -197,6 +199,13 @@ impl Told {
                 } else {
                     Self::IllegalInstruction
                 }
+            }
+            evidence::End::Exception(fault)
+                if fault.trap.mcause & CAUSE == ILLEGAL_INSTRUCTION
+                    && fault.observed.is_none()
+                    && fault.trap.sp == fault.trap.mscratch =>
+            {
+                Self::IllegalInstructionAlone
             }
             evidence::End::Exception(fault)
                 if fault.trap.mcause & CAUSE == LOAD_ACCESS_FAULT
@@ -421,14 +430,15 @@ const STEPS: &[Step] = &[
         end: Told::IllegalInstructionInAnInterrupt,
         starts: 1,
     },
-    // The second exception locks the hart, which stands until the watchdog; the first one's
-    // record is whole, and the chip keeps both.
+    // The second exception, inside the chip's reading of its interrupt blocks, locks the hart,
+    // which stands until the watchdog. The first one's record is whole and has nothing of that
+    // reading, and the chip keeps both.
     Step {
         name: "trap-in-the-handler",
         act: Act::End(Way::TrappedTwice),
         cause: (ResetReason::RtcWatchdog, WATCHDOG_OF_THE_SYSTEM),
         stood: Place::Locked,
-        end: Told::IllegalInstruction,
+        end: Told::IllegalInstructionAlone,
         starts: 2,
     },
     // The chip keeps them still, and the hart stood elsewhere.
@@ -766,6 +776,33 @@ mod tests {
         };
         assert_eq!(Told::of(&refused(REFUSED)), Told::Refused(REFUSED));
         assert_eq!(Told::of(&refused("console-retire")), Told::Another);
+    }
+
+    /// What was read after an illegal instruction tells the path that ended before it was whole.
+    #[test]
+    fn a_record_without_its_supplement_is_told_apart() {
+        let mut fault = evidence::ExceptionFault {
+            trap: evidence::TrapState {
+                hart: 0,
+                mcause: 0x3800_0000 | ILLEGAL_INSTRUCTION,
+                mepc: 0,
+                mtval: 0,
+                ra: 0,
+                sp: 0x5400_0000,
+                mscratch: 0x5400_0000,
+            },
+            observed: None,
+        };
+        let told =
+            |fault: &evidence::ExceptionFault| Told::of(&evidence::End::Exception(fault.clone()));
+        assert_eq!(told(&fault), Told::IllegalInstructionAlone);
+        fault.observed = Some(evidence::TrapObservation {
+            stopped: false,
+            mtvec: 0,
+            mtvt: 0,
+            pending: [0; evidence::TRAP_SOURCE_WORDS],
+        });
+        assert_eq!(told(&fault), Told::IllegalInstruction);
     }
 
     /// A load access fault is the one that was asked for only at its address.

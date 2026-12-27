@@ -19,16 +19,14 @@ pub const FILE_BYTES: usize = 48;
 /// Bytes of a static panic message kept: its start.
 pub const MESSAGE_BYTES: usize = 64;
 
-/// Metadata safe for the image's panic hook to read. Task context keeps the
-/// caller's metadata; interrupt context leaves it empty, because compiler
-/// location and format constants may be in unavailable cached memory. The
-/// hook's code and every state object it reads must themselves be in SRAM or
-/// retained memory, and it must not acquire a lock.
-pub struct PanicDetails<'a> {
-    pub file: &'a str,
-    pub line: u32,
-    pub column: u32,
-    pub message: Option<&'a str>,
+/// What a panic says of itself. Task context keeps the caller's metadata; interrupt context
+/// leaves it empty, because compiler location and format constants may be in unavailable cached
+/// memory.
+pub(crate) struct PanicDetails<'a> {
+    pub(crate) file: &'a str,
+    pub(crate) line: u32,
+    pub(crate) column: u32,
+    pub(crate) message: Option<&'a str>,
 }
 
 /// One panic, as the next boot reads it.
@@ -224,7 +222,7 @@ const fn whole(line: Written) -> Result<(), ()> {
     if line.is_whole() { Ok(()) } else { Err(()) }
 }
 
-/// Print the record that lies in `slot` by `early`, with what an exception's hook read after
+/// Print the record that lies in `slot` by `early`, with what the chip read after
 /// it, which `beside` prints, and clear it once every line of both was taken: a line that is
 /// refused keeps both.
 fn report_fault_early<E: EarlyLog>(
@@ -377,9 +375,8 @@ fn lay(payload: &mut Payload, hart: u32, interrupted: Option<u32>, details: &Pan
 
 #[doc(hidden)]
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
-pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
-    info: &'i core::panic::PanicInfo<'_>,
-    hook: impl for<'a, 'b> FnOnce(&Claim<'_>, &PanicDetails<'i>, Result<&'b P::Stop<'a>, P::StopError>),
+pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
+    info: &core::panic::PanicInfo<'_>,
 ) -> ! {
     let recorded = with_panic_mask(
         || {
@@ -387,20 +384,11 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
         },
         oer_portable_machine_riscv::disable_interrupts,
         || {
-            let claim = retained_fault::claim(retained_fault::Ends::Reset)?;
+            let claim = retained_fault::claim()?;
             let hart = oer_portable_machine_riscv::hart_id();
             if oer_soc_espressif_family_contracts_platform::Hart::new(hart as u32).is_err() {
                 // The reset's path records it.
-                return Ok((
-                    claim,
-                    PanicDetails {
-                        file: "",
-                        line: 0,
-                        column: 0,
-                        message: Some("InvalidHart"),
-                    },
-                    None,
-                ));
+                return Ok((claim, None));
             }
             let in_interrupt = crate::stacks::on_interrupt_stack(
                 hart,
@@ -429,16 +417,11 @@ pub fn handle<'i, P: oer_soc_espressif_family_contracts_platform::Platform>(
             let recorded = claim.record_by(&SLOT, panicked(hart, interrupted), |slot, head| {
                 slot.write_in(head, |payload| lay(payload, hart, interrupted, &details));
             });
-            Ok((claim, details, Some(recorded)))
+            Ok((claim, Some(recorded)))
         },
     );
     match recorded {
-        Ok((claim, details, recorded)) => {
-            crate::fatal::reset_claimed::<P, _>(&claim, |claim, stop| {
-                hook(claim, &details, stop);
-                recorded
-            })
-        }
+        Ok((claim, recorded)) => crate::fatal::reset_claimed::<P, _>(&claim, |_, _| recorded),
         Err(taken) => P::fatal(|fatal| crate::fatal::reset_unclaimed::<P>(fatal, taken)),
     }
 }
@@ -519,12 +502,12 @@ pub(crate) mod tests {
         assert!(slot.peek().is_err(), "a whole report clears it");
     }
 
-    /// Whichever line the console refuses, of the record or of what the hook read, both stay
+    /// Whichever line the console refuses, of the record or of what was read after it, both stay
     /// for the next boot, and the report of every line clears both.
     #[test]
-    fn a_refused_line_keeps_the_exception_and_what_its_hook_read() {
+    fn a_refused_line_keeps_the_exception_and_what_was_read_after_it() {
         const READ: [u8; 4] = [1, 2, 3, 4];
-        const OF_HOOK: usize = 3;
+        const OF_CHIP: usize = 3;
         let mut slot = crate::trap::tests::record(1, 7);
         let mut beside = Whole::write(&mut slot, crate::trap::tests::head(1, 7), &[0; 25]);
         beside.supplement(&READ);
@@ -539,7 +522,7 @@ pub(crate) mod tests {
             report_fault_early(&mut slot, &mut Lines(&line), |early, exception, read| {
                 assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
                 assert_eq!(read, READ);
-                (0..OF_HOOK)
+                (0..OF_CHIP)
                     .all(|_| early.line(&early_line!(Info, "")).is_whole())
                     .then_some(())
                     .ok_or(Refused)
@@ -560,8 +543,8 @@ pub(crate) mod tests {
         }
         assert_eq!(
             refused,
-            OF_HOOK + 2,
-            "the hook's lines and the record's one"
+            OF_CHIP + 2,
+            "the chip's lines and the record's one"
         );
     }
 

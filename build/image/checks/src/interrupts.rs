@@ -65,13 +65,13 @@ pub struct InterruptStacks {
     pub handler_code: HandlerCode,
     /// Strict executor/handler paths and P2 task paths, separated by facts.
     pub code_placement: CodePlacement,
-    /// Compiler panic entries, the platform handler, the optional image hook
+    /// Compiler panic entries, the platform handler
     /// and all their resolved callees. This path must survive cache loss even
     /// when the image has no interrupt that deliberately panics.
     pub panic_code: HandlerCode,
     /// Static references into cached data of the code that must not depend
     /// on the cache: each hardware level's strict code, the exception
-    /// entry's, and the panic entry's and hook's reach. By function,
+    /// entry's, and the panic entry's reach. By function,
     /// instruction site and referenced address; compiler-created constants
     /// count just like named state or tables. The image linker moves what
     /// they reach into SRAM, and any left fails every policy.
@@ -863,7 +863,7 @@ pub fn interrupt_stacks_of(image: &Image) -> Result<InterruptStacks> {
         .collect();
     let strict_data_of =
         |subject: String, reached: &BTreeSet<Address<Space>>| -> Result<CachedData> {
-            let references: Vec<_> = cached_hook_references(
+            let references: Vec<_> = cached_references(
                 &parsed,
                 functions,
                 reached,
@@ -977,11 +977,8 @@ fn enters_again(
 /// member is what is touched. An address a relocation makes that no access
 /// of the same function reaches inside the relocation's own symbol is an
 /// address passed on (to a call, a copy): it is named as made. The retained
-/// relocations reveal compiler-created constants as well as globals. The
-/// hook only receives metadata already safe for its context; unlike
-/// task-only metadata extraction in the platform handler, none of its own
-/// static references may depend on the cache.
-pub(crate) fn cached_hook_references(
+/// relocations reveal compiler-created constants as well as globals.
+pub(crate) fn cached_references(
     elf: &oer_analysis_elf::Executable<'_>,
     functions: &[oer_build_image_stack::Function],
     reached: &BTreeSet<Address<Space>>,
@@ -1175,8 +1172,7 @@ pub(crate) struct ImageCode<'a> {
 
 /// The references into cached data of the code that must not depend on the
 /// cache: each hardware level's strict code, the exception entry's strict
-/// code, the panic entry's reach and the panic hook's (the fatal path lies
-/// in these), each as its function, its instruction site and the address
+/// code and the panic entry's reach (the fatal path lies in these), each as its function, its instruction site and the address
 /// it reaches, the exact accesses by `accesses`. Code targets are not data
 /// and are left out.
 pub(crate) fn terminal_data(
@@ -1195,16 +1191,13 @@ pub(crate) fn terminal_data(
         image.names,
         image.resolutions,
     )?);
-    if let Some(hook) = panic_hook(image.names) {
-        reached.extend(image.analysis.bound_with(hook, image.resolutions)?.reached);
-    }
     let code: Vec<_> = image
         .elf
         .sections()
         .filter(|section| section.executable)
         .collect();
     Ok(
-        cached_hook_references(image.elf, image.functions, &reached, image.memory, accesses)?
+        cached_references(image.elf, image.functions, &reached, image.memory, accesses)?
             .into_iter()
             .filter(|(_, _, target)| {
                 !code
@@ -1213,14 +1206,6 @@ pub(crate) fn terminal_data(
             })
             .collect(),
     )
-}
-
-/// The image's panic hook, found by any of its names: an alias that sorts
-/// first leaves it found.
-pub(crate) fn panic_hook(names: &crate::stack::Names) -> Option<Address<Space>> {
-    names
-        .addresses(|name| name == "oer_platform_panic_hook")
-        .next()
 }
 
 fn panic_path_code(
@@ -1458,7 +1443,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn panic_helpers_and_transitive_hook_callees_must_be_uncached() {
+    fn panic_helpers_and_transitive_callees_must_be_uncached() {
         use oer_build_image_stack::{FrameSource, Function, FunctionFacts, Transfer, TransferKind};
         let memory = contract().memory;
         let sram = memory.sram.origin() + 0x1000;
@@ -1511,7 +1496,6 @@ pub(crate) mod tests {
             "core::slice::index::slice_index_order_fail",
             "core::cell::panic_already_borrowed",
             "__rustc::rust_begin_unwind",
-            "oer_platform_panic_hook",
         ] {
             // No interrupt calls this entry. Its own path still must be
             // checked, including a helper outlined outside SRAM.
@@ -1698,14 +1682,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_sram_hook_cannot_copy_a_compiler_constant_from_cached_memory() {
+    fn the_panic_s_path_cannot_copy_a_compiler_constant_from_cached_memory() {
         let mut report = stacks(Vec::new());
-        let hook = timer();
+        let handler = timer();
         let constant = Address::new(report.contract.memory.psram.unwrap().origin() + 0x1000);
-        report
-            .names
-            .insert(Address::new(hook), "oer_platform_panic_hook".to_owned());
-        report.terminal_data = vec![(Address::new(hook), Address::new(hook + 4), constant)];
+        report.names.insert(
+            Address::new(handler),
+            "__rustc::rust_begin_unwind".to_owned(),
+        );
+        report.terminal_data = vec![(Address::new(handler), Address::new(handler + 4), constant)];
         assert!(report.panic_code.cached.is_empty());
         for policy in [Required::Product, Required::Diagnostic] {
             let error = report.check(policy).unwrap_err().to_string();
@@ -1713,7 +1698,7 @@ pub(crate) mod tests {
                 error.contains("terminal path references cached data"),
                 "{error}"
             );
-            assert!(error.contains("oer_platform_panic_hook"), "{error}");
+            assert!(error.contains("rust_begin_unwind"), "{error}");
         }
         report.terminal_data.clear();
         assert!(report.check(Required::Product).is_ok());

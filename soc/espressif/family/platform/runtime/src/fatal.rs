@@ -1,5 +1,4 @@
-//! The image's fatal paths: a hart that ends ([`fatal_halt`]) and the chip's
-//! reset ([`reset`]), over the image's platform `P`
+//! The image's fatal paths, each of which ends in the chip's reset ([`reset`]), over the image's platform `P`
 //! ([`Platform`](oer_soc_espressif_family_contracts_platform::Platform): the chip HAL's port).
 //!
 //! The platform masks the hart's interrupts (the CLIC threshold at its
@@ -19,31 +18,9 @@ use crate::Name;
 #[cfg(target_arch = "riscv32")]
 use crate::last::Said;
 #[cfg(target_arch = "riscv32")]
-use crate::retained_fault::{Ends, Taken, holding};
+use crate::retained_fault::{Taken, holding};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, InvalidHart, Platform};
-
-/// End this hart in a fatal path: mask its interrupts for good, lend
-/// `fatal_path` the proof, then wait for good. Boot failures use
-/// [`boot_failure`] to record and explicitly reset. The other hart keeps running
-/// unless `fatal_path` stopped it. A path on a hart outside the chip's
-/// geometry records the invalid hart and resets instead.
-#[cfg(target_arch = "riscv32")]
-pub fn fatal_halt<P: Platform>(
-    fatal_path: impl for<'a> FnOnce(&crate::retained_fault::Claim<'_>, P::Fatal<'a>),
-) -> ! {
-    P::fatal(|fatal| {
-        let claim = match crate::retained_fault::claim(Ends::Halt) {
-            Ok(claim) => claim,
-            Err(taken) => return reset_unclaimed::<P>(fatal, taken),
-        };
-        if P::fatal_hart(&fatal).is_err() {
-            reset_claimed_with::<P, _>(fatal, &claim, |_, _| ());
-        } else {
-            fatal_path(&claim, fatal);
-        }
-    })
-}
 
 /// Reset the chip from a fatal path that records its state first: mask this
 /// hart's interrupts for good, stop the other hart
@@ -69,7 +46,7 @@ fn reset_recording_with<P: Platform, R>(
         Result<&'b P::Stop<'a>, P::StopError>,
     ) -> R,
 ) {
-    let claim = match crate::retained_fault::claim(Ends::Reset) {
+    let claim = match crate::retained_fault::claim() {
         Ok(claim) => claim,
         Err(taken) => return reset_unclaimed::<P>(fatal, taken),
     };
@@ -160,7 +137,7 @@ pub fn restart_chip<P: Platform>() -> ! {
 #[cfg(target_arch = "riscv32")]
 fn end<P: Platform>(said: Said) -> ! {
     P::fatal(|fatal| {
-        let claim = match crate::retained_fault::claim(Ends::Reset) {
+        let claim = match crate::retained_fault::claim() {
             Ok(claim) => claim,
             Err(taken) => return reset_unclaimed::<P>(fatal, taken),
         };

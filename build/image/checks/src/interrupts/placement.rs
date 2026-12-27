@@ -1,7 +1,7 @@
 //! Measurements only: the existing handler inventory and bounds keep their
 //! meaning, and none of these totals participates in a gate's verdict.
 
-use super::{InterruptStacks, Result, cached_hook_references, code::Role};
+use super::{InterruptStacks, Result, cached_references, code::Role};
 use crate::stack::Image;
 use oer_analysis_elf::{Executable, SymbolKind};
 use oer_build_chip_facts::Region;
@@ -218,7 +218,7 @@ impl InterruptPlacement {
             &[],
             &mut crate::stack::budget::of_image(),
         )?;
-        let references = cached_hook_references(
+        let references = cached_references(
             &elf,
             &image.functions,
             &reached,
@@ -444,7 +444,7 @@ fn cached_data(
                     .is_some_and(|offset| u64::from(offset.get()) < object.size)
             })
             .min_by_key(|object| (object.size, object.address));
-        // The hook's cache-safety test includes calls and function addresses.
+        // The cache-safety test includes calls and function addresses.
         // Those are already measured as code, rather than as data objects.
         if object.is_none()
             && code

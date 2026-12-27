@@ -2847,10 +2847,9 @@ async fn window_asked<'x>(
 fn warm_reset(kind: service::WarmResetKind) -> ! {
     match kind {
         service::WarmResetKind::Software => {
-            oer_soc_espressif_family_platform_runtime::fatal::reset_recording::<
+            oer_soc_espressif_family_platform_runtime::fatal::reset::<
                 oer_soc_espressif_esp32s31_hal::system::platform::Port,
-                _,
-            >(|_, _| ())
+            >()
         }
         service::WarmResetKind::Watchdog => loop {
             core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);

@@ -18,11 +18,10 @@
 //!   (`Executor<Esp32s31, 0>`).
 //!
 //! It also holds what the chip adds to the runtime's fault records, which needs both the
-//! HAL's types and the runtime's fatal path, so neither of them can hold it:
+//! HAL's types and the runtime's records, so neither of them can hold it:
 //!
-//! - [`exception`]: the exception hook of a program that observes the interrupt
-//!   controller at its end (`start::Controller`), which retains what the interrupt controller showed after the trap
-//!   beside the runtime's trap-time frame, and the next boot's report.
+//! - [`exception`]: what the port read of the interrupt blocks after a trap, as the next boot
+//!   reports it beside the runtime's trap-time frame.
 //!
 //! [`level_alarm`] is TIMG0 T0 as a level task's alarm.
 //!

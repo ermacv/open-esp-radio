@@ -1,7 +1,7 @@
 //! The family platform contracts on this chip (`oer-soc-espressif-family-contracts-platform`),
 //! implemented by [`Port`]: the early console writer, the fatal path
 //! ([`crate::system::cores`]: the mask and its proof, the stop of the other hart and
-//! the software reset), each hart's own software interrupt line with its source and
+//! the software reset, and what is read of the interrupt blocks between them, [`observed`]), each hart's own software interrupt line with its source and
 //! its one right, the system timer's counter, and the debug read selected by a
 //! checked hart identity.
 
@@ -16,7 +16,7 @@ use crate::peripherals::{
     system_timer::SystimerCounter,
 };
 use crate::system::cores;
-use crate::system::platform::Hart;
+use crate::system::platform::{Hart, observed};
 
 /// The chip's implementation of the family platform contracts.
 pub struct Port;
@@ -56,6 +56,7 @@ impl port::Platform for Port {
     type Fatal<'a> = cores::Fatal<'a>;
     type Stop<'a> = cores::StopTheWorld<'a>;
     type StopError = cores::StopError;
+    type Observed = observed::Words;
 
     #[inline(always)]
     fn fatal(path: impl for<'a> FnOnce(Self::Fatal<'a>)) -> ! {
@@ -73,6 +74,11 @@ impl port::Platform for Port {
     #[inline(always)]
     fn stop_the_world<'a>(fatal: &Self::Fatal<'a>) -> Result<Self::Stop<'a>, Self::StopError> {
         cores::stop_the_world(fatal)
+    }
+
+    #[inline(always)]
+    fn observe(stop: Result<&Self::Stop<'_>, Self::StopError>) -> Self::Observed {
+        observed::Observed::read(stop.is_ok()).into()
     }
 
     #[inline(always)]

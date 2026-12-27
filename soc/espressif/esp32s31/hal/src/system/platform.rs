@@ -14,6 +14,7 @@ pub use port::Port;
 
 pub mod core_control;
 pub mod interrupt_controller;
+pub mod observed;
 pub(crate) mod port;
 
 pub use oer_soc_espressif_esp32s31_pac::{BOOT_HART, HARTS, Hart, SecondaryHart};

@@ -397,7 +397,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   of a block. What stands after its clear, and an entry that saw nothing,
   closes the handler's own line, which only the holder of its right opens
   again. The strict code of a hardware handler and of the terminal
-  path (the exception entry, the panic entry and hook, the fatal reset)
+  path (the exception entry, the panic entry, the fatal reset)
   touches no cached data: what it reaches lies in SRAM. A machine has one entry, its level's task,
   however many sources feed it; what must react sooner than the
   application is the task of a level below the handlers. A driver's

@@ -2,16 +2,13 @@
 //! the one that ends the program. The second has the owner of the cores, by which a
 //! program restarts the chip or ends by a fault of its own.
 
-use core::{
-    convert::Infallible,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use core::convert::Infallible;
 
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
     self as service, AskConsole, AskStart, CAUSES, End, Ending, FAULT, Failure, LOAD_ANSWERED,
-    LeaveUsb, Leaving, REFUSED, Request, SayWell, Started, Way, Window,
+    LeaveUsb, Leaving, REFUSED, Request, SayWell, Started, Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -24,8 +21,8 @@ use oer_soc_espressif_esp32s31_composition::console::{Binding, Device};
 use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{
-        Alarm0, Beside, Chip, Claim, Controller, First, Last, Observe, StartFault, Stopped, Time,
-        Timer, TrapFrame, Wake0, Well, program_fault, restart_chip,
+        Alarm0, Chip, First, Last, StartFault, Time, Timer, Wake0, Well, program_fault,
+        restart_chip,
     },
 };
 use oer_soc_espressif_esp32s31_hal::{
@@ -34,12 +31,12 @@ use oer_soc_espressif_esp32s31_hal::{
         system_timer::SystimerAlarm0,
         usb_serial_jtag::{ConsoleInterrupt, Found},
     },
-    system::cores::Cores,
+    system::{cores::Cores, platform::Port},
 };
 use oer_soc_espressif_family_contracts_layout::starts::{checked, read};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
-use oer_soc_espressif_family_platform_runtime::name;
+use oer_soc_espressif_family_platform_runtime::{Handoff, name};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
@@ -101,43 +98,21 @@ enum Leave {
     ForGood,
 }
 
-oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// Whether the next exception's hook raises another.
-    static AGAIN: AtomicBool = AtomicBool::new(false), in critical_data "last_boot";
+oer_soc_espressif_family_platform_runtime::entry!(entered, Port, ends = crate::ends::Twice);
+
+/// The program, as `start::entry!` enters any: the fatal paths alone go over the probe's platform.
+fn entered(handoff: Handoff<Port>) -> ! {
+    main(Chip::received(handoff))
 }
 
-/// What this program observes of its own exception: the interrupt controller's words, after
-/// which it may raise another inside the handler.
-struct Twice;
-
-impl Observe for Twice {
-    #[inline(always)]
-    fn exception(
-        claim: &Claim<'_>,
-        frame: &TrapFrame,
-        stop: Stopped<'_, '_>,
-        beside: &mut Beside<'_>,
-    ) {
-        Controller::exception(claim, frame, stop, beside);
-        // ORDERING: Relaxed: this hart stored it before the exception.
-        if AGAIN.load(Ordering::Relaxed) {
-            // At an address, of a cause and with a value of its own, by which the record of a
-            // lock-up tells which of the two is the later.
-            crate::unmapped::load(Window::Psram);
-        }
-    }
-}
-
-oer_soc_espressif_esp32s31_composition::entry!(main);
-
-fn main(chip: Chip<Twice>) -> ! {
+fn main(chip: Chip) -> ! {
     fail_if_asked();
     let Err(fault) = start(chip);
     fault.record_and_reset()
 }
 
 /// Bring the probe up and run it for good, or refuse as the last program was asked.
-fn start(chip: Chip<Twice>) -> Result<Infallible, StartFault> {
+fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let causes = came(last.cause().code().to_u8());
     let (chip, irq, hart) = chip.adopt(InterruptTable)?;
@@ -423,8 +398,7 @@ async fn end(
         }
         Way::Trapped => oer_portable_machine_riscv::illegal_instruction(),
         Way::TrappedTwice => {
-            // ORDERING: Relaxed: the handler that reads it runs on this hart.
-            AGAIN.store(true, Ordering::Relaxed);
+            crate::ends::trap_again();
             oer_portable_machine_riscv::illegal_instruction()
         }
         Way::TrappedInAnInterrupt => loop {

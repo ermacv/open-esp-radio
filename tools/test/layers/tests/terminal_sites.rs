@@ -266,7 +266,6 @@ fn terminal_api(name: &str) -> bool {
         "restart_chip",
         "reset_recording_with",
         "reset_fault",
-        "fatal_halt",
         "software_reset",
         "reset_all",
         "abort",

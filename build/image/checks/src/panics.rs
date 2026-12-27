@@ -177,8 +177,8 @@ fn crate_of(name: &str) -> Option<&str> {
     Some(&name[..end])
 }
 
-/// Demangled compiler panic entries in the pinned toolchain, the panic
-/// handler and the image hook: where a panic starts. Checked on the final
+/// Demangled compiler panic entries in the pinned toolchain, and the panic
+/// handler: where a panic starts. Checked on the final
 /// machine-code call graph, rather than source names, since optimization
 /// outlines or removes helpers.
 pub(crate) fn panic_entry(name: &str) -> bool {
@@ -189,7 +189,6 @@ pub(crate) fn panic_entry(name: &str) -> bool {
         || (name.starts_with("core::slice::index::slice_index") && name.contains("fail"))
         || name.starts_with("core::cell::panic_already")
         || panic_handler(name)
-        || name == "oer_platform_panic_hook"
 }
 
 /// The panic handler, as the compiler exports it.

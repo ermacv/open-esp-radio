@@ -1,152 +1,27 @@
-//! A CPU exception's interrupt observations, retained for the next boot.
+//! A CPU exception's interrupt observations, as the next boot tells them.
 //!
 //! The runtime's exception path (`oer_soc_espressif_family_platform_runtime::trap::handle`)
 //! retains the trap frame first, before it stops the other hart: `mcause`,
 //! `mepc`, `mtval`, `ra`, `sp` and `mscratch` as the trap left them, which
-//! the next boot reports as `fatal_exception`. [`capture`], the image's
-//! exception hook, runs after that stop and adds what the trap frame cannot
-//! hold: the hart's pending sources and its trap vector registers. These are read
-//! after the trap, never at the trap's instant: a source may have become pending in
-//! between. The record states whether the other hart was stopped meanwhile.
+//! the next boot reports as `fatal_exception`. After that stop the chip's port adds what the trap
+//! frame cannot hold ([`Observed`]): the hart's pending sources and its trap vector registers.
+//! The record states whether the other hart was stopped meanwhile.
 //!
 //! They are the supplement of the exception's own record: written beside it and read with
-//! it, so they are never another trap's. A hook that faults before they are whole leaves
-//! the record without them.
-//!
-//! Every step is a register read through a typed accessor or a bounded
-//! copy, without allocation, waiting or a panic path, so the hook stays a
-//! short leaf of the fatal path. The next boot prints them inside the runtime's one report
+//! it, so they are never another trap's. A fault before they are whole leaves the record without
+//! them. The next boot prints them inside the runtime's one report
 //! of the record ([`report_beside`]), which clears both only when every line was taken.
 
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::EarlyLog;
-#[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_interrupt_table::SourceNumber;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_platform_runtime::adoption::Refused;
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_family_platform_runtime::{retained_fault::Claim, starts::Start, trap};
+use oer_soc_espressif_family_platform_runtime::{starts::Start, trap};
 
-pub use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::SOURCE_WORDS;
-const _: () = if SOURCE_WORDS * 32 > u16::MAX as usize + 1 {
-    panic!("every source number the words hold fits a u16");
-};
-
-#[cfg(any(test, target_arch = "riscv32"))]
-/// [`Payload::flags`]: the other hart was stopped for the reads.
-const STOPPED: u32 = 1 << 0;
-/// What the exception hook read after the trap.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Observed {
-    /// Whether the fatal path stopped the other hart before the reads.
-    pub stopped: bool,
-    /// `mtvec` and `mtvt` as read.
-    pub mtvec: u32,
-    pub mtvt: u32,
-    /// The sources pending on this hart, one bit each.
-    pub pending: [u32; SOURCE_WORDS],
-}
-
-#[cfg(any(test, target_arch = "riscv32"))]
-use payload::Payload;
-
-/// The retained words, in a module of their own: the derive's expansion is
-/// the one place its lint attribute covers.
-#[cfg(any(test, target_arch = "riscv32"))]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "bytemuck's derive asserts the layout at build time"
-)]
-mod payload {
-    use super::SOURCE_WORDS;
-
-    /// The retained words, in order.
-    #[derive(Clone, Copy, bytemuck::AnyBitPattern, bytemuck::NoUninit)]
-    #[repr(C)]
-    pub(super) struct Payload {
-        pub(super) flags: u32,
-        pub(super) mtvec: u32,
-        pub(super) mtvt: u32,
-        pub(super) pending: [u32; SOURCE_WORDS],
-    }
-}
-
-#[cfg(any(test, target_arch = "riscv32"))]
-impl Observed {
-    fn payload(&self) -> Payload {
-        Payload {
-            flags: if self.stopped { STOPPED } else { 0 },
-            mtvec: self.mtvec,
-            mtvt: self.mtvt,
-            pending: self.pending,
-        }
-    }
-
-    /// The observations a supplement's `octets` hold; `None` for others' or with unknown
-    /// flags.
-    fn of(octets: &[u8]) -> Option<Self> {
-        let payload: Payload = bytemuck::try_pod_read_unaligned(octets).ok()?;
-        (payload.flags & !STOPPED == 0).then_some(Self {
-            stopped: payload.flags & STOPPED != 0,
-            mtvec: payload.mtvec,
-            mtvt: payload.mtvt,
-            pending: payload.pending,
-        })
-    }
-}
-
-/// The image's exception hook: read the observations and write them beside the exception's
-/// record, if there is one; the runtime's fatal reset follows.
-#[cfg(target_arch = "riscv32")]
-pub fn capture(
-    _: &Claim<'_>,
-    _: &trap::TrapFrame,
-    stop: Result<
-        &oer_soc_espressif_esp32s31_hal::system::cores::StopTheWorld<'_>,
-        oer_soc_espressif_esp32s31_hal::system::cores::StopError,
-    >,
-    beside: &mut trap::Beside<'_>,
-) {
-    beside.supplement(&observe(&stop).payload());
-}
-
-#[cfg(target_arch = "riscv32")]
-fn observe<S, E>(stop: &Result<S, E>) -> Observed {
-    use oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller;
-
-    let registers = trap::TrapRegisters::read();
-    let mut pending = [0; SOURCE_WORDS];
-    // An invalid raw ID is retained by the runtime's fatal path; it grants
-    // no other hart's bank for this diagnostic sample.
-    let hart = oer_soc_espressif_esp32s31_hal::system::platform::Hart::new(registers.hart as u32);
-    for source in 0..SOURCE_WORDS * 32 {
-        // `SOURCE_WORDS * 32` numbers at most, each a u16 (checked where
-        // `SOURCE_WORDS` is defined).
-        if hart.is_ok_and(|hart| {
-            interrupt_controller::is_pending(hart, SourceNumber::new(source as u16))
-        }) {
-            set(&mut pending, source);
-        }
-    }
-    Observed {
-        stopped: stop.is_ok(),
-        mtvec: registers.mtvec as u32,
-        mtvt: registers.mtvt as u32,
-        pending,
-    }
-}
-
-/// Set `source`'s bit, without an index whose bounds check could fail: a
-/// panic while recording would re-enter the fatal path.
-#[cfg(target_arch = "riscv32")]
-#[inline(always)]
-fn set(words: &mut [u32; SOURCE_WORDS], source: usize) {
-    if let Some(word) = words.get_mut(source / 32) {
-        *word |= 1 << (source % 32);
-    }
-}
+pub use oer_soc_espressif_esp32s31_hal::system::platform::observed::Observed;
 
 /// The previous boot's observations, without printing or clearing them:
 /// read before the runtime prints and clears the record, so that the boot can serve them.
@@ -155,7 +30,7 @@ pub fn peek_previous() -> Option<Observed> {
     trap::peek_previous(|_, supplement| supplement.and_then(Observed::of))?
 }
 
-/// Print what the hook read after `trap`, which ended the last start: the runtime's report
+/// Print what the chip read after `trap`, which ended the last start: the runtime's report
 /// of the exception asks it, and clears the record only when every line of both was taken.
 /// Octets that are no observations of ours say nothing.
 ///

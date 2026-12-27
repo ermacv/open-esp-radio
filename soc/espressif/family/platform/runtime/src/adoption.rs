@@ -30,8 +30,8 @@ pub trait Binding {
         hart: oer_portable_machine_riscv::OnHart<{ crate::DEFAULT_HART }>,
     ) -> Self::Controller;
 
-    /// Print what the image's hook read after the last start's `exception`, before the
-    /// runtime prints the exception itself. Octets that are none of the image's say nothing.
+    /// Print what the chip read after the last start's `exception`, before the
+    /// runtime prints the exception itself. Octets that are none of the chip's say nothing.
     ///
     /// # Errors
     ///
