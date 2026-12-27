@@ -656,7 +656,7 @@ is asked again, and one that does not answer ends the datagram with
 `Outcome::Unreachable`.
 
 `NetworkOwner::ends` ends what is open, and `NetworkOwner::begins` leaves what a new core is, in the
-same place: `new` begins by it too. Between the two the owner of the core tells every end: a datagram
+same place; a test compares the two. Between the two the owner of the core tells every end: a datagram
 that still ran ended `Outcome::Retired`, a connection `Ending::Retired`, and a result that is known
 does not depend on having been read in time. The core's blocks are in the pool then. Those that
 applications hold stay out (`Pool::outstanding`) and return later. Serials go on across the runs,

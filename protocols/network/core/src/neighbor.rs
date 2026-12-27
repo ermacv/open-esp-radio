@@ -148,6 +148,11 @@ impl<const N: usize> Neighbors<N> {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) const fn entries(&self) -> &impl core::fmt::Debug {
+        &self.entries
+    }
+
     /// Forget every entry, as a new network's table: what was found in it
     /// holds no more.
     pub(crate) fn forget(&mut self) {

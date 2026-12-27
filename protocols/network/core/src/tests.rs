@@ -1083,6 +1083,33 @@ fn an_ended_core_returns_its_blocks_and_the_next_run_finds_old_handles_gone() {
     });
 }
 
+/// One reset: what a core is built as is what an end and a beginning leave of one that was used.
+#[test]
+fn a_core_that_begins_again_is_as_a_new_one() {
+    with_local_network(|right| {
+        let (pool, brand) = claimed(right);
+        let local = interface(OUR_IP, 24, Some(GATEWAY));
+        let mut stack: Stack<_> = NetworkOwner::new(brand, local, pool, Port::default());
+        let new = std::format!("{:?}", stack.begun());
+        stack.port_mut().up = Some(1);
+        stack.observe_link(at(0));
+        let socket = stack.open(5000, best_effort()).unwrap();
+        stack.input(at(0), &udp_frame(7, 5000, b"unread"), &mut ());
+        stack.input(
+            at(0),
+            &echo::icmp_frame(OUR_IP, &echo::echo(1, b"ping")),
+            &mut (),
+        );
+        let request = arp_frame(Operation::Request, (PEER, PEER_IP), OUR_IP);
+        stack.input(at(0), &request, &mut ());
+        let block = filled(stack.pool(), b"waits");
+        stack.send(at(0), &socket, peer(), block).unwrap();
+        assert_ne!(std::format!("{:?}", stack.begun()), new);
+        stack.again();
+        assert_eq!(std::format!("{:?}", stack.begun()), new);
+    });
+}
+
 #[test]
 fn a_confirmed_result_outlives_the_end_unread() {
     with_local_network(|right| {
