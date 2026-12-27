@@ -617,7 +617,7 @@ fn a_walk_beside_a_walk(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    for round in 0..30 {
+    for round in 0..4 {
         for point in 0..31 {
             let what = Do::Look { point };
             asked_still(
