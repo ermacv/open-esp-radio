@@ -755,11 +755,7 @@ where
         // A long wait has the deadlines of its beacons and of its attempts too.
         let most = DEADLINES + (patience.as_micros() / 10_000) as usize;
         for deadline in 0.. {
-            assert!(
-                deadline < most,
-                "no rest: {:?}",
-                application.log().told
-            );
+            assert!(deadline < most, "no rest: {:?}", application.log().told);
             let mut until = None;
             for turns in 0.. {
                 assert!(
