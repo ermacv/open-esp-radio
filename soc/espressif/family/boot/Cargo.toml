@@ -9,7 +9,7 @@ publish = false
 description = "Espressif bootstrap sequences over a chip's typed register traits: named boot waits under one deadline below the armed RTC watchdog, the CPU clock profile, cache publication and fetch suspension, the MMU and the runtime's adoption order, each failure a typed boot failure"
 
 [dependencies]
-oer-ip-espressif-systimer-block = { path = "../../../../ip/espressif/systimer/block" }
+oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-protocols-host-link-line = { path = "../../../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../../../protocols/host-link/wire" }

@@ -6,14 +6,13 @@
 //! [`registers::Outputs`] asks of it, and says how fast its counter steps.
 //!
 //! - [`registers`] is rendered from the unit's facts (`../facts/`).
-//! - The counter: [`Counter`], the latch that every context reads, and the read of it
-//!   ([`read`], [`count`]), over whatever is a [`CounterLatch`].
-//! - A comparator as a one-shot alarm: its target's words ([`AlarmTarget`]) and its
-//!   interrupt's ([`AlarmPart`]), and what a load comes to ([`arm`], [`silence`]).
-//! - The block whole: [`SystemTimer`], whose start writes the words that the comparators
-//!   share, once, and gives [`Started`].
+//! - [`Counter`]: the latch that every context reads.
+//! - A comparator's two parts: its target ([`Target0`]) and its interrupt ([`Interrupt0`]).
+//! - [`SystemTimer`]: the block whole, whose start writes the words that the comparators share,
+//!   once, and gives [`Started`].
 //!
-//! When a target is loaded, and which hart has which comparator, is its user's.
+//! In what order the latch is read and a comparator loaded is
+//! `oer-ip-espressif-systimer-access-order`'s, whose traits the devices fulfil.
 
 #[cfg(test)]
 extern crate std;
@@ -26,15 +25,8 @@ extern crate std;
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
-mod alarm;
-mod counter;
 mod timer;
 
-pub use alarm::{AlarmPart, AlarmTarget, Loaded, NEAR, arm, silence};
-pub use counter::{
-    Count, CounterLatch, Counts, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Rate, Unverified,
-    check, count, read,
-};
 pub use timer::{
     Alarm, Alarms, Counter, Divisions, Enables, Interrupt0, Interrupt1, Interrupt2, Started,
     SystemTimer, Target0, Target1, Target2,

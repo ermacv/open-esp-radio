@@ -62,7 +62,7 @@ impl Rate {
     /// `STEPS` in a microsecond, checked where it is monomorphized.
     ///
     /// ```compile_fail,E0080
-    /// let still = oer_ip_espressif_systimer_block::Rate::constant::<0>();
+    /// let still = oer_ip_espressif_systimer_access_order::Rate::constant::<0>();
     /// # let _ = still;
     /// ```
     pub const fn constant<const STEPS: u64>() -> Self {

@@ -1,8 +1,8 @@
 # Espressif's system timer (block)
 
-`oer-ip-espressif-systimer-block`: a counter that every context reads for the
-time, and three comparators as one-shot alarms. The unit names no chip: it
-stands on `portable/` alone, and its registers come from its own facts.
+`oer-ip-espressif-systimer-block`: the latch of a counter that every context
+reads for the time, and three comparators. The unit names no chip: it
+stands on `portable/` and on the order of its accesses beside it, and its registers come from its own facts.
 
 | File | Holds |
 |---|---|
@@ -10,12 +10,11 @@ stands on `portable/` alone, and its registers come from its own facts.
 | `../facts/unit.toml` | the clocks and the reset it asks for, its six divisions, the interrupt outputs its events serve, and the words no division holds |
 | `../facts/sources.toml` | what they cite, the stand's records of the block among it |
 | `build.rs` | renders `registers` from them by `oer-build-registers-shape` |
-| `src/counter.rs` | the read of the counter over a `CounterLatch`: `read`, `count` and `check`, and the types of its axis, `Count`, `Counts` and `Rate` |
-| `src/alarm.rs` | what a load of a comparator comes to: `arm`, `silence`, over an `AlarmTarget` |
 | `src/timer.rs` | the block over its divisions: `SystemTimer`, whose `start` writes the comparators' shared words once and gives `Started`; `Target0`–`Target2` and `Interrupt0`–`Interrupt2`, a comparator's two parts; `Counter`, the latch; `Enables`, read alone |
 
-The latch settles within 64 polls of its valid flag, and a read is verified
-within 16 rounds of LO, HI, LO; a read that is not gives a floor instead.
+`../access-order/` holds, without a register, the order over these atoms: the
+verified read of the counter and what a load of a comparator comes to. Whoever may
+not know a register (the boot, the executor, the composition) takes that part alone.
 
 ## What a chip adds
 

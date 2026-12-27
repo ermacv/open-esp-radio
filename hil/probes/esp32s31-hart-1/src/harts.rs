@@ -12,7 +12,7 @@ use oer_hil_services_hart_1::{
     Miss, Missed, Other, ReadBy, Ring, RingBoth, Rung, Strayed, Wait, Waited, WaitsBy, Walk,
     WalkBy, Walked, Whole, Wrote,
 };
-use oer_ip_espressif_systimer_block::CounterLatch;
+use oer_ip_espressif_systimer_access_order::CounterLatch;
 use oer_portable_machine_riscv::{HartCycles, OnHart, cycle64};
 use oer_portable_memory_hand_over::{
     AtomicWaker, QueueNotify,

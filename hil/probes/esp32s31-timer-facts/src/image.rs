@@ -14,7 +14,7 @@ use oer_hil_services_timer_facts::{
     Refusal, Request, STANDING_AHEAD, SWEEP_NEW, Shot, Span, Standing, Swept, TOLERANCE, Tally,
     Timed, WINDOW, WordsRead,
 };
-use oer_ip_espressif_systimer_block::{
+use oer_ip_espressif_systimer_access_order::{
     AlarmPart as _, AlarmTarget as _, Count, Counts, Unverified, read,
 };
 use oer_portable_machine_riscv::HartCycles;

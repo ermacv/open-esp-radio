@@ -3,6 +3,7 @@
 
 use std::vec::Vec;
 
+use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, LatchStuck};
 use oer_portable_machine_mmio::{At, Block, Instance, InterruptSource, SourceNumber, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, Direction, JournalBlock, JournalLog, Read, Region, Write,
@@ -10,12 +11,9 @@ use oer_portable_machine_model::{
 use oer_portable_values_address_space::Address;
 
 use super::{Divisions, Interrupt0, Interrupt1, Interrupt2, Started, SystemTimer};
-use crate::{
-    AlarmPart, AlarmTarget, Count, LatchStuck,
-    registers::{
-        self, Outputs, SIZE, comp_load, conf, int_clr, int_ena, target_conf, target_hi, target_lo,
-        unit0_op,
-    },
+use crate::registers::{
+    self, Outputs, SIZE, comp_load, conf, int_clr, int_ena, target_conf, target_hi, target_lo,
+    unit0_op,
 };
 
 /// Where the test's timer lies: a base of no chip.

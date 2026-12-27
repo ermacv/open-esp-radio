@@ -11,7 +11,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use oer_ip_espressif_systimer_block::{AlarmPart, AlarmTarget, silence};
+use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, silence};
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, InterruptSource, Leaves, Line, LineByte, Open, SourceNumber,
@@ -236,9 +236,9 @@ impl<B: Binding, T: AlarmTarget> Drop for Target<'_, B, T> {
 /// `at` as a record has it: the time that the counter had counted then.
 #[cfg(oer_trace)]
 fn counted<B: Counts>(
-    at: oer_ip_espressif_systimer_block::Count,
+    at: oer_ip_espressif_systimer_access_order::Count,
 ) -> oer_portable_time_values::Duration {
-    use oer_ip_espressif_systimer_block::CounterLatch;
+    use oer_ip_espressif_systimer_access_order::CounterLatch;
     <B::Counter as CounterLatch>::RATE.counted(at)
 }
 

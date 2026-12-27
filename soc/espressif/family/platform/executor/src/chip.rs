@@ -11,7 +11,7 @@ use crate::{
     timer::{Counts, SystemClock},
 };
 #[cfg(any(oer_trace, oer_cpu_load))]
-use oer_ip_espressif_systimer_block as system_timer;
+use oer_ip_espressif_systimer_access_order as system_timer;
 #[cfg(target_arch = "riscv32")]
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_machine_riscv::clic::HartLevel;

@@ -58,7 +58,7 @@ use oer_soc_espressif_family_platform_runtime::{
 };
 
 #[cfg(target_arch = "riscv32")]
-use oer_ip_espressif_systimer_block::AlarmPart;
+use oer_ip_espressif_systimer_access_order::AlarmPart;
 
 #[cfg(target_arch = "riscv32")]
 use crate::{Esp32s31, start::SystemClock};

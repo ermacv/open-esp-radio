@@ -18,7 +18,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-values-checksum = { path = "../../../../../portable/values/checksum" }
 oer-portable-memory-placement = { path = "../../../../../portable/memory/placement" }
 oer-soc-espressif-family-boot = { path = "../../boot" }
-oer-ip-espressif-systimer-block = { path = "../../../../../ip/espressif/systimer/block" }
+oer-ip-espressif-systimer-access-order = { path = "../../../../../ip/espressif/systimer/access-order" }
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
 oer-soc-espressif-family-contracts-layout.workspace = true
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }

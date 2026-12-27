@@ -17,7 +17,7 @@ oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" 
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
-oer-ip-espressif-systimer-block = { path = "../../../ip/espressif/systimer/block" }
+oer-ip-espressif-systimer-access-order = { path = "../../../ip/espressif/systimer/access-order" }
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }

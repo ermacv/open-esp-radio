@@ -1,5 +1,5 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
-use oer_ip_espressif_systimer_block::LatchStuck;
+use oer_ip_espressif_systimer_access_order::LatchStuck;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;

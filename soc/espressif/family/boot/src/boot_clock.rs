@@ -1,6 +1,6 @@
 //! The boot's clock: the system timer's counter, read before the image has its time.
 
-use oer_ip_espressif_systimer_block::{CounterLatch, LatchStuck, check, count};
+use oer_ip_espressif_systimer_access_order::{CounterLatch, LatchStuck, check, count};
 use oer_portable_time_contracts_clock::Clock;
 
 use crate::wait::{Boot, BootInstant};
@@ -35,7 +35,7 @@ impl<L: CounterLatch> Clock<Boot> for BootClock<L> {
 mod tests {
     use super::*;
     use core::cell::Cell;
-    use oer_ip_espressif_systimer_block::{LATCH_SETTLE_POLLS, Rate};
+    use oer_ip_espressif_systimer_access_order::{LATCH_SETTLE_POLLS, Rate};
 
     /// A latch of a counter that stands, valid from its poll `valid_at` on until `polls`
     /// of them were asked.

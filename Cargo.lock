@@ -2053,7 +2053,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-hart-1",
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
@@ -2243,7 +2243,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-timer-facts",
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -2621,18 +2621,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-systimer-access-order"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+ "oer-portable-values-counter",
+]
+
+[[package]]
 name = "oer-ip-espressif-systimer-block"
 version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-model",
- "oer-portable-time-values",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
- "oer-portable-values-counter",
 ]
 
 [[package]]
@@ -3654,7 +3661,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -3691,7 +3698,7 @@ dependencies = [
  "bytemuck",
  "embassy-futures",
  "oer-ip-espressif-ecc-driver",
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -4369,7 +4376,7 @@ dependencies = [
 name = "oer-soc-espressif-family-boot"
 version = "0.1.0"
 dependencies = [
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
@@ -4461,7 +4468,7 @@ dependencies = [
  "bytemuck",
  "oer-build-chip-facts",
  "oer-build-chip-render",
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
@@ -4483,7 +4490,7 @@ name = "oer-soc-espressif-family-platform-executor"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
@@ -4729,6 +4736,7 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
+ "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",

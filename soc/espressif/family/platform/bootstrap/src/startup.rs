@@ -2,7 +2,7 @@
 //! adapters; images supply only their payload and flash-tuning resources.
 #[cfg(target_arch = "riscv32")]
 use crate::line::BootLog;
-use oer_ip_espressif_systimer_block::LatchStuck;
+use oer_ip_espressif_systimer_access_order::LatchStuck;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_portable_time_contracts_clock::Clock;
 use oer_protocols_host_link_wire::Text;

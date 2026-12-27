@@ -1,6 +1,6 @@
 //! The lines that a program says before its console's device exists, by the lane 0.
 
-use oer_ip_espressif_systimer_block::{CounterLatch as _, count};
+use oer_ip_espressif_systimer_access_order::{CounterLatch as _, count};
 use oer_protocols_host_link_device::lanes::stamp;
 use oer_protocols_host_link_line::{EarlyLine, Line};
 use oer_protocols_host_link_wire::{Before, Level, Stage, Stamp, Table, Turn};

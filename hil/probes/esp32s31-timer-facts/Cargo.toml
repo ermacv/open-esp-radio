@@ -25,7 +25,7 @@ oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/fam
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform", features = ["esp32s31"] }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
-oer-ip-espressif-systimer-block = { path = "../../../ip/espressif/systimer/block" }
+oer-ip-espressif-systimer-access-order = { path = "../../../ip/espressif/systimer/access-order" }
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 

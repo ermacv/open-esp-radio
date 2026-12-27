@@ -3,14 +3,13 @@
 //! loads, and the interrupt's part, which its handler holds), and the counter latch every
 //! context reads ([`Counter`]).
 
+use oer_ip_espressif_systimer_access_order::{
+    AlarmPart, AlarmTarget, Count, CounterLatch, LatchStuck, Rate, check, silence,
+};
 use oer_portable_machine_mmio::{At, InterruptSource, Placement, SourceNumber};
 use oer_portable_values_bounded::Index;
 
-use crate::{
-    AlarmPart, AlarmTarget, Count, CounterLatch, LatchStuck, Rate, check,
-    registers::{self, Outputs},
-    silence,
-};
+use crate::registers::{self, Outputs};
 
 #[cfg(test)]
 mod tests;
