@@ -153,6 +153,14 @@ impl Computing {
     }
 }
 
+/// What came of the Confirms of a station that is answered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Confirms {
+    Awaited,
+    /// One came and did not verify.
+    Wrong,
+}
+
 /// One exchange, by what exists of it.
 enum Exchange {
     Free,
@@ -170,6 +178,7 @@ enum Exchange {
         own: OwnCommit,
         keys: SaeKeys,
         say: Say,
+        confirms: Confirms,
         until: Instant,
     },
     /// The Confirm verified. Ours answers it again when it was not heard.
@@ -208,13 +217,24 @@ impl Exchange {
     }
 
     /// Whether the exchange counts as open: it costs or cost an operation and
-    /// has not ended.
+    /// has not ended. One whose Confirm did not verify has, for all but its own station
+    /// ([`SaeResponder::receive_confirm`]).
     const fn open(&self) -> bool {
         match self {
-            Self::Checking(..) | Self::Computing(..) | Self::Abandoned | Self::Committed { .. } => {
-                true
+            Self::Checking(..)
+            | Self::Computing(..)
+            | Self::Abandoned
+            | Self::Committed {
+                confirms: Confirms::Awaited,
+                ..
+            } => true,
+            Self::Free
+            | Self::Committed {
+                confirms: Confirms::Wrong,
+                ..
             }
-            Self::Free | Self::Accepted { .. } | Self::Refused(..) => false,
+            | Self::Accepted { .. }
+            | Self::Refused(..) => false,
         }
     }
 
@@ -645,7 +665,12 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         let refused =
             |status| SaeReply::refusal_of(peer, AuthenticationTransaction::SAE_CONFIRM, status);
         match exchange {
-            Exchange::Committed { method, keys, .. } => match keys.verify_peer_confirm(body) {
+            Exchange::Committed {
+                method,
+                keys,
+                confirms,
+                ..
+            } => match keys.verify_peer_confirm(body) {
                 Ok(_) => SaeReceived::Proven(SaeProven {
                     accepted: SaeAccepted {
                         peer,
@@ -658,7 +683,14 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                     until: now.saturating_add(policy.kept),
                     exchange,
                 }),
+                // DEPARTURE: IEEE Std 802.11-2024, 12.4.8.6.5 ends an exchange whose Confirm does not
+                // verify. Ours keeps it, and no longer counts it among the open ones. Anybody can send a
+                // Confirm in the station's name, and the station's own that comes behind it still
+                // verifies; and two wrong passwords do not make every newcomer ask for a token.
+                // The place is kept no longer than the policy says, and with none free a newcomer needs
+                // a token all the same. The owner's word, 2026-12-24.
                 Err(SaeError::ConfirmMismatch) => {
+                    *confirms = Confirms::Wrong;
                     counts.wrong_confirms = counts.wrong_confirms.saturating_add(1);
                     refusal.owe(refused(StatusCode::CHALLENGE_FAILURE))
                 }
@@ -1046,6 +1078,7 @@ impl Computing {
                         own,
                         keys,
                         say: Say::Owed,
+                        confirms: Confirms::Awaited,
                         until,
                     });
                 }

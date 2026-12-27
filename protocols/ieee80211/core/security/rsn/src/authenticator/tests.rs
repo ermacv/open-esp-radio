@@ -43,13 +43,22 @@ fn ptk() -> Ptk {
 }
 
 fn message2_at(rsn: &[u8], ptk: &Ptk, replay: u64) -> OwnedEapolFrame<512> {
+    message2_with(rsn, ptk, replay, crate::frames::SecureBit::Clear)
+}
+
+fn message2_with(
+    rsn: &[u8],
+    ptk: &Ptk,
+    replay: u64,
+    secure: crate::frames::SecureBit,
+) -> OwnedEapolFrame<512> {
     let rsn = OwnedRsnIe::<64>::try_copy(rsn).unwrap();
     let frame = RsnTxFrame::<512>::message2_with_security_ies(
         Akm::Psk,
         Eui48::new(AP),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
         SNONCE,
-        crate::frames::SecureBit::Clear,
+        secure,
         &OwnedAssociationSecurityIes::<64>::try_copy(&rsn, &[]).unwrap(),
     )
     .unwrap()
@@ -464,6 +473,23 @@ fn every_built_message1_of_a_full_window_is_awaited() {
             REPLAY + answered
         );
     }
+}
+
+/// A Message 2 whose Secure bit is set, as in a handshake that renews the key, keys the handshake too,
+/// and behind Message 3 it is no Message 4.
+#[test]
+fn a_message2_with_the_secure_bit_is_a_message2() {
+    let mut first = handshake(&STATION_RSN);
+    let secure = message2_with(&STATION_RSN, &ptk(), REPLAY, crate::frames::SecureBit::Set);
+    assert_eq!(receive(&mut first, &secure), Ok(RsnApEapol::Keyed));
+    let mut awaiting = awaiting_message4();
+    let late = message2_with(
+        &STATION_RSN,
+        &ptk(),
+        REPLAY + 1,
+        crate::frames::SecureBit::Set,
+    );
+    assert_eq!(receive(&mut awaiting, &late), Ok(RsnApEapol::None));
 }
 
 /// A repeat of the verified Message 2 changes neither the PTK nor Message

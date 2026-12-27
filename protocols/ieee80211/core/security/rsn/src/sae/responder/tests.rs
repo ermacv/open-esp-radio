@@ -964,6 +964,33 @@ fn a_flood_needs_tokens_and_takes_only_places_that_wait_for_a_confirm() {
     }
 }
 
+/// An exchange whose Confirm did not verify counts no longer among the open ones, and its own station
+/// may still finish it: a forged Confirm ends nobody's exchange.
+#[test]
+fn a_wrong_confirm_leaves_the_exchange_and_the_open_ones_count_without_it() {
+    let mut bench = Bench::new(PASSWORD);
+    bench.responder.policy.open = 1;
+    let [first, second] = [1, 2].map(|last| Station::new(last, SaePwe::HashToElement, PASSWORD));
+    bench.commit(&first);
+    bench.compute();
+    let ours = bench.responder.reply().unwrap();
+    // It is open: a newcomer is asked for a token.
+    bench.commit(&second);
+    assert_eq!(bench.replies(), "2: commit 76");
+    // What is no Confirm changes nothing of that.
+    bench.confirm_word(&first, &[0; 9]);
+    assert_eq!(bench.replies(), "1: confirm 1");
+    bench.commit(&second);
+    assert_eq!(bench.replies(), "2: commit 76");
+    bench.confirm_word(&first, &[0; SAE_CONFIRM_LEN]);
+    assert_eq!(bench.replies(), "1: confirm 15");
+    bench.commit(&second);
+    assert_eq!(bench.replies(), "");
+    assert_eq!(bench.places(), ["committed", "waiting"]);
+    let confirm = first.keys(ours.body.as_bytes()).own_confirm(1);
+    assert_eq!(bench.confirm_word(&first, &confirm), "accepted");
+}
+
 /// Below the policy's number of open exchanges and without a free place a
 /// Commit needs a token too: an accepted exchange is not open, and it keeps
 /// its place.

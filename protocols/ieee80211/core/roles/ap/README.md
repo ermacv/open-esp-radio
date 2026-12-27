@@ -146,6 +146,12 @@ point.**
 Each is signed at its site with the vendor's `SOURCE:`
 (`git grep -n "DEPARTURE:"`).
 
+- A refused request to associate or to reassociate changes nothing of its client. The standard ends the
+  link of a client without management frame protection whose reassociation is refused (IEEE Std 802.11-2024,
+  11.3.5.5), and anybody can send that request.
+- An SAE exchange whose Confirm did not verify is kept for its station and counts no longer among the open
+  ones, by which newcomers are asked for a token. The standard ends it (12.4.8.6.5), and anybody can send
+  that Confirm.
 - An Authentication changes nothing of an associated client; its Association
   Request does. The vendor ends the association at the Authentication, which
   anybody can forge.

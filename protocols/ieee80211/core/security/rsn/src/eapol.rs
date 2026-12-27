@@ -6,7 +6,10 @@ use crate::AkmKeys;
 use crate::{Akm, Kck, Ptk, RsnInterface, RsnKeyConfirmationKey};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_wire::eapol::{EapolKey, EapolParseError, KeyInformation};
+use oer_protocols_ieee80211_wire::eapol::{
+    EapolKey, EapolParseError, KeyDataElements, KeyInformation,
+};
+use oer_protocols_ieee80211_wire::element::ElementId;
 
 /// Why an EAPOL-Key frame's MIC did not verify.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,8 +40,13 @@ pub enum EapolKeyMessage {
 }
 
 impl EapolKeyMessage {
-    /// The message whose Key Information is `information`.
-    pub const fn of(information: KeyInformation) -> Self {
+    /// The message whose Key Information is `information` and whose Key Data are `key_data`.
+    ///
+    /// Of the two that a station answers with, the second has its RSN element and the fourth has not.
+    /// The Secure bit tells them apart in a first handshake alone: in one that renews the key it is set
+    /// in both, and some stations leave it clear there (IEEE Std 802.11-2024, 12.7.2, b) 7) and its
+    /// notes 4 and 5). Without it no message is the fourth.
+    pub fn of(information: KeyInformation, key_data: &[u8]) -> Self {
         if information.error() || information.request() || information.smk_message() {
             return Self::Other;
         }
@@ -55,6 +63,7 @@ impl EapolKeyMessage {
                 // 7)).
                 (true, false, false, _) => Self::PairwiseMessage1,
                 (false, true, false, false) => Self::PairwiseMessage2,
+                (false, true, false, true) if has_rsn_element(key_data) => Self::PairwiseMessage2,
                 (true, true, true, _) => Self::PairwiseMessage3,
                 (false, true, false, true) => Self::PairwiseMessage4,
                 _ => Self::Other,
@@ -67,6 +76,17 @@ impl EapolKeyMessage {
             }
         }
     }
+}
+
+/// Whether an RSN element is among `key_data`.
+fn has_rsn_element(key_data: &[u8]) -> bool {
+    KeyDataElements::new(key_data)
+        .filter_map(Result::ok)
+        .any(|element| {
+            element
+                .first()
+                .is_some_and(|id| ElementId::new(*id) == ElementId::RSN)
+        })
 }
 
 /// Validated borrowed view of one complete RSN EAPOL-Key packet: the
@@ -93,8 +113,8 @@ impl<'a> EapolKeyFrame<'a> {
         self.0.key_information()
     }
 
-    pub const fn message(self) -> EapolKeyMessage {
-        EapolKeyMessage::of(self.key_info())
+    pub fn message(self) -> EapolKeyMessage {
+        EapolKeyMessage::of(self.key_info(), self.key_data())
     }
 
     pub const fn key_length(self) -> u16 {
