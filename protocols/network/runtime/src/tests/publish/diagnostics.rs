@@ -38,7 +38,7 @@ fn refusal_script<'n, Net: Brand + 'n>(right: NetworkClaim<Net>, diagnostics: Pr
     let serve = async {
         let mut service = service;
         let _cause = service.run(clock, &mut events).await;
-        service.retire()
+        service.ended()
     };
     let (mut ended, results) = run_tasks(clock, serve, drive);
     home(&mut ended, sockets);
@@ -171,7 +171,7 @@ fn diagnostics_switched_on_count_from_the_next_turn() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (_ended, off) = run_tasks(clock, serve, drive);
         let steps = policy.0.borrow();
@@ -260,7 +260,7 @@ fn a_reader_on_the_executor_takes_each_count_once() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let _ended = run_tasks(clock, serve, drive);
     });

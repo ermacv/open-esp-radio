@@ -511,7 +511,7 @@ fn a_connection_has_the_window_its_holder_gave() {
 #[test]
 fn a_window_that_was_announced_is_memory_that_is_there() {
     bench(|b| {
-        b.net.pool().keep(3).unwrap();
+        b.net.pool().keep(3);
         let two = WindowBlocks::new(2).unwrap();
         let id = b.net.connect(at(b.now), remote(), OPTIONS, two).unwrap();
         b.syn();

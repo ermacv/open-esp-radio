@@ -5,8 +5,6 @@
 use super::super::probe::Probe;
 use super::*;
 use crate::{Stage, Ticks};
-use oer_protocols_network_core::PrefixLength;
-use oer_protocols_network_core::{Ipv4, Mtu};
 
 /// A lent datagram held, a second refused for credit, the first dropped in
 /// a wait, a third lent on the returned credit and dropped: the counts, and
@@ -36,8 +34,8 @@ fn credit_script<'n, Net: Brand + 'n>(
         stop.try_send(()).ok().unwrap();
     };
     run_tasks(clock, service.run(clock, &mut events), drive);
-    let mut ended = service.retire();
-    ended.retired.pool.take_home();
+    let mut ended = service.ended();
+    ended.pool().take_home();
     assert_eq!(lent_out(&wire), 0);
     let tape = tape.0.borrow().clone();
     (probe.total(), events.0.0, tape)
@@ -117,23 +115,8 @@ fn a_late_loan_counts_though_its_socket_is_held() {
             held
         };
         let (_, held) = run_tasks(clock, service.run(clock, &mut Drops::default()), drive);
-        let retired = service.retire().retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let probe = Probe::on();
-        let next: TestPair<'_, _, BLOCKS> = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        let mut next = next.with_diagnostics(probe.clone());
+        let mut next = service.ended().with_diagnostics(probe.clone());
         let drive = async {
             settle().await;
             drop(held);

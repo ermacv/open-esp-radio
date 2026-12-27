@@ -10,6 +10,7 @@
 extern crate std;
 
 use crate::tests::AGE;
+use crate::tests::ported::{NetworkOwner, Service};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
@@ -18,8 +19,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_model::VirtualClock;
 use oer_protocols_network_contracts_ethernet::Holding;
 use oer_protocols_network_core::{
-    BlockStorage, Interface, Ipv4, Mtu, NetEvent, NetworkOwner, PrefixLength, claim,
-    with_local_network,
+    BlockStorage, Interface, Ipv4, Mtu, NetEvent, PrefixLength, claim, with_local_network,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -27,7 +27,7 @@ use super::{
     BLOCKS, CREDITS, DEPTH, LOCAL, OUR_IP, RECEIVED, SIZE, WireHeld, WirePort, run_tasks, settle,
     udp_frame,
 };
-use crate::{LendingLanes, MemoryPolicy, Received, Service, ServiceEvent, StopLane};
+use crate::{LendingLanes, MemoryPolicy, Received, ServiceEvent, StopLane};
 
 const PORT: u16 = 6000;
 const CREDIT: usize = CREDITS;

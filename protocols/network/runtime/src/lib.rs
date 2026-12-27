@@ -37,7 +37,7 @@ pub use observation::{
     Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
 };
 pub use service::{
-    BindRefused, Ended, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, PlacesHome, Service, StopLane,
+    BindRefused, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, PlacesHome, Service, StopLane,
 };
 pub use socket::{
     LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal, Refused,

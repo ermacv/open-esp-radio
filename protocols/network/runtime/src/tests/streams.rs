@@ -1,6 +1,7 @@
 //! TCP seats over a service: an application's calls against a peer by hand,
 //! whose every segment the test says.
 
+mod again;
 mod ends;
 mod image;
 mod memory;
@@ -18,9 +19,9 @@ use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
 use oer_protocols_network_core::PrefixLength;
 use oer_protocols_network_core::{
-    BlocksOut, ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage,
-    Connections, Delivery, End, Ending, Holds, Ipv4, KeepAlive, ListenRefused, Mtu, NoServer,
-    Secret, TcpTerms, claim_with_tcp,
+    ClosedWindow, Coalesce, ConnectRefused, ConnectionOptions, ConnectionStorage, Connections,
+    Delivery, End, Ending, Ipv4, KeepAlive, ListenRefused, Mtu, NoServer, Secret, TcpTerms,
+    claim_with_tcp,
 };
 use oer_protocols_network_wire::tcp::Then;
 use peer::Peer;
@@ -80,8 +81,6 @@ pub type Net<'n, B> = Service<
     &'n mut Table<'n, B>,
     Seats<'n, 'n, B, SIZE, UP, DOWN, READ>,
 >;
-pub type NetEnded<'n, B> =
-    Ended<'n, B, SIZE, 2, CREDITS, POOL, WirePort, (), (), NoServer, &'n mut Table<'n, B>>;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {
     dscp: Dscp::new(0).unwrap(),
@@ -119,33 +118,38 @@ pub struct Bench<'n, B> {
     pub peer: Peer,
     pub stop: Sender<'n, (), 1>,
     pub clock: &'static VirtualClock,
-    pub holds: Holds<B, PLACES, GIVEN, CELLS>,
 }
 
-pub fn owner_at<'n, B: Brand + 'n>(
+pub fn owner_at<'n, B: Brand + 'n, W: Plan<SEATS>, const SEATS: usize>(
     right: NetworkClaim<B>,
     station: [u8; 6],
     address: [u8; 4],
-) -> (OneOwner<'n, B>, WirePort, Holds<B, PLACES, GIVEN, CELLS>) {
-    let (owner, wire, holds, []) = grouped_owner_at(right, station, address, []);
-    (owner, wire, holds)
+) -> (OneOwner<'n, B>, WirePort, Kept<B, W, SEATS>) {
+    let (owner, wire, kept, []) = grouped_owner_at(right, station, address, []);
+    (owner, wire, kept)
 }
 
 /// What [`grouped_owner_at`] gives.
-type GroupedOwner<'n, B, const NAMED: usize> = (
+type GroupedOwner<'n, B, W, const SEATS: usize, const NAMED: usize> = (
     OneOwner<'n, B>,
     WirePort,
-    Holds<B, PLACES, GIVEN, CELLS>,
+    Kept<B, W, SEATS>,
     [Group<B>; NAMED],
 );
 
 /// [`owner_at`], with a group of its pool for each of `limits`.
-pub fn grouped_owner_at<'n, B: Brand + 'n, const NAMED: usize>(
+pub fn grouped_owner_at<
+    'n,
+    B: Brand + 'n,
+    W: Plan<SEATS>,
+    const SEATS: usize,
+    const NAMED: usize,
+>(
     right: NetworkClaim<B>,
     station: [u8; 6],
     address: [u8; 4],
     limits: [usize; NAMED],
-) -> GroupedOwner<'n, B, NAMED> {
+) -> GroupedOwner<'n, B, W, SEATS, NAMED> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, POOL>::uninit()));
     let wire = WirePort::default();
     let interface = Interface::new(
@@ -165,8 +169,9 @@ pub fn grouped_owner_at<'n, B: Brand + 'n, const NAMED: usize>(
     let ((pool, brand), (table, holds)) =
         claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
     let (pool, groups) = pool.groups(limits);
-    let owner = NetworkOwner::with_tcp(brand, interface, pool.plain(), wire.clone(), table);
-    (owner, wire, holds, groups)
+    let (kept, pool) = Kept::of(pool, holds);
+    let owner = NetworkOwner::with_tcp(brand, interface, pool, wire.clone(), table);
+    (owner, wire, kept, groups)
 }
 
 pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
@@ -174,8 +179,7 @@ pub fn seats<'n, B: 'n, const SEATS: usize>() -> &'n mut Storage<'n, B, SEATS> {
 }
 
 pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
-    let (mut owner, wire, holds) = owner_at(right, LOCAL, OUR_IP);
-    let kept = Kept::<_, Shares, SEATS>::again(owner.pool(), holds).unwrap();
+    let (owner, wire, kept) = owner_at::<_, Shares, SEATS>(right, LOCAL, OUR_IP);
     wire.0.borrow_mut().switches.on(WireSwitch::Answers);
     let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
     let (service, seats) =
@@ -186,28 +190,34 @@ pub fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
         peer: Peer::on(wire),
         stop,
         clock: Box::leak(Box::new(VirtualClock::new())),
-        holds,
     }
 }
 
-/// Run `client` beside the service until it ends, then stop the service.
+/// Run `client` beside the service until it ends, then stop and end the service.
 pub fn drive<'n, B: Brand + 'n, R>(
     mut service: Net<'n, B>,
     stop: Sender<'n, (), 1>,
     clock: &'static VirtualClock,
     client: impl Future<Output = R>,
-) -> (NetEnded<'n, B>, R) {
+) -> (Net<'n, B>, R) {
+    let result = drive_once(&mut service, &stop, clock, client);
+    (service.ended(), result)
+}
+
+/// One run of `service` with `client` beside it, which its end stops.
+pub fn drive_once<'n, B: Brand + 'n, R>(
+    service: &mut Net<'n, B>,
+    stop: &Sender<'n, (), 1>,
+    clock: &'static VirtualClock,
+    client: impl Future<Output = R>,
+) -> R {
     let client = async {
         let result = client.await;
         settle().await;
         stop.try_send(()).ok().unwrap();
         result
     };
-    let serve = async {
-        service.run(clock, &mut ()).await;
-        service.retire()
-    };
-    run_tasks(clock, serve, client)
+    run_tasks(clock, service.run(clock, &mut ()), client).1
 }
 
 /// Run `client` with the first two seats made a client's and a server's: every
@@ -232,8 +242,8 @@ pub fn with_seats(
             client(&mut opener, &mut server, &mut peer, clock).await;
             drop((opener, server, third));
         });
-        ended.retired.pool.take_home();
-        assert_eq!(ended.retired.pool.free(), POOL, "every block is home");
+        ended.pool().take_home();
+        assert_eq!(ended.pool().free(), POOL, "every block is home");
     });
 }
 

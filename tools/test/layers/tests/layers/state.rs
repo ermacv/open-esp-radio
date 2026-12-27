@@ -775,30 +775,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the declared work that ended with this frame, absent when none did",
     ),
     (
-        "protocols/network/runtime/src/local.rs::Producer.at",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/local.rs::Producer.ends",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/local.rs::Producer.hold",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/local.rs::Producer.socket",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::Bound.closing",
-        "759/1",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::Bound.open",
-        "759/1",
-    ),
-    (
         "protocols/network/runtime/src/socket.rs::Socket.side",
         BY_DROP,
     ),

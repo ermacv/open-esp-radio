@@ -7,6 +7,7 @@ extern crate std;
 
 use crate::tests::AGE;
 use crate::tests::Room;
+use crate::tests::ported::{NetworkOwner, Service};
 use oer_protocols_network_wire::ip::IpProtocol;
 use std::boxed::Box;
 use std::cell::RefCell;
@@ -32,8 +33,8 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     Block, BlockStorage, Brand, Declined, Group, Interface, Ipv4, Mtu, NetEvent, NetworkClaim,
-    NetworkOwner, Outcome, Payload, PrefixLength, Remote, SendRefusal, TagState, Undelivered,
-    WorkId, claim, with_local_network,
+    Outcome, Payload, PrefixLength, Remote, SendRefusal, TagState, Undelivered, WorkId, claim,
+    with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::Operation;
@@ -49,7 +50,7 @@ use oer_protocols_network_wire::dhcp::MessageType;
 
 use crate::{
     ConfigurationWatch, Interest, LocalEnd, LocalRefused, MemoryPolicy, Next, Observer, Offer,
-    Produce, Producer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane, Work,
+    Produce, Producer, Sent, ServiceEvent, Socket, SocketLanes, StopLane, Work,
 };
 
 /// The producer's port.
@@ -730,8 +731,8 @@ fn a_producer_s_datagram_is_not_copied() {
         }
         let data = data_of(tag(0, 0), 60);
         assert_eq!(line.produced(), core::slice::from_ref(&data));
-        let mut ended = service.retire();
-        assert_eq!(super::copies::blocks(&mut ended.retired.pool, &data), 0);
+        let mut ended = service.ended();
+        assert_eq!(super::copies::blocks(ended.pool(), &data), 0);
         drop(socket);
     });
 }
@@ -1393,7 +1394,7 @@ fn a_retirement_ends_each_open_work_retired_and_returns_the_producer() {
             assert_eq!(poll(&mut run, cx), Poll::Ready(()));
         }
         assert_eq!(script.calls().len(), 2, "nothing yet");
-        let ended = service.retire();
+        let _ended = service.ended();
         assert!(end.is_ended());
         assert_eq!(
             script.calls_from(2),
@@ -1403,7 +1404,6 @@ fn a_retirement_ends_each_open_work_retired_and_returns_the_producer() {
             ]
         );
         assert_eq!(script.0.borrow().ended_after_end, [false, false]);
-        assert!(Rc::ptr_eq(&ended.producers.0, &script.0), "returned");
         assert_eq!(line.sent(), 0, "nothing published");
     });
 }
@@ -1492,8 +1492,8 @@ fn a_producer_s_port_takes_no_block_on_input() {
             }
         }
         assert_eq!(events.0, [NetEvent::SendOnly]);
-        let ended = service.retire();
-        assert_eq!(ended.retired.pool.free(), BLOCKS);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().free(), BLOCKS);
     });
 }
 
@@ -1727,8 +1727,8 @@ fn a_producer_held_without_an_address_offers_once_the_lease_comes_and_the_watch_
                 clock.now().saturating_add(Duration::from_secs(300))
             );
         }
-        let ended = service.retire();
-        assert_eq!(watch.read(), None, "the lease left with the core");
+        let ended = service.ended();
+        assert_eq!(watch.read(), None, "the lease went with the run");
         drop(ended);
     });
 }
@@ -2247,7 +2247,7 @@ fn a_stop_in_packet_turns_ends_the_run_and_every_work_ends_once() {
             assert_eq!(poll(&mut run, cx), Poll::Ready(()));
         }
         let sent = line.sent();
-        let _retired = service.retire();
+        let _retired = service.ended();
         assert!(end.is_ended());
         let calls = script.calls();
         let ends = |tag: &Tag| {
@@ -2303,7 +2303,7 @@ fn a_run_cancelled_in_packet_turns_leaves_every_work_to_end_once() {
             }
         }
         let sent = line.sent();
-        let _retired = service.retire();
+        let _retired = service.ended();
         assert!(end.is_ended());
         let calls = script.calls();
         let ends = |tag: &Tag| {
@@ -2400,5 +2400,55 @@ fn a_producer_hears_that_nobody_has_the_port() {
             script.calls_from(heard),
             [Call::Undelivered(super::undelivered::unreachable(peer()))]
         );
+    });
+}
+
+/// A producer that was bound anew after an end works as it did first, and its end flag is of the
+/// run that is on.
+#[test]
+fn a_producer_bound_anew_offers_as_it_did_in_the_first_run() {
+    with_local_network(|right| {
+        let Bench {
+            mut service,
+            line,
+            script,
+            end,
+            clock,
+            ..
+        } = bench::<_, 2>(right);
+        let mut events = ();
+        for number in 0..3 {
+            let before = script.calls().len();
+            let (count, waker) = counter();
+            let (goes, stays) = (tag(number, 0), tag(number, 1));
+            script.0.borrow_mut().generation = number;
+            line.open(Room::Free);
+            {
+                let mut run = pin!(service.run(clock, &mut events));
+                script.push(goes, broadcast(), 16);
+                settle(&mut run, &count, &waker);
+                line.open(Room::Full);
+                script.push(stays, broadcast(), 16);
+                script.wake();
+                settle(&mut run, &count, &waker);
+            }
+            assert!(!end.is_ended(), "run {number}");
+            service.end();
+            assert!(end.is_ended(), "run {number}");
+            assert_eq!(
+                script.calls_from(before),
+                [
+                    Call::Offered(goes),
+                    Call::Filled(goes),
+                    Call::Ended(goes, Outcome::Accepted),
+                    Call::Offered(stays),
+                    Call::Ended(stays, Outcome::Retired),
+                ],
+                "run {number}"
+            );
+            assert_eq!(service.pool().free(), BLOCKS);
+            service.bind_local(LOCAL_PORT, Dscp::default()).unwrap();
+            assert!(!end.is_ended(), "the next run's");
+        }
     });
 }

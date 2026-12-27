@@ -474,7 +474,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         "758/17",
     ),
-    ("protocols/network/runtime/src/local.rs", 1, "759/1"),
+    ("protocols/network/runtime/src/local.rs", 1, "759/2"),
     (
         "protocols/network/runtime/src/socket.rs",
         1,
@@ -507,7 +507,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         2,
         "760/2",
     ),
-    ("protocols/network/runtime/src/service.rs", 1, "759/2"),
     ("protocols/network/runtime/src/boundary.rs", 1, "759/2"),
 ];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
@@ -579,11 +578,6 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "protocols/network/runtime/src/service.rs::_room_is_proven",
         1,
         "759/2",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::_socket_closed",
-        1,
-        "759/1",
     ),
     (
         "protocols/network/runtime/src/socket.rs::_any",

@@ -2,7 +2,9 @@
 
 The task that owns a network core, and the sockets applications hold. It binds
 no executor: time comes from `oer-portable-time-values`, and a composition declares the
-task that polls `Service::run` and then calls `Service::retire`.
+task that polls `Service::run`. The port is not the service's: each run is lent it, so a radio may
+end and begin while its network rests, and what comes between two runs waits in the port, by its own
+bounds.
 
 One task owns the core. A socket talks to it through queues, and blocks travel
 through them by value. A socket's lanes are its own, so one socket waits for no
@@ -29,14 +31,13 @@ old socket reaches a new one. A lending socket's are taken by `take_lending_lane
 still lent. All this is between two `run`s, as a bind is.
 
 `Service::place` makes a service in such a place too, from the parts of an `Opening`, so
-that its state is built nowhere else: an image's, whose task runs it for good. It is made
+that its state is built nowhere else: an image's, whose task runs it. It is made
 in the boot, before any task, and its reference is given to its task once; the types
-refuse to take it to another executor. Who will retire a service makes it by value
-(`new`, `with_streams`, `with_producer`), since `retire` takes it so.
+refuse to take it to another executor.
 
 `run` only drives the service, which keeps every owner, so cancelling it loses
-nothing: `run` may start again, or the owner calls `retire`. Dropping a `Service`
-is another matter: it is the end of the whole network. Port, pool and brand go, and
+nothing: `run` may start again, or the owner calls `end` (see "The end of a network"). Dropping a
+`Service` is another matter: it is the end of the whole network. Pool and brand go, and
 waiting sockets and observers end with `SocketClosed` and `Outcome::Retired`.
 
 **What is let go comes home by itself**, a block or the loan of a lent buffer, wherever it is and
@@ -218,7 +219,7 @@ has one connection at a time, its lanes come back by the borrow, and no block of
 connection reaches the next. A server of N connections at once has N seats.
 
 **A dropped seat is given again,** by `Service::take_seat`, between two `run`s: as new, a
-client's or for `listen`, once a turn heard of the drop. Its share of the kept blocks stays the
+client's or for `listen`, once a turn or an end heard of the drop. Its share of the kept blocks stays the
 seat's meanwhile, so it always has them.
 
 **Blocks and words cross, and nothing else** (`streams/lanes.rs`). The core's handles
@@ -256,13 +257,12 @@ start. An application that does not read, write or accept stops its own peer, an
 nothing of another's. `listen` refuses strangers past the plan's number, since that is said
 at run time.
 
-A next service with streams needs all of them again (`Kept::again`, which may find some
-still out): `Ended::serve_streams` waits until the
-applications of the last one dropped what they held.
+The blocks stay kept for the seats across the ends of the network: the next run's connections have
+them as the first's had.
 
-### When the service ends
+### When the network ends
 
-`Service::retire` says each connection's end, `Retired` with the octets its peer has if
+`Service::end` says each connection's end, `Retired` with the octets its peer has if
 nothing ended it before, and then `Gone`. What lies in a reader's lane is still read first.
 A service that is dropped says `Gone` alone: nobody knows the count then, and none is
 said. No wait outlives either.
@@ -286,12 +286,11 @@ check leaves no room for.
 
 Dropping a `Lent` gives its buffer back to the port first and only then
 counts its loan back, so a credit frees once its memory has, never at a stop
-or a new installation. The service gives the loan to the account at its next
-pass, with no turn (see "Returns and waiting"). A stop does not wait for lent buffers: the service ends with loans
-out, and whoever holds the pool by then finds each late one at its next look (`Ended::serve_loans`
-waits for them all).
-The account outlives the core with its pool, so a loan of an earlier
-installation counts against the next one's credits until it returns, and
+or an end. The service gives the loan to the account at its next
+pass, with no turn (see "Returns and waiting"). An end does not wait for lent buffers: each late one comes home to the
+next run, or to `Service::rests`, which waits for them all.
+The account is the pool's, so a loan of an earlier
+run counts against the next one's credits until it returns, and
 nothing expires.
 
 ## Local producer
@@ -338,9 +337,10 @@ another socket's work goes. An `Unknown` work is never declared again.
 
 Outcomes reach their clients before the turn ends, on every exit: the delivery
 is the turn's last step that can learn a result, after the eviction of memory
-pressure too. `retire` ends
-each open work `Retired`, tells the producer, returns it in `Ended::producers`
-and only then sets the `LocalEnd` flag the image lent. Dropping the service drops
+pressure too. `end` ends
+each open work `Retired`, tells the producer
+and only then sets the `LocalEnd` flag the image lent. The producer stays, without a socket:
+`bind_local` gives it one for the next run, and takes the flag back. Dropping the service drops
 the producer, calls nothing, and its guard sets the flag: every outcome was
 delivered before the last await, so every work still open never went out.
 
@@ -349,9 +349,9 @@ delivered before the last await, so every work still open never went out.
 `Service::watch` takes a `ConfigurationWatch` and gives its reader, a `Watch`. The service
 says the core's `Configuration` there at once, then at the end of each turn in which
 `configuration_changes` moved. `read` gives the last one said; `changed` waits for the
-next, the first among them. The service's end, `retire` or a drop, ends the watch for
-good, as the lease leaves with its core: both say `None` from then on. A cancelled `run`
-ends nothing. A service has one watch, and another ends the one before.
+next, the first among them. The network's end says `None`, as the lease goes with it, and the same `Watch` hears
+the next run's. A dropped service says `None` for good. A cancelled `run`
+says nothing. A service has one watch, and another ends the one before.
 
 The sink lent to `run` hears the core's drops and the service's `ServiceEvent`s:
 each turn's beginning, each request it takes by kind, each received frame it takes
@@ -361,12 +361,33 @@ publishing ended, what was free when the turn ended, and whether the pass after 
 yielded or waited. The sink counts; the service keeps nothing and reads no clock for
 it. A disabled sink, `()` among them, hears nothing and builds no event.
 
-`Service::run` ends at the first look after a stop, and for nothing else.
-`Service::retire` returns `Ended`: the core's `Retired` (with the
-interface's DHCP server and its leases, if it had one) and the producer. Every result the service knows goes to its place,
-what the service never saw is let go, and only then
-does its end show: the observers of what it never saw read `Outcome::Retired`. So an end waits for no
-application, and a late application loses no result.
+## The end of a network
+
+`Service::run` ends at the first look after a stop, and for nothing else. A stop ends nothing: the
+next `run` goes on where this one was.
+
+`Service::end` ends what is open, in its place, and leaves what a first run begins from. It waits for
+no application and moves nothing: pool, table, seats and lanes stay where they lie. Every result that
+the service knows goes to its place first, and only then does the end show:
+
+| Has | At the end | Comes back |
+| --- | --- | --- |
+| a socket, an observer | `SocketClosed`; `Outcome::Retired` for what was not decided, the service's unseen commands among it | its lanes by `take_lanes`, when both let go |
+| a seat with a connection | the connection's end, then `Gone` | the seat by `take_seat`, when it is dropped |
+| a listener | ends | `listen` again |
+| a block, a lent buffer in hands | nothing | by itself |
+| a leased address; the DHCP server's leases | gone; kept | the next run asks anew |
+| the local producer | its works end, `LocalEnd` rings | `bind_local` again |
+
+An application may let go before the end or after it, in any order. `take_lanes` and `take_seat` hear
+of a drop by themselves, so no run is needed between. `Service::rests` waits until all of it is back:
+every block and loan home, every socket's lanes and every seat free. It is for who begins the next run
+with nothing left of the last; a start that does not wait finds a place that is still held refused
+(`OpenRefused::NoSocket`).
+
+A port that copies received frames into the network's blocks has some of them. Its network ends by
+`Service::end_whole`, which asks for `PlacesHome`: `Service::recall` waits until the port gave them
+back, and gives it no more.
 
 Dropping a `Socket` is an abort, without waiting. It lets go what it holds ahead and what lies in
 the lanes that it receives on, and tells the service, which

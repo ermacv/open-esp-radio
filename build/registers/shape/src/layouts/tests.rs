@@ -458,7 +458,7 @@ fn a_word_layout_renders_cells_values_and_its_placement() {
         "pub const DMA_WINDOW: core::ops::Range<u32> = 0x30000000..0x30080000;",
         "#[repr(C, align(4))]\n#[derive(bytemuck::Zeroable)]\npub struct Node {",
         "control: NodeControlCell,",
-        "pub struct NodeControlCell(oer_portable_memory_dma::VolatileCell<u32>);",
+        "pub struct NodeControlCell(oer_portable_memory_dma::VolatileCell);",
         "pub const PLACEMENT: &'static [core::ops::Range<u32>] = &[DMA_WINDOW];",
         "pub const fn zeroed() -> Self {",
         "pub const fn control(&self) -> &NodeControlCell {",

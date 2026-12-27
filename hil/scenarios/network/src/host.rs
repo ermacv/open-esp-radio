@@ -77,7 +77,6 @@ type Core<'s, B> = NetworkOwner<
     RECEIVED,
     2,
     POOL,
-    Outbox,
     (),
     Server<'s>,
     &'s mut Connections<'s, 's, B, SIZE>,
@@ -145,6 +144,7 @@ impl FramePort for Outbox {
 pub struct Host<'d, 's, B, D> {
     device: &'d mut D,
     pub net: Core<'s, B>,
+    port: Outbox,
     written: Receiver<Vec<u8>>,
     /// What came of the device's next frame.
     coming: Vec<u8>,
@@ -205,10 +205,11 @@ pub fn with_host_of<D: Device, C: Case<D>>(
         );
         let interface = Interface::serving(STATION, ServingMtu::ETHERNET, AGE, table.server());
         let (writes, written) = channel();
-        let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), Outbox::new(writes), tcp);
+        let net = NetworkOwner::with_tcp(brand, interface, pool.plain(), tcp);
         let mut host = Host {
             device,
             net,
+            port: Outbox::new(writes),
             written,
             coming: Vec::new(),
             out: VecDeque::new(),
@@ -351,12 +352,19 @@ impl<'s, B: Brand + 's, D: Device> Host<'_, 's, B, D> {
 
     /// Have the host's core write what it owes.
     fn write(&mut self, now: Instant) {
-        self.net.tick(now, &mut ());
+        self.net.tick(&self.port, now, &mut ());
         while let Some(demand) = self.net.poll_demand(now) {
             // The outbox has a place for every frame.
             if self
                 .net
-                .transmit(now, demand.grant(), |_, (), _| Ok(()), |_| true, &())
+                .transmit(
+                    &mut self.port,
+                    now,
+                    demand.grant(),
+                    |_, (), _| Ok(()),
+                    |_| true,
+                    &(),
+                )
                 .is_err()
             {
                 break;

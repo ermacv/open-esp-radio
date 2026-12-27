@@ -22,7 +22,7 @@ use oer_protocols_network_core::{
     Outcome, PrefixLength, Remote, claim, with_local_network,
 };
 use oer_protocols_network_runtime::{
-    Ended, MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
+    MemoryPolicy, Observer, Sent, Service, ServiceEvent, Socket, SocketLanes, StopLane,
 };
 use oer_protocols_network_testing_model::{Medium, PeerSpec};
 use oer_protocols_network_wire::ip::Dscp;
@@ -62,8 +62,9 @@ const PASSES: u64 = 50_000_000;
 type Stopper = Sender<'static, (), 1>;
 type Sock<'n, B> = Socket<'n, 'n, B, SIZE, DEPTH, LANE, CREDITS>;
 type Owner<'n, B, const N: usize> =
-    NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N, Medium>;
-type Run<'n, B, const N: usize> = Ended<'n, B, SIZE, SOCKETS, CREDITS, N, Medium>;
+    NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N>;
+type Served<'n, B, const N: usize> =
+    Service<'n, 'n, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, N, DEPTH, LANE, Medium>;
 
 fn peer(number: u8, octet: Duration) -> PeerSpec {
     PeerSpec {
@@ -84,20 +85,16 @@ const NAMED: usize = 3;
 type Net<'n, B, const N: usize> = (Owner<'n, B, N>, [Group<B>; NAMED]);
 
 /// A core over a pool of `N` blocks whose groups have no limit of their own.
-fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, medium: &Medium) -> Net<'n, B, N> {
-    limited(right, medium, usize::MAX)
+fn owner<'n, B: Brand, const N: usize>(right: NetworkClaim<B>) -> Net<'n, B, N> {
+    limited(right, usize::MAX)
 }
 
 /// [`owner`], with at most `limit` blocks for the first group.
-fn limited<'n, B: Brand, const N: usize>(
-    right: NetworkClaim<B>,
-    medium: &Medium,
-    limit: usize,
-) -> Net<'n, B, N> {
+fn limited<'n, B: Brand, const N: usize>(right: NetworkClaim<B>, limit: usize) -> Net<'n, B, N> {
     let memory = Box::leak(Box::new(BlockStorage::<SIZE, N>::uninit()));
     let (pool, brand) = claim(right, memory);
     let (pool, groups) = pool.groups([limit, usize::MAX, usize::MAX]);
-    let owner = NetworkOwner::new(brand, interface(), pool.plain(), medium.clone());
+    let owner = NetworkOwner::new(brand, interface(), pool.plain());
     (owner, groups)
 }
 
@@ -252,9 +249,14 @@ async fn flood<'n, B: 'n>(
     }
 }
 
-struct Report<'n, B, const N: usize> {
-    ended: Run<'n, B, N>,
+/// A network that runs one scenario after another.
+struct Placed<'n, B, const N: usize> {
+    service: Served<'n, B, N>,
+    stop: Stopper,
+    groups: [Group<B>; NAMED],
+}
 
+struct Report {
     marks: Vec<Vec<u64>>,
     /// Datagrams evicted, by the flow's port.
     evicted: BTreeMap<u16, u64>,
@@ -288,56 +290,68 @@ fn scenario<'s>(medium: &'s Medium, flows: &'s [Flow], script: Vec<(u64, At)>) -
 }
 
 impl Scenario<'_> {
-    fn run<'n, B: 'n, const N: usize>(self, (owner, groups): Net<'n, B, N>) -> Report<'n, B, N> {
+    /// The only run of a network.
+    fn run<'n, B: 'n, const N: usize>(self, net: Net<'n, B, N>) -> Report {
+        let mut placed = self.places(net);
+        self.runs(&mut placed)
+    }
+
+    /// The network of these runs.
+    fn places<'n, B: 'n, const N: usize>(
+        &self,
+        (owner, groups): Net<'n, B, N>,
+    ) -> Placed<'n, B, N> {
+        let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
+        Placed {
+            service: Service::new(owner, self.memory, stopping),
+            stop,
+            groups,
+        }
+    }
+
+    /// A run, and the network's end behind it.
+    fn runs<'n, B: 'n, const N: usize>(self, placed: &mut Placed<'n, B, N>) -> Report {
         let Self {
             medium,
             clock,
             flows,
             script,
             cancel_at,
-            memory,
+            memory: _,
         } = self;
-        let (stop, stopping): (Stopper, _) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut service: Service<
-            'n,
-            'n,
-            B,
-            SIZE,
-            SOCKETS,
-            CREDITS,
-            RECEIVED,
-            NEIGHBORS,
-            N,
-            DEPTH,
-            LANE,
-            Medium,
-        > = Service::new(owner, memory, stopping);
+        let Placed {
+            service,
+            stop,
+            groups,
+        } = placed;
         let left = RefCell::new(Vec::new());
         let evicted = RefCell::new(BTreeMap::new());
-        let ended = Rc::new(RefCell::new(None));
         let marks = RefCell::new(Vec::new());
         let mut tasks: Vec<Task<'_>> = Vec::new();
         for flow in flows {
-            let storage = SocketLanes::place(Box::leak(Box::new_uninit()));
+            let storage = service
+                .take_lanes()
+                .unwrap_or_else(|| SocketLanes::place(Box::leak(Box::new_uninit())));
             let socket = service
                 .bind(flow.port, Dscp::default(), groups[flow.group], storage)
                 .ok()
                 .unwrap();
             tasks.push(Box::pin(flood(socket, *flow, &left, &evicted, clock)));
         }
-        let keep = ended.clone();
+        let served = &mut *service;
+        let mut port = medium.clone();
         tasks.push(Box::pin(async move {
             match cancel_at {
                 Some(at) => {
                     let at = clock.now().as_micros() + at;
                     let wait = clock.wait_until(Instant::from_micros(at));
-                    let _first = select(service.run(clock, &mut ()), wait).await;
+                    let _first = select(served.run(&mut port, clock, &mut ()), wait).await;
                 }
                 None => {
-                    service.run(clock, &mut ()).await;
+                    served.run(&mut port, clock, &mut ()).await;
                 }
             }
-            *keep.borrow_mut() = Some(service.retire());
+            served.end();
         }));
         let stop = Cell::new(Some(stop));
         let marks_ref = &marks;
@@ -359,13 +373,10 @@ impl Scenario<'_> {
             })
             .collect();
         run_tasks(clock, medium, tasks, events);
-        let mut ended = ended.borrow_mut().take().expect("the service ended");
-        for block in left.take() {
-            ended.retired.pool.give(block);
-        }
-        let outstanding = ended.retired.pool.outstanding();
+        drop(left);
+        service.pool().take_home();
+        let outstanding = service.pool().outstanding();
         Report {
-            ended,
             marks: marks.take(),
             evicted: evicted.take(),
             outstanding,
@@ -400,8 +411,7 @@ fn a_sleeping_peer_holds_only_its_own_credits_of_a_shared_pool() {
         ];
         // Room for one socket's credits and a little: the pool runs out at once
         // but for what the asleep peer cannot hold.
-        let report =
-            scenario(&medium, &flows, script).run(owner::<_, { CREDITS + 2 }>(right, &medium));
+        let report = scenario(&medium, &flows, script).run(owner::<_, { CREDITS + 2 }>(right));
         let [slept, woke] = &report.marks[..] else {
             panic!();
         };
@@ -418,7 +428,7 @@ fn an_exhausted_pool_starves_no_flow() {
         let medium = medium(&peers);
         let flows = flows(&[(5000, peers[0]), (5001, peers[1])]);
         let script = vec![(SECOND, At::Stop)];
-        let report = scenario(&medium, &flows, script).run(owner::<_, 2>(right, &medium));
+        let report = scenario(&medium, &flows, script).run(owner::<_, 2>(right));
         assert_eq!(report.outstanding, 0);
     });
 }
@@ -459,7 +469,7 @@ fn a_limit_keeps_a_sleepers_flows_to_their_share_of_the_pool() {
         let flows = to_a_sleeper(&peers);
         let report =
             scenario(&medium, &flows, a_second_asleep(&peers))
-                .run(limited::<_, { 2 * CREDITS }>(right, &medium, CREDITS));
+                .run(limited::<_, { 2 * CREDITS }>(right, CREDITS));
         let [start, end, after] = &report.marks[..] else {
             panic!();
         };
@@ -481,7 +491,7 @@ fn an_exhausted_pool_evicts_nothing_while_all_can_move() {
             evict_after: Some(Duration::from_millis(50)),
         };
         // Three blocks in two groups leave one group holding more, and a waiter.
-        let report = run.run(owner::<_, 3>(right, &medium));
+        let report = run.run(owner::<_, 3>(right));
         assert!(report.evicted.is_empty(), "{:?}", report.evicted);
     });
 }
@@ -493,8 +503,7 @@ fn a_group_holding_little_goes_first_when_blocks_are_scarce() {
         let medium = medium(&peers);
         let list = flows(&[(5000, peers[0]), (5001, peers[0]), (5002, peers[1])]);
         let script = a_second_asleep(&peers);
-        let report =
-            scenario(&medium, &list, script).run(owner::<_, { 2 * CREDITS }>(right, &medium));
+        let report = scenario(&medium, &list, script).run(owner::<_, { 2 * CREDITS }>(right));
         let [start, end, _] = &report.marks[..] else {
             panic!();
         };
@@ -516,7 +525,7 @@ fn control_work_keeps_its_turn_under_full_data() {
             (63 * SECOND, At::Mark),
             (63 * SECOND, At::Stop),
         ];
-        let report = scenario(&medium, &flows, script).run(owner::<_, BLOCKS>(right, &medium));
+        let report = scenario(&medium, &flows, script).run(owner::<_, BLOCKS>(right));
         assert_eq!(report.marks.len(), 3);
         assert!(medium.carried_to_everyone() >= 4, "two peers, twice");
     });
@@ -532,7 +541,7 @@ fn refusals_return_their_reservations() {
             .map(|step| (step * SECOND / 20, At::Refuse(3)))
             .chain([(SECOND, At::Stop)])
             .collect();
-        let report = scenario(&medium, &flows, script).run(owner::<_, BLOCKS>(right, &medium));
+        let report = scenario(&medium, &flows, script).run(owner::<_, BLOCKS>(right));
         assert!(medium.refused() > 0);
         land_all(&medium);
         assert_eq!(medium.unsettled(), 0);
@@ -548,7 +557,7 @@ fn land_all(medium: &Medium) {
 }
 
 #[test]
-fn a_cancelled_run_hands_every_owner_to_the_next_service() {
+fn a_cancelled_run_leaves_the_place_for_the_next() {
     with_local_network(|right| {
         let peers = [peer(1, SLOW), peer(2, FAST)];
         let medium = medium(&peers);
@@ -562,15 +571,13 @@ fn a_cancelled_run_hands_every_owner_to_the_next_service() {
             cancel_at: Some(SECOND),
             memory: MemoryPolicy::KEEP,
         };
-        let (owner, groups) = owner::<_, BLOCKS>(right, &medium);
-        let report = first.run((owner, groups));
+        let mut placed = first.places(owner::<_, BLOCKS>(right));
+        let report = first.runs(&mut placed);
         assert_eq!(report.outstanding, 0, "blocks of unseen commands came back");
         let on_air = medium.unsettled();
         assert!(on_air > 0, "frames outlive the service that sent them");
         let before = medium.carried();
 
-        let Ended { retired, .. } = report.ended;
-        let owner = NetworkOwner::new(retired.brand, interface(), retired.pool, retired.port);
         let flow_list = flows(&[(5100, peers[0]), (5101, peers[1])]);
         let second = Scenario {
             medium: &medium,
@@ -580,7 +587,7 @@ fn a_cancelled_run_hands_every_owner_to_the_next_service() {
             cancel_at: None,
             memory: MemoryPolicy::KEEP,
         };
-        let report = second.run((owner, groups));
+        let report = second.runs(&mut placed);
         assert_eq!(report.outstanding, 0);
         let after = medium.carried();
         assert!(after[0] - before[0] > 0);

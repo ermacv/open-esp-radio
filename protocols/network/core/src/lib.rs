@@ -115,8 +115,8 @@ mod serial;
 mod tcp;
 
 pub use block::{
-    Block, BlockRefused, BlockStorage, BlockTooShort, BlocksOut, Claimed, CoreBrand, GROUPS, Group,
-    NewPool, Pool, claim,
+    Block, BlockRefused, BlockStorage, BlockTooShort, Claimed, CoreBrand, GROUPS, Group, NewPool,
+    Pool, claim,
 };
 pub use block::{CopyPlaces, PlaceOfBlocks};
 pub use brand::{Brand, ImageNetwork, LocalNetwork, NetworkClaim, with_local_network};
@@ -132,10 +132,10 @@ pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, Datagram,
     DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, Flow, Grant, LendTo,
-    NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, RetiredResults, SendRefusal,
-    SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
+    NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused, SocketId,
+    StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
 };
-pub use owner::{Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
+pub use owner::{Intake, LentDatagram, NetworkOwner, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};
 pub use tcp::{
     Accepted, Asking, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,

@@ -14,11 +14,12 @@ use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header, udp_fie
 use oer_protocols_network_wire::ip::{DsField, Dscp, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::{Ports, UdpHeader};
 
+use self::ported::NetworkOwner;
 use crate::{
     Block, BlockStorage, Brand, Class, CommandState, Core, CoreBrand, Evicted, Eviction, Group,
     Interface, Ipv4, Ipv4Refused, LoansRefused, LocalNetwork, Mtu, NetEvent, NetworkClaim,
-    NetworkOwner, NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal,
-    Unsent, claim, with_local_network,
+    NoServer, NotLent, OpenRefused, Outcome, Pool, PrefixLength, Remote, SendRefusal, Unsent,
+    claim, with_local_network,
 };
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, FramePort, Lent, More, Priority, Slot, Way,
@@ -1055,7 +1056,7 @@ fn every_reply_owed_is_listed_and_any_can_be_chosen() {
 }
 
 #[test]
-fn a_retired_core_returns_its_blocks_and_the_next_finds_old_handles_gone() {
+fn an_ended_core_returns_its_blocks_and_the_next_run_finds_old_handles_gone() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, None);
@@ -1066,13 +1067,11 @@ fn a_retired_core_returns_its_blocks_and_the_next_finds_old_handles_gone() {
         stack.input(at(0), &udp_frame(7, 5000, b"unread"), &mut ());
         let held = stack.pool().take().unwrap();
         let stale = stack.demands(at(0), &()).next().unwrap().grant();
-        let mut retired = stack.retire();
-        assert_eq!(retired.pool.outstanding(), 1, "the application's block");
-        assert_eq!(retired.results.received_dropped, 1);
-        retired.pool.give(held);
-        assert_eq!(retired.pool.outstanding(), 0);
-        let mut next: Stack<_> =
-            NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
+        stack.again();
+        let mut next = stack;
+        assert_eq!(next.pool().outstanding(), 1, "the application's block");
+        next.pool().give(held);
+        assert_eq!(next.pool().outstanding(), 0);
         assert_eq!(next.take_result(command), CommandState::Gone);
         assert_eq!(next.receive(&socket).err(), Some(crate::StaleSocket));
         assert_eq!(
@@ -1085,7 +1084,7 @@ fn a_retired_core_returns_its_blocks_and_the_next_finds_old_handles_gone() {
 }
 
 #[test]
-fn a_confirmed_result_outlives_its_core_unread() {
+fn a_confirmed_result_outlives_the_end_unread() {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
         let local = interface(OUR_IP, 24, Some(GATEWAY));
@@ -1119,15 +1118,16 @@ fn a_confirmed_result_outlives_its_core_unread() {
         let block = filled(stack.pool(), b"unobserved");
         let unobserved = stack.send(at(1), &third, peer(), block).unwrap();
         stack.drop_observer(unobserved);
-        let mut retired = stack.retire();
-        assert_eq!(retired.pool.free(), BLOCKS);
-        assert_eq!(retired.results.unread(), 4);
-        let results = &mut retired.results;
-        assert_eq!(finished(results.take(unread)), Outcome::Accepted);
-        assert_eq!(finished(results.take(cancelled)), Outcome::Closed);
-        assert_eq!(finished(results.take(close)), Outcome::SocketClosed);
-        assert_eq!(finished(results.take(running)), Outcome::Retired);
-        assert_eq!(results.unread(), 0);
+        stack.ends();
+        assert_eq!(stack.pool().free(), BLOCKS);
+        for (command, outcome) in [
+            (unread, Outcome::Accepted),
+            (cancelled, Outcome::Closed),
+            (close, Outcome::SocketClosed),
+            (running, Outcome::Retired),
+        ] {
+            assert_eq!(finished(stack.take_result(command)), outcome);
+        }
     });
 }
 
@@ -1372,7 +1372,7 @@ fn a_datagram_without_a_block_says_what_it_lacked() {
     world!(|stack| {
         let mut dropped = Dropped::default();
         // All that is free is the streams'.
-        stack.pool().keep(BLOCKS).unwrap();
+        stack.pool().keep(BLOCKS);
         let _socket = stack.open(5000, best_effort()).unwrap();
         stack.input(at(0), &udp_frame(7, 5000, b"x"), &mut dropped);
         assert_eq!(dropped.0, [NetEvent::NoBlock]);
@@ -1833,11 +1833,9 @@ fn walk_blocks<B: Brand>(right: NetworkClaim<B>, seed: u64) {
                 stack.input(now, &reply, &mut ());
             }
             9 if walk.below(20) == 0 => {
-                let retired = stack.retire();
+                stack.again();
                 ledger.running.clear();
                 ledger.received = [Vec::new(), Vec::new()];
-                let local = interface(OUR_IP, 24, None);
-                stack = NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
                 sockets = [Some(open(&mut stack, 0)), Some(open(&mut stack, 1))];
             }
             _ => stack.tick(now, &mut ()),
@@ -1878,10 +1876,10 @@ fn lending<B: Brand>(
 
 type LoanCore<B> = Core<'static, B, SIZE, 1, 1, 1, 1>;
 
-fn next_core<B>(mut pool: Blocks<B>, brand: CoreBrand<B>) -> (Blocks<B>, CoreBrand<B>) {
-    let core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
-    let (_results, brand, _no_server, _no_tcp) = core.retire(&mut pool);
-    (pool, brand)
+/// A run of a core that ends, over `pool`.
+fn a_run<B>(pool: &mut Blocks<B>, brand: CoreBrand<B>) {
+    let mut core: LoanCore<B> = Core::new(brand, interface(OUR_IP, 24, None));
+    core.ends(pool);
 }
 
 #[test]
@@ -1889,7 +1887,7 @@ fn a_loan_stays_owed_across_a_core() {
     with_local_network(|right| {
         let (mut pool, brand, lender) = lending(right, 1);
         let held = pool.loans().lend(lender).unwrap();
-        let (mut pool, _brand) = next_core(pool, brand);
+        a_run(&mut pool, brand);
         assert_eq!(pool.loans().outstanding(), 1);
         assert_eq!(
             pool.loans().grant(1),
@@ -1907,7 +1905,7 @@ fn an_old_loan_pays_nothing_of_a_new_one() {
     with_local_network(|right| {
         let (mut pool, brand, lender) = lending(right, 2);
         let old = pool.loans().lend(lender).unwrap();
-        let (mut pool, _brand) = next_core(pool, brand);
+        a_run(&mut pool, brand);
         let lender = pool.loans().grant(1).unwrap();
         let new = pool.loans().lend(lender).unwrap();
         pool.loans().give_back(old);
@@ -2050,6 +2048,7 @@ mod idle;
 mod lending;
 mod links;
 mod materialised;
+mod ported;
 mod prepared;
 mod produced;
 mod serving;
@@ -2068,9 +2067,8 @@ fn a_retired_core_s_handles_reach_nothing_of_the_next_core_s_slot() {
         let old = stack.open(5000, best_effort()).unwrap();
         let block = filled(stack.pool(), b"old");
         let old_command = stack.send(at(0), &old, peer(), block).unwrap();
-        let retired = stack.retire();
-        let mut next: Stack<_> =
-            NetworkOwner::new(retired.brand, local, retired.pool, retired.port);
+        stack.again();
+        let mut next = stack;
         let socket = next.open(5000, best_effort()).unwrap();
         let block = filled(next.pool(), b"stale");
         let refused = next.send(at(0), &old, peer(), block).unwrap_err();
@@ -2078,9 +2076,9 @@ fn a_retired_core_s_handles_reach_nothing_of_the_next_core_s_slot() {
         next.pool().give(refused.block);
         let block = filled(next.pool(), b"new");
         let command = next.send(at(0), &socket, peer(), block).unwrap();
-        let mut results = next.retire().results;
-        assert_eq!(results.take(old_command), CommandState::Gone);
-        assert_eq!(finished(results.take(command)), Outcome::Retired);
+        next.ends();
+        assert_eq!(next.take_result(old_command), CommandState::Gone);
+        assert_eq!(finished(next.take_result(command)), Outcome::Retired);
     });
 }
 

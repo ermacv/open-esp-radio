@@ -480,6 +480,12 @@ impl Client {
         }
     }
 
+    /// INIT, with no lease and no link: the next one up asks anew, by another transaction.
+    pub(crate) const fn begins(&mut self) {
+        self.phase = Phase::Init;
+        self.link = Link::Down;
+    }
+
     pub(crate) const fn lease(&self) -> Option<&Lease> {
         self.phase.lease()
     }

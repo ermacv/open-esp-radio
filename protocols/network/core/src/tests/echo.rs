@@ -285,8 +285,8 @@ fn a_reply_the_port_refuses_waits_and_retirement_brings_its_block_home() {
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Port::default());
         knows_peer(&mut stack);
         assert!(ask(&mut stack, at(0), &echo(1, b"ping")).is_empty());
-        let retired = stack.retire();
-        assert_eq!(retired.pool.free(), BLOCKS);
+        stack.ends();
+        assert_eq!(stack.pool().free(), BLOCKS);
     });
 }
 

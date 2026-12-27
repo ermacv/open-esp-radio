@@ -110,7 +110,10 @@ examined by its JTAG (`Operation::Examine`): each hart's `pc`, `mcause`,
 `mepc` and `mtval` or why it was not read, the reset cause, and `pc` and
 `mepc` named by the function of the run's runtime or bootstrap ELF that
 holds them. The record is printed and kept in the results file beside the
-case, as the measurement `<role>/no-hello`; the case stays incomplete. The debugger that halts
+case, as the measurement `<role>/no-hello`; the case stays incomplete. A board that comes
+back from a reset by itself says how the start before it ended: that line is printed, and below it
+each address of code in it (`mepc`, `ra`, the instruction of a refused access, an interrupted `pc`,
+where each hart stood) with the function that holds it and the distance from its start. The debugger that halts
 hart 0 switches the RTC watchdog off (OpenOCD's script for the S31), so after an examination a
 hart that hangs or locks stands until the board is reset. Then it prints the cleanup
 and the summary, and exits 0 when every case passed, 1 when one failed and 2 when one could

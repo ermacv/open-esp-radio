@@ -468,11 +468,14 @@ fn a_retired_core_ends_declared_work_retired() {
         let work = stack
             .declare(at(0), &socket, broadcast(), octets(8), 27)
             .unwrap();
-        let mut retired = stack.retire();
-        let results: Vec<_> = retired.results.take_declared(&socket).collect();
-        assert_eq!(results, [(work, 27, Outcome::Retired)]);
-        assert_eq!(retired.results.take_declared(&socket).count(), 0, "once");
-        assert_eq!(retired.pool.outstanding(), 0);
+        stack.ends();
+        let ends = socket.ends();
+        assert_eq!(
+            end_of(&mut stack, &ends),
+            Some((work, 27, Outcome::Retired))
+        );
+        assert_eq!(end_of(&mut stack, &ends), None, "once");
+        assert_eq!(stack.pool().outstanding(), 0);
     });
 }
 
@@ -496,9 +499,13 @@ fn a_retired_core_keeps_only_the_works_no_publication_ended() {
             produce_next(&mut stack, at(0), writes(&calls)).unwrap(),
             Some((sent, 40))
         );
-        let mut retired = stack.retire();
-        let results: Vec<_> = retired.results.take_declared(&socket).collect();
-        assert_eq!(results, [(open, 41, Outcome::Retired)]);
+        stack.ends();
+        let ends = socket.ends();
+        assert_eq!(
+            end_of(&mut stack, &ends),
+            Some((open, 41, Outcome::Retired))
+        );
+        assert_eq!(end_of(&mut stack, &ends), None);
     });
 }
 
@@ -515,28 +522,22 @@ fn a_retired_socket_takes_no_result_of_a_later_socket_in_its_slot() {
         let _old_work = first
             .declare(at(0), &old, broadcast(), octets(8), 50)
             .unwrap();
-        let mut retired = first.retire();
-        assert_eq!(retired.results.take_declared(&old).count(), 1);
-        let mut next: Stack<_> = NetworkOwner::new(
-            retired.brand,
-            interface(OUR_IP, 24, None),
-            retired.pool,
-            retired.port,
-        );
+        first.again();
+        let mut next = first;
         let socket = next.open_local(6000, best_effort()).unwrap();
         assert_eq!(socket.flow(), old.flow(), "the same slot");
         let work = next
             .declare(at(0), &socket, broadcast(), octets(8), 51)
             .unwrap();
-        let mut retired = next.retire();
+        next.ends();
         assert_eq!(
-            retired.results.take_declared(&old).count(),
-            0,
+            end_of(&mut next, &old.ends()),
+            None,
             "an earlier socket of the slot takes nothing"
         );
-        let results: Vec<_> = retired.results.take_declared(&socket).collect();
-        assert_eq!(results, [(work, 51, Outcome::Retired)], "its own, kept");
-        assert_eq!(retired.results.take_declared(&socket).count(), 0, "once");
+        let ends = socket.ends();
+        assert_eq!(end_of(&mut next, &ends), Some((work, 51, Outcome::Retired)));
+        assert_eq!(end_of(&mut next, &ends), None, "once");
     });
 }
 

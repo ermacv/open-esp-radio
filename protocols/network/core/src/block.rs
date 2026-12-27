@@ -18,8 +18,8 @@ use oer_protocols_network_wire::{ip::IPV4_HEADER_LEN, tcp, udp_frame::UDP_FRAME_
 /// subtyping between two brands carries a value from one to the other.
 pub(crate) type Tag<B> = PhantomData<fn(B) -> B>;
 
-/// The right to make a core of brand `B`: one at a time, as a core retired
-/// gives it back. It carries the last serial given, so a later core gives none
+/// The right to make a core of brand `B`: one, which
+/// [`claim`] gives. It carries the last serial given, so a later run of the core gives none
 /// of the old ones again and an old handle stays stale.
 #[derive(Debug)]
 pub struct CoreBrand<B> {
@@ -32,8 +32,8 @@ pub type Claimed<'m, B, const SIZE: usize, const BLOCKS: usize> =
     (NewPool<'m, B, SIZE, BLOCKS>, CoreBrand<B>);
 
 /// Give `storage` to the brand `right` was made for, and take the right: it
-/// is the brand's only one, and only `claim` and a retired core make a
-/// [`CoreBrand`], so one brand has one pool and one core at a time. The
+/// is the brand's only one, and only `claim` makes a
+/// [`CoreBrand`], so one brand has one pool and one core. The
 /// storage is the pool's for as long as it lasts: a second pool over it does
 /// not compile, with the first gone either:
 ///
@@ -140,8 +140,12 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize, const NAMED: usize>
         self.0
     }
 
-    /// The pool, which keeps `blocks` for the streams' group as [`Pool::keep`] does;
-    /// more than it has are all it has. Nothing of it is out, so nothing refuses.
+    /// The pool, which keeps `blocks` for the streams' group, whoever asks first: another group
+    /// takes only what is free beyond those it has not taken yet. So a
+    /// connection never lacks what its bounds allow, and an announced window
+    /// is memory that is there.
+    ///
+    /// More than it has are all it has. Nothing of it is out, so nothing refuses.
     pub fn keeping(self, blocks: usize) -> Pool<'m, B, SIZE, BLOCKS> {
         let Self(mut pool) = self;
         pool.streams = blocks.min(BLOCKS);
@@ -566,11 +570,6 @@ pub enum BlockRefused {
     GroupLimit,
 }
 
-/// The blocks to keep are not all in the pool: applications still hold some.
-/// Each comes back when its holder gives it, or drops what held it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct BlocksOut;
-
 #[derive(Clone, Copy, Debug)]
 struct Account {
     limit: usize,
@@ -628,26 +627,11 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         &mut self.loans
     }
 
-    /// Keep `blocks` for the streams' group, whoever asks first: another group
-    /// takes only what is free beyond those it has not taken yet. So a
-    /// connection never lacks what its bounds allow, and an announced window
-    /// is memory that is there.
-    ///
-    /// # Errors
-    /// [`BlocksOut`]: they are not free, or the group still holds blocks of
-    /// earlier connections. What was kept before stays.
-    pub fn keep(&mut self, blocks: usize) -> Result<(), BlocksOut> {
-        self.take_home();
-        if self.held(Group::streams()) != 0 || self.free() < blocks {
-            return Err(BlocksOut);
-        }
+    /// As [`NewPool::keeping`] of a pool that has all its blocks.
+    #[cfg(test)]
+    pub(crate) fn keep(&mut self, blocks: usize) {
+        assert!(self.held(Group::streams()) == 0 && self.free() >= blocks);
         self.streams = blocks;
-        Ok(())
-    }
-
-    /// Keep none any more.
-    pub const fn keep_none(&mut self) {
-        self.streams = 0;
     }
 
     /// Of the kept blocks, those not taken yet.
@@ -799,8 +783,8 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         BLOCKS.saturating_sub(self.outstanding())
     }
 
-    /// How many blocks are out: a retired core's outstanding obligations,
-    /// which an application returns by [`Self::give`] whenever it does.
+    /// How many blocks are out: behind an end, what applications still have,
+    /// which comes home whenever they let it go.
     pub fn outstanding(&self) -> usize {
         self.groups
             .iter()

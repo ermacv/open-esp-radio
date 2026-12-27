@@ -24,9 +24,10 @@ use super::bench::{
     remote, seen, text,
 };
 use super::listening::{LISTEN, PORT};
+use crate::tests::ported::NetworkOwner;
 use crate::{
-    ConnectRefused, ConnectionOptions, End, Ending, Interface, ListenRefused, Mtu, NetworkOwner,
-    Progress, Read, SendRefusal, WriteRefusal, with_local_network,
+    ConnectRefused, ConnectionOptions, End, Ending, Interface, ListenRefused, Mtu, Progress, Read,
+    SendRefusal, WriteRefusal, with_local_network,
 };
 
 /// Only what opens ends with its neighbor; an open connection asks again
@@ -204,15 +205,8 @@ fn a_retired_core_ends_its_connections() {
             control: Control::Synchronize(SynOptions::default()),
         };
         net.input(at(0), &frame(&syn, &[]), &mut ());
-        let retired = net.retire();
-        assert_eq!(retired.pool.free(), POOL);
-        let mut net: super::bench::Net<'_, _> = NetworkOwner::with_tcp(
-            retired.brand,
-            interface(OUR_IP, 24, None),
-            retired.pool,
-            Port::default(),
-            retired.tcp,
-        );
+        net.again();
+        assert_eq!(net.pool().free(), POOL);
         assert!(net.idle() && net.poll_deadline().is_none());
         let next = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         assert_ne!(id, next);
@@ -274,15 +268,12 @@ fn a_connection_ends_with_its_address_and_not_with_an_outage() {
 fn a_handle_lasts_until_its_end_is_taken() {
     with_local_network(|right| {
         let ((pool, brand), table) = claims(right);
-        let core = |brand, pool, table| -> super::bench::Net<'_, _> {
-            let interface = interface(OUR_IP, 24, None);
-            NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table)
-        };
-        let mut net = core(brand, pool, table);
+        let interface = interface(OUR_IP, 24, None);
+        let mut net: super::bench::Net<'_, _> =
+            NetworkOwner::with_tcp(brand, interface, pool, Port::default(), table);
         let first = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
         let second = net.connect(at(0), remote(), OPTIONS, WHOLE).unwrap();
-        let retired = net.retire();
-        let mut net = core(retired.brand, retired.pool, retired.tcp);
+        net.again();
         assert_eq!(
             net.connect(at(0), remote(), OPTIONS, WHOLE),
             Err(ConnectRefused::NoPlace)
@@ -336,9 +327,9 @@ fn a_retired_core_says_no_close_of_what_was_not_read() {
                 assert_eq!(b.reads(&id), b"the last");
                 assert_eq!(b.net.stored(&id).unread.octets(), 0);
             }
-            let mut retired = b.net.retire();
-            assert_eq!(retired.pool.free(), POOL);
-            let end = retired.take_end(id);
+            b.net.ends();
+            assert_eq!(b.net.pool().free(), POOL);
+            let end = b.net.leave(id);
             assert_eq!((end.ending, end.acknowledged.get()), (ending, 7));
         });
     }

@@ -111,7 +111,7 @@ fn a_turn_with_nothing_ready_walks_nothing_and_work_after_it_goes() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
         home(&mut ended, sockets);
@@ -155,7 +155,7 @@ fn control_work_after_a_received_frame_goes_in_its_turn() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
         home(&mut ended, sockets);
@@ -184,7 +184,7 @@ fn control_work_its_time_makes_goes_when_the_time_comes() {
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
         home(&mut ended, sockets);
@@ -249,7 +249,7 @@ fn a_block_returned_to_a_waiting_socket_goes_out_after_turns_with_nothing_ready(
         let serve = async {
             let mut service = service;
             let _cause = service.run(clock, &mut events).await;
-            service.retire()
+            service.ended()
         };
         let (mut ended, ()) = run_tasks(clock, serve, drive);
         home(&mut ended, sockets);

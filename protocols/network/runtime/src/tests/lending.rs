@@ -4,6 +4,7 @@
 extern crate std;
 
 use crate::tests::AGE;
+use crate::tests::ported::{NetworkOwner, Service};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_wire::address::Ipv4Address;
 use std::boxed::Box;
@@ -14,7 +15,7 @@ use oer_portable_time_model::VirtualClock;
 use oer_protocols_network_contracts_ethernet::{CopyReason, Holding};
 use oer_protocols_network_core::{
     BlockStorage, Brand, Group, Interface, Ipv4, LoansRefused, Mtu, NetEvent, NetworkClaim,
-    NetworkOwner, NotLent, OpenRefused, PrefixLength, claim, with_local_network,
+    NotLent, OpenRefused, PrefixLength, claim, with_local_network,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -23,8 +24,8 @@ use super::{
     WirePort, run_tasks, settle, storage, udp_frame,
 };
 use crate::{
-    LendingLanes, LendingSocket, MemoryPolicy, Received, RestingLendingLanes, Service,
-    ServiceEvent, StopLane,
+    LendingLanes, LendingSocket, MemoryPolicy, Received, RestingLendingLanes, ServiceEvent,
+    StopLane,
 };
 
 const LENDING: u16 = 6000;
@@ -78,22 +79,7 @@ fn lending_diagnosed<'n, B: Brand + 'n, D: crate::Diagnostics>(
     reserve: usize,
     diagnostics: D,
 ) -> (
-    crate::Service<
-        'n,
-        'n,
-        B,
-        SIZE,
-        2,
-        CREDITS,
-        RECEIVED,
-        2,
-        BLOCKS,
-        DEPTH,
-        RECEIVED,
-        WirePort,
-        (),
-        D,
-    >,
+    Service<'n, 'n, B, SIZE, 2, CREDITS, RECEIVED, 2, BLOCKS, DEPTH, RECEIVED, WirePort, (), D>,
     TestSocket<'n, B>,
     Lending<'n, B>,
     WirePort,
@@ -188,9 +174,9 @@ fn a_slow_lending_socket_leaves_the_copying_socket_and_control_their_own() {
         };
         run_tasks(clock, service.run(clock, &mut drops), drive);
         assert_eq!(drops.0, [NetEvent::NotLent(NotLent::NoCredit)]);
-        let mut ended = service.retire();
-        ended.retired.pool.take_home();
-        assert!(ended.retired.pool.loans().released());
+        let mut ended = service.ended();
+        ended.pool().take_home();
+        assert!(ended.pool().loans().released());
         assert_eq!(lent_out(&wire), 0);
     });
 }
@@ -222,9 +208,9 @@ fn a_lent_datagram_is_not_copied_and_one_the_port_copied_once_more() {
                 stop.try_send(()).ok().unwrap();
             };
             run_tasks(clock, service.run(clock, &mut ()), drive);
-            let mut ended = service.retire();
+            let mut ended = service.ended();
             // The port's buffer, and the blocks.
-            assert_eq!(1 + blocks(&mut ended.retired.pool, &mark()), 1 + copies);
+            assert_eq!(1 + blocks(ended.pool(), &mark()), 1 + copies);
             drop(copying);
         });
     }
@@ -278,9 +264,9 @@ fn a_pressure_copy_is_dropped_and_a_format_copy_comes_in_a_block() {
         };
         run_tasks(clock, service.run(clock, &mut drops), drive);
         assert_eq!(drops.0, [NetEvent::PressureCopy]);
-        let mut ended = service.retire();
-        assert!(ended.retired.pool.loans().released());
-        assert_eq!(ended.retired.pool.outstanding(), 0);
+        let mut ended = service.ended();
+        assert!(ended.pool().loans().released());
+        assert_eq!(ended.pool().outstanding(), 0);
     });
 }
 
@@ -298,20 +284,16 @@ fn a_stop_ends_with_a_buffer_held_and_its_late_return_frees_the_loan() {
         };
         // The service ends with the buffer in the application's hands.
         let (_, held) = run_tasks(clock, service.run(clock, &mut drops), drive);
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.loans().outstanding(), 1);
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().loans().outstanding(), 1);
         assert_eq!(lent_out(&wire), 1);
-        ended.retired.pool.take_home();
-        assert_eq!(
-            ended.retired.pool.loans().outstanding(),
-            1,
-            "nothing expires"
-        );
+        ended.pool().take_home();
+        assert_eq!(ended.pool().loans().outstanding(), 1, "nothing expires");
         // The pool's live holder takes the late return.
         drop(held);
         assert_eq!(lent_out(&wire), 0, "the buffer is the port's again");
-        ended.retired.pool.take_home();
-        assert!(ended.retired.pool.loans().released());
+        ended.pool().take_home();
+        assert!(ended.pool().loans().released());
         // The socket ends after its service.
         assert!(matches!(
             pollster_receive(&mut lending),
@@ -345,24 +327,12 @@ fn a_late_return_reaches_the_next_service() {
             held
         };
         let (_, held) = run_tasks(clock, service.run(clock, &mut drops), drive);
-        let retired = service.retire().retired;
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::new(retired.brand, interface, retired.pool, retired.port);
-        let (next_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let mut next: TestPair<'_, _, BLOCKS> = Service::new(owner, MemoryPolicy::KEEP, stopping);
+        let mut next = service.ended();
+        drop(lending);
+        let lanes = next.take_lending_lanes().unwrap();
         // The old loan counts against the next installation's credit.
         let refused = next
-            .bind_lending::<2>(LENDING, Dscp::default(), Group::shared(), lending_storage())
+            .bind_lending::<2>(LENDING, Dscp::default(), Group::shared(), lanes)
             .err()
             .unwrap();
         assert_eq!(
@@ -372,14 +342,11 @@ fn a_late_return_reaches_the_next_service() {
         let drive = async {
             drop(held);
             settle().await;
-            next_stop.try_send(()).ok().unwrap();
+            stop.try_send(()).ok().unwrap();
         };
         run_tasks(clock, next.run(clock, &mut drops), drive);
-        let mut ended = next.retire();
-        assert!(
-            ended.retired.pool.loans().released(),
-            "the late return came home"
-        );
+        let mut ended = next.ended();
+        assert!(ended.pool().loans().released(), "the late return came home");
     });
 }
 
@@ -425,7 +392,7 @@ fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
 #[test]
 fn serving_late_loans_after_a_stop_waits_for_the_held_buffer_and_closes_the_account() {
     with_local_network(|right| {
-        let (mut service, _copying, mut lending, wire, stop) = lending(right, 4, 1);
+        let (mut service, copying, mut lending, wire, stop) = lending(right, 4, 1);
         let clock = Box::leak(Box::new(VirtualClock::new()));
         let mut drops = Drops::default();
         let drive = async {
@@ -435,13 +402,14 @@ fn serving_late_loans_after_a_stop_waits_for_the_held_buffer_and_closes_the_acco
             held
         };
         let (_, held) = run_tasks(clock, service.run(clock, &mut drops), drive);
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.loans().outstanding(), 1);
+        drop((copying, lending));
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().loans().outstanding(), 1);
         let woken = std::sync::Arc::new(super::Woken(std::sync::atomic::AtomicBool::new(false)));
         let waker = core::task::Waker::from(woken.clone());
         let cx = &mut core::task::Context::from_waker(&waker);
         {
-            let mut serving = core::pin::pin!(ended.serve_loans());
+            let mut serving = core::pin::pin!(ended.rests());
             assert!(serving.as_mut().poll(cx).is_pending(), "a loan is out");
             drop(held);
             assert!(
@@ -450,7 +418,7 @@ fn serving_late_loans_after_a_stop_waits_for_the_held_buffer_and_closes_the_acco
             );
             assert!(serving.as_mut().poll(cx).is_ready(), "the account closes");
         }
-        assert!(ended.retired.pool.loans().released());
+        assert!(ended.pool().loans().released());
         assert_eq!(lent_out(&wire), 0);
     });
 }
@@ -566,12 +534,12 @@ fn a_run_cancelled_after_a_return_keeps_what_it_took() {
                     .contains(&ServiceEvent::Returned { work: false })
             );
         }
-        let mut ended = service.retire();
-        assert_eq!(ended.retired.pool.loans().outstanding(), 0);
-        assert!(ended.retired.pool.loans().released());
+        let mut ended = service.ended();
+        assert_eq!(ended.pool().loans().outstanding(), 0);
+        assert!(ended.pool().loans().released());
         assert_eq!(lent_out(&wire), 0);
         drop(lending);
-        ended.retired.pool.take_home();
+        ended.pool().take_home();
     });
 }
 

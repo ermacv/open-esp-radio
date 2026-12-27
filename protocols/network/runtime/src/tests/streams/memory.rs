@@ -12,7 +12,7 @@ fn each_seat_has_its_own_numbers() {
     with_local_network(|right| {
         let mut bench = bench(right);
         let (peer, clock) = (&mut bench.peer, bench.clock);
-        let (ended, ()) = drive(bench.service, bench.stop, clock, async {
+        let (mut ended, ()) = drive(bench.service, bench.stop, clock, async {
             let shares = [(2, 4), (4, 6), (1, 1)];
             let mut clients = bench.seats.map(Seat::client);
             let mut open = Vec::new();
@@ -40,7 +40,7 @@ fn each_seat_has_its_own_numbers() {
             settle().await;
             drop(clients);
         });
-        assert_eq!(ended.retired.pool.free(), POOL);
+        assert_eq!(ended.pool().free(), POOL);
     });
 }
 
@@ -53,7 +53,7 @@ fn a_slow_reader_stops_its_own_peer_alone() {
         let mut bench = bench(right);
         let socket = storage_of(&mut bench.service);
         let (peer, clock) = (&mut bench.peer, bench.clock);
-        let (ended, ()) = drive(bench.service, bench.stop, clock, async {
+        let (mut ended, ()) = drive(bench.service, bench.stop, clock, async {
             let [slow, quick, third] = bench.seats;
             let (mut slow, mut quick) = (slow.client(), quick.client());
             let remote = peer.remote();
@@ -136,7 +136,7 @@ fn a_slow_reader_stops_its_own_peer_alone() {
             drop(one);
             drop((slow, quick, third));
         });
-        assert_eq!(ended.retired.pool.free(), POOL);
+        assert_eq!(ended.pool().free(), POOL);
     });
 }
 
@@ -185,82 +185,13 @@ fn an_end_needs_no_block() {
     });
 }
 
-/// The next service with streams waits for the blocks an application still
-/// has: it comes to be once the last is dropped.
-#[test]
-fn the_next_service_waits_for_the_blocks_of_the_last() {
-    with_local_network(|right| {
-        let mut bench = bench(right);
-        let (peer, clock, holds) = (&mut bench.peer, bench.clock, bench.holds);
-        let [first, second, third] = bench.seats;
-        let mut client = first.client();
-        let remote = peer.remote();
-        let (mut ended, connection) = {
-            let opens = async {
-                let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
-                connection.ok().unwrap()
-            };
-            drive(bench.service, bench.stop, clock, opens)
-        };
-        assert_eq!(
-            Kept::<_, Shares, SEATS>::again(&mut ended.retired.pool, holds).err(),
-            Some(BlocksOut)
-        );
-        // Without streams nothing is kept: the rest is anybody's.
-        assert_eq!(
-            ended.retired.pool.free_for(Group::shared()),
-            ended.retired.pool.free()
-        );
-        let ((), ()) = run_tasks(clock, ended.serve_streams(), async {
-            settle().await;
-            drop(connection);
-        });
-        drop((client, second, third));
-        ended.retired.pool.take_home();
-        let mut pool = ended.retired.pool;
-        let kept = Kept::<_, Shares, SEATS>::again(&mut pool, holds).unwrap();
-        let wire = WirePort::default();
-        wire.0.borrow_mut().switches.on(WireSwitch::Answers);
-        let interface = Interface::new(
-            Eui48::new(LOCAL),
-            Ipv4::new(
-                Ipv4Address::new(OUR_IP),
-                PrefixLength::constant::<24>(),
-                None,
-            )
-            .unwrap(),
-            Mtu::ETHERNET,
-            AGE,
-        );
-        let owner = NetworkOwner::with_tcp(
-            ended.retired.brand,
-            interface,
-            pool,
-            wire.clone(),
-            ended.retired.tcp,
-        );
-        let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
-        let (service, seats) =
-            Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
-        let mut peer = Peer::on(wire);
-        let (ended, ()) = drive(service, stop, clock, async {
-            let mut clients = seats.map(Seat::client);
-            let (connection, _) =
-                join(clients[0].connect(peer.remote(), OPTIONS), peer.accepts()).await;
-            assert!(connection.is_ok());
-        });
-        assert_eq!(ended.retired.pool.free(), POOL);
-    });
-}
-
 /// Memory pressure among the datagrams: what is free and kept for the streams
 /// helps no socket, so the oldest queued datagram of the heavier group goes.
 #[test]
 fn blocks_kept_for_the_streams_relieve_no_pressure() {
     with_local_network(|right| {
-        let (mut owner, wire, holds, [heavy, light]) =
-            grouped_owner_at(right, LOCAL, OUR_IP, [DATAGRAMS; 2]);
-        let kept = Kept::<_, Shares, SEATS>::again(owner.pool(), holds).unwrap();
+        let (owner, wire, kept, [heavy, light]) =
+            grouped_owner_at::<_, Shares, SEATS, 2>(right, LOCAL, OUR_IP, [DATAGRAMS; 2]);
         wire.0.borrow_mut().switches.on(WireSwitch::Answers);
         let (stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
         let policy = MemoryPolicy {
@@ -338,7 +269,7 @@ fn a_network_without_connections_is_of_the_same_type() {
             Service::with_streams(owner, MemoryPolicy::KEEP, stopping, kept, seats());
         let mut socket = storage_of(&mut service);
         let clock: &'static VirtualClock = Box::leak(Box::new(VirtualClock::new()));
-        let (ended, ()) = drive(service, stop, clock, async {
+        let (mut ended, ()) = drive(service, stop, clock, async {
             // Nobody is there for a stranger, and he is told.
             let mut guest = Peer::on(wire);
             guest.port = 4000;
@@ -351,6 +282,6 @@ fn a_network_without_connections_is_of_the_same_type() {
             assert_eq!(result_of(sent).await, Sent::Ended(Outcome::Accepted));
             drop(socket);
         });
-        assert_eq!(ended.retired.pool.free(), POOL);
+        assert_eq!(ended.pool().free(), POOL);
     });
 }
