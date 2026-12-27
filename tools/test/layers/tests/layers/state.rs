@@ -875,10 +875,6 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the instant of the last tracking pass, absent before the first; assigned, never taken",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/peripherals/entropy.rs::Entropy.last",
-        "734/P6",
-    ),
-    (
         "soc/espressif/esp32s31/hal/src/radio/domain.rs::SharedRadioState.last_phy_take_down",
         RECORD,
     ),

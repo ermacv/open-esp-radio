@@ -57,7 +57,7 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H", "ESP_PACS_A1
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_TRNG"]
 
 [review.entity."DEBUG_CONF.HEALTH_TEST_ERROR_CODE"]
-sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_TRNG"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_TRNG", "HW_S31_TRNG_ERROR_CODES_20261227"]
 
 [review.entity."DEBUG_CONF.HEALTH_TEST_END"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_TRNG_REG_H", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD", "ESP_IDF_4D59230D_S31_TRNG"]
@@ -164,6 +164,12 @@ description = "1 for debug mode 0 for nomarl mode Debug mode enable."
 
 [[registers.fields]]
 name = "HEALTH_TEST_ERROR_CODE"
+values = [
+    { name = "STARTUP_REPETITION", value = 0x2, description = "The repetition-count test failed while the startup test ran.", sources = ["HW_S31_TRNG_ERROR_CODES_20261227"] },
+    { name = "STARTUP_ADAPTIVE", value = 0x3, description = "The adaptive-proportion test failed while the startup test ran.", sources = ["HW_S31_TRNG_ERROR_CODES_20261227"] },
+    { name = "RUNNING_REPETITION", value = 0x4, description = "The repetition-count test failed behind the startup test.", sources = ["HW_S31_TRNG_ERROR_CODES_20261227"] },
+    { name = "RUNNING_ADAPTIVE", value = 0x5, description = "The adaptive-proportion test failed behind the startup test.", sources = ["HW_S31_TRNG_ERROR_CODES_20261227"] },
+]
 bits = "28:26"
 class = "read-only"
 description = "error code Error code of the last failed health test."
