@@ -12,7 +12,7 @@ fn defaults() -> oer_build_image_bundle::BuildChoice {
 use oer_board_host_link::test_support::{Device, HELLO};
 use oer_build_image_build::images::WhenBroken;
 use oer_hil_services_profile::sampler;
-use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason};
+use oer_protocols_hil_protocol::{BootEvidence, End, GetBootStatus, ResetReason, Stood};
 use oer_protocols_host_link_wire::{
     Hello, Key, Message, RejectReason,
     base::{GetImageKeys, ImageKeyPage, KeysSaid, digest, sorted_keys},
@@ -133,7 +133,7 @@ pub(crate) fn answer_one(
                 reset_reason: ResetReason::Software,
                 raw_reset_reason: 12,
                 raw_reset_reason_hart1: 0,
-                stood: [oer_protocols_hil_protocol::Stood::Held; 2],
+                stood: [Stood::At(0x4200_0044), Stood::Held],
                 end: End::Unrecorded,
                 starts: 1,
             },
@@ -221,6 +221,14 @@ fn cases_pass_fail_and_a_reboot_fails_its_case_but_not_the_next() {
 
 #[test]
 fn a_reboot_prints_how_the_previous_boot_ended() {
+    let images = [crate::examine::Image {
+        label: "runtime",
+        functions: vec![crate::examine::Function {
+            start: oer_portable_values_address_space::Address::new(0x4200_0040),
+            size: 0x40,
+            name: String::from("app::wait"),
+        }],
+    }];
     let (device, link) = Device::new(10);
     let server = thread::spawn(move || serve(device));
     let cases = [Case {
@@ -229,13 +237,9 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     }];
     let selected = cases.iter().collect::<Vec<_>>();
     let board = crate::fakes::FakeBoard::new(Vec::new());
-    let mut dut = [crate::dut::Dut::new(
-        Some(link),
-        &board,
-        IMAGE,
-        defaults(),
-        RECONNECT,
-    )];
+    let mut dut = [
+        crate::dut::Dut::new(Some(link), &board, IMAGE, defaults(), RECONNECT).with_images(&images),
+    ];
     let mut out = Vec::new();
     run::cases(
         &mut dut,
@@ -247,7 +251,7 @@ fn a_reboot_prints_how_the_previous_boot_ended() {
     );
     let out = String::from_utf8(out).unwrap();
     assert!(
-        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded, the harts [Held, Held]; starts in a row: 1"),
+        out.contains("boot 000000000000000b: the previous boot ended with reset Software (raw 12), Unrecorded, the harts [At(42000044), Held]; starts in a row: 1\n  hart 0 stood at 0x42000044: runtime app::wait+0x4\n"),
         "{out}"
     );
     drop(dut);
