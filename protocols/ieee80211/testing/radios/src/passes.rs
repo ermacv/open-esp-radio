@@ -58,7 +58,7 @@ macro_rules! passes {
                 let cx = &mut Context::from_waker(&waker);
                 let came = radio::Came {
                     data: Came::poll(self.port, &mut self.network, cx, self.now),
-                    network_stopped: core::mem::take(&mut self.parties.network_stopped),
+                    network_stopped: self.network.stopped(),
                 };
                 let mut turn = Turn::<Port<'_>, (W, (), Up<'_, '_, PEERS>, Nobody)> {
                     port: self.port,
@@ -91,6 +91,13 @@ macro_rules! passes {
                 self.owed = owed;
                 self.until = served.until;
                 let gave = core::mem::take(&mut self.up.gave);
+                let stops = core::mem::take(&mut self.parties.network_stops);
+                if stops.is_raised() {
+                    self.network.stops();
+                }
+                if core::mem::take(&mut self.parties.binding_ends).is_raised() {
+                    self.network.binding_ends();
+                }
                 let mut acted = came != radio::Came::default()
                     || [
                         served.controller,
@@ -100,7 +107,7 @@ macro_rules! passes {
                     .into_iter()
                     .any(Signal::is_raised)
                     || self.owed == Rest::Round
-                    || self.parties.network_stopped.is_raised()
+                    || stops.is_raised()
                     || self.woken.0.load(Ordering::SeqCst);
                 let went = core::mem::take(self.port.published_mut());
                 self.aggregates += went.iter().filter(|went| went.frames.len() > 1).count();

@@ -93,8 +93,8 @@ use crate::network::{Air, NETWORK_ON, Network, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     AGREEMENTS, Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted,
-    Shown, Stands, Told, Types, UNITS, WINDOW, at_once, configuration, did, leaked, ms, plays,
-    port_on, profile, resources, station_asks, station_ends,
+    Shown, Stands, Told, Types, UNITS, WINDOW, at_once, configuration, did, keys_of, leaked, ms,
+    plays, port_on, profile, resources, station_asks, station_ends,
 };
 
 pub const CLIENTS: usize = 2;
@@ -789,6 +789,13 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                                 serves: stands.serves,
                                                 said: level.air.said,
                                                 aggregates: level.aggregates,
+                                                keys: keys_of(
+                                                    &level.port.interface_state::<StationRole>(),
+                                                ) + keys_of(
+                                                    &level
+                                                        .port
+                                                        .interface_state::<AccessPointRole>(),
+                                                ),
                                                 sent: level.air.sent,
                                                 unheard: level.up.units.desk.unheard().strangers,
                                             };

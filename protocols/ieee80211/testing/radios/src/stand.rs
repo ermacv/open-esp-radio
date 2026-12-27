@@ -64,7 +64,7 @@ use oer_protocols_ieee80211_runtime::controller::{
 };
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::{radio, station};
-use oer_protocols_ieee80211_testing_model::{MODEL_PLACES, ModelCaps, ModelMeta};
+use oer_protocols_ieee80211_testing_model::{InterfaceState, MODEL_PLACES, ModelCaps, ModelMeta};
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
@@ -208,6 +208,11 @@ pub enum Do {
     Waits(u32),
 }
 
+/// How many keys an interface of the port holds.
+pub(crate) fn keys_of(state: &InterfaceState) -> usize {
+    state.pairwise.iter().flatten().count() + state.groups.iter().flatten().count()
+}
+
 /// What the level does between two reads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Act {
@@ -322,6 +327,8 @@ pub struct Shown {
     pub serves: bool,
     /// How many chains of more than one frame went.
     pub aggregates: usize,
+    /// How many keys the port holds.
+    pub keys: usize,
     /// How many Messages 1 the network said.
     pub said: u8,
     /// The management frames of our own network but for its beacons, by their first octet and the last one of
@@ -989,6 +996,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 serves: stands.serves,
                                 said: level.air().said,
                                 aggregates: 0,
+                                keys: 0,
                                 sent: Vec::new(),
                                 unheard: 0,
                             };

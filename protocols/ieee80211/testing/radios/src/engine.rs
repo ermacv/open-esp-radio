@@ -130,6 +130,12 @@ pub trait Behind<const PEERS: usize>:
     fn is_now(&mut self, now: Instant);
     /// When it wants a pass though nothing came.
     fn deadline(&self) -> Option<Instant>;
+    /// A release asks it to stop, and [`Self::stopped`] says that it did.
+    fn stops(&mut self);
+    /// Raised once, when it did.
+    fn stopped(&mut self) -> Signal;
+    /// Its binding to the radio ends: it gives back what it holds of the port's.
+    fn binding_ends(&mut self);
 }
 
 /// How many frames a burst of [`Talks`] has, and how far apart two of them are.
@@ -145,6 +151,7 @@ pub struct Talks<const PEERS: usize> {
     linked: Option<(Peer<PEERS>, Eui48, Instant)>,
     /// The frames of the last burst that no buffer was lent for.
     waits: u8,
+    stopped: Signal,
     lent: VecDeque<Grant<ModelRoom, PEERS, MSDU>>,
 }
 
@@ -155,6 +162,7 @@ impl<const PEERS: usize> Talks<PEERS> {
             left: bursts,
             linked: None,
             waits: 0,
+            stopped: Signal::Quiet,
             lent: VecDeque::new(),
         }
     }
@@ -169,6 +177,15 @@ impl<const PEERS: usize> Behind<PEERS> for Talks<PEERS> {
         let (_, _, next) = self.linked.filter(|_| self.left != 0)?;
         Some(next)
     }
+    /// At once.
+    fn stops(&mut self) {
+        self.stopped = Signal::Raised;
+    }
+    fn stopped(&mut self) -> Signal {
+        core::mem::take(&mut self.stopped)
+    }
+    /// It answers each buffer in the pass behind the one that lent it, and takes no unit.
+    fn binding_ends(&mut self) {}
 }
 
 impl<const PEERS: usize> Receives<ModelLent, PEERS> for Talks<PEERS> {
@@ -271,17 +288,22 @@ impl<'u, const PEERS: usize> Told<'_, ModelLent, ModelMeta, PEERS> for Up<'_, 'u
     }
 }
 
-/// The parties beside the engine and the controller: the network stops at once.
+/// The parties beside the engine and the controller, and what a pass had to tell them.
 #[derive(Default)]
 pub struct Parties {
-    pub network_stopped: Signal,
+    /// The network is to stop.
+    pub network_stops: Signal,
+    /// Its binding is to end.
+    pub binding_ends: Signal,
 }
 
 impl Beside for &mut Parties {
     fn stop_network(&mut self) {
-        self.network_stopped = Signal::Raised;
+        self.network_stops = Signal::Raised;
     }
-    fn end_binding(&mut self) {}
+    fn end_binding(&mut self) {
+        self.binding_ends = Signal::Raised;
+    }
     fn held(&mut self, _: Waited) {}
 }
 
@@ -431,7 +453,7 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
         let cx = &mut Context::from_waker(&waker);
         let came = radio::Came {
             data: data::Came::poll(self.port, &mut Nobody, cx, self.now),
-            network_stopped: core::mem::take(&mut self.parties.network_stopped),
+            network_stopped: core::mem::take(&mut self.parties.network_stops),
         };
         let mut turn = Turn::<Port<'_>, (Nobody, (), Up<'_, '_>, Nobody)> {
             port: self.port,
@@ -465,7 +487,7 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
                 .into_iter()
                 .any(Signal::is_raised)
             || self.owed == Rest::Round
-            || self.parties.network_stopped.is_raised()
+            || self.parties.network_stops.is_raised()
             || self.woken.0.load(Ordering::SeqCst);
         // What went out is answered at once.
         let went = core::mem::take(self.port.published_mut());

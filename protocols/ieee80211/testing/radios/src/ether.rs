@@ -36,6 +36,15 @@ enum Side {
     Gone,
 }
 
+/// A frame that went, but no beacon.
+#[derive(Clone, Debug)]
+pub struct Went {
+    /// Which of the two radios sent it: the first is 0.
+    pub from: usize,
+    pub at: Instant,
+    pub frame: Vec<u8>,
+}
+
 struct Flies {
     at: Instant,
     to: usize,
@@ -47,7 +56,7 @@ struct Ether {
     sides: [Side; 2],
     flies: Vec<Flies>,
     /// The frames but for the beacons so far.
-    sent: usize,
+    went: Vec<Went>,
     trouble: Option<(usize, Trouble)>,
 }
 
@@ -65,10 +74,14 @@ impl End {
         let trouble = if frame[0] == 0x80 {
             None
         } else {
-            ether.sent += 1;
+            ether.went.push(Went {
+                from: self.side,
+                at: now,
+                frame: frame.to_vec(),
+            });
             ether
                 .trouble
-                .filter(|(which, _)| which + 1 == ether.sent)
+                .filter(|(which, _)| which + 1 == ether.went.len())
                 .map(|(_, trouble)| trouble)
         };
         let mut flies = |behind: Duration| {
@@ -123,17 +136,17 @@ impl End {
     }
 }
 
-/// Have two radios live over one air, with `trouble` of the frame of this number: what each showed, and how many
-/// frames went.
+/// Have two radios live over one air, with `trouble` of the frame of this number: what each showed, and the
+/// frames that went but for the beacons.
 pub fn meet<A, B>(
     trouble: Option<(usize, Trouble)>,
     first: impl AsyncFnOnce(End) -> A,
     second: impl AsyncFnOnce(End) -> B,
-) -> (A, B, usize) {
+) -> (A, B, Vec<Went>) {
     let ether = Rc::new(RefCell::new(Ether {
         sides: [Side::Runs; 2],
         flies: Vec::new(),
-        sent: 0,
+        went: Vec::new(),
         trouble,
     }));
     let end = |side| End {
@@ -178,9 +191,9 @@ pub fn meet<A, B>(
             }
         }
     }
-    let sent = ether.borrow().sent;
+    let went = core::mem::take(&mut ether.borrow_mut().went);
     match (one, two) {
-        (Some(one), Some(two)) => (one, two, sent),
+        (Some(one), Some(two)) => (one, two, went),
         _ => panic!("both came to their end"),
     }
 }

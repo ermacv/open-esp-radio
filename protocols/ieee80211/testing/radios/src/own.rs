@@ -74,7 +74,7 @@ use crate::network::{Air, Network, PMK, SSID, credential};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     Act, Do, Installation, Level, Log, Pace, Plan, Pools, PortOn, Scripted, Shown, Stands, Told,
-    UNITS, WINDOW, at_once, did, leaked, ms, plays, port_on,
+    UNITS, WINDOW, at_once, did, keys_of, leaked, ms, plays, port_on,
 };
 
 /// The clients and the group.
@@ -456,6 +456,9 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                             serves: stands.serves,
                                             said: level.air.said,
                                             aggregates: level.aggregates,
+                                            keys: keys_of(
+                                                &level.port.interface_state::<AccessPointRole>(),
+                                            ),
                                             sent: level.air.sent,
                                             unheard: level.up.units.desk.unheard().strangers,
                                         };
