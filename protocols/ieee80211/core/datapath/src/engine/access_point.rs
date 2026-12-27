@@ -1328,6 +1328,10 @@ ends! {
             return Some(BssEnd::Frame(FrameTicket { at, ticket }, end, block, rooms));
         }
         // The last of the ends: nothing else is under way.
+        // Only a stop asks whether the table is empty, which goes over it.
+        if !matches!(engine.parts.lane().stop, StopPlace::Goes(_)) {
+            return None;
+        }
         let empty = ends_of!(emptied(engine, port)) && clients!(engine).clock.is() == TsfIs::Stopped;
         let lane = engine.parts.lane();
         match core::mem::replace(&mut lane.stop, StopPlace::Free) {
