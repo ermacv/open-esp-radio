@@ -59,6 +59,7 @@ pub(crate) fn he<M: MacPlacement>(
             });
         }
         service::HeAsk::Join { bssid } => hal.configure_station_receive_policy(bssid),
+        service::HeAsk::Leave => hal.clear_he_association(),
         service::HeAsk::Tid(tid) => {
             if let Ok(tid) = Index::new(usize::from(tid)) {
                 hal.set_he_trigger_based_tid(tid, TriggerBasedTid::Enabled);

@@ -135,7 +135,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 26] = [
+const DECIDED: [Case; 27] = [
+    Case {
+        name: "he-leave",
+        run: he_state::he_leave,
+    },
     Case {
         name: "without-disable-cts",
         run: stream::without_disable_cts,

@@ -199,3 +199,72 @@ pub(crate) fn tid_of_ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     ended(&failed)
 }
+
+/// N: an association, the leave by the unit's operation, and the association again.
+pub(crate) fn he_leave(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut failed = Vec::new();
+    for boot in 0..2 {
+        let Addresses { sender, .. } = brought_up(cx)?;
+        let started = he(cx, HeAsk::Read)?;
+        println!("measure started: {}", hex(&started));
+        let open = Agreement::Open {
+            entry: 0,
+            tid: TID,
+            start: 0,
+            window: 64,
+        };
+        match cx.device(RECEIVER)?.call(open, STEP)? {
+            Agreed::Entry(_) => {}
+            other => return Err(Failure::Fail(format!("agreement: {other:?}"))),
+        }
+        for (when, leaves) in [("first", true), ("again", false)] {
+            let _installed = he(
+                cx,
+                HeAsk::Install {
+                    aid: AID,
+                    bssid: sender,
+                    paddings: [2; 5],
+                },
+            )?;
+            let _counted = he(cx, HeAsk::Tid(TID))?;
+            for kind in [Kind::Basic, Kind::MuBar] {
+                let name = format!("{boot}-{when}-{kind:?}");
+                let answers = row(cx, &name, &trigger(kind, AID, sender))?;
+                if answers < TIMES / 10 * 9 {
+                    failed.push(format!("{name}: {answers} answers"));
+                }
+            }
+            if !leaves {
+                continue;
+            }
+            let left = he(cx, HeAsk::Leave)?;
+            println!("measure left: {}", hex(&left));
+            keep(
+                cx,
+                RECEIVER,
+                &format!("he-leave/{boot}-words"),
+                &serde_json::json!({ "started": hex(&started), "left": hex(&left) }),
+            );
+            // 0x004 is the ninth: its BSSID and their check are the network's.
+            for (at, (left, started)) in left.state.into_iter().zip(started.state).enumerate() {
+                let compared = if at == 8 { 0x7fff_0000 } else { u32::MAX };
+                if (left ^ started) & compared != 0 {
+                    failed.push(format!(
+                        "{boot}: word {at} is {left:08x}, not {started:08x}"
+                    ));
+                }
+            }
+            for kind in [Kind::Basic, Kind::MuBar] {
+                for aid in [0, 2045, AID] {
+                    let name = format!("{boot}-left-{kind:?}-{aid}");
+                    let answers = row(cx, &name, &trigger(kind, aid, sender))?;
+                    if answers != 0 {
+                        failed.push(format!("{name}: {answers} answers"));
+                    }
+                }
+            }
+        }
+        stop_receiver(cx)?;
+    }
+    ended(&failed)
+}

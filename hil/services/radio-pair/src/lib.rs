@@ -2515,6 +2515,8 @@ pub enum HeAsk {
     Join {
         bssid: [u8; 6],
     },
+    /// The leave, by the unit's own operation.
+    Leave,
     /// The buffer status and the answer count this identifier's frames.
     Tid(u8),
 }
