@@ -1,6 +1,10 @@
 //! The network goes to another channel.
 
 use super::lost::{ours, watching};
+use super::management::{
+    GROUP_EXTENDED_SWITCH, GROUP_SWITCH, connected as protected, is_sa_query_request,
+    plain_disconnect, wire,
+};
 use super::*;
 
 /// The network's beacon on channel 6 with these elements behind its own.
@@ -230,6 +234,141 @@ fn a_later_announcement_has_the_silence_end_by_its_own_time() {
             .collect();
         assert_eq!(words, [&Seen::Rests, &Seen::RestOver]);
     });
+}
+
+/// How many SA Query Requests went since `before`.
+fn asked(world: &World<'_>, before: usize) -> usize {
+    let frames = world.frames[before..].iter();
+    frames.filter(|frame| is_sa_query_request(frame)).count()
+}
+
+/// An announcement of silence that names the present channel, and an unprotected Deauthentication behind
+/// it, both forged: the station cannot ask its access point, so no time runs in which that does not
+/// answer. It asks as the silence is over, once for however many of them, and the link stands.
+#[test]
+fn a_forged_silence_and_a_forged_farewell_end_no_protected_link() {
+    installed(|mint| {
+        let (mut world, _, _) = protected(mint);
+        world.receive(at(100), &saying(&announcement(1, 6, 30)));
+        let end = at(100).saturating_add(Duration::from_micros(30 * 102_400));
+        let before = world.frames.len();
+        for now in [110, 500, 2_000] {
+            world.receive(at(now), &plain_disconnect(0xc0, 7));
+        }
+        while world.next() < end {
+            world.advance();
+        }
+        assert_eq!(asked(&world, before), 0);
+        assert!(world.station.is_connected());
+        world.run(end);
+        let heard = end.saturating_add(Duration::from_millis(100));
+        world.receive(heard, &beacon());
+        assert_eq!(asked(&world, before), 1);
+        assert!(world.station.is_connected());
+        // From its beginning on it has the time that it has else.
+        let begun = world.next();
+        let mut now = begun;
+        while world.station.is_connected() {
+            now = world.advance();
+        }
+        let since = now.saturating_duration_since(end);
+        assert!(since >= Duration::from_millis(1_024), "{since:?}");
+        assert!(since <= Duration::from_millis(1_124), "{since:?}");
+    });
+}
+
+/// A procedure that runs as a silence begins goes on from its end with the time that was left.
+#[test]
+fn a_query_that_runs_rests_with_the_station() {
+    installed(|mint| {
+        let (mut world, _, _) = protected(mint);
+        let before = world.frames.len();
+        world.receive(at(50), &plain_disconnect(0xc0, 7));
+        world.receive(at(150), &saying(&announcement(1, 6, 30)));
+        assert_eq!(asked(&world, before), 1);
+        let silence = Duration::from_micros(30 * 102_400);
+        let end = at(150).saturating_add(silence);
+        while world.next() < end {
+            world.advance();
+        }
+        assert_eq!(asked(&world, before), 1);
+        let mut now = end;
+        while world.station.is_connected() {
+            now = world.advance();
+            // The network is heard, and answers nothing.
+            world.receive(now, &beacon());
+        }
+        assert_eq!(now, at(50 + 1_024).saturating_add(silence));
+        assert_eq!(asked(&world, before), 6);
+    });
+}
+
+/// An answer to a Request that went before the silence ends the procedure in it.
+#[test]
+fn an_answer_in_a_silence_ends_the_query() {
+    installed(|mint| {
+        let (mut world, _, _) = protected(mint);
+        world.receive(at(50), &plain_disconnect(0xc0, 7));
+        let request = world.frames.last().unwrap().clone();
+        world.receive(at(60), &saying(&announcement(1, 6, 3)));
+        let answer = super::management::opened(0xd0, 11, &[8, 1, request[34], request[35]]);
+        world.receive_verified(at(70), &answer);
+        let before = world.frames.len();
+        world.run(at(3_000));
+        world.receive(at(3_100), &beacon());
+        assert_eq!(asked(&world, before), 0);
+        assert!(world.station.is_connected());
+    });
+}
+
+/// An Action frame of the access point's to everybody, with this body.
+fn action(body: &[u8]) -> Vec<u8> {
+    let mut frame = std::vec![0_u8; 24];
+    frame[0] = 0xd0;
+    frame[4..10].fill(0xff);
+    frame[10..16].copy_from_slice(&BSSID);
+    frame[16..22].copy_from_slice(&BSSID);
+    frame.extend_from_slice(body);
+    frame
+}
+
+/// The access point announces its switch in an Action frame too, by the interval of its beacons. Where
+/// the link protects its management frames one that has to be protected and is not says nothing; a Public
+/// one never is, and is as good as a beacon. A protected one is never taken in the open.
+#[test]
+fn a_switch_is_read_from_the_action_frames_too() {
+    let plain = action(&[0, 4, 37, 3, 0, 1, 1]);
+    let public = action(&[4, 4, 0, 81, 1, 1]);
+    let dual = action(&[9, 4, 0, 81, 1, 1]);
+    let (sealed, sealed_dual) = (wire(GROUP_SWITCH), wire(GROUP_EXTENDED_SWITCH));
+    let mut forged = sealed.clone();
+    *forged.last_mut().unwrap() ^= 1;
+    for (frame, open, robust) in [
+        (&plain, true, false),
+        (&public, true, true),
+        (&dual, false, false),
+        (&sealed, true, true),
+        (&sealed_dual, false, true),
+        (&forged, true, false),
+    ] {
+        for (protects, taken) in [(false, open), (true, robust)] {
+            installed(|mint| {
+                let mut world = if protects {
+                    protected(mint).0
+                } else {
+                    connected_world(mint)
+                };
+                world.receive(at(110), frame);
+                world.run(at(110).saturating_add(Duration::from_micros(102_400)));
+                let goes = if taken {
+                    std::vec![Seen::Retune(1)]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(retuned(&mut world), goes, "{frame:x?} {protects}");
+            });
+        }
+    }
 }
 
 /// An announcement that says nothing sound is none.
