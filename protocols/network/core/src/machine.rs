@@ -4,7 +4,7 @@
 //! RFC 2131 for DHCP (`dhcp`); RFC 792 for ICMP echo (`echo`).
 
 use core::marker::PhantomData;
-use oer_protocols_ieee802_wire::{EtherType, Eui48};
+use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::IpProtocol;
 
@@ -1222,7 +1222,7 @@ struct Admitted {
 #[derive(Clone, Copy, Debug)]
 struct Reply {
     serial: Serial,
-    hardware: Eui48,
+    hardware: IndividualAddress,
     address: Ipv4Address,
 }
 
@@ -1749,7 +1749,7 @@ impl<
     ) {
         let found = match hop {
             Some(hop) => match self.neighbors.find(now, hop) {
-                Some(found) => Some((found.holds(), found.hardware)),
+                Some(found) => Some((found.holds(), found.hardware.get())),
                 None => return,
             },
             None => None,
@@ -2196,7 +2196,12 @@ impl<
             self.input_arp(now, frame.payload, events);
             None
         } else if ether_type == EtherType::IPV4 {
-            self.input_ipv4(now, frame.source, frame.payload, pool, events)
+            // Its answers go to the station that sent it.
+            let Ok(from) = IndividualAddress::for_interface(frame.source) else {
+                report(events, || NetEvent::Malformed);
+                return None;
+            };
+            self.input_ipv4(now, from, frame.payload, pool, events)
         } else {
             None
         }
@@ -2210,6 +2215,13 @@ impl<
                 report(events, || NetEvent::Malformed);
                 return;
             }
+        };
+        // A neighbor is one station. Of a sender that says a group's address nothing is learned,
+        // nothing is answered, and no lease hears it: what is sent to its address would go to
+        // every member of the group (RFC 1812, 3.3.2, asks it of a router).
+        let Ok(sender) = IndividualAddress::for_interface(packet.sender_hardware) else {
+            report(events, || NetEvent::Malformed);
+            return;
         };
         let for_us = self
             .address
@@ -2225,25 +2237,20 @@ impl<
         if packet.sender_protocol != Ipv4Address::UNSPECIFIED
             && self
                 .neighbors
-                .learn(now, packet.sender_protocol, packet.sender_hardware, target)
+                .learn(now, packet.sender_protocol, sender, target)
                 == Learned::Neighbor
         {
             self.neighbors_moved();
         }
         if let Some(server) = self.address.server_mut()
-            && let Err(event) = server.heard(
-                now,
-                packet.sender_protocol,
-                packet.sender_hardware,
-                &mut self.serial,
-            )
+            && let Err(event) = server.heard(now, packet.sender_protocol, sender, &mut self.serial)
         {
             report(events, || NetEvent::Leasing(event));
         }
         if for_us && packet.operation == Operation::Request {
             let reply = Reply {
                 serial: self.next_serial(),
-                hardware: packet.sender_hardware,
+                hardware: sender,
                 address: packet.sender_protocol,
             };
             if self.replies.push(reply).is_err() {
@@ -2255,7 +2262,7 @@ impl<
     fn input_ipv4<'f, const BLOCKS: usize>(
         &mut self,
         now: Instant,
-        from: Eui48,
+        from: IndividualAddress,
         payload: &'f [u8],
         pool: &mut Pool<'m, B, SIZE, BLOCKS>,
         events: &mut impl EventSink<NetEvent>,
@@ -2831,7 +2838,9 @@ impl<
         // wait for nobody who sleeps.
         let patience = |hop: Option<Ipv4Address>| {
             let known = hop.and_then(|hop| neighbors.find(now, hop));
-            known.map_or(age, |found| age.saturating_add(sleeps(found.hardware)))
+            known.map_or(age, |found| {
+                age.saturating_add(sleeps(found.hardware.get()))
+            })
         };
         let mut ended = Protection::NoneHeld;
         for socket in &mut self.sockets {
@@ -2978,7 +2987,7 @@ impl<
             ready: Ready {
                 class: Class::Control,
                 length: ARP_FRAME,
-                peer: reply.hardware,
+                peer: reply.hardware.get(),
                 flow: None,
                 dscp: BEST_EFFORT,
             },
@@ -3047,7 +3056,7 @@ impl<
             });
         let echoes = self.echoes.iter().filter_map(move |owed| {
             let found = self.neighbors.find(now, owed.hop)?;
-            let peer = found.hardware;
+            let peer = found.hardware.get();
             Some(Demand {
                 ready: Ready {
                     class: Class::Control,
@@ -3086,7 +3095,7 @@ impl<
             Destination::Broadcast => Some(Eui48::BROADCAST),
             Destination::Server(server) => {
                 let hop = self.address.ipv4()?.next_hop(server)?;
-                self.neighbors.hardware(now, hop)
+                Some(self.neighbors.hardware(now, hop)?.get())
             }
         }
     }
@@ -3115,7 +3124,7 @@ impl<
             }
             (Some(hop), _) => {
                 let found = self.neighbors.find(now, hop)?;
-                Some((found.holds(), found.hardware))
+                Some((found.holds(), found.hardware.get()))
             }
         };
         let peer = found.map_or(Eui48::BROADCAST, |(_, peer)| peer);
@@ -3159,7 +3168,7 @@ impl<
             ready: Ready {
                 class,
                 length: IP_HEADERS.saturating_add(due.length),
-                peer: found.hardware,
+                peer: found.hardware.get(),
                 flow,
                 dscp: due.dscp,
             },
@@ -3225,8 +3234,8 @@ impl<
                 let reply = self.replies.iter().find(|reply| reply.serial == serial)?;
                 self.arp_frame(
                     Operation::Reply,
-                    reply.hardware,
-                    reply.hardware,
+                    reply.hardware.get(),
+                    reply.hardware.get(),
                     reply.address,
                 )
             }
@@ -3466,7 +3475,7 @@ impl<
         match found {
             // What was found holds: it found `peer`.
             Some(found) if self.neighbors.holds_still(found, now) => Some(peer),
-            _ => self.neighbors.hardware(now, hop),
+            _ => Some(self.neighbors.hardware(now, hop)?.get()),
         }
     }
 
@@ -4185,7 +4194,7 @@ impl<
                         self.at = DemandAt::Replies(index.saturating_add(1));
                         return Some(control(
                             ARP_FRAME,
-                            reply.hardware,
+                            reply.hardware.get(),
                             Work::Reply {
                                 serial: reply.serial,
                             },
@@ -4246,7 +4255,7 @@ impl<
                         if let Some(found) = core.neighbors.find(self.now, owed.hop) {
                             return Some(control(
                                 IP_HEADERS.saturating_add(owed.block.octets().len()),
-                                found.hardware,
+                                found.hardware.get(),
                                 Work::Echo {
                                     serial: owed.serial,
                                     found: found.holds(),
@@ -4261,7 +4270,7 @@ impl<
                         self.at = DemandAt::Answers(nth.saturating_add(1));
                         return Some(control(
                             IP_HEADERS.saturating_add(length),
-                            peer,
+                            peer.get(),
                             Work::Segment { which, found: None },
                         ));
                     }

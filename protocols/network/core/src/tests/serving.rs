@@ -10,6 +10,7 @@ use crate::{
     ServingMtu, Terms, TermsRefused,
 };
 use oer_portable_values_wire::Writer;
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::dhcp::{
     self as wire, DhcpError, DhcpMessage, ElapsedSeconds, Fixed, Flags, HardwareType, MessageType,
     Op, OptionCode,
@@ -207,13 +208,12 @@ impl Ask {
     }
 
     fn frame(&self) -> Vec<u8> {
-        super::dhcp::udp_from(
-            self.hardware.2,
-            self.ciaddr,
-            self.to,
-            (68, 67),
-            &self.message(),
-        )
+        // A frame comes from a station, whatever the message in it says.
+        let from = match IndividualAddress::for_interface(Eui48::new(self.hardware.2)) {
+            Ok(station) => station.get().octets(),
+            Err(_) => CLIENT,
+        };
+        super::dhcp::udp_from(from, self.ciaddr, self.to, (68, 67), &self.message())
     }
 }
 

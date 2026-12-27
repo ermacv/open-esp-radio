@@ -1,7 +1,7 @@
 extern crate std;
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
 use oer_protocols_network_wire::tcp::{Control, Header, SequenceNumber, SynOptions, WindowField};
@@ -86,7 +86,7 @@ fn a_search_for_a_port_passes_over_every_pair_that_is_taken() {
             serial: Serials::new().next(),
             listener: Serials::new().next(),
             pair: third,
-            station: Eui48::ZERO,
+            station: IndividualAddress::new(Eui48::ZERO).unwrap(),
             opening: Opening::answering(
                 now,
                 SequenceNumber::new(0),
