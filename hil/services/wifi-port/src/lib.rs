@@ -64,6 +64,8 @@ oer_protocols_host_link_wire::messages! {
     topic Renewed = "port/renewed";
     endpoint Leave = "port/leave" => Left;
     topic Left = "port/left";
+    endpoint EndInterface = "port/end-interface" => InterfaceEnded;
+    topic InterfaceEnded = "port/interface-ended";
     endpoint MoveUnder = "port/move-under" => MovedUnder;
     topic MovedUnder = "port/moved-under";
     endpoint Send = "port/send" => Sent;
@@ -357,6 +359,47 @@ pub enum Category {
     Video,
     /// Voice.
     Voice,
+}
+
+/// One of a radio's interfaces.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Interface {
+    /// Its station.
+    Station,
+    /// Its access point.
+    AccessPoint,
+}
+
+/// End one interface whole while the radio goes on, by its controller's command: every link of it with
+/// its keys, its receive rule, and an access point's BSS with its clock. Meanwhile the board sends
+/// `frames` frames to `beside`, a peer of the other interface: half of them, rounded down, settle
+/// before the command, and the rest behind it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct EndInterface {
+    /// The interface.
+    pub of: Interface,
+    /// The number of the other interface's peer.
+    pub beside: u8,
+    /// The number of the first frame.
+    pub first: u16,
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
+/// What became of an [`EndInterface`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum InterfaceEnded {
+    /// The interface is empty, and every frame to the other's peer settled.
+    Ended {
+        /// The chains of those frames.
+        settled: Settled,
+        /// From the command to its end, in microseconds.
+        micros: u32,
+    },
+    /// The interface did not end within the bound, or not every frame settled.
+    Hung,
+    /// Nothing was ended.
+    Refused(Refusal),
 }
 
 /// Send `frames` frames to peer `to`, numbered from `first`.
@@ -862,6 +905,7 @@ oer_protocols_host_link_device::service! {
         Agree(Agree) => command agree,
         Renew(Renew) => command renew,
         Leave(Leave) => command leave,
+        EndInterface(EndInterface) => command end_interface,
         MoveUnder(MoveUnder) => command move_under,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
