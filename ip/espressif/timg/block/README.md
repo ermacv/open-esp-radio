@@ -44,8 +44,8 @@ words, so no operation refuses. That the counter counts microseconds is the chip
 
 What the stand showed of it is in `../facts/sources.toml`: a start behind an alarm that came keeps the
 event (`HW23_S31_TIMG0_RELOAD_20261027`), an alarm at a count that the counter equals or has passed
-stays quiet while the counter stands and comes as it runs (`HW23_S31_TIMG0_COMPARATOR_20261027`), and the handler's clear works with the lane enabled or not
-(`HW7_S31_TIMG0_20261026`). None of them bounds the time from the target to the handler.
+stays quiet while the counter stands and comes as it runs (`HW23_S31_TIMG0_COMPARATOR_20261027`), and
+the handler's clear works with the lane enabled or not (`HW7_S31_TIMG0_20261026`). None of them bounds the time from the target to the handler.
 
 ## A timer's configuration word
 
