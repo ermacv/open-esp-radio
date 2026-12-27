@@ -1,4 +1,8 @@
 use super::*;
+use oer_portable_values_bounded::bits::U8;
+
+/// The code of 16 us, both of a Nominal Packet Padding and of a Trigger frame's MAC padding.
+const PADDING_16_US: U8<2> = U8::constant::<2>();
 
 #[test]
 fn parses_single_stream_mcs9_capability_without_optional_tails() {
@@ -422,7 +426,7 @@ fn an_advertised_capability_reads_back_through_the_parser() {
     let phy = HePhyCapabilities::from_bytes([0; 11])
         .with_ldpc_coding_in_payload(true)
         .with_stbc_receive_under_80_mhz(true)
-        .with_nominal_padding(HePhyCapabilities::NOMINAL_PADDING_16_US);
+        .with_nominal_padding(PADDING_16_US);
     let element = he_capability_ie(
         HeLocalCapabilities {
             mac: HeMacCapabilities::from_bytes([0; 6]),
@@ -509,7 +513,7 @@ fn the_element_has_no_ppe_thresholds_and_a_20_mhz_only_width_set() {
 fn the_mac_capabilities_land_in_their_octets() {
     let mac = HeMacCapabilities::from_bytes([0; 6])
         .with_htc_he(true)
-        .with_trigger_frame_mac_padding(HeMacCapabilities::TRIGGER_FRAME_MAC_PADDING_16_US)
+        .with_trigger_frame_mac_padding(PADDING_16_US)
         .with_ht_and_vht_trigger_frame_rx(true);
     let element = he_capability_ie(
         mcs9_local(mac, HePhyCapabilities::from_bytes([0; 11])),
@@ -533,7 +537,7 @@ fn the_named_fields_reproduce_the_vendor_s31_station_element() {
     let mac = HeMacCapabilities::from_bytes([0; 6])
         .with_htc_he(true)
         .with_twt_requester(true)
-        .with_trigger_frame_mac_padding(HeMacCapabilities::TRIGGER_FRAME_MAC_PADDING_16_US)
+        .with_trigger_frame_mac_padding(PADDING_16_US)
         .with_multi_tid_aggregation_rx(oer_portable_values_bounded::bits::U8::constant::<1>())
         .with_trs(true)
         .with_bsr(true)
@@ -567,7 +571,7 @@ fn the_named_fields_reproduce_the_vendor_s31_station_element() {
         .with_triggered_cqi_feedback(true)
         .with_he_ppdu_20_mhz_in_40_mhz_2g(true)
         .with_non_triggered_cqi_feedback(true)
-        .with_nominal_padding(HePhyCapabilities::NOMINAL_PADDING_16_US)
+        .with_nominal_padding(PADDING_16_US)
         .with_mu_ppdu_more_than_one_ru_maximum_ltf(true);
     assert_eq!(
         he_capability_ie(mcs9_local(mac, phy), HeChannelWidthSet::MHZ20),
@@ -585,7 +589,7 @@ fn the_named_fields_reproduce_the_archive_station_element() {
     // without TWT Requester, beamformee feedback and CQI.
     let mac = HeMacCapabilities::from_bytes([0; 6])
         .with_htc_he(true)
-        .with_trigger_frame_mac_padding(HeMacCapabilities::TRIGGER_FRAME_MAC_PADDING_16_US)
+        .with_trigger_frame_mac_padding(PADDING_16_US)
         .with_multi_tid_aggregation_rx(oer_portable_values_bounded::bits::U8::constant::<1>())
         .with_trs(true)
         .with_bsr(true)
@@ -609,7 +613,7 @@ fn the_named_fields_reproduce_the_archive_station_element() {
         .with_dcm_receive(3)
         .unwrap()
         .with_he_ppdu_20_mhz_in_40_mhz_2g(true)
-        .with_nominal_padding(HePhyCapabilities::NOMINAL_PADDING_16_US)
+        .with_nominal_padding(PADDING_16_US)
         .with_mu_ppdu_more_than_one_ru_maximum_ltf(true);
     let element = he_capability_ie(mcs9_local(mac, phy), HeChannelWidthSet::MHZ20);
     assert_eq!(
