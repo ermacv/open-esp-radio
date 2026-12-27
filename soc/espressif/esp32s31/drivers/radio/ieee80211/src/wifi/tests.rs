@@ -1,6 +1,7 @@
 //! The port whole, over the journal of register accesses: the conformance suite's cases of what it
-//! writes, reads and answers. The MAC's queues are the HAL's model, the ring is a script of what
-//! landed, and the radio's session ([`session`]) answers the port's questions over a modelled MAC.
+//! writes, reads and answers. The MAC's queues and its receive walker are models over that
+//! journal: the walker writes what lands into the buffers of the port's own ring, by its descriptors.
+//! The radio's session ([`session`]) answers the port's questions over a modelled MAC.
 
 extern crate std;
 
@@ -15,16 +16,17 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_wire::he::BssColor;
 use std::boxed::Box;
-use std::collections::VecDeque;
 use std::rc::Rc;
 use std::vec::Vec;
 
-use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
+use oer_ip_espressif_wifi_mac_block::receive::{RxRingParts, RxTable, WalkerEdge};
 use oer_ip_espressif_wifi_mac_block::{TxPowerEntry, TxPowerIndex, TxPowerPair};
 use oer_ip_espressif_wifi_mac_model::transmit::QueueIs;
-use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
+use oer_ip_espressif_wifi_mac_model::walker::RingMemory;
+use oer_ip_espressif_wifi_mac_model::{Air, Fate};
 use oer_portable_machine_model::{Direction, Region};
-use oer_portable_memory_dma::arena::{ArenaPlace, Handle};
+use oer_portable_memory_dma::arena::ArenaPlace;
+use oer_portable_memory_dma::{DmaWindow as _, placed::SharedPlaced};
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
 use oer_portable_memory_placement::OfOneTest;
 use oer_portable_time_model::VirtualClock;
@@ -51,21 +53,21 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
     MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacDelayEntropy,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    Down, Ends, Served as KeptServed, Stop,
-};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
 
 use super::*;
-use crate::mac_hand_over;
+use crate::{OwnRing, PortEnds, RingRest, mac_hand_over};
 use asks::Asks;
-use oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix;
+use oer_soc_espressif_esp32s31_hal::layouts::{
+    WifiRxControlPrefix, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl,
+};
 use session::{Log, Mac, Model, OfNow, Session};
 
 pub(crate) mod asks;
 mod session;
 mod whose;
-use crate::received::HEADER;
+use crate::received::{HEADER, tests::LATE};
 use crate::server::TaskServer;
 use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
@@ -73,9 +75,13 @@ use crate::transmit::tests::{BYTES as TX_BYTES, KEY, RATE};
 use suite::transmit::Record;
 
 const SIZE: usize = 192;
-/// The ring takes what the longest case lands before a round.
-const RING: usize = 6;
+/// The ring takes what the longest case lands before a round, six addressed frames: its tail takes
+/// none and one descriptor is held.
+const RING: usize = 8;
 const STAGING: usize = 3;
+/// Where the MAC finds the arena, and the ring's descriptors.
+const ARENA_AT: u32 = DmaWindow::RANGE.start + 0x1000;
+const TABLE_AT: u32 = ARENA_AT + 0x1_0000;
 /// The ring's buffers, one a staging place and one in reserve, and the transmit side's.
 const COUNT: usize = RING + STAGING + 1 + FRAMES;
 const PLACE: usize = COUNT * SIZE;
@@ -207,25 +213,16 @@ impl Drop for TestOpen {
     }
 }
 
-/// What the hardware of a receive does, as the tests tell it.
-#[derive(Default)]
-struct Landing {
-    /// What landed and is not served, with the header that the MAC wrote before it.
-    frames: VecDeque<(Vec<u8>, [u8; HEADER])>,
-    /// The headers of the units that were served and are not staged, in their order.
-    headers: VecDeque<[u8; HEADER]>,
-    anomaly: bool,
-    services: u32,
+/// The ring as the port has it, over the MAC of these tests, whose registers are a run's own.
+struct SuiteRing<H: Dma> {
+    ring: OwnRing<H::Brand, PLACE, RING, Mac, OfNow>,
+    session: Rc<Session>,
 }
 
-/// The ring, of buffers of its own and what landed.
-struct TestRing<H: Dma> {
-    arena: Arena<H::Brand, PLACE>,
-    buffers: VecDeque<Handle<H::Brand>>,
-    landing: Rc<RefCell<Landing>>,
+/// It at rest.
+struct SuiteRest<H: Dma> {
+    ring: RingRest<H::Brand, PLACE, RING, Mac, OfNow>,
     session: Rc<Session>,
-    /// Of the MAC that was lent last.
-    walker: WifiRxDmaRegisters<Mac>,
 }
 
 /// The header of a frame of `octets`, open, as the MAC writes it.
@@ -256,106 +253,66 @@ fn opened(octets: usize, began: Reading<MacTime>) -> [u8; HEADER] {
         .expect("a header has its PPDU's time")
 }
 
-impl<H: Dma> KeeperRing for TestRing<H> {
+impl<H: Dma> KeeperRing for SuiteRing<H> {
     type Enabled = crate::ring::Enabled<Mac>;
     type Edge = WalkerEdge<<Mac as MacPlacement>::Mac>;
     type Spares = HandleSet<H::Brand>;
-    type Control = u32;
+    type Control = WifiRxDmaDescriptorControl;
     const DESCRIPTORS: usize = RING;
 
-    fn stop(&mut self, _: Self::Enabled) -> Self::Edge {
-        WalkerEdge::of_modelled_ring(&mut self.walker)
+    fn stop(&mut self, enabled: Self::Enabled) -> Self::Edge {
+        self.ring.stop(enabled)
     }
 
     fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut Ends<'static, 'static, HandleSet<H::Brand>, L, LONGEST, DOWN, PLACES>,
-    ) -> crate::Service<u32> {
-        let mut landing = self.landing.borrow_mut();
-        landing.services += 1;
-        let mut rebound = 0;
-        let mut end = Ok(());
-        let stop = loop {
-            if landing.anomaly {
-                end = Err(Anomaly::Length { word: 0xbad });
-                break Stop::Walked;
-            }
-            if landing.frames.is_empty() {
-                break Stop::Walked;
-            }
-            let Ok(permit) = ends.down.try_reserve() else {
-                break Stop::DownFull;
-            };
-            let Some(spare) = ends.spares.pick() else {
-                break Stop::NoSpare;
-            };
-            let (frame, header) = landing.frames.pop_front().unwrap();
-            let mut buffer = self
-                .buffers
-                .pop_front()
-                .expect("the ring is full of buffers");
-            self.buffers.push_back(spare);
-            self.arena.bytes_mut(&mut buffer)[..frame.len()].copy_from_slice(&frame);
-            landing.headers.push_back(header);
-            let len = FrameBytes::new(frame.len().next_multiple_of(4));
-            permit.send(Down::Rebound { buffer, len });
-            rebound += 1;
-        };
-        crate::Service {
-            served: KeptServed {
-                rebound,
-                joined: 0,
-                longer: 0,
-                stop,
-            },
-            end,
-        }
+    ) -> crate::Service<WifiRxDmaDescriptorControl> {
+        let services = &self.session.services;
+        services.set(services.get() + 1);
+        self.ring.serve(ends)
     }
 }
 
-/// It lies as it is while it is not published.
-impl<H: Dma> PublishedRing for TestRing<H> {
+impl<H: Dma> PublishedRing for SuiteRing<H> {
     type Mac = Mac;
-    type Rest = Self;
+    type Rest = SuiteRest<H>;
 
-    fn walker(rest: &mut Self) -> &mut WifiRxDmaRegisters<Mac> {
-        rest.walker = rest.session.walker();
-        &mut rest.walker
+    fn walker(rest: &mut SuiteRest<H>) -> &mut WifiRxDmaRegisters<Mac> {
+        rest.ring.parts.walker = rest.session.walker();
+        &mut rest.ring.parts.walker
     }
     fn publish<const LONGEST: usize, Q>(
-        rest: Self,
-        _: &mut OpenMac<Mac, Q>,
+        rest: SuiteRest<H>,
+        mac: &mut OpenMac<Mac, Q>,
     ) -> (Self, crate::ring::Enabled<Mac>) {
-        (rest, crate::ring::Enabled::<Mac>::of_modelled_ring())
+        let SuiteRest { ring, session } = rest;
+        let (ring, enabled) = OwnRing::publish::<LONGEST, Q>(ring, mac);
+        (Self { ring, session }, enabled)
     }
-    fn release(self, _: &ResetMac<Mac>) -> Self {
-        let mut landing = self.landing.borrow_mut();
-        landing.frames.clear();
-        landing.headers.clear();
-        landing.anomaly = false;
-        drop(landing);
-        self
+    fn release(self, mac: &ResetMac<Mac>) -> SuiteRest<H> {
+        let Self { ring, session } = self;
+        let ring = ring.release(mac);
+        SuiteRest { ring, session }
     }
 }
 
-type Server<H> = TaskServer<TestRing<H>, LONG>;
+type Server<H> = TaskServer<SuiteRing<H>, LONG>;
 type Side<H> = RxSide<'static, H, Server<H>, PLACE, LONG, DOWN, 1, STAGING>;
 type At<H> = <Side<H> as ReceiveSide>::Resting;
 
-/// The receive side, whose headers are told by the ring and not read below a buffer's floor, where
-/// the hardware alone writes.
-struct Told<H: Dma> {
+/// The receive side, whose server may end late.
+struct Lingering<H: Dma> {
     side: Side<H>,
-    landing: Rc<RefCell<Landing>>,
     /// Whether a stopped server's end is waited for.
     lingers: Rc<Cell<bool>>,
 }
 
 /// The end of a server that lingers.
-type Lingers<H> = RefCell<Option<Ended<At<H>, TestRing<H>>>>;
+type Lingers<H> = RefCell<Option<Ended<At<H>, SuiteRing<H>>>>;
 
-impl<H: Dma> ReceiveSide for Told<H> {
-    type Ring = TestRing<H>;
+impl<H: Dma> ReceiveSide for Lingering<H> {
+    type Ring = SuiteRing<H>;
     type Hart = ();
     type Resting = At<H>;
     type Serving = <Side<H> as ReceiveSide>::Serving;
@@ -367,15 +324,15 @@ impl<H: Dma> ReceiveSide for Told<H> {
 
     fn publish<Q>(
         &self,
-        rest: TestRing<H>,
+        rest: SuiteRest<H>,
         mac: &mut OpenMac<Mac, Q>,
-    ) -> (TestRing<H>, crate::ring::Enabled<Mac>) {
+    ) -> (SuiteRing<H>, crate::ring::Enabled<Mac>) {
         self.side.publish(rest, mac)
     }
     fn start(
         &mut self,
         at: At<H>,
-        ring: (TestRing<H>, crate::ring::Enabled<Mac>),
+        ring: (SuiteRing<H>, crate::ring::Enabled<Mac>),
         hart: &(),
     ) -> Self::Serving {
         self.side.start(at, ring, hart)
@@ -384,7 +341,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
         &mut self,
         served: Self::Serving,
         hart: &(),
-    ) -> Ending<Ended<At<H>, TestRing<H>>, Lingers<H>> {
+    ) -> Ending<Ended<At<H>, SuiteRing<H>>, Lingers<H>> {
         match self.side.stop(served, hart) {
             Ending::Ended(ended) if self.lingers.get() => Ending::Waits(RefCell::new(Some(ended))),
             Ending::Ended(ended) => Ending::Ended(ended),
@@ -396,7 +353,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
         stops: &Lingers<H>,
         (): &(),
         _: &mut Context<'_>,
-    ) -> Poll<Ended<At<H>, TestRing<H>>> {
+    ) -> Poll<Ended<At<H>, SuiteRing<H>>> {
         match self.lingers.get() {
             true => Poll::Pending,
             false => stops.take().map_or(Poll::Pending, Poll::Ready),
@@ -423,13 +380,7 @@ impl<H: Dma> ReceiveSide for Told<H> {
         reception: &impl Reception,
         hart: &(),
     ) -> (StagedPlaces, Emptied) {
-        let landing = &self.landing;
-        self.side.service_by(served, hart, |arena, staging, ends| {
-            staging.stage_by(arena, ends, reception, |_| {
-                let mut landing = landing.borrow_mut();
-                landing.headers.pop_front().expect("a unit has a header")
-            })
-        })
+        self.side.service(served, reception, hart)
     }
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
         self.side.take(place)
@@ -452,15 +403,16 @@ impl<H: Dma> ReceiveSide for Told<H> {
 }
 
 type Transmit<'p, B> = TxSide<'p, Queue, Record, B, PLACE, FRAMES, TX_BYTES, 4>;
-type TestParts<H, L> = PortParts<Types<L>, Told<H>>;
-type TestPort<'p, 'id, H, L> = Port<'p, 'id, Types<L>, Transmit<'p, <H as Home>::Brand>, Told<H>>;
+type TestParts<H, L> = PortParts<Types<L>, Lingering<H>>;
+type TestPort<'p, 'id, H, L> =
+    Port<'p, 'id, Types<L>, Transmit<'p, <H as Home>::Brand>, Lingering<H>>;
 
 /// The home of an arena in the MAC's window.
 trait Dma: Home<Brand: Brand<Window = DmaWindow>> {}
 impl<H: Home<Brand: Brand<Window = DmaWindow>>> Dma for H {}
 
 /// The place of what each queue carries.
-type Air = TxAir<Chain<Queue>>;
+type OnAir = TxAir<Chain<Queue>>;
 
 /// What outlives an installation: the port's parts, the buffers' side of its transmit path, and the
 /// hardware under them.
@@ -471,7 +423,6 @@ struct Bench<H: Dma, L: Layout + 'static> {
     session: Rc<Session>,
     lines: LineStores,
     lingers: Rc<Cell<bool>>,
-    landing: Rc<RefCell<Landing>>,
     clock: &'static VirtualClock,
 }
 
@@ -482,12 +433,13 @@ struct Stand<'p, 'id, H: Dma, L: Layout> {
     /// What was done to the handler's line, over every run.
     lines: LineStores,
     lingers: Rc<Cell<bool>>,
-    landing: Rc<RefCell<Landing>>,
     clock: &'static VirtualClock,
     /// What may go wrong now.
     wrongs: Vec<Wrong>,
     /// The MAC's time.
     time: Reading<MacTime>,
+    /// How many frames arrived.
+    landed: u8,
     /// The frame that runs, and when it began.
     runs: Option<(Vec<u8>, Reading<MacTime>)>,
     /// Whether the air keeps its chains.
@@ -504,8 +456,10 @@ where
 {
     /// The parts of a stopped radio.
     fn new() -> Self {
-        let (arena, mut fresh) = Arena::claim(<H::Brand as Brand>::Right::right());
-        let buffers = fresh.by_ref().take(RING).collect();
+        let (arena, mut fresh) = Arena::claim_at(<H::Brand as Brand>::Right::right(), ARENA_AT);
+        let buffers: Vec<_> = fresh.by_ref().take(RING).collect();
+        let table = Box::leak(Box::new([const { WifiRxDmaDescriptor::zeroed() }; RING]));
+        let (table, descriptors) = SharedPlaced::host_beside(table, TABLE_AT);
         let spares: &'static HandleSet<H::Brand> = Box::leak(Box::default());
         fresh
             .by_ref()
@@ -517,16 +471,30 @@ where
         let (down_tx, down) = Box::leak(Box::new(AffineSpscQueue::new())).split();
         let long: &'static mut [u8; LONG] = Box::leak(Box::new([0; LONG]));
         let places = Box::leak(Box::new(Lending::new())).of([long]);
-        let landing = Rc::<RefCell<Landing>>::default();
-        let (session, link) = Session::new();
+        let (session, link) = Session::new(Rc::new(RingMemory {
+            descriptors,
+            at: TABLE_AT,
+            device: arena.device(),
+        }));
         let (lines, lingers) = (LineStores::default(), Rc::<Cell<bool>>::default());
         let clock: &'static VirtualClock = Box::leak(Box::default());
         let rest = RestParts {
-            ring: TestRing {
-                arena,
-                buffers,
-                landing: Rc::clone(&landing),
-                walker: session.walker(),
+            ring: SuiteRest {
+                ring: RingRest {
+                    parts: Occupied::fill(
+                        Box::leak(Box::new(MaybeUninit::uninit())),
+                        RxRingParts {
+                            table: RxTable::new(table),
+                            walker: session.walker(),
+                            arena,
+                            ring: buffers
+                                .try_into()
+                                .unwrap_or_else(|_| panic!("a buffer a descriptor")),
+                        },
+                    ),
+                    place: Box::leak(Box::new(MaybeUninit::uninit())),
+                    cycles: session.counter(),
+                },
                 session: Rc::clone(&session),
             },
             at: Ends {
@@ -566,9 +534,8 @@ where
             parts: PortParts::build(
                 Box::leak(Box::new(MaybeUninit::uninit())),
                 (
-                    Told {
+                    Lingering {
                         side,
-                        landing: Rc::clone(&landing),
                         lingers: Rc::clone(&lingers),
                     },
                     rest,
@@ -583,7 +550,6 @@ where
             session,
             lines,
             lingers,
-            landing,
             clock,
         }
     }
@@ -591,7 +557,11 @@ where
 
 impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
     /// The port of the installation of `key` over `bench`.
-    fn over(key: PortKey<'id>, bench: &'p mut Bench<H, L>, air: &'p mut MaybeUninit<Air>) -> Self {
+    fn over(
+        key: PortKey<'id>,
+        bench: &'p mut Bench<H, L>,
+        air: &'p mut MaybeUninit<OnAir>,
+    ) -> Self {
         let Bench {
             parts,
             book,
@@ -599,7 +569,6 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             session,
             lines,
             lingers,
-            landing,
             clock,
         } = bench;
         let tx = TxSide {
@@ -612,11 +581,11 @@ impl<'p, 'id, H: Dma, L: Layout + 'static> Stand<'p, 'id, H, L> {
             session: Rc::clone(session),
             lines: Rc::clone(lines),
             lingers: Rc::clone(lingers),
-            landing: Rc::clone(landing),
             clock,
             wrongs: [Wrong::Walk, Wrong::Fatal, Wrong::Phy].to_vec(),
             // Some events before its turn.
             time: Reading::new(u32::MAX - 4),
+            landed: 0,
             runs: None,
             holds: Holds::Nothing,
             on: Vec::new(),
@@ -678,6 +647,29 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         if open {
             asks::rises(seen.set());
         }
+    }
+
+    /// What the MAC writes of a frame of `bytes`: `header`, then the frame, up to a whole word.
+    fn unit(&mut self, bytes: &[u8], mut header: [u8; HEADER]) -> Vec<u8> {
+        self.landed = self.landed.wrapping_add(1);
+        // Others in each: nobody reads them.
+        header[LATE].fill(self.landed);
+        let mut unit = [&header[..], bytes].concat();
+        unit.resize(unit.len().next_multiple_of(4), 0);
+        unit
+    }
+
+    /// A frame of `bytes` arrives, addressed to an interface, and the MAC tells it if it stored it.
+    fn arrives(&mut self, bytes: &[u8], header: [u8; HEADER]) {
+        let unit = self.unit(bytes, header);
+        if self.session.receiver().air(&unit, Air::Addressed) == Fate::Stored {
+            self.rises(MacInterruptSeen::RxSuccess);
+        }
+        assert_eq!(
+            self.session.receiver().refused(),
+            [],
+            "the ring lends what it links"
+        );
     }
 
     /// The MAC's counter goes on by a tick: where it stands now.
@@ -794,14 +786,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         channel()
     }
     fn land(&mut self, bytes: &[u8]) {
-        let mut landing = self.landing.borrow_mut();
-        if landing.frames.len() < RING {
-            landing
-                .frames
-                .push_back((bytes.to_vec(), header(bytes.len())));
-        }
-        drop(landing);
-        self.rises(MacInterruptSeen::RxSuccess);
+        self.arrives(bytes, header(bytes.len()));
     }
     fn land_sealed(&mut self, bytes: &[u8]) {
         // The header that it is served with says that no MIC was checked.
@@ -816,8 +801,7 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
         // One that ran as the radio stopped lands in no ring.
         if self.port.parts.radio.run().is_some() {
             let header = opened(bytes.len(), began);
-            self.landing.borrow_mut().frames.push_back((bytes, header));
-            self.rises(MacInterruptSeen::RxSuccess);
+            self.arrives(&bytes, header);
         }
     }
     type Anomaly = Wrong;
@@ -827,7 +811,8 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn raise(&mut self, anomaly: Wrong) {
         match anomaly {
             Wrong::Walk => {
-                self.landing.borrow_mut().anomaly = true;
+                let unit = self.unit(&[0; 24], header(24));
+                self.session.receiver().air_with_a_wrong_length(&unit);
                 self.rises(MacInterruptSeen::RxSuccess);
             }
             Wrong::Fatal => self.rises(MacInterruptSeen::FatalAssertion),
@@ -978,7 +963,7 @@ fn at_once<R>(installation: impl Future<Output = R>) -> R {
 fn seated<'p, 'id, H: Dma, L: Layout + 'static>(
     mint: Mint<'id, PortPools<L>>,
     bench: &'p mut Bench<H, L>,
-    air: &'p mut MaybeUninit<Air>,
+    air: &'p mut MaybeUninit<OnAir>,
 ) -> (Stand<'p, 'id, H, L>, suite::Rights<'id, L>) {
     let install = mint.into_pools();
     let rights = suite::Rights {
@@ -1021,7 +1006,7 @@ macro_rules! home {
     ($home:ident, $block:literal) => {
             oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
-                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 18, size 192, floor 56,
+                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 20, size 192, floor 56,
                     placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
                     for oer_portable_memory_placement::Own<Series>;
             }
@@ -1236,7 +1221,7 @@ cases! {
         |stand, rights| suite::a_sealed_frame_is_not_said_to_be_verified(&mut stand, rights);
     a_round_services_the_ring_once: StationModel, "wifi_test_once",
         |stand, rights| suite::a_round_services_the_ring_once(
-            &mut stand, rights, STAGING, |stand| stand.landing.borrow().services);
+            &mut stand, rights, STAGING, |stand| stand.session.services.get());
     the_line_opens_last_and_closes_first: StationModel, "wifi_test_line",
         |stand, rights| {
             stand.keeps_registers();
@@ -1330,7 +1315,7 @@ cases! {
             assert!(matches!(started, Ok(StartPoll::Running(..))));
             stand.clock.advance(Duration::from_micros(1_234)).unwrap();
             let mut place = TsfPlace::new(rights.data.expect("the rights are home").tsf);
-            let (other, _) = Session::new();
+            let (other, _) = Session::new(Rc::new(session::Nowhere));
             let steps = other.log();
             let mut mac = other.access();
             for _ in 0..2 {
@@ -1503,7 +1488,7 @@ fn an_engine_runs_on_the_port() {
         'id,
         Types<StationModel>,
         TxSide<'p, TxList<PEERS>, Frame, <H as Home>::Brand, PLACE, FRAMES, TX_BYTES, QUEUES>,
-        Told<H>,
+        Lingering<H>,
     >;
     /// The receive window leaves a staging place free.
     type Engine<'r, 'p, 'id, H> = EngineOfStation<
@@ -1533,7 +1518,7 @@ fn an_engine_runs_on_the_port() {
     let _ = placed::<Nowhere>;
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
-        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 18, size 192, floor 56,
+        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 20, size 192, floor 56,
             placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine",
                 for oer_portable_memory_placement::Program;
     }

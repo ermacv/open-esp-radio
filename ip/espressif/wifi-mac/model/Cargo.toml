@@ -8,6 +8,10 @@ repository.workspace = true
 publish = false
 description = "The host models of Espressif's Wi-Fi MAC: its receive walker, which follows a list's links, and its transmit queues over a journal of register accesses"
 
+[features]
+# The receive walker over a ring's own memory, for the tests of a package that has the ring.
+test-support = ["oer-portable-memory-dma/test-support"]
+
 [dependencies]
 oer-ip-espressif-wifi-mac-block = { path = "../block" }
 oer-ip-espressif-wifi-mac-receive-order = { path = "../receive-order" }
@@ -16,6 +20,9 @@ oer-portable-memory-dma = { path = "../../../../portable/memory/dma" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+
+[dev-dependencies]
+oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
 
 [lints]
 workspace = true

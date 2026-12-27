@@ -70,7 +70,7 @@ pub mod radio;
 use radio::{AtRest, LastRun, Radio, RestParts, Runs};
 
 use crate::{
-    ClosedLine, KeeperRing, MacSeen, OpenLine, PortEnds, PublishedRing, Receive, he,
+    ClosedLine, KeeperRing, MacSeen, OpenLine, PublishedRing, Receive, he,
     life::{Down, LineIs, Needs, Rights},
     link::{PortLink, Questions, StopNeeded},
     powers::{ChannelPowers, PowerTargets},
@@ -234,36 +234,6 @@ impl<
             staging,
             receive,
         }
-    }
-
-    /// [`ReceiveSide::service`], the units down staged by `stage`.
-    fn service_by(
-        &mut self,
-        served: &mut V::Serving,
-        hart: &V::Hart,
-        stage: impl FnOnce(
-            &Arena<H::Brand, BYTES>,
-            &mut Staging<H, L, STAGING>,
-            &PortEnds<HandleSet<H::Brand>, L, DOWN>,
-        ) -> (StagedPlaces, Up),
-    ) -> (StagedPlaces, Emptied) {
-        let Self {
-            arena,
-            staging,
-            receive,
-        } = self;
-        receive.serve(served);
-        let (staged, up) = stage(arena, staging, &receive.ends);
-        if up == Up::Something {
-            // A server in the port's own task answers that it left units for want of what went up
-            // now: the port's next look at its facts serves them.
-            let _: Rest = receive.went_up(served, hart);
-        }
-        let emptied = match receive.ends.down.is_empty() {
-            true => Emptied::Yes,
-            false => Emptied::No,
-        };
-        (staged, emptied)
     }
 }
 
@@ -460,9 +430,23 @@ impl<
         reception: &impl Reception,
         hart: &V::Hart,
     ) -> (StagedPlaces, Emptied) {
-        self.service_by(served, hart, |arena, staging, ends| {
-            staging.stage(arena, ends, reception)
-        })
+        let Self {
+            arena,
+            staging,
+            receive,
+        } = self;
+        receive.serve(served);
+        let (staged, up) = staging.stage(arena, &receive.ends, reception);
+        if up == Up::Something {
+            // A server in the port's own task answers that it left units for want of what went up
+            // now: the port's next look at its facts serves them.
+            let _: Rest = receive.went_up(served, hart);
+        }
+        let emptied = match receive.ends.down.is_empty() {
+            true => Emptied::Yes,
+            false => Emptied::No,
+        };
+        (staged, emptied)
     }
 
     fn take(&mut self, place: Index<PLACES>) -> Option<Taken<Held<H>>> {

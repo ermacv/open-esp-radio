@@ -378,3 +378,41 @@ fn a_code_is_the_same_rate_both_ways() {
     }
     assert_eq!(rates.len(), 15);
 }
+
+/// The octets of a receive header that the MAC may write behind the unit's completion.
+///
+/// SOURCE: `HW_RX_HEADER_LATE_WRITE_20261118`, `HW_RX_JOINED_HEADER_WHOLE_20261224`.
+pub(crate) const LATE: core::ops::Range<usize> = 48..56;
+
+/// So a copy of the header that is taken before that write and one behind it say the same.
+#[test]
+fn no_octet_that_the_mac_writes_late_is_read() {
+    let channel = Channel::ghz2_4(13, ChannelWidth::Mhz20).unwrap();
+    let read = |header: &[u8; HEADER]| {
+        let frame = frame(header, FrameBytes::new(28)).unwrap();
+        let (octets, mic) = (frame.octets, frame.mic);
+        (
+            octets,
+            mic,
+            frame.began(),
+            frame.meta(channel, Dbm::new(-91)),
+        )
+    };
+    // Of every format, for each says its rate and its aggregation by fields of its own.
+    let mut told = 0;
+    for header in headers() {
+        let mut whole = [0; HEADER];
+        whole[..header.len()].copy_from_slice(&header);
+        whole[header.len()..].copy_from_slice(&[32, 0, 36, 0, 0, 0, 0, 0]);
+        if frame(&whole, FrameBytes::new(28)).is_err() {
+            continue;
+        }
+        told += 1;
+        let before = read(&whole);
+        for late in [0x00, 0xff, 0x5a] {
+            whole[LATE].fill(late);
+            assert_eq!(read(&whole), before, "{late:#x}");
+        }
+    }
+    assert!(told > 0);
+}

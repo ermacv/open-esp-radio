@@ -399,11 +399,9 @@ impl<A> MacTransmitQueues<A> {
 
 impl<A: Answers> Answers for MacTransmitQueues<A> {
     fn kept(&self, write: &Write) -> u32 {
-        if write.region == self.region {
-            write.word
-        } else {
-            self.rest.kept(write)
-        }
+        // A word of the queues is kept as it is written; the model under it has words of the same
+        // block.
+        self.rest.kept(write)
     }
 
     fn written(&self, write: &Write) {

@@ -262,7 +262,7 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
             panic!("{behind:?} leaves the radio at rest");
         };
         assert_eq!(
-            rest.parts.ring.buffers.len(),
+            rest.parts.ring.ring.parts.ring.len(),
             RING,
             "{behind:?}: every buffer of the ring"
         );
