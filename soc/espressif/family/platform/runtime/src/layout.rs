@@ -45,8 +45,6 @@ pub struct Sections {
     pub bss: Range<usize>,
     /// The SRAM interrupt text and data.
     pub isr: Range<usize>,
-    pub dma_data: Range<usize>,
-    pub dma_bss: Range<usize>,
     /// The whole of the memory an engine reads and writes by itself, and nothing else.
     pub dma: Range<usize>,
     /// Each hart's SRAM interrupt stack.
@@ -68,8 +66,6 @@ pub fn sections() -> Sections {
         data: spans.data,
         bss: spans.bss,
         isr: spans.isr,
-        dma_data: spans.dma_data,
-        dma_bss: spans.dma_bss,
         dma: spans.dma,
         isr_stacks: stack_symbols().map(|stack| stack.irq),
         stacks: stack_symbols().map(|stack| stack.task),

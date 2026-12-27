@@ -291,7 +291,7 @@ mod tests {
         let bounds = layout_bounds(&facts).expect("bounds");
         for symbol in [
             "__runtime_isr_text_start",
-            "__runtime_dma_data_start",
+            "__runtime_dma_bss_start",
             "__runtime_text_start",
             "__runtime_image_start",
             "__runtime_isr_stack_hart0_top",

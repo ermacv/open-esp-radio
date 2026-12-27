@@ -82,14 +82,13 @@ impl link::Transport for Usb<'_, '_> {
 /// Serve the host over `console` until the chip resets: who the program is, from this boot's
 /// identity `boot`; the observations of the services `R` on `mount`'s observing value, in the step
 /// that heard them; its commands on the commanding value, one at a time; and the lines of its
-/// lanes, behind what the host asks. It ends for nothing but a command whose answer asks for a
-/// trap, once that is written whole.
+/// lanes, behind what the host asks.
 pub async fn serve<R, O, D>(
     console: &mut Console<'_>,
     boot: u64,
     image: Image,
     mount: Mount<'_, O, D, impl LogLanes>,
-) -> <R::Command as Run<D>>::Trap
+) -> !
 where
     R: Serve<O>,
     R::Command: Run<D>,

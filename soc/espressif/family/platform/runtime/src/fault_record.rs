@@ -23,7 +23,8 @@ const SUPPLEMENT: u32 = u32::from_le_bytes(*b"OERS");
 /// A supplement's own words, before its octets: the mark, their count and their sum.
 const SUPPLEMENT_WORDS: usize = 3;
 
-/// Numeric spellings of the classes in terminal-sites.toml.
+/// What kind of end a record is of. A number that named a class once (5, 6) names no other: an
+/// older image's record may hold it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Class {
@@ -31,8 +32,6 @@ pub enum Class {
     UnexpectedHardware = 2,
     SoftwareInvariant = 3,
     ConfigurationBoot = 4,
-    Exhaustion = 5,
-    Cancellation = 6,
     CpuException = 7,
     RequestedReset = 8,
     RustPanic = 9,
@@ -45,8 +44,6 @@ impl Class {
             2 => Self::UnexpectedHardware,
             3 => Self::SoftwareInvariant,
             4 => Self::ConfigurationBoot,
-            5 => Self::Exhaustion,
-            6 => Self::Cancellation,
             7 => Self::CpuException,
             8 => Self::RequestedReset,
             9 => Self::RustPanic,

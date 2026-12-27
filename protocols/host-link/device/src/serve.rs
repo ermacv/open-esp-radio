@@ -20,66 +20,6 @@ use oer_protocols_host_link_wire::{
 
 use crate::service::{Either, NoRequests};
 
-/// A trap on an illegal instruction after an answer's write: what only a
-/// service set that declares it (the fault service) may ask for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Trap;
-
-/// What a service set may ask after an answer's write: [`Trap`], or
-/// `Infallible` for a set that never traps. Two sets together trap when
-/// either does.
-pub trait Traps: Sized {
-    type Or<B: Traps>: Traps;
-    /// This set's trap, as the trap of this set beside `B`.
-    fn left<B: Traps>(self) -> Self::Or<B>;
-    /// `B`'s trap, as the trap of this set beside `B`.
-    fn right<B: Traps>(other: B) -> Self::Or<B>;
-}
-
-impl Traps for Infallible {
-    type Or<B: Traps> = B;
-    fn left<B: Traps>(self) -> B {
-        match self {}
-    }
-    fn right<B: Traps>(other: B) -> B {
-        other
-    }
-}
-
-impl Traps for Trap {
-    type Or<B: Traps> = Trap;
-    fn left<B: Traps>(self) -> Trap {
-        self
-    }
-    fn right<B: Traps>(_other: B) -> Trap {
-        Trap
-    }
-}
-
-/// What the link does once it wrote an answer whole.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum After<T> {
-    Nothing,
-    /// End the link's run with this trap.
-    Trap(T),
-}
-
-impl<T: Traps> After<T> {
-    fn left<B: Traps>(self) -> After<T::Or<B>> {
-        match self {
-            Self::Nothing => After::Nothing,
-            Self::Trap(trap) => After::Trap(trap.left()),
-        }
-    }
-
-    fn right<A: Traps>(self) -> After<A::Or<T>> {
-        match self {
-            Self::Nothing => After::Nothing,
-            Self::Trap(trap) => After::Trap(A::right(trap)),
-        }
-    }
-}
-
 /// The place of the frames, and the number of the next one: a frame that could not be made has
 /// used none.
 pub(crate) struct Frames {
@@ -325,8 +265,8 @@ impl<A: Answer, B: Answer> Answer for Either<A, B> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Unanswered;
 
-/// What a command gives: its answer and what follows its write.
-pub type Ran<A, T> = Result<(A, After<T>), Unanswered>;
+/// What a command gives: its answer, or none.
+pub type Ran<A> = Result<A, Unanswered>;
 
 /// A set of services, whose observations are answered by the observing value `O`.
 pub trait Serve<O> {
@@ -375,8 +315,7 @@ pub trait Run<C> {
     type Answer<'c>: Answer
     where
         C: 'c;
-    type Trap: Traps;
-    fn run(self, commander: &mut C) -> impl Future<Output = Ran<Self::Answer<'_>, Self::Trap>>;
+    fn run(self, commander: &mut C) -> impl Future<Output = Ran<Self::Answer<'_>>>;
 }
 
 impl<O> Serve<O> for NoRequests {
@@ -410,8 +349,7 @@ impl<C> Run<C> for Infallible {
         = Infallible
     where
         C: 'c;
-    type Trap = Infallible;
-    async fn run(self, _commander: &mut C) -> Ran<Infallible, Infallible> {
+    async fn run(self, _commander: &mut C) -> Ran<Infallible> {
         match self {}
     }
 }
@@ -471,17 +409,10 @@ impl<C1, C2, A: Run<C1>, B: Run<C2>> Run<(C1, C2)> for Either<A, B> {
     where
         C1: 'c,
         C2: 'c;
-    type Trap = <A::Trap as Traps>::Or<B::Trap>;
-    async fn run(self, commander: &mut (C1, C2)) -> Ran<Self::Answer<'_>, Self::Trap> {
+    async fn run(self, commander: &mut (C1, C2)) -> Ran<Self::Answer<'_>> {
         match self {
-            Self::First(command) => {
-                let (answer, after) = command.run(&mut commander.0).await?;
-                Ok((Either::First(answer), after.left()))
-            }
-            Self::Second(command) => {
-                let (answer, after) = command.run(&mut commander.1).await?;
-                Ok((Either::Second(answer), after.right::<A::Trap>()))
-            }
+            Self::First(command) => command.run(&mut commander.0).await.map(Either::First),
+            Self::Second(command) => command.run(&mut commander.1).await.map(Either::Second),
         }
     }
 }

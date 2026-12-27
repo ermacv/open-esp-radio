@@ -253,8 +253,7 @@ impl oer_hil_agent::serve::Run<Owner> for Command {
         = &'c Answer
     where
         Owner: 'c;
-    type Trap = Infallible;
-    async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<&Answer, Infallible> {
+    async fn run(self, owner: &mut Owner) -> oer_hil_agent::serve::Ran<&Answer> {
         let ends = match &self {
             Self::End(asked) => Some(asked.way),
             _ => None,
@@ -263,7 +262,7 @@ impl oer_hil_agent::serve::Run<Owner> for Command {
         if let (Some(way), Answer::Ending(service::Ending::Ends)) = (ends, answer) {
             owner.ends.ready().await.send(way);
         }
-        Ok((answer, oer_hil_agent::serve::After::Nothing))
+        Ok(answer)
     }
 }
 

@@ -324,7 +324,7 @@ fn sram_inventory_reads_placement_symbols_sections_and_the_boundary_source() {
         ("__runtime_critical_bss_end", 0x400),
         ("__runtime_isr_stack_hart0_bottom", 0x200),
         ("__runtime_isr_stack_hart0_top", 0x300),
-        ("__runtime_dma_data_start", 0x500),
+        ("__runtime_dma_bss_start", 0x500),
         ("__runtime_dma_bss_end", 0x600),
     ] {
         symbol(

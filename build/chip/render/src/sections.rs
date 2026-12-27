@@ -287,7 +287,7 @@ pub fn start_words() -> String {
 /// renders): an arm for
 /// each input section name an output of either image places, matched by
 /// its own literal, so that a name no row places fails to compile.
-/// `section!(".isr.rodata")` gives the name; `section!(".critical.data",
+/// `section!(".retained.boot_stage")` gives the name; `section!(".critical.data",
 /// "executor")` gives `.critical.data.executor`, where the row takes
 /// `.critical.data.*`. A pattern with another wildcard, `COMMON`, and the
 /// inputs of an output that places nothing (`requires = "refused"`) have no
@@ -371,7 +371,6 @@ mod tests {
                 "__runtime_isr_text_start",
                 "__runtime_critical_data_start",
                 "__runtime_critical_bss_end",
-                "__runtime_dma_data_start",
                 "__runtime_dma_bss_end",
                 "__runtime_hot_text_start",
             ]
@@ -400,10 +399,10 @@ mod tests {
         );
         assert_eq!(
             (start.as_str(), end.as_str()),
-            ("__runtime_dma_data_start", "__runtime_dma_bss_end")
+            ("__runtime_dma_bss_start", "__runtime_dma_bss_end")
         );
         assert!(runtime_symbols(&layout).contains(
-            "dma: range(addr_of!(__runtime_dma_data_start), addr_of!(__runtime_dma_bss_end)),"
+            "dma: range(addr_of!(__runtime_dma_bss_start), addr_of!(__runtime_dma_bss_end)),"
         ));
         assert_eq!(one_spans(&layout, SectionImage::Bootstrap), []);
     }
