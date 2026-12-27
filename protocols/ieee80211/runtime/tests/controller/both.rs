@@ -86,9 +86,11 @@ use oer_protocols_radio_contracts_installation::branded;
 
 use crate::engine::{MSDU, Nobody, PASSES, Parties, Up, Woken};
 use crate::network::{Air, NETWORK_ON, Network, OWN};
+use crate::rules::{Asks, EndOf};
 use crate::stand::{
     Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted, Shown, Stands,
     Told, Types, UNITS, WINDOW, configuration, leaked, ms, plays, port_on, profile, resources,
+    station_asks, station_ends,
 };
 
 pub const CLIENTS: usize = 2;
@@ -247,6 +249,18 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, 
     ) {
         let taken = controller.set_station_profile(profile(ours, network));
         assert!(taken.is_ok(), "the station rests between two attempts");
+    }
+    fn asks(order: &<Two<'r, 'id, 's, 'b, 'c, 'q> as Roles<'id>>::Order) -> Asks {
+        match order {
+            Of::Station(order) => station_asks(order),
+            Of::AccessPoint(_) => Asks::Another,
+        }
+    }
+    fn ends(ended: &<Two<'r, 'id, 's, 'b, 'c, 'q> as Roles<'id>>::Ended) -> EndOf {
+        match ended {
+            Of::Station(ended) => station_ends(ended),
+            Of::AccessPoint(_) => EndOf::Another,
+        }
     }
 }
 
@@ -658,7 +672,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             access_point: &mut access_point_up,
                                             units: &mut units_up,
                                         };
-                                        let (at, runs) = plays(
+                                        let (at, runs, seen) = plays(
                                             &mut controller,
                                             &mut lanes,
                                             &mut application,
@@ -670,6 +684,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             told: application.log.told,
                                             at: application.log.at,
                                             runs,
+                                            seen,
                                             cuts: at,
                                             linked: stands.linked,
                                             on: stands.on,

@@ -119,9 +119,11 @@ macro_rules! passes {
 
         impl<$($lives),*> Level for Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes> {
             fn acts(&mut self, act: Act) {
-                if act == Act::Stops {
-                    self.port.raise(Anomaly::MacFatal);
-                }
+                match act {
+ Act::Stops => self.port.raise(Anomaly::MacFatal),
+ Act::MoveFails => self.port.fail_retune(),
+ Act::Radio | Act::Station | Act::MoveStays => {}
+ }
                 self.acted |= self.pass();
             }
 

@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::vec::Vec;
 
 use core::convert::Infallible;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
@@ -35,7 +36,7 @@ use oer_protocols_ieee80211_core_controller::station::{
 };
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EndWord, STATION_COMMANDS, StationTickets, StationWord,
+    EndWord, LinkFacts, STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_installation::keeper::{
@@ -70,6 +71,7 @@ use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
 use crate::engine::ByEngine;
 use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client};
+use crate::rules::{Asks, EndOf, Rules, Seen};
 use crate::scripted::ByScript;
 
 pub const UNITS: usize = 4;
@@ -205,6 +207,10 @@ pub enum Act {
     Station,
     /// The port needs a stop.
     Stops,
+    /// The next move of the radio fails, and the run with it.
+    MoveFails,
+    /// The next one does not begin. The engine's level refuses none.
+    MoveStays,
 }
 
 /// What a run showed.
@@ -286,6 +292,8 @@ pub struct Shown {
     pub at: Vec<Duration>,
     /// The runs that the radio was asked for, by their channel.
     pub runs: Vec<u8>,
+    /// What the rules of the models were held to.
+    pub seen: Seen,
     pub cuts: usize,
     pub linked: bool,
     pub on: bool,
@@ -358,12 +366,15 @@ pub trait Radio {
 }
 
 /// The lanes of a turn, which the level cuts between any two uses.
-struct Cut<'x, L> {
+struct Cut<'x, L, W> {
     lanes: &'x mut L,
     level: &'x mut dyn Level,
     cuts: &'x [(usize, Act)],
     at: &'x mut usize,
     starts: &'x mut Starts,
+    rules: &'x mut Rules,
+    /// Who reads a role's command for the rules.
+    reads: PhantomData<W>,
 }
 
 /// The starts that the radio was asked for.
@@ -375,7 +386,7 @@ struct Starts {
     asked: Vec<u8>,
 }
 
-impl<L> Cut<'_, L> {
+impl<L, W> Cut<'_, L, W> {
     fn cut(&mut self) {
         let at = *self.at;
         *self.at += 1;
@@ -385,16 +396,25 @@ impl<L> Cut<'_, L> {
     }
 }
 
-impl<'id, R: Roles<'id>, T, L: Lanes<'id, R, T>> Lanes<'id, R, T> for Cut<'_, L> {
+impl<'id, R, T, L, W> Lanes<'id, R, T> for Cut<'_, L, W>
+where
+    R: Roles<'id>,
+    L: Lanes<'id, R, T>,
+    W: Scripted<'id, R, T>,
+{
     const UNITS: usize = L::UNITS;
 
     fn radio_ended(&mut self) -> Option<RadioEnded<T>> {
         self.cut();
-        self.lanes.radio_ended()
+        let ended = self.lanes.radio_ended()?;
+        self.rules.radio_ended(&ended);
+        Some(ended)
     }
     fn role_ended(&mut self) -> Option<R::Ended> {
         self.cut();
-        self.lanes.role_ended()
+        let ended = self.lanes.role_ended()?;
+        self.rules.role_ended(W::ends(&ended));
+        Some(ended)
     }
     fn unit(&mut self, read: impl FnOnce(R::Unit<'_>)) -> Lies {
         self.cut();
@@ -411,10 +431,12 @@ impl<'id, R: Roles<'id>, T, L: Lanes<'id, R, T>> Lanes<'id, R, T> for Cut<'_, L>
                 self.level.fails_the_next_start();
             }
         }
+        self.rules.asks_radio(&command);
         self.lanes.ask_radio(command);
         self.cut();
     }
     fn order(&mut self, order: R::Order) {
+        self.rules.orders(W::asks(&order));
         self.lanes.order(order);
         self.cut();
     }
@@ -449,6 +471,9 @@ pub trait Scripted<'id, R: Roles<'id>, T> {
     fn log(&mut self) -> &mut Log;
     /// It names the station's network, or one that is nowhere.
     fn names(controller: &mut Controller<'_, 'id, R, T>, ours: bool, network: Network);
+    /// What the rules look at of a role's command, and of its end.
+    fn asks(order: &R::Order) -> Asks;
+    fn ends(ended: &R::Ended) -> EndOf;
 }
 
 impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
@@ -464,6 +489,30 @@ impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
     ) {
         let taken = controller.set_profile(profile(ours, network));
         assert!(taken.is_ok(), "the station rests between two attempts");
+    }
+    fn asks(order: &<Alone<'r, 'id, 's, B> as Roles<'id>>::Order) -> Asks {
+        station_asks(order)
+    }
+    fn ends(ended: &<Alone<'r, 'id, 's, B> as Roles<'id>>::Ended) -> EndOf {
+        station_ends(ended)
+    }
+}
+
+/// What the rules look at of a station's command.
+pub fn station_asks<T, B, K>(order: &StationCommand<T, B, K>) -> Asks {
+    match order {
+        StationCommand::Link(_, facts) if matches!(**facts, LinkFacts::Made(_)) => Asks::Links,
+        StationCommand::Unlink(_) | StationCommand::Stop(_) => Asks::Unlinks,
+        StationCommand::Is(_, is, _) => Asks::Is(*is),
+        _ => Asks::Another,
+    }
+}
+
+/// The same of its end.
+pub fn station_ends<T, B, K>(ended: &StationEnd<T, B, K>) -> EndOf {
+    match ended {
+        StationEnd::Is(_, end) => EndOf::Is(*end),
+        _ => EndOf::Another,
     }
 }
 
@@ -619,7 +668,7 @@ pub fn plays<'id, R, T, L, A>(
     application: &mut A,
     level: &mut dyn Level,
     plan: &Plan<'_>,
-) -> (usize, Vec<u8>)
+) -> (usize, Vec<u8>, Seen)
 where
     R: Roles<'id>,
     L: Lanes<'id, R, T>,
@@ -628,6 +677,7 @@ where
 {
     let mut at = 0;
     let mut starts = Starts::default();
+    let mut rules = Rules::new();
     level.is_now(application.log().now);
     for step in plan.script {
         let mut patience = ms(1_500);
@@ -667,7 +717,9 @@ where
                 );
                 let now = passes(level, application.log().now, plan.late);
                 application.log().now = now;
-                let mut cut = Cut {
+                let mut cut = Cut::<_, A> {
+                    rules: &mut rules,
+                    reads: PhantomData,
                     lanes: &mut *lanes,
                     level: &mut *level,
                     starts: &mut starts,
@@ -697,6 +749,7 @@ where
                     && !turned.again.is_raised()
                     && application.log().asks.is_empty()
                 {
+                    rules.rest(level.stands().on);
                     break;
                 }
             }
@@ -715,7 +768,8 @@ where
             level.is_now(end);
         }
     }
-    (at, starts.asked)
+    rules.ends();
+    (at, starts.asked, rules.seen)
 }
 
 /// Run `plan` over the level that `by` makes, from a stopped radio on, and say what it showed. Each lane is whole behind a shutdown.
@@ -829,13 +883,14 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 station: &mut station_up,
                                 units: &mut units_up,
                             };
-                            let (at, runs) =
+                            let (at, runs, seen) =
                                 plays(&mut controller, &mut lanes, &mut application, level, plan);
                             let stands = level.stands();
                             let shown = Shown {
                                 told: application.log.told,
                                 at: application.log.at,
                                 runs,
+                                seen,
                                 cuts: at,
                                 linked: stands.linked,
                                 on: stands.on,
