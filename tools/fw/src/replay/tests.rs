@@ -40,6 +40,7 @@ fn replayed(bytes: &[u8]) -> (String, bool) {
             entries: &entries,
         }],
         looked: "a/texts.json",
+        functions: &[],
     };
     let mut output = Vec::new();
     let whole = show(&mut std::io::Cursor::new(bytes), &held, &mut output).is_ok();

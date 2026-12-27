@@ -2,31 +2,48 @@
 
 use std::path::{Path, PathBuf};
 
+use oer_board_host_link::Functions;
 use oer_build_image_build::Result;
+use oer_build_image_bundle::ImageBundle;
 use oer_build_image_bundle::texts::{Shown, Texts};
 use oer_protocols_host_link_line::Texts as Table;
 
-/// The tables that were read, and where.
+/// The tables that were read, and where, and the functions of the images that they are of.
 pub(crate) struct Tables {
     read: Vec<Texts>,
     /// Where they lie, as a line without a table says it.
     pub(crate) looked: String,
+    /// Of the ELF files of the image that was named; none of an image of another build.
+    pub(crate) functions: Vec<Functions>,
 }
 
 impl Tables {
     /// Those of the image `image`, as it is built now, and of the file `texts`.
     pub(crate) fn of(root: &Path, image: Option<&str>, texts: Option<PathBuf>) -> Result<Self> {
-        let built = image
-            .map(|name| -> Result<PathBuf> {
-                oer_build_image_build::images::bundle(&oer_os_files::Host, root, name, None)?
-                    .texts()
-                    .ok_or_else(|| format!("{name} has no table of texts").into())
+        let bundle = image
+            .map(|name| -> Result<_> {
+                let host = &oer_os_files::Host;
+                let bundle = oer_build_image_build::images::bundle(host, root, name, None)?;
+                match bundle.texts() {
+                    Some(_) => Ok(bundle),
+                    None => Err(format!("{name} has no table of texts").into()),
+                }
             })
             .transpose()?;
-        Self::read(built.into_iter().chain(texts).collect())
+        let built = bundle.as_ref().and_then(ImageBundle::texts);
+        let functions = bundle.as_ref().map(functions).transpose()?;
+        Self::read(
+            built.into_iter().chain(texts).collect(),
+            functions.unwrap_or_default(),
+        )
     }
 
-    pub(crate) fn read(files: Vec<PathBuf>) -> Result<Self> {
+    /// Those of `bundle`.
+    pub(crate) fn of_bundle(bundle: &ImageBundle) -> Result<Self> {
+        Self::read(bundle.texts().into_iter().collect(), functions(bundle)?)
+    }
+
+    fn read(files: Vec<PathBuf>, functions: Vec<Functions>) -> Result<Self> {
         let read = files
             .iter()
             .map(|path| {
@@ -45,7 +62,11 @@ impl Tables {
         } else {
             names.join(", ")
         };
-        Ok(Self { read, looked })
+        Ok(Self {
+            read,
+            looked,
+            functions,
+        })
     }
 
     /// Each table under its name.
@@ -53,6 +74,23 @@ impl Tables {
         let tables = self.read.iter().map(Texts::tables);
         Ok(tables.collect::<Result<Vec<_>>>()?.concat())
     }
+}
+
+/// The functions of both images of `bundle`, the program's first.
+fn functions(bundle: &ImageBundle) -> Result<Vec<Functions>> {
+    let elfs = [
+        ("runtime", Some(bundle.runtime_elf())),
+        ("bootstrap", bundle.bootstrap_elf()),
+    ];
+    let elfs = elfs
+        .into_iter()
+        .filter_map(|(label, elf)| Some((label, elf?)));
+    elfs.map(|(label, elf)| {
+        let bytes = std::fs::read(&elf).map_err(|error| error.to_string());
+        let read = bytes.and_then(|bytes| Functions::of_elf(label, &bytes));
+        read.map_err(|error| format!("{}: {error}", elf.display()).into())
+    })
+    .collect()
 }
 
 /// `shown` as a line is shown by.

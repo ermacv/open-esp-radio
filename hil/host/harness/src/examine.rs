@@ -5,59 +5,9 @@
 //! holds it. The same functions name the addresses that a boot tells of the
 //! one before it ([`told_by`]).
 
-use oer_portable_values_address_space::{Address, Image as Space};
+use oer_board_host_link::{Functions, holder};
 use oer_protocols_hil_protocol::{BootEvidence, End, Stood};
-
-/// One function of an image: its start, its size and its name, demangled.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct Function {
-    pub start: Address<Space>,
-    pub size: u64,
-    pub name: String,
-}
-
-/// The functions of one image the run wrote, named for a record
-/// (`runtime`, `bootstrap`).
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct Image {
-    pub label: &'static str,
-    pub functions: Vec<Function>,
-}
-
-impl Image {
-    /// The functions of the static executable `bytes`: every defined text
-    /// symbol with a size.
-    pub(crate) fn of_elf(label: &'static str, bytes: &[u8]) -> Result<Self, String> {
-        let executable =
-            oer_analysis_elf::Executable::read(bytes).map_err(|error| error.to_string())?;
-        let functions = executable
-            .symbols()
-            .filter(|symbol| {
-                symbol.defined
-                    && symbol.size > 0
-                    && symbol.kind == oer_analysis_elf::SymbolKind::Text
-            })
-            .map(|symbol| {
-                Ok(Function {
-                    start: Address::of_field("symbol address", symbol.address)?,
-                    size: symbol.size,
-                    name: symbol.demangled(),
-                })
-            })
-            .collect::<Result<_, oer_portable_values_address_space::Wider>>()
-            .map_err(|error| error.to_string())?;
-        Ok(Self { label, functions })
-    }
-
-    /// The function holding `address`, if this image has one there.
-    pub(crate) fn function_at(&self, address: Address<Space>) -> Option<&Function> {
-        self.functions.iter().find(|function| {
-            address
-                .checked_sub(function.start)
-                .is_some_and(|into| u64::from(into.get()) < function.size)
-        })
-    }
-}
+use oer_protocols_host_link_line::Code;
 
 /// The registers of a hart named after the function that holds them.
 const NAMED: [&str; 2] = ["pc", "mepc"];
@@ -66,7 +16,7 @@ const NAMED: [&str; 2] = ["pc", "mepc"];
 /// examined hart's registers, `functions`: for `pc` and `mepc`, the image
 /// and function that hold the address, or `null` when no image of `images`
 /// does.
-pub(crate) fn named(mut examination: serde_json::Value, images: &[Image]) -> serde_json::Value {
+pub(crate) fn named(mut examination: serde_json::Value, images: &[Functions]) -> serde_json::Value {
     let Some(harts) = examination
         .get_mut("harts")
         .and_then(serde_json::Value::as_array_mut)
@@ -82,14 +32,11 @@ pub(crate) fn named(mut examination: serde_json::Value, images: &[Image]) -> ser
             .filter_map(|register| {
                 let address = registers.get(*register)?.as_u64()?;
                 // A value past 32 bits lies in no image's function.
-                let held = Address::of_field("register", address)
+                let held = u32::try_from(address)
                     .ok()
-                    .and_then(|address| {
-                        images.iter().find_map(|image| {
-                            image.function_at(address).map(|function| {
-                                serde_json::json!({ "image": image.label, "function": function.name })
-                            })
-                        })
+                    .and_then(|address| holder(images, Code::At(address)))
+                    .map(|held| {
+                        serde_json::json!({ "image": held.label, "function": held.function.name })
                     });
                 Some((
                     (*register).to_owned(),
@@ -104,30 +51,20 @@ pub(crate) fn named(mut examination: serde_json::Value, images: &[Image]) -> ser
     examination
 }
 
-/// An address of code that a boot tells of the one before it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Told {
-    /// Of an instruction.
-    At(u32),
-    /// Where a call returns to: the instruction behind the call, which a call that never returns has
-    /// in the next function.
-    Return(u32),
-}
-
 /// The addresses of code in `evidence`, each by its name there.
-fn addresses(evidence: &BootEvidence) -> Vec<(String, Told)> {
+fn addresses(evidence: &BootEvidence) -> Vec<(String, Code)> {
     let mut told = Vec::new();
     match &evidence.end {
         End::Exception(fault) => {
             let trap = &fault.trap;
             if let Some(access) = trap.failed_access {
-                told.push(("the refused access".to_owned(), Told::At(access)));
+                told.push(("the refused access".to_owned(), Code::At(access)));
             }
-            told.push(("mepc".to_owned(), Told::At(trap.mepc)));
-            told.push(("ra".to_owned(), Told::Return(trap.ra)));
+            told.push(("mepc".to_owned(), Code::At(trap.mepc)));
+            told.push(("ra".to_owned(), Code::Return(trap.ra)));
         }
         End::Panic(panic) => {
-            let interrupted = panic.interrupted_pc.map(Told::At);
+            let interrupted = panic.interrupted_pc.map(Code::At);
             told.extend(interrupted.map(|at| ("the interrupted pc".to_owned(), at)));
         }
         End::Unrecorded
@@ -141,10 +78,10 @@ fn addresses(evidence: &BootEvidence) -> Vec<(String, Told)> {
     for (hart, stood) in evidence.stood.iter().enumerate() {
         match stood {
             Stood::Held | Stood::Untold => {}
-            Stood::At(at) => told.push((format!("hart {hart} stood at"), Told::At(*at))),
+            Stood::At(at) => told.push((format!("hart {hart} stood at"), Code::At(*at))),
             Stood::Locked { first, later } => {
-                told.push((format!("hart {hart}'s first mepc"), Told::At(first.mepc)));
-                told.push((format!("hart {hart}'s later mepc"), Told::At(later.mepc)));
+                told.push((format!("hart {hart}'s first mepc"), Code::At(first.mepc)));
+                told.push((format!("hart {hart}'s later mepc"), Code::At(later.mepc)));
             }
         }
     }
@@ -153,19 +90,13 @@ fn addresses(evidence: &BootEvidence) -> Vec<(String, Told)> {
 
 /// Which functions of `images` hold the addresses of code that `evidence` tells, a line each: the
 /// name, the image and the distance from the function's start. An address that no image holds says so.
-pub(crate) fn told_by(evidence: &BootEvidence, images: &[Image]) -> Vec<String> {
-    let lines = addresses(evidence).into_iter().map(|(name, told)| {
-        let (address, within) = match told {
-            Told::At(at) => (at, at),
-            Told::Return(to) => (to, to.wrapping_sub(1)),
-        };
-        let held = images.iter().find_map(|image| {
-            let function = image.function_at(Address::new(within))?;
-            let into = address.wrapping_sub(function.start.get());
-            Some(format!("{} {}+{into:#x}", image.label, function.name))
-        });
-        let held = held.unwrap_or_else(|| "no function of the image".to_owned());
-        format!("{name} {address:#010x}: {held}")
+pub(crate) fn told_by(evidence: &BootEvidence, images: &[Functions]) -> Vec<String> {
+    let lines = addresses(evidence).into_iter().map(|(name, code)| {
+        let held = holder(images, code).map_or_else(
+            || "no function of the image".to_owned(),
+            |held| held.to_string(),
+        );
+        format!("{name} {:#010x}: {held}", code.address())
     });
     lines.collect()
 }
@@ -174,10 +105,13 @@ pub(crate) fn told_by(evidence: &BootEvidence, images: &[Image]) -> Vec<String> 
 mod tests {
     use oer_protocols_hil_protocol::{ExceptionFault, LockupException, TrapState};
 
+    use oer_board_host_link::Function;
+    use oer_portable_values_address_space::Address;
+
     use super::*;
 
-    fn image() -> Image {
-        Image {
+    fn image() -> Functions {
+        Functions {
             label: "runtime",
             functions: vec![
                 Function {
@@ -221,18 +155,6 @@ mod tests {
         // A hart not examined keeps its reason and gains nothing.
         assert!(named["harts"][2].get("functions").is_none());
         assert_eq!(named["reset_cause"], 3);
-    }
-
-    #[test]
-    fn an_address_at_a_function_s_end_belongs_to_the_next() {
-        let image = image();
-        assert_eq!(
-            image
-                .function_at(Address::new(0x4200_0040))
-                .map(|function| function.name.as_str()),
-            Some("app::wait")
-        );
-        assert_eq!(image.function_at(Address::new(0x4200_0080)), None);
     }
 
     fn evidence(end: End) -> BootEvidence {

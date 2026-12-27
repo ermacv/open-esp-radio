@@ -10,7 +10,7 @@
 //! SOURCE: the register evidence `HW_S31_LOCKUP_RECORD_20261224` and
 //! `HW_S31_SAVED_PC_OUTLIVES_A_SYSTEM_RESET_20261224`.
 
-use oer_protocols_host_link_line::{EarlyLine, Hex, early_line};
+use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::{Exception, Lockup};
 use oer_soc_espressif_esp32s31_hal::system::platform::{HARTS, Hart};
 
@@ -56,7 +56,7 @@ pub fn say(stood: &[Stood; HARTS], mut whole: impl FnMut(&EarlyLine) -> bool) {
                     number,
                     order,
                     Hex(one.cause),
-                    Hex(one.address),
+                    Code::At(one.address),
                     Hex(one.value)
                 )) {
                     return;

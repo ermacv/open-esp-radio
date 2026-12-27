@@ -671,7 +671,7 @@ pub(crate) fn print_link_probe(
 fn print_previous_boot(
     link: &Link,
     next: &Boot,
-    images: &[crate::examine::Image],
+    images: &[oer_board_host_link::Functions],
     out: &mut dyn Write,
 ) {
     match link.call(next, GetBootStatus, HELLO_TIMEOUT) {

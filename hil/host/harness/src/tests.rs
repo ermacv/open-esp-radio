@@ -221,9 +221,9 @@ fn cases_pass_fail_and_a_reboot_fails_its_case_but_not_the_next() {
 
 #[test]
 fn a_reboot_prints_how_the_previous_boot_ended() {
-    let images = [crate::examine::Image {
+    let images = [oer_board_host_link::Functions {
         label: "runtime",
-        functions: vec![crate::examine::Function {
+        functions: vec![oer_board_host_link::Function {
             start: oer_portable_values_address_space::Address::new(0x4200_0040),
             size: 0x40,
             name: String::from("app::wait"),

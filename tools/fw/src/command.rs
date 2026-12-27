@@ -237,11 +237,12 @@ pub fn run(
     let log_path = run.join("log.txt");
     let mut log = std::fs::File::create(&log_path)?;
     let mut raw_log = std::fs::File::create(run.join("console.raw.txt"))?;
-    let tables = Tables::read(bundle.texts().into_iter().collect())?;
+    let tables = Tables::of_bundle(&bundle)?;
     let shown = tables.shown()?;
     let held = Held {
         texts: &by_name(&shown),
         looked: &tables.looked,
+        functions: &tables.functions,
     };
     let mut reader = Monitor::new(None);
     let mut console = follow(&mut client, &board, true)?;
@@ -358,11 +359,12 @@ fn hil_run(
         .as_ref()
         .map(|staged| staged.runtime_crc32)
         .ok_or("the image is not staged: it has no identity to check")?;
-    let tables = Tables::read(bundle.texts().into_iter().collect())?;
+    let tables = Tables::of_bundle(bundle)?;
     let shown = tables.shown()?;
     let held = Held {
         texts: &by_name(&shown),
         looked: &tables.looked,
+        functions: &tables.functions,
     };
     let mut open = |reset| -> Result<oer_board_host_link::Link> {
         let line = oer_lab_client::line::bridge(console(&mut client, board, reset)?)?;
@@ -446,6 +448,7 @@ pub fn monitor(
     let held = Held {
         texts: &by_name(&shown),
         looked: &tables.looked,
+        functions: &tables.functions,
     };
 
     let mut client = lease(parent, &board)?;
@@ -646,6 +649,7 @@ mod tests {
                 entries: &entries,
             }],
             looked: "a/texts.json",
+            functions: &[],
         };
         let lines = Monitor::new(None).take(&octets).lines;
         assert_eq!(lines.len(), 1);

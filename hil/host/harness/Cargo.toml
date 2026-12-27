@@ -14,7 +14,6 @@ oer-board-host-link = { path = "../../../board/host-link" }
 oer-protocols-hil-protocol = { path = "../../../protocols/hil/protocol" }
 oer-protocols-host-link-line = { path = "../../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
-oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-profile = { path = "../../../analysis/profile" }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-build-pins-artifacts = { path = "../../../build/pins/artifacts" }
@@ -35,6 +34,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-board-host-link = { path = "../../../board/host-link", features = ["test-support"] }
 oer-os-clock = { path = "../../../os/clock", features = ["test-support"] }

@@ -110,7 +110,11 @@ pub fn started(console: &mut impl BootLog, found: Found) {
         say(
             console,
             Line::Stood,
-            &early_line!(Info, "hart 0 stood at {}", Hex(boot)),
+            &early_line!(
+                Info,
+                "hart 0 stood at {}",
+                oer_protocols_host_link_line::Code::At(boot)
+            ),
         );
     }
 }

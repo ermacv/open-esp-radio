@@ -16,6 +16,7 @@ that a call reads as its request's response type. It stores nothing.
 | `Health` | What came over the line piece by piece (frames, text, torn and corrupt pieces), boots seen, the running boot's and the last ended boots' missing and unawaited messages, lost diagnostic lines |
 | `Console` | The one reader of what a device says, from its first octet: the ROM's text and the frames of both images, in their order. `cargo fw run`, `monitor` and `decode-console`, and the stand's link, all read by it |
 | `Naming`, `Heard` | Each line with the image that said it, [below](#whose-a-line-is), and as text |
+| `Functions`, `holder` | Which function of an image's ELF holds an address of code: the one lookup of the host, by which `Held` names the addresses of a line, and the harness those of a crash |
 | `Link::take_notes` | What the device said beside its answers, for a `Naming`, and how much of it was lost |
 
 Every queue is bounded. Host frames wait in `OUTBOUND_CAPACITY` places and
@@ -49,6 +50,11 @@ what came behind it, until a frame tells:
 A line without a table is shown by what it is: `text 9  42  (no table 5e01a9c3 of the program,
 looked in …/texts.json)`. A board that another computer wrote is read so, and never by another
 image's table.
+
+An address of code in a line (`Code`) is shown with the function that holds it where the reader
+has the image's ELF: `mepc=0x42000044 (runtime app::wait+0x4)`. The names are of the images at
+hand. What a start tells of the one before it may be of another image, as the first start after a
+flash does; the name is then of what lies there now.
 
 A reset is seen by the ROM's `rst:` line, or by a frame of another start. The first frame of an
 image begins with a zero as every other, which ends the text before it. Text shows as soon as its

@@ -278,6 +278,7 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                 let held = oer_board_host_link::Held {
                     texts: &tables::by_name(&shown),
                     looked: &tables.looked,
+                    functions: &tables.functions,
                 };
                 replay::file(&console, &held)?;
             }
