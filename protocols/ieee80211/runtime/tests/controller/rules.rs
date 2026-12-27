@@ -7,6 +7,7 @@
 //! - `C2`: a halt is asked of a running one, with none out and no link standing;
 //! - `C3`: a release is asked of a stopped one, with none out;
 //! - `C4`: nothing is asked behind a release;
+//! - `C6`: a turn gives a lane as many commands at the most as it has tickets, which bounds it;
 //! - `C5`: at rest every command ended, and the radio is as the controller heard;
 //! - `M1`: one move is out at a time, and only of a running radio;
 //! - `M2`: a linked station leaves with a move once its access point heard that it does;
@@ -15,7 +16,7 @@
 
 use oer_protocols_ieee80211_core_datapath::engine::{FrameEnd, StationIs};
 use oer_protocols_ieee80211_core_installation::keeper::{
-    NotMoved, RadioAnswer, RadioCommand, RadioEnded,
+    NotMoved, RADIO_TICKETS, RadioAnswer, RadioCommand, RadioEnded,
 };
 use oer_protocols_ieee80211_core_installation::mover::Move;
 
@@ -73,6 +74,10 @@ pub struct Rules {
     out: usize,
     links: bool,
     sleep: Sleep,
+    /// The commands of this turn: the radio's and the roles'.
+    given: (usize, usize),
+    /// The tickets of the roles' lanes.
+    tickets: usize,
     pub seen: Seen,
 }
 
@@ -90,8 +95,10 @@ pub struct Seen {
 }
 
 impl Rules {
-    pub fn new() -> Self {
+    pub fn new(tickets: usize) -> Self {
         Self {
+            given: (0, 0),
+            tickets,
             radio: Radio::Off,
             out: 0,
             links: false,
@@ -100,7 +107,14 @@ impl Rules {
         }
     }
 
+    /// A turn begins.
+    pub fn turns(&mut self) {
+        self.given = (0, 0);
+    }
+
     pub fn asks_radio<T, C>(&mut self, command: &RadioCommand<T, C>) {
+        self.given.0 += 1;
+        assert!(self.given.0 <= RADIO_TICKETS, "C6 {self:?}");
         assert_ne!(
             self.radio,
             Radio::Releases,
@@ -205,6 +219,8 @@ impl Rules {
             "C4 nothing is asked behind a release"
         );
         self.out += 1;
+        self.given.1 += 1;
+        assert!(self.given.1 <= self.tickets, "C6 {self:?}");
         match asks {
             Asks::Links => self.links = true,
             Asks::Unlinks => self.run_over(),

@@ -7,9 +7,10 @@ use std::vec::Vec;
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
 use core::pin::pin;
-use core::task::{Context, Poll, Waker};
+use core::task::{Context, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
@@ -43,6 +44,7 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, ApDrop, ClientPermits,
 };
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
+use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
@@ -68,11 +70,11 @@ use crate::both::{
     home, own_refused, own_told,
 };
 use crate::engine::{MSDU, Nobody, PASSES, Parties, Up, Woken};
-use crate::network::{Air, Network};
+use crate::network::{Air, Network, PMK, SSID, credential};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     Act, Do, Installation, Level, Log, Pace, Plan, Pools, PortOn, Scripted, Shown, Stands, Told,
-    UNITS, WINDOW, leaked, ms, plays, port_on,
+    UNITS, WINDOW, at_once, leaked, ms, plays, port_on,
 };
 
 /// The clients and the group.
@@ -111,12 +113,15 @@ struct Application<'id, T, P> {
     stop: Option<Permission<'id, kind::Stop>>,
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
+    computed: Option<Completion<ResponderAsker>>,
     retired: Option<Retired<'id, T, P>>,
 }
 
 impl<'r, 'id, 'b, 'c, 'q, T, P> Scripted<'id, Alone<'r, 'id, 'b, 'c, 'q>, T>
     for Application<'id, T, P>
 {
+    const TICKETS: usize = BSS_COMMANDS + 2 * CLIENTS;
+
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
@@ -153,11 +158,13 @@ impl<'r, 'id, 'b, 'c, 'q, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q>, T, Infallibl
         self.log.tells(Told::Own(told));
     }
     fn dropped(&mut self, _: ApDrop) {}
-    fn compute(&mut self, _: Operation<'_, ResponderAsker>) {
-        panic!("an open network asks for no curve");
+    fn compute(&mut self, operation: Operation<'_, ResponderAsker>) {
+        self.log.computed = true;
+        self.computed = Some(run(operation));
     }
     fn completion(&mut self) -> Option<Completion<ResponderAsker>> {
-        None
+        self.log.computed = false;
+        self.computed.take()
     }
     fn retired(
         &mut self,
@@ -186,6 +193,11 @@ passes! {
 /// Run `plan` from a stopped radio on, the network named, and say what it showed. Each lane is whole behind
 /// a shutdown. The plan's level is the engine's, whatever it says.
 pub fn shows(plan: &Plan<'_>) -> Shown {
+    at_once(lives(plan))
+}
+
+/// The same of a radio that may be on one air with another.
+pub async fn lives(plan: &Plan<'_>) -> Shown {
     let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut bss_lane = Circulation::<
         BssWord<ModelBlock, ModelCaps, CLIENTS>,
@@ -285,7 +297,8 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         engine,
                                         port: &mut port,
                                         parties: Parties::default(),
-                                        air: Air::new(plan.network, plan.spacing),
+                                        air: Air::new(plan.network, plan.spacing)
+                                            .over(plan.ether.clone()),
                                         owed: Rest::Event,
                                         until: None,
                                         now: Instant::from_micros(0),
@@ -308,7 +321,12 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         policy.beside(interval).unwrap(),
                                         authority,
                                     );
-                                    let [_, _, own] = channels();
+                                    let [_, network, own] = channels();
+                                    // Another radio of ours looks for it on the station's channels.
+                                    let (own, name) = match plan.ether {
+                                        Some(_) => (network, SSID),
+                                        None => (own, OWN_SSID),
+                                    };
                                     let mut ap_room = MaybeUninit::uninit();
                                     let of_client = |word, query| ClientPermits {
                                         word,
@@ -333,7 +351,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                     let access_point =
                                         AccessPoint::<Lanes<'_, '_, '_>, _, CLIENTS, 1>::build(
                                             &mut ap_room,
-                                            access_point_configuration(),
+                                            access_point_configuration(ACCESS_POINT),
                                             permits,
                                         );
                                     let roles = AccessPointParts {
@@ -370,12 +388,21 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         stop: Some(roles.stop),
                                         shutdown: Some(shutdown),
                                         log: Log::new(),
+                                        computed: None,
                                         retired: None,
                                     };
                                     controller
                                         .set_profile(&ApProfile {
-                                            ssid: Ssid::new(OWN_SSID).unwrap(),
-                                            security: ApSecurity::Open,
+                                            ssid: Ssid::new(name).unwrap(),
+                                            security: match plan.network {
+                                                Network::Open => ApSecurity::Open,
+                                                Network::Wpa2 => ApSecurity::Wpa2Personal {
+                                                    pmk: Pmk::from_bytes(PMK),
+                                                },
+                                                Network::Wpa3 => ApSecurity::Wpa3Personal {
+                                                    credential: credential(),
+                                                },
+                                            },
                                             dtim_period: DtimPeriod::new(1).unwrap(),
                                             limit: ApClientLimit::ALL,
                                         })
@@ -391,7 +418,8 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         &mut application,
                                         &mut level,
                                         plan,
-                                    );
+                                    )
+                                    .await;
                                     let stands = level.stands();
                                     let shown = Shown {
                                         told: application.log.told,
@@ -461,9 +489,5 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
             .await
         }
     ));
-    let mut cx = Context::from_waker(Waker::noop());
-    let Poll::Ready(shown) = Future::poll(test, &mut cx) else {
-        panic!("the test waits for nothing");
-    };
-    shown
+    test.await
 }

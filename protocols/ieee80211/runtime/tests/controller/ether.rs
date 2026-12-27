@@ -1,0 +1,186 @@
+//! One air and one clock for two radios of ours: each says when it wants its next turn, the nearest instant of
+//! all is everybody's, and what one sends the other hears a moment later. A test may have one frame lost behind
+//! its acknowledgement, heard twice, or late.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::vec::Vec;
+
+use core::future::poll_fn;
+use core::pin::Pin;
+use core::task::{Context, Poll, Waker};
+
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_ieee80211_contracts_lower_mac::Channel;
+
+/// From a frame's sending to its hearing.
+const AIRTIME: Duration = Duration::from_micros(100);
+
+/// What the air does with one frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Trouble {
+    /// Its receiver's MAC acknowledged it, and nobody reads it.
+    Lost,
+    Twice,
+    /// It is heard so much later, behind others.
+    Late(Duration),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Side {
+    Runs,
+    /// It rests until this at the latest.
+    Waits(Instant),
+    /// It is so late now, and it does not know yet.
+    Wakes(Instant),
+    Gone,
+}
+
+struct Flies {
+    at: Instant,
+    to: usize,
+    on: Channel,
+    frame: Vec<u8>,
+}
+
+struct Ether {
+    sides: [Side; 2],
+    flies: Vec<Flies>,
+    /// The frames but for the beacons so far.
+    sent: usize,
+    trouble: Option<(usize, Trouble)>,
+}
+
+/// One radio's end of it.
+#[derive(Clone)]
+pub struct End {
+    ether: Rc<RefCell<Ether>>,
+    side: usize,
+}
+
+impl End {
+    /// `frame` goes at `now` on the channel `on`.
+    pub fn sends(&self, now: Instant, on: Channel, frame: &[u8]) {
+        let mut ether = self.ether.borrow_mut();
+        let trouble = if frame[0] == 0x80 {
+            None
+        } else {
+            ether.sent += 1;
+            ether
+                .trouble
+                .filter(|(which, _)| which + 1 == ether.sent)
+                .map(|(_, trouble)| trouble)
+        };
+        let mut flies = |behind: Duration| {
+            ether.flies.push(Flies {
+                at: now.saturating_add(AIRTIME).saturating_add(behind),
+                to: 1 - self.side,
+                on,
+                frame: frame.to_vec(),
+            });
+        };
+        match trouble {
+            None => flies(Duration::ZERO),
+            Some(Trouble::Lost) => {}
+            Some(Trouble::Twice) => {
+                flies(Duration::ZERO);
+                flies(AIRTIME);
+            }
+            Some(Trouble::Late(behind)) => flies(behind),
+        }
+    }
+
+    /// What is heard at `now`.
+    pub fn hears(&self, now: Instant) -> Vec<(Channel, Vec<u8>)> {
+        let mut ether = self.ether.borrow_mut();
+        let mine = |flies: &mut Flies| flies.to == self.side && flies.at <= now;
+        ether
+            .flies
+            .extract_if(.., mine)
+            .map(|flies| (flies.on, flies.frame))
+            .collect()
+    }
+
+    /// Rest until something comes, or `wants` at the latest: what time it is then.
+    pub async fn rests(&self, wants: Instant) -> Instant {
+        self.ether.borrow_mut().sides[self.side] = Side::Waits(wants);
+        poll_fn(|_| {
+            let side = &mut self.ether.borrow_mut().sides[self.side];
+            match *side {
+                Side::Wakes(now) => {
+                    *side = Side::Runs;
+                    Poll::Ready(now)
+                }
+                Side::Runs | Side::Waits(_) | Side::Gone => Poll::Pending,
+            }
+        })
+        .await
+    }
+
+    /// Which of the two it is, for what each draws.
+    pub const fn side(&self) -> usize {
+        self.side
+    }
+}
+
+/// Have two radios live over one air, with `trouble` of the frame of this number: what each showed, and how many
+/// frames went.
+pub fn meet<A, B>(
+    trouble: Option<(usize, Trouble)>,
+    first: impl AsyncFnOnce(End) -> A,
+    second: impl AsyncFnOnce(End) -> B,
+) -> (A, B, usize) {
+    let ether = Rc::new(RefCell::new(Ether {
+        sides: [Side::Runs; 2],
+        flies: Vec::new(),
+        sent: 0,
+        trouble,
+    }));
+    let end = |side| End {
+        ether: Rc::clone(&ether),
+        side,
+    };
+    let mut first = core::pin::pin!(first(end(0)));
+    let mut second = core::pin::pin!(second(end(1)));
+    let (mut one, mut two) = (None, None);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut lives = |at: &mut Option<A>, other: &mut Option<B>| {
+        if at.is_none()
+            && let Poll::Ready(shown) = Pin::as_mut(&mut first).poll(&mut cx)
+        {
+            *at = Some(shown);
+            ether.borrow_mut().sides[0] = Side::Gone;
+        }
+        if other.is_none()
+            && let Poll::Ready(shown) = Pin::as_mut(&mut second).poll(&mut cx)
+        {
+            *other = Some(shown);
+            ether.borrow_mut().sides[1] = Side::Gone;
+        }
+    };
+    loop {
+        lives(&mut one, &mut two);
+        if one.is_some() && two.is_some() {
+            break;
+        }
+        let mut ether = ether.borrow_mut();
+        let gone = ether.sides.map(|side| side == Side::Gone);
+        ether.flies.retain(|flies| !gone[flies.to]);
+        let wants = ether.sides.iter().filter_map(|side| match side {
+            Side::Waits(at) => Some(*at),
+            Side::Runs | Side::Wakes(_) | Side::Gone => None,
+        });
+        let now = wants.chain(ether.flies.iter().map(|flies| flies.at)).min();
+        let now = now.expect("somebody lives, and wants something");
+        for side in &mut ether.sides {
+            if let Side::Waits(_) = side {
+                *side = Side::Wakes(now);
+            }
+        }
+    }
+    let sent = ether.borrow().sent;
+    match (one, two) {
+        (Some(one), Some(two)) => (one, two, sent),
+        _ => panic!("both came to their end"),
+    }
+}

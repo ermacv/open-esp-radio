@@ -70,7 +70,8 @@ use oer_protocols_ieee80211_wire::station::{
 use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
 use crate::engine::ByEngine;
-use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client};
+use crate::ether::End;
+use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client, credential};
 use crate::rules::{Asks, EndOf, Rules, Seen};
 use crate::scripted::ByScript;
 
@@ -117,38 +118,42 @@ pub fn port_on(number: u8) -> PortOn {
     SupportedChannel::new(permitted).unwrap()
 }
 
-const POLICY: StaPolicy = match StaPolicy::new(StaPolicyValues {
-    authentication: Duration::from_millis(500),
-    authentications: NonZeroU8::MIN,
-    association: StaAssociationPolicy {
-        answer: Duration::from_millis(500),
-        retry: Duration::from_millis(160),
-        comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_000),
-        comeback_margin: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(100),
-    },
-    sae: StaSaePolicy {
-        commit: Duration::from_secs(4),
-        confirm: Duration::from_secs(2),
-    },
-    message1: Duration::from_secs(3),
-    message3: Duration::from_secs(6),
-    sa_query: SaQueryNumbers {
-        retry: Duration::from_millis(200),
-        timeout: Duration::from_millis(1_024),
-    },
-    frame: Duration::from_secs(5),
-    link: StaLinkPolicy {
-        // The test says when a link is lost.
-        silence: Duration::from_micros(u64::MAX),
-        answered: Duration::from_secs(3),
-        probe: Duration::from_millis(500),
-        probes: NonZeroU8::MIN,
-        directed: 1,
-    },
-}) {
-    Ok(policy) => policy,
-    Err(_) => panic!("every time is some time"),
-};
+/// Of a link that no silence ends: the test says when it is lost.
+pub const FOREVER: Duration = Duration::from_micros(u64::MAX);
+
+const fn policy(silence: Duration) -> StaPolicy {
+    match StaPolicy::new(StaPolicyValues {
+        authentication: Duration::from_millis(500),
+        authentications: NonZeroU8::MIN,
+        association: StaAssociationPolicy {
+            answer: Duration::from_millis(500),
+            retry: Duration::from_millis(160),
+            comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_000),
+            comeback_margin: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(100),
+        },
+        sae: StaSaePolicy {
+            commit: Duration::from_secs(4),
+            confirm: Duration::from_secs(2),
+        },
+        message1: Duration::from_secs(3),
+        message3: Duration::from_secs(6),
+        sa_query: SaQueryNumbers {
+            retry: Duration::from_millis(200),
+            timeout: Duration::from_millis(1_024),
+        },
+        frame: Duration::from_secs(5),
+        link: StaLinkPolicy {
+            silence,
+            answered: Duration::from_secs(3),
+            probe: Duration::from_millis(500),
+            probes: NonZeroU8::MIN,
+            directed: 1,
+        },
+    }) {
+        Ok(policy) => policy,
+        Err(_) => panic!("every time is some time"),
+    }
+}
 
 pub const fn retry(attempts: Attempts) -> RetryPolicy {
     match RetryPolicy::new(RetryPolicyValues {
@@ -265,6 +270,10 @@ pub struct Plan<'p> {
     pub spacing: Duration,
     /// How long the application's level is about something else before each turn.
     pub late: Duration,
+    /// The air of a meeting with another radio of ours, in place of the test's network.
+    pub ether: Option<End>,
+    /// For how long the station's network may be silent before the station asks whether it is there.
+    pub silence: Duration,
 }
 
 /// Whose the radio's level is.
@@ -326,6 +335,10 @@ pub trait Level {
     fn air(&mut self) -> &mut Air;
     /// The access point sends the station away.
     fn farewell(&mut self);
+    /// `frame` came over the air that another radio of ours is on.
+    fn hears(&mut self, _on: Channel, _frame: &[u8]) {
+        panic!("this level has the test's network");
+    }
     /// `frames` of our own network's clients come at once.
     fn clients_say(&mut self, _frames: &[Vec<u8>]) {
         panic!("no network of ours is there");
@@ -448,6 +461,8 @@ pub struct Log {
     pub told: Vec<Told>,
     pub at: Vec<Duration>,
     pub now: Instant,
+    /// The curve engine has an answer, which nobody will tell of again.
+    pub computed: bool,
 }
 
 impl Log {
@@ -457,6 +472,7 @@ impl Log {
             told: Vec::new(),
             at: Vec::new(),
             now: BEGINS,
+            computed: false,
         }
     }
 
@@ -468,6 +484,9 @@ impl Log {
 
 /// An application that a script drives.
 pub trait Scripted<'id, R: Roles<'id>, T> {
+    /// Those of the roles' lanes.
+    const TICKETS: usize;
+
     fn log(&mut self) -> &mut Log;
     /// It names the station's network, or one that is nowhere.
     fn names(controller: &mut Controller<'_, 'id, R, T>, ours: bool, network: Network);
@@ -479,6 +498,8 @@ pub trait Scripted<'id, R: Roles<'id>, T> {
 impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
     for Application<'id, T, P>
 {
+    const TICKETS: usize = STATION_COMMANDS;
+
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
@@ -614,11 +635,27 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
     }
 }
 
-pub struct Same;
+/// The random octets of a radio.
+pub enum Draws {
+    /// All the same, which the test's network knows.
+    Same,
+    /// Others at each draw, and others of each radio.
+    Differs(u64),
+}
 
-impl RandomSource for Same {
+impl RandomSource for Draws {
     fn fill(&mut self, octets: &mut [u8]) -> Result<(), RandomRefused> {
-        octets.fill(3);
+        let Self::Differs(state) = self else {
+            octets.fill(3);
+            return Ok(());
+        };
+        for octet in octets {
+            // The step of a 64-bit xorshift.
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            *octet = (*state >> 32) as u8;
+        }
         Ok(())
     }
 }
@@ -632,6 +669,15 @@ fn says(from: &[u8], each: fn(u8) -> Vec<u8>) -> Vec<Vec<u8>> {
 /// is a failure.
 const TURNS: usize = 200;
 const DEADLINES: usize = 400;
+
+/// What `future`, which waits for nothing, comes to.
+pub fn at_once<T>(future: impl Future<Output = T>) -> T {
+    let mut cx = Context::from_waker(Waker::noop());
+    let Poll::Ready(came) = pin!(future).poll(&mut cx) else {
+        panic!("the test waits for nothing");
+    };
+    came
+}
 
 /// Run `plan`, and say what it showed.
 pub fn shows(plan: &Plan<'_>) -> Shown {
@@ -662,7 +708,7 @@ fn passes(level: &mut dyn Level, now: Instant, late: Duration) -> Instant {
 
 /// Have `controller` and its `application` play the script of `plan` over `level`, a turn over `lanes` after a
 /// turn: how many cuts there were, and the runs that the radio was asked for by their channel.
-pub fn plays<'id, R, T, L, A>(
+pub async fn plays<'id, R, T, L, A>(
     controller: &mut Controller<'_, 'id, R, T>,
     lanes: &mut L,
     application: &mut A,
@@ -677,7 +723,11 @@ where
 {
     let mut at = 0;
     let mut starts = Starts::default();
-    let mut rules = Rules::new();
+    let mut rules = Rules::new(A::TICKETS);
+    let mut draws = match &plan.ether {
+        Some(end) => Draws::Differs(0x9e37_79b9_7f4a_7c15 >> end.side()),
+        None => Draws::Same,
+    };
     level.is_now(application.log().now);
     for step in plan.script {
         let mut patience = ms(1_500);
@@ -702,9 +752,11 @@ where
             ask => application.log().asks.push_back(ask),
         }
         let end = application.log().now.saturating_add(patience);
+        // A long wait has the deadlines of its beacons and of its attempts too.
+        let most = DEADLINES + (patience.as_micros() / 10_000) as usize;
         for deadline in 0.. {
             assert!(
-                deadline < DEADLINES,
+                deadline < most || plan.ether.is_some(),
                 "no rest: {:?}",
                 application.log().told
             );
@@ -717,6 +769,7 @@ where
                 );
                 let now = passes(level, application.log().now, plan.late);
                 application.log().now = now;
+                rules.turns();
                 let mut cut = Cut::<_, A> {
                     rules: &mut rules,
                     reads: PhantomData,
@@ -733,7 +786,7 @@ where
                     application,
                     &mut Beside {
                         aes: &mut SoftwareAes128,
-                        random: &mut Same,
+                        random: &mut draws,
                         events: &mut (),
                         now,
                     },
@@ -748,12 +801,25 @@ where
                     && !turned.radio.is_raised()
                     && !turned.again.is_raised()
                     && application.log().asks.is_empty()
+                    && !application.log().computed
                 {
                     rules.rest(level.stands().on);
                     break;
                 }
             }
             let until = until.into_iter().chain(level.until()).min();
+            if let Some(ether) = &plan.ether {
+                let now = ether.rests(until.unwrap_or(end).min(end)).await;
+                application.log().now = now;
+                level.is_now(now);
+                for (on, frame) in ether.hears(now) {
+                    level.hears(on, &frame);
+                }
+                if now < end {
+                    continue;
+                }
+                break;
+            }
             match until {
                 Some(until) if until < end => {
                     let now = until.max(application.log().now);
@@ -830,6 +896,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                         [1, NETWORK_ON].map(channel),
                                     )
                                     .unwrap(),
+                                    plan.silence,
                                 ),
                                 resources(places, station.tickets, block),
                                 GroupCapacity::<2>::new(),
@@ -883,8 +950,13 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 station: &mut station_up,
                                 units: &mut units_up,
                             };
-                            let (at, runs, seen) =
-                                plays(&mut controller, &mut lanes, &mut application, level, plan);
+                            let (at, runs, seen) = at_once(plays(
+                                &mut controller,
+                                &mut lanes,
+                                &mut application,
+                                level,
+                                plan,
+                            ));
                             let stands = level.stands();
                             let shown = Shown {
                                 told: application.log.told,
@@ -955,7 +1027,7 @@ static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
     wmm: [0; 9],
 };
 
-pub fn configuration<C: InstanceChannel>(channels: [C; 2]) -> StaConfig<C> {
+pub fn configuration<C: InstanceChannel>(channels: [C; 2], silence: Duration) -> StaConfig<C> {
     let channels = channels.map(|channel| ScanChannel {
         channel,
         he_power: StaHePower {
@@ -971,12 +1043,17 @@ pub fn configuration<C: InstanceChannel>(channels: [C; 2]) -> StaConfig<C> {
         scan_ends: ScanEnds::BehindTheLast,
         skipped_absences: 3,
         access_point_margin: Decibels::new(6),
-        supported_rates: Set::of_each([SupportedRate::Dsss1M, SupportedRate::Dsss2M]),
+        supported_rates: Set::of_each([
+            SupportedRate::Dsss1M,
+            SupportedRate::Dsss2M,
+            SupportedRate::Cck5M5,
+            SupportedRate::Cck11M,
+        ]),
         basic_rates: Set::of_each([SupportedRate::Dsss1M]),
         association: &CAPABILITIES,
         listen_interval: StationListenInterval::new(10).unwrap(),
         tx_block_ack: None,
-        policy: POLICY,
+        policy: policy(silence),
     }
 }
 
@@ -1004,6 +1081,10 @@ pub fn profile(ours: bool, network: Network) -> StaProfile<ModelCaps> {
         security: match network {
             Network::Open => StaSecurity::Open,
             Network::Wpa2 => StaSecurity::Wpa2Personal {
+                pmk: Pmk::from_bytes(PMK),
+            },
+            Network::Wpa3 => StaSecurity::Personal {
+                credential: credential(),
                 pmk: Pmk::from_bytes(PMK),
             },
         },

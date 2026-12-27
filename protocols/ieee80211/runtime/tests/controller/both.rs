@@ -10,9 +10,10 @@ use core::convert::Infallible;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU8;
 use core::pin::pin;
-use core::task::{Context, Poll, Waker};
+use core::task::{Context, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
+use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
@@ -89,14 +90,15 @@ use crate::network::{Air, NETWORK_ON, Network, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted, Shown, Stands,
-    Told, Types, UNITS, WINDOW, configuration, leaked, ms, plays, port_on, profile, resources,
-    station_asks, station_ends,
+    Told, Types, UNITS, WINDOW, at_once, configuration, leaked, ms, plays, port_on, profile,
+    resources, station_asks, station_ends,
 };
 
 pub const CLIENTS: usize = 2;
 /// The station's access point, the clients and the group.
 const PEERS: usize = CLIENTS + 2;
 pub const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
+const ANOTHER: [u8; 6] = [2, 0, 0, 0, 0, 0x98];
 /// Our own network's name.
 pub const OWN_SSID: &[u8] = b"ours";
 /// Our own network's channel without a station's link.
@@ -194,9 +196,9 @@ pub const fn channels() -> [On; 3] {
 
 static COUNTRY: BssCountry = BssChannel::country(&channels());
 
-pub fn access_point_configuration() -> ApConfig<ModelCaps> {
+pub fn access_point_configuration(address: [u8; 6]) -> ApConfig<ModelCaps> {
     ApConfig {
-        address: IndividualAddress::new(Eui48::new(ACCESS_POINT)).unwrap(),
+        address: IndividualAddress::new(Eui48::new(address)).unwrap(),
         advertisement: ADVERTISEMENT,
         country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
@@ -233,12 +235,15 @@ struct Application<'id, T, P> {
     stop: Option<Permission<'id, kind::Stop>>,
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
+    computed: Option<Of<Completion<StationAsker>, Completion<ResponderAsker>>>,
     retired: Option<Retired<'id, T, P>>,
 }
 
 impl<'r, 'id, 's, 'b, 'c, 'q, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, T>
     for Application<'id, T, P>
 {
+    const TICKETS: usize = STATION_COMMANDS + BSS_COMMANDS + 2 * CLIENTS;
+
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
@@ -382,11 +387,19 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, T, Inf
         self.log.tells(told);
     }
     fn dropped(&mut self, _: BothDropped<Infallible>) {}
-    fn compute(&mut self, _: Of<Operation<'_, StationAsker>, Operation<'_, ResponderAsker>>) {
-        panic!("an open network asks for no curve");
+    fn compute(
+        &mut self,
+        operation: Of<Operation<'_, StationAsker>, Operation<'_, ResponderAsker>>,
+    ) {
+        self.log.computed = true;
+        self.computed = Some(match operation {
+            Of::Station(operation) => Of::Station(run(operation)),
+            Of::AccessPoint(operation) => Of::AccessPoint(run(operation)),
+        });
     }
     fn completion(&mut self) -> Option<Of<Completion<StationAsker>, Completion<ResponderAsker>>> {
-        None
+        self.log.computed = false;
+        self.computed.take()
     }
     fn retired(
         &mut self,
@@ -426,6 +439,11 @@ passes! {
 /// Run `plan` from a stopped radio on, both networks named, and say what it showed. Each lane is whole behind
 /// a shutdown. The plan's level is the engine's, whatever it says.
 pub fn shows(plan: &Plan<'_>) -> Shown {
+    at_once(lives(plan))
+}
+
+/// The same of a radio that may be on one air with another.
+pub async fn lives(plan: &Plan<'_>) -> Shown {
     let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut station_lane = Circulation::<
         StationWord<ModelBlock, ModelCaps>,
@@ -480,7 +498,12 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             agreements: BankShare::new(MODEL_AGREEMENTS as u8),
                                             rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
                                         };
-                                        let [own, access_point] = [OWN, ACCESS_POINT]
+                                        // The radio that it meets has the other address.
+                                        let ours = match plan.ether {
+                                            Some(_) => ANOTHER,
+                                            None => ACCESS_POINT,
+                                        };
+                                        let [own, access_point] = [OWN, ours]
                                             .map(|own| IndividualAddress::new(Eui48::new(own)));
                                         let addresses =
                                             BothAddresses::new(own.unwrap(), access_point.unwrap())
@@ -544,7 +567,8 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             engine,
                                             port: &mut port,
                                             parties: Parties::default(),
-                                            air: Air::new(plan.network, plan.spacing),
+                                            air: Air::new(plan.network, plan.spacing)
+                                                .over(plan.ether.clone()),
                                             owed: Rest::Event,
                                             until: None,
                                             now: Instant::from_micros(0),
@@ -572,7 +596,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             (MaybeUninit::uninit(), MaybeUninit::uninit());
                                         let (machine, credits) = Station::build(
                                             &mut room,
-                                            configuration([one, network]),
+                                            configuration([one, network], plan.silence),
                                             resources(places, station.tickets, block),
                                             GroupCapacity::<2>::new(),
                                         );
@@ -599,7 +623,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         let access_point =
                                             AccessPoint::<Lanes<'_, '_, '_>, _, CLIENTS, 1>::build(
                                                 &mut ap_room,
-                                                access_point_configuration(),
+                                                access_point_configuration(ours),
                                                 permits,
                                             );
                                         let roles = Each {
@@ -653,6 +677,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             stop: Some(roles.access_point.stop),
                                             shutdown: Some(shutdown),
                                             log: Log::new(),
+                                            computed: None,
                                             retired: None,
                                         };
                                         controller
@@ -678,7 +703,8 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             &mut application,
                                             &mut level,
                                             plan,
-                                        );
+                                        )
+                                        .await;
                                         let stands = level.stands();
                                         let shown = Shown {
                                             told: application.log.told,
@@ -763,9 +789,5 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
             .await
         }
     ));
-    let mut cx = Context::from_waker(Waker::noop());
-    let Poll::Ready(shown) = Future::poll(test, &mut cx) else {
-        panic!("the test waits for nothing");
-    };
-    shown
+    test.await
 }

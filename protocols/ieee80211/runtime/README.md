@@ -62,6 +62,8 @@ controller](../core/controller/README.md) goes to it one input at a time, and ea
 next. **It is the one place that says in which order the lanes are read**: the radio's lane whole, the other lanes' ends, a run's
 end that was read, the received frames (as many as their lane has tickets at the most, each behind what is owed of the one before it), the deadlines, one command of the
 application's, and what is owed then. The lanes are a trait (`Lanes`), so that a test may come between two reads, and
+A turn gives a lane as many commands at the most as it has tickets, since none comes back but
+by the reads that a turn begins with.
 `StationLanes`, `AccessPointLanes` and `BothLanes` are those of each set of roles. `Above` is the application with its curve engine.
 
 `tests/controller` runs it over the real lanes and an access point of the test's own, open or with WPA2, with one of two
@@ -70,6 +72,10 @@ reads of a turn, or the level of an image (`engine.rs`), a pass of the data engi
 reference model. A script shows the same over both. A
 station and an access point together (`both.rs`) run over the second level alone, whose engine is that of both, and so does an access point alone (`own.rs`); the
 level of the two is written once (`passes.rs`), and clients of our own network speak to it.
+
+**Our station meets our access point** in `ether.rs`: two radios, each with its engine, controller and lanes, on one clock and one
+air, open, with WPA2 and with WPA3, whose curve runs. Each frame of a meeting is lost behind its acknowledgement, heard
+twice or late once.
 
 **What may be asked when is held at the lanes** (`rules.rs`), over every level, script and order of these tests: a run, a halt and a
 release only with every command of a role's ended, one move at a time, a linked station's only once its access point heard that
