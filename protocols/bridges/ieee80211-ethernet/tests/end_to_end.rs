@@ -400,6 +400,7 @@ macro_rules! on_radio {
                     panic!("the model starts at once");
                 };
                 let mut slot = MaybeUninit::uninit();
+                let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut $engine = Engine::place(
                     &mut slot,
                     2,
@@ -420,7 +421,7 @@ macro_rules! on_radio {
                     ),
                     install.data,
                     install.gate,
-                    &mut [] as &mut [FragmentContext; 0],
+                    &mut fragments,
                 );
                 let mut lanes: Between<_> = Lanes::new(
                     AtomicWaker::new(),

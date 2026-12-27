@@ -39,8 +39,7 @@ use crate::packet_number::advance;
 /// The most contexts an owner's memory has.
 pub const CONTEXTS: usize = 8;
 
-/// The fewest contexts the standard asks of a station. A composition may
-/// give fewer, none too: that is its departure.
+/// The fewest contexts of a receiver, as many as the standard asks of a station.
 ///
 /// SOURCE: IEEE Std 802.11, MSDU and MMPDU defragmentation (10.5 in the 2020
 /// edition), "A STA shall support the concurrent reception of fragments of
@@ -291,9 +290,18 @@ pub struct Fragments<'m> {
 }
 
 impl<'m> Fragments<'m> {
-    /// Over the memory of `contexts`, of which none may be: then no MSDU in
-    /// fragments is taken. Each is given up `whole_within` after its first
-    /// fragment came.
+    /// Over the memory of `contexts`, [`LEAST_CONTEXTS`] at least. Each MSDU is given up
+    /// `whole_within` after its first fragment came.
+    ///
+    /// ```compile_fail,E0080
+    /// # use oer_portable_time_values::Duration;
+    /// use oer_protocols_ieee80211_core_upper_mac::fragmentation::{FragmentContext, Fragments};
+    /// fn two(contexts: &mut [FragmentContext; 2]) -> Fragments<'_> {
+    ///     Fragments::new(contexts, Duration::from_millis(500))
+    /// }
+    /// // Instantiated, so its check runs.
+    /// let _: fn(&mut [FragmentContext; 2]) -> Fragments<'_> = two;
+    /// ```
     pub fn new<const N: usize>(
         contexts: &'m mut [FragmentContext; N],
         whole_within: Duration,
@@ -301,6 +309,9 @@ impl<'m> Fragments<'m> {
         const {
             if N > CONTEXTS {
                 panic!("a receiver has at most CONTEXTS contexts");
+            }
+            if N < LEAST_CONTEXTS {
+                panic!("a receiver has LEAST_CONTEXTS contexts at least");
             }
         };
         let mut shelves = [const { Shelf::Away }; CONTEXTS];

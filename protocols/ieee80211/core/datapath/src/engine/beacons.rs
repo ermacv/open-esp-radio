@@ -487,7 +487,7 @@ where
         };
         let at = match class {
             Class::Beacon => BEACON_LINE,
-            Class::Answer | Class::Given(_) => PROBE_LINE,
+            Class::Answer | Class::Given(_) | Class::Elsewhere(..) => PROBE_LINE,
         };
         let goes = Goes {
             class,

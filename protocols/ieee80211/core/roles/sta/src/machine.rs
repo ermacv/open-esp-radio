@@ -2491,6 +2491,13 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 SupportedFilter<C::Caps, StationRole>,
                 SupportedFilter<C::Caps, StationRole>,
             ) = (Rules::<C::Caps>::MEMBER, Rules::<C::Caps>::WIDENED);
+            if <C::Caps as Ieee80211Capabilities>::CAPS
+                .max_mpdu_length
+                .get()
+                < STA_FRAME_CAPACITY
+            {
+                panic!("a transmit buffer of the port holds the station's longest frame");
+            }
         }
         let StationResources { places, permits } = resources;
         let StationRoom {

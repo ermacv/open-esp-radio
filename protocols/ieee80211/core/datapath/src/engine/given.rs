@@ -18,13 +18,14 @@ use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use super::keys::KeyIs;
 use super::part::{Asked, Data, Part, empty};
 use super::station::{Agreed, FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{DataEvent, EnginePort, EventSink, Hold, LiesFor};
+use super::{DataEvent, EnginePort, EventSink, FrameGoes, Hold, LiesFor};
 use crate::names::PeerOf;
 use crate::numbers::Drawn;
 use crate::own::{
     Commanding, Fate, GIVEN_FRAMES, GivenLines, LINES, Lane, Manner, OwnKind, PeerAt,
 };
 use crate::plane::{FCS_LEN, TxWindow};
+use crate::queues::OwnList;
 use crate::record::{Frame, LinkSerial, PacketNumberOf, Tries, What};
 
 impl<
@@ -69,7 +70,10 @@ where
             return Err((Unsent::Stopped, block, then));
         }
         let goes = Goes {
-            class: Class::Given(order.class),
+            class: match order.goes {
+                FrameGoes::Home => Class::Given(order.class),
+                FrameGoes::On(_) => Class::Elsewhere(order.class, at),
+            },
             sealed: order.sealed,
             plan: order.plan,
             until: order.until,
@@ -255,6 +259,8 @@ where
 pub(super) enum Class {
     /// A controller's.
     Given(FrameClass),
+    /// The same of this line, for a channel that its order names.
+    Elsewhere(FrameClass, Index<GIVEN_FRAMES>),
     /// An access point's beacon.
     Beacon,
     /// Its Probe Response.
@@ -266,7 +272,11 @@ impl Class {
     const fn lane(self, link: Option<(PeerAt, PeerQos)>) -> Option<Lane> {
         match self {
             Self::Given(class) => class.lane(link),
-            Self::Beacon => Some(Lane::Own(TxContender::Beacon)),
+            Self::Elsewhere(class, at) => match class.lane(link) {
+                Some(Lane::Own(_)) => Some(Lane::Own(OwnList::Elsewhere(at))),
+                among_data => among_data,
+            },
+            Self::Beacon => Some(Lane::Own(OwnList::Home(TxContender::Beacon))),
             Self::Answer => FrameClass::Management.lane(link),
         }
     }
@@ -274,7 +284,7 @@ impl Class {
     /// `plan` by what answers the frame.
     const fn answered(self, plan: ManagementTxPlan) -> Single<ManagementTxPlan, ManagementTxPlan> {
         match self {
-            Self::Given(class) => class.answered(plan),
+            Self::Given(class) | Self::Elsewhere(class, _) => class.answered(plan),
             Self::Beacon => Single::Unanswered(plan),
             Self::Answer => FrameClass::Management.answered(plan),
         }
@@ -283,7 +293,7 @@ impl Class {
     /// The octets of its MAC header.
     const fn header(self) -> usize {
         match self {
-            Self::Given(class) => class.header(),
+            Self::Given(class) | Self::Elsewhere(class, _) => class.header(),
             Self::Beacon | Self::Answer => FrameClass::Management.header(),
         }
     }

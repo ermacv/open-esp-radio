@@ -1064,8 +1064,8 @@ where
             budget,
             events,
         )),
-        TxList::Own(role, contender) => End::Own(OwnEnd::new(
-            (role, contender),
+        TxList::Own(role, list) => End::Own(OwnEnd::new(
+            (role, list.contender()),
             sent,
             own_settling(role),
             move |record: &Frame| manner(role, record),

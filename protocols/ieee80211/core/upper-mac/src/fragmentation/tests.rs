@@ -5,6 +5,7 @@ use std::vec::Vec;
 const WITHIN: Duration = Duration::from_millis(100);
 const A: Eui48 = Eui48::new([2, 0, 0, 0, 0, 0xa]);
 const B: Eui48 = Eui48::new([2, 0, 0, 0, 0, 0xb]);
+const C: Eui48 = Eui48::new([2, 0, 0, 0, 0, 0xc]);
 const TO: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
 const FROM: Eui48 = Eui48::new([2, 0, 0, 0, 0, 2]);
 
@@ -68,7 +69,7 @@ fn an_msdu_is_whole_from_its_fragments_wherever_it_was_cut() {
         if whole.len().div_ceil(size) > 16 {
             continue;
         }
-        let mut memory = [const { FragmentContext::new() }; 1];
+        let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
         let mut fragments = Fragments::new(&mut memory, WITHIN);
         let parts: Vec<&[u8]> = whole.chunks(size).collect();
         for (number, bytes) in parts.iter().enumerate() {
@@ -114,7 +115,7 @@ fn a_fragment_that_does_not_follow_ends_its_msdu() {
         },
     ];
     for fragment in wrong {
-        let mut memory = [const { FragmentContext::new() }; 2];
+        let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
         let mut fragments = Fragments::new(&mut memory, WITHIN);
         assert_eq!(
             fragments.join(&part(A, 7, 0, head), at(1)),
@@ -131,7 +132,7 @@ fn a_fragment_that_does_not_follow_ends_its_msdu() {
         );
     }
     // The other way round: the first open, the second protected.
-    let mut memory = [const { FragmentContext::new() }; 1];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     let open = Fragment {
         number: None,
@@ -154,7 +155,7 @@ fn an_open_msdu_with_a_part_missing_is_nothing() {
         ..fragment
     };
     let bytes: &'static [u8] = std::boxed::Box::leak(whole.into_boxed_slice());
-    let mut memory = [const { FragmentContext::new() }; 1];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     assert_eq!(
         fragments.join(&open(part(A, 7, 0, &bytes[..9])), at(1)),
@@ -171,7 +172,7 @@ fn an_open_msdu_with_a_part_missing_is_nothing() {
 #[test]
 fn lanes_are_put_together_side_by_side() {
     let (one, two) = (msdu(&[1; 6]), msdu(&[2; 6]));
-    let mut memory = [const { FragmentContext::new() }; 3];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     let of_tid = |fragment: Fragment<'static>, tid| Fragment {
         lane: Lane {
@@ -215,8 +216,8 @@ fn lanes_are_put_together_side_by_side() {
 fn a_new_msdu_takes_its_lanes_context_then_a_free_one_then_the_oldest() {
     let whole = msdu(&[5; 4]);
     let (head, tail) = whole.split_at(4);
-    let c = Eui48::new([2, 0, 0, 0, 0, 0xc]);
-    let mut memory = [const { FragmentContext::new() }; 2];
+    let d = Eui48::new([2, 0, 0, 0, 0, 0xd]);
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     assert_eq!(
         fragments.join(&part(A, 7, 0, head), at(1)),
@@ -231,25 +232,30 @@ fn a_new_msdu_takes_its_lanes_context_then_a_free_one_then_the_oldest() {
         fragments.join(&part(B, 1, 0, head), at(3)),
         Ok(Joined::Begun)
     );
+    assert_eq!(
+        fragments.join(&part(d, 4, 0, head), at(3)),
+        Ok(Joined::Begun)
+    );
     let joined = fragments.join(&last(part(A, 8, 1, tail)), at(4)).unwrap();
     assert_eq!(read(&mut fragments, joined), [5; 4]);
     assert_eq!(
         fragments.join(&part(A, 9, 0, head), at(5)),
         Ok(Joined::Begun)
     );
-    // Both taken: the older one, B's, gives way.
+    // All taken: the oldest, B's, gives way.
     assert_eq!(
-        fragments.join(&part(c, 3, 0, head), at(6)),
+        fragments.join(&part(C, 3, 0, head), at(6)),
         Ok(Joined::Begun)
     );
     assert_eq!(
         fragments.join(&last(part(B, 1, 1, tail)), at(7)),
         Err(FragmentRefused::Orphan)
     );
-    // Both whole and unread: there is no context.
+    // All whole and unread: there is no context.
     let unread = [
+        fragments.join(&last(part(d, 4, 1, tail)), at(8)).unwrap(),
         fragments.join(&last(part(A, 9, 1, tail)), at(8)).unwrap(),
-        fragments.join(&last(part(c, 3, 1, tail)), at(8)).unwrap(),
+        fragments.join(&last(part(C, 3, 1, tail)), at(8)).unwrap(),
     ];
     assert_eq!(
         fragments.join(&part(B, 2, 0, head), at(9)),
@@ -270,7 +276,7 @@ fn a_late_fragment_goes_on_with_nothing() {
     let whole = msdu(&[5; 4]);
     let (head, tail) = whole.split_at(4);
     for (after, expected) in [(WITHIN.as_micros() - 1, true), (WITHIN.as_micros(), false)] {
-        let mut memory = [const { FragmentContext::new() }; 1];
+        let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
         let mut fragments = Fragments::new(&mut memory, WITHIN);
         assert_eq!(
             fragments.join(&part(A, 7, 0, head), at(5)),
@@ -287,7 +293,7 @@ fn a_late_fragment_goes_on_with_nothing() {
 fn what_is_forgotten_goes_on_with_nothing() {
     let whole = msdu(&[5; 4]);
     let (head, tail) = whole.split_at(4);
-    let mut memory = [const { FragmentContext::new() }; 2];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     for transmitter in [A, B] {
         assert_eq!(
@@ -310,7 +316,7 @@ fn what_is_forgotten_goes_on_with_nothing() {
 fn what_one_device_sends_to_two_of_our_addresses_are_two_lanes() {
     let whole = msdu(&[5; 4]);
     let (head, tail) = whole.split_at(4);
-    let mut memory = [const { FragmentContext::new() }; 2];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     let to = |receiver, fragment: Fragment<'static>| Fragment {
         lane: Lane {
@@ -341,27 +347,31 @@ fn what_one_device_sends_to_two_of_our_addresses_are_two_lanes() {
 /// context is not given to the next one while its name is out.
 #[test]
 fn what_is_whole_stays_its_readers() {
-    let mut memory = [const { FragmentContext::new() }; 1];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
-    let joined = fragments
-        .join(&last(part(A, 7, 0, &msdu(&[5; 4]))), at(1))
-        .unwrap();
+    let whole = msdu(&[5; 4]);
+    let joined = [7, 8, 9].map(|number| {
+        let joined = fragments.join(&last(part(A, number, 0, &whole)), at(1));
+        joined.unwrap()
+    });
     fragments.forget(TO, A);
     assert_eq!(
         fragments.join(&part(B, 1, 0, &msdu(&[6; 4])), at(1)),
         Err(FragmentRefused::NoContext)
     );
-    assert_eq!(read(&mut fragments, joined), [5; 4]);
+    for joined in joined {
+        assert_eq!(read(&mut fragments, joined), [5; 4]);
+    }
 }
 
-/// Two whole MSDUs are out at once, each its own context: each is read as it was
-/// sent, and given back in the other order they leave both contexts to the next.
+/// Three whole MSDUs are out at once, each its own context: each is read as it was
+/// sent, and given back in another order they leave every context to the next.
 #[test]
 fn whole_msdus_given_back_in_any_order_leave_every_context() {
-    let mut memory = [const { FragmentContext::new() }; 2];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     for round in 0..2 {
-        let [first, second] = [(A, 5), (B, 6)].map(|(from, octet)| {
+        let [first, second, third] = [(A, 5), (B, 6), (C, 8)].map(|(from, octet)| {
             let bytes = msdu(&[octet; 4]);
             let joined = fragments.join(&last(part(from, round, 0, &bytes)), at(1));
             let Ok(Joined::Whole(whole)) = joined else {
@@ -370,6 +380,8 @@ fn whole_msdus_given_back_in_any_order_leave_every_context() {
             whole
         });
         assert_ne!(first.number(), second.number());
+        assert_ne!(second.number(), third.number());
+        assert_ne!(first.number(), third.number());
         assert_eq!(
             (first.lane().transmitter, second.lane().transmitter),
             (A, B)
@@ -380,7 +392,9 @@ fn whole_msdus_given_back_in_any_order_leave_every_context() {
         );
         assert_eq!(first.msdu().payload, [5; 4]);
         assert_eq!(second.msdu().payload, [6; 4]);
+        assert_eq!(third.msdu().payload, [8; 4]);
         fragments.free(second);
+        fragments.free(third);
         fragments.free(first);
     }
 }
@@ -393,7 +407,7 @@ type Sent<'a> = Vec<(Fragment<'a>, Instant)>;
 /// each of them.
 #[test]
 fn refused_fragments_leave_every_context() {
-    const N: usize = 2;
+    const N: usize = LEAST_CONTEXTS;
     let long = [1; 1500];
     let head = msdu(&[7; 4]);
     let first = part(A, 1, 0, &head);
@@ -443,7 +457,7 @@ fn refused_fragments_leave_every_context() {
             }
             assert_eq!(fragments.join(&end.0, end.1), Err(reason), "{kind}");
         }
-        let whole: Vec<_> = [A, B]
+        let whole: Vec<_> = [A, B, C]
             .into_iter()
             .map(|from| fragments.join(&last(part(from, 2, 0, &head)), at(1)))
             .collect();
@@ -460,7 +474,7 @@ fn refused_fragments_leave_every_context() {
 #[test]
 fn an_msdu_is_an_ethernet_frame_or_nothing() {
     let run = |bytes: &[u8]| {
-        let mut memory = [const { FragmentContext::new() }; 1];
+        let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
         let mut fragments = Fragments::new(&mut memory, WITHIN);
         let (head, tail) = bytes.split_at(bytes.len() / 2);
         fragments.join(&part(A, 7, 0, head), at(1))?;
@@ -474,7 +488,7 @@ fn an_msdu_is_an_ethernet_frame_or_nothing() {
     other[2] = 0;
     assert_eq!(run(&other), Err(FragmentRefused::NoEtherType));
     // What an earlier MSDU left in the context is no header of this one.
-    let mut memory = [const { FragmentContext::new() }; 1];
+    let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
     let mut fragments = Fragments::new(&mut memory, WITHIN);
     let joined = fragments
         .join(&last(part(A, 1, 0, &msdu(&[3; 9]))), at(1))
@@ -486,26 +500,12 @@ fn an_msdu_is_an_ethernet_frame_or_nothing() {
     );
 }
 
-/// Without memory no MSDU in fragments is taken.
-#[test]
-fn no_context_takes_nothing() {
-    let mut fragments = Fragments::new(&mut [], WITHIN);
-    assert_eq!(
-        fragments.join(&part(A, 7, 0, &[1]), at(1)),
-        Err(FragmentRefused::NoContext)
-    );
-    assert_eq!(
-        fragments.join(&part(A, 7, 1, &[1]), at(1)),
-        Err(FragmentRefused::Orphan)
-    );
-}
-
 /// Whatever fragments come, a whole MSDU is the parts of one lane and one
 /// number in their order, and nothing panics.
 fn run(count: usize) {
     let seed = [0, 0, 1, 0, 0, 1, 1, 1, 1, 0, 0, 2];
     oer_protocols_ieee80211_wire::fuzz::inputs(&[&seed], count, 120, |bytes| {
-        let mut memory = [const { FragmentContext::new() }; 2];
+        let mut memory = [const { FragmentContext::new() }; LEAST_CONTEXTS];
         let mut fragments = Fragments::new(&mut memory, WITHIN);
         // What the world sent of each lane's MSDU since its first fragment.
         let mut sent: Vec<((u8, u8), Vec<u8>)> = Vec::new();

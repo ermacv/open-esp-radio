@@ -511,6 +511,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 reassembly: Duration::from_millis(500),
             };
             let mut slot = MaybeUninit::uninit();
+            let mut fragments = [const { FragmentContext::new() }; 3];
             let mut engine = StationEngine::place(
                 &mut slot,
                 8,
@@ -526,7 +527,7 @@ fn meeting<R>(body: impl FnOnce(&mut Meeting<'_, '_>) -> R) -> R {
                 ),
                 install.data,
                 install.gate,
-                &mut [] as &mut [FragmentContext; 0],
+                &mut fragments,
             );
             let EngineData::Rested(data) = engine.data() else {
                 panic!("a new engine's data rests");

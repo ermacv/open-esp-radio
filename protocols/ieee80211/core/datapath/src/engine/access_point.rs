@@ -52,6 +52,7 @@ use super::{
     Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Parts,
     PeerPlace, Query, ReceiveRule, Rest, Surrounds, Turn, withdraw_own,
 };
+use crate::names::PeerSet;
 use crate::names::{Client, PeerOf, group};
 use crate::own::{GIVEN_FRAMES, GivenLines};
 use crate::plane::{BssData, ClientLink};
@@ -511,6 +512,10 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     orders: u32,
     pub(super) stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
     clients: [Occupied<'r, ClientCell<T>>; CLIENTS],
+    /// Whose place holds a command, and whose a question: the ends are looked for in those places
+    /// alone, behind each section.
+    commands: PeerSet<CLIENTS>,
+    queries: PeerSet<CLIENTS>,
 }
 
 /// The places of an [`AccessPointLane`] and of its clients.
@@ -558,6 +563,8 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
                     };
                     Occupied::fill(place, empty)
                 }),
+                commands: PeerSet::EMPTY,
+                queries: PeerSet::EMPTY,
             },
         )
     }
@@ -658,9 +665,8 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
             && matches!(self.start, Place::Free)
             && matches!(self.protection, Place::Free)
             && matches!(self.switch, Place::Free)
-            && self.clients.iter().all(|client| {
-                matches!(client.command, ClientPlace::Free) && matches!(client.query, Place::Free)
-            })
+            && self.commands.is_empty()
+            && self.queries.is_empty()
     }
 
     /// The place of a pairwise key of `client` is empty again. It is of a frame that is here;
@@ -975,7 +981,9 @@ step! {
                 (ClientPlace::Reads(ticket, reads), false)
             }
         };
-        client.index().slot(&mut engine.parts.lane().clients).command = place;
+        let lane = engine.parts.lane();
+        client.index().slot(&mut lane.clients).command = place;
+        lane.commands.insert(client.index());
         if unlinks {
             return steps!(unlink(engine, turn, client));
         }
@@ -986,7 +994,9 @@ step! {
     fn take_query(engine, turn, command: QueryCommand<T::Query, CLIENTS>) -> Rest {
         let QueryCommand { client, ticket, word } = command;
         let QueryWord { transaction, how } = word;
-        client.index().slot(&mut engine.parts.lane().clients).query = Place::Taken(ticket);
+        let lane = engine.parts.lane();
+        client.index().slot(&mut lane.clients).query = Place::Taken(ticket);
+        lane.queries.insert(client.index());
         if engine.data == Data::Flowing {
             clients!(engine).query_is(client, Query::Waits(transaction, how));
         }
@@ -1210,12 +1220,10 @@ macro_rules! ends {
 ends! {
     /// The next command of a client that ended.
     fn client_end(engine) -> Option<ClientEnd<T::Client, CLIENTS>> {
-        let mut unlinked = [false; CLIENTS];
-        for client in Client::<CLIENTS>::every() {
-            *client.index().slot(&mut unlinked) = clients!(engine).unlinked(client);
-        }
-        let lane = engine.parts.lane();
-        for client in Client::every() {
+        for at in engine.parts.lane().commands.each() {
+            let client = Client::of_index(at);
+            let unlinked = clients!(engine).unlinked(client);
+            let lane = engine.parts.lane();
             let place = &mut client.index().slot(&mut lane.clients).command;
             let (ticket, word) = match core::mem::replace(place, ClientPlace::Free) {
                 ClientPlace::Free => continue,
@@ -1224,7 +1232,7 @@ ends! {
                 }
                 ClientPlace::Released(ticket, done) => (ticket, ClientEndWord::Released(done)),
                 ClientPlace::Reads(ticket, reads) => (ticket, ClientEndWord::Reads(reads)),
-                ClientPlace::Unlinks(ticket) if *client.index().entry(&unlinked) => {
+                ClientPlace::Unlinks(ticket) if unlinked => {
                     (ticket, ClientEndWord::Unlinked)
                 }
                 yet @ ClientPlace::Unlinks(_) => {
@@ -1232,6 +1240,7 @@ ends! {
                     continue;
                 }
             };
+            lane.commands.remove(at);
             return Some(ClientEnd { client, ticket, word });
         }
         None
@@ -1239,7 +1248,8 @@ ends! {
 
     /// The next question to a client that ended.
     fn query_end(engine) -> Option<QueryEnd<T::Query, CLIENTS>> {
-        for client in Client::every() {
+        for at in engine.parts.lane().queries.each() {
+            let client = Client::of_index(at);
             let access_point = clients!(engine);
             let end = match access_point.query(client) {
                 Query::Waits(..) | Query::Written(..) => continue,
@@ -1250,7 +1260,9 @@ ends! {
                 }
                 Query::Nothing => FrameEnd::NotSent(Unsent::Stopped),
             };
-            let place = &mut client.index().slot(&mut engine.parts.lane().clients).query;
+            let lane = engine.parts.lane();
+            lane.queries.remove(at);
+            let place = &mut client.index().slot(&mut lane.clients).query;
             if let Some(ticket) = place.give() {
                 clients!(engine).query_is(client, Query::Nothing);
                 return Some(QueryEnd { client, ticket, end });
@@ -1316,6 +1328,10 @@ ends! {
             return Some(BssEnd::Frame(FrameTicket { at, ticket }, end, block, rooms));
         }
         // The last of the ends: nothing else is under way.
+        // Only a stop asks whether the table is empty, which goes over it.
+        if !matches!(engine.parts.lane().stop, StopPlace::Goes(_)) {
+            return None;
+        }
         let empty = ends_of!(emptied(engine, port)) && clients!(engine).clock.is() == TsfIs::Stopped;
         let lane = engine.parts.lane();
         match core::mem::replace(&mut lane.stop, StopPlace::Free) {
@@ -1393,6 +1409,7 @@ pub(super) fn bss_ends<
             }));
         }
     }
+    (lane.commands, lane.queries) = (PeerSet::EMPTY, PeerSet::EMPTY);
     for at in Index::every() {
         let sent = access_point.given.at(at.widen()).ended();
         let cell = at.slot(&mut lane.frames);

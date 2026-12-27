@@ -547,6 +547,7 @@ fn running_on(
                 agreements: BankShare::new(MODEL_AGREEMENTS as u8),
                 rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
             };
+            let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = StationEngine::place(
                 ground.lay(),
                 8,
@@ -554,7 +555,7 @@ fn running_on(
                 (address(OWN), interface),
                 install.data,
                 install.gate,
-                &mut [] as &mut [FragmentContext; 0],
+                &mut fragments,
             );
             let mut place = MaybeUninit::uninit();
             let (machine, live) =
@@ -1170,6 +1171,7 @@ fn on_the_lane(
             for category in WmmAccessCategory::ALL {
                 port.set_air(category, Air::Ack);
             }
+            let mut fragments = [const { FragmentContext::new() }; 3];
             let engine = StationEngine::place(
                 ground.lay(),
                 8,
@@ -1190,7 +1192,7 @@ fn on_the_lane(
                 ),
                 install.data,
                 install.gate,
-                &mut [] as &mut [FragmentContext; 0],
+                &mut fragments,
             );
             let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
             let (machine, live) =

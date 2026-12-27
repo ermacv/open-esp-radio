@@ -350,7 +350,10 @@ fn a_held_link_answers_nothing_until_its_release() {
         around.port.land(&addba(1), meta());
         let _ = engine.received(&mut around.turn());
         let _ = engine.round(&mut around.turn());
-        let own = TxList::Own(VifRole::Station, TxContender::Category(VOICE));
+        let own = TxList::Own(
+            VifRole::Station,
+            crate::queues::OwnList::Home(TxContender::Category(VOICE)),
+        );
         assert_eq!(around.port.queue(own).laid.get(), 1);
         super::linked(engine, |peer| {
             let _ = peer.hold(&mut around.turn());

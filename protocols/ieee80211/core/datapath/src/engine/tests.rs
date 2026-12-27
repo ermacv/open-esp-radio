@@ -27,6 +27,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RateSupport, Width};
 use oer_protocols_ieee80211_contracts_lower_mac::{ReceivePort, RetryPlan, TxTypes};
+use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -1282,34 +1283,6 @@ fn station_with_radio<'e, 'id, const LENT: usize, const P: usize, const W: usize
     Around<'id, StationModel, P>,
     oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
 ) {
-    station_over(run, slot, budget, attempts, lifetime, &mut [])
-}
-
-/// Memory for `N` MSDUs in fragments, which outlives an installation.
-pub(super) fn contexts<'id, const N: usize>() -> &'id mut [FragmentContext; N] {
-    std::boxed::Box::leak(std::boxed::Box::new([const { FragmentContext::new() }; N]))
-}
-
-/// The same with the memory of `fragments` for the MSDUs in fragments.
-pub(super) fn station_over<
-    'e,
-    'id,
-    const LENT: usize,
-    const P: usize,
-    const W: usize,
-    const N: usize,
->(
-    run: Running<'id, StationModel, P>,
-    slot: &'e mut MaybeUninit<RoomOf<StationEngineOn<'e, 'id, LENT, P, W>>>,
-    budget: u8,
-    attempts: u8,
-    lifetime: Duration,
-    fragments: &'id mut [FragmentContext; N],
-) -> (
-    &'e mut StationEngineOn<'e, 'id, LENT, P, W>,
-    Around<'id, StationModel, P>,
-    oer_protocols_ieee80211_contracts_lower_mac::StopRight<'id>,
-) {
     let Running {
         port,
         data: rights,
@@ -1325,7 +1298,7 @@ pub(super) fn station_over<
         (station_address(), interface(BssData::unknown())),
         rights,
         gate,
-        fragments,
+        contexts(),
     ));
     let EngineData::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
@@ -1343,6 +1316,11 @@ pub(super) fn station_over<
         &mut around.turn(),
     );
     (engine, around, right)
+}
+
+/// Memory for the MSDUs in fragments, which outlives an installation.
+pub(super) fn contexts<'id>() -> &'id mut [FragmentContext; LEAST_CONTEXTS] {
+    std::boxed::Box::leak(std::boxed::Box::new([const { FragmentContext::new() }; _]))
 }
 
 /// The window of `size` MPDUs that a peer grants.
@@ -2370,7 +2348,7 @@ fn a_station_without_a_link_refuses_what_the_network_offers_at_once() {
             (station_address(), interface(BssData::unknown())),
             rights,
             gate,
-            &mut [],
+            contexts(),
         ));
         let mut around = Around::new(port, live, Net::new());
         let EngineData::Rested(data) = engine.data() else {
@@ -2789,7 +2767,7 @@ where
         ),
         AccessPointModel::<CLIENTS>::rights(rights),
         gate,
-        contexts::<2>(),
+        contexts(),
     ));
     let EngineData::Rested(data) = engine.data() else {
         panic!("a new engine's data is stopped");
@@ -3771,6 +3749,10 @@ fn of_two_rests_a_round_is_kept() {
     }
 }
 
+/// The longest MPDU that the capabilities of these tests name.
+const LONGEST: oer_protocols_ieee80211_contracts_lower_mac::MpduOctets =
+    oer_protocols_ieee80211_contracts_lower_mac::MpduOctets::constant::<2_304>();
+
 /// [`super::engine_refusal`], the largest window by its number.
 fn engine_refusal(
     staging: usize,
@@ -3787,7 +3769,7 @@ fn engine_refusal(
         most,
         subframes,
         (lent, own_blocks::<StationRole>()),
-        frames,
+        (frames, 2_304, LONGEST),
     )
 }
 
@@ -3821,7 +3803,7 @@ fn an_engine_has_as_many_rows_as_its_port_has_places() {
             window,
             ChainLength::constant::<1>(),
             (1, 1),
-            2,
+            (2, 2_304, LONGEST),
         )
     };
     let rows =
@@ -3833,7 +3815,9 @@ fn an_engine_has_as_many_rows_as_its_port_has_places() {
 #[test]
 fn a_port_of_no_subframe_is_refused() {
     let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
-    let of = |subframes| super::engine_refusal((PLACES, PLACES), 16, window, subframes, (1, 1), 2);
+    let buffers = (2, 2_304, LONGEST);
+    let of =
+        |subframes| super::engine_refusal((PLACES, PLACES), 16, window, subframes, (1, 1), buffers);
     let refused = Some("a port's A-MPDU has one subframe at least");
     assert_eq!(of(ChainLength::ZERO), refused);
     assert_eq!(of(ChainLength::constant::<1>()), None);
@@ -3852,8 +3836,23 @@ fn an_engines_buffers_out_are_refused_exactly_at_their_bounds() {
     // Of two interfaces.
     let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
     let one = ChainLength::constant::<1>();
-    let of = |lent| super::engine_refusal((PLACES, PLACES), 16, window, one, (lent, 2), 8);
+    let buffers = (8, 2_304, LONGEST);
+    let of = |lent| super::engine_refusal((PLACES, PLACES), 16, window, one, (lent, 2), buffers);
     assert_eq!([of(6), of(7)], [None, refused]);
+}
+
+/// A role compares its longest frame with what the capabilities name, so a buffer holds as much.
+#[test]
+fn an_engines_buffers_hold_what_its_ports_capabilities_name() {
+    let window = oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::new(64);
+    let one = ChainLength::constant::<1>();
+    let of = |bytes| {
+        let buffers = (2, bytes, LONGEST);
+        super::engine_refusal((PLACES, PLACES), 16, window, one, (1, 1), buffers)
+    };
+    let refused =
+        Some("a port's transmit buffer holds the longest MPDU that its capabilities name");
+    assert_eq!([2_303, 2_304, 2_305].map(of), [refused, None, None]);
 }
 
 /// With every client held a turn grants nothing, whatever waits, and owes no round.

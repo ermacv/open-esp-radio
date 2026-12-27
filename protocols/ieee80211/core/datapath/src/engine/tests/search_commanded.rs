@@ -247,7 +247,10 @@ impl World<'_, '_> {
     }
 
     fn apply(&mut self, action: Move) {
-        let voice = TxList::Own(VifRole::Station, TxContender::Category(VOICE));
+        let voice = TxList::Own(
+            VifRole::Station,
+            crate::queues::OwnList::Home(TxContender::Category(VOICE)),
+        );
         self.around.micros = self.clock;
         match action {
             Move::GivesManagement => {

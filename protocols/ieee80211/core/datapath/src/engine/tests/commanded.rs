@@ -480,7 +480,10 @@ fn a_frame_passes_what_rests_with_a_held_link() {
                 let _ = engine.received(&mut around.turn());
             }
             let _ = engine.round(&mut around.turn());
-            let voice = TxList::Own(VifRole::Station, TxContender::Category(VOICE));
+            let voice = TxList::Own(
+                VifRole::Station,
+                crate::queues::OwnList::Home(TxContender::Category(VOICE)),
+            );
             assert_eq!(around.port.queue(voice).laid.get(), 1);
             linked(&mut *engine, |peer| {
                 let _ = peer.hold(&mut around.turn());

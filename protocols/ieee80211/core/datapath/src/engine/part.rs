@@ -36,7 +36,7 @@ use crate::plane::{
     Form, Given, IntakeRefusal, Linked, Order, PeerLink, PlaneRoom, Publishing, RateLesson,
     Starting,
 };
-use crate::queues::{CONTENDERS, QueueSet, TxList, TxQueues};
+use crate::queues::{OwnList, QueueSet, TxList, TxQueues};
 use crate::record::{
     Attempt, Ended, Frame, GivenUp, Holds, LinkSerial, Miss, OwnReads, PacketNumberOf, Settled,
     Settling, What, settle_one,
@@ -2892,8 +2892,12 @@ impl<
         }
         self.served = peer;
         self.names.laid(id);
-        self.written
-            .laid(id, Lane::Own(TxContender::Category(category)), link, manner);
+        self.written.laid(
+            id,
+            Lane::Own(OwnList::Home(TxContender::Category(category))),
+            link,
+            manner,
+        );
         match owed {
             Owed::Reply(tid, _) => self.agreements.written(RxLane {
                 peer: peer.index(),
@@ -2982,10 +2986,10 @@ impl<
         // One of each line, whichever is before the others.
         for _ in 0..=LINES {
             let leaves = self.lines().find_map(|line| line.leaves(self.lines()));
-            let Some(contender) = leaves else {
+            let Some(list) = leaves else {
                 break;
             };
-            match port.withdraw(TxList::Own(I::ROLE, contender)) {
+            match port.withdraw(TxList::Own(I::ROLE, list)) {
                 Some(record) => self.own_came(own::left(&record)),
                 None => break,
             }
@@ -3044,10 +3048,10 @@ impl<
 
     /// What waited in the interface's own lists was withdrawn.
     pub(super) fn own_withdrawn(&mut self) {
-        for contender in CONTENDERS {
-            self.written.withdrawn(Lane::Own(contender));
+        for list in OwnList::every() {
+            self.written.withdrawn(Lane::Own(list));
             for given in self.given.lines_mut() {
-                given.withdrawn(Lane::Own(contender));
+                given.withdrawn(Lane::Own(list));
             }
         }
         self.wrote();
@@ -3088,7 +3092,7 @@ impl<
     /// The port's list of a frame that lies in `lane`.
     pub(super) fn list<const PEERS: usize>(lane: Lane) -> TxList<PEERS> {
         match lane {
-            Lane::Own(contender) => TxList::Own(I::ROLE, contender),
+            Lane::Own(list) => TxList::Own(I::ROLE, list),
             Lane::Tid(peer, tid) => Self::peer_at(peer).queue(tid).id().list(),
         }
     }
@@ -3152,20 +3156,19 @@ impl<
         beacon.is_some_and(|line| line.goes(now))
     }
 
-    /// Whether the frame at the head of the interface's own list of `contender` missed, and no data
+    /// Whether the frame at the head of the interface's own `list` missed, and no data
     /// of its category went since.
-    fn missed(&self, contender: TxContender) -> bool {
-        self.lines()
-            .any(|line| line.missed(contender, self.lines()))
+    fn missed(&self, list: OwnList) -> bool {
+        self.lines().any(|line| line.missed(list, self.lines()))
     }
 
-    /// Say in the reply that lies in `contender`'s list whether more waits for its client, which
+    /// Say in the reply that lies in `list` whether more waits for its client, which
     /// polled for it, or that nothing is said to one that listens (IEEE Std 802.11-2024,
     /// 9.2.4.1.8).
     fn say_more<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &mut P,
-        contender: TxContender,
+        list: OwnList,
         more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -3173,7 +3176,7 @@ impl<
         let Some((id, link)) = self
             .written
             .lies()
-            .filter(|lying| lying.lane == Lane::Own(contender))
+            .filter(|lying| lying.lane == Lane::Own(list))
             .map(|lying| (lying.id, lying.link))
         else {
             return;
@@ -3192,7 +3195,7 @@ impl<
         } else {
             more(port, peer.peer())
         };
-        port.rewrite(TxList::Own(I::ROLE, contender), |record, waiting| {
+        port.rewrite(TxList::Own(I::ROLE, list), |record, waiting| {
             if matches!(record.what, What::Own(whose, _) if whose == id)
                 && let Waiting::Mpdu(mpdu) = waiting
                 && let Some(field) = mpdu.first_chunk_mut::<2>()
@@ -3220,36 +3223,47 @@ impl<
         self.look(port, starting.now);
         let rests = self.beacon_goes(starting.now);
         let on = port.channel();
-        // One that waits for its channel lies at the head of its list, which waits with it.
-        let stays = |contender: TxContender| {
-            let here = |line: &Line| {
-                line.lies()
-                    .is_some_and(|lying| lying.lane == Lane::Own(contender))
-            };
-            let mut lines = self
-                .lines()
-                .filter(|line| here(line))
-                .filter_map(Line::lies);
-            lines.any(|lying| self.stays(lying.manner.goes, on))
+        let lying = |list: OwnList| {
+            self.lines()
+                .filter_map(Line::lies)
+                .filter(move |lying| lying.lane == Lane::Own(list))
         };
-        let waits = |contender: &TxContender| {
+        // What waits for its place keeps its list, and what is for the same place behind it.
+        let stays = |list: OwnList| {
+            lying(list).any(|lying| {
+                self.stays(lying.manner.goes, on)
+                    || (matches!(list, OwnList::Elsewhere(_)) && lying.follows(self.lines()))
+            })
+        };
+        let waits = |list: &OwnList| {
+            let contender = list.contender();
             let turn_is = match (contender, turn) {
                 (TxContender::Beacon, OwnTurn::Beacon) => true,
                 (TxContender::Beacon, _) | (_, OwnTurn::Beacon) => false,
                 (_, OwnTurn::Missed) => !rests,
-                (_, OwnTurn::First) => !rests && !self.missed(*contender),
+                (_, OwnTurn::First) => !rests && !self.missed(*list),
             };
             turn_is
-                && !stays(*contender)
-                && but.is_none_or(|but| *contender != TxContender::Category(but))
-                && port.air(*contender) == HardwareIs::Free
-                && port.queue(TxList::Own(I::ROLE, *contender)).waiting().get() != 0
+                && !stays(*list)
+                && but.is_none_or(|but| contender != TxContender::Category(but))
+                && port.air(contender) == HardwareIs::Free
+                && port.queue(TxList::Own(I::ROLE, *list)).waiting().get() != 0
         };
-        let Some(contender) = CONTENDERS.into_iter().find(waits) else {
+        // Of those of one contender the one that was laid first.
+        let first = |one: OwnList, other: OwnList| {
+            if one.contender() != other.contender() {
+                return one;
+            }
+            match (lying(one).reduce(Lying::first), lying(other).next()) {
+                (Some(laid), Some(lies)) if lies.before(laid) => other,
+                _ => one,
+            }
+        };
+        let Some(list) = OwnList::every().filter(waits).reduce(first) else {
             return Publishing::Nothing;
         };
         if I::ROLE == VifRole::AccessPoint {
-            self.say_more(port, contender, more);
+            self.say_more(port, list, more);
         }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
         let came = port.on_channel(|port, on| {
@@ -3261,7 +3275,7 @@ impl<
                 })
             };
             self.plane
-                .attempt_own(port, gate, contender, (&going, installed), starting)
+                .attempt_own(port, gate, list, (&going, installed), starting)
         });
         self.own_came(came);
         match came {

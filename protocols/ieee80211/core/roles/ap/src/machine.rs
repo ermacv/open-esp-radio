@@ -740,6 +740,9 @@ impl<
         if CLIENTS == 0 || CLIENTS > 1 << 8 {
             panic!("an access point has one to 256 clients' places");
         }
+        if K::CAPS.max_mpdu_length.get() < AP_FRAME_CAPACITY {
+            panic!("a transmit buffer of the port holds the access point's longest frame");
+        }
     };
 
     /// Build the access point in `room`, where it stays: idle, without a

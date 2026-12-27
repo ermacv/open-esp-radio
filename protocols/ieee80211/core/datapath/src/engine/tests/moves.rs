@@ -247,6 +247,56 @@ fn gives<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, (goes, tag): 
     settle(engine, around);
 }
 
+/// What waits for home, or for a third channel, keeps none back that is where it goes; and the
+/// frames for one place go in the order they were given, whichever line each has, also behind one
+/// that nobody answered.
+#[test]
+fn a_frame_passes_those_for_other_places_and_none_for_its_own() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        let sent = |around: &Beside<'_>| -> Vec<u8> {
+            let published = around.port.published().iter();
+            published
+                .map(|went| *went.frames[0].last().unwrap())
+                .collect()
+        };
+        let on = |number| FrameGoes::On(Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap());
+        let home = around.port.channel().number();
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        // Beside the port's own channel until it is tuned: nothing of these goes yet.
+        for (at, goes, tag) in [
+            (3, FrameGoes::Home, 1),
+            (2, on(11), 2),
+            (1, on(3), 3),
+            (0, on(3), 4),
+        ] {
+            let order = FrameOrder {
+                goes,
+                ..order(FrameClass::Management, OPEN)
+            };
+            let frame = frame(&mut around, order, tag);
+            give(engine, &mut around, (at, FrameTo::Nobodys), frame);
+        }
+        assert_eq!(sent(&around), vec![]);
+        around.port.set_air(WmmAccessCategory::Voice, Air::NoAck);
+        tuned(&mut around, 3);
+        let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        let _ = engine.transmitted(&mut around.turn());
+        settle(engine, &mut around);
+        assert_eq!(sent(&around), [3, 3, 4, 4], "each as often as it goes");
+        around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        tuned(&mut around, 11);
+        let _ = arrives(engine, &mut around, Arrival::There(Leaves::Station));
+        settle(engine, &mut around);
+        assert_eq!(sent(&around)[4..], [2]);
+        leaves(engine, &mut around, Leaves::Station).unwrap();
+        tuned(&mut around, home);
+        let _ = arrives(engine, &mut around, Arrival::Home);
+        settle(engine, &mut around);
+        assert_eq!(sent(&around)[5..], [1]);
+    });
+}
+
 /// The port runs on channel `number` now.
 fn tuned(around: &mut Beside<'_>, number: u8) {
     tuned_to(

@@ -47,6 +47,7 @@ use crate::engine::{FrameGoes, LiesFor, Turns};
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, alone};
+use crate::queues::OwnList;
 use crate::queues::TxList;
 use crate::record::{
     EngineTx, Frame, NextWindow, PacketNumberOf, Settling, Tries, What, moves_the_window,
@@ -440,7 +441,7 @@ impl<X> Linked<X> {
             },
         };
         let (_, category) = owed.kind();
-        let list = TxList::Own(I::ROLE, TxContender::Category(category));
+        let list = TxList::Own(I::ROLE, OwnList::Home(TxContender::Category(category)));
         let Ok(()) =
             port.lay_block::<I, core::convert::Infallible>(list, block, length, |_| Ok(laying));
         Ok(())
@@ -639,7 +640,7 @@ impl<'c, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool> Publ
 impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     DataPlane<'_, K, X, I, COUNT>
 {
-    /// Publish the head of the interface's own list of `contender` behind the open gate, or withdraw
+    /// Publish the head of the interface's own list `own` behind the open gate, or withdraw
     /// it when it is not to go any more. `going` are the frames of the interface's lines
     /// that may go; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
@@ -654,7 +655,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &self,
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
-        contender: TxContender,
+        own: OwnList,
         (going, installed): (
             &[Option<Going<'c, K>>],
             impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
@@ -665,7 +666,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES, Caps = K>,
         D: BackoffSource,
     {
-        let list = TxList::Own(I::ROLE, contender);
+        let list = TxList::Own(I::ROLE, own);
         let keyed = |record: &Frame| match record.number {
             PacketNumberOf::Nobody => true,
             PacketNumberOf::Key(key) => self
@@ -679,7 +680,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             head: Head::Unasked,
             color: self.bss().color,
             now: starting.now,
-            contention: match contender {
+            contention: match own.contender() {
                 TxContender::Category(category) => Contends::Draws(self.contending(category)),
                 TxContender::Beacon => Contends::AsABeacon,
             },

@@ -356,6 +356,7 @@ macro_rules! on_lanes {
                                 queries: queries_end,
                             };
                             let mut slot = MaybeUninit::uninit();
+                            let mut fragments = [const { FragmentContext::new() }; 3];
                             let mut $engine = ApEngine::place(
                                 &mut slot,
                                 8,
@@ -376,7 +377,7 @@ macro_rules! on_lanes {
                                 ),
                                 data_rights,
                                 gate_right,
-                                &mut [] as &mut [FragmentContext; 0],
+                                &mut fragments,
                             );
                             flows!($engine, $port, &$life.1);
 
