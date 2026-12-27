@@ -293,7 +293,8 @@ pub(crate) fn leaves(end: AccessPointEnd<(), Caps, CLIENTS>, words: &mut Crossin
             | BssEnd::Returned(..),
         )
         | AccessPointEnd::Client(_)
-        | AccessPointEnd::Query(_) => {}
+        | AccessPointEnd::Query(_)
+        | AccessPointEnd::Watch(_) => {}
     }
 }
 
