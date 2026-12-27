@@ -613,22 +613,59 @@ fn places<A: Answers>(log: &JournalLog<A>) -> std::vec::Vec<Place> {
 /// vendor ends `phy_wakeup_init`: the frequency to the hardware, the BBPLL
 /// calibration disabled, the forced TX/RX released, the baseband idle.
 fn wake_take_downs() -> std::vec::Vec<Place> {
+    let mut log = JournalLog::new(ready_at_once());
+    on(&mut log, |timer, hardware| {
+        write_wake_take_downs(timer, hardware)
+    });
+    places(&log)
+}
+
+/// The wake's three take-downs, written out.
+fn write_wake_take_downs<
+    P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement,
+>(
+    timer: &(impl oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally),
+    hardware: &mut oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware<
+        '_,
+        P,
+        oer_soc_espressif_esp32s31_hal::radio::domain::WithCalibration,
+    >,
+) {
     use oer_soc_espressif_esp32s31_hal::{
         radio::phy::{frequency, i2c},
         types::{BasebandMode, PhyBbpllCalibration, PhyFrequencyControl},
     };
-    let mut log = JournalLog::new(ready_at_once());
-    on(&mut log, |timer, hardware| {
-        frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
-        i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
-        crate::analog::pbus::force_txrx::<_>(
-            timer,
+    frequency::set_hardware_control(hardware, PhyFrequencyControl::Hardware);
+    i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Disabled);
+    crate::analog::pbus::force_txrx::<_>(timer, hardware, crate::analog::pbus::ForceTxRx::Release);
+    frequency::set_baseband_mode(hardware, BasebandMode::Idle);
+}
+
+/// The wake over `log`'s devices, from a new state: its answer and its record. However it ends, its
+/// last accesses are the three take-downs, and each is down by its value.
+fn wake_to_its_ends(
+    log: &mut JournalLog<Devices>,
+) -> (Result<(), super::PhyFault>, crate::record::PhyRecord) {
+    let mut state = PhyState::new(PhyConfig::production());
+    let memories = RadioMemories::new(log, 0);
+    let log = &*log;
+    let timer = RunCounter::new(log);
+    let answer = with_sensed_hardware(log, memories, |hardware| {
+        let answer = run(radio_lifecycle::execute_rf_wake_with_hal(
+            &timer,
             hardware,
-            crate::analog::pbus::ForceTxRx::Release,
+            &mut state,
+            crate::channel::REGISTRATION_CHANNEL,
+        ));
+        assert!(
+            places(log).ends_with(&wake_take_downs()),
+            "the three take-downs end the wake"
         );
-        frequency::set_baseband_mode(hardware, BasebandMode::Idle);
-    });
-    places(&log)
+        state::leaves(log, || write_wake_take_downs(&timer, hardware));
+        answer
+    })
+    .expect("each memory holds its block's window");
+    (answer, *state.record())
 }
 
 /// The wake's three set-ups, outermost first: the baseband in calibration,
@@ -687,10 +724,9 @@ fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
 #[test]
 fn the_wake_opens_its_three_levels_first_and_closes_them_last() {
     let mut log = JournalLog::new(ready_at_once());
-    wake(&mut log);
+    assert_eq!(wake_to_its_ends(&mut log).0, Ok(()));
     let all = places(&log);
     assert!(all.starts_with(&wake_set_ups()), "the set-ups first");
-    assert!(all.ends_with(&wake_take_downs()), "the take-downs last");
 }
 
 /// The wake holds 2 µs right after its three set-ups, the frequency's
@@ -786,19 +822,10 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
 #[test]
 fn a_frequency_never_ready_ends_the_wake_after_its_take_downs() {
     let mut log = JournalLog::new(frequency_ready(FrequencyReadiness::Never));
-    let mut state = PhyState::new(PhyConfig::production());
-    let woken = on(&mut log, |timer, hardware| {
-        run(radio_lifecycle::execute_rf_wake_with_hal(
-            timer,
-            hardware,
-            &mut state,
-            crate::channel::REGISTRATION_CHANNEL,
-        ))
-    });
+    let (woken, record) = wake_to_its_ends(&mut log);
     assert_eq!(woken, Err(super::PhyFault));
-    assert!(places(&log).ends_with(&wake_take_downs()));
     assert_eq!(
-        state.record().last(),
+        record.last(),
         Some(crate::record::ExhaustedWait {
             site: crate::record::WaitSite::WakeFrequencyReady,
             transaction: crate::record::Transaction::FrequencyReady,
@@ -896,7 +923,6 @@ fn a_refused_readiness_deadline_ends_the_wake_and_is_in_the_record() {
 #[test]
 fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
     use crate::record::WaitSite as Site;
-    let take_downs = wake_take_downs();
     let mut sites = std::vec::Vec::new();
     let mut woke = false;
     for from in 0..400 {
@@ -912,33 +938,15 @@ fn every_bus_wait_of_the_wake_that_runs_out_is_kept_in_the_record() {
             ),
             FrequencyReadiness::After(0),
         ));
-        let mut state = PhyState::new(PhyConfig::production());
-        let memories = RadioMemories::new(&mut log, 0);
-        let woken = {
-            let log = &log;
-            let timer = RunCounter::new(log);
-            with_sensed_hardware(log, memories, |hardware| {
-                run(radio_lifecycle::execute_rf_wake_with_hal(
-                    &timer,
-                    hardware,
-                    &mut state,
-                    crate::channel::REGISTRATION_CHANNEL,
-                ))
-            })
-            .expect("each memory holds its block's window")
-        };
+        let (woken, record) = wake_to_its_ends(&mut log);
         if woken == Ok(()) {
             // Past the wake's last command: nothing ran out.
-            assert_eq!(*state.record(), crate::record::PhyRecord::CLEAN, "{from}");
+            assert_eq!(record, crate::record::PhyRecord::CLEAN, "{from}");
             woke = true;
             break;
         }
         assert_eq!(woken, Err(super::PhyFault), "{from}");
-        assert!(
-            places(&log).ends_with(&take_downs),
-            "{from}: the three take-downs end the failed wake"
-        );
-        let last = state.record().last().expect("the record keeps where");
+        let last = record.last().expect("the record keeps where");
         sites.push(last.site);
         if matches!(last.site, Site::WakeI2cStageTwo | Site::WakeTxCap) {
             assert!(
@@ -1211,6 +1219,8 @@ mod owner;
 mod receive;
 mod registration;
 mod rf_init;
+mod search;
+mod state;
 mod take_down;
 mod tracking;
 mod transmit;

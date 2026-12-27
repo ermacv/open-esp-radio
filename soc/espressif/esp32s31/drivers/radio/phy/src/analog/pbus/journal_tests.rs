@@ -501,10 +501,8 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
     use oer_soc_espressif_esp32s31_hal::radio::phy::memory::{
         PbusMemoryCommand, program_pbus_memory_entry,
     };
-    // The data words as the table's memory holds them after the procedure:
-    // their content is the parameters' test's; here they only fill the
-    // expectation's entries.
-    let stored = table().answers().fe.pbus_table.entries();
+    let words = WORDS.concat();
+    assert_eq!(words.len(), 60);
     let difference = compare_runs(
         || {
             devices(
@@ -530,7 +528,7 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
                                 .expect("a group of the twelve")
                         },
                     );
-                    let data = stored[usize::from(index)].expect("the procedure stored the entry");
+                    let data = words[usize::from(index)];
                     let command =
                         PbusMemoryCommand::new(0x200 | u16::from(index)).expect("ten bits");
                     program_pbus_memory_entry(hardware, boundary, data, command);
@@ -541,25 +539,84 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
     assert_eq!(difference, None);
 }
 
-#[test]
-fn the_parameter_words_hold_the_two_phy_param_bytes() {
-    let log = table();
-    let devices = log.answers();
-    let entries = devices.fe.pbus_table.entries();
-    // Each group's first entry, as the table's memory holds its groups.
-    let firsts: Vec<usize> = devices
-        .fe
-        .pbus_table
-        .groups()
-        .iter()
-        .map(|&(first, _)| usize::from(first))
-        .collect();
-    // SOURCE: ROM_REV0_PHY_SET_PBUS_MEM: `phy_param[2]` (0xbf) is the first
-    // word of groups 0 and 6, `phy_param[20]` (1) the third word of group 8.
-    assert_eq!(entries[firsts[0]], Some(0x0009_7fff));
-    assert_eq!(entries[firsts[6]], Some(0x0009_7fff));
-    assert_eq!(entries[firsts[8] + 2], Some(0x0048_11ff));
-}
+/// The table's sixty words, a group a row. The two of `phy_param` are the first word of groups 0
+/// and 6 (`phy_param[2]`, 0xbf) and the third of group 8 (`phy_param[20]`, 1).
+///
+/// SOURCE: ROM_REV0_PHY_SET_PBUS_MEM. The comparison `registration` holds each to the vendor's.
+const WORDS: [&[u32]; 12] = [
+    &[
+        0x0009_7fff,
+        0x0044_01ff,
+        0x0017_13ff,
+        0x0048_03ff,
+        0x0054_01ff,
+        0x0004_87ff,
+        0x00f5_0000,
+        0x00f6_0000,
+    ],
+    &[
+        0x0004_01ff,
+        0x0008_01ff,
+        0x0014_01ff,
+        0x0018_01ff,
+        0x0048_01ff,
+    ],
+    &[
+        0x0005_01ff,
+        0x0014_f9ff,
+        0x0048_01ff,
+        0x0044_17ff,
+        0x00f0_0000,
+        0x00f1_0000,
+        0x00f2_0000,
+        0x00f4_0000,
+    ],
+    &[
+        0x0004_01ff,
+        0x0048_01ff,
+        0x0014_01ff,
+        0x0018_01ff,
+        0x0044_01ff,
+    ],
+    &[0x0014_f9ff, 0x0057_81ff, 0x00f3_0000],
+    &[0x0054_01ff],
+    &[
+        0x0009_7fff,
+        0x0044_01ff,
+        0x0017_17ff,
+        0x0048_03ff,
+        0x0054_01ff,
+        0x0004_87ff,
+        0x00f5_0000,
+        0x00f6_0000,
+    ],
+    &[
+        0x0004_01ff,
+        0x0008_01ff,
+        0x0014_01ff,
+        0x0018_01ff,
+        0x0048_01ff,
+    ],
+    &[
+        0x0005_01ff,
+        0x0014_fdff,
+        0x0048_11ff,
+        0x0044_17ff,
+        0x00f0_0000,
+        0x00f1_0000,
+        0x00f2_0000,
+        0x00f4_0000,
+    ],
+    &[
+        0x0004_01ff,
+        0x0048_01ff,
+        0x0014_01ff,
+        0x0018_01ff,
+        0x0044_01ff,
+    ],
+    &[0x0014_fdff, 0x0057_81ff, 0x00f3_0000],
+    &[0x0054_01ff],
+];
 
 #[test]
 fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {

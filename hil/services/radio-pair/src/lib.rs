@@ -589,7 +589,6 @@ pub enum WaitSite {
     WakePbusClear,
     TrackingPbusClear,
     ColdPbusClear,
-    ColdForceTest,
     RxGain,
     RxSaturation,
     RxIqGain,

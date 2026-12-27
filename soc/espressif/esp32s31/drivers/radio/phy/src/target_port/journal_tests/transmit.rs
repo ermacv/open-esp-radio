@@ -68,6 +68,7 @@ fn sampled(ready: Conversion, samples: Samples, pbus: PbusScript) -> Devices {
     devices.fe.tx_dc = TxDcMeasurement::new(TxDcScript {
         ready: match ready {
             Conversion::After(reads) => Measurement::After(reads),
+            Conversion::StuckFrom(stuck) => Measurement::StuckFrom(stuck),
             Conversion::Never => Measurement::Never,
         },
         i: Comparator::Cycling {

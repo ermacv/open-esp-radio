@@ -28,6 +28,9 @@ pub enum Measurement {
     /// From the read that follows this many reads since the start; none
     /// begun: never.
     After(u32),
+    /// At its first read for the measurements before this one, counted from
+    /// 0, and never from it on.
+    StuckFrom(u32),
     /// Never: every read finds the measurement busy.
     Never,
 }
@@ -154,7 +157,10 @@ impl TxDcMeasurement {
         let since = self.since_start.get();
         let ready = match (self.script.ready, since) {
             (Measurement::After(reads), Some(since)) => since >= reads,
-            (Measurement::After(_), None) | (Measurement::Never, _) => false,
+            (Measurement::StuckFrom(stuck), Some(_)) => self.measurements.get() <= stuck,
+            (Measurement::After(_) | Measurement::StuckFrom(_), None) | (Measurement::Never, _) => {
+                false
+            }
         };
         self.since_start
             .set(since.map(|reads| reads.saturating_add(1)));

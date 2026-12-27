@@ -687,3 +687,5 @@ fn a_second_registration_begins_from_a_new_state() {
         assert_eq!(*phy.state().record(), first);
     });
 }
+
+mod state;

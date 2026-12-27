@@ -7,6 +7,16 @@ const REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
 
 #[test]
 fn linear_to_db_matches_rom_table_boundaries() {
+    // The table's sixteen bytes, each read at its own index: the scale of three shifts nothing,
+    // and a value under sixteen has no exponent.
+    // SOURCE: the ROM's image at 0x2f84_832c, as `phy_linear_to_db` reads it.
+    for (value, fraction) in [0, 4, 8, 12, 16, 19, 22, 25, 28, 31, 34, 36, 39, 41, 44, 46]
+        .into_iter()
+        .enumerate()
+    {
+        let value = i32::try_from(value).expect("under sixteen");
+        assert_eq!(phy_linear_to_db(value, 3), fraction, "{value}");
+    }
     assert_eq!(phy_linear_to_db(0, 0), 0);
     assert_eq!(phy_linear_to_db(1, 0), 28);
     assert_eq!(phy_linear_to_db(2, 0), 48);
