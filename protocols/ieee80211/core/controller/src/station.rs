@@ -31,10 +31,12 @@ use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
 use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::channel::Channel;
 
+use crate::access_point::Beside;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
     Arbitrated, BlocksHome, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
+    stays,
 };
 
 /// The application's policy of a station's attempts.
@@ -242,7 +244,7 @@ impl<'id, T: StaTypes, C: InstanceChannel, L> Controller<'_, 'id, StationAlone<'
         &mut self,
         profile: StaProfile<C::Caps>,
     ) -> Result<(), StaProfileRefused<C::Caps>> {
-        self.roles.machine.set_profile(profile)
+        self.roles.names(profile)
     }
 }
 
@@ -261,6 +263,35 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
 }
 
 impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
+    /// Name the network of the next attempt.
+    #[expect(
+        clippy::result_large_err,
+        reason = "a refused profile returns by value so its secrets stay with their owner"
+    )]
+    pub(crate) fn names(
+        &mut self,
+        profile: StaProfile<C::Caps>,
+    ) -> Result<(), StaProfileRefused<C::Caps>> {
+        self.machine.set_profile(profile)
+    }
+
+    /// Whether it is at an attempt, for an access point beside it.
+    pub(crate) const fn attempts(&self) -> Beside {
+        match (&self.side.stands, self.side.wish) {
+            (Stands::Joins, _) | (Stands::Idle(_), Wish::Up { at: Tries::Now, .. }) => {
+                Beside::Attempts
+            }
+            (
+                Stands::Idle(_)
+                | Stands::Fails(_)
+                | Stands::Linked(_)
+                | Stands::Leaves(_)
+                | Stands::Out,
+                Wish::Down | Wish::Up { .. },
+            ) => Beside::Rests,
+        }
+    }
+
     /// What a finished machine owes of its run, one at a time.
     fn over(&mut self, now: Instant) -> bool {
         match self.machine.poll_output() {
@@ -504,6 +535,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     where
         Self: 'a;
     type Completion = Completion<StationAsker>;
+    type Event = StaEvent;
     type Permits = StationLeft<T, C::Caps>;
 
     fn of(parts: Self::Parts) -> Self {
@@ -586,6 +618,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         &mut self,
         now: Instant,
         action: ArbiterAction<'id, C, T::ArbiterPath>,
+        _: &mut Arbiter<'id, C, T::ArbiterPath>,
         events: &mut impl EventSink<StaEvent>,
     ) -> Arbitrated<PortChannel<C>> {
         match action {
@@ -596,14 +629,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             // The arbiter of a station alone knows no access point: it commands none, and moves none.
             ArbiterAction::AccessPoint(_) => Arbitrated::Taken,
             ArbiterAction::Move(MoveOrder::Bss { .. }) => Arbitrated::StaysHere,
-            ArbiterAction::Move(MoveOrder::Home { to, from }) => Arbitrated::Moves(Move::Home {
-                to: to.supported(),
-                window: Window {
-                    not_before: from,
-                    // Nobody waits for it at a time of its own.
-                    not_after: Instant::from_micros(u64::MAX),
-                },
-            }),
+            ArbiterAction::Move(MoveOrder::Home { to, from }) => Arbitrated::Moves(stays(to, from)),
             ArbiterAction::Move(MoveOrder::Absence {
                 to,
                 from,
@@ -689,6 +715,19 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             }
             (Stands::Idle(_), Wish::Down, Life::Lives) if home => Wants::Nothing,
             (Stands::Idle(_), Wish::Down, Life::Gone(_)) => Wants::Gone(BlocksHome(())),
+            // It pauses, or the present run serves it.
+            (
+                Stands::Idle(_),
+                Wish::Up {
+                    at: Tries::From(_), ..
+                },
+                Life::Lives,
+            ) if home => Wants::Enough,
+            (
+                Stands::Joins | Stands::Fails(_) | Stands::Linked(_) | Stands::Leaves(_),
+                Wish::Up { .. },
+                Life::Lives,
+            ) => Wants::Enough,
             (
                 Stands::Idle(_)
                 | Stands::Joins
@@ -698,7 +737,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 | Stands::Out,
                 Wish::Down | Wish::Up { .. },
                 Life::Lives | Life::Ends | Life::Rests(_) | Life::Returns(_) | Life::Gone(_),
-            ) => Wants::Waits,
+            ) => Wants::Out,
         }
     }
 

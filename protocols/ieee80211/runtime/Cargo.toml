@@ -20,7 +20,9 @@ oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contra
 oer-protocols-ieee80211-core-controller = { path = "../core/controller" }
 oer-protocols-ieee80211-core-datapath = { path = "../core/datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
+oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap" }
 oer-protocols-ieee80211-core-roles-sta = { path = "../core/roles/sta" }
+oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 
 [dev-dependencies]
 heapless = "0.9.3"
@@ -31,14 +33,12 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-model = { path = "../../../portable/time/model" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-protocols-ieee80211-core-arbiter = { path = "../core/arbiter" }
-oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap" }
 oer-protocols-ieee80211-core-security-cipher = { path = "../core/security/cipher" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn", features = ["test-support"] }
 oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../testing/model" }
 oer-protocols-ieee80211-wire = { path = "../wire" }
-oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
 
 [lints]

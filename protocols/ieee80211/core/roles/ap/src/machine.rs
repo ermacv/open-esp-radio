@@ -118,7 +118,10 @@ mod courier;
 mod run;
 
 use admission::{Admission, admit, place_for_newcomer};
-pub use courier::{AccessPointPermits, AccessPointTypes, ClientPermits};
+pub use courier::{
+    AccessPointLeft, AccessPointPermits, AccessPointReturns, AccessPointTypes, BlockReturned,
+    ClientPermits,
+};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag};
 use run::{Air, Cleared, Curve, Goes, GroupKeys, MayStart, Phase, Run, RunStep, Security};
 
@@ -332,8 +335,9 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
 /// What the application is told.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApNotice<const CLIENTS: usize> {
-    /// The network is up.
-    Started,
+    /// The network is up. Its TSF counts from `zero` by our clock's rate: a target time of its beacons lies
+    /// each interval behind it.
+    Started { zero: Instant },
     /// The start that was taken came to nothing: the engine did not begin the network, which is
     /// idle again.
     NotStarted(NotStarted),
@@ -814,6 +818,11 @@ impl<
         }
     }
 
+    /// Whether a network was named ([`Self::set_profile`]).
+    pub const fn has_profile(&self) -> bool {
+        matches!(self.life, Life::Given(..))
+    }
+
     /// Name the network the next run serves, in place of the last one, whose
     /// secrets erase. The access point keeps a copy of `profile`, since it
     /// serves the network at every start; the application's own is untouched.
@@ -1043,6 +1052,8 @@ impl<
                     self.switched = Switched::Told(switches);
                 }
             }
+            // A machine that has its permits asks for no block's return.
+            BssEnd::Returned(_) => {}
             BssEnd::Stopped(ticket, room) => {
                 if let Some(()) = self.courier.stopped(ticket, room)
                     && let Life::Given(_, security) = &mut self.life

@@ -20,15 +20,24 @@ use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::{InstanceChannel, Signal, SupportedChannel};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    Ieee80211Capabilities, InstanceChannel, Signal, SignalMetadata, SupportedChannel, VifRole,
+};
+use oer_protocols_ieee80211_core_controller::access_point::{
+    AccessPointAlone, AccessPointEnded, AccessPointOrder, AccessPointUnit,
+};
+use oer_protocols_ieee80211_core_controller::both::{Both, BothUnit, Of};
 use oer_protocols_ieee80211_core_controller::station::{StationAlone, StationUnit};
 use oer_protocols_ieee80211_core_controller::{
     Action, Command, Controller, Lent, PortChannel, Retired, Roles,
 };
+use oer_protocols_ieee80211_core_datapath::engine::{FrameOf, Readers, Whose};
 use oer_protocols_ieee80211_core_installation::keeper::{RadioCommand, RadioEnded};
-use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
+use oer_protocols_ieee80211_core_roles_ap::machine::AccessPointTypes;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaTypes;
+use oer_protocols_radio_contracts_installation::PoolPath;
 
+use crate::access_point::{self, LaneTickets};
 use crate::heard::ControllerUnits;
 use crate::radio::{self, RadioTicket};
 use crate::station::{self, StationTicket};
@@ -106,7 +115,7 @@ where
     L: Lanes<'id, R, T>,
     E: Aes128Engine,
     N: RandomSource,
-    V: EventSink<StaEvent>,
+    V: EventSink<R::Event>,
 {
     let now = beside.now;
     let mut radio = Signal::Quiet;
@@ -175,7 +184,7 @@ where
     L: Lanes<'id, R, T>,
     E: Aes128Engine,
     N: RandomSource,
-    V: EventSink<StaEvent>,
+    V: EventSink<R::Event>,
 {
     let mut radio = Signal::Quiet;
     loop {
@@ -256,5 +265,244 @@ where
 
     fn order(&mut self, order: <StationAlone<'r, 'id, T, C> as Roles<'id>>::Order) {
         self.station.send(order);
+    }
+}
+
+/// The controller's ends of the lanes of an access point alone: the radio's, its own three and the received
+/// frames'.
+pub struct AccessPointLanes<
+    'x,
+    'place,
+    'radio,
+    'bss,
+    'client,
+    'query,
+    'units,
+    B,
+    K: 'static,
+    L,
+    M,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const UNITS: usize,
+> {
+    pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
+    pub access_point:
+        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, B, K, CLIENTS>,
+    pub units: &'x mut ControllerUnits<'place, 'units, L, M, PEERS, UNITS>,
+}
+
+/// The next end of an access point's three lanes, the BSS's last: its stop is told behind all others.
+fn access_point_ended<'bss, 'client, 'query, T, K, const CLIENTS: usize>(
+    lanes: &mut access_point::ControllerEnd<'_, 'bss, 'client, 'query, T::Block, K, CLIENTS>,
+) -> Option<AccessPointEnded<T, K, CLIENTS>>
+where
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>>,
+{
+    if let Some(end) = lanes.take_client() {
+        return Some(AccessPointEnded::Client(end));
+    }
+    if let Some(end) = lanes.take_query() {
+        return Some(AccessPointEnded::Query(end));
+    }
+    lanes.take_bss().map(AccessPointEnded::Bss)
+}
+
+fn give_access_point<'bss, 'client, 'query, T, K, const CLIENTS: usize>(
+    lanes: &mut access_point::ControllerEnd<'_, 'bss, 'client, 'query, T::Block, K, CLIENTS>,
+    order: AccessPointOrder<T, K, CLIENTS>,
+) where
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>>,
+{
+    match order {
+        AccessPointOrder::Bss(command) => lanes.send_bss(command),
+        AccessPointOrder::Client(command) => lanes.send_client(command),
+        AccessPointOrder::Query(command) => lanes.send_query(command),
+    }
+}
+
+impl<
+    'radio,
+    'bss,
+    'client,
+    'query,
+    'r,
+    'id,
+    T,
+    K,
+    L,
+    M,
+    Path,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+    const UNITS: usize,
+> Lanes<'id, AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<'radio>>
+    for AccessPointLanes<
+        '_,
+        '_,
+        'radio,
+        'bss,
+        'client,
+        'query,
+        '_,
+        T::Block,
+        K,
+        L,
+        M,
+        PEERS,
+        CLIENTS,
+        UNITS,
+    >
+where
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>>,
+    K: Ieee80211Capabilities,
+    L: AsRef<[u8]>,
+    M: SignalMetadata,
+    Path: PoolPath,
+{
+    const UNITS: usize = UNITS;
+
+    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<'radio>>> {
+        self.radio.take()
+    }
+
+    fn role_ended(&mut self) -> Option<AccessPointEnded<T, K, CLIENTS>> {
+        access_point_ended(self.access_point)
+    }
+
+    fn unit(&mut self, read: impl FnOnce(AccessPointUnit<'_, M>)) -> UnitLane {
+        let Some(unit) = self.units.next_unit() else {
+            return UnitLane::Empty;
+        };
+        let frame = unit.frame();
+        read(AccessPointUnit {
+            frame: frame.bytes,
+            meta: *frame.meta,
+        });
+        self.units.was_read(unit);
+        UnitLane::WasRead
+    }
+
+    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<'radio>, SupportedChannel<K>>) {
+        self.radio.send(command);
+    }
+
+    fn order(&mut self, order: AccessPointOrder<T, K, CLIENTS>) {
+        give_access_point(self.access_point, order);
+    }
+}
+
+/// The controller's ends of the lanes of a station and an access point: both controllers stand on one
+/// level, so they read one lane of received frames.
+pub struct BothLanes<
+    'x,
+    'place,
+    'radio,
+    'station,
+    'bss,
+    'client,
+    'query,
+    'units,
+    B,
+    K: 'static,
+    L,
+    M,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const UNITS: usize,
+> {
+    pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
+    pub station: &'x mut station::ControllerEnd<'place, 'station, B, K>,
+    pub access_point:
+        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, B, K, CLIENTS>,
+    pub units: &'x mut ControllerUnits<'place, 'units, L, M, PEERS, UNITS>,
+}
+
+impl<
+    'radio,
+    'station,
+    'bss,
+    'client,
+    'query,
+    'r,
+    'id,
+    S,
+    T,
+    K,
+    L,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+    const UNITS: usize,
+> Lanes<'id, Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<'radio>>
+    for BothLanes<
+        '_,
+        '_,
+        'radio,
+        'station,
+        'bss,
+        'client,
+        'query,
+        '_,
+        S::Block,
+        K,
+        L,
+        S::RxMeta,
+        PEERS,
+        CLIENTS,
+        UNITS,
+    >
+where
+    S: StaTypes<Ticket = StationTicket<'station>>,
+    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, CLIENTS>, Block = S::Block>,
+    K: Ieee80211Capabilities,
+    L: AsRef<[u8]>,
+{
+    const UNITS: usize = UNITS;
+
+    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<'radio>>> {
+        self.radio.take()
+    }
+
+    fn role_ended(
+        &mut self,
+    ) -> Option<<Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended> {
+        if let Some(end) = self.station.take() {
+            return Some(Of::Station(end));
+        }
+        access_point_ended(self.access_point).map(Of::AccessPoint)
+    }
+
+    fn unit(&mut self, read: impl FnOnce(BothUnit<'_, S::RxMeta>)) -> UnitLane {
+        let Some(unit) = self.units.next_unit() else {
+            return UnitLane::Empty;
+        };
+        let readers = match unit.of() {
+            FrameOf::Stranger(readers) => readers,
+            FrameOf::Peer(peer) => Readers::One(match Whose::<CLIENTS>::of(peer) {
+                Whose::Station(_) => VifRole::Station,
+                Whose::AccessPoint(_) => VifRole::AccessPoint,
+            }),
+        };
+        let frame = unit.frame();
+        read(BothUnit {
+            readers,
+            frame: frame.bytes,
+            meta: *frame.meta,
+        });
+        self.units.was_read(unit);
+        UnitLane::WasRead
+    }
+
+    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<'radio>, SupportedChannel<K>>) {
+        self.radio.send(command);
+    }
+
+    fn order(&mut self, order: <Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order) {
+        match order {
+            Of::Station(order) => self.station.send(order),
+            Of::AccessPoint(order) => give_access_point(self.access_point, order),
+        }
     }
 }

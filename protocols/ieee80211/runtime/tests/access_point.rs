@@ -437,6 +437,18 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
     })
 }
 
+/// The application is told that the network is up, with the zero that the port gave its TSF.
+macro_rules! started {
+    ($told:expr, $port:expr) => {
+        let told = $told;
+        let zero = $port
+            .interface_state::<AccessPoint>()
+            .tsf
+            .expect("it counts");
+        assert_eq!(told, [ApNotice::Started { zero }]);
+    };
+}
+
 #[test]
 fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
@@ -445,7 +457,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
         let facts = facts();
         access_point.send_bss(BssCommand::Start(bss_tickets.start, facts, BssKeys::Open));
         assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Raised);
-        let Some(BssEnd::Started(start, Starts::Started, _)) = access_point.take_bss() else {
+        let Some(BssEnd::Started(start, Starts::Started(_), _)) = access_point.take_bss() else {
             panic!("the BSS started");
         };
         assert_eq!(pass!(&mut engine, &mut radio, port), Signal::Quiet);
@@ -784,7 +796,7 @@ fn a_response_behind_a_switch_names_the_new_channel() {
                 serve!(engine, radio, access_point, port, ap, &mut random)
             };
         }
-        assert_eq!(run!(), [ApNotice::Started]);
+        started!(run!(), port);
         port.land(
             &uplink([0xb0, 0], 1, &[0, 0, 1, 0, 0, 0]),
             RxMeta::unavailable(channel(1).channel()),
@@ -870,7 +882,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
                     .collect::<Vec<_>>()
             }};
         }
-        assert_eq!(run!(), [ApNotice::Started]);
+        started!(run!(), port);
         assert_eq!(went!(1), [0x80], "a beacon");
         assert_eq!(hear!(uplink([0xb0, 0], 1, &[0, 0, 1, 0, 0, 0])), []);
         let mut asked = vec![0x31, 0x04, 10, 0, 0, 2, b'a', b'p'];
@@ -970,9 +982,9 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
         for _ in 0..3 {
             let before = port.published().len();
             ap.start(channel(1), BEACONS, &mut random).unwrap();
-            assert_eq!(
+            started!(
                 serve!(engine, radio, access_point, port, ap, &mut random),
-                [ApNotice::Started]
+                port
             );
             let beacons = port.published()[before..].iter();
             assert!(beacons.map(|went| went.frames[0][0]).eq([0x80]));
@@ -1131,7 +1143,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
 
             let start = BssCommand::Start(bss_tickets.start, facts(), BssKeys::Open);
             let _ = engine.bss(start, &mut at!(NOW));
-            let Some(BssEnd::Started(start, Starts::Started, _)) = engine.bss_ended(&mut port)
+            let Some(BssEnd::Started(start, Starts::Started(_), _)) = engine.bss_ended(&mut port)
             else {
                 panic!("the BSS started");
             };

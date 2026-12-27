@@ -430,7 +430,7 @@ impl<'p> Bench<'p> {
             BssKeys::Ccmp128 { key, .. } => Some(key.vacate().1),
         };
         let starts = match starts {
-            Ok(()) => Starts::Started,
+            Ok(()) => Starts::Started(at(self.now)),
             Err(why) => Starts::Refused(why, leaked()),
         };
         let ticket = BssTickets::of([(); BSS_COMMANDS]).start;
@@ -493,7 +493,10 @@ impl<'p> Bench<'p> {
                     None
                 }
                 ApAction::Notify(notice) => Some(match notice {
-                    ApNotice::Started => "started".to_string(),
+                    ApNotice::Started { zero } => {
+                        assert_eq!(zero, at(self.now));
+                        "started".to_string()
+                    }
                     ApNotice::NotStarted(why) => format!("not started {why:?}"),
                     ApNotice::Stopped => "stopped".to_string(),
                     ApNotice::Switches(switches) => format!("switches {switches:?}"),
@@ -511,6 +514,7 @@ impl<'p> Bench<'p> {
     /// Take `command` of the BSS, in words.
     fn command(&mut self, command: BssCommand<(), Block, ModelCaps, CLIENTS>) -> Option<String> {
         match command {
+            BssCommand::Return(..) => panic!("the machine keeps its blocks"),
             BssCommand::Frame(ticket, to, mut given) => {
                 let tag = self.ap.courier.tag(ticket.at()).expect("the frame is out");
                 self.frame = given.mpdu().to_vec();

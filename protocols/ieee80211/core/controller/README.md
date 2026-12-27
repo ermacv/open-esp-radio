@@ -9,8 +9,9 @@ lane. Its pump is [`runtime::controller`](../../runtime/README.md), which alone 
 ## The roles
 
 `Controller<R, T>` is over the roles `R`, a closed set (`Roles` is sealed), and the tickets `T` of the radio's lane. A role that a
-radio has not is no field of its controller. `station::StationAlone` is the station's; an access point alone and both
-come with their code.
+radio has not is no field of its controller. `station::StationAlone` and `access_point::AccessPointAlone` have one role each, and
+`both::Both` is made of the two, so a role decides alike in either. What their machines say to the diagnostics is the set's own
+type (`Roles::Event`).
 
 ## The radio
 
@@ -30,7 +31,8 @@ by them.
 
 **A port waits for what it lent**, so a release is asked by the proof that the blocks are home alone (`BlocksHome`). Behind the last
 run a role gives its block back in its own lane (`StationCommand::Return`), and the end of that command, with its ticket, is
-what the proof is made of. A controller that lives keeps the block from run to run.
+what the proof is made of. A controller that lives keeps the block from run to run. An access point gives each of its four back
+by the frame's own ticket (`BssCommand::Return`), and of both roles the proof is made of the two.
 
 ## A station
 
@@ -49,6 +51,22 @@ The application's Connect is not the machine's: each attempt is a Connect of the
   as `Linked`. A station that is given up with no Connect waiting is `Down`.
 - The network is named by `set_profile`, before the first Connect or in a pause.
 - The credits of the machine's commands lie in the state in which the machine is asked nothing.
+
+## An access point
+
+The application's Start ends once: `Serves`, with the channel, `GivenUp` or `Replaced`. A Stop is taken in every state.
+
+- **The arbiter alone says when the network starts and stops, and where.** The controller tells it that the network is
+  wanted, on its own channel (`AccessPointPolicy::on`) where no station's link names another, or is wanted no more.
+- A network that is over is told as `Interrupted`, with the instant of the next attempt, and as `Serves` when it runs again; one that is
+  given up with no Start waiting is `Down`. One that stops for the station beside it `GivesWay`, which is no failure.
+- The network is named by `set_profile`, while none runs.
+
+**Beside a station that seeks its network** ours comes up between two attempts, for the station has the arbiter's lease
+of the channel through each, so behind the end of the first one: joined, on that
+network's channel; not joined, on its own, while the station goes on. The first attempt has no absences between our
+beacons then, and a network that is gone does not keep ours down. A failure of the radio in that first attempt is
+the station's alone.
 
 ## What is tried again
 
