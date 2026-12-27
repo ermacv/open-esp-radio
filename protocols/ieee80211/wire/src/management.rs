@@ -1,6 +1,8 @@
 //! Allocation-free IEEE 802.11 management-frame construction.
 
+use crate::channel_switch::{EXTENDED_CHANNEL_SWITCHING, SupportedOperatingClasses};
 use crate::element::ElementId;
+use crate::ht::HT_CAPABILITY_IE_LEN;
 use crate::status::{ReasonCode, StatusCode};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
@@ -36,6 +38,10 @@ pub struct ProbeRequest<'a> {
     pub sequence_number: SequenceNumber,
     pub ssid: &'a [u8],
     pub supported_rates: &'a [u8],
+    /// The operating classes of the station, which follows an extended channel switch and says so.
+    pub operates: SupportedOperatingClasses,
+    /// The HT Capabilities element of an HT station.
+    pub ht_capability: Option<&'a [u8; HT_CAPABILITY_IE_LEN]>,
 }
 
 impl ProbeRequest<'_> {
@@ -95,6 +101,9 @@ impl ProbeRequest<'_> {
                 &extended_header
             },
             extended_rates,
+            self.operates.as_bytes(),
+            self.ht_capability.map_or(&[], |element| element.as_slice()),
+            &EXTENDED_CHANNEL_SWITCHING,
         ])
         .write(output)
         .map_err(|required| ProbeRequestError::OutputTooSmall { required })

@@ -43,6 +43,16 @@ impl PhyMode {
     pub const fn width(self) -> Width {
         self.width
     }
+
+    /// The HT Capabilities element of a station in this mode, none of a non-HT one.
+    pub const fn ht_capability(self, capabilities: &AssociationCapabilities) -> Option<&[u8; 28]> {
+        match (self.format, self.width) {
+            (PhyFormat::NonHt, _) => None,
+            (PhyFormat::Ht, Width::Mhz20) => Some(&capabilities.ht.mhz20),
+            (PhyFormat::Ht, Width::Mhz40) => Some(&capabilities.ht.mhz40),
+            (PhyFormat::He, _) => Some(&capabilities.ht_with_he),
+        }
+    }
 }
 
 /// What a linked peer receives, by the format of the link: each has what the one

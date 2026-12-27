@@ -151,7 +151,10 @@ The format is decided once, when the candidate is chosen from the scan
 access point offers, HE first (HE-MCS 0..9 both ways on one stream and an
 HE Operation that parses), then HT (HT Capabilities that parse, with a
 one-stream MCS), then non-HT; and only then the width, 40 MHz where the request's
-ceiling, HT's widths and the access point's secondary channel allow it. An
+ceiling, HT's widths and the access point's secondary channel allow it. A network whose Basic
+HT-MCS Set names an MCS that the port does not send has no HT or HE station in this one, which joins it
+as a non-HT one or not at all (IEEE Std 802.11-2024, 6.5.4.2.4). In a 40 MHz network whose access point
+does not allow DSSS and CCK there, the link's rates are OFDM's alone (11.15.8). An
 access point offering no admitted format is no candidate: if no access
 point of the network offers one, the join ends with `NoAdmittedFormat`
 before any frame. One that offers HE where the request admits it and has no
@@ -337,6 +340,13 @@ Request to everybody, and neither does the watch over a silent link: it asks the
 frame omits a channel element, the scan uses that frame's checked receive-channel
 configuration from `RxMeta`, including delayed delivery after a lease changed.
 The current lease or absence is not a substitute for that captured configuration.
+
+Every Probe Request and every association request says that the station follows an extended channel
+switch, and names its operating classes (11.9.1, 11.9.2): the one of the channel that it asks on, and
+those of the channels that it scans and of the 40 MHz ones that its request lets it join. A Probe Request has the HT
+Capabilities of what the station is: of its link's mode while it has one, else of the most that its
+request lets it be.
+
 WMM priorities and TWT flow IDs select exact arrays without numeric
 indexing; an unpublished data return retains its checked frame description.
 Data writes an open MAC header directly into its proven span, so it fits an

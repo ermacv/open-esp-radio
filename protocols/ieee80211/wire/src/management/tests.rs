@@ -1,6 +1,13 @@
 use super::*;
+use crate::channel::{Channel, ChannelWidth};
 use crate::sequence::seq;
 use oer_protocols_ieee802_wire::Eui48;
+
+/// The classes of a station that operates on channel 6 alone.
+fn on_channel_6() -> SupportedOperatingClasses {
+    let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    SupportedOperatingClasses::new(channel, [channel])
+}
 
 const SOURCE: [u8; 6] = [0x02, 0x00, 0x00, 0x12, 0x34, 0x56];
 
@@ -14,12 +21,14 @@ fn encodes_wildcard_probe_request() {
         sequence_number: seq(0x123),
         ssid: b"",
         supported_rates: &[0x82, 0x84, 0x8b, 0x96],
+        operates: on_channel_6(),
+        ht_capability: None,
     }
     .encode(&mut output)
     .unwrap()
     .len();
 
-    assert_eq!(length, 32);
+    assert_eq!(length, 39);
     assert_eq!(&output[0..2], &[0x40, 0x00]);
     assert_eq!(&output[2..4], &[0, 0]);
     assert_eq!(&output[4..10], &[0xff; 6]);
@@ -27,7 +36,9 @@ fn encodes_wildcard_probe_request() {
     assert_eq!(&output[16..22], &[0xff; 6]);
     assert_eq!(&output[22..24], &[0x30, 0x12]);
     assert_eq!(&output[24..32], &[0, 0, 1, 4, 0x82, 0x84, 0x8b, 0x96]);
-    assert_eq!(output[32], 0xa5);
+    // Class 81, and that it follows an extended channel switch.
+    assert_eq!(&output[32..39], &[59, 2, 81, 81, 127, 1, 0x04]);
+    assert_eq!(output[39], 0xa5);
 }
 
 #[test]
@@ -43,18 +54,44 @@ fn encodes_directed_request_and_extended_rates() {
         sequence_number: seq(0),
         ssid: b"open",
         supported_rates: &rates,
+        operates: on_channel_6(),
+        ht_capability: None,
     }
     .encode(&mut output)
     .unwrap()
     .len();
 
-    assert_eq!(length, 46);
+    assert_eq!(length, 53);
     assert_eq!(&output[24..30], &[0, 4, b'o', b'p', b'e', b'n']);
     assert_eq!(
         &output[30..40],
         &[1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]
     );
     assert_eq!(&output[40..46], &[50, 4, 0x30, 0x48, 0x60, 0x6c]);
+}
+
+/// An HT station's request has its HT Capabilities between its operating classes and its Extended
+/// Capabilities, as the standard orders them.
+#[test]
+fn an_ht_stations_probe_says_so() {
+    let mut element = [7; 28];
+    element[..2].copy_from_slice(&[45, 26]);
+    let mut output = [0; 128];
+    let frame = ProbeRequest {
+        destination: Eui48::BROADCAST,
+        source: Eui48::new(SOURCE),
+        bssid: Eui48::BROADCAST,
+        sequence_number: seq(0),
+        ssid: b"",
+        supported_rates: &[0x82],
+        operates: on_channel_6(),
+        ht_capability: Some(&element),
+    }
+    .encode(&mut output)
+    .unwrap();
+    assert_eq!(&frame[29..33], &[59, 2, 81, 81]);
+    assert_eq!(&frame[33..61], &element);
+    assert_eq!(&frame[61..], &[127, 1, 0x04]);
 }
 
 #[test]
@@ -67,10 +104,12 @@ fn rejects_invalid_inputs_before_touching_output() {
         sequence_number: seq(0),
         ssid: b"",
         supported_rates: &[0x82, 0x84, 0x8b, 0x96],
+        operates: on_channel_6(),
+        ht_capability: None,
     }
     .encode(&mut output)
     .unwrap_err();
-    assert_eq!(error, ProbeRequestError::OutputTooSmall { required: 32 });
+    assert_eq!(error, ProbeRequestError::OutputTooSmall { required: 39 });
     assert_eq!(output, [0xa5; 31]);
 
     assert_eq!(
@@ -81,6 +120,8 @@ fn rejects_invalid_inputs_before_touching_output() {
             sequence_number: seq(0),
             ssid: &[0; MAX_SSID_LEN + 1],
             supported_rates: &[0x82],
+            operates: on_channel_6(),
+            ht_capability: None,
         }
         .encode(&mut [0; 64]),
         Err(ProbeRequestError::SsidTooLong)
@@ -93,6 +134,8 @@ fn rejects_invalid_inputs_before_touching_output() {
             sequence_number: seq(0),
             ssid: b"",
             supported_rates: &[],
+            operates: on_channel_6(),
+            ht_capability: None,
         }
         .encode(&mut [0; 64]),
         Err(ProbeRequestError::NoSupportedRates)
