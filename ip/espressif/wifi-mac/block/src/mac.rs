@@ -52,7 +52,7 @@ pub use receive_statistics::{
 pub use stop::{MAC_STOP_HOLD, MacActivity};
 pub use taken_back::{MacTakenBackBit, MacTakenBackWords};
 pub use transmit::{
-    MAC_TX_ABORT_SETTLE, MacAckSnr, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
+    MAC_TX_ABORT_SETTLE, MacAckLevel, MacAifsn, MacBackoff, MacDsssPreamble, MacHeApepLength,
     MacHeDcm, MacHeMcs, MacHeRate, MacHeSpatialReuse, MacHeTxFormat, MacHeTxParameters,
     MacHeTxProgram, MacHtLength, MacHtMcs, MacHtRate, MacHtTxFormat, MacHtTxParameters,
     MacHtTxProgram, MacLegacyLength, MacLegacyRate, MacLegacyTxParameters, MacLegacyTxProgram,

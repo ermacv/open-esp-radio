@@ -62,7 +62,7 @@ impl<P: Placement> Mac<P> {
     /// mask the vendor leaf sets bit 12 and bits 23:16 in one RMW.
     pub fn request_stop_without_power_save(&mut self) {
         self.control.modify_control(|w| {
-            w.set_no_retention_stop_request()
+            w.set_rx_block()
                 .set_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Blocked)
                 .set_tx_block_stop_request_high(TxBlockStopRequestHigh::StopAll.into());
@@ -73,7 +73,7 @@ impl<P: Placement> Mac<P> {
     /// Clear the no-power-save stop request.
     pub fn release_stop_without_power_save(&mut self) {
         self.control.modify_control(|w| {
-            w.clear_no_retention_stop_request()
+            w.clear_rx_block()
                 .clear_tx_block_stop_request_low()
                 .set_power_save_tx_block(PowerSaveTxBlock::Run)
                 .set_tx_block_stop_request_high(TxBlockStopRequestHigh::Run.into());

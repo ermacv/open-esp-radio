@@ -154,8 +154,8 @@ sources = ["BLOB_LIBPP_HAL_CRYPTO", "BLOB_MAC_EXTENDED_KEY_WORDS_20261104", "BLO
 
 [[divisions]]
 name = "LastRxBuffer"
-description = "The buffer of the last frames received: its control, its entries' controls and parameters."
-registers = ["LAST_RX_BUFFER_CONTROL", "ENTRY_CONTROL%s", "ENTRY_PARAMETER_A%s", "ENTRY_PARAMETER_B%s"]
+description = "The six rules that choose what the last receive buffer takes, and their control."
+registers = ["LAST_RX_BUFFER_CONTROL", "LAST_RX_RULE_PLACE%s", "LAST_RX_RULE_PATTERN%s", "LAST_RX_RULE_MASK%s"]
 sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "S31_MMIO_DECLARED_20104120", "S31_MMIO_USE_20104120", "S31_MMIO_DECLARED_20104124"]
 
 [[divisions]]
@@ -356,11 +356,6 @@ sources = ["BLOB_LIBPP_ISR_REGISTER_DUMP", "BLOB_LIBPP_WIFI_IRQ_FACTS_20261026"]
 name = "clear_he_mpdu_length_links"
 steps = [{ register = "HE_SCRATCH%s", first = 0, count = 0x78, value = 0 }]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_PIN_20261108"]
-
-[[sequences]]
-name = "initialize_mac_last_rx_buffer_entries"
-steps = [{ register = "ENTRY_PARAMETER_B0", value = 0xffff }, { register = "ENTRY_PARAMETER_B1", value = 0xffff }, { register = "ENTRY_PARAMETER_B2", value = 0xffff }, { register = "ENTRY_PARAMETER_B3", value = 0xffffffff }, { register = "ENTRY_PARAMETER_B4", value = 0xffffffff }]
-sources = ["BLOB_LIBPP_MAC_LAST_RXBUF_INIT", "BLOB_BX16_LIBPP_LAST_RX_IMAGES_20261027"]
 
 [[narrowings]]
 name = "set_response_power_index_low_bits"

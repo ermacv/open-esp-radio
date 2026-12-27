@@ -305,10 +305,6 @@ tells what one stand run showed.
 """
 
 [[sources]]
-id = "BLOB_BX16_LIBPP_LAST_RX_IMAGES_20261027"
-description = "esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, SHA-256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391. Complete libpp[hal_mac.o]::mac_last_rxbuf_init (size0xd2) stores four-byte0x0000ffff to0x2010415c/+0x24,0x20104160/+0x3c,0x20104164/+0x54 and0xffffffff to0x20104168/+0x74,0x2010416c/+0x8e (address/symbol-offset pairs). Thus15:12 are one in elements0..4,31:16 zero in0..2 and one in3..4. These images do not define upper-field boundaries, resets, sentinels or side effects; no element5 claim is made."
-
-[[sources]]
 id = "RECORDED_OPEN_TX_CONTROL_BIT22_20260729"
 kind = "unattested-hil-observation"
 description = "Recorded 2026-07-29 open HIL A/B observation in the curated WIFI_MAC.CONTROL%s.BIT_22_OPAQUE description, present in git ead5b0e424b886e555de319e7b322a3a5e3f4b65 (soc/espressif/esp32s31/registers/types/wifi-mac.toml) and retained by 9b4f035a36cb6a0eb931930ed021475759325ccc: roughly 28 percent raw ACK timeouts with bit22 set; 1395/2325 attempts (60 percent) with it clear. This is secondary provenance for the existing record, not a fresh measurement; its raw log/run identifier was not recovered in the examined model/evidence and oer-notes corpus. It establishes neither a per-cipher mapping nor physical meaning or reserved-TXOP-slot air behavior."
@@ -728,10 +724,6 @@ id = "S31_MMIO_USE_20104CC8"
 description = "esp32s31 pinned vendor word0x20104cc8. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x12c, mask0x00000008, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x34, mask0x00001fc0, read Exact Branch. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
-id = "S31_MMIO_USE_201054F8"
-description = "esp32s31 pinned vendor word0x201054f8. Reviewed source-use facts: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::fill_tx_frame+0x248, mask0x08000000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
-
-[[sources]]
 id = "S31_MMIO_USE_20104114"
 description = "esp32s31 pinned vendor word0x20104114. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_set_dump_ctrl_frame_cfg+0x78, mask0xffff0000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
@@ -816,20 +808,12 @@ id = "S31_MMIO_USE_20105540"
 description = "esp32s31 pinned vendor word0x20105540. Reviewed source-use facts: rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::hal_mac_get_txq_complete+0x2f836f1c, mask0x40000000, read Exact Branch; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::hal_mac_get_txq_complete+0x2f836f2e, mask0x00ff0000, read Exact Store; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::hal_mac_get_txq_complete+0x2f836f1c, mask0x3f000000, read Exact Store; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87::hal_mac_get_txq_complete+0x2f836f00, mask0x00000f00, read Exact Store. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
-id = "S31_MMIO_USE_20104C38"
-description = "esp32s31 pinned vendor word0x20104c38. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x12c, mask0x00000008, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x34, mask0x00000fc0, read Exact Branch. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
-
-[[sources]]
 id = "S31_MMIO_USE_20104C98"
 description = "esp32s31 pinned vendor word0x20104c98. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x34, mask0x00001fc0, read Exact Branch. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
 id = "S31_MMIO_USE_2010402C"
 description = "esp32s31 pinned vendor word0x2010402c. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_he_bssid_init+0x48, mask0x60000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_he_bssid_deinit+0x1a, mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_he_set_bss_color+0x94, mask0x10000000, explicit write-replacement. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
-
-[[sources]]
-id = "S31_MMIO_USE_20104C88"
-description = "esp32s31 pinned vendor word0x20104c88. Reviewed source-use facts: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x12c, mask0x00000008, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x34, mask0x00001fc0, read Exact Branch. The integer ABI and merged call summaries qualify the analysis. May remains conservative use, not exact consumption; unknown bits are excluded. Indexed sites qualify candidate addresses under the reported bounds. No reset, field meaning, read safety, or modified-write semantics is inferred."
 
 [[sources]]
 id = "S31_MMIO_USE_20104CA8"
@@ -1312,10 +1296,6 @@ id = "S31_MMIO_MANUAL_20104CB0"
 description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x20104cb0, mask0xffffffff: Complete libpp[hal_mac_tx.o]::hal_mac_clr_txq_state+0xe/+0x16 and +0x1e..0x28 explicitly select and store a one-hot acknowledgement mask from the queue-index argument (including the timeout selector offset16). The leaf contains no index bound and RV32 shifts use the low5 count bits. This conservative mask-domain witness does not assert32 valid hardware queues or name the extra flags. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
 
 [[sources]]
-id = "S31_MMIO_MANUAL_20105384"
-description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x20105384, mask0xe0: libpp[hal_mac_tx.o]::mac_tx_set_hesig+0x196..0x1bc packs two selected input bits and the independently selected flag into byte1 bits3:5 of its stack image, then +0x1de..0x218 projects that image right by6 into the low10 of this hardware word. Those variable lanes become bits5:7. Bits3:4 and9 of the destination have no demonstrated use; they are constant padding in this path. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
-
-[[sources]]
 id = "S31_MMIO_MANUAL_20105390"
 description = "libphy sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; libble_app sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6; libbtdm_common sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; rom sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Direct bit-use review at 0x20105390, mask0x200000: libpp[hal_mac_tx.o]::mac_tx_set_hesig+0x286..0x2ac packs byte+0x26 at shifts0,7,14 and stores the OR image. The unbounded byte domain explicitly selects through bit21. No count bound is invented; bits31:22 are zero padding, with unknown reset. The automated report keeps its unresolved or partial witnesses unchanged; this separately cited source proof neither converts unknown observations to uses nor asserts read safety."
 
@@ -1330,10 +1310,6 @@ description = "Direct source-use facts from current pinned vendor corpus: libpp 
 [[sources]]
 id = "S31_MMIO_AUDIT_2010537C"
 description = "Direct source-use facts from current pinned vendor corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::fill_tx_frame+0x27a, word0x201054f0 mask0x01f80000, explicit write-replacement. Array template evidence is the union of established instances. May is conservative use; unknown observations are excluded. No reset or read-safety claim is made."
-
-[[sources]]
-id = "S31_MMIO_AUDIT_2010415C"
-description = "Direct source-use facts from current pinned vendor corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_agreement_add_rx_ba+0x8a, word0x20104164 mask0x00000fff, explicit write-replacement. Array template evidence is the union of established instances. May is conservative use; unknown observations are excluded. No reset or read-safety claim is made."
 
 [[sources]]
 id = "S31_MMIO_AUDIT_201051C0"
@@ -1772,10 +1748,6 @@ id = "S31_MMIO_DECLARED_2010537C"
 description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::fill_tx_frame+0x27a, word0x201054f0 mask0x01f80000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
 
 [[sources]]
-id = "S31_MMIO_DECLARED_20105384"
-description = "esp32s31 existing-field use evidence from current pinned corpus: librftest sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a::fill_tx_frame+0x248, word0x201054f8 mask0x08000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
 id = "S31_MMIO_DECLARED_2010539C"
 description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::mac_tx_set_txop_q+0x68, word0x2010539c mask0xf0000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::dbg_read_tx_sig+0x200, word0x2010539c mask0x003fc000, read May CallArgument. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
 
@@ -1806,10 +1778,6 @@ description = "esp32s31 existing-field use evidence from current pinned corpus: 
 [[sources]]
 id = "S31_MMIO_DECLARED_20104480"
 description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_init_bf+0x80, word0x20104480 mask0x80000000, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_20104C38"
-description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x12c, word0x20104c38 mask0x00000008, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x34, word0x20104c38 mask0x00000fc0, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
 
 [[sources]]
 id = "S31_MMIO_DECLARED_20104C78"
@@ -1886,10 +1854,6 @@ description = "esp32s31 existing-field use evidence from current pinned corpus: 
 [[sources]]
 id = "S31_MMIO_DECLARED_20104C90"
 description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_he_set_packet_padding_us+0x58, word0x20104c90 mask0xfe000000, read Exact Return. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_20104C88"
-description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x12c, word0x20104c88 mask0x00000008, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_mac_tx_clr_mplen+0x34, word0x20104c88 mask0x00001fc0, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
 
 [[sources]]
 id = "S31_MMIO_DECLARED_20104CC0"
@@ -1990,14 +1954,6 @@ description = "esp32s31 existing-field use evidence from current pinned corpus: 
 [[sources]]
 id = "S31_MMIO_DECLARED_20104124"
 description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_set_dump_ctrl_frame_cfg+0x78, word0x20104124 mask0xffff0000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_ba_session_restore_by_hw_index+0x12, word0x20104130 mask0x0000ffff, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_20104140"
-description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_agreement_add_rx_ba+0x8a, word0x20104140 mask0x00000fff, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_agreement_add_rx_ba+0x9a, word0x20104154 mask0x80000000, explicit write-replacement; libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_ba_session_restore_by_hw_index+0x12, word0x20104154 mask0x7ffff000, read Exact Branch. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
-
-[[sources]]
-id = "S31_MMIO_DECLARED_2010415C"
-description = "esp32s31 existing-field use evidence from current pinned corpus: libpp sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391::hal_agreement_add_rx_ba+0x8a, word0x20104164 mask0x00000fff, explicit write-replacement. A template combines its explicitly declared instances; an indexed site is a conservative candidate address under the inventory declared-run policy. May is use; unknown observations are excluded. Where a field also needs a direct manual proof, its other SOURCE remains attached. No reset, field meaning, read safety or write-side effect is inferred."
 
 [[sources]]
 id = "S31_MMIO_DECLARED_20104C00"
@@ -2947,3 +2903,24 @@ description = "SOURCE: branch measure/768-3, 2026-12-27, s31-b rev v0.0 asked an
 id = "HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227"
 kind = "unattested-hil-observation"
 description = "SOURCE: branch measure/752-17b-two-ends, 2026-12-27, s31-b sending to s31-a on channels 9 and 13 at HT40, s31-c sending broadcast frames of 1500 octets at 6 Mb/s without a gap on channel 13 at 20 MHz, all rev v0.0: radio-pair-1798334286777636303.json at 021cdc7cf (SHA-256 cae013cee76403c2c521e8b2625873f7ce57f9f5587d5e7b515887b2494159c1) and radio-pair-1798334456832757804.json at e59a7ce0a (38daeec70fc566e43737117a8033119aa654bef52c77846e43debf575d48584c). Aggregates of up to 8 frames of 1500 octets at MCS 7. In 1350 chains laid with two ends (BLOB_LIBPP_TWO_ENDS_OF_A_CHAIN_20261227), 1150 of them with s31-c sending at the two power indices, -8 and 32, at which the receiver had heard it at -26 and at -28 dBm in the third run of tasks/750 (radio-pair-1798137253128220942), bits 26:25 of PRIMARY read 1 and the receiver's HT-SIG said 40 MHz, as in 1345 laid with one end but for two frames that went alone. In 300 at a rate of 20 MHz the bits read 0. With 6174 in HT_SIGNAL.LENGTH and 12350 in DATA_LENGTH.HT40_LENGTH the HT-SIG on the air said 12350 and all eight frames came. So the MAC sends the wider chain whether the second channel is busy or not, and bits 26:25 are the width that its rate asked for. With s31-c sending, about two thirds of the chains at 40 MHz had no answer and none of those at 20. A louder neighbour on the second channel alone and one of another format were not tried."
+
+[[sources]]
+id = "ESP_IDF_V6_1_S31_WDEV_RXBLOCK"
+description = "SOURCE: espressif/esp-idf@fff9895c82d744c7237be8847347bdd1b07c6643 (v6.1), components/esp_hw_support/lowpower/port/esp32s31/sleep_modem_state.c, lines 33 and 34: WDEVTXQ_BLOCK is 0x20104cac and WDEV_RXBLOCK its bit 12. Its table of the modem's sleep waits for bits 14:13 of the word to be zero (entry 21), sets bit 12 (22) and waits for the same bits again (23); on the way back entry 11 clears bit 12."
+
+[[sources]]
+id = "BLOB_LIBPP_ACK_LEVEL_20261227"
+description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-27. libpp[trc.o]::rcUpdateTxDone adds the octet wDevCtrl+0x2e to the octet that a success brought (PRIMARY bits 23:16) before rcUpdateAckSnr; libpp[if_hwctrl.o]::ic_get_rssi takes the same octet off the kept value again and gives the result as the RSSI. The octet is 0x60. So the field is a level in dBm, and the ratio stands on a noise of -96 dBm that is assumed and not measured."
+
+[[sources]]
+id = "HW_WIFIMAC_ACK_LEVEL_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch measure/768, 2026-12-27, s31-b sending to s31-a, both rev v0.0, channel 13: radio-pair-1798356657035248795.json (SHA-256 efae2d8ea3b7caeaa139e617cae714689f54d8a9f273e7339910bec326a46e20), radio-pair-1798370185551249270.json (SHA-256 39eeb66839ae226804631021f4b086ebb80ff58092117d8e5e76fa46fc83157c), radio-pair-1798370358420597648.json (SHA-256 1eeb8aefea0b71bc076149a88727b95b0e93acb33894ee28aa3438c8bea6cc48). Of 363 rows' last frames that were sent for an answer and had it, PRIMARY bits 23:16 read as a signed octet were -23 in 347 and -22 to -25 in all, with the sender's power index at 24, at 0 and at -8 alike: it is the answer's level at the sender, which does not follow the sender's own power. Behind 48 beacons, which nobody answers, it stood between -60 and -90."
+
+[[sources]]
+id = "BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227"
+description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-27. libpp[hal_mac_tx.o]::mac_tx_set_hesig builds a halfword and lays its bits 15:6 at bits 9:0 of the word at 0x201054f8-q*0x7c, and sets bits 31:26 and bit 14 of the word before it. The halfword is 0x17f with bit 7 for LDPC, bits 12:11 and 13 from the frame's metadata and bit 14 set in every case. That is HE-SIG-A2 of an HE SU PPDU bit for bit (IEEE Std 802.11ax-2021, Table 27-18): B0 to B6 TXOP, all set for no duration; B7 Coding; B8 LDPC Extra Symbol Segment; B9 STBC; B10 Beamformed; B11 and B12 Pre-FEC Padding Factor; B13 PE Disambiguity; B14 reserved, one; B15 Doppler. The first six bits of TXOP are then bits 31:26 of the word before, whose bit 14 is B14 of HE-SIG-A1, reserved, one. The function shifts the whole length by 11 into the second word without a mask, and the vendor's dump of it reads bits 27:11 as the length. That the MAC sends a PSDU above 65535 octets was not seen."
+
+[[sources]]
+id = "BLOB_LIBPP_LAST_RX_RULES_20261227"
+description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-27. Complete libpp[hal_mac.o]::mac_last_rxbuf_init stores six rules of three words: 0x23006 with 0x0608, 0x0808 and 0x8e88, each with 0xffff; 0x2301c with 0x44004300 and 0x43004400, each with 0xffffffff; 0x23011 with 1 and 0xff. Read as an offset, the octets there and a mask, they are ARP, the type 08 08, EAPOL, DHCP both ways and ICMP: 6, 0x1c and 0x11 are where the type behind LLC and SNAP, the ports and the protocol of an IPv4 packet without options lie. It then sets bits 13:8 and 6:1 at 0x20104120, six and six, and last bit 27 at 0x20104098, which no other function of libpp, libnet80211, librftest or the rev0 ROM writes. The store of hal_agreement_add_rx_ba that an analysis by address alone finds in the third word is an index past its own bank. What the MAC does with a frame that no rule takes was not seen."

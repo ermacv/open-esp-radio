@@ -71,7 +71,7 @@ impl<A: Answers> Answers for MacActivityModel<A> {
 
     fn written(&self, write: &Write) {
         if self.is_control(write.region, write.offset.get()) {
-            let asked = write.word & control::NO_RETENTION_STOP_REQUEST_MASK != 0;
+            let asked = write.word & control::RX_BLOCK_MASK != 0;
             self.requested.set(match self.requested.get() {
                 Some(at) if asked => Some(at),
                 _ => asked.then_some(write.now),
