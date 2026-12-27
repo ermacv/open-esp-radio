@@ -12,6 +12,7 @@
 use core::marker::PhantomData;
 use core::task::{Context, Poll};
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_wire::qos::Tid;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
@@ -234,7 +235,10 @@ interface_right!(
 );
 interface_right!(
     /// One of the interface's receive Block Ack agreements, running.
-    Agreement { at: AgreementAt }
+    Agreement {
+        at: AgreementAt,
+        tid: Tid
+    }
 );
 interface_right!(
     /// The interface's receive rule, off: the hardware holds neither its
@@ -279,6 +283,13 @@ placed!(
     AgreementSlot: AgreementAt,
     Agreement: AgreementAt,
 );
+
+impl<I> Agreement<'_, I> {
+    /// The traffic identifier that it was added with.
+    pub const fn tid(&self) -> Tid {
+        self.tid
+    }
+}
 
 /// The slots of a kind, each onto a place of its holder's.
 macro_rules! onto {
@@ -459,7 +470,7 @@ pub trait LinkCommands<'id>: PortBase<'id> {
         agreement: &SupportedBlockAck<Self::Caps>,
     );
 
-    /// End the running receive Block Ack `agreement`.
+    /// End the running receive Block Ack `agreement`, which says its place and its traffic identifier.
     fn end_agreement<I: InterfaceRole>(&mut self, token: Sealed, agreement: &Agreement<'id, I>);
 }
 

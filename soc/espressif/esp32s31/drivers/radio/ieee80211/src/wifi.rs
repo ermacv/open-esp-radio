@@ -773,7 +773,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
 
     fn end_agreement<I: InterfaceRole>(&mut self, _: Sealed, agreement: &Agreement<'id, I>) {
         if let Some((_, mut mac)) = self.writes() {
-            writes::end_agreement(&mut mac, I::ROLE, agreement.at());
+            writes::end_agreement(&mut mac, I::ROLE, agreement.at(), agreement.tid());
         }
     }
 }
