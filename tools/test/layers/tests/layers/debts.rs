@@ -453,7 +453,6 @@ const CLAIMS: &[(&str, usize, &str)] = &[
         4,
         "757/1",
     ),
-    ("hil/probes/esp32s31-ecc-facts/src/clocks.rs", 1, "734/P8"),
     ("hil/probes/esp32s31-rx-ring/src/image.rs", 1, "757/1"),
     ("hil/probes/esp32s31-rx-ring/src/receive.rs", 6, "757/1"),
     (
