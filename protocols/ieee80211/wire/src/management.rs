@@ -473,13 +473,13 @@ oer_portable_values_wire::bitfield! {
 
 impl BeaconIntervalField {
     /// The field holding `interval`.
-    pub const fn of(interval: crate::tsf::TimeUnits) -> Self {
-        Self::from_bytes([0; 2]).with_time_units(interval.get())
+    pub const fn of(interval: crate::tsf::BeaconInterval) -> Self {
+        Self::from_bytes([0; 2]).with_time_units(interval.units().get())
     }
 
-    /// The interval the field names.
-    pub const fn interval(self) -> crate::tsf::TimeUnits {
-        crate::tsf::TimeUnits::new(self.time_units())
+    /// The interval the field names; `None` where it names none.
+    pub const fn interval(self) -> Option<crate::tsf::BeaconInterval> {
+        crate::tsf::BeaconInterval::new(crate::tsf::TimeUnits::new(self.time_units()))
     }
 }
 oer_portable_values_wire::bitfield! {

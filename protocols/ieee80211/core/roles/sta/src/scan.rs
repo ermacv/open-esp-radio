@@ -3,55 +3,40 @@
 use core::mem::MaybeUninit;
 
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Length;
+use oer_protocols_ieee80211_wire::channel::Channel;
+use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ScanFrame, ScanRecord};
 
-/// The scan result: its records and whether it holds every BSS heard.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ScanSummary {
-    pub records: usize,
-    pub completeness: ScanCompleteness,
-}
-
-/// Whether a scan table holds every BSS it heard since it was cleared.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ScanCompleteness {
-    /// Every BSS heard has its record.
-    Complete,
-    /// The table was full when a new BSS was heard: the result misses at
-    /// least that one.
-    Truncated,
-}
-
+/// What a scan table did with one frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScanObservation {
+    /// It is no beacon or probe response of a BSS on a channel, or of none that the scan is for.
     Ignored,
-    Inserted { index: usize },
-    Updated { index: usize },
-    Duplicate { index: usize },
+    /// A new BSS took a free record, behind the others.
+    Inserted,
+    /// A known BSS's record changed.
+    Updated,
+    /// A known BSS's record stayed as it was.
+    Duplicate,
+    /// A new BSS found the table full: the result misses at least that one.
     Dropped,
 }
 
-/// One BSS observation: the decoded beacon or probe response, the signal
-/// level and the time the receiver took it.
+/// One BSS observation: the decoded beacon or probe response and its signal
+/// level.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct BssObservation {
     pub record: ScanRecord,
-    /// The channel the station takes the BSS to be on: the DS Parameter
-    /// Set's channel, or the receiver's when the frame carries none.
-    pub channel: u8,
+    /// The primary channel the station takes the BSS to be on: the DS Parameter
+    /// Set's, or the receiver's when the frame carries none.
+    pub channel: Channel,
     /// The ERP protection the frame's ERP elements ask for
     /// ([`crate::association::erp_protection`]).
     pub erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
-    /// The received signal level in dBm, `None` when the receiver reported
+    /// The received signal level, `None` when the receiver reported
     /// none; an unknown level ranks below every known one.
-    pub rssi: Option<i8>,
-    /// The receiver's monotonic time of this frame's reception, from its
-    /// receive timestamp; a station advances the record's `timestamp` by the
-    /// time since to set its own TSF. `None` when the receiver had no
-    /// reception time for the frame.
-    pub received_at: Option<Instant>,
+    pub rssi: Option<Dbm>,
 }
 
 /// The place of a [`ScanTable`]'s cells.
@@ -80,7 +65,6 @@ pub struct ScanTable<'r, const N: usize> {
     cells: [Occupied<'r, Cell>; N],
     free: Occupied<'r, Cell>,
     length: Length<N>,
-    completeness: ScanCompleteness,
 }
 
 impl<'r, const N: usize> ScanTable<'r, N> {
@@ -90,7 +74,6 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             cells: room.cells.each_mut().map(|cell| Occupied::fill(cell, None)),
             free: Occupied::fill(&mut room.free, None),
             length: Length::ZERO,
-            completeness: ScanCompleteness::Complete,
         }
     }
 
@@ -99,7 +82,6 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             **cell = None;
         }
         self.length = Length::ZERO;
-        self.completeness = ScanCompleteness::Complete;
     }
 
     /// Present observations in insertion order.
@@ -107,7 +89,7 @@ impl<'r, const N: usize> ScanTable<'r, N> {
         self.observations().map(|observation| &observation.record)
     }
 
-    /// Present observations with their reception times, in insertion order.
+    /// Present observations, in insertion order.
     pub fn observations(&self) -> impl Iterator<Item = &BssObservation> + Clone {
         self.cells
             .iter()
@@ -115,30 +97,15 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             .filter_map(|cell| cell.as_ref())
     }
 
-    /// The observation at `index`, as a [`ScanObservation`] names it;
-    /// `None` for an index past those that are present.
-    pub fn get(&self, index: usize) -> Option<&ScanRecord> {
-        self.records().nth(index)
-    }
-
-    pub fn summary(&self) -> ScanSummary {
-        ScanSummary {
-            records: self.length.get(),
-            completeness: self.completeness,
-        }
-    }
-
     /// Parse and merge one beacon/probe response by BSSID, received on
-    /// `receive_channel` at `received_at` on the receiver's monotonic clock,
-    /// when known.
+    /// `receive_channel`.
     pub fn observe_management(
         &mut self,
         frame: &[u8],
-        receive_channel: u8,
-        rssi: Option<i8>,
-        received_at: Option<Instant>,
+        receive_channel: Channel,
+        rssi: Option<Dbm>,
     ) -> ScanObservation {
-        self.observe(frame, receive_channel, rssi, received_at, |_| true)
+        self.observe(frame, receive_channel, rssi, |_| true)
     }
 
     /// As [`Self::observe_management`], but a BSS the table does not hold
@@ -150,12 +117,11 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     pub fn observe_network(
         &mut self,
         frame: &[u8],
-        receive_channel: u8,
-        rssi: Option<i8>,
-        received_at: Option<Instant>,
+        receive_channel: Channel,
+        rssi: Option<Dbm>,
         ssid: &[u8],
     ) -> ScanObservation {
-        self.observe(frame, receive_channel, rssi, received_at, |record| {
+        self.observe(frame, receive_channel, rssi, |record| {
             record.ssid_bytes() == ssid
         })
     }
@@ -163,29 +129,29 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     fn observe(
         &mut self,
         frame: &[u8],
-        receive_channel: u8,
-        rssi: Option<i8>,
-        received_at: Option<Instant>,
+        receive_channel: Channel,
+        rssi: Option<Dbm>,
         admit: impl FnOnce(&ScanRecord) -> bool,
     ) -> ScanObservation {
         let Some(frame) = ScanFrame::parse(frame) else {
             return ScanObservation::Ignored;
         };
         let heard = self.free.insert(BssObservation {
-            record: ScanRecord::new(frame.bssid()),
-            channel: receive_channel,
+            record: ScanRecord::new(frame.bssid(), frame.beacon_interval()),
+            channel: receive_channel.primary(),
             erp: crate::association::erp_protection(frame.erp_elements()),
             rssi,
-            received_at,
         });
-        frame.decode(&mut heard.record);
+        frame.decode(&mut heard.record, receive_channel.band());
         // A frame without a DS Parameter Set names no channel: the BSS is
-        // taken to be where the frame was heard.
-        if let Some(channel) = heard.record.ds_channel {
-            heard.channel = channel;
+        // taken to be where the frame was heard. One that names no channel of the band is nowhere.
+        match heard.record.ds_channel {
+            None => {}
+            Some(Ok(channel)) => heard.channel = channel,
+            Some(Err(_)) => return ScanObservation::Ignored,
         }
 
-        for (index, cell) in self.cells.iter_mut().take(self.length.get()).enumerate() {
+        for cell in self.cells.iter_mut().take(self.length.get()) {
             let Some(known) = cell.as_mut() else {
                 continue;
             };
@@ -217,30 +183,28 @@ impl<'r, const N: usize> ScanTable<'r, N> {
                 // whole, or their damage asks for protection. The next
                 // complete frame sets it anew.
                 if known.rssi == heard.rssi && known.erp == heard.erp {
-                    return ScanObservation::Duplicate { index };
+                    return ScanObservation::Duplicate;
                 }
                 let BssObservation { rssi, erp, .. } = known;
                 (*rssi, *erp) = (heard.rssi, heard.erp);
-                return ScanObservation::Updated { index };
+                return ScanObservation::Updated;
             }
             if known == heard {
-                return ScanObservation::Duplicate { index };
+                return ScanObservation::Duplicate;
             }
             core::mem::swap(cell, &mut self.free);
-            return ScanObservation::Updated { index };
+            return ScanObservation::Updated;
         }
 
         if !admit(&heard.record) {
             return ScanObservation::Ignored;
         }
-        let index = self.length.get();
-        let Some(vacant) = self.cells.get_mut(index) else {
-            self.completeness = ScanCompleteness::Truncated;
+        let Some(vacant) = self.cells.get_mut(self.length.get()) else {
             return ScanObservation::Dropped;
         };
         core::mem::swap(vacant, &mut self.free);
         self.length = self.length.increment();
-        ScanObservation::Inserted { index }
+        ScanObservation::Inserted
     }
 }
 

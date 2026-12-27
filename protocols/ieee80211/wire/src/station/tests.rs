@@ -1020,7 +1020,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
     beacon.extend_from_slice(&[0; 8]);
     beacon.extend_from_slice(&[100, 0, 0x01, 0x00]);
     beacon.extend_from_slice(&[0, 0, 1, 1, 0x82]);
-    let record = crate::scan::parse_management(&beacon).unwrap();
+    let record = crate::scan::parse_management(&beacon, crate::channel::Band::Ghz2_4).unwrap();
     let capabilities = AssociationCapabilities {
         ht: HtCapabilityElements {
             mhz20: [0; 28],
@@ -1066,6 +1066,7 @@ fn the_longest_association_request_has_its_capacity() {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        crate::tsf::BeaconInterval::new(crate::tsf::TimeUnits::new(100)).unwrap(),
     );
     record.set_ssid(&[b'a'; 32]).unwrap();
     record.set_supported_rates(&[0x82; 8]).unwrap();

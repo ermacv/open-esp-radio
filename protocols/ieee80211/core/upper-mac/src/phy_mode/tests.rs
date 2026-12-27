@@ -6,6 +6,7 @@ use oer_protocols_ieee80211_wire::{
     scan::ScanRecord,
     security::{AssociationAkm, Spp},
     station::*,
+    tsf::{BeaconInterval, TimeUnits},
 };
 const LOCAL: [u8; 6] = [0x02, 0, 0, 0x12, 0x34, 0x56];
 const BSSID: [u8; 6] = [0x30, 0x05, 0x5c, 0x11, 0x22, 0x33];
@@ -88,13 +89,17 @@ fn access_point_with_rsn(akms: &[[u8; 4]], capabilities: u16) -> ScanRecord {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
         )
         .unwrap(),
+        BeaconInterval::new(TimeUnits::new(100)).unwrap(),
     );
     record.set_ssid(b"test").unwrap();
     record.bssid = oer_protocols_ieee80211_wire::address::Bssid::new(
         oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
     )
     .unwrap();
-    record.ds_channel = Some(6);
+    record.ds_channel = Some(oer_protocols_ieee80211_wire::channel::Channel::ghz2_4(
+        6,
+        oer_protocols_ieee80211_wire::channel::ChannelWidth::Mhz20,
+    ));
     record.capability_info = record.capability_info.with_privacy(true);
     record.rsn_ie_count = 1;
     record

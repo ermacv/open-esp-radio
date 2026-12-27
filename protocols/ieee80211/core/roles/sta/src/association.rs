@@ -252,7 +252,7 @@ pub struct StaAssociatedPeer {
     /// in a BSS without WMM.
     pub edca: oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet,
     /// How far its beacons are apart, as the scan found them; the last of them says it anew.
-    pub beacons: oer_protocols_ieee80211_wire::tsf::TimeUnits,
+    pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
 }
 
 /// Why the associated peer could not be derived.
