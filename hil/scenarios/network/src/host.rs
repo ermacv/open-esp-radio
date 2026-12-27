@@ -177,6 +177,19 @@ pub fn with_host<D: Device, C: Case<D>>(
     device: &mut D,
     case: &C,
 ) -> Result<C::Measured, D::Failure> {
+    with_host_of([0x0862, 0x0724], device, case)
+}
+
+/// As [`with_host`], by a host whose connections begin from `secret`: another secret, another
+/// port and another first number, as those of a host that started again.
+///
+/// # Errors
+/// As [`with_host`]'s.
+pub fn with_host_of<D: Device, C: Case<D>>(
+    secret: [u64; 2],
+    device: &mut D,
+    case: &C,
+) -> Result<C::Measured, D::Failure> {
     with_local_network(|right| {
         let mut table = LeaseTable::<1>::new(terms());
         let mut blocks = [const { BlockPlace::<SIZE>::uninit() }; POOL];
@@ -188,7 +201,7 @@ pub fn with_host<D: Device, C: Case<D>>(
             &mut blocks,
             table_of_tcp,
             tcp_terms(),
-            Secret::new([0x0862, 0x0724]),
+            Secret::new(secret),
         );
         let interface = Interface::serving(STATION, ServingMtu::ETHERNET, AGE, table.server());
         let (writes, written) = channel();

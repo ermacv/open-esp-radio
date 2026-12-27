@@ -10,7 +10,7 @@ executor three futures:
 | Future | What runs |
 | --- | --- |
 | the network | the network's service, over `HostPort`, one end of the `Cable` |
-| its users | an echo over UDP and one over TCP, both on port 7 (RFC 862), and who answers what the network counted |
+| its users | an echo over UDP and one over TCP, both on port 7 (RFC 862), and who answers what the network counted. The echo of streams lets a connection go whose peer did nothing for a minute, since the image has one seat |
 | the console | the [Ethernet service](../../services/ethernet/README.md)'s frames go into that cable, and come from it |
 
 The cable has four places a way, and the handles of the places cross it: a frame is written
