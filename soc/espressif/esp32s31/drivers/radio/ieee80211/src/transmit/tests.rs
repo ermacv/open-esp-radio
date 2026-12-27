@@ -865,6 +865,29 @@ fn a_single_sent_without_its_block_ack_is_not_answered() {
     );
 }
 
+/// A BlockAckReq's end is what the MAC's status says, as an aggregate's is: a BlockAck that the
+/// queue's words hold beside another status answers nothing.
+///
+/// SOURCE: `BLOB_LMAC_TX_COMPLETE_STATUS_DISPATCH_20261221`: the vendor's handler is the status's.
+#[test]
+fn a_block_ack_beside_another_status_answers_no_request() {
+    let tx = MacTxCompletionObservation::new_model(MacTxCompletionStatus::AckTimeout);
+    let came = MacTxBlockAckCompletion {
+        tx,
+        block_ack: Some(MacTxBlockAck {
+            starting_sequence: U32::ZERO,
+            bitmap: 0b1,
+        }),
+    };
+    for (is, expected) in [
+        (EndIs::AckTimeout, SingleEnd::AckTimeout),
+        (EndIs::CtsTimeout, SingleEnd::CtsTimeout),
+        (EndIs::NotSent, SingleEnd::ContentionLimit),
+    ] {
+        assert_eq!(outcome(is, answered(&came)), TxOutcome::Ended(expected));
+    }
+}
+
 #[test]
 fn a_timeout_edge_before_the_air_took_the_chain_takes_it_back() {
     bench!(|bench| {
