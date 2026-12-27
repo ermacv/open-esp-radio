@@ -36,10 +36,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Samples;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::Sar;
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::SarScript;
 
-use crate::{
-    ours::{Counting, to_end},
-    span::{Analog, Record, Spans},
-};
+use crate::ours::{Counting, to_end};
 
 /// The library's function.
 pub const FUNCTION: &str = "register_chipv7_phy";
@@ -138,15 +135,6 @@ const EFUSE: Region = oer_soc_espressif_esp32s31_testing_models::regions::efuse:
 /// The models' type.
 pub type Devices = PhyDevices<AsWritten, Settled>;
 
-/// A comparison's setup beside its image: the vendor's function whose calls
-/// are spans of kind "same result", where the case names one, and what the
-/// power detector reads.
-#[derive(Clone, Copy, Debug)]
-pub struct Setup {
-    pub span: Option<ImageAddress<Space>>,
-    pub detector: Detector,
-}
-
 /// What the power detector reads in a comparison: every sample zero, or
 /// a parabola over the DCO codes PBUS forced, its least a little or more
 /// than a spacing from the TX DC search's start (256 at the registration).
@@ -166,7 +154,7 @@ pub enum Detector {
 
 impl Detector {
     /// The SAR's script.
-    fn script(self) -> SarScript {
+    pub fn script(self) -> SarScript {
         let samples = match self {
             Self::Quiet => return SarScript::QUIET,
             Self::Near => Samples::OfDcos(near),
@@ -286,9 +274,9 @@ pub struct Compared {
     pub vendor_view: Vec<Viewed>,
     /// The vendor's models' state at the entry's start and at its end.
     pub vendor_state: (State, State),
-    /// The entry by the procedures its parent calls, where the comparison
-    /// splits it.
-    pub procedures: Option<crate::procedures::Procedures>,
+    /// Each side's entries, where the comparison splits the entry by the
+    /// procedures its parent calls.
+    pub split: Option<crate::procedures::Sides>,
     /// Each call the vendor's run marked, by its record entry: where the
     /// comparison cuts the vendor's record into procedures.
     pub vendor_calls: Vec<(EntryIndex, ImageAddress<Space>)>,
@@ -302,12 +290,6 @@ pub struct Compared {
     /// What ours made before the compared part and after its last entry, as steps: where a pair's
     /// operation stands that ours makes ahead of it.
     pub ours_before: Vec<crate::pairs::Step>,
-    /// Each declaration's mark: the operations of the vendor's ours leaves
-    /// out by decision, marked by ours, and each call of a function of
-    /// [`OVERRIDES`], marked by the vendor's run.
-    pub marks: Vec<crate::blocks::Marked>,
-    /// The spans of kind "same result", where the case names them.
-    pub spans: Option<Spans>,
 }
 
 /// What a side's models hold at its end: each journal memory's words (the
@@ -317,24 +299,6 @@ pub struct Compared {
 pub struct State {
     pub memories: Vec<(Region, Vec<u32>)>,
     pub analog: Vec<(Address, u8)>,
-}
-
-/// The device models whose state a span's edge takes: each analog
-/// register written behind the bus, with its last byte.
-pub trait Models {
-    fn analog(&self) -> Analog;
-}
-
-impl Models for Devices {
-    fn analog(&self) -> Analog {
-        self.analog.space().0.written_bytes()
-    }
-}
-
-impl Models for PhyDevices<AsWritten> {
-    fn analog(&self) -> Analog {
-        self.analog.space().written_bytes()
-    }
 }
 
 /// The state `log`'s models hold.
@@ -370,7 +334,7 @@ pub fn journal(detector: Detector) -> (JournalLog<Devices, Mark>, RadioMemories)
 /// fresh, its waits on `counter`: the channel it tuned.
 pub async fn ours<
     R: CalibrationAccess + oer_soc_espressif_esp32s31_hal::system::owner::SensorAccess,
-    A: oer_portable_machine_model::Answers + Models,
+    A: oer_portable_machine_model::Answers,
 >(
     counter: &Counting<'_, A>,
     hardware: &mut R,
@@ -379,54 +343,24 @@ pub async fn ours<
     register_state::<_, _>(counter, hardware, state, NoopPhyObserver).await
 }
 
-/// The weak functions of the vendor's library the product's link replaces
-/// by its own, which the vendor's model runs as they are.
-pub static OVERRIDES: [crate::blocks::Override; 1] = [crate::blocks::Override {
-    function: "phy_set_tsens_power",
-    // SOURCE: ESP-IDF 4d80c1b2, `components/esp_phy/src/phy_override.c`,
-    // line 78: the strong `phy_set_tsens_power`, which acquires the
-    // temperature sensor's power; libphy's own is weak.
-    replaced_by: "ESP-IDF's override (components/esp_phy/src/phy_override.c:78)",
-    // Its first acquisition, as ours runs it (the HAL's
-    // `peripherals::temperature_sensor`): three read-modify-writes of the SAR I2C's
-    // power and reset word and three of the sensor's clock and reset word.
-    ours_at_most: 12,
-}];
-
-/// The first address of each function of [`OVERRIDES`] in `image`, with
-/// its name, those it has.
-pub fn overridden(image: &Image) -> Vec<(ImageAddress<Space>, &'static str)> {
-    OVERRIDES
-        .iter()
-        .filter_map(|one| image.function(one.function).map(|at| (at, one.function)))
-        .collect()
-}
-
-/// The vendor's calls taken in `image`: the hold, the answered names, the function
-/// whose calls are spans, where the case names one, the functions the
-/// pairs hold, and the overridden functions found in the image.
+/// The vendor's calls taken in `image`: the hold, the answered names and the
+/// functions the pairs hold.
 pub fn calls<'c>(
     image: &'c Image,
     hold: Option<ImageAddress<Space>>,
-    span: Option<ImageAddress<Space>>,
     paired: &'c [ImageAddress<Space>],
-    overridden: &'c [(ImageAddress<Space>, &'static str)],
 ) -> run::Calls<'c> {
     run::Calls {
         hold,
         answered: &ANSWERED,
         marked: &[],
-        span,
         paired,
-        overridden,
         weak: image.weak(),
     }
 }
 
 /// The hold of the sensor's power-on, asked of `counter`, as the image's composition gives it.
-pub fn settle_the_sensor<A: oer_portable_machine_model::Answers + Models>(
-    counter: &Counting<'_, A>,
-) {
+pub fn settle_the_sensor<A: oer_portable_machine_model::Answers>(counter: &Counting<'_, A>) {
     oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(
         counter,
         oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE,
@@ -465,16 +399,14 @@ pub fn extents(image: &Image, names: &[&str]) -> Vec<(ImageAddress<Space>, Image
 }
 
 /// Both sides: ours, then `register_chipv7_phy` at `entry` of `image`,
-/// each call to `hold` taken as `ets_delay_us`, each call to `span`, where
-/// the case names one, a span of kind "same result", the power detector as
+/// each call to `hold` taken as `ets_delay_us`, the power detector as
 /// `detector` says.
 pub fn compare(
     image: &Image,
     entry: ImageAddress<Space>,
     hold: Option<ImageAddress<Space>>,
-    setup: Setup,
+    detector: Detector,
 ) -> Compared {
-    let Setup { span, detector } = setup;
     let (ours_log, memories) = journal(detector);
     // The sensor's owner powers it before the registration, as the image's
     // composition does before `register`: its power-on lies before the
@@ -482,10 +414,10 @@ pub fn compare(
     let mut part = 0..0;
     let mut ours_start = State::default();
     let mut ours_end = State::default();
-    let (ours, ours_edges) = {
+    let ours = {
         let counter = Counting::new(&ours_log);
         let mut phy = PhyState::new(PhyConfig::production());
-        let ended = with_powered_sensed_hardware(
+        with_powered_sensed_hardware(
             &ours_log,
             memories,
             SensorPower::ForRegistration,
@@ -502,14 +434,11 @@ pub fn compare(
                 ours_end = state(&ours_log);
                 ended
             },
-        );
-        (ended, counter.edges())
+        )
     };
     let (vendor_log, _memories) = journal(detector);
     let vendor_start = state(&vendor_log);
-    let mut vendor_edges = Vec::new();
     let parents = extents(image, &PARENTS);
-    let overridden = overridden(image);
     let standing = crate::pairs::standing(image);
     let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();
     let vendor = run::run(
@@ -518,10 +447,9 @@ pub fn compare(
         &ARGUMENTS,
         run::Calls {
             marked: &parents,
-            ..calls(image, hold, span, &paired, &overridden)
+            ..calls(image, hold, &paired)
         },
         &vendor_log,
-        &mut |_, models: &Devices| vendor_edges.push(models.analog()),
     );
     let ours_all = ours_log.entries();
     let ours_before = crate::pairs::steps(ours_all.get(..part.start).unwrap_or_default());
@@ -540,26 +468,11 @@ pub fn compare(
         ours_state: (ours_start, ours_end),
         vendor,
         vendor_state: (vendor_start, vendor_end),
-        procedures: None,
+        split: None,
         vendor_calls: crate::blocks::calls(&vendor_entries),
         ours_bus: crate::pairs::Bus::of(&ours_entries),
         vendor_bus: crate::pairs::Bus::of(&vendor_entries),
         vendor_paired,
-        marks: crate::blocks::marks(&ours_entries, &vendor_entries, &OVERRIDES),
-        spans: span.map(|_| {
-            Spans::of(
-                Record {
-                    entries: &ours_entries,
-                    view: &ours_view,
-                    edges: &ours_edges,
-                },
-                Record {
-                    entries: &vendor_entries,
-                    view: &vendor_view,
-                    edges: &vendor_edges,
-                },
-            )
-        }),
         ours_view,
         vendor_view,
     }

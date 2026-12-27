@@ -10,9 +10,8 @@
 //! reported with that block, counted, not compared. A place before the
 //! first access and after the last is compared where no block borders it.
 //!
-//! What a declaration admits has left the views before they come here (a
-//! departure's time between its first access and its last, a span's
-//! whole): its time is its declaration's.
+//! What a pair holds has left the views before they come here
+//! ([`crate::standing`]), its time with it.
 
 use std::collections::BTreeMap;
 

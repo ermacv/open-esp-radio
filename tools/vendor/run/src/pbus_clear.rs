@@ -120,13 +120,10 @@ pub fn compare(
             hold,
             answered: &[],
             marked: &[],
-            span: None,
             paired: &[],
-            overridden: &[],
             weak: &[],
         },
         &vendor_log,
-        &mut |_, _| {},
     );
     Compared {
         case,

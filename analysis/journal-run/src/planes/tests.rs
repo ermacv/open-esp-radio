@@ -229,7 +229,7 @@ fn a_mark_no_rule_places_is_kept_as_itself() {
         [
             Planed::Time(Time::Unplaced(Mark::Samples(1))),
             accessed(write(0, 0)),
-            Planed::Time(Time::Unplaced(polled)),
+            // The end of a poll that began with no settle asks nothing.
             accessed(write(0, 1)),
             Planed::Time(Time::Unended(us(20))),
             Planed::Time(Time::Unplaced(polled)),

@@ -2,42 +2,26 @@
 //! hardware on the journal, its counter the journal's time, marking what
 //! the procedure asks of time.
 
-use core::cell::RefCell;
-
 use oer_portable_machine_model::{Answers, JournalLog};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_contracts_settle::{Ask, SettleCounter, SettleLimit};
 use oer_portable_time_values::{Duration, Instant};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
-    Departure, Edge, Kinds, PollSpan, Polled, Seen, Span, WaitTally, Waited,
+    PollSpan, Polled, Seen, WaitTally, Waited,
 };
 
-use oer_analysis_journal_run::planes::{self, Mark};
-
-use crate::{registration::Models, span::Analog};
+use oer_analysis_journal_run::planes::Mark;
 
 /// Our run's counter: the journal, which is the run's time and records what
-/// is asked of it, with the tally that marks where each poll ends and the
-/// edges and departures the procedures tell.
+/// is asked of it, with the tally that marks where each poll ends.
 pub struct Counting<'a, A: Answers> {
     log: &'a JournalLog<A, Mark>,
-    /// The models' analog registers at each span's edge, in the edges'
-    /// order.
-    edges: RefCell<Vec<Analog>>,
 }
 
 impl<'a, A: Answers> Counting<'a, A> {
     /// The counter of `log`'s time, marking on `log`.
     pub const fn new(log: &'a JournalLog<A, Mark>) -> Self {
-        Self {
-            log,
-            edges: RefCell::new(Vec::new()),
-        }
-    }
-
-    /// The models' analog registers at each span's edge marked so far.
-    pub fn edges(&self) -> Vec<Analog> {
-        self.edges.borrow().clone()
+        Self { log }
     }
 }
 
@@ -56,7 +40,7 @@ impl<A: Answers> SettleCounter for Counting<'_, A> {
     }
 }
 
-impl<A: Answers + Models> WaitTally for Counting<'_, A> {
+impl<A: Answers> WaitTally for Counting<'_, A> {
     /// It counts, so that each poll's end is told.
     const COUNTS: bool = true;
 
@@ -69,33 +53,6 @@ impl<A: Answers + Models> WaitTally for Counting<'_, A> {
             reads,
             ready: ready == Seen::Ready,
         });
-    }
-
-    /// Each edge of a procedure of the kind "same result" is marked, and
-    /// the models' analog registers are taken there; the one span the PHY
-    /// names is the one the machine's run marks.
-    fn span(&self, span: Span, edge: Edge) {
-        match (span, edge) {
-            (Span::TxDcPowerDetector, Edge::Began) => self.log.mark(Mark::SpanBegan),
-            (Span::TxDcPowerDetector, Edge::Ended) => self.log.mark(Mark::SpanEnded),
-        }
-        self.edges.borrow_mut().push(self.log.answers().analog());
-    }
-
-    /// The place of a departure is marked with what a comparison admits
-    /// there.
-    fn departed(&self, departure: Departure) {
-        let admits = departure.accesses();
-        self.log.mark(Mark::Departed(planes::Departure {
-            vendor_function: admits.vendor_function,
-            vendor_kinds: match admits.vendor_kinds {
-                Kinds::Reads => planes::Kinds::Reads,
-                Kinds::ReadsAndWrites => planes::Kinds::ReadsAndWrites,
-            },
-            vendor_at_most: usize::from(admits.vendor_at_most),
-            ours_at_most: usize::from(admits.ours_at_most),
-            ours_before: usize::from(admits.ours_before),
-        }));
     }
 }
 
@@ -125,8 +82,6 @@ pub fn to_end<F: Future>(future: F, polls: u32) -> Option<F::Output> {
 mod tests {
     use super::*;
     use oer_portable_machine_model::Entry;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c;
-    use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogSpace;
 
     fn limit(micros: u64) -> SettleLimit {
         SettleLimit::new(Duration::from_micros(micros)).unwrap()
@@ -176,28 +131,6 @@ mod tests {
                 // The hold's three samples stood before it.
                 Entry::Asked(Asked::Wait(RunDuration::from_micros(7))),
             ]
-        );
-    }
-
-    #[test]
-    fn each_edge_of_the_span_is_marked_in_its_order_with_the_analog_registers_there() {
-        let log = JournalLog::marked(crate::registration::devices(
-            crate::registration::Detector::Quiet,
-        ));
-        let counter = Counting::new(&log);
-        counter.span(Span::TxDcPowerDetector, Edge::Began);
-        // An analog register written inside the span.
-        let address = analog_i2c::rfpll::charge_pump_calibration_enable::ADDRESS;
-        log.answers().analog.space().written(
-            address,
-            0x2a,
-            oer_portable_machine_model::RunInstant::from_micros(0),
-        );
-        counter.span(Span::TxDcPowerDetector, Edge::Ended);
-        assert_eq!(counter.edges(), [vec![], vec![(address, 0x2a)]]);
-        assert_eq!(
-            log.entries(),
-            [Entry::Mark(Mark::SpanBegan), Entry::Mark(Mark::SpanEnded),]
         );
     }
 

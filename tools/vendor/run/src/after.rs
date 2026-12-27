@@ -30,8 +30,7 @@ use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
 use crate::{
     ours::{Counting, to_end},
     procedures,
-    registration::{self, Compared, Devices, Models, POLLS, State},
-    span::{self, Record, Spans},
+    registration::{self, Compared, Devices, POLLS, State},
 };
 
 /// An argument of a second entry, as the vendor's own call gives it.
@@ -411,26 +410,6 @@ impl Family {
         }
     }
 
-    /// The vendor's function whose calls are this family's spans of kind
-    /// "same result", where it names one: the forced pass, whose
-    /// calibration runs the TX DC search through the power detector.
-    pub const fn span(self) -> Option<&'static str> {
-        match self {
-            Self::PassForced | Self::TrackCalibrationForced => Some(span::FUNCTION),
-            Self::Close
-            | Self::Wake
-            | Self::Channel(_)
-            | Self::Pass
-            | Self::TxDc
-            | Self::Dcode
-            | Self::TrackRfpll
-            | Self::TrackRfpllForced
-            | Self::TrackWifiI2c
-            | Self::TrackTxPower
-            | Self::TrackCalibration => None,
-        }
-    }
-
     /// Our procedure over `hardware`, the `state` our registration left
     /// and the `tuned` channel it answered, its waits on `counter`.
     /// What our side does before its compared part: for the pass, the
@@ -676,8 +655,7 @@ impl PhyGrantProtectPort for Grant {
 /// Both sides of `family`: ours, our registration then our procedure;
 /// the vendor's, `register_chipv7_phy` at `registration` of `image`, then
 /// the family's function at `entry`, each call to `hold` taken as
-/// `ets_delay_us`, each call to `span`, where the family names one, a span
-/// of kind "same result".
+/// `ets_delay_us`.
 pub fn compare(
     image: &Image,
     registration: Address<Space>,
@@ -685,21 +663,20 @@ pub fn compare(
     entry: Address<Space>,
     family: Family,
     hold: Option<Address<Space>>,
-    setup: registration::Setup,
+    detector: registration::Detector,
 ) -> Compared {
-    let registration::Setup { span, detector } = setup;
     let (ours_log, memories) = registration::journal(detector);
     let mut begins = 0;
     let mut registered = 0;
     let mut ends = 0;
     let mut ours_start = State::default();
     let mut ours_end = State::default();
-    let (ours, ours_edges) = {
+    let ours = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
         // The sensor's owner powers it before the registration and switches
         // it off after the compared part, as the image's composition does.
-        let ended = with_powered_sensed_hardware(
+        with_powered_sensed_hardware(
             &ours_log,
             memories,
             SensorPower::ForRegistration,
@@ -725,16 +702,13 @@ pub fn compare(
                     "our registration did not end within {POLLS} polls"
                 ))),
             },
-        );
-        (ended, counter.edges())
+        )
     };
     let (vendor_log, _memories) = registration::journal(detector);
     let parents = registration::extents(image, family.parent().as_slice());
-    let overridden = registration::overridden(image);
     let standing = crate::pairs::standing(image);
     let paired: Vec<_> = standing.iter().map(|(at, _)| *at).collect();
     let mut vendor_start = State::default();
-    let mut vendor_edges = Vec::new();
     let (first, second) = run::run_after(
         image,
         (registration, &registration::ARGUMENTS),
@@ -747,10 +721,9 @@ pub fn compare(
         }),
         run::Calls {
             marked: &parents,
-            ..registration::calls(image, hold, span, &paired, &overridden)
+            ..registration::calls(image, hold, &paired)
         },
         &vendor_log,
-        &mut |_, models: &Devices| vendor_edges.push(models.analog()),
     );
     let (vendor, vendor_begins) = match second {
         Some(second) => (second.run, second.begins),
@@ -764,9 +737,7 @@ pub fn compare(
         .split_at_checked(begins)
         .unwrap_or((&[], &[]));
     let vendor_all = vendor_log.entries();
-    let (vendor_before, vendor_entries) = vendor_all
-        .split_at_checked(vendor_begins)
-        .unwrap_or((&[], &[]));
+    let vendor_entries = vendor_all.get(vendor_begins..).unwrap_or_default();
     let (ours_view, vendor_view) = (planes::view(ours_entries), planes::view(vendor_entries));
     let vendor_paired = crate::pairs::extents(vendor_entries, &standing, family.function());
     let vendor_end = crate::standing::reordered(
@@ -780,33 +751,14 @@ pub fn compare(
         ours_state: (ours_start, ours_end),
         vendor,
         vendor_state: (vendor_start, vendor_end),
-        procedures: family
-            .parent()
-            .map(|_| procedures::split(ours_entries, vendor_entries)),
+        split: family.parent().map(|_| procedures::Sides {
+            ours: ours_entries.to_vec(),
+            vendor: vendor_entries.to_vec(),
+        }),
         vendor_calls: crate::blocks::calls(vendor_entries),
         ours_bus: crate::pairs::Bus::of(ours_entries),
         vendor_bus: crate::pairs::Bus::of(vendor_entries),
         vendor_paired,
-        marks: crate::blocks::marks(ours_entries, vendor_entries, &registration::OVERRIDES),
-        // The edges each registration marked are before the entry's.
-        spans: span.map(|_| {
-            Spans::of(
-                Record {
-                    entries: ours_entries,
-                    view: &ours_view,
-                    edges: ours_edges
-                        .get(span::edges_in(ours_before)..)
-                        .unwrap_or_default(),
-                },
-                Record {
-                    entries: vendor_entries,
-                    view: &vendor_view,
-                    edges: vendor_edges
-                        .get(span::edges_in(vendor_before)..)
-                        .unwrap_or_default(),
-                },
-            )
-        }),
         ours_view,
         vendor_view,
     }

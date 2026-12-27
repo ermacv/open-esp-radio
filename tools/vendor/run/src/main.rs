@@ -24,7 +24,6 @@ mod pbus_clear;
 mod procedures;
 mod registration;
 mod report;
-mod span;
 mod standing;
 mod table;
 mod time;
@@ -314,27 +313,6 @@ fn text(path: &std::path::Path) -> Result<String, String> {
     String::from_utf8(read(path)?).map_err(|_| format!("{}: not UTF-8", path.display()))
 }
 
-/// The address of `function`, the vendor's function whose calls are the
-/// case's spans of kind "same result", where the case names one; the head
-/// line naming it is added to `out`.
-fn spanned(
-    image: &Image,
-    out: &mut String,
-    function: Option<&str>,
-) -> Result<Option<Address<ImageSpace>>, String> {
-    let Some(function) = function else {
-        return Ok(None);
-    };
-    let at = image
-        .function(function)
-        .ok_or_else(|| format!("the image has no `{function}`"))?;
-    out.push_str(&format!(
-        "  span   {} = {function} @ {at:#010x}, compared by its state at its end\n",
-        span::NAME
-    ));
-    Ok(Some(at))
-}
-
 /// The chip's internal SRAM, its first address and the one past its end:
 /// the chip facts' words, one step inside.
 fn sram() -> Result<(Address<ImageSpace>, Address<ImageSpace>), String> {
@@ -522,15 +500,11 @@ fn compare(
             let compared = match comparison.family() {
                 None => {
                     out.push_str(&format!("  ours   {}\n", registration::PROCEDURE));
-                    let span = spanned(&image, &mut out, Some(span::FUNCTION))?;
                     registration::compare(
                         &image,
                         entry,
                         image.function(HOLD),
-                        registration::Setup {
-                            span,
-                            detector: comparison.detector(),
-                        },
+                        comparison.detector(),
                     )
                 }
                 Some(family) => {
@@ -554,7 +528,6 @@ fn compare(
                         registration::PROCEDURE,
                         family.procedure()
                     ));
-                    let span = spanned(&image, &mut out, family.span())?;
                     after::compare(
                         &image,
                         entry,
@@ -562,10 +535,7 @@ fn compare(
                         then,
                         family,
                         image.function(HOLD),
-                        registration::Setup {
-                            span,
-                            detector: comparison.detector(),
-                        },
+                        comparison.detector(),
                     )
                 }
             };

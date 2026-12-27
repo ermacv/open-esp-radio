@@ -10,12 +10,11 @@ use oer_analysis_journal_run::{
 use oer_analysis_riscv_execute::Stop;
 use oer_portable_values_address_space::{Address, Image};
 
-use crate::blocks::{self, Block, Border, Declaration, Item, Kind, Plane};
+use crate::blocks::{self, Block, Border, Item, Kind, Plane};
 use crate::procedures::{Procedures, Tally, WritesParted};
 use crate::{
     pbus_clear::Compared,
     registration::{self, Owner},
-    span,
     standing::Standing,
 };
 use oer_portable_machine_model::{Access, EntryIndex};
@@ -394,12 +393,23 @@ fn stood(out: &mut String, standing: &Standing) {
         let place = one.place.map_or_else(String::new, |before| {
             format!(", which ours makes {}", before.place)
         });
+        // A call inside another's is counted with it.
         let calls: Vec<String> = one
             .calls
             .iter()
+            .filter(|call| !one.calls.iter().any(|other| other.encloses(call)))
             .map(|call| {
+                let inside = one
+                    .calls
+                    .iter()
+                    .filter(|other| call.encloses(other))
+                    .count();
+                let inside = match inside {
+                    0 => String::new(),
+                    count => format!(", {count} calls of pairs inside"),
+                };
                 format!(
-                    "{} (#{} to #{})",
+                    "{} (#{} to #{}{inside})",
                     call.pair.name,
                     call.begins.get(),
                     call.ends.get()
@@ -546,171 +556,6 @@ fn time<'n>(
     compared.partings.len()
 }
 
-/// What the declarations' marks explain, found on the plane of every
-/// access: each block they explain whole ([`blocks::declared`]), and the
-/// marks of ours that admitted nothing. The admitted accesses leave their
-/// side's view before the planes are compared.
-pub struct Declared {
-    /// Each admission, with the plane whose block it explains.
-    pub admitted: Vec<(Plane, blocks::Admitted)>,
-    /// Each mark no block's admission used.
-    pub unused: Vec<blocks::Marked>,
-}
-
-impl Declared {
-    /// What `marks` declare of the two views, the vendor's cut at its
-    /// `calls` and its accesses' functions named through `functions` and
-    /// `names`: an access of the vendor's is made in a function where the
-    /// code that made it lies in it, or it lies in the procedure (`calls`)
-    /// the function names.
-    pub fn of<'n>(
-        (ours_view, vendor_view): (&[Viewed], &[Viewed]),
-        (calls, marks): (&[(EntryIndex, Address<Image>)], &[blocks::Marked]),
-        names: &impl Fn(Address<Image>) -> Option<&'n str>,
-        functions: &[(EntryIndex, Address<Image>)],
-    ) -> Self {
-        let last_before = |list: &[(EntryIndex, Address<Image>)], entry: EntryIndex| {
-            let after = list.partition_point(|(start, _)| *start <= entry);
-            after
-                .checked_sub(1)
-                .and_then(|at| list.get(at))
-                .and_then(|(_, address)| names(*address))
-        };
-        let made_in = |entry: EntryIndex, function: &str| {
-            last_before(functions, entry) == Some(function)
-                || last_before(calls, entry) == Some(function)
-        };
-        // The plane of every access first; a block of writes whose
-        // accesses' block other accesses part is explained on its own,
-        // by the marks the first left.
-        let mut admitted: Vec<(Plane, blocks::Admitted)> = Vec::new();
-        for plane in [Plane::Accesses, Plane::Writes] {
-            let left: Vec<blocks::Marked> = marks
-                .iter()
-                .filter(|mark| !admitted.iter().any(|(_, one)| one.mark == **mark))
-                .copied()
-                .collect();
-            let declared_so_far = Self {
-                admitted: admitted.clone(),
-                unused: Vec::new(),
-            };
-
-            let (ours, vendor) = (
-                blocks::items(&declared_so_far.view(ours_view, true), plane),
-                blocks::items(&declared_so_far.view(vendor_view, false), plane),
-            );
-            for block in blocks::blocks(&ours, &vendor, calls) {
-                if let Some(found) =
-                    blocks::declared(&block, (&ours, &vendor), (&left, plane), made_in)
-                {
-                    admitted.extend(found.into_iter().map(|one| (plane, one)));
-                } else {
-                    // The block stays a parting: no departure's marks
-                    // explain it.
-                }
-            }
-        }
-        let unused = marks
-            .iter()
-            .filter(|mark| !admitted.iter().any(|(_, one)| one.mark == **mark))
-            .copied()
-            .collect();
-        Self { admitted, unused }
-    }
-
-    /// `view` of ours (`ours`) or of the vendor's without what the
-    /// declarations admitted of that side: an admission on the plane of
-    /// every access, its entries from its first access to its last, its
-    /// time between them included; one on the plane of writes, its writes.
-    pub fn view(&self, view: &[Viewed], ours: bool) -> Vec<Viewed> {
-        let ranges: Vec<(EntryIndex, EntryIndex)> = self
-            .admitted
-            .iter()
-            .flat_map(|(plane, one)| {
-                let entries = if ours { &one.ours } else { &one.vendor };
-                match plane {
-                    Plane::Accesses => entries
-                        .first()
-                        .zip(entries.last())
-                        .map(|(first, last)| (*first, *last))
-                        .into_iter()
-                        .collect::<Vec<_>>(),
-                    Plane::Writes => entries.iter().map(|entry| (*entry, *entry)).collect(),
-                }
-            })
-            .collect();
-        view.iter()
-            .filter(|viewed| {
-                !ranges
-                    .iter()
-                    .any(|(first, last)| (*first..=*last).contains(&viewed.at))
-            })
-            .cloned()
-            .collect()
-    }
-
-    /// Write the declarations to `out`; whether a mark of ours admitted
-    /// nothing, which keeps the comparison from the same.
-    fn report(&self, out: &mut String) -> bool {
-        let mut departed: std::collections::BTreeMap<&str, (usize, usize, usize)> =
-            std::collections::BTreeMap::new();
-        let mut overridden: std::collections::BTreeMap<(&str, &str), (usize, usize)> =
-            std::collections::BTreeMap::new();
-        for (_, one) in &self.admitted {
-            match one.mark.declaration {
-                Declaration::Departed(departure) => {
-                    let count = departed.entry(departure.vendor_function).or_default();
-                    *count = (
-                        count.0.saturating_add(1),
-                        count.1.saturating_add(one.vendor.len()),
-                        count.2.saturating_add(one.ours.len()),
-                    );
-                }
-                Declaration::Overridden(declared) => {
-                    let count = overridden
-                        .entry((declared.function, declared.replaced_by))
-                        .or_default();
-                    *count = (
-                        count.0.saturating_add(1),
-                        count.1.saturating_add(one.ours.len()),
-                    );
-                }
-            }
-        }
-        for (function, (marks, vendor, ours)) in &departed {
-            out.push_str(&format!(
-                "  departed: ours departs from the vendor's {function} at {marks} marks, the owner's word given (the vendor's {vendor} accesses and ours {ours}, not compared)\n"
-            ));
-        }
-        for ((function, replaced_by), (calls, accesses)) in &overridden {
-            out.push_str(&format!(
-                "  overridden: the vendor's model runs libphy's weak {function}, ours {replaced_by}: at {calls} calls ours made {accesses} accesses, not compared\n"
-            ));
-        }
-        let mut unused_departed = false;
-        for mark in &self.unused {
-            match mark.declaration {
-                Declaration::Departed(departure) => {
-                    unused_departed = true;
-                    out.push_str(&format!(
-                        "  departed and not admitted: our mark at #{} names the vendor's {}, and no block it stands in is explained whole by the marks\n",
-                        mark.at.get(),
-                        departure.vendor_function
-                    ));
-                }
-                // The replacement may find its work done and make no
-                // access: the call explains nothing, and nothing parts.
-                Declaration::Overridden(declared) => out.push_str(&format!(
-                    "  overridden: the vendor's call of {} at #{} admits no access of ours\n",
-                    declared.function,
-                    mark.at.get()
-                )),
-            }
-        }
-        unused_departed
-    }
-}
-
 /// One block: where it lies, its counts and kind, how its border after it
 /// was found, and each side's accesses in it with those around it.
 fn block_text<'n>(
@@ -838,40 +683,11 @@ pub fn registration<'n>(
         counts(&compared.vendor_view),
     ));
     out.push_str(&weak(&compared.vendor.weak, names));
-    // Outside the spans, where the case names them, the planes are
-    // compared as before; inside them, not at all.
-    let outside = compared.spans.as_ref().map(|spans| {
-        (
-            spans.outside(&compared.ours_view, |pair| &pair.ours),
-            spans.outside(&compared.vendor_view, |pair| &pair.vendor),
-        )
-    });
-    let (ours_view, vendor_view) = outside.as_ref().map_or(
-        (
-            compared.ours_view.as_slice(),
-            compared.vendor_view.as_slice(),
-        ),
-        |(ours, vendor)| (ours.as_slice(), vendor.as_slice()),
-    );
-    // What the declarations admit leaves its side's view before anything
-    // is compared.
-    let declared = Declared::of(
-        (ours_view, vendor_view),
-        (&compared.vendor_calls, &compared.marks),
-        names,
-        &compared.vendor.labels,
-    );
-    let (ours_kept, vendor_kept) = (
-        declared.view(ours_view, true),
-        declared.view(vendor_view, false),
-    );
-    let (ours_view, vendor_view) = (ours_kept.as_slice(), vendor_kept.as_slice());
-    let unused_declaration = declared.report(out);
     // Each pair's call is compared with what the pair expects; where ours is
     // that, it leaves the views.
     let mut standing = Standing::of(
-        (ours_view, &compared.ours_bus),
-        (vendor_view, &compared.vendor_bus),
+        (&compared.ours_view, &compared.ours_bus),
+        (&compared.vendor_view, &compared.vendor_bus),
         &compared.vendor_calls,
         &compared.vendor_paired,
     );
@@ -905,10 +721,6 @@ pub fn registration<'n>(
         },
         names,
     );
-    let same_spans = compared
-        .spans
-        .as_ref()
-        .is_none_or(|compared| spans(out, compared));
     let state = state(out, &compared.ours_state, &compared.vendor_state);
     let parted = parts(
         out,
@@ -924,21 +736,20 @@ pub fn registration<'n>(
         names,
         &compared.vendor.labels,
     );
-    if let Some(split) = &compared.procedures {
-        procedures(out, split, names, &compared.vendor.labels);
+    if let Some(sides) = &compared.split {
+        procedures(
+            out,
+            &crate::procedures::split(sides, &standing.own),
+            names,
+            &compared.vendor.labels,
+        );
     }
     let verdict = if !(ours_ran && vendor_ran) {
         Verdict::Stopped
     } else if !any_access(&compared.ours_view, &compared.vendor_view) {
         out.push_str("  nothing compared: neither side made an access\n");
         Verdict::NothingCompared
-    } else if state.same()
-        && same_spans
-        && !parted.any()
-        && time_partings == 0
-        && !unused_declaration
-        && standing.departures() == 0
-    {
+    } else if state.same() && !parted.any() && time_partings == 0 && standing.departures() == 0 {
         Verdict::Same
     } else {
         Verdict::Differs
@@ -947,95 +758,6 @@ pub fn registration<'n>(
         verdict,
         counts: parted.counts(time_partings, state.count()),
     }
-}
-
-/// A span's counts.
-fn span_counts(counts: &span::Counts) -> String {
-    format!(
-        "{} writes, {} reads, {} waits ({} samples), {} holds",
-        counts.writes, counts.reads, counts.waits, counts.samples, counts.holds
-    )
-}
-
-/// Write each span pair to `out`: both sides' counts and how their states
-/// at its end compare, every word that parts them named; or that the
-/// counts of spans differ. Whether every pair's state is the same.
-fn spans(out: &mut String, spans: &span::Spans) -> bool {
-    let pairs = match spans {
-        span::Spans::Paired(pairs) => pairs,
-        span::Spans::Unpaired { ours, vendor } => {
-            out.push_str(&format!(
-                "  spans    {} unpaired: ours {ours}, vendor {vendor}; the planes compared whole\n",
-                span::NAME
-            ));
-            return false;
-        }
-    };
-    let value = |word: Option<u32>| {
-        word.map_or_else(|| "not written".to_owned(), |word| format!("{word:#010x}"))
-    };
-    for (index, pair) in pairs.iter().enumerate() {
-        out.push_str(&format!(
-            "  span     {} = {}, call {} of {}:\n           ours   {}\n           vendor {}\n",
-            span::NAME,
-            span::FUNCTION,
-            index.saturating_add(1),
-            pairs.len(),
-            span_counts(&pair.ours.counts),
-            span_counts(&pair.vendor.counts),
-        ));
-        let (analog_parted, analog) = match &pair.analog {
-            span::AnalogEnd::Compared { changed, parted } => (
-                parted.len().to_string(),
-                format!("{changed} analog registers changed"),
-            ),
-            span::AnalogEnd::Missing => (
-                "all".to_owned(),
-                "analog registers not taken at both edges".to_owned(),
-            ),
-        };
-        if pair.same() {
-            out.push_str(&format!(
-                "           state at its end: same ({} words written, {analog})\n",
-                pair.words
-            ));
-            continue;
-        }
-        out.push_str(&format!(
-            "           state at its end: parts at {} of {} words written and {analog_parted} of {analog}\n",
-            pair.parted.len(),
-            pair.words
-        ));
-        for parted in &pair.parted {
-            out.push_str(&format!(
-                "             {}+{:#05x}: ours {}, vendor {}\n",
-                parted.region.name(),
-                parted.offset,
-                value(parted.ours),
-                value(parted.vendor)
-            ));
-        }
-        if let span::AnalogEnd::Compared { parted, .. } = &pair.analog {
-            for parted in parted {
-                let byte = |byte: Option<u8>| {
-                    byte.map_or_else(|| "not written".to_owned(), |byte| format!("{byte:#04x}"))
-                };
-                out.push_str(&format!(
-                    "             analog {:?}: ours {}, vendor {}\n",
-                    parted.address,
-                    byte(parted.ours),
-                    byte(parted.vendor)
-                ));
-            }
-        }
-    }
-    let same = spans.same();
-    out.push_str(&format!(
-        "  spans    {} compared by state, {}\n",
-        pairs.len(),
-        if same { "all the same" } else { "some differ" }
-    ));
-    same
 }
 
 /// Write how the two sides' states compare to `out`: each word and each

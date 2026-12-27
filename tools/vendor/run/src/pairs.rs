@@ -14,17 +14,22 @@
 //! each call of its function, and ours is compared with it there
 //! ([`crate::standing`]).
 
+use core::ops::Range;
 use oer_analysis_journal_run::{
     image::Image,
     planes::{self, Mark, Planed, Time, Viewed},
     run,
 };
 use oer_analysis_riscv_execute::{Contents, Memory, Reg, Segment};
-use oer_portable_machine_model::{Access, AsWritten, Entry, EntryIndex, JournalLog, RunDuration};
+use oer_portable_machine_model::{
+    Access, AsWritten, Direction, Entry, EntryIndex, JournalLog, Region, RunDuration,
+};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
+use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address as Analog;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::OnTheBus;
+use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::bus_view;
 
 use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, regions};
@@ -34,6 +39,7 @@ use crate::ours::Counting;
 pub mod ampdu_delimiters;
 pub mod bt_tx_pwctrl;
 pub mod chain_taken_back;
+pub mod dco_control;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
 pub mod he_packet_padding;
@@ -57,6 +63,7 @@ pub mod tsens;
 pub mod tsens_init;
 pub mod tx_ended;
 pub mod txdc_pwdet;
+pub mod txdc_search;
 
 /// The models a pair's sides run over.
 pub type Devices = PhyDevices<AsWritten>;
@@ -76,6 +83,87 @@ pub enum Step {
     },
     /// What the function answered: the vendor's `a0` at its return.
     Answer(u32),
+    /// In an expectation alone: steps of ours's own, as many as it makes, in
+    /// the place of a procedure that departs from the vendor's order and not
+    /// from its result. The [`Self::Ends`] behind it say all that they leave
+    /// ([`left`]).
+    Own,
+    /// What the steps of [`Self::Own`] leave a word or an analog register at.
+    Ends(End),
+}
+
+/// What a stretch of steps leaves a place that it writes: its last value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum End {
+    Word {
+        region: Region,
+        offset: Offset,
+        value: u32,
+    },
+    /// An analog register behind the bus.
+    Byte { address: Analog, byte: u8 },
+}
+
+impl End {
+    /// What `step` leaves the place it writes; none for a step that writes none.
+    fn of(step: &Step) -> Option<Self> {
+        match step {
+            Step::Access(access) if access.direction == Direction::Write => Some(Self::Word {
+                region: access.region,
+                offset: access.offset,
+                value: access.value,
+            }),
+            Step::Command(command) if command.direction == ReadWrite::Write => Some(Self::Byte {
+                address: command.address,
+                byte: command.byte,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Whether `self` and `other` are of one place.
+    fn of_one_place(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Word { region, offset, .. },
+                Self::Word {
+                    region: other,
+                    offset: at,
+                    ..
+                },
+            ) => region == other && offset == at,
+            (Self::Byte { address, .. }, Self::Byte { address: other, .. }) => address == other,
+            _ => false,
+        }
+    }
+
+    fn text(&self) -> String {
+        match self {
+            Self::Word {
+                region,
+                offset,
+                value,
+            } => format!("{}+{offset:#05x} left at {value:#010x}", region.name()),
+            Self::Byte { address, byte } => format!(
+                "{:#04x}/{} left at {byte:#04x}",
+                address.block(),
+                address.index()
+            ),
+        }
+    }
+}
+
+/// What `steps` leave: each place they write once, by its last value, in the
+/// order of the first writes.
+pub fn ends(steps: &[Step]) -> Vec<End> {
+    let mut ends: Vec<End> = Vec::new();
+    for end in steps.iter().filter_map(End::of) {
+        match ends.iter_mut().find(|one| one.of_one_place(&end)) {
+            Some(one) => *one = end,
+            None => ends.push(end),
+        }
+    }
+    ends
 }
 
 impl Step {
@@ -124,6 +212,8 @@ impl Step {
             },
             Self::Left { of, octet } => format!("left {of} = {octet}"),
             Self::Answer(value) => format!("answer {value}"),
+            Self::Own => "steps of ours's own".to_owned(),
+            Self::Ends(end) => end.text(),
         }
     }
 }
@@ -192,9 +282,149 @@ pub fn numbered_steps(entries: &[Entry<Mark>]) -> Vec<(EntryIndex, Step)> {
         .collect()
 }
 
-/// Whether ours's `steps` are `expected`, step by step ([`Step::same`]).
+/// What `steps` leave ([`ends`]) but in the places that `behind`, the steps after
+/// them, write again: those hold what they hold there.
+pub fn left(steps: &[Step], behind: &[Step]) -> Vec<End> {
+    let again = ends(behind);
+    let mut left = ends(steps);
+    left.retain(|end| !again.iter().any(|one| one.of_one_place(end)));
+    left
+}
+
+/// The first step where ours is not the expectation, by its index, and each
+/// side's step there (none where that side has ended).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Departure {
+    pub at: usize,
+    pub ours: Option<Step>,
+    pub expected: Option<Step>,
+}
+
+/// `ours` held against `expected`, step by step ([`Step::same`]): where each
+/// [`Step::Own`] stands for steps of ours, by their indices. Such a stretch ends
+/// where the expectation's steps behind it follow, up to the next stretch, and it
+/// left what the expectation says and no other place, but for those that the steps
+/// behind it write again ([`left`]).
+///
+/// # Errors
+///
+/// The first step that differs; where a stretch's end is sought, of the ends tried the
+/// one that ours follows furthest.
+pub fn matched(ours: &[Step], expected: &[Step]) -> Result<Vec<Range<usize>>, Box<Departure>> {
+    matched_from(ours, 0, expected)
+}
+
+/// [`matched`] of ours's steps from `at` on.
+fn matched_from(
+    ours: &[Step],
+    mut at: usize,
+    mut expected: &[Step],
+) -> Result<Vec<Range<usize>>, Box<Departure>> {
+    while let Some((step, rest)) = expected.split_first() {
+        if *step == Step::Own {
+            return own_matched(ours, at, rest);
+        }
+        match ours.get(at) {
+            Some(one) if one.same(step) => at = at.saturating_add(1),
+            other => {
+                return Err(Box::new(Departure {
+                    at,
+                    ours: other.copied(),
+                    expected: Some(*step),
+                }));
+            }
+        }
+        expected = rest;
+    }
+    match ours.get(at) {
+        None => Ok(Vec::new()),
+        Some(more) => Err(Box::new(Departure {
+            at,
+            ours: Some(*more),
+            expected: None,
+        })),
+    }
+}
+
+/// A stretch of ours's own from `at` on, `expected` what follows its
+/// [`Step::Own`].
+fn own_matched(
+    ours: &[Step],
+    at: usize,
+    expected: &[Step],
+) -> Result<Vec<Range<usize>>, Box<Departure>> {
+    let left = expected
+        .iter()
+        .take_while(|step| matches!(step, Step::Ends(_)))
+        .count();
+    let (left, behind) = expected.split_at_checked(left).unwrap_or((expected, &[]));
+    let next = behind
+        .split(|step| *step == Step::Own)
+        .next()
+        .unwrap_or_default();
+    let again = ends(next);
+    let mut furthest = Departure {
+        at,
+        ours: ours.get(at).copied(),
+        expected: next.first().copied(),
+    };
+    // With nothing behind it the stretch runs to the end.
+    let first = if behind.is_empty() { ours.len() } else { at };
+    for end in first..=ours.len() {
+        let follows = ours
+            .get(end..)
+            .and_then(|rest| rest.get(..next.len()))
+            .is_some_and(|rest| rest.iter().zip(next).all(|(one, two)| one.same(two)));
+        if !follows {
+            continue;
+        }
+        let made = ours.get(at..end).unwrap_or_default();
+        let tried = match parted_end(&self::left(made, next), left, &again) {
+            Some((ours, expected)) => Err(Box::new(Departure {
+                at: end,
+                ours,
+                expected,
+            })),
+            None => matched_from(ours, end, behind),
+        };
+        match tried {
+            Ok(mut own) => {
+                own.insert(0, at..end);
+                return Ok(own);
+            }
+            Err(departure) if departure.at >= furthest.at => furthest = *departure,
+            Err(_) => {}
+        }
+    }
+    Err(Box::new(furthest))
+}
+
+/// Where what a stretch `made` is not what it is expected to leave, but for the places that the
+/// steps behind it write `again`: each side's, none where that side does not write the place.
+fn parted_end(
+    made: &[End],
+    expected: &[Step],
+    again: &[End],
+) -> Option<(Option<Step>, Option<Step>)> {
+    let expected: Vec<End> = expected
+        .iter()
+        .filter_map(|step| match step {
+            Step::Ends(end) if !again.iter().any(|one| one.of_one_place(end)) => Some(*end),
+            _ => None,
+        })
+        .collect();
+    let other = |ends: &[End], of: &End| ends.iter().find(|one| one.of_one_place(of)).copied();
+    expected
+        .iter()
+        .map(|end| (other(made, end), Some(*end)))
+        .chain(made.iter().map(|end| (Some(*end), other(&expected, end))))
+        .find(|(ours, expected)| ours != expected)
+        .map(|(ours, expected)| (ours.map(Step::Ends), expected.map(Step::Ends)))
+}
+
+/// Whether ours's `steps` are `expected` ([`matched`]).
 pub fn holds(ours: &[Step], expected: &[Step]) -> bool {
-    ours.len() == expected.len() && ours.iter().zip(expected).all(|(one, two)| one.same(two))
+    matched(ours, expected).is_ok()
 }
 
 /// How the vendor's side starts.
@@ -649,9 +879,7 @@ impl<C: Copy> Pair<C> {
             hold,
             answered: &answered,
             marked: &[],
-            span: None,
             paired: &[],
-            overridden: &[],
             weak: image.weak(),
         };
         let before = match &self.first {
@@ -672,7 +900,6 @@ impl<C: Copy> Pair<C> {
                     (entry, |_: &Memory| (self.arguments)(case)),
                     calls,
                     &vendor_log,
-                    &mut |_, _| {},
                 );
                 match read {
                     Some(read) => (read.run, read.begins, Some(read.left)),
@@ -680,14 +907,7 @@ impl<C: Copy> Pair<C> {
                 }
             }
             None => (
-                run::run(
-                    &image,
-                    entry,
-                    &(self.arguments)(case),
-                    calls,
-                    &vendor_log,
-                    &mut |_, _| {},
-                ),
+                run::run(&image, entry, &(self.arguments)(case), calls, &vendor_log),
                 0,
                 None,
             ),
@@ -733,6 +953,14 @@ pub enum Paired {
     TxdcPwdet,
     /// `phy_bt_tx_pwctrl_init` against our Bluetooth TX power's level.
     BtTxPwctrl,
+    /// `phy_txdc_cal_pwdet_new`, the TX DC's search through the power detector, against ours.
+    TxdcSearch,
+    /// `phy_xtal_duty_cal`'s hold of the RX DCO's control, against our level of it.
+    DcoXtalDuty,
+    /// `phy_set_rx_gain_table`'s hold of it.
+    DcoRxGainTable,
+    /// `phy_pbus_rx_dco_cal_1step_new`'s hold of it.
+    DcoOneStep,
     /// `ppProcTxSecFrame`'s count of an HT subframe's empty delimiters
     /// against our device's.
     AmpduDelimiters,
@@ -784,13 +1012,17 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 31] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
         Self::TsensReadInit,
         Self::TxdcPwdet,
         Self::BtTxPwctrl,
+        Self::TxdcSearch,
+        Self::DcoXtalDuty,
+        Self::DcoRxGainTable,
+        Self::DcoOneStep,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
         Self::HePacketPadding,
@@ -823,6 +1055,10 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.name,
             Self::TxdcPwdet => txdc_pwdet::PAIR.name,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.name,
+            Self::TxdcSearch => txdc_search::PAIR.name,
+            Self::DcoXtalDuty => dco_control::XTAL_DUTY.name,
+            Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.name,
+            Self::DcoOneStep => dco_control::ONE_STEP.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
             Self::HePacketPadding => he_packet_padding::PAIR.name,
@@ -856,6 +1092,10 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.vendor,
             Self::TxdcPwdet => txdc_pwdet::PAIR.vendor,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.vendor,
+            Self::TxdcSearch => txdc_search::PAIR.vendor,
+            Self::DcoXtalDuty => dco_control::XTAL_DUTY.vendor,
+            Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.vendor,
+            Self::DcoOneStep => dco_control::ONE_STEP.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
             Self::HePacketPadding => he_packet_padding::PAIR.vendor,
@@ -891,6 +1131,10 @@ impl Paired {
             }
             Self::TxdcPwdet => txdc_pwdet::PAIR.standing(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.standing(),
+            Self::TxdcSearch => txdc_search::PAIR.standing(),
+            Self::DcoXtalDuty => dco_control::XTAL_DUTY.standing(),
+            Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.standing(),
+            Self::DcoOneStep => dco_control::ONE_STEP.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
             Self::HePacketPadding => he_packet_padding::PAIR.standing(),
@@ -924,6 +1168,10 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.differences.len(),
             Self::TxdcPwdet => txdc_pwdet::PAIR.differences.len(),
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.differences.len(),
+            Self::TxdcSearch => txdc_search::PAIR.differences.len(),
+            Self::DcoXtalDuty => dco_control::XTAL_DUTY.differences.len(),
+            Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.differences.len(),
+            Self::DcoOneStep => dco_control::ONE_STEP.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
             Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
@@ -957,6 +1205,10 @@ impl Paired {
             Self::TsensReadInit => tsens_init::PAIR.start,
             Self::TxdcPwdet => txdc_pwdet::PAIR.start,
             Self::BtTxPwctrl => bt_tx_pwctrl::PAIR.start,
+            Self::TxdcSearch => txdc_search::PAIR.start,
+            Self::DcoXtalDuty => dco_control::XTAL_DUTY.start,
+            Self::DcoRxGainTable => dco_control::RX_GAIN_TABLE.start,
+            Self::DcoOneStep => dco_control::ONE_STEP.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
             Self::HePacketPadding => he_packet_padding::PAIR.start,
@@ -1010,6 +1262,22 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::BtTxPwctrl => report(&bt_tx_pwctrl::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::TxdcSearch => report(&txdc_search::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::DcoXtalDuty => report(&dco_control::XTAL_DUTY, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::DcoRxGainTable => report(
+                &dco_control::RX_GAIN_TABLE,
+                image,
+                functions,
+                hold,
+                |case| format!("{case:?}"),
+            ),
+            Self::DcoOneStep => report(&dco_control::ONE_STEP, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::AmpduDelimiters => {
@@ -1209,6 +1477,11 @@ impl Extent {
     pub const fn holds(&self, at: EntryIndex) -> bool {
         at.get() > self.begins.get() && at.get() < self.ends.get()
     }
+
+    /// Whether `other` is a call made inside this one.
+    pub fn encloses(&self, other: &Self) -> bool {
+        self.begins < other.begins && other.begins < self.ends
+    }
 }
 
 /// Each call of a function of `standing` that `entries` marks: from its
@@ -1223,30 +1496,31 @@ pub fn extents(
     run: &str,
 ) -> Vec<Extent> {
     let mut out: Vec<Extent> = Vec::new();
-    let mut open: Option<(EntryIndex, Standing)> = None;
-    let mut close = |open: &mut Option<(EntryIndex, Standing)>, ends| {
-        if let Some((begins, pair)) = open.take() {
-            out.push(Extent {
-                begins,
-                ends,
-                pair,
-                before: None,
-            });
-        }
-    };
+    // The calls that did not return, the innermost last: a call may lie in
+    // another's. The record's order is that of their beginnings.
+    let mut open: Vec<usize> = Vec::new();
+    let end = EntryIndex::new(entries.len());
     for (at, entry) in entries.iter().enumerate() {
         match entry {
             Entry::Mark(Mark::PairedBegan(function)) => {
-                open = standing
-                    .iter()
-                    .find(|(address, _)| address == function)
-                    .map(|(_, pair)| (EntryIndex::new(at), *pair));
+                if let Some((_, pair)) = standing.iter().find(|(address, _)| address == function) {
+                    open.push(out.len());
+                    out.push(Extent {
+                        begins: EntryIndex::new(at),
+                        ends: end,
+                        pair: *pair,
+                        before: None,
+                    });
+                }
             }
-            Entry::Mark(Mark::PairedEnded(_)) => close(&mut open, EntryIndex::new(at)),
+            Entry::Mark(Mark::PairedEnded(_)) => {
+                if let Some(call) = open.pop().and_then(|call| out.get_mut(call)) {
+                    call.ends = EntryIndex::new(at);
+                }
+            }
             _ => {}
         }
     }
-    close(&mut open, EntryIndex::new(entries.len()));
     for (_, pair) in standing {
         let Some(before) = pair.before.filter(|before| before.run == run) else {
             continue;

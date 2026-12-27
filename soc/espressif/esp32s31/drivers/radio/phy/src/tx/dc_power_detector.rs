@@ -260,38 +260,12 @@ fn force_dco<
 /// the gain memory's first data word, at bits 22 and 13
 /// (`PhyGainMemoryEntry::transmit`, SOURCE `ROM_REV0_PHY_WRITE_GAIN_MEM`).
 ///
-/// The search is the span [`crate::wait::Span::TxDcPowerDetector`]:
-/// `counter` is told its edges before its first access and after its
-/// last, on every way out.
-///
 /// # Errors
 ///
 /// [`crate::fault::PhyFault`]: a force test ran out, the record
 /// keeping its command and `site`; [`crate::fault::PhyFault`]: a
 /// conversion's poll never saw ready, the record keeping `site`.
-pub(crate) fn tx_dc_pwdet_search<
-    K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
-    W: crate::tx::sar::Watch,
->(
-    counter: &K,
-    registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    request: PhyTxDcPwdetSearchRequest,
-    watch: &mut W,
-    record: &mut crate::record::PhyRecord,
-    site: crate::record::WaitSite,
-) -> Result<PhyTxDcPwdetSearchOutcome, crate::fault::PhyFault> {
-    use crate::wait::{Edge, Span};
-    counter.span(Span::TxDcPowerDetector, Edge::Began);
-    let searched = search_within::<K, W>(counter, registers, request, watch, record, site);
-    counter.span(Span::TxDcPowerDetector, Edge::Ended);
-    searched
-}
-
-/// [`tx_dc_pwdet_search`] between its span's edges.
-// INLINE: the span adds no code where its tally marks nothing; one body,
-// as before the span, keeps the image's text unchanged.
-#[inline(always)]
-fn search_within<
+pub fn tx_dc_pwdet_search<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     W: crate::tx::sar::Watch,
 >(

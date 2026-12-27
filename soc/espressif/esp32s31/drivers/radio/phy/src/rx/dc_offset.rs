@@ -221,20 +221,23 @@ pub(crate) const RX_DCO_BOUND: oer_portable_time_values::Duration = crate::wait:
 /// [`crate::scope::within`]: its set-up clears the field, its take-down
 /// leaves it at the value every calibration leaves it
 /// (`rx_dco::leave_control`, a stand fact). Neither can fail.
-pub(crate) struct ControlCleared<
-    'a,
-    R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-> {
+///
+/// The vendor's three procedures that hold the field so read it first and
+/// write the read value back: `phy_xtal_duty_cal`, `phy_set_rx_gain_table`
+/// and `phy_pbus_rx_dco_cal_1step_new`.
+pub struct ControlCleared<'a, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> {
     registers: &'a mut R,
 }
 
 impl<'a, R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> ControlCleared<'a, R> {
-    pub(crate) fn new(registers: &'a mut R) -> Self {
+    /// The level over the PHY's `registers`, not yet set up:
+    /// [`crate::scope::within`] sets it up and takes it down.
+    pub const fn new(registers: &'a mut R) -> Self {
         Self { registers }
     }
 
     /// The registers, for the level's body.
-    pub(crate) fn registers(&mut self) -> &mut R {
+    pub const fn registers(&mut self) -> &mut R {
         self.registers
     }
 }

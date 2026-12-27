@@ -126,6 +126,61 @@ fn what_the_pair_does_not_state_departs_and_stays_in_the_views() {
     }
 }
 
+/// A pair whose vendor's steps are ours's own up to the last one, which is the vendor's.
+fn own_but_the_last(vendor: &[Step]) -> Vec<Step> {
+    let (last, made) = vendor.split_last().expect("the call makes steps");
+    let mut expected = vec![Step::Own];
+    expected.extend(pairs::left(made, &[*last]).into_iter().map(Step::Ends));
+    expected.push(*last);
+    expected
+}
+
+/// A call inside another's is held by its own pair, and the other's by what that one expects: the
+/// steps of ours's own stand inside the frame of the outer. Each side's entries that a pair leaves
+/// to ours are told.
+#[test]
+fn a_pair_s_call_inside_another_s_is_held_by_its_own_expectation() {
+    const INNER: Address<Image> = Address::new(0xc0);
+    let pairs = [
+        PAIRS[0],
+        (
+            INNER,
+            pairs::Standing {
+                name: "own",
+                expected: own_but_the_last,
+                before: None,
+            },
+        ),
+    ];
+    let inner = call(INNER, &[write(5), hold(1), write(6), write(7)]);
+    let outer = [vec![write(2), write(9)], inner, vec![write(3)]].concat();
+    let vendor = [vec![write(1)], call(FUNCTION, &outer), vec![write(4)]].concat();
+    let standing = |ours: &[Entry<Mark>]| {
+        Standing::of(
+            (&planes::view(ours), &Bus::of(ours)),
+            (&planes::view(&vendor), &Bus::of(&vendor)),
+            &[],
+            &pairs::extents(&vendor, &pairs, "run"),
+        )
+    };
+    let ours = [write(1), write(2), write(8), write(7), write(3), write(4)];
+    let held = standing(&ours);
+    assert_eq!(held.departures(), 0, "{:?}", held.stood);
+    assert_eq!(left(&held.ours), [1, 4]);
+    let entries = |from, to| vec![EntryIndex::new(from)..=EntryIndex::new(to)];
+    assert_eq!(
+        held.own,
+        Own {
+            ours: entries(2, 2),
+            vendor: entries(5, 7),
+        }
+    );
+    // The step behind the stretch is the vendor's exactly.
+    let mut other = ours;
+    other[3] = write(6);
+    assert_eq!(standing(&other).departures(), 1);
+}
+
 #[test]
 fn two_calls_in_a_row_that_both_depart_are_compared_together() {
     let vendor = [
