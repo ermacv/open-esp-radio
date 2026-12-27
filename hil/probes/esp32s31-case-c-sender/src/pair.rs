@@ -239,7 +239,7 @@ pub(crate) fn counters<Q>(
     access: &OpenMac<Chip, Q>,
     ring: Option<service::RingState>,
 ) -> service::Counters {
-    let statistics = access.receive_statistics_snapshot();
+    let statistics = access.mac().receive_statistics();
     let primary = statistics.primary;
     let decode = statistics.decode_errors;
     let hang = statistics.hang;

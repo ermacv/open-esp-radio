@@ -7,14 +7,12 @@ extern crate std;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
+use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
-    BusyFor, MacActivityModel,
-};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
-    MacParts, with_mac_parts,
+    MacParts, with_mac_parts, words,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
@@ -38,7 +36,7 @@ fn over<R>(
     fill: u32,
     body: impl for<'l> FnOnce(&'l Log, MacParts<'l, Model, Unmarked>) -> R,
 ) -> R {
-    let mut log = Log::new(MacActivityModel::new(busy, AsWritten));
+    let mut log = Log::new(MacActivityModel::new(words::REGION, busy, AsWritten));
     let memories = RadioMemories::new(&mut log, fill);
     let log = &log;
     with_mac_parts(log, memories, |parts| body(log, parts))
@@ -97,11 +95,9 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
         steps.extend(writes_of(log, || {
             edge = Some(WalkerEdge::of_modelled_ring(&mut walker));
         }));
-        let mut timers = writes_of(log, || mac.wifi_mac_hal().stop_station_tbtt());
-        timers.extend(writes_of(log, || mac.wifi_mac_hal().stop_station_tsf()));
-        timers.extend(writes_of(log, || {
-            mac.wifi_mac_hal().stop_access_point_tsf()
-        }));
+        let mut timers = writes_of(log, || mac.power_words().stop_station_tbtt());
+        timers.extend(writes_of(log, || mac.power_words().stop_station_tsf()));
+        timers.extend(writes_of(log, || mac.power_words().stop_softap_tsf()));
         let mut halted = None;
         let halt = writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
@@ -242,7 +238,7 @@ fn a_start_opens_the_banks_before_the_receive() {
     let mut steps = Vec::new();
     over(READY, u32::MAX, |log, parts| {
         let mut open = OpenMac::for_journal(parts.access).without_transmit();
-        steps.extend(writes_of(log, || open.open_interrupts()));
+        steps.extend(writes_of(log, || open.mac_mut().open_interrupts()));
         steps.extend(writes_of(log, || {
             open.start_receive(&WalkerEnabled::of_modelled_ring());
         }));
@@ -264,12 +260,10 @@ fn a_start_opens_the_banks_before_the_receive() {
 fn a_run_let_go_stops_the_timers() {
     let stops = over(READY, u32::MAX, |log, parts| {
         let mut mac = OpenMac::for_journal(parts.access);
-        let stops = writes_of(log, || mac.wifi_mac_hal().stop_station_tbtt())
+        let stops = writes_of(log, || mac.power_words().stop_station_tbtt())
             .into_iter()
-            .chain(writes_of(log, || mac.wifi_mac_hal().stop_station_tsf()))
-            .chain(writes_of(log, || {
-                mac.wifi_mac_hal().stop_access_point_tsf()
-            }))
+            .chain(writes_of(log, || mac.power_words().stop_station_tsf()))
+            .chain(writes_of(log, || mac.power_words().stop_softap_tsf()))
             .collect::<Vec<_>>();
         assert!(!stops.is_empty());
         stops

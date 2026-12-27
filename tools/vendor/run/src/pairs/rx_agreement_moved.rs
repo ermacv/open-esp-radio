@@ -23,7 +23,6 @@ use oer_protocols_ieee80211_wire::{
     block_ack::frame::WindowWithin, qos::Tid, sequence::SequenceNumber,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
@@ -95,9 +94,9 @@ fn run_ours<'c>(
     );
     let at = AgreementAt::at(Index::<1>::FIRST);
     with_mac(log, memories, |registers| {
-        let mut mac = WifiMacHal::over(registers);
-        writes::end_agreement(&mut mac, VifRole::Station, at, Tid::constant::<5>());
-        writes::add_agreement(&mut mac, VifRole::Station, at, &agreement);
+        let mac = registers;
+        writes::end_agreement(mac, VifRole::Station, at, Tid::constant::<5>());
+        writes::add_agreement(mac, VifRole::Station, at, &agreement);
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))

@@ -26,6 +26,7 @@ test-support = []
 oer-build-registers-shape = { path = "../../../../build/registers/shape" }
 
 [dev-dependencies]
+oer-ip-espressif-wifi-mac-model = { path = "../model" }
 oer-portable-time-model = { path = "../../../../portable/time/model" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement", features = ["test-support"] }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }

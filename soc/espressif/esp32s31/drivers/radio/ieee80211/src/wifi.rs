@@ -59,7 +59,6 @@ use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{OpenMac, ResetMac},
     init::{MacColdSources, MacColdStartConfig},
-    mac::WifiMacHal,
     registers::{MacPlacement, MacTime},
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
@@ -622,9 +621,9 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// agreement, rule and TSF with it, so there is nothing left to write. None comes before a
     /// start: the data flows by the proof of a run (`Running`), and an installation stops it
     /// before the port.
-    fn writes(&mut self) -> Option<(&mut LinkWrites, WifiMacHal<'_, C::Mac>)> {
+    fn writes(&mut self) -> Option<(&mut LinkWrites, &mut OpenMac<C::Mac>)> {
         let runs = self.parts.radio.runs()?;
-        Some((&mut self.parts.writes, runs.mac.open().wifi_mac_hal()))
+        Some((&mut self.parts.writes, runs.mac.open()))
     }
 }
 
@@ -675,7 +674,7 @@ struct Heard<'p, M: MacPlacement> {
     writes: &'p LinkWrites,
     channel: Channel,
     noise: Dbm,
-    mac: WifiMacHal<'p, M>,
+    mac: &'p OpenMac<M>,
 }
 
 impl<M: MacPlacement> Reception for Heard<'_, M> {
@@ -684,7 +683,7 @@ impl<M: MacPlacement> Reception for Heard<'_, M> {
     }
     fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
         self.writes
-            .verified((header, began), || self.mac.mac_local_time())
+            .verified((header, began), || self.mac.mac_local_time().now())
     }
     fn channel(&self) -> Channel {
         self.channel
@@ -731,15 +730,15 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
         peer: IndividualAddress,
         key: &Ccmp128Key,
     ) {
-        if let Some((writes, mut mac)) = self.writes() {
+        if let Some((writes, mac)) = self.writes() {
             let at = ChainKey::Pairwise(slot.at());
-            writes.install_pairwise(&mut mac, (I::ROLE, at), peer, key);
+            writes.install_pairwise(mac, (I::ROLE, at), peer, key);
         }
     }
 
     fn remove_pairwise<I: InterfaceRole>(&mut self, _: Sealed, key: &InstalledPairwise<'id, I>) {
-        if let Some((writes, mut mac)) = self.writes() {
-            writes.remove_key(&mut mac, I::ROLE, ChainKey::Pairwise(key.at()));
+        if let Some((writes, mac)) = self.writes() {
+            writes.remove_key(mac, I::ROLE, ChainKey::Pairwise(key.at()));
         }
     }
 
@@ -750,15 +749,15 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
         key_id: GroupKeyId,
         key: &Ccmp128Key,
     ) {
-        if let Some((writes, mut mac)) = self.writes() {
+        if let Some((writes, mac)) = self.writes() {
             let at = ChainKey::Group(slot.at());
-            writes.install_group(&mut mac, (I::ROLE, at), key_id, key);
+            writes.install_group(mac, (I::ROLE, at), key_id, key);
         }
     }
 
     fn remove_group<I: InterfaceRole>(&mut self, _: Sealed, installed: &InstalledGroup<'id, I>) {
-        if let Some((writes, mut mac)) = self.writes() {
-            writes.remove_key(&mut mac, I::ROLE, ChainKey::Group(installed.at()));
+        if let Some((writes, mac)) = self.writes() {
+            writes.remove_key(mac, I::ROLE, ChainKey::Group(installed.at()));
         }
     }
 
@@ -768,14 +767,14 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> LinkCommands<'id> for Port<'_, 'id, C
         slot: &AgreementSlot<'id, I>,
         agreement: &SupportedBlockAck<C::Caps>,
     ) {
-        if let Some((_, mut mac)) = self.writes() {
-            writes::add_agreement(&mut mac, I::ROLE, slot.at(), agreement);
+        if let Some((_, mac)) = self.writes() {
+            writes::add_agreement(mac, I::ROLE, slot.at(), agreement);
         }
     }
 
     fn end_agreement<I: InterfaceRole>(&mut self, _: Sealed, agreement: &Agreement<'id, I>) {
-        if let Some((_, mut mac)) = self.writes() {
-            writes::end_agreement(&mut mac, I::ROLE, agreement.at(), agreement.tid());
+        if let Some((_, mac)) = self.writes() {
+            writes::end_agreement(mac, I::ROLE, agreement.at(), agreement.tid());
         }
     }
 }
@@ -789,9 +788,9 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
         rule: &I::Receive<C::Caps>,
         protection: InterfaceProtection,
     ) {
-        if let Some((writes, mut mac)) = self.writes() {
+        if let Some((writes, mac)) = self.writes() {
             let receives = (I::receives(rule), protection);
-            writes.set_receive(&mut mac, I::ROLE, address, receives);
+            writes.set_receive(mac, I::ROLE, address, receives);
         }
     }
 
@@ -802,14 +801,14 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
         rule: &I::Receive<C::Caps>,
         protection: InterfaceProtection,
     ) {
-        if let Some((writes, mut mac)) = self.writes() {
-            writes.change_receive(&mut mac, I::ROLE, (I::receives(rule), protection));
+        if let Some((writes, mac)) = self.writes() {
+            writes.change_receive(mac, I::ROLE, (I::receives(rule), protection));
         }
     }
 
     fn end_receive<I: InterfaceRole>(&mut self, _: Sealed, _: &Receiving<'id, I>) {
-        if let Some((writes, mut mac)) = self.writes() {
-            writes.end_receive(&mut mac, I::ROLE);
+        if let Some((writes, mac)) = self.writes() {
+            writes.end_receive(mac, I::ROLE);
         }
     }
 
@@ -819,22 +818,22 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ControlCommands<'id> for Port<'_, 'id
     ///
     /// Of a stopped radio nothing is written, and its stop takes the TSF's place back.
     fn start_tsf(&mut self, _: Sealed, _: &TsfStopped<'id>) -> Instant {
-        if let Some((_, mut mac)) = self.writes() {
-            mac.reset_and_start_access_point_tsf();
+        if let Some((_, mac)) = self.writes() {
+            mac.power_words().reset_and_start_softap_tsf();
         }
         self.parts.clock.now()
     }
 
     fn stop_tsf(&mut self, _: Sealed, _: &TsfRunning<'id>) {
-        if let Some((_, mut mac)) = self.writes() {
-            mac.stop_access_point_tsf();
+        if let Some((_, mac)) = self.writes() {
+            mac.power_words().stop_softap_tsf();
         }
     }
 
     fn set_values(&mut self, values: ValueCommand) {
-        if let Some((_, mut mac)) = self.writes() {
+        if let Some((_, mac)) = self.writes() {
             match values {
-                ValueCommand::SetHe(state) => he::set(&mut mac, state),
+                ValueCommand::SetHe(state) => he::set(mac, state),
             }
         }
     }
@@ -856,9 +855,12 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let Some(runs) = self.parts.radio.runs() else {
             return StagedPlaces::EMPTY;
         };
-        let mac = runs.mac.open().wifi_mac_hal();
+        let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
-        let began = self.parts.writes.round_begins(|| mac.mac_local_time());
+        let began = self
+            .parts
+            .writes
+            .round_begins(|| mac.mac_local_time().now());
         let heard = Heard {
             writes: &self.parts.writes,
             channel: self.parts.channel.channel(),

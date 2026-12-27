@@ -5,15 +5,13 @@
 extern crate std;
 
 use core::sync::atomic::{AtomicU32, Ordering};
+use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use std::boxed::Box;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::vec::Vec;
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{
-    MacInterruptSeen, MacInterruptSeenSet,
-};
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, PendLine, Router, WithPend};
 
 use super::{Behind, LOOKS, MacEvents, MacRaise, OpenLine, mac_hand_over, wifi_interrupt};

@@ -4,7 +4,7 @@
 //! it together with the beat, and so does the beat's owner, by [`Masked::publish`](crate::Masked::publish).
 
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPlacement;
-use oer_soc_espressif_esp32s31_hal::system::owner::MacPowerInterruptRegisters;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacPowerInterruptRegisters;
 
 use crate::BankEnable;
 

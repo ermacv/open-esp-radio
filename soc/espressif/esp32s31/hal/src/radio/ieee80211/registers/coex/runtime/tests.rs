@@ -5,12 +5,12 @@ use oer_ip_espressif_wifi_mac_block::Pti;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_values_bounded::bits::U32;
 
-use crate::radio::ieee80211::registers::WifiRadioRegisters;
+use crate::radio::ieee80211::registers::RadioAccess;
 use crate::radio::ieee80211::registers::journal::with_mac;
 use crate::radio::phy::registers::journal::{JournalPlacement, RadioMemories};
 
 type Log = JournalLog<AsWritten, Unmarked>;
-type Registers<'l> = WifiRadioRegisters<JournalPlacement<'l, AsWritten, Unmarked>>;
+type Registers<'l> = RadioAccess<JournalPlacement<'l, AsWritten, Unmarked>>;
 
 /// `operation` makes the accesses `expected` makes, in its order.
 fn same(operation: impl Fn(&mut Registers<'_>), expected: impl Fn(&mut Registers<'_>)) {
@@ -33,7 +33,9 @@ fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
     let (first, second) = (Pti::new(5), Pti::new(9));
     same(
         |registers| {
-            registers.set_rx_beacon_pti(first.expect("a PTI"), second.expect("a PTI"));
+            registers
+                .power
+                .set_rx_beacon_pti(first.expect("a PTI"), second.expect("a PTI"));
         },
         |registers| {
             let runtime = &mut registers.power.coex_runtime;
@@ -51,7 +53,7 @@ fn the_beacon_s_two_priorities_leave_the_wake_times_as_they_stand() {
 #[test]
 fn the_beacon_s_time_is_its_window_then_the_time_s_second_octet() {
     same(
-        |registers| registers.set_rx_beacon_time(0x1234, 0x89ab_cdef),
+        |registers| registers.power.set_rx_beacon_time(0x1234, 0x89ab_cdef),
         |registers| {
             let power = &mut registers.power;
             power.rtc_timer_update.modify_rx_beacon_time_low(|w| {
@@ -67,7 +69,7 @@ fn the_beacon_s_time_is_its_window_then_the_time_s_second_octet() {
 #[test]
 fn the_beacon_s_clear_asks_for_the_beacon_alone() {
     same(
-        |registers| registers.clear_rx_beacon_pti(),
+        |registers| registers.power.clear_rx_beacon_pti(),
         |registers| {
             registers.power.coex_runtime.modify_clear_request(|w| {
                 w.set_rx_beacon();

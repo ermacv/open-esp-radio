@@ -18,12 +18,12 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{SarSide, TemperatureDevice};
 use oer_soc_espressif_esp32s31_hal::{
     radio::domain::RadioDomain,
+    radio::ieee80211::registers::MacPowerInterruptRegisters,
     radio::ieee80211::{
         client::WifiOff,
         init::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy},
         registers::WifiRxDmaRegisters,
     },
-    system::owner::MacPowerInterruptRegisters,
 };
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus;
 use oer_soc_espressif_esp32s31_platform_board as board;

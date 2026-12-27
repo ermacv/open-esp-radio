@@ -27,6 +27,7 @@ use core::mem::MaybeUninit;
 use oer_hil_agent::lent;
 use oer_hil_services_radio_pair::{self as service, ReceiverCommand, ReceiverRequest, Refusal};
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
 use oer_ip_espressif_wifi_mac_block::receive::{
     FRAME_AT, RxDescriptors, RxRing, RxRingParts, RxTable,
 };
@@ -58,9 +59,8 @@ use oer_soc_espressif_esp32s31_hal::{
     },
     radio::ieee80211::{
         client::{OpenMac, PreparedMac},
-        registers::{MacInterruptSeen, MacInterruptSeenSet, WifiRxDmaRegisters},
+        registers::{MacInterruptEventRegisters, MacPowerInterruptRegisters, WifiRxDmaRegisters},
     },
-    system::owner::{MacInterruptEventRegisters, MacPowerInterruptRegisters},
 };
 use oer_soc_espressif_family_interrupt_table::{Line, Open};
 use oer_soc_espressif_family_platform_executor::{LevelLine, LevelNotify, Root, Waits};
@@ -987,10 +987,12 @@ fn agreement<Q>(
     sender: [u8; 6],
     request: service::Agreement,
 ) -> service::Agreed {
-    use oer_ip_espressif_wifi_mac_block::{MacAddress, MacRxAgreementIndex, MacRxAgreementWindow};
+    use oer_ip_espressif_wifi_mac_block::{
+        MacAddress, MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
+    };
     use oer_portable_values_bounded::bits::U32;
     use oer_soc_espressif_esp32s31_hal::types::MacInterface;
-    let mut hal = access.wifi_mac_hal();
+    let hal = access.mac_mut();
     let sender = MacAddress::new(sender);
     let (service::Agreement::Open { entry, .. }
     | service::Agreement::Close { entry }
@@ -1029,14 +1031,14 @@ fn agreement<Q>(
             };
             let ap = MacInterface::AccessPoint;
             let address = MacAddress::new(address);
-            hal.program_interface_address(ap, address);
-            hal.configure_access_point_receive_policy(address);
+            hal.publish_address(ap, address);
+            hal.set_receive_policy(ReceivePolicy::AccessPoint { address });
             hal.program_extra_softap_rx_block_ack_entry(entry, ap, sender, tid, start, window);
             return service::Agreed::AsAccessPoint;
         }
         service::Agreement::CloseAsAccessPoint { .. } => {
             hal.delete_extra_softap_rx_block_ack_entry(entry);
-            hal.disable_access_point_receive_policy();
+            hal.set_receive_policy(ReceivePolicy::AccessPointDisabled);
             return service::Agreed::AsAccessPoint;
         }
         service::Agreement::Close { .. } => {}
@@ -2024,10 +2026,8 @@ const TAKE_DOWN: u32 = 16;
 type StopWords = (service::TakenBack, service::TakenBack);
 
 /// The words of the MAC's block that `hal_deinit` takes back, as they read.
-fn taken_back(
-    words: &oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::MacTakenBackWords,
-) -> service::TakenBack {
-    use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::MacTakenBackBit;
+fn taken_back(words: &oer_ip_espressif_wifi_mac_block::MacTakenBackWords) -> service::TakenBack {
+    use oer_ip_espressif_wifi_mac_block::MacTakenBackBit;
     service::TakenBack {
         rx_active: words.priorities.receive.field().to_u8(),
         rx_ack: words.priorities.receive_ack.field().to_u8(),
@@ -2267,7 +2267,7 @@ async fn prepared(
     let mut cold = Cold::of(kept.identity)?;
     let first = &mut kept.stored.first_words;
     let (mac, waited) = apart!(kept.questions.start(walker, &mut cold, &kept.timer, |mac| {
-        first.get_or_insert_with(|| taken_back(&mac.taken_back_words()));
+        first.get_or_insert_with(|| taken_back(&mac.mac().taken_back_words()));
     },))?;
     Ok(((mac, *cold.powers.table()), waited))
 }
@@ -2342,7 +2342,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
         record,
         outcome,
     } = kept.receive.stopped(running, kept.own.hart()).await;
-    let words = taken_back(&run.readings().taken_back_words());
+    let words = taken_back(&run.readings().mac().taken_back_words());
     let (mut ring, answerer) = ring.into_parts();
     // The ring as the run left it, before the reset: after an anomaly no service
     // tells it.
@@ -2353,7 +2353,7 @@ async fn stop(up: RingUp<'_>, kept: &mut Kept<'_>) -> RingDown {
     };
     let crate::own_run::Stopped { mac, parts, place } =
         stop_after_edge(&mut kept.questions, run, &line, ring, edge, kept.cycles).await;
-    kept.stored.stop_words = Some((words, taken_back(&mac.taken_back_words())));
+    kept.stored.stop_words = Some((words, taken_back(&mac.mac().taken_back_words())));
     kept.questions
         .home
         .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))

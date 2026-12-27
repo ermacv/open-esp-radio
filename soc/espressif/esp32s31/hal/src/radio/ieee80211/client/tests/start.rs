@@ -37,7 +37,7 @@ use crate::radio::ieee80211::registers::journal::{MacParts, with_mac_parts, word
 use crate::radio::phy::registers::journal::RadioMemories;
 use oer_portable_values_counter::Hertz;
 
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters};
+use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess};
 use crate::types::{PhyLowRate, SlowClockPeriod};
 
 const SIZE: usize = 128;
@@ -174,7 +174,7 @@ fn walker_published<P: Reaches<DmaWindow>>(walker: &mut RxDma<P>) {
 }
 
 /// What the configuration asks beside the MAC, each answer written out.
-struct Written<'c, M: MacPlacement>(&'c mut WifiRadioRegisters<M, ()>);
+struct Written<'c, M: MacPlacement>(&'c mut RadioAccess<M, ()>);
 
 impl<M: MacPlacement> Beside for Written<'_, M> {
     fn delay(&mut self) -> DelaySlot {
@@ -184,7 +184,7 @@ impl<M: MacPlacement> Beside for Written<'_, M> {
         self.0.configure_phy_low_rate(PhyLowRate::Disabled);
     }
     fn follow_slow_clock(&mut self) {
-        self.0.start_timer_update_by_slow_clock(slow_clock());
+        self.0.power.start_timer_update_by_slow_clock(slow_clock());
     }
     fn priorities(&mut self) -> ColdPriorities {
         let [one, two, three, four] = [
@@ -213,7 +213,7 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     let MacParts {
         access, mut walker, ..
     } = parts;
-    let (mac, mut beside) = access.into_registers().part();
+    let (mac, mut beside) = access.part();
     let mac = AtReset::of_modelled(mac.into_modelled());
     let Look::Ready(ready) = mac.start(&mut walker).look() else {
         panic!("the edge is there");
@@ -236,11 +236,11 @@ fn one_by_one(parts: MacParts<'_, Answer, Unmarked>) {
     walker_enable(&mut walker, WalkerEnable::Enabled);
     walker.order(Fence::All);
     registers.mac.release_stop_without_power_save();
-    registers.select_wifi_no_power_save_regdma_link();
+    registers.power.select_wifi_no_power_save_regdma_link();
     // The product's MAC is let go with its run here: its timers are stopped.
-    registers.stop_station_tbtt();
-    registers.stop_station_tsf();
-    registers.stop_softap_tsf();
+    registers.power.stop_station_tbtt();
+    registers.power.stop_station_tsf();
+    registers.power.stop_softap_tsf();
 }
 
 /// The tests' own placement: a static of the test's image, never published.

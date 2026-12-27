@@ -1,5 +1,5 @@
-//! Two devices of the MAC as the tests drive them: its receive walker, here, and its four transmit
-//! queues ([`transmit`]).
+//! Three devices of the MAC as the tests drive them: its receive walker, here, its four transmit
+//! queues ([`transmit`]), and its activity ([`activity`]).
 //!
 //! A walker that follows links, built from the recorded facts, behind the
 //! [`Port`] the order is written against. Nothing here is a script of cursor
@@ -32,6 +32,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod activity;
 pub mod transmit;
 
 use std::{cell::RefCell, collections::BTreeSet, vec::Vec};

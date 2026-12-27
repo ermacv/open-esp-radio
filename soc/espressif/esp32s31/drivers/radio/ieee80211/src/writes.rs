@@ -23,7 +23,7 @@
 
 use oer_ip_espressif_wifi_mac_block::{
     MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher,
-    MacRxAgreementIndex, MacRxAgreementWindow,
+    MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
     registers::{
         dictionaries::{SppAmsdu, TriggerBasedTid},
         entry_peer_control,
@@ -42,7 +42,7 @@ use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 use oer_soc_espressif_esp32s31_hal::{
     radio::ieee80211::{
-        mac::WifiMacHal,
+        client::OpenMac,
         registers::{MAC_TIME_RATE, MacPlacement, MacTime},
     },
     types::MacInterface,
@@ -305,7 +305,7 @@ impl LinkWrites {
     /// Install `key`, a pairwise one of `peer`, at the empty place `at` of the interface of `role`.
     pub fn install_pairwise<M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         (role, at): (VifRole, ChainKey),
         peer: IndividualAddress,
         key: &Ccmp128Key,
@@ -318,7 +318,7 @@ impl LinkWrites {
     /// `role`.
     pub fn install_group<M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         (role, at): (VifRole, ChainKey),
         key_id: GroupKeyId,
         key: &Ccmp128Key,
@@ -350,7 +350,7 @@ impl LinkWrites {
 
     fn install<M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         (role, at): (VifRole, ChainKey),
         identity: MacCcmpKeyIdentity,
         key: &Ccmp128Key,
@@ -358,7 +358,7 @@ impl LinkWrites {
         let (_, crypto) = of(role);
         let interface = self.interface(role);
         interface.keys = interface.keys.increment();
-        mac.install_ccmp_entry(
+        mac.mac_mut().install_ccmp_entry(
             crypto,
             entries::entry(role, at),
             identity,
@@ -370,26 +370,26 @@ impl LinkWrites {
     /// Remove the key at the place `at` of the interface of `role`.
     pub fn remove_key<M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         role: VifRole,
         at: ChainKey,
     ) {
-        mac.clear_ccmp_entry(entries::entry(role, at));
+        mac.mac_mut().clear_ccmp_entry(entries::entry(role, at));
         let interface = self.interface(role);
         interface.keys = interface.keys.decrement();
         // Read behind the write: a frame that began under the key began no later.
-        *interface.removed(at) = Keys::Removed(mac.mac_local_time());
+        *interface.removed(at) = Keys::Removed(mac.mac_local_time().now());
         if interface.rule == Rule::Off {
             self.end_cipher(mac, role);
         }
     }
 
     /// The cipher of an interface whose rule is off ends with its last key.
-    fn end_cipher<M: MacPlacement>(&mut self, mac: &mut WifiMacHal<'_, M>, role: VifRole) {
+    fn end_cipher<M: MacPlacement>(&mut self, mac: &mut OpenMac<M>, role: VifRole) {
         let interface = self.interface(role);
         if interface.keys == Length::ZERO && interface.cipher != MacInterfaceCipher::Bypass {
             interface.cipher = MacInterfaceCipher::Bypass;
-            mac.bypass_crypto(of(role).1);
+            mac.mac_mut().bypass_crypto(of(role).1);
         }
     }
 
@@ -397,7 +397,7 @@ impl LinkWrites {
     /// its protection.
     pub fn set_receive<K: Ieee80211Capabilities, M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         role: VifRole,
         address: IndividualAddress,
         (rule, protection): (Receives<K>, InterfaceProtection),
@@ -406,7 +406,8 @@ impl LinkWrites {
         self.protect(mac, role, protection);
         if role == VifRole::Station {
             // The access point's address is written with its policy.
-            mac.program_interface_address(MacInterface::Station, MacAddress::new(address.octets()));
+            mac.mac_mut()
+                .publish_address(MacInterface::Station, MacAddress::new(address.octets()));
         }
         self.receive(mac, role, address, rule);
     }
@@ -414,7 +415,7 @@ impl LinkWrites {
     /// Change the rule of the interface of `role`, which is set, and its protection.
     pub fn change_receive<K: Ieee80211Capabilities, M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         role: VifRole,
         (rule, protection): (Receives<K>, InterfaceProtection),
     ) {
@@ -427,22 +428,25 @@ impl LinkWrites {
     /// The interface receives by `rule`.
     fn receive<K: Ieee80211Capabilities, M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         role: VifRole,
         address: Eui48,
         rule: Receives<K>,
     ) {
         let (bssid, filter) = match rule {
             Receives::Station(StationReceive::OtherBssManagement) => {
-                mac.configure_station_scan_policy(MacBssid::new(Eui48::BROADCAST.octets()));
+                mac.mac_mut()
+                    .receive_as_scanning_station(MacBssid::new(Eui48::BROADCAST.octets()));
                 (None, ReceiveRule::OtherBssManagement.set())
             }
             Receives::Station(StationReceive::Bss { bssid, filter }) => {
                 let (bssid, filter) = (bssid.get(), filter.get());
                 if filter.contains(ReceiveRule::OtherBssManagement) {
-                    mac.configure_station_scan_policy(MacBssid::new(bssid.octets()));
+                    mac.mac_mut()
+                        .receive_as_scanning_station(MacBssid::new(bssid.octets()));
                 } else {
-                    mac.configure_station_receive_policy(MacBssid::new(bssid.octets()));
+                    mac.mac_mut()
+                        .receive_as_station(MacBssid::new(bssid.octets()));
                 }
                 (Some(bssid), filter)
             }
@@ -450,7 +454,10 @@ impl LinkWrites {
                 // This policy passes the Probe Requests to everybody too.
                 //
                 // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
-                mac.configure_access_point_receive_policy(MacAddress::new(address.octets()));
+                mac.mac_mut()
+                    .set_receive_policy(ReceivePolicy::AccessPoint {
+                        address: MacAddress::new(address.octets()),
+                    });
                 (Some(address), access_point.filter.get())
             }
         };
@@ -465,7 +472,7 @@ impl LinkWrites {
     /// while it has no key.
     fn protect<M: MacPlacement>(
         &mut self,
-        mac: &mut WifiMacHal<'_, M>,
+        mac: &mut OpenMac<M>,
         role: VifRole,
         protection: InterfaceProtection,
     ) {
@@ -476,17 +483,23 @@ impl LinkWrites {
         }
         interface.cipher = cipher;
         match cipher {
-            MacInterfaceCipher::Bypass => mac.bypass_crypto(of(role).1),
-            MacInterfaceCipher::Ccmp(spp) => mac.configure_ccmp_association(of(role).1, spp),
+            MacInterfaceCipher::Bypass => mac.mac_mut().bypass_crypto(of(role).1),
+            MacInterfaceCipher::Ccmp(spp) => {
+                mac.mac_mut().configure_ccmp_association(of(role).1, spp)
+            }
         }
     }
 
     /// End the rule of the interface of `role`: it receives nothing, and its address answers
     /// nobody. Its cipher goes with it, or with the last of its keys.
-    pub fn end_receive<M: MacPlacement>(&mut self, mac: &mut WifiMacHal<'_, M>, role: VifRole) {
+    pub fn end_receive<M: MacPlacement>(&mut self, mac: &mut OpenMac<M>, role: VifRole) {
         match role {
-            VifRole::Station => mac.disable_station_receive_policy(),
-            VifRole::AccessPoint => mac.disable_access_point_receive_policy(),
+            VifRole::Station => mac
+                .mac_mut()
+                .set_receive_policy(ReceivePolicy::StationDisabled),
+            VifRole::AccessPoint => mac
+                .mac_mut()
+                .set_receive_policy(ReceivePolicy::AccessPointDisabled),
         }
         self.interface(role).rule = Rule::Off;
         self.end_cipher(mac, role);
@@ -508,7 +521,7 @@ impl LinkWrites {
 /// SOURCE(esp32s31): HW_WIFIMAC_RX_AGREEMENT_MOVES_WITH_A_REQUEST_20261225;
 /// HW_WIFIMAC_TRIGGER_ANSWERS_20261224; HW_WIFIMAC_TRIGGER_TID_OF_HT_IS_SILENT_20261227.
 pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
-    mac: &mut WifiMacHal<'_, M>,
+    mac: &mut OpenMac<M>,
     role: VifRole,
     at: AgreementAt,
     agreement: &SupportedBlockAck<K>,
@@ -522,12 +535,14 @@ pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
     let interface = of(role).0;
     match role {
         VifRole::Station => {
-            mac.program_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW);
-            mac.set_he_trigger_based_tid(counted, TriggerBasedTid::Enabled);
+            mac.mac_mut()
+                .program_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW);
+            mac.mac_mut()
+                .set_he_trigger_based_tid(counted, TriggerBasedTid::Enabled);
         }
-        VifRole::AccessPoint => {
-            mac.program_extra_softap_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW)
-        }
+        VifRole::AccessPoint => mac
+            .mac_mut()
+            .program_extra_softap_rx_block_ack_entry(at, interface, peer, tid, start, WINDOW),
     }
 }
 
@@ -539,7 +554,7 @@ fn counted(tid: Tid) -> MacHeTid {
 /// End the agreement of `tid` at the place `at` of the interface of `role`: a station's MAC counts the
 /// identifier no more, then the entry goes.
 pub fn end_agreement<M: MacPlacement>(
-    mac: &mut WifiMacHal<'_, M>,
+    mac: &mut OpenMac<M>,
     role: VifRole,
     at: AgreementAt,
     tid: Tid,
@@ -547,10 +562,11 @@ pub fn end_agreement<M: MacPlacement>(
     let at: MacRxAgreementIndex = at.of();
     match role {
         VifRole::Station => {
-            mac.set_he_trigger_based_tid(counted(tid), TriggerBasedTid::Disabled);
-            mac.delete_rx_block_ack_entry(at);
+            mac.mac_mut()
+                .set_he_trigger_based_tid(counted(tid), TriggerBasedTid::Disabled);
+            mac.mac_mut().delete_rx_block_ack_entry(at);
         }
-        VifRole::AccessPoint => mac.delete_extra_softap_rx_block_ack_entry(at),
+        VifRole::AccessPoint => mac.mac_mut().delete_extra_softap_rx_block_ack_entry(at),
     }
 }
 

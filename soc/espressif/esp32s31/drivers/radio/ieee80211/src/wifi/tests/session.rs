@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::task::Wake;
 use std::vec::Vec;
 
+use oer_ip_espressif_wifi_mac_model::activity::{BusyFor, MacActivityModel};
 use oer_ip_espressif_wifi_mac_model::transmit::MacTransmitQueues;
 use oer_portable_machine_model::{Answers, AsWritten, JournalLog, Read, Unmarked, Write};
 use oer_portable_memory_hand_over::AtomicWaker;
@@ -20,9 +21,6 @@ use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{ResetMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
-    BusyFor, MacActivityModel,
-};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{
     MacParts, with_mac_parts, words,
 };
@@ -169,7 +167,9 @@ impl Session {
     }
 
     /// The MAC's registers, for a test's own steps.
-    pub(super) fn access(&self) -> oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess<Mac> {
+    pub(super) fn access(
+        &self,
+    ) -> oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess<Mac> {
         self.parts().access
     }
 
@@ -259,7 +259,7 @@ impl Session {
 /// The registers of a MAC that no port has, with their journal: a test's own steps.
 pub(super) fn apart() -> (
     &'static Log,
-    oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess<Mac>,
+    oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess<Mac>,
 ) {
     let (log, memories) = registers(&Rc::new(Cell::new(true)));
     let parts =
@@ -270,7 +270,7 @@ pub(super) fn apart() -> (
 /// A MAC's registers at its reset.
 fn registers(ready: &Rc<Cell<bool>>) -> (&'static Log, RadioMemories) {
     let busy = BusyFor::Time(Duration::from_micros(3));
-    let activity = MacActivityModel::new(busy, Edge(Rc::clone(ready)));
+    let activity = MacActivityModel::new(words::REGION, busy, Edge(Rc::clone(ready)));
     let mut log = Log::new(MacTransmitQueues::new(
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::REGION,
         activity,

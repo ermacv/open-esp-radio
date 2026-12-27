@@ -860,7 +860,7 @@ impl<'id> Sender<'_, 'id> {
             .keyed_frames(access, timer, data, frames, sequence)
             .await;
         access
-            .wifi_mac_hal()
+            .mac_mut()
             .clear_ccmp_entry(entries::entry(VifRole::Station, GROUP_KEY));
         remove_key(access);
         sent
@@ -948,7 +948,7 @@ pub(super) const KEY: ChainKey = ChainKey::Pairwise(PairwiseAt::at(Index::<1>::F
 
 /// The pair's pairwise key for `peer` in its place's entry.
 pub(super) fn install_key(access: &mut OpenMac, peer: [u8; 6]) {
-    let mut hal = access.wifi_mac_hal();
+    let hal = access.mac_mut();
     hal.configure_ccmp_association(MacCryptoInterface::Station, SppAmsdu::Unauthenticated);
     hal.install_ccmp_entry(
         MacCryptoInterface::Station,
@@ -967,7 +967,7 @@ const GROUP_KEY: ChainKey = ChainKey::Group(GroupAt::at(Index::<1>::FIRST));
 /// A group key in its place's entry, of other octets than the pairwise one: a frame that went
 /// under it would be neither open nor the peer's.
 fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
-    access.wifi_mac_hal().install_ccmp_entry(
+    access.mac_mut().install_ccmp_entry(
         MacCryptoInterface::Station,
         entries::entry(VifRole::Station, GROUP_KEY),
         MacCcmpKeyIdentity::Group {
@@ -982,7 +982,7 @@ fn install_group_key(access: &mut OpenMac, bssid: [u8; 6]) {
 /// The key's entry cleared.
 pub(super) fn remove_key(access: &mut OpenMac) {
     access
-        .wifi_mac_hal()
+        .mac_mut()
         .clear_ccmp_entry(entries::entry(VifRole::Station, KEY));
 }
 
@@ -1149,7 +1149,7 @@ impl<'id> Sender<'_, 'id> {
 
 /// The ordinary queue as the MAC holds it now, in the service's words.
 pub(super) fn queue_state(access: &mut OpenMac) -> service::QueueState {
-    let snapshot = access.wifi_mac_hal().ordinary_tx_queue_snapshot(QUEUE);
+    let snapshot = access.mac_mut().ordinary_tx_queue_snapshot(QUEUE);
     service::QueueState {
         ownership: match snapshot.ownership {
             MacTxQueueOwnership::Idle => service::QueueOwnership::Idle,
@@ -1190,7 +1190,7 @@ pub(super) fn queue_state(access: &mut OpenMac) -> service::QueueState {
 /// alternate.
 pub(super) fn queue_power(access: &mut OpenMac) -> [service::Reading; 4] {
     let codes = access
-        .wifi_mac_hal()
+        .mac_mut()
         .ordinary_tx_queue_snapshot(QUEUE)
         .power_codes;
     let reading = |index, code: TxPowerIndex| service::Reading {

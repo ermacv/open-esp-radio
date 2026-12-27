@@ -21,9 +21,11 @@ file each under `src/mac/`:
 
 | File | Operations |
 |---|---|
+| `beacon_filter.rs` | the hardware's beacon filter of the station switched off |
 | `cold_start.rs` | the cold handshake's request and its answer, of the start alone |
 | `enable.rs` | `hold` through the configuration, `open_core` |
-| `stop.rs` | the stop request without power save and its release |
+| `stop.rs` | the stop request without power save and its release, the MAC's activity, the queues' block for power save |
+| `taken_back.rs` | the words that `hal_deinit` takes back, as they read |
 | `txrx_init.rs` | `mac_txrx_init`: its direct prefix, its three callbacks, its direct suffix |
 | `he_init.rs`, `he_init_suffix.rs` | `hal_he_init` before and after its power table; the Buffer Status Report's leaf; whether an answer may go in the extended range |
 | `he_association.rs` | a BSS with HE before its association, the association installed and removed |
@@ -45,7 +47,10 @@ file each under `src/mac/`:
 | `promiscuous.rs` | promiscuous reception and its end |
 | `receive_statistics.rs` | the receive and hang counters, and their differences |
 
-The chip's other operations of the MAC reach its divisions by name.
+No other code writes a word of the MAC: its divisions are given away as it is put together
+(`Mac::of`). `src/events.rs` is its handler's part of the first interrupt bank: a sample of what stands,
+its causes by their names, and its acknowledgement. `Open::quiet` (`src/state.rs`) asks an open MAC to
+stop and waits until it is idle, for a channel's tune.
 
 ## The start
 

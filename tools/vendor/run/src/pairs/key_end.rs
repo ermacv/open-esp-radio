@@ -12,7 +12,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_testing_models::regions::modem_pwr;
@@ -69,9 +68,9 @@ fn run_ours<'c>(
     let mut before = JournalLog::<_, Unmarked>::new(AsWritten);
     let words_before = RadioMemories::new(&mut before, 0);
     with_mac(&before, words_before, |registers| {
-        let mut mac = WifiMacHal::over(registers);
+        let mac = registers;
         writes.set_receive::<Minted, _>(
-            &mut mac,
+            mac,
             VifRole::Station,
             peer,
             (
@@ -80,16 +79,16 @@ fn run_ours<'c>(
             ),
         );
         writes.install_pairwise(
-            &mut mac,
+            mac,
             (VifRole::Station, KEY),
             peer,
             &Ccmp128Key::new(&[7; 16]),
         );
-        writes.end_receive(&mut mac, VifRole::Station);
+        writes.end_receive(mac, VifRole::Station);
     })
     .map_err(|error| format!("{error:?}"))?;
     with_mac(log, memories, |registers| {
-        writes.remove_key(&mut WifiMacHal::over(registers), VifRole::Station, KEY);
+        writes.remove_key(registers, VifRole::Station, KEY);
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))

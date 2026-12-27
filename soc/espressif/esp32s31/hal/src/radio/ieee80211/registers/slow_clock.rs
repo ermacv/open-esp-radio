@@ -3,7 +3,8 @@
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
 
-use super::{MacPlacement, WifiRadioRegisters};
+use super::WifiPowerWords;
+use oer_portable_machine_mmio::Placement;
 
 /// The slow clock's period as the MAC's word holds it: microseconds with twelve fractional bits,
 /// in eighteen bits.
@@ -32,14 +33,14 @@ impl SlowClockPeriod {
     }
 }
 
-impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
+impl<P: Placement> WifiPowerWords<P> {
     /// Start the MAC timer's update by the slow clock of `period`: the last
     /// two edges of `hal_init`'s direct tail. While the MAC's clock runs it moves no TSF
     /// (`HW_S31_MAC_SLOW_CLOCK_PERIOD_20261226`).
     ///
     /// SOURCE: complete pinned `libpp.a[hal_tsf.o]::hal_timer_update_by_rtc`.
-    pub fn start_timer_update_by_slow_clock(&mut self, period: SlowClockPeriod) {
-        let rtc = &mut self.power.rtc_timer_update;
+    pub(crate) fn start_timer_update_by_slow_clock(&mut self, period: SlowClockPeriod) {
+        let rtc = &mut self.rtc_timer_update;
         rtc.modify_rtc_timer_update_control(|w| {
             w.set_lp_clock_sync_enable();
         });
@@ -93,7 +94,10 @@ mod tests {
             let mut memory = HostWords::filled(fill);
             let mut owners = memory.owners();
             let period = SlowClockPeriod::of(Hertz::constant::<150_380>()).expect("a period");
-            owners.registers.start_timer_update_by_slow_clock(period);
+            owners
+                .registers
+                .power
+                .start_timer_update_by_slow_clock(period);
             let rtc = &owners.registers.power.rtc_timer_update;
             assert!(rtc.read_rtc_timer_update_control().lp_clock_sync_enable());
             let word = rtc.read_slow_clock_calibration();

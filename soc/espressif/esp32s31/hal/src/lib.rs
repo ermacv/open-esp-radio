@@ -42,10 +42,6 @@ extern crate alloc;
 
 use core::future::Future;
 
-use crate::radio::ieee80211::registers::{
-    MacInterruptEventRegisters as PacMacInterruptEventRegisters,
-    MacPowerInterruptRegisters as PacMacPowerInterruptRegisters,
-};
 use crate::radio::phy::RadioPhyRegisters;
 
 pub mod power;

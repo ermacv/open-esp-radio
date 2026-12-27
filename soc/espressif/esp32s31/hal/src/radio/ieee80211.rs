@@ -2,8 +2,6 @@
 
 pub mod client;
 
-pub mod mac;
-
 /// The Wi-Fi MAC register owners and their operations over the generated parts.
 pub mod registers;
 

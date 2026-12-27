@@ -1,19 +1,9 @@
 //! Hardware ownership, capabilities, and affine lifecycle transitions.
 
-use crate::{
-    radio::ieee80211::mac as wifi_mac,
-    radio::phy::i2c::PhyAdcRate,
-    types::{ClearedMacInterrupts, MacInterruptSnapshot, MacPowerInterruptSnapshot},
-};
+use crate::radio::phy::i2c::PhyAdcRate;
+use crate::{Future, RadioPhyRegisters};
 
-use crate::{
-    Future, PacMacInterruptEventRegisters, PacMacPowerInterruptRegisters, RadioPhyRegisters,
-};
-
-use oer_ip_espressif_wifi_mac_block::Open;
-
-use crate::radio::ieee80211::mac::NoiseFloor;
-use crate::radio::ieee80211::registers::{Chip, MacPlacement, WifiRadioRegisters};
+use crate::radio::ieee80211::registers::{MacInterruptEventRegisters, MacPowerInterruptRegisters};
 use crate::radio::phy::registers::{RadioPhyParts, RadioPlacement};
 use crate::radio::phy::{baseband::ops as bb_ops, route::PhyRouteState};
 use crate::types::TxIqMismatchPolarity;
@@ -488,131 +478,6 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
     sealed::SharedPhyAccess::bus_mut(access)
 }
 
-/// Opaque task-side owner of the running Wi-Fi MAC partition.
-///
-/// A prepared MAC becomes this owner as its core opens
-/// ([`PreparedMac::open`](crate::radio::ieee80211::client::PreparedMac::open)). It holds the Wi-Fi MAC registers only:
-/// the Wi-Fi hot path needs no radio domain, and every operation that
-/// touches shared radio registers borrows them from the radio domain. It can move
-/// between lifecycle owners and the driver, but exposes no PAC owner,
-/// dereference operation, or generic register callback.
-///
-/// Moving the owner transfers its authority rather than copying access:
-///
-/// ```compile_fail,E0382
-/// use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
-/// fn duplicate(owner: RadioAccess) -> (RadioAccess, RadioAccess) {
-///     (owner, owner)
-/// }
-/// ```
-///
-/// A live MAC transaction excludes a second mutable transaction:
-///
-/// ```compile_fail,E0499
-/// use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
-/// fn overlap(owner: &mut RadioAccess) {
-///     let first = owner.wifi_mac_hal();
-///     let second = owner.wifi_mac_hal();
-///     drop((first, second));
-/// }
-/// ```
-#[must_use = "the MAC goes home to Wi-Fi's level"]
-pub struct RadioAccess<M: MacPlacement = Chip, S = Open<<M as MacPlacement>::Mac>> {
-    pub(crate) registers: WifiRadioRegisters<M, S>,
-}
-
-impl<M: MacPlacement, S> RadioAccess<M, S> {
-    pub(crate) const fn from_clocked(registers: WifiRadioRegisters<M, S>) -> Self {
-        Self { registers }
-    }
-
-    /// The registers alone.
-    pub(crate) fn into_registers(self) -> WifiRadioRegisters<M, S> {
-        self.registers
-    }
-
-    /// The same registers with the MAC in the state `into` brings it to.
-    pub(crate) fn bring<T>(self, into: impl FnOnce(S) -> T) -> RadioAccess<M, T> {
-        RadioAccess {
-            registers: self.registers.bring(into),
-        }
-    }
-}
-
-impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
-    pub fn wifi_mac_hal(&mut self) -> wifi_mac::WifiMacHal<'_, M, Q> {
-        wifi_mac::WifiMacHal::from_mac(&mut self.registers)
-    }
-}
-
-impl<M: MacPlacement, S: core::ops::Deref<Target = oer_ip_espressif_wifi_mac_block::Mac<M::Mac>>>
-    RadioAccess<M, S>
-{
-    /// The words the vendor's `hal_deinit` takes back, as they read now.
-    pub fn taken_back_words(
-        &self,
-    ) -> crate::radio::ieee80211::registers::channel::MacTakenBackWords {
-        self.registers.taken_back_words()
-    }
-}
-
-#[cfg(test)]
-impl RadioAccess {
-    /// Construct the running register owner inside an isolated validation
-    /// image without exposing the underlying PAC owner.
-    #[doc(hidden)]
-    pub fn claim_for_host_test() -> Self {
-        let (_shared, partitions) = crate::system::root::RadioHardware::for_host_test()
-            .split(crate::system::root::host_place());
-        let (mac, _rx_dma) = partitions.wifi.into_parts();
-        Self::from_clocked(mac.bring(|mac| Open::of_modelled(mac.into_modelled())))
-    }
-}
-
-impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
-    /// Replace the station TSF through this unique owner. A live HAL borrow
-    /// prevents this transaction at compile time.
-    pub fn set_station_tsf(&mut self, at: crate::types::StationTsfInstant) {
-        self.wifi_mac_hal().set_station_tsf(at);
-    }
-
-    /// The noise floor as it stands.
-    pub fn noise_floor(&self) -> NoiseFloor {
-        self.registers.noise_floor()
-    }
-
-    pub fn receive_statistics_snapshot(
-        &self,
-    ) -> oer_ip_espressif_wifi_mac_block::ReceiveStatistics {
-        self.registers.mac.receive_statistics()
-    }
-
-    pub fn transmit_statistics_snapshot(
-        &self,
-    ) -> oer_ip_espressif_wifi_mac_block::TransmitStatistics {
-        self.registers.mac.transmit_statistics()
-    }
-
-    pub fn coex_priority_snapshot(&self) -> oer_ip_espressif_wifi_mac_block::Priorities {
-        self.registers.mac.priorities()
-    }
-}
-
-/// Proof that the connected-STA beacon-filter policy was applied.
-pub struct ConnectedStaInterruptPrepared {
-    pub(crate) _private: (),
-}
-
-impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
-    /// Disable vendor hardware beacon filtering before a connected STA
-    /// epoch: CONTROL bits 2:0. The matching interrupt-enable field stays
-    /// clear in every image the radio interrupt handler publishes.
-    pub fn prepare_connected_sta_without_power_save(&mut self) -> ConnectedStaInterruptPrepared {
-        let _ = self.registers.prepare_connected_sta_without_power_save();
-        ConnectedStaInterruptPrepared { _private: () }
-    }
-}
-
 /// What the root hands out of the Wi-Fi MAC's interrupts beside the MAC: its handler's words,
 /// and the WDEVPWR bank. The enables of the MAC's two banks are the MAC's own.
 #[must_use = "the Wi-Fi interrupt words are the MAC handler's and the receive port's"]
@@ -633,82 +498,9 @@ impl WifiInterruptBanks {
         >,
     ) -> Self {
         Self {
-            mac_events: MacInterruptEventRegisters {
-                inner: PacMacInterruptEventRegisters::new(events),
-            },
-            power: MacPowerInterruptRegisters {
-                inner: crate::radio::ieee80211::registers::power_interrupt_bank(partition),
-            },
+            mac_events: <MacInterruptEventRegisters>::new(events),
+            power: crate::radio::ieee80211::registers::power_interrupt_bank(partition),
         }
-    }
-}
-
-/// The MAC interrupt bank's events (`MODEM_WIFI_MAC`): its raw, status and
-/// clear words, which the MAC handler holds.
-#[must_use = "dropping a radio partition permanently loses its register authority"]
-pub struct MacInterruptEventRegisters {
-    pub(crate) inner: PacMacInterruptEventRegisters,
-}
-
-impl oer_portable_machine_mmio::InterruptSource for MacInterruptEventRegisters {
-    const SOURCE: oer_portable_machine_mmio::SourceNumber =
-        <oer_ip_espressif_wifi_mac_block::registers::InterruptEvents<
-            oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::WifiMac>,
-        > as oer_portable_machine_mmio::InterruptSource>::SOURCE;
-}
-
-impl MacInterruptEventRegisters {
-    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
-        self.inner.mac_interrupt_status()
-    }
-
-    /// The whole RAW word: what stood beside a fatal assertion.
-    pub fn mac_interrupt_raw_word(&self) -> u32 {
-        self.inner.mac_interrupt_raw_word()
-    }
-
-    /// Acknowledge a sample; what it cleared.
-    pub fn acknowledge_mac_interrupts(
-        &mut self,
-        snapshot: MacInterruptSnapshot,
-    ) -> ClearedMacInterrupts {
-        self.inner.acknowledge_mac_interrupts(snapshot)
-    }
-}
-
-/// The WDEVPWR interrupt bank (`MODEM_WIFI_PWR`).
-pub struct MacPowerInterruptRegisters<M: MacPlacement = Chip> {
-    pub(crate) inner: PacMacPowerInterruptRegisters<M>,
-}
-
-impl oer_portable_machine_mmio::InterruptSource for MacPowerInterruptRegisters {
-    const SOURCE: oer_portable_machine_mmio::SourceNumber =
-        <oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents as oer_portable_machine_mmio::InterruptSource>::SOURCE;
-}
-
-impl<M: MacPlacement> MacPowerInterruptRegisters<M> {
-    /// Mask every WDEVPWR cause; nothing is acknowledged.
-    pub fn mask_all_power_interrupts(&mut self) {
-        self.inner.mask_all_power_interrupts();
-    }
-
-    /// Mask the bank and acknowledge what stands in it, by one sample of its
-    /// raw word.
-    pub fn clear_standing_power_interrupts(&mut self) {
-        self.inner.clear_standing_power_interrupts();
-    }
-
-    /// Enable the station TBTT event.
-    pub fn enable_station_tbtt_interrupt(&mut self) {
-        self.inner.enable_station_tbtt_interrupt();
-    }
-
-    pub fn power_interrupt_status(&self) -> MacPowerInterruptSnapshot {
-        self.inner.power_interrupt_status()
-    }
-
-    pub fn acknowledge_power_interrupts(&mut self, snapshot: MacPowerInterruptSnapshot) {
-        self.inner.acknowledge_power_interrupts(snapshot);
     }
 }
 

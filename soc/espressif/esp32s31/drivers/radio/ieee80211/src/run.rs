@@ -38,13 +38,13 @@
 
 use core::marker::PhantomData;
 
+use oer_ip_espressif_wifi_mac_block::MacBusy;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
 
 use crate::ClosedLine;
@@ -121,7 +121,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     /// ([`MacSeen::listen`](crate::MacSeen::listen)). The core stays open until the block's
     /// reset.
     pub fn start(mut open: OpenMac<M, Q>, walker: &WalkerEnabled<M::Mac>) -> Self {
-        open.open_interrupts();
+        open.mac_mut().open_interrupts();
         open.start_receive(walker);
         Self {
             open,
@@ -150,7 +150,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
     }
 
     /// End the run, from whatever state it is in, behind the end of its ring's service: the MAC is
-    /// halted after the walker's `edge` ([`RadioAccess::halt`](oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess::halt)), its timers first, and goes to the
+    /// halted after the walker's `edge` ([`RadioAccess::halt`](oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess::halt)), its timers first, and goes to the
     /// radio's domain, which resets its block.
     ///
     /// The line of the MAC's handler is closed already, before anything else of the stop: `_line`
@@ -173,7 +173,7 @@ impl<'r, M: MacPlacement, Q> RunUp<'r, M, Q> {
     /// keeper and both banks stay as they are.
     ///
     /// The longest stretch is 45 µs, in three settles
-    /// ([`OpenMac::quiet`]),
+    /// ([`Open::quiet`](oer_ip_espressif_wifi_mac_block::Open::quiet)),
     /// with nothing masked. The levels above its caller's enter as ever: the
     /// MAC's handler, and the ring's keeper, whose deadline is the ring's. It
     /// holds off the radio's own level and the application's:
@@ -196,7 +196,7 @@ impl<'r, M: MacPlacement, Q> RunUp<'r, M, Q> {
     ) -> Result<RunQuiet<'r, M, Q>, MacBusy> {
         let Self { run } = self;
         run.state = RunState::Out;
-        run.open.quiet(counter)?;
+        run.open.mac_mut().quiet(counter)?;
         run.state = RunState::Quiet;
         Ok(RunQuiet { run })
     }

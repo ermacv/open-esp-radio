@@ -23,7 +23,6 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes::LinkWrites;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::{with_mac, words};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
@@ -169,7 +168,7 @@ fn run_ours<'c>(
     let words_before = RadioMemories::new(&mut before, 0);
     with_mac(&before, words_before, |registers| {
         writes.set_receive::<Minted, _>(
-            &mut WifiMacHal::over(registers),
+            registers,
             case.role,
             own,
             (receives, InterfaceProtection::Ccmp128(Spp::NotNegotiated)),
@@ -178,16 +177,16 @@ fn run_ours<'c>(
     .map_err(|error| format!("{error:?}"))?;
     let key = Ccmp128Key::new(&KEY);
     with_mac(log, memories, |registers| {
-        let mut mac = WifiMacHal::over(registers);
+        let mac = registers;
         match case.whose {
             Whose::Pairwise(place) => {
                 let at = PairwiseAt::at(Index::<15>::new(place).map_err(|_| "a client's place")?);
-                writes.install_pairwise(&mut mac, (case.role, ChainKey::Pairwise(at)), peer, &key);
+                writes.install_pairwise(mac, (case.role, ChainKey::Pairwise(at)), peer, &key);
             }
             Whose::Group { place, key_id } => {
                 let at = GroupAt::at(Index::<2>::new(place).map_err(|_| "a group key's place")?);
                 let key_id = GroupKeyId::new(key_id).ok_or("a group's Key ID")?;
-                writes.install_group(&mut mac, (case.role, ChainKey::Group(at)), key_id, &key);
+                writes.install_group(mac, (case.role, ChainKey::Group(at)), key_id, &key);
             }
         }
         Ok::<_, &str>(())

@@ -9,7 +9,6 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{AgreementAt, VifRole};
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::writes;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::WifiMacHal;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
@@ -58,8 +57,8 @@ fn run_ours<'c>(
 ) -> Result<Made, String> {
     let at = AgreementAt::at(Index::<8>::try_from_byte(entry).ok_or("the bank has the entry")?);
     with_mac(log, memories, |registers| {
-        let mut mac = WifiMacHal::over(registers);
-        writes::end_agreement(&mut mac, VifRole::Station, at, Tid::constant::<5>());
+        let mac = registers;
+        writes::end_agreement(mac, VifRole::Station, at, Tid::constant::<5>());
     })
     .map_err(|error| format!("{error:?}"))?;
     Ok(Made::accesses(log))

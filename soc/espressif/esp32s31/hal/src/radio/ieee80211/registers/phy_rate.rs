@@ -6,7 +6,7 @@
 
 use oer_portable_values_bounded::bits::U32;
 
-use super::{MacPlacement, WifiRadioRegisters};
+use super::{MacPlacement, RadioAccess};
 
 /// The power of the noise at the receiver, as the baseband estimates it.
 ///
@@ -43,7 +43,7 @@ impl NoiseFloor {
     }
 }
 
-impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
+impl<M: MacPlacement, S> RadioAccess<M, S> {
     /// Enable or disable the complete three-edge PHY low-rate path.
     ///
     /// SOURCE: complete rev0 ROM `phy_enable_low_rate` at `0x2f82_5210`
@@ -54,7 +54,7 @@ impl<M: MacPlacement, S> WifiRadioRegisters<M, S> {
     /// (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226). Wi-Fi's module holds it
     /// wherever these registers can be reached: a MAC is lent inside Wi-Fi's level
     /// ([`WifiOff::on`](crate::radio::ieee80211::client::WifiOff::on)) and nowhere else.
-    pub fn configure_phy_low_rate(&mut self, state: crate::types::PhyLowRate) {
+    pub(crate) fn configure_phy_low_rate(&mut self, state: crate::types::PhyLowRate) {
         let rate = &mut self.baseband_rx;
         rate.modify_low_rate_primary_control(|w| {
             w.set_low_rate_enable_first(state);

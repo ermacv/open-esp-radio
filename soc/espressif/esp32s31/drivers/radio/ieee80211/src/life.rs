@@ -7,14 +7,12 @@
 //! - [`Rights`] makes the contract's rights. The radio is said to be stopped by the proof that it is
 //!   down ([`Down`]): the MAC was at its reset, or the session had none.
 
+use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeen;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal, Starting,
     StopFrom, StopRight, Stopped, Stopping, UnitsHome,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
-    client::ResetMac,
-    registers::{MacInterruptSeen, MacPlacement},
-};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{client::ResetMac, registers::MacPlacement};
 
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::BuffersHome;
 

@@ -1,10 +1,10 @@
 extern crate std;
 
 use super::*;
+use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use std::boxed::Box;
 
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, LatchRaise};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptSeenSet;
 
 use crate::link::{Asks, SessionAsks};
 

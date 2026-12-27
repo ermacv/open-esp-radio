@@ -10,7 +10,7 @@ use crate::radio::ieee80211::registers::HostWords;
 fn a_reset_clears_the_load_words_and_restarts_the_domain() {
     let mut words = HostWords::filled(u32::MAX);
     let before = words.clone();
-    words.owners().registers.reset_and_start_softap_tsf();
+    words.owners().registers.power.reset_and_start_softap_tsf();
     // The control word is cleared and set again, and the load request was
     // already set: only the two load words keep a change.
     assert_eq!(
@@ -26,7 +26,7 @@ fn a_reset_clears_the_load_words_and_restarts_the_domain() {
 fn a_reset_from_zero_requests_the_softap_load_and_enables_both_bits() {
     let mut words = HostWords::filled(0);
     let before = words.clone();
-    words.owners().registers.reset_and_start_softap_tsf();
+    words.owners().registers.power.reset_and_start_softap_tsf();
     let offsets: std::vec::Vec<_> = before
         .changes(&words)
         .into_iter()
@@ -61,7 +61,7 @@ fn a_reset_from_zero_requests_the_softap_load_and_enables_both_bits() {
 fn a_stop_clears_both_high_control_bits() {
     let mut words = HostWords::filled(u32::MAX);
     let before = words.clone();
-    words.owners().registers.stop_softap_tsf();
+    words.owners().registers.power.stop_softap_tsf();
     let changes = before.changes(&words);
     assert_eq!(changes.len(), 1);
     let owners = words.owners();

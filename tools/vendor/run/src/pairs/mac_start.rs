@@ -278,7 +278,7 @@ fn run_ours<'c>(
         };
         let prepared = ready.configure(&mut parts.walker, &mut Platform, config);
         let mut open = prepared.open(&powers());
-        open.open_interrupts();
+        open.mac_mut().open_interrupts();
         // Before the MAC is let go, which stops its timers.
         Ok(Made::accesses(log))
     })

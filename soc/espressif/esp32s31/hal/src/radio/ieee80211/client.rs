@@ -53,13 +53,10 @@ use oer_portable_memory_placement::Occupied;
 
 use crate::layouts::DmaWindow;
 use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, UnresetRegisters, WifiRxDmaRegisters,
+    Chip, MacPlacement, RadioAccess, WifiPowerWords, WifiRxDmaRegisters,
 };
 use crate::radio::phy::{frequency::PhyChannelWidth, registers::RadioPlacement};
-use crate::{
-    radio::domain::RadioDomain, radio::ieee80211::mac::MacBusy, system::owner::RadioAccess,
-    system::root::WifiPartition,
-};
+use crate::{radio::domain::RadioDomain, system::root::WifiPartition};
 
 /// What Wi-Fi's level stands on: the owner of the radio's domain while Wi-Fi
 /// is on. The registered PHY's guard is one; a host test's is the domain
@@ -83,7 +80,7 @@ impl<P: RadioPlacement> LendsRadio for RadioDomain<P> {
 /// Construction performs no MMIO.
 #[must_use = "the Wi-Fi client retains its radio partition"]
 pub struct WifiOff<M: MacPlacement = Chip> {
-    mac: UnresetRegisters<M>,
+    mac: UnresetMac<M>,
 }
 
 impl WifiOff {
@@ -155,14 +152,8 @@ impl<M: MacPlacement> WifiOff<M> {
     ) -> (Self, T) {
         let Self { mac } = self;
         let level = Level::up(over);
-        let mac = RadioAccess::from_clocked(mac);
         let (MacAtRest { access }, out) = body(&mut WifiOn { over: level.over }, mac).await;
-        (
-            Self {
-                mac: access.into_registers(),
-            },
-            out,
-        )
+        (Self { mac: access }, out)
     }
 }
 
@@ -284,9 +275,9 @@ pub type UnresetMac<M = Chip> = RadioAccess<M, Unreset<<M as MacPlacement>::Mac>
 ///
 /// ```compile_fail,E0451
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-/// use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess;
 /// fn made(open: RadioAccess) -> ResetMac {
-///     ResetMac { registers: open.registers }
+///     ResetMac { mac: open.mac }
 /// }
 /// ```
 ///
@@ -296,7 +287,7 @@ pub type UnresetMac<M = Chip> = RadioAccess<M, Unreset<<M as MacPlacement>::Mac>
 /// ```compile_fail,E0599
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 /// fn resumed(mut mac: ResetMac) {
-///     mac.wifi_mac_hal();
+///     mac.mac_mut();
 /// }
 /// ```
 pub type ResetMac<M = Chip> = RadioAccess<M, AtReset<<M as MacPlacement>::Mac>>;
@@ -315,7 +306,7 @@ impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
     /// a read before each write. No bit of an entry stays, those that no field names
     /// among them.
     pub fn erase_keys(&mut self) {
-        self.registers.mac.erase_key_table();
+        self.mac.erase_key_table();
     }
 
     /// Release `ring`, which was published over this MAC before its reset: its parts and its
@@ -333,13 +324,13 @@ impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
         RxRingParts<B, BYTES, N, W>,
         &'p mut MaybeUninit<RxRing<B, BYTES, N, W>>,
     ) {
-        RxRing::release(ring, &self.registers.mac)
+        RxRing::release(ring, &self.mac)
     }
 
     /// The queues, for the transmit half's retirement: its device settles the
     /// chains the reset ended.
     pub const fn retiring(&mut self) -> TxQueues<'_, M::Mac, DmaWindow> {
-        self.registers.mac.retiring()
+        self.mac.retiring()
     }
 }
 
@@ -358,9 +349,9 @@ impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
 ///
 /// ```compile_fail,E0451
 /// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::PreparedMac;
-/// use oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess;
+/// use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::RadioAccess;
 /// fn made(open: RadioAccess) -> PreparedMac {
-///     PreparedMac { registers: open.registers }
+///     PreparedMac { mac: open.mac }
 /// }
 /// ```
 pub type PreparedMac<M = Chip> = RadioAccess<M, Prepared<<M as MacPlacement>::Mac>>;
@@ -421,13 +412,13 @@ pub type OpenMac<M = Chip, Q = Sends> = RadioAccess<M, Open<<M as MacPlacement>:
 impl<M: MacPlacement> RadioAccess<M, Open<M::Mac>> {
     /// The core is open: the MAC's timers may run.
     const fn timers_may_run(mut self) -> Self {
-        self.registers.power.open_timers();
+        self.power.open_timers();
         self
     }
 
     /// The four transmit queues.
     pub const fn transmit(&mut self) -> TxQueues<'_, M::Mac, DmaWindow> {
-        self.registers.mac.transmit()
+        self.mac.transmit()
     }
 
     /// The MAC of a port that sends nothing: the queues given up until its
@@ -438,6 +429,18 @@ impl<M: MacPlacement> RadioAccess<M, Open<M::Mac>> {
 }
 
 impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
+    /// The MAC, lent: its keys, its agreements, its rules, its quiet, and all else that its unit has
+    /// of an open one.
+    pub const fn mac_mut(&mut self) -> &mut Open<M::Mac, Q> {
+        &mut self.mac
+    }
+
+    /// Wi-Fi's words of `MODEM_PWR`, lent: the two TSFs, the station's TBTT, the beacon's window and
+    /// its priorities.
+    pub const fn power_words(&mut self) -> &mut WifiPowerWords<M::Power> {
+        &mut self.power
+    }
+
     /// Publish a receive ring of `parts` over this MAC, in its `place`
     /// ([`RxRing::publish_cold`]).
     pub fn publish_ring<
@@ -452,7 +455,7 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
         place: &'p mut MaybeUninit<RxRing<B, BYTES, N, W>>,
         parts: RxRingParts<B, BYTES, N, W>,
     ) -> (Occupied<'p, RxRing<B, BYTES, N, W>>, WalkerStart<M::Mac>) {
-        RxRing::publish_cold::<LONGEST>(place, parts, &mut self.registers.mac)
+        RxRing::publish_cold::<LONGEST>(place, parts, &mut self.mac)
     }
 
     /// Release the MAC's receive with the walker started on a published ring:
@@ -461,43 +464,23 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
         self.resume();
     }
 
-    /// Ask the MAC to stop and wait until it is idle: the request, the
-    /// vendor's 20 µs, the activity read until idle, the vendor's 5 µs. The
-    /// walker, the ring and the interrupt banks stay as they are, as the
-    /// vendor leaves them. The request stays until [`Self::resume`] or a stop.
-    ///
-    /// The request cuts a chain on the air (`HW_WIFIMAC_STOP_CUTS_TX_20261118`):
-    /// that there is none is the caller's proof. It spins for at most 45 µs
-    /// (20, 20 and 5) and masks nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`MacBusy`]: the MAC did not go idle, which the hardware must not do.
-    pub fn quiet<K: oer_portable_time_contracts_settle::SettleCounter + ?Sized>(
-        &mut self,
-        counter: &K,
-    ) -> Result<(), MacBusy> {
-        self.wifi_mac_hal().quiet(counter)
-    }
-
-    /// Open the MAC's interrupt bank for the causes that its handler serves, what stood in either
-    /// bank cleared before it.
-    pub fn open_interrupts(&mut self) {
-        self.registers.mac.open_interrupts();
-    }
-
     /// The powers of the channel that the PHY was moved to, the MAC quiet. The vendor writes them
     /// (`hal_init_tx_pwr`) behind its MAC's release, so between the two it may answer by the last
     /// channel's; ours goes before the release. The pair `move-powers` holds the difference.
     /// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`; the owner's word, 2026-12-24.
     pub fn set_powers(&mut self, powers: &TxPowerTable) {
-        self.registers.mac.init_transmit_power(powers);
+        self.mac.init_transmit_power(powers);
     }
 
     /// Let the MAC run again: the stop request released, then the
     /// no-power-save REGDMA link selected; nothing read.
+    ///
+    /// SOURCE: complete pinned `libpp[if_hwctrl.o]::ic_mac_init`:
+    /// `hal_mac_init`, then `pwr_hal_select_wifimac_regdma_link`
+    /// (`BLOB_LIBPP_MAC_CHANNEL_SWITCH`).
     pub fn resume(&mut self) {
-        self.wifi_mac_hal().resume();
+        self.mac.release_stop_without_power_save();
+        self.power.select_wifi_no_power_save_regdma_link();
     }
 
     /// Halt the MAC after the walker's `edge`: its timers stopped, which the block's reset does
@@ -511,7 +494,7 @@ impl<M: MacPlacement, Q> RadioAccess<M, Open<M::Mac, Q>> {
         edge: WalkerEdge<M::Mac>,
         counter: &K,
     ) -> HaltedMac<M> {
-        self.registers.power.stop_timers();
+        self.power.stop_timers();
         self.bring(|mac| mac.halt(edge, counter))
     }
 }
@@ -605,7 +588,7 @@ impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
 #[cfg(any(test, feature = "test-support"))]
 impl<M: MacPlacement> WifiOff<M> {
     /// Wi-Fi off over a journal's MAC registers.
-    pub(crate) const fn of_registers(mac: UnresetRegisters<M>) -> Self {
+    pub(crate) const fn of_registers(mac: UnresetMac<M>) -> Self {
         Self { mac }
     }
 }

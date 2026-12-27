@@ -1,9 +1,9 @@
 //! The recovered SoftAP TSF lifecycle edges.
 
-use super::{MacPlacement, WifiRadioRegisters};
-use oer_ip_espressif_wifi_mac_block::Open;
+use super::WifiPowerWords;
+use oer_portable_machine_mmio::Placement;
 
-impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
+impl<P: Placement> WifiPowerWords<P> {
     /// Reset the SoftAP TSF value and start its hardware domain.
     ///
     /// SOURCE: the `arg0 == 0` path of complete
@@ -12,12 +12,12 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// SoftAP load request and finally sets both high control bits through a
     /// fresh read-modify-write.
     pub fn reset_and_start_softap_tsf(&mut self) {
-        let control = &mut self.power.aux_tsf_control;
+        let control = &mut self.aux_tsf_control;
         control.modify_softap_control(|w| {
             w.clear_tsf_enable().clear_bit_30_opaque();
         });
 
-        let load = &mut self.power.tsf_load;
+        let load = &mut self.tsf_load;
         load.write_value_low(|w| {
             w.set_value(0);
         });
@@ -28,7 +28,7 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
             w.set_load_softap_tsf();
         });
 
-        self.power.aux_tsf_control.modify_softap_control(|w| {
+        self.aux_tsf_control.modify_softap_control(|w| {
             w.set_tsf_enable().set_bit_30_opaque();
         });
     }
@@ -40,7 +40,9 @@ impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// Bit 31 is the TSF enable. Bit 30 is deliberately left unnamed by the
     /// recovered model because no complete enable leaf proves its semantics.
     pub fn stop_softap_tsf(&mut self) {
-        self.power.stop_softap_tsf();
+        self.aux_tsf_control.modify_softap_control(|w| {
+            w.clear_tsf_enable().clear_bit_30_opaque();
+        });
     }
 }
 
