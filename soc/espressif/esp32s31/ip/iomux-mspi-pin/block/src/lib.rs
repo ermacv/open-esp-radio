@@ -131,7 +131,9 @@ impl<P: Placement> PsramPads<P> {
 
     /// Read at `point`, the strobe at its phase of 67.5 degrees, which is the
     /// one the vendor's search keeps where the point without a delay reads
-    /// right. Nothing reads or writes the PSRAM meanwhile.
+    /// right. Nothing reads or writes the PSRAM meanwhile, and the first read behind it may
+    /// be wrong: who calls this makes one for nothing
+    /// (HW_S31_PSRAM_READ_BEHIND_A_CHANGE_20261227).
     ///
     /// SOURCE: ESP_IDF_B30AD8BA_S31_PSRAM_READ_POINT;
     /// HW_S31_PSRAM_READ_WINDOW_20261225 (another phase only moves the run of
