@@ -16,17 +16,23 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../contracts/lower-mac" }
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
+oer-protocols-ieee80211-core-controller = { path = "../core/controller" }
 oer-protocols-ieee80211-core-datapath = { path = "../core/datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
+oer-protocols-ieee80211-core-roles-sta = { path = "../core/roles/sta" }
 
 [dev-dependencies]
+heapless = "0.9.3"
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../contracts/lower-mac", features = ["test-support"] }
-oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
+oer-portable-crypto-modes = { path = "../../../portable/crypto/modes" }
 oer-portable-crypto-software-aes = { path = "../../../portable/crypto/software/aes" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-model = { path = "../../../portable/time/model" }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
+oer-protocols-ieee80211-core-arbiter = { path = "../core/arbiter" }
 oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap" }
+oer-protocols-ieee80211-core-security-cipher = { path = "../core/security/cipher" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn", features = ["test-support"] }
 oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }

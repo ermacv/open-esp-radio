@@ -57,7 +57,17 @@ decides, and gives the ends up. It is the party of the engine to `installation::
 lets the data flow and opens the gate, and only then the controller is told. The network, the binding and
 who takes what the engine gives back at its end are its caller's (`Others`). No image serves one yet.
 
-Its tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
+`controller::turn` is the turn of the application's level: what lies in the lanes of the [radio's
+controller](../core/controller/README.md) goes to it one input at a time, and each of its steps is carried out before the
+next. **It is the one place that says in which order the lanes are read**: the radio's lane whole, the other lanes' ends, a run's
+end that was read, the received frames (as many as their lane has tickets at the most, each behind what is owed of the one before it), the deadlines, one command of the
+application's, and what is owed then. The lanes are a trait (`Lanes`), so that a test may come between two reads, and
+`StationLanes` are those of a station alone. `Above` is the application with its curve engine.
+
+`tests/controller.rs` runs it over the real lanes with a level of the test's own at their other end, which takes a
+command or stops by itself between any two reads of a turn.
+
+Its other tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
 its places to rest, twice alike; a buffer that the network holds comes home after the data

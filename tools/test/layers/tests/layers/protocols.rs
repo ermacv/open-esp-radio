@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The IEEE 802.11 cores above the lower-MAC port.
-const IEEE80211_CORES: [&str; 6] = [
+const IEEE80211_CORES: [&str; 7] = [
     "oer-protocols-ieee80211-core-upper-mac",
     "oer-protocols-ieee80211-core-security-rsn",
     "oer-protocols-ieee80211-core-roles-sta",
     "oer-protocols-ieee80211-core-roles-ap",
     "oer-protocols-ieee80211-core-arbiter",
+    "oer-protocols-ieee80211-core-controller",
     "oer-protocols-ieee80211-runtime",
 ];
 

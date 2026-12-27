@@ -3288,6 +3288,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-protocols-ieee80211-core-controller"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-memory-placement",
+ "oer-portable-records-contracts-events",
+ "oer-portable-time-values",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-arbiter",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-installation",
+ "oer-protocols-ieee80211-core-roles-sta",
+ "oer-protocols-ieee80211-core-security-rsn",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+]
+
+[[package]]
 name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
@@ -3437,7 +3456,9 @@ dependencies = [
 name = "oer-protocols-ieee80211-runtime"
 version = "0.1.0"
 dependencies = [
+ "heapless",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3448,9 +3469,13 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-arbiter",
+ "oer-protocols-ieee80211-core-controller",
  "oer-protocols-ieee80211-core-datapath",
  "oer-protocols-ieee80211-core-installation",
  "oer-protocols-ieee80211-core-roles-ap",
+ "oer-protocols-ieee80211-core-roles-sta",
+ "oer-protocols-ieee80211-core-security-cipher",
  "oer-protocols-ieee80211-core-security-rsn",
  "oer-protocols-ieee80211-core-upper-mac",
  "oer-protocols-ieee80211-testing-conformance",

@@ -30,7 +30,6 @@ pub mod policy;
 pub mod power_save;
 pub mod receive;
 pub mod request;
-pub mod station;
 pub mod time;
 pub mod twt;
 

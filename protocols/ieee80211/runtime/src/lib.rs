@@ -15,9 +15,11 @@
 //! (`oer-protocols-ieee80211-core-datapath`), and [`station::take_commands`] and
 //! [`station::give_ends`] carry a station's lane to it and back, and those of [`access_point`] an
 //! access point's; [`radio::pass`] is the pass of a level that serves the radio's own, with the move that
-//! is under way. [`heard`] is the lane by which received frames go up to either's controller.
+//! is under way. [`controller::turn`] is the turn of the application's level: the one place that says in
+//! which order the lanes are read. [`heard`] is the lane by which received frames go up to either's controller.
 
 pub mod access_point;
+pub mod controller;
 pub mod data;
 pub mod heard;
 pub mod installation;
