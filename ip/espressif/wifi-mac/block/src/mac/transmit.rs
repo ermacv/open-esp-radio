@@ -1000,7 +1000,8 @@ impl<P: Placement> Mac<P> {
     /// `hal_mac_tx_config_timeout`: the queue's timeout, before any vector
     /// write.
     ///
-    /// SOURCE(esp32s31): complete hal_mac_tx_config_timeout. This precedes every
+    /// SOURCE(esp32s31): complete hal_mac_tx_config_timeout, run against this
+    /// (`BLOB_LIBPP_TX_START_RUN_20261228`). This precedes every
     /// vector write in the recovered libpp[lmac.o]::lmacSetTxFrame parent.
     fn write_mac_tx_timeout(
         &mut self,

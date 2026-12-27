@@ -165,7 +165,8 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): `libnet80211.a[ieee80211_supplicant.o]::wifi_set_rx_policy`, case six
     /// at `.L272` through `.L279`; a station's authentication captured on hardware
-    /// has the filter `0x0001_c387`.
+    /// has the filter `0x0001_c387`. Its calls run against this, in both modes:
+    /// `BLOB_LIBPP_RX_POLICY_RUN_20261228`.
     fn set_station_policy(&mut self, bssid: MacBssid, mode: StationPolicyMode) {
         self.publish_bssid(Interface::Station, bssid);
         self.set_receive_context(Interface::Station, mode, Admission::Admitted);
@@ -191,7 +192,8 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete `libnet80211.a::wifi_set_rx_policy`, case eight, executed
     /// with `a0 = 8`: `ic_set_mac(1, ap)`, `ic_set_bssid(1, ap)` and
-    /// `ic_set_rx_policy(1, 0, 1, 1)`.
+    /// `ic_set_rx_policy(1, 0, 1, 1)`. The three calls run against this:
+    /// `BLOB_LIBPP_RX_POLICY_RUN_20261228`.
     fn set_access_point_policy(&mut self, address: MacAddress) {
         self.publish_address(Interface::AccessPoint, address);
         self.publish_bssid(Interface::AccessPoint, MacBssid::of_access_point(address));

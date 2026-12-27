@@ -229,6 +229,10 @@ pub(super) fn disable_queue<M: DmaWindow, P: Reaches<M>>(
     });
 }
 
+/// Start the prepared queue: ENABLE and VALID in one change of its control word.
+///
+/// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_txq_enable`, its one change of a register, run
+/// against this (`BLOB_LIBPP_TX_START_RUN_20261228`).
 #[inline(always)]
 pub(super) fn publish_queue<M: DmaWindow, P: Reaches<M>>(
     registers: &mut MacWords<P>,

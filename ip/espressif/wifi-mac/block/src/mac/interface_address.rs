@@ -28,6 +28,8 @@ impl<P: Placement> Mac<P> {
     /// address's low four octets, the store from zero of its high two, neither
     /// read before, and the fresh-read RMW that sets the receive-policy enable.
     /// That last edge must not be folded into the store before it.
+    ///
+    /// SOURCE(esp32s31): `BLOB_LIBPP_RX_POLICY_RUN_20261228`, `ic_set_mac` run against this.
     pub fn publish_address(&mut self, interface: Interface, address: MacAddress) {
         let index = interface_index(interface);
         let (bytes_0_3, bytes_4_5) = address.words();

@@ -115,7 +115,7 @@ fn behind() -> Vec<(Offset, u32, u32)> {
         // `hal_he_set_co_hosted_bss(0, 0)`, behind its read of the word.
         (CONTROL, control::CO_HOSTED_ENABLE_MASK, 0),
         (CONTROL, 0, control::MULTI_BSSID_MASK_MASK),
-        // `hal_he_set_ersu(1)`.
+        // `hal_he_set_ersu(0)`, as `hal_he_init` calls it.
         (UPLINK, 0, uplink::AUTO_ACK_ALLOW_ERSU_MASK),
     ]);
     changes.extend(

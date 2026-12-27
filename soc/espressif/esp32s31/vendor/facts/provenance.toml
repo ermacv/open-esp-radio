@@ -4362,6 +4362,12 @@ code = "2d3fc7d06477ee3d1284db8c864fdac1f6e9ce8080d94ae7738c16eb28aa35a3"
 [[function]]
 artifact = "libpp"
 member = "hal_mac.o"
+symbol = "hal_mac_rx_set_base"
+code = "196835428000e54982f73dee1aedc525b6ffb3e2b0ffae5b2b2fde26af1a5781"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
 symbol = "hal_mac_rx_set_policy"
 code = "26ca3ce4ad3489584eea155525f0672eb03ad2a37ad3274bcdae02aeee650e50"
 
@@ -4796,6 +4802,18 @@ artifact = "libpp"
 member = "hal_mac_rx.o"
 symbol = "hal_mac_rx_get_end_state"
 code = "ee931ffe34e3f481d08ad02a99a397605a7c2c980286b777a5bd6883b930e0e9"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_rx.o"
+symbol = "hal_mac_rx_is_dscr_reload"
+code = "d15a610a73b3552fbf66879cea411d2761d4444d0b8516e1b19d8a23ca17da21"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_rx.o"
+symbol = "hal_mac_rx_set_dscr_reload"
+code = "fbb77484318c393d3d938dcec20e8b2310b2d76e4607b115e583ae969351f761"
 
 [[function]]
 artifact = "libpp"
