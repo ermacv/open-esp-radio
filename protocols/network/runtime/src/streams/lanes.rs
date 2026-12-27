@@ -191,6 +191,8 @@ pub(super) struct Side<
     /// Rung once for each text's block that the application has no more.
     pub(super) read: &'a Bell,
     pub(super) answers: Receiver<'a, Answer, ANSWERS>,
+    /// Where this goes as its seat goes.
+    pub(super) last: &'a LastOf<'a, 'm, B, SIZE, UP, DOWN, READ>,
     pub(super) life: Life,
     pub(super) heard: Heard,
     pub(super) asked: Asked,
@@ -264,6 +266,12 @@ impl<'m, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: u
         while self.grants.try_receive().is_some() {}
         while self.down.try_receive().is_some() {}
     }
+
+    /// Back to what a new seat's side is: the service heard that its seat was dropped.
+    pub(super) fn again(&mut self) {
+        self.empties();
+        self.rests();
+    }
 }
 
 /// A reference to a side, which is what crosses at a seat's end.
@@ -276,6 +284,10 @@ pub(super) type SideOf<
     const DOWN: usize,
     const READ: usize,
 > = &'a mut Side<'a, 'm, B, SIZE, UP, DOWN, READ>;
+
+/// Where a side goes back by.
+type LastOf<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> =
+    Sender<'a, SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>;
 
 /// The storage of one seat: its lanes, and the application's side of them.
 ///
@@ -298,9 +310,10 @@ pub struct StreamLanes<
     read: Bell,
     ended: Bell,
     answers: Queue<Answer, ANSWERS>,
-    /// A dropped seat's last message, used once.
+    /// A dropped seat's last message.
     last: Queue<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>, 1>,
-    /// Made when the lanes are split.
+    // Made when the lanes are split.
+    says_last: Option<LastOf<'a, 'm, B, SIZE, UP, DOWN, READ>>,
     application: Option<Side<'a, 'm, B, SIZE, UP, DOWN, READ>>,
 }
 
@@ -318,6 +331,7 @@ impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize
             ended: Bell::new(),
             answers: Queue::empty(),
             last: Queue::empty(),
+            says_last: None,
             application: None,
         }
     }
@@ -399,6 +413,7 @@ pub(super) fn split<
         ended,
         answers,
         last,
+        says_last,
         application,
     } = lanes;
     let (rooms, read, ended) = (&*rooms, &*read, &*ended);
@@ -420,12 +435,13 @@ pub(super) fn split<
         down: down_receiver,
         read,
         answers: answers_receiver,
+        last: says_last.insert(last_sender),
         life: Life::Rests,
         heard: Heard::Stream,
         asked: Asked::Nothing,
     });
     (
-        Seat::new(side, last_sender),
+        Seat::new(side),
         Ears {
             call,
             up,

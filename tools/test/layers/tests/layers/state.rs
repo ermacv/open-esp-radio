@@ -799,6 +799,10 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "759/1",
     ),
     (
+        "protocols/network/runtime/src/socket.rs::Socket.side",
+        BY_DROP,
+    ),
+    (
         "protocols/network/runtime/src/streams/seat.rs::Seat.side",
         BY_DROP,
     ),

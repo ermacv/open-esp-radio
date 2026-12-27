@@ -40,8 +40,8 @@ pub use service::{
     BindRefused, Ended, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, PlacesHome, Service, StopLane,
 };
 pub use socket::{
-    LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal, Refused, Sent,
-    Socket, SocketClosed, SocketLanes,
+    LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal, Refused,
+    RestingLanes, RestingLendingLanes, Sent, Socket, SocketClosed, SocketLanes,
 };
 pub use streams::{
     Acknowledged, Client, Connection, Kept, Listen, Listens, NoListener, NoSeats, NotListening,

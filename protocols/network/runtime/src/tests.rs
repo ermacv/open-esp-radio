@@ -41,8 +41,8 @@ use oer_protocols_network_wire::dhcp::{
 };
 
 use crate::{
-    ConfigurationWatch, Ended, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal, Sent, Service,
-    Socket, SocketClosed, SocketLanes, StopLane,
+    ConfigurationWatch, Ended, MemoryPolicy, Observer, RESERVE_AHEAD, Refusal, RestingLanes, Sent,
+    Service, Socket, SocketClosed, SocketLanes, StopLane,
 };
 
 /// Longer than any of these tests: what a work's age does has tests of its own.
@@ -517,7 +517,7 @@ fn bench<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Bench<'n, B> {
     bench_on(owner, wire)
 }
 
-fn storage<'n, B: 'n>() -> &'n mut SocketLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
+fn storage<'n, B: 'n>() -> RestingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS> {
     SocketLanes::place(Box::leak(Box::new_uninit()))
 }
 
@@ -1300,7 +1300,7 @@ fn a_refused_bind_changes_nothing_and_the_storage_serves_again() {
             .unwrap();
         assert_eq!(refused.reason, OpenRefused::PortInUse);
         let mut second = service
-            .bind(5001, dscp, Group::shared(), refused.storage)
+            .bind(5001, dscp, Group::shared(), refused.lanes)
             .ok()
             .unwrap();
         let full = service
