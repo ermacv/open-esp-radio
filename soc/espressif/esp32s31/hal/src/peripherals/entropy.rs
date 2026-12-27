@@ -17,6 +17,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_family_boot::drivers::entropy;
 
+pub mod measure;
 #[cfg(test)]
 mod tests;
 
