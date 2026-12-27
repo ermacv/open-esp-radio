@@ -4890,6 +4890,12 @@ code = "cf0584e66f2c008d72bc44dfaa97e612ce46bf9d913862dda110f023b8a0bfb1"
 [[function]]
 artifact = "libpp"
 member = "hal_mac_tx.o"
+symbol = "hal_mac_tx_is_cbw40"
+code = "be1c214c95fdad7116093595745209a42ae407dd587300645562e702d2a745c6"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac_tx.o"
 symbol = "hal_mac_tx_set_ppdu"
 code = "c07c84be62ec4d3d5fcb7541d9592328bcb66a85e2fa4feb06a026fb899bc571"
 
@@ -6066,6 +6072,12 @@ code = "a2693ce38af9872fdd0c157baa3f595d71bf3019b7a3ff28d46c546033e61a48"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
+symbol = "ppCalTxAMPDULength"
+code = "b56de23c095f42b04b744cfd9a57723d2fd8caf381542360d76dd6ed080aff9b"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
 symbol = "ppCalTxopDur"
 code = "b57ce4f68dcb7693960843a7db40957a6a9b055c5fc950302e13757100a8c4a6"
 
@@ -6326,6 +6338,12 @@ artifact = "libpp"
 member = "trc.o"
 symbol = "rcReachRetryLimit"
 code = "761cb670c82c4bddaacd34061836307cb5ec72691dd1fe0a584f56f91ebfa15d"
+
+[[function]]
+artifact = "libpp"
+member = "trc.o"
+symbol = "rcSetTxAmpduLimit"
+code = "9c0b84a43d25b2ebe158f0ba8e04171f622a0cbfeb4a3949dfcdbda8409b9e49"
 
 [[function]]
 artifact = "libpp"
