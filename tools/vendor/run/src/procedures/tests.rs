@@ -80,9 +80,20 @@ fn ours() -> Vec<Entry<Mark>> {
     ]
 }
 
+/// The split of two records no pair left a stretch of to ours.
+fn split_whole(ours: &[Entry<Mark>], vendor: &[Entry<Mark>]) -> Procedures {
+    split(
+        &Sides {
+            ours: ours.to_vec(),
+            vendor: vendor.to_vec(),
+        },
+        &Own::default(),
+    )
+}
+
 #[test]
 fn each_entry_is_the_procedure_of_the_write_after_it() {
-    let Procedures::Split(split) = split(&ours(), &vendor()) else {
+    let Procedures::Split(split) = split_whole(&ours(), &vendor()) else {
         panic!("the writes are the same");
     };
     assert_eq!(
@@ -130,7 +141,7 @@ fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
     ours[2] = write(0x4, 9);
     // Write 1 parts: it falls in the child's procedure, and each side
     // prints its writes 0 to 4 (AROUND after it; none before the first).
-    let Procedures::WritesPart(parted) = split(&ours, &vendor()) else {
+    let Procedures::WritesPart(parted) = split_whole(&ours, &vendor()) else {
         panic!("the writes part before the last start");
     };
     assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
@@ -146,85 +157,54 @@ fn writes_that_part_before_a_procedure_s_start_leave_ours_unsplit() {
     // Writes that part after the last start do not.
     let mut ours = self::ours();
     ours[10] = write(0xc, 9);
-    assert!(matches!(split(&ours, &vendor()), Procedures::Split(_)));
+    assert!(matches!(
+        split_whole(&ours, &vendor()),
+        Procedures::Split(_)
+    ));
 }
 
 #[test]
-fn writes_inside_a_span_are_not_compared_and_carry_no_start() {
-    // Each side's child runs a span of its own writes, different in number
-    // and value; the writes outside it are the same, so the entry splits,
-    // and the other child starts at the same compared write on both sides.
-    let spanned = |inside: &[u32]| {
-        let mut entries = vec![write(0x0, 1)];
-        entries.push(Entry::Mark(Mark::SpanBegan));
+fn a_procedure_s_own_steps_are_not_compared_and_carry_no_start() {
+    // Each side's child makes steps of its own, different in number and
+    // value; the writes outside them are the same, so the entry splits, and
+    // the other child starts at the same compared write on both sides.
+    let side = |inside: &[u32], after: u32| {
+        let mut entries = vec![Entry::Mark(Mark::Called(CHILD)), write(0x0, 1)];
         entries.extend(inside.iter().map(|&value| write(0x10, value)));
-        entries.push(Entry::Mark(Mark::SpanEnded));
-        entries
-    };
-    let mut vendor = vec![Entry::Mark(Mark::Called(CHILD))];
-    vendor.extend(spanned(&[5, 6, 7]));
-    vendor.extend([Entry::Mark(Mark::Called(OTHER)), write(0xc, 4)]);
-    let mut ours = spanned(&[9]);
-    ours.push(write(0xc, 4));
-    let Procedures::Split(procedures) = split(&ours, &vendor) else {
-        panic!("the writes outside the span are the same");
-    };
-    assert_eq!(
-        procedures.iter().map(|p| p.called).collect::<Vec<_>>(),
-        [None, Some(CHILD), Some(OTHER)]
-    );
-    // The span's writes are tallied in the procedure of the first compared
-    // write after it: the other child's.
-    assert_eq!(
-        (procedures[1].ours.writes, procedures[1].vendor.writes),
-        (1, 1)
-    );
-    assert_eq!(
-        (procedures[2].ours.writes, procedures[2].vendor.writes),
-        (2, 4)
-    );
-    // A write outside the span that differs still parts, at its index
-    // among the compared writes.
-    let mut ours = spanned(&[9]);
-    ours[0] = write(0x0, 2);
-    ours.push(write(0xc, 4));
-    let Procedures::WritesPart(parted) = split(&ours, &vendor) else {
-        panic!("the first write differs");
-    };
-    assert_eq!((parted.at, parted.called), (0, Some(CHILD)));
-}
-
-#[test]
-fn a_write_after_a_span_s_end_is_compared_again() {
-    // Each side ends its span; the write after it, before the last start,
-    // differs: the split parts there, at its index among the compared
-    // writes, the span's writes not counted.
-    let side = |after: u32| {
-        vec![
-            Entry::Mark(Mark::Called(CHILD)),
-            write(0x0, 1),
-            Entry::Mark(Mark::SpanBegan),
-            write(0x10, 5),
-            write(0x10, 6),
-            Entry::Mark(Mark::SpanEnded),
+        let end = entries.len() - 1;
+        entries.extend([
             write(0x4, after),
             Entry::Mark(Mark::Called(OTHER)),
             write(0xc, 4),
-        ]
+        ]);
+        (entries, EntryIndex::new(2)..=EntryIndex::new(end))
     };
-    let vendor = side(2);
-    let ours: Vec<_> = side(9)
-        .into_iter()
-        .filter(|entry| !matches!(entry, Entry::Mark(Mark::Called(_))))
+    let split = |after: u32| {
+        let ((ours, ours_own), (vendor, vendor_own)) = (side(&[9], after), side(&[5, 6, 7], 2));
+        super::split(
+            &Sides { ours, vendor },
+            &Own {
+                ours: vec![ours_own],
+                vendor: vec![vendor_own],
+            },
+        )
+    };
+    let Procedures::Split(procedures) = split(2) else {
+        panic!("the writes outside the steps are the same");
+    };
+    // The steps are tallied in the procedure of the first write behind them.
+    let writes: Vec<_> = procedures
+        .iter()
+        .map(|one| (one.called, one.ours.writes, one.vendor.writes))
         .collect();
-    let Procedures::WritesPart(parted) = split(&ours, &vendor) else {
-        panic!("the write after the span differs");
+    assert_eq!(
+        writes,
+        [(None, 0, 0), (Some(CHILD), 3, 5), (Some(OTHER), 1, 1)]
+    );
+    // The write behind them is compared again, at its index among the
+    // compared writes.
+    let Procedures::WritesPart(parted) = split(9) else {
+        panic!("the write behind the steps differs");
     };
     assert_eq!((parted.at, parted.called), (1, Some(CHILD)));
-    // The same write the same on both sides: the entry splits.
-    let ours: Vec<_> = side(2)
-        .into_iter()
-        .filter(|entry| !matches!(entry, Entry::Mark(Mark::Called(_))))
-        .collect();
-    assert!(matches!(split(&ours, &vendor), Procedures::Split(_)));
 }

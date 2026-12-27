@@ -140,6 +140,7 @@ pub use analog::pbus::pbus_clear;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
+pub use rx::dc_offset::ControlCleared;
 pub use scope::{Level, within};
 pub use state::{
     Channel14Mic, PhyCalibrationSnapshot, PhyCommonCalibration, PhyConfig, PhyState,
@@ -158,7 +159,9 @@ pub use target_port::{
 };
 pub use tx::calibration::PhyTxCalibrationParameters;
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
+pub use tx::dc_power_detector::{PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
 pub use tx::power::PhyTxTargetPowerProfile;
+pub use tx::sar::Unwatched;
 pub use {
     analog::{
         dcode::PhyDcodeOutcome,

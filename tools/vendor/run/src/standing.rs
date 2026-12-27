@@ -18,7 +18,10 @@
 //! region that does not stays: its accesses part as any other, and the
 //! report names the first step where ours is not the expectation.
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{
+    collections::BTreeSet,
+    ops::{Range, RangeInclusive},
+};
 
 use oer_analysis_journal_run::planes::{Planed, Viewed};
 use oer_portable_machine_model::{Direction, EntryIndex};
@@ -28,7 +31,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
 
 use crate::{
     blocks::{self, Block, Item, Plane},
-    pairs::{Bus, Extent, Step},
+    pairs::{Bus, Departure, Extent, Step, matched},
     registration::State,
 };
 
@@ -146,29 +149,65 @@ fn steps(part: &[(usize, Viewed)], bus: &Bus) -> Vec<Step> {
 }
 
 /// What ours is expected to do where the vendor did `part`: in each call of
-/// `calls` what its pair expects, elsewhere the vendor's own steps.
+/// `calls` what its pair expects, elsewhere the vendor's own steps. A call made
+/// inside another's is taken first, and the other's pair expects over what that
+/// one expects.
 fn expected(part: &[(usize, Viewed)], bus: &Bus, calls: &[Extent]) -> Vec<Step> {
-    let call_of =
-        |(_, viewed): &(usize, Viewed)| calls.iter().position(|call| call.holds(viewed.at));
-    part.chunk_by(|one, other| call_of(one) == call_of(other))
-        .flat_map(|run| {
-            let steps = steps(run, bus);
-            match run.first().and_then(call_of).and_then(|at| calls.get(at)) {
-                Some(call) if call.before.is_some() => Vec::new(),
-                Some(call) => (call.pair.expected)(&steps),
-                None => steps,
-            }
-        })
-        .collect()
+    let mut out = Vec::new();
+    let mut rest = part;
+    while let Some(((_, viewed), behind)) = rest.split_first() {
+        let Some(call) = calls.iter().find(|call| call.holds(viewed.at)) else {
+            out.extend(bus.step(viewed));
+            rest = behind;
+            continue;
+        };
+        let made = rest.partition_point(|(_, viewed)| call.holds(viewed.at));
+        let (made, behind) = rest.split_at_checked(made).unwrap_or((rest, &[]));
+        if call.before.is_none() {
+            let inside: Vec<Extent> = calls
+                .iter()
+                .filter(|other| call.encloses(other))
+                .copied()
+                .collect();
+            out.extend((call.pair.expected)(&expected(made, bus, &inside)));
+        }
+        rest = behind;
+    }
+    out
 }
 
-/// The first step where ours is not the expectation, by its index, and each
-/// side's step there (none where that side has ended).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Departure {
-    pub at: usize,
-    pub ours: Option<Step>,
-    pub expected: Option<Step>,
+/// The entries of each side's record that a pair leaves to ours: a procedure's own steps, compared
+/// by what they leave.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Own {
+    pub ours: Vec<RangeInclusive<EntryIndex>>,
+    pub vendor: Vec<RangeInclusive<EntryIndex>>,
+}
+
+/// The vendor's entries of `call` in whose place its pair has steps of ours's own; none for
+/// a pair that has none. They begin with the call; what the pair expects behind them stands
+/// for as many of the vendor's last steps.
+fn own_of(
+    call: &Extent,
+    part: &[(usize, Viewed)],
+    bus: &Bus,
+) -> Option<RangeInclusive<EntryIndex>> {
+    let made: Vec<(EntryIndex, Step)> = part
+        .iter()
+        .filter(|(_, viewed)| call.holds(viewed.at))
+        .filter_map(|(_, viewed)| bus.step(viewed).map(|step| (viewed.at, step)))
+        .collect();
+    let steps: Vec<Step> = made.iter().map(|(_, step)| *step).collect();
+    let expected = (call.pair.expected)(&steps);
+    let [Step::Own, rest @ ..] = expected.as_slice() else {
+        return None;
+    };
+    let behind = rest
+        .iter()
+        .filter(|step| !matches!(step, Step::Ends(_)))
+        .count();
+    let last = made.len().checked_sub(behind)?.checked_sub(1)?;
+    Some(made.first()?.0..=made.get(last)?.0)
 }
 
 /// Calls of pairs' functions compared with what the pairs expect.
@@ -190,6 +229,7 @@ pub struct Standing {
     pub stood: Vec<Stood>,
     pub ours: Vec<Viewed>,
     pub vendor: Vec<Viewed>,
+    pub own: Own,
 }
 
 impl Standing {
@@ -218,7 +258,7 @@ impl Standing {
         Some(Stood {
             ours: before.len(),
             vendor: vendor.iter().map(Vec::len).sum(),
-            departs: departure(before, &expected),
+            departs: matched(before, &expected).err().map(|departs| *departs),
             place: calls.iter().find_map(|call| call.before),
             calls,
         })
@@ -240,6 +280,7 @@ impl Standing {
         let found = blocks::blocks(&our_items, &vendor_items, calls);
         let accesses = accesses(&vendor_items, extents);
         let mut stood = Vec::new();
+        let mut own = Own::default();
         let (mut ours_done, mut vendor_done) = (BTreeSet::new(), BTreeSet::new());
         for region in regions(&found, &accesses) {
             let (our_part, vendor_part) = (part(ours, &region.ours), part(vendor, &region.vendor));
@@ -251,13 +292,28 @@ impl Standing {
                 })
                 .map(|(extent, _)| *extent)
                 .collect();
-            let made = steps(&our_part, ours_bus);
+            let made: Vec<(EntryIndex, Step)> = our_part
+                .iter()
+                .filter_map(|(_, viewed)| ours_bus.step(viewed).map(|step| (viewed.at, step)))
+                .collect();
+            let steps_made: Vec<Step> = made.iter().map(|(_, step)| *step).collect();
             let expected = expected(&vendor_part, vendor_bus, &here);
-            let departs = departure(&made, &expected);
-            if departs.is_none() {
-                ours_done.extend(our_part.iter().map(|(place, _)| *place));
-                vendor_done.extend(vendor_part.iter().map(|(place, _)| *place));
-            }
+            let departs = match matched(&steps_made, &expected) {
+                Ok(ranges) => {
+                    ours_done.extend(our_part.iter().map(|(place, _)| *place));
+                    vendor_done.extend(vendor_part.iter().map(|(place, _)| *place));
+                    own.ours.extend(ranges.into_iter().filter_map(|range| {
+                        let made = made.get(range)?;
+                        Some(made.first()?.0..=made.last()?.0)
+                    }));
+                    own.vendor.extend(
+                        here.iter()
+                            .filter_map(|call| own_of(call, &vendor_part, vendor_bus)),
+                    );
+                    None
+                }
+                Err(departs) => Some(*departs),
+            };
             stood.push(Stood {
                 calls: here,
                 ours: made.len(),
@@ -277,6 +333,7 @@ impl Standing {
             ours: left(ours, &ours_done),
             vendor: left(vendor, &vendor_done),
             stood,
+            own,
         }
     }
 
@@ -287,17 +344,6 @@ impl Standing {
             .filter(|stood| stood.departs.is_some())
             .count()
     }
-}
-
-/// Where `ours` is not `expected` first; none where it is.
-fn departure(ours: &[Step], expected: &[Step]) -> Option<Departure> {
-    let at = ours
-        .iter()
-        .zip(expected)
-        .position(|(one, two)| !one.same(two))
-        .unwrap_or_else(|| ours.len().min(expected.len()));
-    let (ours, expected) = (ours.get(at).copied(), expected.get(at).copied());
-    (ours.is_some() || expected.is_some()).then_some(Departure { at, ours, expected })
 }
 
 /// `state`, the vendor's at its end, as it would be had each call of `calls` whose operation ours

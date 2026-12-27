@@ -48,52 +48,12 @@ pub enum Mark {
     /// at this address. It asks nothing of time and is no access: it names
     /// where a procedure begins.
     Called(Address<Image>),
-    /// A procedure whose departure is of the kind "same result" begins:
-    /// natively, its counter says so; on the machine, a call of the
-    /// function the run names ([`crate::run::Calls::span`]). It asks nothing
-    /// of time and is no access.
-    SpanBegan,
-    /// That procedure ends: natively its counter says so; on the machine,
-    /// the call's return.
-    SpanEnded,
-    /// A procedure run natively, through its counter: here ours departs
-    /// from the vendor's operations by the owner's word. It asks nothing of
-    /// time and is no access.
-    Departed(Departure),
     /// The machine: a call of a function a pair holds, at this address
     /// ([`crate::run::Calls::paired`]). It asks nothing of time and is no
     /// access: it names where that function's accesses begin.
     PairedBegan(Address<Image>),
     /// That call's return.
     PairedEnded(Address<Image>),
-    /// The machine: a call of a weak function the run names
-    /// ([`crate::run::Calls::overridden`]), which the product's link
-    /// replaces by its own and the run does not. It asks nothing of time
-    /// and is no access.
-    Overridden(&'static str),
-}
-
-/// A departure of ours from the vendor's operations: the accesses a
-/// comparison admits at its place.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Departure {
-    /// The vendor's function, or the procedure, its accesses are made in.
-    pub vendor_function: &'static str,
-    /// The kinds of the vendor's accesses.
-    pub vendor_kinds: Kinds,
-    /// The vendor's accesses, at most.
-    pub vendor_at_most: usize,
-    /// Our accesses in their place, at most.
-    pub ours_at_most: usize,
-    /// Our accesses between the mark and that place.
-    pub ours_before: usize,
-}
-
-/// The kinds of access a [`Departure`] admits of the vendor's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Kinds {
-    Reads,
-    ReadsAndWrites,
 }
 
 /// How a wait ended.
@@ -168,19 +128,15 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             // own leaves none, so no plane compares one.
             Entry::Fence(_) => at.saturating_add(1),
             // A call names a procedure's start; it asks nothing of time.
-            Entry::Mark(
-                Mark::Called(_)
-                | Mark::SpanBegan
-                | Mark::SpanEnded
-                | Mark::Departed(_)
-                | Mark::Overridden(_)
-                | Mark::PairedBegan(_)
-                | Mark::PairedEnded(_),
-            ) => at.saturating_add(1),
-            // A poll found ready at its first read with no settle before
-            // it shows no wait, as a machine's read no repeat follows.
-            Entry::Mark(Mark::Polled { reads, ready: true }) if reads <= 1 => at.saturating_add(1),
-            Entry::Mark(mark @ (Mark::Polled { .. } | Mark::Samples(_))) => {
+            Entry::Mark(Mark::Called(_) | Mark::PairedBegan(_) | Mark::PairedEnded(_)) => {
+                at.saturating_add(1)
+            }
+            // The end of a poll that no settle bounds: each of its tries is a
+            // transaction with its own waits, or a read that stands as an
+            // access, and what it holds between them is its own entry. The end
+            // itself asks nothing of time.
+            Entry::Mark(Mark::Polled { .. }) => at.saturating_add(1),
+            Entry::Mark(mark @ Mark::Samples(_)) => {
                 viewed.push(time(at, Time::Unplaced(mark)));
                 at.saturating_add(1)
             }

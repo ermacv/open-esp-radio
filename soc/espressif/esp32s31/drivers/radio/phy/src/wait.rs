@@ -113,120 +113,6 @@ pub trait WaitTally {
     const COUNTS: bool;
     fn waited(&self, kind: Waited, asked: Duration, taken: Duration);
     fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan);
-    /// A procedure whose departure from the vendor is of the kind "same
-    /// result" begins or ends ([`Span`]): between its two edges a
-    /// comparison with the vendor's run compares the result, not the
-    /// accesses. Only a tally that marks a journal does anything here.
-    fn span(&self, _span: Span, _edge: Edge) {}
-    /// Here ours departs from the vendor's operations ([`Departure`]): a
-    /// comparison with the vendor's run admits the accesses the variant
-    /// names at this place, and nothing else. Only a tally that marks a
-    /// journal does anything here.
-    fn departed(&self, _departure: Departure) {}
-}
-
-/// A procedure that departs from the vendor's order but not from its
-/// result: the kind "same result" of the departures. Each names the
-/// vendor's function whose place it takes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Span {
-    /// The TX DC search through the power detector,
-    /// `crate::tx::dc_power_detector::tx_dc_pwdet_search`, in the place of
-    /// the vendor's `phy_txdc_cal_pwdet_new`. SOURCE:
-    /// HW_S31_TX_DC_DENSE_SCAN_20261212: the leakage left by the vendor's
-    /// code and by a parabola's is the same within the noise.
-    TxDcPowerDetector,
-}
-
-/// A departure of ours from the vendor's operations, accepted by the
-/// owner: at the place marked, the vendor makes accesses ours does not
-/// make, ours makes accesses in their place, or both. Each variant names
-/// the vendor's function (or the procedure it is made in), the stand record
-/// that shows the hardware with ours, and the owner's word; its
-/// [`Departure::accesses`] say what a comparison with the vendor's run
-/// admits there. Our code says where with [`WaitTally::departed`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Departure {
-    /// The read of the RX DCO's control word (`fe+0x434`) that the
-    /// vendor's `phy_set_rx_gain_table` makes to write the word back after
-    /// its calibration; ours writes back the value every calibration
-    /// leaves, without reading it first.
-    ///
-    /// SOURCE: the stand record HW_S31_RX_DCO_CONTROL_ZERO_20261203 (the
-    /// field is 0 at every point a stand run read it, a calibration's own
-    /// included); the owner's word: `CLAUDE.md`, "Set up, take down" (a
-    /// stop keeps nothing a set-up read in order to write it back); the
-    /// comparison that shows the read: `cargo vendor-run
-    /// track-calibration-forced`.
-    RxDcoControlSavedByRxGainTable,
-    /// The same read, made by the vendor's
-    /// `phy_pbus_rx_dco_cal_1step_new` before each of its searches.
-    ///
-    /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
-    RxDcoControlSavedByDcoStep,
-    /// The same read, made by the vendor's `phy_xtal_duty_cal` at its
-    /// entry, to write the field's bits back at its end; ours writes the
-    /// known value (`oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco`'s
-    /// `CONTROL_LEFT`).
-    ///
-    /// SOURCE: as [`Self::RxDcoControlSavedByRxGainTable`].
-    RxDcoControlSavedByCrystalDuty,
-}
-
-/// The accesses a comparison admits at a [`Departure`]'s place.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Admits {
-    /// The vendor's function, or the procedure, its accesses are made in.
-    pub vendor_function: &'static str,
-    /// The kinds of the vendor's accesses.
-    pub vendor_kinds: Kinds,
-    /// The vendor's accesses, at most.
-    pub vendor_at_most: u8,
-    /// Our accesses in their place, at most.
-    pub ours_at_most: u8,
-    /// Our accesses between the mark and that place.
-    pub ours_before: u8,
-}
-
-/// The kinds of access a [`Departure`] admits of the vendor's.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Kinds {
-    Reads,
-    ReadsAndWrites,
-}
-
-impl Departure {
-    /// What a comparison admits at the departure's place: the accesses of
-    /// the operations named, each a bus transaction or a word's access.
-    pub const fn accesses(self) -> Admits {
-        let (vendor_function, vendor_kinds, vendor_at_most, ours_at_most, ours_before) = match self
-        {
-            // One read of the word, before ours reads it.
-            Self::RxDcoControlSavedByRxGainTable => {
-                ("phy_set_rx_gain_table", Kinds::Reads, 1, 0, 0)
-            }
-            Self::RxDcoControlSavedByDcoStep => {
-                ("phy_pbus_rx_dco_cal_1step_new", Kinds::Reads, 1, 0, 0)
-            }
-            Self::RxDcoControlSavedByCrystalDuty => ("phy_xtal_duty_cal", Kinds::Reads, 1, 0, 0),
-        };
-        Admits {
-            vendor_function,
-            vendor_kinds,
-            vendor_at_most,
-            ours_at_most,
-            ours_before,
-        }
-    }
-}
-
-/// An edge of a [`Span`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Edge {
-    /// Its first access follows.
-    Began,
-    /// Its last access is made; it answers next, with a result or a fault.
-    Ended,
 }
 
 /// A tally that counts nothing.
@@ -246,12 +132,6 @@ impl<W: WaitTally + ?Sized> WaitTally for &W {
     }
     fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
         (**self).polled(kind, reads, ready, taken);
-    }
-    fn span(&self, span: Span, edge: Edge) {
-        (**self).span(span, edge);
-    }
-    fn departed(&self, departure: Departure) {
-        (**self).departed(departure);
     }
 }
 
@@ -303,12 +183,6 @@ impl<T: ?Sized, K, W: WaitTally> WaitTally for PhyTimer<'_, T, K, W> {
     }
     fn polled(&self, kind: Polled, reads: u32, ready: Seen, taken: PollSpan) {
         self.tally.polled(kind, reads, ready, taken);
-    }
-    fn span(&self, span: Span, edge: Edge) {
-        self.tally.span(span, edge);
-    }
-    fn departed(&self, departure: Departure) {
-        self.tally.departed(departure);
     }
 }
 

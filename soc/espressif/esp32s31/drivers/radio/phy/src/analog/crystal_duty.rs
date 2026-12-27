@@ -212,9 +212,6 @@ fn pass<K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::Wait
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<XtalDutyPassOutcome, PhyFault> {
-    // The vendor's pass reads the RX DC offset's control word here to write
-    // it back at its end; ours writes the known value.
-    counter.departed(crate::wait::Departure::RxDcoControlSavedByCrystalDuty);
     crate::analog::i2c::write_field(counter, registers, PATH_OFF, record, site)?;
     crate::analog::i2c::write_byte(counter, registers, DUTY, initial_duty, record, site)?;
     crate::analog::rfpll::set_frequency::<K>(

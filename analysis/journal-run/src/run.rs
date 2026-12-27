@@ -131,30 +131,19 @@ pub struct Calls<'c> {
     /// end) of the functions whose own calls are marked ([`Mark::Called`]):
     /// a call whose return address lies in one of them.
     pub marked: &'c [(Address<Space>, Address<Space>)],
-    /// The first address of the function whose calls are spans of the kind
-    /// "same result": a call to it is marked [`Mark::SpanBegan`], its return
-    /// [`Mark::SpanEnded`].
-    pub span: Option<Address<Space>>,
     /// The first address of each function a pair of the caller's holds:
     /// a call to it is marked [`Mark::PairedBegan`], its return
     /// [`Mark::PairedEnded`], so that a parting is placed in it.
     pub paired: &'c [Address<Space>],
-    /// The first address of each weak function the product's link
-    /// replaces by its own, with its name: a call to it is marked
-    /// [`Mark::Overridden`], and its own code runs.
-    pub overridden: &'c [(Address<Space>, &'static str)],
     /// The first address of each weak function of the linked archive
     /// ([`Image::weak`]): the run tells which it called ([`Run::weak`]).
     pub weak: &'c [Address<Space>],
 }
 
 /// The run's bus onto a journal.
-struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
+struct JournalBus<'l, A: Answers> {
     log: &'l JournalLog<A, Mark>,
     calls: Calls<'l>,
-    /// Called with each span's edge, once its mark is made, and the
-    /// models' answers: what the caller takes of the models' state there.
-    at_edge: &'l mut F,
     /// The entries the run made.
     entries: EntryIndex,
     /// The samples counted since the last entry: reads that repeated a load
@@ -170,30 +159,25 @@ struct JournalBus<'l, A: Answers, F: FnMut(Mark, &A)> {
     /// it, in the order of `marked`, while
     /// no transfer went back into that function.
     marked_return: Vec<Option<Address<Space>>>,
-    /// The return address of the span's call, while it runs.
-    span_return: Option<Address<Space>>,
-    /// The paired function called and that call's return address, while
-    /// it runs.
-    paired_return: Option<(Address<Space>, Address<Space>)>,
+    /// The paired functions called and not returned from, the innermost
+    /// last, each with its call's return address.
+    paired_returns: Vec<(Address<Space>, Address<Space>)>,
     /// The archive's weak functions the run called.
     weak: BTreeSet<Address<Space>>,
 }
 
-impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
-    /// The bus onto `log`, taking `calls`, telling `at_edge` each span's
-    /// edge.
-    fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>, at_edge: &'l mut F) -> Self {
+impl<'l, A: Answers> JournalBus<'l, A> {
+    /// The bus onto `log`, taking `calls`.
+    fn new(log: &'l JournalLog<A, Mark>, calls: Calls<'l>) -> Self {
         Self {
             log,
             calls,
-            at_edge,
             entries: EntryIndex::new(0),
             samples: 0,
             waited: None,
             labels: Vec::new(),
             marked_return: vec![None; calls.marked.len()],
-            span_return: None,
-            paired_return: None,
+            paired_returns: Vec::new(),
             weak: BTreeSet::new(),
         }
     }
@@ -218,17 +202,9 @@ impl<'l, A: Answers, F: FnMut(Mark, &A)> JournalBus<'l, A, F> {
         self.log.mark(mark);
         self.entries = self.entries.next();
     }
-
-    /// A span's edge marked, then told to the caller with the models.
-    fn edge(&mut self, mark: Mark) {
-        self.flush();
-        self.waited = None;
-        self.mark(mark);
-        (self.at_edge)(mark, self.log.answers());
-    }
 }
 
-impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
+impl<A: Answers> Bus for JournalBus<'_, A> {
     /// The rounding mode alone: to nearest, ties to even, as a program begins and as nothing in
     /// a vendor's library changes it.
     fn read_csr(&mut self, csr: u16, _: Address<Space>) -> Option<u32> {
@@ -291,37 +267,24 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
         if self.calls.weak.contains(&target) {
             self.weak.insert(target);
         }
-        // A span is a call of its function to that call's return: the bus
-        // sees every transfer, the call's link written, and the return is
-        // the transfer back to that link.
-        match (self.calls.span, self.span_return) {
-            (Some(entry), None) if target == entry => {
-                if let Some(back) = registers.get(Reg::RA) {
-                    self.span_return = Some(Address::new(back));
-                    self.edge(Mark::SpanBegan);
-                }
-            }
-            (Some(_), Some(back)) if target == back => {
-                self.span_return = None;
-                self.edge(Mark::SpanEnded);
-            }
-            _ => {}
+        // A paired function's call to that call's return: the bus sees every
+        // transfer, the call's link written, and the return is the transfer
+        // back to that link. A call may lie in another's.
+        while let Some(&(entry, _)) = self
+            .paired_returns
+            .last()
+            .filter(|(_, back)| *back == target)
+        {
+            self.paired_returns.pop();
+            self.flush();
+            self.mark(Mark::PairedEnded(entry));
         }
-        // A paired function's call, as a span's: to that call's return.
-        match self.paired_return {
-            None if self.calls.paired.contains(&target) => {
-                if let Some(back) = registers.get(Reg::RA) {
-                    self.paired_return = Some((target, Address::new(back)));
-                    self.flush();
-                    self.mark(Mark::PairedBegan(target));
-                }
-            }
-            Some((entry, back)) if target == back => {
-                self.paired_return = None;
-                self.flush();
-                self.mark(Mark::PairedEnded(entry));
-            }
-            _ => {}
+        if self.calls.paired.contains(&target)
+            && let Some(back) = registers.get(Reg::RA)
+        {
+            self.paired_returns.push((target, Address::new(back)));
+            self.flush();
+            self.mark(Mark::PairedBegan(target));
         }
         for (index, &(start, end)) in self.calls.marked.iter().enumerate() {
             // The bus sees every transfer, its link written: a call of a
@@ -345,11 +308,6 @@ impl<A: Answers, F: FnMut(Mark, &A)> Bus for JournalBus<'_, A, F> {
                 }
                 _ => {}
             }
-        }
-        if let Some(&(_, name)) = self.calls.overridden.iter().find(|&&(at, _)| at == target) {
-            self.flush();
-            self.waited = None;
-            self.mark(Mark::Overridden(name));
         }
         if let Some(&(_, answer)) = self.calls.answered.iter().find(|&&(at, _)| at == target) {
             match answer {
@@ -400,25 +358,15 @@ pub struct Run {
 /// Run the function at `entry` of `image` with `arguments` in its
 /// argument registers on `log`, whose memories the caller placed, taking
 /// `calls`: each call to the hold is a hold of `a0` microseconds, each
-/// answered call returns its answer, and each span's edge is told to
-/// `at_edge` with the models' answers once its mark is made.
+/// answered call returns its answer.
 pub fn run<A: Answers>(
     image: &Image,
     entry: Address<Space>,
     arguments: &[(Reg, u32)],
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
-    at_edge: &mut impl FnMut(Mark, &A),
 ) -> Run {
-    run_on(
-        image,
-        image.memory.clone(),
-        (entry, arguments),
-        calls,
-        log,
-        at_edge,
-    )
-    .0
+    run_on(image, image.memory.clone(), (entry, arguments), calls, log).0
 }
 
 /// A call a run makes: the function's first address and its arguments.
@@ -450,16 +398,15 @@ pub fn run_after<A: Answers>(
     (second, arguments): (Address<Space>, impl FnOnce(&Memory) -> Vec<(Reg, u32)>),
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
-    at_edge: &mut impl FnMut(Mark, &A),
 ) -> (Run, Option<Second>) {
-    let (ran, mut memory) = run_on(image, image.memory.clone(), first, calls, log, at_edge);
+    let (ran, mut memory) = run_on(image, image.memory.clone(), first, calls, log);
     let Ended::Returned { .. } = ran.ended else {
         return (ran, None);
     };
     let mut weak = ran.weak.clone();
     for &entry in between {
         let begins = log.entries().len();
-        let (mut then, left) = run_on(image, memory, entry, calls, log, at_edge);
+        let (mut then, left) = run_on(image, memory, entry, calls, log);
         weak.append(&mut then.weak);
         then.weak.clone_from(&weak);
         let Ended::Returned { .. } = then.ended else {
@@ -476,7 +423,7 @@ pub fn run_after<A: Answers>(
     }
     let begins = log.entries().len();
     let arguments = arguments(&memory);
-    let (mut then, left) = run_on(image, memory, (second, &arguments), calls, log, at_edge);
+    let (mut then, left) = run_on(image, memory, (second, &arguments), calls, log);
     then.weak.append(&mut weak);
     (
         ran,
@@ -490,15 +437,14 @@ pub fn run_after<A: Answers>(
 
 /// Run `entry` (its address and its arguments) over `memory`, `image`'s
 /// stack's top its `sp`, and give the memory the run left.
-fn run_on<A: Answers, F: FnMut(Mark, &A)>(
+fn run_on<A: Answers>(
     image: &Image,
     memory: Memory,
     (entry, arguments): Call<'_>,
     calls: Calls<'_>,
     log: &JournalLog<A, Mark>,
-    at_edge: &mut F,
 ) -> (Run, Memory) {
-    let mut bus = JournalBus::new(log, calls, at_edge);
+    let mut bus = JournalBus::new(log, calls);
     let mut machine = match Machine::new(memory, entry, SENTINEL, RUNS) {
         Ok(machine) => machine,
         Err(_) => {

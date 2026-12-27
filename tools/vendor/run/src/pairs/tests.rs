@@ -115,6 +115,84 @@ fn a_call_s_extent_runs_from_its_mark_to_its_return_s() {
     assert!(super::extents(&entries, &[], "run").is_empty());
 }
 
+#[test]
+fn a_call_inside_another_s_has_its_own_extent() {
+    let (outer, inner) = (Address::new(0x40), Address::new(0x80));
+    let entries = [
+        Entry::Mark(Mark::PairedBegan(outer)),
+        Entry::Mark(Mark::PairedBegan(inner)),
+        Entry::Asked(Asked::Hold(RunDuration::from_micros(1))),
+        Entry::Mark(Mark::PairedEnded(inner)),
+        Entry::Mark(Mark::PairedEnded(outer)),
+    ];
+    let extents = extents(&entries, &[(outer, SAME), (inner, SAME)], "run");
+    let bounds: Vec<_> = extents
+        .iter()
+        .map(|extent| (extent.begins.get(), extent.ends.get()))
+        .collect();
+    assert_eq!(bounds, [(0, 4), (1, 3)]);
+    let [outer, inner] = extents.as_slice() else {
+        panic!("two calls");
+    };
+    assert!(outer.encloses(inner) && !inner.encloses(outer) && !outer.encloses(outer));
+}
+
+/// Steps of ours's own stand between the expectation's steps, as many as they are, and are held
+/// by what they leave: a word that they leave otherwise, one more and one less each part. A
+/// place that the steps behind them write again is not theirs.
+#[test]
+fn a_stretch_of_own_steps_is_held_by_what_it_leaves() {
+    let write = |offset: u32, value: u32| {
+        Step::Access(access(regions::fe::REGION, offset, Direction::Write, value))
+    };
+    let word = |offset: u32, value: u32| {
+        let step = write(offset, value);
+        ends(&[step]).into_iter().map(Step::Ends).next().unwrap()
+    };
+    let bounds = |own: &[Range<usize>]| -> Vec<(usize, usize)> {
+        own.iter().map(|own| (own.start, own.end)).collect()
+    };
+    let expected = [
+        write(0, 1),
+        Step::Own,
+        word(4, 5),
+        word(8, 6),
+        write(0, 2),
+        write(4, 7),
+    ];
+    // The word at 4 is written again behind the stretch.
+    let held = |inside: &[Step]| {
+        let ours = [&[write(0, 1)], inside, &[write(0, 2), write(4, 7)]].concat();
+        matched(&ours, &expected).map(|own| bounds(&own))
+    };
+
+    let three = [write(8, 9), write(4, 3), write(8, 6)];
+    assert_eq!(held(&three), Ok(vec![(1, 4)]));
+    assert_eq!(held(&[write(8, 6)]), Ok(vec![(1, 2)]));
+    // Left otherwise; not written; a place more.
+    for (inside, ours, expected) in [
+        (&[write(8, 9)][..], Some(word(8, 9)), Some(word(8, 6))),
+        (&[write(4, 3)], None, Some(word(8, 6))),
+        (&[write(8, 6), write(12, 1)], Some(word(12, 1)), None),
+    ] {
+        let departs = held(inside).expect_err("it leaves something else");
+        assert_eq!((departs.ours, departs.expected), (ours, expected));
+    }
+    // Two stretches, the first ended by the step behind it.
+    let two = [Step::Own, word(8, 6), write(0, 2), Step::Own, word(8, 7)];
+    let ours = [write(8, 6), write(0, 2), write(8, 1), write(8, 7)];
+    assert_eq!(
+        matched(&ours, &two).map(|own| bounds(&own)),
+        Ok(vec![(0, 1), (2, 4)])
+    );
+    // What stands behind a stretch is the expectation's exactly.
+    let last = matched(
+        &[write(0, 1), write(8, 6), write(0, 2), write(4, 8)],
+        &expected,
+    );
+    assert!(last.is_err(), "{last:?}");
+}
+
 /// Every pair of the PHY's stands in a whole run; one whose expectation
 /// needs its case does not.
 #[test]

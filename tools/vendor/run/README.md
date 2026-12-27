@@ -90,6 +90,9 @@ The record stays whole. A view (`planes::view`) gives each entry a plane:
 - A word found ready at its first read shows no wait on either side: a
   poll of one read that ended ready is its access alone, as a machine's
   read no repeat follows.
+- Ours: the end of a poll that no settle bounds asks nothing. Its tries are
+  transactions with waits of their own, compared as any other, and the holds
+  between them are holds; the vendor's loop shows the same.
 - A mark no rule places is kept as itself and compared.
 
 ## Every parting: the blocks
@@ -134,37 +137,6 @@ register either side changed between its start and its end is compared by
 its value at the end; what neither entry changed, the state each inherited
 (a second entry's registration), is not. A state that differs makes the
 verdict differ.
-
-## Spans of kind "same result"
-
-A procedure of ours that departs from the vendor's order but not from its
-result is a span: `registration` and `pass-forced` name one, the TX DC
-search through the power detector, our `tx_dc_pwdet_search` against the
-vendor's `phy_txdc_cal_pwdet_new`. Our counter marks its two edges as the
-PHY tells them (`WaitTally::span`: `Mark::SpanBegan` before its first
-access, `Mark::SpanEnded` after its last on any way out); the vendor's
-run marks a call of the function and that call's return
-(`Calls::span`). The nth span of ours pairs with the nth of the vendor's.
-
-- Inside a pair neither plane is compared: each side's writes, reads,
-  waits with their samples, and holds are counted and printed.
-- At a pair's end, each word either side wrote inside it is compared by
-  its last value there, read from the side's own record; a word one side
-  wrote and the other did not parts the pair, and every word that parts
-  it is printed.
-- The device models' analog registers are taken at each edge on both
-  sides (ours by the counter at `WaitTally::span`, the vendor's by the
-  run's `at_edge`); each register either side's models changed between
-  a pair's edges is compared by its byte at the end, and every one that
-  parts it is printed. A span without both edges taken is not the same.
-- Outside the spans both planes are compared as before.
-- Where the two sides mark unequal counts of spans, nothing pairs, the
-  planes are compared whole and the verdict differs.
-
-The verdict is the same only where every pair's state at its end is the
-same as well. Nothing names a register or a range exempt: what a span
-leaves out is what its procedure does. A case that names no span is
-compared as before.
 
 ## Pairs
 
@@ -226,6 +198,13 @@ names of its stated differences, and its expectation.
   pair's module, every other step the vendor's exactly. It is never a list
   written out by hand, and nothing of a pair lies in the product: the
   procedure carries no mark.
+- **Steps of ours's own** (`Step::Own`): where the departure is another way to the
+  same result, the expectation says so for the steps that differ, and says
+  behind it what they leave (`Step::Ends`): each word and each analog register by
+  its last value, those that the vendor's steps leave and no other, but for a
+  place that the steps behind them write again. How many steps ours makes there
+  and what it asks of time are its own. They end where the expectation's next
+  steps follow.
 
 A case holds only where both sides ended well: ours without a failure, the
 vendor's returned with its callee-saved registers as given. Otherwise it is
@@ -249,6 +228,10 @@ where a pair is refused or the tool could not run.
 | `he-leave` | libpp's `hal_he_set_bss_color`, the last call of a leave | `Mac::clear_he_association` | the match of the BSSID and the bitmap of the colors go in the same operation; both color enables are set, and the identifier and all that an association wrote are as the start leaves them |
 | `he-packet-padding` | libpp's `hal_he_set_packet_padding_us`, three numbers and the first of five unlike ones | `Mac::set_he_packet_padding` | each constellation has the padding that the peer asks for it |
 | `he-rts-threshold` | libpp's `ic_set_he_rts_threshold_bytes_tab`, then the ROM's `ic_get_he_rts_threshold_bytes` over its table: nine thresholds with each HE-MCS, the guard intervals and the paddings in turn | `cost::longest_below` | the answer has its signal extension; an exchange exactly as long as the threshold is protected; the packet extension is the longest; no result is kept in a half-word |
+| `txdc-search` | the library's `phy_txdc_cal_pwdet_new`, over a detector that reads zero and over a parabola | `tx_dc_pwdet_search` | the least is found by a parabola's fit, its steps ours's own; the four codes found are forced as the vendor forces them |
+| `dco-xtal-duty` | `phy_xtal_duty_cal`, every call it makes answered | `ControlCleared` within | the RX DCO's control field is not read before it is cleared; it is left at zero in place of the read value |
+| `dco-rx-gain-table` | `phy_set_rx_gain_table`, the same | the same, the AGC's two limits behind it | the same |
+| `dco-one-step` | `phy_pbus_rx_dco_cal_1step_new`, the same | `ControlCleared` within | the same |
 | `bt-tx-pwctrl` | `phy_bt_tx_pwctrl_init`, the TX power's search and its index answered | `BluetoothTxPowerLevel` within, its paths and DC codes between | the control's two bytes not read at the entry; the exit writes the registration's byte in place of the read ones |
 | `mac-quiet` | libpp's `hal_mac_deinit`, no target wake time running (answered) | `WifiMacHal::quiet` | the activity is not read before the request; the poll of the activity has a bound |
 | `chain-taken-back` | libpp's `lmacStopTransmit` over a queue that waits | `Mac::take_back_mac_tx` | VALID is asked first; an edge and a collision that rose meanwhile are cleared |
@@ -298,69 +281,25 @@ with it step by step, as the pair compares its own runs, time included:
   first and the compared part, step by step. The vendor's state at its end is taken as it would be with the call
   made there: a word or an analog register that the call wrote and another step wrote as well holds what
   that step wrote last.
+- A call may lie inside another's (`phy_txdc_cal_pwdet_new` in `phy_txdc_cal_pwdet_init`,
+  `phy_pbus_rx_dco_cal_1step_new` in `phy_set_rx_gain_table`). Its pair's expectation is
+  taken first, and the other's pair expects over that.
 - An expectation over a whole run has that call's steps alone. Where a pair's
   start states a value the run has of its own, the pair says how the steps show
   it (`Expected::Start`); one that needs its case (`Expected::Case`) does
   not stand in a whole run.
 
-## Declarations
-
-The kinds of difference below are declared where they arise, and what they
-explain is not compared. Each goes as its procedure gets a pair.
-
-**A departure of ours.** Where ours departs from the vendor's operations by
-the owner's word (an operation left out under `CLAUDE.md`'s `REDUNDANT:`
-rule, or one done differently), the PHY declares it: a variant of
-`wait::Departure` names the stand record and the owner's word,
-and its `accesses()` what a comparison admits there: the vendor's function
-or the procedure its accesses are made in, their kinds (reads, or reads and
-writes) and count at most, the count of ours in their place at most (zero
-for an operation left out), and how many of our accesses lie between the
-mark and that place. Ours calls `WaitTally::departed` there, which does
-nothing on hardware; our counter marks `Mark::Departed`. No address is in
-this tool.
-
-**A fault of the vendor's model.** A weak function of the vendor's library
-that the product's link replaces by its own, and the vendor's model runs
-as it is, is declared here (`registration::OVERRIDES`): its name, the
-replacement with its source, and the accesses of ours one call admits at
-most. The vendor's run marks each call of it, `Mark::Overridden`; ours
-runs the replacement. This is no departure of ours.
-
-Before the planes are compared, each block of the plane of every access
-is walked, taken back over the accesses both sides share before it (the
-operation left out may look like ours that follows it). The two sides are
-the same access for access, but where a mark admits accesses, once, at the
-place it names: a mark of ours the vendor's next accesses as its
-declaration bounds them, each made in its function (by the code that made
-it, or within the procedure of that name) and of its kinds, and ours in
-their place, one access at least; a mark of the vendor's its declaration's
-count of ours. Every way of so explaining a block is tried; a block
-explained whole is declared, its admitted accesses (with the time between
-them) leave their side's view, and every plane is compared without them.
-A block of writes whose accesses' block other accesses part is walked on
-its own by the marks left, a mark's place being at most as far as it
-names. A block not so explained stays a block and parts.
-
-The report names each declaration, its marks and the accesses admitted. A
-mark of ours that admits nothing parts: the declaration no longer holds,
-or another difference stands in its block. A call of an overridden
-function at which ours makes nothing more (the replacement found its work
-done) is named and parts nothing.
-
 ## The time plane
 
-A place of time lies after a number of accesses of its side's view, the
-declarations' admitted accesses and the spans gone. Between two blocks of
+A place of time lies after a number of accesses of its side's view, what
+the pairs hold gone. Between two blocks of
 the plane of every access the sides make the same accesses, one for one:
 a place there has its counterpart on the other side, as far from the start
 of that run of shared accesses, and the two are compared. A block owns its
 places from its first access's to its last's, both borders included: what
 each side asked of time in a block that parts is counted with that block
 and not compared. The places before the first access and after the last
-are compared where no block borders them. A departure's time between its
-first admitted access and its last is its declaration's, as its accesses
-are.
+are compared where no block borders them.
 
 The report prints `time` with the places compared and each place where
 they part: our place and the vendor's (after so many accesses of each
@@ -465,9 +404,9 @@ the rest. Each procedure prints each side's writes, reads, our polls
 each side's reads of the words our side polls anywhere in the entry (the
 vendor's measurements, where the models answer ready at the first read),
 the waits and samples the view places, and the holds by length with their
-sum. The writes inside a span of kind "same result" are not compared and
-carry no start: the span is compared by its state at its end, and its
-writes are tallied in the procedure of the first compared write after it.
+sum. The writes that a pair leaves to ours (`Step::Own`) are not compared
+and carry no start: the pair compared them by what they leave, and they are
+tallied in the procedure of the first compared write after them.
 Writes that part before a procedure's start leave the split out; the
 report then names the write, the procedure the vendor's call began there,
 and each side's writes around it (`report::AROUND` before and after), each

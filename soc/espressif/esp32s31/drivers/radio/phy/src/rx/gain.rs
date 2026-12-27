@@ -210,9 +210,6 @@ fn rx_gain_whole<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext>(
     tables: &mut PhyRxGainTables,
     record: &mut PhyRecord,
 ) -> Result<(), PhyFault> {
-    // The vendor reads the control word here to write it back; ours
-    // leaves it as every calibration leaves it.
-    counter.departed(crate::wait::Departure::RxDcoControlSavedByRxGainTable);
     let dc = within(ControlCleared::new(&mut *registers), |root| {
         calibrate::<K, R>(counter, root.registers(), parameters.dc, tables, record)
     })?;
@@ -460,9 +457,6 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
     ) -> Result<PhyRxDcCalibrationOutcome, PhyFault> {
         use crate::analog::pbus::{BB_SECOND, force};
         let counter = self.counter;
-        // The vendor reads the control word here to write it back; ours
-        // leaves it as every calibration leaves it.
-        counter.departed(crate::wait::Departure::RxDcoControlSavedByDcoStep);
         within(ControlCleared::new(registers), |cleared| {
             let registers = cleared.registers();
             let value =
