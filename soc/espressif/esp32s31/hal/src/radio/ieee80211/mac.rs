@@ -32,7 +32,8 @@ use oer_ip_espressif_wifi_mac_block::MAC_STOP_HOLD;
 
 pub use crate::radio::ieee80211::registers::phy_rate::NoiseFloor;
 use crate::radio::ieee80211::registers::{
-    Chip, MacPlacement, MacTime, StaTbttSchedule, WifiRadioRegisters,
+    AccessPointTsfInstant, Chip, MacPlacement, MacTime, StaTbttInterval, StaTbttLeads,
+    StaTbttSchedule, StationTsfInstant, WifiRadioRegisters,
 };
 
 /// Complete identity of one hardware MAC interface.
@@ -146,14 +147,13 @@ impl<'registers, M: MacPlacement, Q> WifiMacHal<'registers, M, Q> {
 
     /// Replace the station's TBTT interval, which a schedule that runs goes on with. The next
     /// start writes it again, so without one nothing holds it.
-    pub fn set_station_tbtt_interval(&mut self, interval_tu: u16) {
-        self.registers.set_station_tbtt_interval(interval_tu);
+    pub fn set_station_tbtt_interval(&mut self, interval: StaTbttInterval) {
+        self.registers.set_station_tbtt_interval(interval);
     }
 
     /// Replace the station's TBTT lead and the wake lead beside it.
-    pub fn set_station_tbtt_ahead(&mut self, ahead_micros: u16, wake_ahead_micros: u16) {
-        self.registers
-            .set_station_tbtt_ahead(ahead_micros, wake_ahead_micros);
+    pub fn set_station_tbtt_leads(&mut self, leads: StaTbttLeads) {
+        self.registers.set_station_tbtt_leads(leads);
     }
 
     /// Stop the station's TBTT schedule, whether one runs or not.
@@ -407,21 +407,21 @@ impl<M: MacPlacement, Q> WifiMacHal<'_, M, Q> {
         self.pac_mut().mac.receive_buffer_full_count()
     }
 
-    pub fn station_tsf(&mut self) -> u64 {
+    pub fn station_tsf(&mut self) -> StationTsfInstant {
         self.pac_mut().station_tsf()
     }
 
     /// Snapshot the AP timer through the same exclusive owner as STA TSF.
     /// The complete select/read/release transaction ends before returning.
-    pub fn access_point_tsf(&mut self) -> u64 {
+    pub fn access_point_tsf(&mut self) -> AccessPointTsfInstant {
         self.pac_mut().access_point_tsf()
     }
 
     /// Replace the station TSF, as the vendor does from an access point's
     /// timestamp. Outside the HAL only the unique register owner writes it
     /// ([`RadioAccess::set_station_tsf`](crate::system::owner::RadioAccess::set_station_tsf)).
-    pub(crate) fn set_station_tsf(&mut self, value: u64) {
-        self.pac_mut().set_station_tsf(value);
+    pub(crate) fn set_station_tsf(&mut self, at: StationTsfInstant) {
+        self.pac_mut().set_station_tsf(at);
     }
 
     /// The Wi-Fi MAC's local time, whose readings the receive headers carry.
