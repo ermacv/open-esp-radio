@@ -1351,12 +1351,18 @@ impl<
         } = interface;
         let address = match addressing {
             Addressing::Static(ipv4) => Address::Given(ipv4),
-            Addressing::Serving(server) => Address::Serving(server),
+            // As at `begins`: what the server owed before is not sent.
+            Addressing::Serving(mut server) => {
+                server.rest();
+                Address::Serving(server)
+            }
             Addressing::Dhcp { seed } => {
                 Address::Dhcp(Client::new(station.hardware, station.mtu, seed))
             }
         };
-        let mut core = Self {
+        // What `begins` leaves, part for part, which a test holds. It is no call of it: a core that
+        // was called once is built on the stack and moved into its place.
+        Self {
             station,
             neighbors: Neighbors::new(),
             replies: heapless::Vec::new(),
@@ -1374,9 +1380,21 @@ impl<
             tcp,
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
-        };
-        core.begins();
-        core
+        }
+    }
+
+    /// All that [`Self::begins`] resets, to be compared: the numbers that go on are not in it.
+    #[cfg(test)]
+    pub(crate) fn begun(&self) -> impl core::fmt::Debug + '_
+    where
+        B: core::fmt::Debug,
+        T: core::fmt::Debug,
+    {
+        (
+            &self.sockets,
+            (self.neighbors.entries(), &self.replies, &self.echoes),
+            (self.cursor, self.link, &self.address),
+        )
     }
 
     /// What every run begins from, the first and one behind an [end](Self::ends): nothing is
