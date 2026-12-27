@@ -6,6 +6,7 @@
 //! event-status words are acknowledged only through the generated sample and
 //! acknowledgement, of either bank. WDEVPWR's two parts are the port's.
 
+use oer_ip_espressif_wifi_mac_block::Open;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_ip_espressif_wifi_mac_block::registers::InterruptEvents;
 use oer_portable_machine_mmio::{Fence, Placement};
@@ -297,7 +298,7 @@ pub struct ConnectedStaWithoutPowerSavePrepared {
     _private: (),
 }
 
-impl<M: MacPlacement> WifiRadioRegisters<M> {
+impl<M: MacPlacement, Q> WifiRadioRegisters<M, Open<M::Mac, Q>> {
     /// Disable vendor hardware beacon filtering before a connected STA epoch.
     ///
     /// SOURCE: complete `libpp[hal_mac.o]::hal_disable_sta_beacon_filter`

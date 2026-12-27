@@ -39,7 +39,7 @@ pub fn with_mac<'l, A: Answers, M: Copy, R>(
 pub fn with_unit<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
-    run: impl FnOnce(&mut oer_ip_espressif_wifi_mac_block::Mac<Hooked<'l, JournalLog<A, M>>>) -> R,
+    run: impl FnOnce(&mut oer_ip_espressif_wifi_mac_block::Open<Hooked<'l, JournalLog<A, M>>>) -> R,
 ) -> Result<R, HostTooSmall> {
     with_mac(log, memories, |registers| run(&mut registers.mac))
 }

@@ -25,6 +25,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 
 use oer_ip_espressif_wifi_mac_block::registers::{he_su_signal_a1::GiLtf, pti::Txop};
+use oer_ip_espressif_wifi_mac_block::transmit::TxContainer;
 use oer_ip_espressif_wifi_mac_block::{TxPowerPair, TxPowerTable};
 use oer_portable_values_bounded::bits::U32;
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -36,7 +37,6 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{
     DsssPreamble, FecCoding as Fec, HeGiLtf, HeRate, HtRate, LegacyRate, PpduBandwidth,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::TxContainer;
 
 /// The program of the single `ppdu` whose frame is `psdu`, behind `protection`, with the
 /// queue's `settings`.

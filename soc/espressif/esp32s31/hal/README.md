@@ -370,7 +370,7 @@ Two things beside it are the chip's:
 | Thing | How many | Per what | Where and `SOURCE:` |
 | --- | --- | --- | --- |
 | TSF | the station's; the access point's | contexts zero and one | in `MODEM_PWR`: `registers/tsf.rs`: SOURCE: complete `libpp.a[hal_tsf.o]` (`hal_set_sta_tsf`, `hal_enable_sta_tsf`); `registers/softap_tsf.rs`: SOURCE: complete `libpp.a[hal_mac.o]::hal_mac_tsf_reset` |
-| Transmit queues, the DMA arenas, the channel | once | the radio | the port's design: `radio/ieee80211/dma/README.md` |
+| Transmit queues, the DMA arenas, the channel | once | the radio | [the MAC's unit](../../../../ip/espressif/wifi-mac/block/README.md#the-transmit-half) |
 
 Not established: whether context two has a TSF of its own.
 

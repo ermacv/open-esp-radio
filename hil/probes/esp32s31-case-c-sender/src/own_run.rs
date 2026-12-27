@@ -6,6 +6,7 @@ use core::mem::MaybeUninit;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled};
+use oer_ip_espressif_wifi_mac_block::transmit::Sends;
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_placement::Occupied;
@@ -25,12 +26,10 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     radio::ieee80211::{
-        client::{HaltedMac, OpenMac, PreparedMac, ResetMac},
+        client::{HaltedMac, OpenAccess, OpenMac, PreparedMac, ResetMac},
         init::MacColdStartConfig,
         registers::{Chip, MacPlacement, WifiRxDmaRegisters},
-        tx_queue::TxQueues,
     },
-    system::owner::RadioAccess,
 };
 
 use crate::radio::{self, Identity, READY_WITHIN, RadioTimer, Sources};
@@ -273,7 +272,7 @@ impl<N: QueueNotify> Questions<N> {
 /// The station's receive policy under which a frame addressed to the
 /// station is taken and acknowledged whatever its BSSID: the HAL's scan
 /// transition with the broadcast BSSID.
-fn station_policy(access: &mut RadioAccess) {
+fn station_policy<Q>(access: &mut OpenAccess<Chip, Q>) {
     let broadcast = [0xff; 6];
     access
         .wifi_mac_hal()
@@ -284,7 +283,7 @@ fn station_policy(access: &mut RadioAccess) {
 }
 
 /// The MAC's run of either image: the port's.
-pub(crate) type MacRun<Q = TxQueues> =
+pub(crate) type MacRun<Q = Sends> =
     oer_soc_espressif_esp32s31_drivers_radio_ieee80211::run::MacRun<Chip, Q>;
 
 /// A run begun: the MAC's run, the ring in its place and its walker's start.

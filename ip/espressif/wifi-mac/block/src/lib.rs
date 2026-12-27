@@ -27,6 +27,7 @@ pub mod registers {
 mod mac;
 pub mod receive;
 mod state;
+pub mod transmit;
 
 pub use state::{AtReset, Halted, Open, Prepared, Unreset};
 

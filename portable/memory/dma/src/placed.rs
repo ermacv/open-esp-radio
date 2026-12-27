@@ -93,6 +93,11 @@ impl<T: DmaLayout> core::fmt::Debug for Placed<T> {
 }
 
 impl<T: DmaLayout> Placed<T> {
+    /// Its address, which is no right to the value.
+    pub const fn at(&self) -> DmaRef<T> {
+        self.at
+    }
+
     /// The value and its address.
     pub fn into_parts(self) -> (&'static mut T, DmaRef<T>) {
         (self.value, self.at)

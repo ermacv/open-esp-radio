@@ -1,6 +1,6 @@
 //! The two pairs of `lmacProcessTxComplete`: a chain's completion taken, against ours
-//! (`Mac::mac_tx_ends`, then `Mac::take_mac_tx_completion` or
-//! `Mac::take_mac_block_ack_completion`), which the port calls as a chain ends. One pair is of a frame
+//! (`TxQueues::tx_ends`, then `TxQueues::take_tx_completion` or
+//! `TxQueues::take_block_ack_completion`), which the port calls as a chain ends. One pair is of a frame
 //! alone that its ACK answered, the other of an aggregate that a BlockAck answered.
 //!
 //! **The frame.** The vendor's function takes its queue's structure in the ROM's data, and reads the
@@ -97,7 +97,7 @@ const EACH_WORD_ONCE: &str = "a word is read once, and one whose value nothing t
 const BASE: Pair<Ended> = Pair {
     name: "",
     vendor: "lmacProcessTxComplete",
-    ours: "oer_ip_espressif_wifi_mac_block::Mac::take_mac_tx_completion",
+    ours: "oer_ip_espressif_wifi_mac_block::transmit::TxQueues::take_tx_completion",
     start: Start::MacInstalled,
     first: None,
     arguments: |_| Vec::new(),
@@ -157,15 +157,16 @@ fn run_ours<'c>(
     memories: RadioMemories,
 ) -> Result<Made, String> {
     with_unit(log, memories, |mac| {
-        let Some(MacTxEnd::Completed(completed)) = mac.mac_tx_ends().take(QUEUE) else {
+        let mut queues = mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>();
+        let Some(MacTxEnd::Completed(completed)) = queues.tx_ends().take(QUEUE) else {
             return Err("the queue has no completion".to_owned());
         };
         match ended {
             Ended::Single => {
-                let _tx = mac.take_mac_tx_completion(completed);
+                let _tx = queues.take_tx_completion(completed);
             }
             Ended::Aggregate => {
-                let _tx = mac.take_mac_block_ack_completion(completed);
+                let _tx = queues.take_block_ack_completion(completed);
             }
         }
         Ok(())

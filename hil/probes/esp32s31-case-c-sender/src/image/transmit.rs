@@ -19,6 +19,9 @@ use crate::laid::look;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::transmit::{
+    TX_ENTRY_BYTES, TxInstallation, TxQueues, TxRoom, TxTable, longest_mpdu,
+};
 use oer_ip_espressif_wifi_mac_block::{
     MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher, MacTxQueueIndex,
     MacTxQueueOwnership, TX_TAIL_BYTES, TxPowerIndex, registers::dictionaries::SppAmsdu,
@@ -55,12 +58,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::{
-    longest_mpdu,
-    transmit::{TX_ENTRY_BYTES, TxInstallation, TxRoom, TxTable},
-};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 use service::Rate;
 
@@ -233,7 +231,7 @@ oer_portable_memory_dma::arena! {
         in block "case_c_sender_tx", for super::OfTx;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
-    static TX_TABLE: TxTable<BUFFERS> = zeroed in block "case_c_sender_tx_table", for super::OfTxTable;
+    static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "case_c_sender_tx_table", for super::OfTxTable;
 }
 static INSTALLATION_PLACE: static_cell::StaticCell<MaybeUninit<Installation>> =
     static_cell::StaticCell::new();
@@ -456,7 +454,7 @@ impl<'id> Sender<'_, 'id> {
     /// `f` with the port, the book and the device, lent for the call, and the mint of its channel.
     pub(super) fn with_port<K: SettleCounter + Clock, T>(
         &mut self,
-        mut mac: MacTransmit<'_, Chip>,
+        mut mac: TxQueues<'_, <Chip as MacPlacement>::Mac, DmaWindow>,
         counter: &K,
         f: impl for<'c> FnOnce(&mut ProbePort<'_, '_, '_, K>, &OnChannel<'c, Caps>) -> T,
     ) -> T {

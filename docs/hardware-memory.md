@@ -296,7 +296,7 @@ A transmit buffer is memory the MAC only reads: nothing is lent for a send. It i
 an arena, the receive ring's own where the image makes them one, held whole by its owner
 (`Whole`, two words) as a frame's room (`TxRoom`): the transmit entry, the MPDU's octets where a
 received frame's lie, and the MIC and FCS room after them. The transmit installation
-(`dma::transmit`) holds the descriptors, one a place, and a lay writes the room's address into its
+(`TxInstallation`, the MAC's unit's) holds the descriptors, one a place, and a lay writes the room's address into its
 place's. The port's book has the room
 (`oer-soc-espressif-family-radio-ieee80211-transmit-book`), or whoever writes the next
 payload in it. The port's transmit device lays a frame in a buffer, starts

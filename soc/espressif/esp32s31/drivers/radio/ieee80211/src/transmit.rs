@@ -52,6 +52,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Protectio
 use oer_protocols_ieee80211_wire::power::Snr;
 
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
+use oer_ip_espressif_wifi_mac_block::transmit::TxQueues;
+use oer_ip_espressif_wifi_mac_block::transmit::{
+    TxContainer, TxExtraDelimiters, TxInstallation, TxPublication, TxRoom,
+};
 use oer_portable_memory_dma::arena::Brand;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock;
@@ -71,11 +75,7 @@ use oer_protocols_ieee80211_wire::ampdu::{
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::transmit::{
-    TxContainer, TxExtraDelimiters, TxInstallation, TxPublication, TxRoom,
-};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{MacInterface, MacPlacement};
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::tx_queue::MacTransmit;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
     AirIs, Device, DeviceTypes, Ended, Free, Laid, Linked, Linking, Settled,
 };
@@ -275,9 +275,9 @@ enum TakenBack {
 enum EndedBy<'d, 'm, M: MacPlacement> {
     /// The MAC: the right to what it says of the end, which it holds until
     /// the settlement takes it.
-    Mac(MacTxEnd, &'d mut MacTransmit<'m, M>),
+    Mac(MacTxEnd, &'d mut TxQueues<'m, M::Mac, DmaWindow>),
     /// Nobody: its bound came without an end.
-    Bound(&'d mut MacTransmit<'m, M>),
+    Bound(&'d mut TxQueues<'m, M::Mac, DmaWindow>),
     /// The MAC's reset: the end lies in the queue's state.
     Reset,
 }
@@ -338,7 +338,7 @@ impl<const BYTES: usize> TxLaid<BYTES> {
 
 /// The device's place for the MAC's opening: each queue's air and the
 /// diagnostic of the last anomaly. The right to the queues is the open MAC's,
-/// which lends them to the device for each call ([`MacTransmit`]).
+/// which lends them to the device for each call ([`TxQueues`]).
 pub struct TxAir<C> {
     queues: [Air<C>; TX_QUEUES],
     /// The last anomaly: a record for [`Self::anomaly`], which no
@@ -508,7 +508,7 @@ pub struct TxDevice<
 pub enum TxMac<'a, 'm, M: MacPlacement> {
     /// Of a MAC that runs, with the powers of its channel
     /// ([`ChannelPowers`](crate::powers::ChannelPowers)).
-    Runs(&'a mut MacTransmit<'m, M>, &'a TxPowerTable),
+    Runs(&'a mut TxQueues<'m, M::Mac, DmaWindow>, &'a TxPowerTable),
     /// The radio is stopped: the MAC is at its reset or away, and nothing is asked of it.
     Stopped,
 }
@@ -615,7 +615,7 @@ where
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut MacTransmit<'m, M>,
+    mac: &'d mut TxQueues<'m, M::Mac, DmaWindow>,
     powers: &'a TxPowerTable,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
 }
@@ -641,7 +641,7 @@ pub struct TxLinked<
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut MacTransmit<'m, M>,
+    mac: &'d mut TxQueues<'m, M::Mac, DmaWindow>,
     powers: &'a TxPowerTable,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
     head: Index<N>,
@@ -708,7 +708,7 @@ where
     /// on the air.
     fn ended_by_mac<M: MacPlacement>(
         &self,
-        mac: &MacTransmit<'_, M>,
+        mac: &TxQueues<'_, M::Mac, DmaWindow>,
     ) -> Option<(Index<TX_QUEUES>, Look)>
     where
         K: Clock,
@@ -756,7 +756,7 @@ where
         K: Clock,
     {
         let by_mac = || match &self.mac {
-            TxMac::Runs(mac, _) => self.parts.ended_by_mac(mac).is_some(),
+            TxMac::Runs(mac, _) => self.parts.ended_by_mac::<M>(mac).is_some(),
             TxMac::Stopped => false,
         };
         match self.parts.ended_by_reset().is_some() || by_mac() {
@@ -810,7 +810,7 @@ where
         let (queue, by) = match (parts.ended_by_reset(), mac) {
             (Some(queue), _) => (queue, EndedBy::Reset),
             (None, TxMac::Runs(mac, _)) => {
-                let (queue, came) = parts.ended_by_mac(mac)?;
+                let (queue, came) = parts.ended_by_mac::<M>(mac)?;
                 let by = match came {
                     Look::Ended(end) => EndedBy::Mac(end, mac),
                     Look::BoundCame => EndedBy::Bound(mac),
@@ -943,7 +943,7 @@ pub struct TxLinking<
     K: SettleCounter + ?Sized,
     B: Brand<Window = DmaWindow>,
 {
-    mac: &'d mut MacTransmit<'m, M>,
+    mac: &'d mut TxQueues<'m, M::Mac, DmaWindow>,
     powers: &'a TxPowerTable,
     view: TxView<'d, 'a, K, R, C, B, PLACE, N, BYTES>,
     head: Index<N>,
