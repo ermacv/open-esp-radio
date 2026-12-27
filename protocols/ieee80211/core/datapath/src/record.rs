@@ -660,7 +660,7 @@ where
             tally.chain_link = ChainLink::Ended;
             // Its controller hears what came of its own all the same.
             if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
-                tally.given = came(record, id, outcome, None, now);
+                tally.given = came(record, id, (outcome, single_tried(outcome)), None, now);
             }
             return Delivery::Leaves;
         };
@@ -676,7 +676,7 @@ where
         };
         if let (What::Own(id, _), Sent::Single { outcome, .. }) = (record.what, &self.sent) {
             // EAPOL behind its TID's data: its number moves the window as theirs do.
-            let came = match (came(record, id, outcome, link.manner, now), buffer) {
+            let came = match (came(record, id, (outcome, tried), link.manner, now), buffer) {
                 (Came::Stays(id, tries), BufferIs::Lost) => Came::Left(id, Fate::unheard(tries)),
                 (came, BufferIs::Here | BufferIs::Lost) => came,
             };
