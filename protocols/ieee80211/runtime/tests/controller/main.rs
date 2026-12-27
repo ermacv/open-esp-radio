@@ -11,8 +11,6 @@ mod network;
 mod scripted;
 mod stand;
 
-use std::vec::Vec;
-
 use core::num::NonZeroU16;
 
 use oer_portable_time_values::Duration;
@@ -37,24 +35,12 @@ static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
     Ok(policy) => policy,
     Err(_) => panic!("the values are a policy"),
 };
-/// The levels that `script` runs over.
-///
-/// A shutdown does not end over the data engine: the installation's retirement waits for the block that the
-/// port lent for the station's frames, and the controller gives that back behind the retirement alone.
-fn levels(script: &[Do]) -> &'static [By] {
-    if script.contains(&Do::ShutDown) {
-        &[By::Script]
-    } else {
-        &[By::Script, By::Engine]
-    }
-}
-
-/// What `script` shows by `policy`, the level doing all of its work behind each turn: over each of its levels
-/// the same.
+/// What `script` shows by `policy`, the level doing all of its work behind each turn: over both levels the
+/// same.
 fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
-    let shows = |by: &By| {
+    let shows = |by| {
         shows(&Plan {
-            by: *by,
+            by,
             script,
             policy,
             cuts: &[],
@@ -72,12 +58,9 @@ fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
             shown.told.clone(),
         )
     };
-    let all: Vec<Shown> = levels(script).iter().map(shows).collect();
-    assert!(
-        all.iter().all(|shown| is(shown) == is(&all[0])),
-        "{script:?} {all:?}"
-    );
-    all.into_iter().next().expect("each script has a level")
+    let [scripted, engine] = [By::Script, By::Engine].map(shows);
+    assert_eq!(is(&scripted), is(&engine), "{script:?}");
+    engine
 }
 
 /// The first attempt that comes to a link ends the Connect, and a shutdown ends everything: the link,
@@ -417,10 +400,7 @@ fn every_order_of_the_others_over_a_protected_network_comes_to_rest() {
 /// is one thing for it to do between two reads, and its stop.
 #[test]
 fn every_place_over_the_engine_comes_to_rest() {
-    for script in SCRIPTS
-        .into_iter()
-        .filter(|script| levels(script).contains(&By::Engine))
-    {
+    for script in SCRIPTS {
         for network in [Network::Open, Network::Wpa2] {
             for pace in PACES {
                 let over = (By::Engine, network, pace);
@@ -436,12 +416,18 @@ fn every_place_over_the_engine_comes_to_rest() {
     }
 }
 
-/// A Message 1 that comes before the application's level read the Association Response is lost, since the
-/// engine has no link yet: the access point says it again by its own timer, and the link stands then. One
-/// that comes behind the link is the only one.
+/// A Message 1 that comes before the application's level read the Association Response, and so before the
+/// link, is the station's as the one behind it is: the access point says it once, and the link stands
+/// without its timer.
 #[test]
-fn a_message1_in_front_of_the_link_waits_for_its_repetition() {
-    let joins = |spacing, late| {
+fn a_message1_in_front_of_the_link_is_the_only_one() {
+    let late = ms(2);
+    for (spacing, late) in [
+        (Duration::ZERO, Duration::ZERO),
+        (Duration::ZERO, late),
+        (ms(1), late),
+        (ms(3), late),
+    ] {
         let shown = shows(&Plan {
             by: By::Engine,
             script: &[Do::Connect],
@@ -453,22 +439,9 @@ fn a_message1_in_front_of_the_link_waits_for_its_repetition() {
             late,
         });
         assert_eq!(shown.told, [Told::Linked]);
-        (shown.said, shown.at[0])
-    };
-    let late = ms(2);
-    let (said, soonest) = joins(ms(3), late);
-    assert_eq!(said, 1);
-    for spacing in [Duration::ZERO, ms(1)] {
-        let (said, at) = joins(spacing, late);
-        assert_eq!(said, 2, "{spacing:?}");
-        assert!(
-            at >= soonest.saturating_add(REPEATS).saturating_sub(ms(3)),
-            "{at:?}"
-        );
+        assert_eq!(shown.said, 1, "{spacing:?} {late:?}");
+        assert!(shown.at[0].is_shorter_than(REPEATS), "{:?}", shown.at);
     }
-    // With an application's level that comes at once only one beside the response is lost.
-    assert_eq!(joins(Duration::ZERO, Duration::ZERO).0, 2);
-    assert_eq!(joins(Duration::from_micros(1), Duration::ZERO).0, 1);
 }
 
 /// The same with every second place.

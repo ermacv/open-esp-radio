@@ -1446,13 +1446,26 @@ where
             Route::Window(lane, sequence)
         });
     };
-    let bss = senders.at.bss;
+    let (bss, own) = (senders.at.bss, senders.at.own());
     let sender = senders.of(header.receiver, header.transmitter);
     if header.control.is_management_frame() {
         return management(view, header, now, bss, sender);
     }
     let Some(mut sender) = sender.filter(|_| header.control.is_data()) else {
-        return Route::Back;
+        // The access point that the station joins may say its Message 1 before the station made the link.
+        // Anybody can have sent it: it has a stranger's share, and is the station's to judge.
+        let joins = I::ROLE == VifRole::Station
+            && bss.is_of(header.transmitter)
+            && header.receiver == own
+            && header.control.carries_msdu()
+            && !header.control.protected()
+            && !fragment(header)
+            && eapol(view);
+        return if joins {
+            Route::Controller(None, Class::Stranger)
+        } else {
+            Route::Back
+        };
     };
     let from = sender.from;
     // A Null, and a subtype that has no LLC/SNAP behind its header.

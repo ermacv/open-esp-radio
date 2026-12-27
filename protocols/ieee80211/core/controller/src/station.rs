@@ -23,7 +23,8 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
     BackgroundScanEnd, CommandRefusal, ConnectCommand, DisconnectCommand, PermitsAt, ScanCommand,
     StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome, StaCommandPermission,
     StaCommandTerminal, StaDisconnectReason, StaFinalOutput, StaInput, StaLent, StaNotice,
-    StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station, StationPermits,
+    StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station, StationLeft,
+    StationPermits, StationReturns,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
@@ -32,7 +33,9 @@ use oer_protocols_ieee80211_wire::channel::Channel;
 
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
-use crate::{Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants};
+use crate::{
+    Arbitrated, BlocksHome, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
+};
 
 /// The application's policy of a station's attempts.
 #[derive(Clone, Copy, Debug)]
@@ -171,13 +174,17 @@ enum Stands<C> {
 }
 
 /// The machine from one run of the radio to the next.
-enum Life<P> {
+enum Life<T: StaTypes, K: 'static> {
     /// It serves the present run or is ready for the next one.
     Lives,
     /// Its run is over, and what it owes of it is told.
     Ends,
     /// Nothing of that run is left, and its permits are here: it begins anew by them.
-    Rests(P),
+    Rests(StationPermits<T, K>),
+    /// It begins no more, and its block goes back to the port.
+    Returns(StationReturns<T, K>),
+    /// The port has the block.
+    Gone(StationLeft<T, K>),
 }
 
 /// What failed.
@@ -246,7 +253,7 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
     stands: Stands<ConnectCredit<'id, T>>,
     disconnects: Credit<DisconnectCredit<'id, T>>,
     scans: Credit<ScanCredit<'id, T>>,
-    life: Life<StationPermits<T, C::Caps>>,
+    life: Life<T, C::Caps>,
     connect: Asked<'id, kind::Connect, Connected>,
     disconnect: Asked<'id, kind::Disconnect, ()>,
     scan: Asked<'id, kind::Scan, Option<BackgroundScanEnd>>,
@@ -497,7 +504,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     where
         Self: 'a;
     type Completion = Completion<StationAsker>;
-    type Permits = StationPermits<T, C::Caps>;
+    type Permits = StationLeft<T, C::Caps>;
 
     fn of(parts: Self::Parts) -> Self {
         let StationParts {
@@ -564,7 +571,15 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     }
 
     fn ended(&mut self, now: Instant, ended: Self::Ended, events: &mut impl EventSink<StaEvent>) {
-        self.machine.input(now, StaInput::Ended(ended), events);
+        match (core::mem::replace(&mut self.side.life, Life::Ends), ended) {
+            (Life::Returns(rest), StationEnd::Returned(ticket)) => {
+                self.side.life = Life::Gone(rest.returned(ticket));
+            }
+            (life, ended) => {
+                self.side.life = life;
+                self.machine.input(now, StaInput::Ended(ended), events);
+            }
+        }
     }
 
     fn arbitrated(
@@ -673,7 +688,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 Wants::Run(self.machine.begins_on())
             }
             (Stands::Idle(_), Wish::Down, Life::Lives) if home => Wants::Nothing,
-            (Stands::Idle(_), Wish::Down, Life::Rests(_)) => Wants::Gone,
+            (Stands::Idle(_), Wish::Down, Life::Gone(_)) => Wants::Gone(BlocksHome(())),
             (
                 Stands::Idle(_)
                 | Stands::Joins
@@ -682,7 +697,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 | Stands::Leaves(_)
                 | Stands::Out,
                 Wish::Down | Wish::Up { .. },
-                Life::Lives | Life::Ends | Life::Rests(_),
+                Life::Lives | Life::Ends | Life::Rests(_) | Life::Returns(_) | Life::Gone(_),
             ) => Wants::Waits,
         }
     }
@@ -708,7 +723,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         if self.asks(now, on) {
             return Step::Again;
         }
-        if let Life::Rests(_) = self.side.life {
+        if let Life::Rests(_) | Life::Returns(_) | Life::Gone(_) = self.side.life {
             return Step::Rests;
         }
         let Lent { aes, random } = lent;
@@ -743,14 +758,31 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 // A place of the arbiter's comes home yet, with its notice.
                 Err(_) => Life::Rests(permits),
             },
-            other @ (Life::Lives | Life::Ends) => other,
+            other @ (Life::Lives | Life::Ends | Life::Returns(_) | Life::Gone(_)) => other,
         };
+    }
+
+    fn returns(&mut self) -> Option<Self::Order> {
+        if !matches!(self.side.stands, Stands::Idle(_)) {
+            return None;
+        }
+        match core::mem::replace(&mut self.side.life, Life::Ends) {
+            Life::Rests(permits) => {
+                let (order, rest) = permits.returns();
+                self.side.life = Life::Returns(rest);
+                Some(order)
+            }
+            other @ (Life::Lives | Life::Ends | Life::Returns(_) | Life::Gone(_)) => {
+                self.side.life = other;
+                None
+            }
+        }
     }
 
     fn gives(&mut self) -> Option<Self::Permits> {
         match core::mem::replace(&mut self.side.life, Life::Ends) {
-            Life::Rests(permits) => Some(permits),
-            other @ (Life::Lives | Life::Ends) => {
+            Life::Gone(left) => Some(left),
+            other @ (Life::Lives | Life::Ends | Life::Rests(_) | Life::Returns(_)) => {
                 self.side.life = other;
                 None
             }

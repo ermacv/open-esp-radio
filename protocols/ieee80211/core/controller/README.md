@@ -22,11 +22,15 @@ tickets, so none is asked before the end of the last one was read.
 | run | on the channel that the role's machine begins on | somebody is tried now, and no command of a role's is out |
 | move | as the arbiter orders | while a run lasts and nothing else is asked of the radio; else the arbiter hears that it did not begin |
 | halt | | nobody wants a role, and no command of a role's is out |
-| release | with the network's stop | the application shuts down, and the roles gave their permits |
+| release | with the network's stop | the application shuts down, and the port has the block of every role's frames again |
 
 **The end of a run is acted on last** (`Controller::ends_read`): what a role's command achieved in a run was given before
 that run's end. The arbiter ends the run, each machine is finished, tells what it owes of it and gives its permits, and begins anew
 by them.
+
+**A port waits for what it lent**, so a release is asked by the proof that the blocks are home alone (`BlocksHome`). Behind the last
+run a role gives its block back in its own lane (`StationCommand::Return`), and the end of that command, with its ticket, is
+what the proof is made of. A controller that lives keeps the block from run to run.
 
 ## A station
 

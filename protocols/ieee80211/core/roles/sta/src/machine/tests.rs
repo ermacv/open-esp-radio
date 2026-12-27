@@ -1083,6 +1083,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 return self.configures(rule, protection);
             }
             StationCommand::Stop(_) => return self.stops(),
+            StationCommand::Return(..) => panic!("the machine keeps its block"),
             StationCommand::Is(_, is, how) => return self.says(is, how),
         };
         self.input(now, StaInput::Ended(end));
@@ -2410,6 +2411,40 @@ fn a_link_moves_inside_its_band_and_ends_with_it() {
             "{seen:?}"
         );
         assert!(!world.station.is_connected());
+    });
+}
+
+/// A Message 1 in front of the Association Response is nobody's, whoever sent it: it is refused, the join
+/// goes on, and the one behind the response is answered.
+#[test]
+fn a_message1_in_front_of_the_association_response_is_refused() {
+    installed(|mint| {
+        let mut world = World::with_security(mint, 3, personal());
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
+        world.run(at(0));
+        world.advance();
+        world.receive(at(13), &wpa2_beacon());
+        world.advance();
+        world.answer_authentication(at(30), 0);
+        world.take();
+        let message1 = RsnTxFrame::<512>::message1(
+            oer_protocols_ieee80211_wire::security::rsn::Akm::Psk,
+            Eui48::new(LOCAL),
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(1),
+            ANONCE,
+        )
+        .unwrap();
+        let message1 = eapol_frame(message1.as_bytes());
+        let answers = |world: &mut World<'_>| {
+            let data = |seen: &Seen| matches!(seen, Seen::Transmit { subtype, .. } if subtype & 0x0c == 0x08);
+            world.take().iter().any(data)
+        };
+        assert!(world.deliver(at(30), &message1, meta()).is_err());
+        world.run(at(30));
+        assert!(!answers(&mut world));
+        world.receive(at(31), &association_response(0));
+        world.receive(at(32), &message1);
+        assert!(answers(&mut world));
     });
 }
 

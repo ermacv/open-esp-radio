@@ -8,6 +8,8 @@ use oer_protocols_ieee80211_core_installation::keeper::{
 };
 use oer_protocols_ieee80211_core_installation::mover::Move;
 
+use crate::BlocksHome;
+
 /// The radio, over tickets `T` and the channels `C` that an arbiter speaks of.
 pub(crate) enum Radio<T, C> {
     /// It is stopped, and both tickets are here: it may be asked to run or to be released.
@@ -190,8 +192,9 @@ impl<T, C: Copy> Radio<T, C> {
         }
     }
 
-    /// Ask a stopped one to be released, its network told to stop first.
-    pub(crate) fn release<P>(&mut self) -> Option<RadioCommand<T, P>> {
+    /// Ask a stopped one to be released, its network told to stop first. The port has the roles' blocks again:
+    /// it would wait for them, and nothing is asked behind this.
+    pub(crate) fn release<P>(&mut self, _: BlocksHome) -> Option<RadioCommand<T, P>> {
         match self.out() {
             Self::Off(RadioTickets { asks, runs }) => {
                 *self = Self::Releases { runs };

@@ -65,9 +65,15 @@ pub enum Wants<C> {
     Waits,
     /// Nobody needs it, and nothing of theirs is out.
     Nothing,
-    /// The same of roles that ended their run, whose permits are ready.
-    Gone,
+    /// The same of roles that ended their run and gave every block back.
+    Gone(BlocksHome),
 }
+
+/// The proof that the port has every block again that it lent for the frames of the roles. The
+/// installation's retirement waits for them, so its release is asked by this alone.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct BlocksHome(());
 
 /// One step of the roles.
 #[doc(hidden)]
@@ -178,7 +184,11 @@ pub trait Roles<'id>: Sealed {
     /// Those of a run that is over begin anew, for the next one.
     #[doc(hidden)]
     fn begins_anew(&mut self);
-    /// Their permits, once their last run is over.
+    /// The next block that goes back to the port, of roles whose last run is over: nobody wants them any
+    /// more, and none of them begins anew.
+    #[doc(hidden)]
+    fn returns(&mut self) -> Option<Self::Order>;
+    /// Their permits, once the port has their blocks.
     #[doc(hidden)]
     fn gives(&mut self) -> Option<Self::Permits>;
 }
@@ -415,6 +425,11 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         if let Life::Lives = self.life {
             self.roles.begins_anew();
         }
+        if let Life::ShutsDown(_) = self.life
+            && let Some(order) = self.roles.returns()
+        {
+            return Some(Action::Role(order));
+        }
         if let Some(command) = self.asks_the_radio(now) {
             return Some(Action::Radio(command));
         }
@@ -459,8 +474,8 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
                 }
                 self.radio.halt()
             }
-            (Wants::Gone, Life::ShutsDown(_)) => self.radio.release(),
-            (Wants::Run(_) | Wants::Waits | Wants::Nothing | Wants::Gone, _) => None,
+            (Wants::Gone(blocks), Life::ShutsDown(_)) => self.radio.release(blocks),
+            (Wants::Run(_) | Wants::Waits | Wants::Nothing | Wants::Gone(_), _) => None,
         }
     }
 
