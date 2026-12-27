@@ -12,7 +12,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::{Entries, Filled, Row, RowIndex};
 use oer_portable_values_wire::Writer;
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::ip::{Dscp, IpProtocol};
@@ -426,7 +426,7 @@ struct Half {
     pair: Pair,
     /// The station the SYN came from, which its answer goes to: a flood of
     /// SYNs from addresses that are nobody's asks for no neighbor.
-    station: Eui48,
+    station: IndividualAddress,
     opening: Opening,
 }
 
@@ -443,7 +443,7 @@ struct Wait {
 struct Answer {
     serial: Serial,
     /// The station the question came from: no neighbor is asked for it.
-    to: Eui48,
+    to: IndividualAddress,
     pair: Pair,
     says: Says,
 }
@@ -657,7 +657,7 @@ pub enum Hop {
 /// A segment as it reached the interface, for one address of it.
 pub struct Reached<'a> {
     pub(crate) now: Instant,
-    pub(crate) from: Eui48,
+    pub(crate) from: IndividualAddress,
     pub(crate) source: Ipv4Address,
     pub(crate) destination: Ipv4Address,
     pub(crate) segment_size: u16,
@@ -805,7 +805,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         &mut self,
         now: Instant,
         at: usize,
-        from: Eui48,
+        from: IndividualAddress,
         segment: &Segment<'_>,
         serials: &mut Serials,
     ) -> Result<(), Told> {
@@ -838,7 +838,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// 3.10.7.1.
     fn strange(
         &mut self,
-        from: Eui48,
+        from: IndividualAddress,
         pair: Pair,
         segment: &Segment<'_>,
         serials: &mut Serials,
@@ -1211,7 +1211,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// Owe `says` to the station `to`.
     fn reply(
         &mut self,
-        to: Eui48,
+        to: IndividualAddress,
         pair: Pair,
         says: Says,
         serials: &mut Serials,
@@ -1427,7 +1427,7 @@ pub(crate) mod sealed {
 
     use oer_portable_time_values::Instant;
     use oer_portable_values_bounded::RowIndex;
-    use oer_protocols_ieee802_wire::Eui48;
+    use oer_protocols_ieee802_wire::IndividualAddress;
     use oer_protocols_network_wire::address::Ipv4Address;
     use oer_protocols_network_wire::tcp::{SequenceNumber, Span};
 
@@ -1464,7 +1464,7 @@ pub(crate) mod sealed {
         ) -> Result<(), Told>;
         /// The `nth` answer owed to a stranger, the station it goes to and its
         /// length: to segments of no connection first, then to SYNs.
-        fn answer(&self, nth: usize) -> Option<(Which, Eui48, usize)>;
+        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress, usize)>;
         /// What the connection at `place` would send now.
         fn due(&self, place: u8) -> Option<DueSegment>;
         /// The segment `which` names, while it is still that one, and where
@@ -1536,7 +1536,7 @@ pub(crate) mod sealed {
         fn unlisten<const N: usize>(
             &mut self,
             id: ListenerId<B>,
-            station: impl Fn(Ipv4Address) -> Option<Eui48>,
+            station: impl Fn(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> Result<(), Told>;
@@ -1574,7 +1574,7 @@ pub(crate) mod sealed {
         fn abort<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
-            station: impl FnOnce(Ipv4Address) -> Option<Eui48>,
+            station: impl FnOnce(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> (End, Result<(), Told>);
@@ -1608,7 +1608,7 @@ pub(crate) mod sealed {
         ) -> Result<(), Told> {
             Ok(())
         }
-        fn answer(&self, _: usize) -> Option<(Which, Eui48, usize)> {
+        fn answer(&self, _: usize) -> Option<(Which, IndividualAddress, usize)> {
             None
         }
         fn due(&self, _: u8) -> Option<DueSegment> {
@@ -1667,7 +1667,7 @@ pub(crate) mod sealed {
             self.arrives(reached, pool, serials)
         }
 
-        fn answer(&self, nth: usize) -> Option<(Which, Eui48, usize)> {
+        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress, usize)> {
             let answers = self.answers.iter().map(|answer| {
                 (
                     Which::Answer(answer.serial),
@@ -1988,7 +1988,7 @@ pub(crate) mod sealed {
         fn unlisten<const N: usize>(
             &mut self,
             id: ListenerId<B>,
-            station: impl Fn(Ipv4Address) -> Option<Eui48>,
+            station: impl Fn(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> Result<(), Told> {
@@ -2144,7 +2144,7 @@ pub(crate) mod sealed {
         fn abort<const N: usize>(
             &mut self,
             id: ConnectionId<B>,
-            station: impl FnOnce(Ipv4Address) -> Option<Eui48>,
+            station: impl FnOnce(Ipv4Address) -> Option<IndividualAddress>,
             serials: &mut Serials,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> (End, Result<(), Told>) {

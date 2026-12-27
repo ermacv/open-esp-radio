@@ -221,14 +221,12 @@ impl Hardware {
 
     /// The station a frame reaches the client at: an individual Ethernet
     /// address.
-    fn station(&self) -> Option<Eui48> {
+    fn station(&self) -> Option<IndividualAddress> {
         let octets = self.octets.first_chunk::<{ Eui48::LEN }>()?;
         if self.kind != HardwareType::ETHERNET || usize::from(self.length) != Eui48::LEN {
             return None;
         }
-        IndividualAddress::for_interface(Eui48::new(*octets))
-            .ok()
-            .map(IndividualAddress::get)
+        IndividualAddress::for_interface(Eui48::new(*octets)).ok()
     }
 }
 
@@ -601,7 +599,10 @@ impl Reply<'_> {
         let Some(peer) = self.asked.hardware.station() else {
             return BROADCAST;
         };
-        let to = |destination| Way { destination, peer };
+        let to = |destination| Way {
+            destination,
+            peer: peer.get(),
+        };
         match self.answer {
             Answer::Nak => BROADCAST,
             Answer::Offer(_) | Answer::Ack(_) | Answer::Parameters
@@ -871,7 +872,7 @@ impl LeaseTable {
         &mut self,
         now: Instant,
         address: Ipv4Address,
-        from: Eui48,
+        from: IndividualAddress,
         serials: &mut Serials,
     ) -> Result<(), ServerEvent> {
         let answered = self.probes.iter().find(|probe| {
@@ -1329,8 +1330,8 @@ impl Serves for NoServer {}
 
 pub(crate) mod sealed {
     use super::{
-        Cast, Due, DueFrame, Eui48, Instant, Ipv4, LeaseTable, NoServer, Probe, ProbeStep, Reply,
-        Serial, Serials, Server, ServerEvent, ServerReply, Way,
+        Cast, Due, DueFrame, IndividualAddress, Instant, Ipv4, LeaseTable, NoServer, Probe,
+        ProbeStep, Reply, Serial, Serials, Server, ServerEvent, ServerReply, Way,
     };
     use oer_portable_values_wire::{Error, Writer};
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -1374,7 +1375,7 @@ pub(crate) mod sealed {
             &mut self,
             now: Instant,
             address: Ipv4Address,
-            from: Eui48,
+            from: IndividualAddress,
             serials: &mut Serials,
         ) -> Result<(), ServerEvent>;
         /// Take what time brings at `now`; `tell` hears what is told of it.
@@ -1470,7 +1471,7 @@ pub(crate) mod sealed {
             &mut self,
             now: Instant,
             address: Ipv4Address,
-            from: Eui48,
+            from: IndividualAddress,
             serials: &mut Serials,
         ) -> Result<(), ServerEvent> {
             self.0.heard(now, address, from, serials)
@@ -1539,7 +1540,7 @@ pub(crate) mod sealed {
             &mut self,
             _: Instant,
             _: Ipv4Address,
-            _: Eui48,
+            _: IndividualAddress,
             _: &mut Serials,
         ) -> Result<(), ServerEvent> {
             match *self {}
