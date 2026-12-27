@@ -103,7 +103,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`,
     /// offsets `0x56..0x90`, and complete `hal_mac_rx_set_policy`.
     /// All 31 fresh-read RMW edges remain separate and in blob order.
-    pub fn init_receive_policies(&mut self) {
+    pub(crate) fn init_receive_policies(&mut self) {
         let filters = &mut self.rx_filter;
         let bssids = &mut self.bssid_policy;
 

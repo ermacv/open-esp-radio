@@ -624,7 +624,7 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// before the port.
     fn writes(&mut self) -> Option<(&mut LinkWrites, WifiMacHal<'_, C::Mac>)> {
         let runs = self.parts.radio.runs()?;
-        Some((&mut self.parts.writes, runs.mac.access().wifi_mac_hal()))
+        Some((&mut self.parts.writes, runs.mac.open().wifi_mac_hal()))
     }
 }
 
@@ -856,7 +856,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let Some(runs) = self.parts.radio.runs() else {
             return StagedPlaces::EMPTY;
         };
-        let mac = runs.mac.access().wifi_mac_hal();
+        let mac = runs.mac.open().wifi_mac_hal();
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {

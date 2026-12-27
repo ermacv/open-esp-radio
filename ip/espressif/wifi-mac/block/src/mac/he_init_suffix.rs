@@ -170,7 +170,7 @@ impl<P: Placement> Mac<P> {
     /// vendor's two updates of the PHY's channel TX-offset word inside the
     /// `WIFI_MAC` block (`hal_set_tx_min_pwr(-11)` and bit 17) are the chip's, at the
     /// block's reset: one context writes that word.
-    pub fn init_he_suffix(&mut self) {
+    pub(crate) fn init_he_suffix(&mut self) {
         self.set_extended_range_single_user(AutoAckAllowErsu::Allowed);
         let init = &mut self.he_init_suffix;
 

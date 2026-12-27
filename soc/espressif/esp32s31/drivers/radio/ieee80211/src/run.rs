@@ -43,7 +43,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::{Sends, Silent};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenAccess, OpenMac};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::mac::MacBusy;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlacement};
 
@@ -138,25 +138,19 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
         }
     }
 
-    /// The MAC's registers, for the run's own operations: its keys,
-    /// agreements, rules and readings.
-    pub fn access(&mut self) -> &mut OpenAccess<M, Q> {
-        self.open.access()
-    }
-
-    /// The open MAC, lent: a transmit half works with its queues and its
-    /// registers.
+    /// The open MAC, lent for the run's own operations: its queues, its keys, its agreements, its rules
+    /// and its readings.
     pub fn open(&mut self) -> &mut OpenMac<M, Q> {
         &mut self.open
     }
 
-    /// [`Self::access`], to read.
-    pub const fn readings(&self) -> &OpenAccess<M, Q> {
-        self.open.readings()
+    /// [`Self::open`], to read.
+    pub const fn readings(&self) -> &OpenMac<M, Q> {
+        &self.open
     }
 
     /// End the run, from whatever state it is in, behind the end of its ring's service: the MAC is
-    /// halted after the walker's `edge` ([`HaltedMac::halt`]), its timers first, and goes to the
+    /// halted after the walker's `edge` ([`RadioAccess::halt`](oer_soc_espressif_esp32s31_hal::system::owner::RadioAccess::halt)), its timers first, and goes to the
     /// radio's domain, which resets its block.
     ///
     /// The line of the MAC's handler is closed already, before anything else of the stop: `_line`
@@ -169,7 +163,7 @@ impl<M: MacPlacement, Q> MacRun<M, Q> {
         counter: &K,
     ) -> HaltedMac<M> {
         let Self { open, state: _ } = self;
-        HaltedMac::halt(open, edge, counter)
+        open.halt(edge, counter)
     }
 }
 

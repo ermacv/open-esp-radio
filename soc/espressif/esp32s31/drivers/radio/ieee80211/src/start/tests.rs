@@ -81,8 +81,10 @@ fn preparing(
             access, mut walker, ..
         } = parts;
         let config = MacColdStartConfig {
-            station_address: MacAddress::new([2, 0, 0, 0, 0, 1]),
-            access_point_address: MacAddress::new([2, 0, 0, 0, 0, 2]),
+            addresses: oer_ip_espressif_wifi_mac_block::Addresses {
+                station: MacAddress::new([2, 0, 0, 0, 0, 1]),
+                access_point: MacAddress::new([2, 0, 0, 0, 0, 2]),
+            },
             slow_clock: SLOW_CLOCK,
         };
         let mut sources = Sources;

@@ -4,8 +4,10 @@
 //! | State | What its block is | What it becomes |
 //! |---|---|---|
 //! | [`Unreset`] | not reset since it was clocked | [`AtReset`], by its first reset |
-//! | [`AtReset`] | at its reset | [`Prepared`], its walker off |
-//! | [`Prepared`] | its walker off, asked to start or configured | [`Open`]; given up, [`Halted`] |
+//! | [`AtReset`] | at its reset | [`Starting`], its walker off |
+//! | [`Starting`] | asked to start | [`Ready`], by a look at its answer; given up, [`Halted`] |
+//! | [`Ready`] | ready, not configured | [`Prepared`], by its configuration |
+//! | [`Prepared`] | configured, its walker off, its core held | [`Open`]; given up, [`Halted`] |
 //! | [`Open`] | its core open | [`Halted`], by its halt |
 //! | [`Halted`] | nothing of it runs | [`AtReset`], by its block's reset |
 //!
@@ -22,10 +24,11 @@ use core::{
 use oer_portable_machine_mmio::{Placement, ResetBy, ResetLine};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, hold};
 
+use crate::mac::ColdStart;
 use crate::receive::{ReceiveWalker, WalkerEdge};
-use crate::registers::resets;
+use crate::registers::{dictionaries::Interface, resets};
 use crate::transmit::{Sends, Silent};
-use crate::{MAC_STOP_HOLD, Mac, TxPowerTable};
+use crate::{ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacAddress, TxPowerTable};
 
 /// A MAC whose block was not reset since its clocks came on, or whose clocks are off.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -36,15 +39,15 @@ pub struct Unreset<P: Placement>(Mac<P>);
 /// What the pulse leaves: no queue has a chain, no key entry is valid, no receive agreement stands,
 /// the core's gates are closed. What it leaves switched on: the receive walker's enable, with BASE at
 /// a value of no storage's (`HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223`); so what makes the
-/// block's next use safe clears it first, the ring's release and [`Self::prepared`].
+/// block's next use safe clears it first, the ring's release and [`Self::start`].
 ///
 /// It is the proof of the reset, by a borrow, and it serves one preparation:
 ///
 /// ```compile_fail,E0382
-/// use oer_ip_espressif_wifi_mac_block::{AtReset, Prepared, receive::ReceiveWalker};
+/// use oer_ip_espressif_wifi_mac_block::{AtReset, Starting, receive::ReceiveWalker};
 /// use oer_portable_machine_mmio::Placement;
-/// fn twice<P: Placement>(mac: AtReset<P>, walker: &mut ReceiveWalker<P>) -> [Prepared<P>; 2] {
-///     [mac.prepared(walker), mac.prepared(walker)]
+/// fn twice<P: Placement>(mac: AtReset<P>, walker: &mut ReceiveWalker<P>) -> [Starting<P>; 2] {
+///     [mac.start(walker), mac.start(walker)]
 /// }
 /// ```
 ///
@@ -60,9 +63,63 @@ pub struct Unreset<P: Placement>(Mac<P>);
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AtReset<P: Placement>(Mac<P>);
 
-/// A MAC on its way from its reset to its opening: its walker is off, and its core was not opened.
+/// A MAC that was asked to start: its walker is off, and its core closed.
+///
+/// Nothing of it is configured before it answered:
+///
+/// ```compile_fail,E0599
+/// use oer_ip_espressif_wifi_mac_block::{Addresses, Beside, Prepared, Starting, receive::ReceiveWalker};
+/// use oer_portable_machine_mmio::Placement;
+/// fn unanswered<P: Placement, B: Beside>(
+///     mac: Starting<P>, walker: &mut ReceiveWalker<P>, beside: &mut B, addresses: Addresses,
+/// ) -> Prepared<P> {
+///     mac.configure(walker, beside, addresses)
+/// }
+/// ```
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
+pub struct Starting<P: Placement>(Mac<P>);
+
+/// A MAC ready to be configured, its walker off and its core closed.
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
+pub struct Ready<P: Placement>(Mac<P>);
+
+/// A MAC that is configured, its walker off and its core held: nothing of it runs.
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
 pub struct Prepared<P: Placement>(Mac<P>);
+
+/// What a MAC that was asked to start answers to one look.
+#[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
+pub enum Look<P: Placement> {
+    /// It is ready to be configured.
+    Ready(Ready<P>),
+    /// Not yet: it is looked at again, or given up.
+    Pending(Starting<P>),
+}
+
+/// The receive addresses that a configuration publishes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Addresses {
+    /// The station's.
+    pub station: MacAddress,
+    /// The access point's.
+    pub access_point: MacAddress,
+}
+
+/// What a configuration asks of what lies beside the MAC, each answered where it stands in the
+/// vendor's order: two answers of the platform, and two writes of other blocks' words, which this
+/// unit does not name.
+pub trait Beside {
+    /// The slot of the MAC's delay, by a random number: the vendor has it of its system's `_random`,
+    /// in the on-chip branch of `hal_he_set_mac_delay`.
+    fn delay(&mut self) -> DelaySlot;
+    /// The baseband takes no low rate: `phy_disable_low_rate`, which `hal_mac_disable_low_rate`
+    /// calls.
+    fn low_rate_off(&mut self);
+    /// The MAC's timer follows the slow clock: `hal_timer_update_by_rtc`.
+    fn follow_slow_clock(&mut self);
+    /// The coexistence's priorities.
+    fn priorities(&mut self) -> ColdPriorities;
+}
 
 /// A MAC whose core is open: what a receive ring is published over.
 ///
@@ -82,7 +139,7 @@ pub struct Open<P: Placement, Q = Sends>(Mac<P>, PhantomData<Q>);
 ///
 /// - of a run, by [`Open::halt`]: its interrupt banks were closed and its stop request was made after
 ///   the walker's edge and held;
-/// - of a start that did not end in a run, by [`Prepared::give_up`]: since its last reset its core was
+/// - of a start that did not end in a run, by [`Starting::give_up`] or [`Prepared::give_up`]: since its last reset its core was
 ///   never opened, its walker was switched off before it was asked anything, and no ring was
 ///   published. So there is nothing to stop, and the reset ends its request.
 #[must_use = "a halted MAC's block is reset"]
@@ -111,18 +168,127 @@ impl<P: Placement> Unreset<P> {
 }
 
 impl<P: Placement> AtReset<P> {
-    /// The MAC to be prepared, `walker` its receive walker, whose enable is cleared and ordered: the
-    /// block's reset sets it, with BASE at a value of no storage's
+    /// The MAC asked to start, `walker` its receive walker, whose enable is cleared and ordered
+    /// first: the block's reset sets it, with BASE at a value of no storage's
     /// (`HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`), and nothing of the MAC is asked before the
-    /// walker is off.
-    pub fn prepared(self, walker: &mut ReceiveWalker<P>) -> Prepared<P> {
+    /// walker is off. The vendor clears it right after the reset and again in `mac_txrx_init`'s
+    /// suffix, and so does [`Ready::configure`] again.
+    pub fn start(self, walker: &mut ReceiveWalker<P>) -> Starting<P> {
+        let Self(mut mac) = self;
         walker.edge();
-        Prepared(self.0)
+        mac.request_cold_start();
+        Starting(mac)
     }
 
     /// The MAC let go as its reset left it, to be reset first when its clocks come on again.
     pub fn at_rest(self) -> Unreset<P> {
         Unreset(self.0)
+    }
+}
+
+impl<P: Placement> Starting<P> {
+    /// The ready edge, looked at once. How often and how long is its caller's.
+    ///
+    /// SOURCE(esp32s31): complete pinned `libpp[hal_mac.o]::hal_init`, offsets `0x00..0x3a`; the
+    /// vendor waits forever for the edge. Its interrupt cleanup after it (mask and clear every MAC
+    /// event) is the run's, which clears both banks as it opens them.
+    pub fn look(self) -> Look<P> {
+        let Self(mac) = self;
+        match mac.cold_start() {
+            ColdStart::Ready => Look::Ready(Ready(mac)),
+            ColdStart::Pending => Look::Pending(Self(mac)),
+        }
+    }
+
+    /// Give it up: nothing is written, since nothing of it runs ([`Halted`]).
+    pub fn give_up(self) -> Halted<P> {
+        Halted(self.0)
+    }
+}
+
+impl<P: Placement> Ready<P> {
+    /// The role-neutral configuration of the MAC, one stretch without a wait: `walker` is its
+    /// receive walker, lent for its enable and its control word, and `beside` what of it is not the
+    /// MAC's.
+    ///
+    /// The order is the vendor's: the complete pinned `libpp.a[hal_mac.o]::hal_init`,
+    /// `mac_txrx_init` and `mac_last_rxbuf_init`. It stops before a descriptor base is published,
+    /// which is the ring's cold publication's, and leaves the core held: its opening is
+    /// [`Prepared::open`]'s. The interrupt banks stay closed until the run opens them.
+    pub fn configure(
+        self,
+        walker: &mut ReceiveWalker<P>,
+        beside: &mut impl Beside,
+        addresses: Addresses,
+    ) -> Prepared<P> {
+        let Self(mut mac) = self;
+        // The handshake is complete, but no receive addresses or ring exist yet.
+        // Keep the core held throughout configuration and the first BASE write.
+        mac.hold();
+
+        // Direct prefix, all three exact on-chip HE callback paths, then suffix.
+        mac.init_txrx_prefix();
+        mac.init_txrx_callbacks(beside.delay());
+        mac.init_txrx_suffix();
+        walker.clear_enable();
+
+        // Complete four-queue direct/leaf transaction from `hal_init`.
+        mac.init_receive_policies();
+
+        // `mac_rxbuf_init`'s prefix is the receive ring's cold publication's,
+        // before its one BASE (`RxRing::publish_cold`).
+
+        mac.init_he_prefix();
+        // The vendor's `hal_init_tx_pwr` stands here, and again behind its tuned channel. The powers
+        // are a channel's, so ours are written once, behind the first one and before the core opens
+        // ([`Prepared::open`]); until then nothing of the MAC answers. The vendor's
+        // dbg_read_tx_power follows (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY,
+        // their answers dropped. Its ROM reasserts fields of the PHY's that our PHY's initialization
+        // owns; ours would compute and drop, so it is not made.
+        mac.init_he_suffix();
+
+        // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
+        mac.init_last_rx_buffer();
+
+        beside.low_rate_off();
+        // REDUNDANT: the baseband's hang time again: the three callbacks above
+        // wrote this value, and nothing between changes it. SOURCE(esp32s31): the pinned
+        // `libpp.a`, whose `hal_mac_disable_low_rate` ends in
+        // `hal_he_set_bbrxhung_time(0)`; the pair `mac-start`. Not known: an
+        // effect of the write beyond its value. So it stays.
+        mac.set_bb_rx_hang_time();
+
+        // `hal_crypto_init`: even unencrypted promiscuous frames traverse the
+        // common RX crypto bypass block.
+        mac.initialize_crypto_bypass();
+
+        // Complete `hal_attenna_init`: 34 RMW edges, including both reverse
+        // traversals of the eight queue/vector-bank words.
+        mac.init_antenna();
+
+        // Complete direct hal_init tail before its first COEX operation.
+        mac.init_tail();
+        walker.enable_hw_beacon_reload();
+        beside.follow_slow_clock();
+
+        // Complete seventeen-edge COEX/PTI tail.
+        mac.init_priorities(beside.priorities());
+
+        // The IRQ suffix of `hal_enable_mac`, the bank's enable, is the run's
+        // (`Mac::open_interrupts`); the core-enable edge is the opening's.
+
+        // Complete `wifi_set_rx_policy(0)`, which the vendor calls after
+        // `hal_init` and before it enables the walker: both interface addresses,
+        // each made valid by its publication, then both contexts closed. With both
+        // contexts open and no rule set, the MAC took each frame to either address
+        // as its own and acknowledged none
+        // (`HW_WIFIMAC_ADDRESS_WITHOUT_A_RULE_20261224`); with both closed it took
+        // none. The owner of an interface's rule makes its address valid again.
+        mac.publish_address(Interface::Station, addresses.station);
+        mac.publish_address(Interface::AccessPoint, addresses.access_point);
+        mac.disable_receive_policies();
+
+        Prepared(mac)
     }
 }
 
@@ -230,9 +396,16 @@ macro_rules! lends {
 lends! {
     Unreset, |mac| Self(mac);
     AtReset, |mac| Self(mac);
-    Prepared, |mac| Self(mac);
     Open<Q>, |mac| Self(mac, PhantomData);
     Halted, |mac| Self(mac);
+}
+
+#[cfg(test)]
+impl<P: Placement> Prepared<P> {
+    /// `mac` taken as prepared, for a run over a journal: nothing is written for it.
+    const fn of_modelled(mac: Mac<P>) -> Self {
+        Self(mac)
+    }
 }
 
 impl<P: Placement> Open<P> {

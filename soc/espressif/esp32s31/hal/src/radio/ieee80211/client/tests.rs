@@ -1,7 +1,7 @@
 //! Wi-Fi's level over a journal: its order up and down, its end on every way
 //! out, and a second life as the first.
 
-use super::{HaltedMac, LendsRadio as _, OpenMac, WifiOff, WifiOn};
+use super::{LendsRadio as _, OpenMac, WifiOff, WifiOn};
 use crate::radio::ieee80211::registers::journal::{MacParts, wifi_off, with_mac_parts, words};
 use crate::radio::phy::frequency::PhyChannelWidth;
 use crate::radio::phy::registers::journal::{
@@ -278,7 +278,7 @@ fn a_stop_s_reset_ends_with_the_keys_erased() {
             ..
         } = parts;
         let edge = WalkerEdge::of_modelled_ring(&mut walker);
-        let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log);
+        let halted = OpenMac::for_journal(access).halt(edge, log);
         let from = writes(log).len();
         let _mac = WifiOn::for_journal(&mut radio).reset_halted(halted, WIDTH);
         let made = writes(log).split_off(from);

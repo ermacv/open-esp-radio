@@ -395,7 +395,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_crypto.o]::hal_crypto_init`: five stores of whole words.
-    pub fn initialize_crypto_bypass(&mut self) {
+    pub(crate) fn initialize_crypto_bypass(&mut self) {
         let control = &mut self.crypto_control;
         for (interface, bits_16_17) in [
             (MacCryptoInterface::Station, U32::constant::<1>()),

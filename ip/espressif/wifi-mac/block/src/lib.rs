@@ -29,10 +29,12 @@ pub mod receive;
 mod state;
 pub mod transmit;
 
-pub use state::{AtReset, Halted, Open, Prepared, Unreset};
+pub use state::{
+    Addresses, AtReset, Beside, Halted, Look, Open, Prepared, Ready, Starting, Unreset,
+};
 
 pub use mac::{
-    ColdPriorities, ColdStart, DecodeErrorStatistics, DelaySlot, HangStatistics, MAC_STOP_HOLD,
+    ColdPriorities, DecodeErrorStatistics, DelaySlot, HangStatistics, MAC_STOP_HOLD,
     MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER_DBM, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW, Mac,
     MacAckSnr, MacAddress, MacAifsn, MacAssociationId, MacBackoff, MacBeamformingReportRate,
     MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacDsssPreamble, MacHeApepLength,

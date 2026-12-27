@@ -6,7 +6,7 @@ use oer_hil_services_radio_pair as service;
 use oer_ip_espressif_wifi_mac_block::receive::Standing;
 use oer_ip_espressif_wifi_mac_receive_order::Pointer;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::ieee80211::{client::OpenAccess, registers::Chip},
+    radio::ieee80211::{client::OpenMac, registers::Chip},
     radio::phy::power_words::RadioPowerWords,
 };
 use service::{Item, PAGE_READINGS, Reading, Refusal, SnapshotPage, Value};
@@ -236,7 +236,7 @@ pub(crate) fn push<const N: usize>(
 /// The receive path's counters now: the MAC's, as the hardware holds them,
 /// and the ring's walker and descriptors.
 pub(crate) fn counters<Q>(
-    access: &OpenAccess<Chip, Q>,
+    access: &OpenMac<Chip, Q>,
     ring: Option<service::RingState>,
 ) -> service::Counters {
     let statistics = access.receive_statistics_snapshot();

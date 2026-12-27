@@ -516,6 +516,7 @@ pub(crate) fn analog_bus_mut<A: SharedPhyAccess + ?Sized>(
 ///     drop((first, second));
 /// }
 /// ```
+#[must_use = "the MAC goes home to Wi-Fi's level"]
 pub struct RadioAccess<M: MacPlacement = Chip, S = Open<<M as MacPlacement>::Mac>> {
     pub(crate) registers: WifiRadioRegisters<M, S>,
 }

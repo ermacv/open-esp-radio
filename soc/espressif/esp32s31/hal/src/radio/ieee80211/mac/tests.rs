@@ -14,7 +14,7 @@ use oer_ip_espressif_wifi_mac_block::{
 use oer_portable_machine_mmio::{Fence, ResetLine};
 
 use super::WifiMacHal;
-use crate::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
+use crate::radio::ieee80211::client::{OpenMac, WifiOn};
 use crate::radio::ieee80211::registers::channel::model::{BusyFor, MacActivityModel};
 use crate::radio::ieee80211::registers::journal::{MacParts, with_mac, with_mac_parts};
 use crate::radio::phy::frequency::PhyChannelWidth;
@@ -144,7 +144,7 @@ fn a_halted_mac_s_block_is_reset_after_the_edge_and_the_request() {
                     } = parts;
                     let edge = WalkerEdge::of_modelled_ring(&mut walker);
                     let before = log.time().now();
-                    let halted = HaltedMac::halt(OpenMac::for_journal(access), edge, log);
+                    let halted = OpenMac::for_journal(access).halt(edge, log);
                     assert!(
                         log.time().now() - before >= MAC_STOP_HOLD.micros(),
                         "the request is held"

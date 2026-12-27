@@ -1,18 +1,16 @@
-//! Finite cold preparation of the ESP32-S31 Wi-Fi MAC.
-//!
-//! The register sequence is recovered from `libpp.a[hal_mac.o]::hal_init`,
-//! `mac_txrx_init`, `mac_rxbuf_init`, and `mac_last_rxbuf_init`. It deliberately
-//! stops before publishing an RX descriptor base: ownership of the DMA ring
-//! remains with the receive ring, whose cold publication takes the open MAC.
-//! The MAC core stays held until the prepared MAC is opened; RX stays stopped
-//! until the walker is live.
+//! The cold preparation of the ESP32-S31's Wi-Fi MAC: the MAC's own, which its unit has
+//! ([`AtReset::start`], [`Starting::look`], [`Ready::configure`]), with what this chip answers where
+//! it asks beside the MAC.
 
 mod cold;
 
-use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, ResetMac, StartingMac};
-use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
-use crate::types::{MacInterface, PhyLowRate, SlowClockPeriod};
-use oer_ip_espressif_wifi_mac_block::{ColdStart, DelaySlot, MacAddress};
+use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
+use crate::radio::ieee80211::registers::{MacPlacement, WifiRadioRegisters, WifiRxDmaRegisters};
+use crate::system::owner::RadioAccess;
+use crate::types::{PhyLowRate, SlowClockPeriod};
+use oer_ip_espressif_wifi_mac_block::{
+    Addresses, AtReset, Beside, ColdPriorities, DelaySlot, Look, Ready, Starting,
+};
 
 pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};
 
@@ -28,8 +26,7 @@ pub trait MacDelayEntropy {
 /// Inputs for the role-neutral Wi-Fi MAC cold transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacColdStartConfig {
-    pub station_address: MacAddress,
-    pub access_point_address: MacAddress,
+    pub addresses: Addresses,
     /// The slow clock's period, by its rate as this start measured it.
     pub slow_clock: SlowClockPeriod,
 }
@@ -48,135 +45,73 @@ pub enum Started<M: MacPlacement> {
     Pending(StartingMac<M>),
 }
 
-impl<M: MacPlacement> ResetMac<M> {
-    /// The first part of the one cold preparation of this reset: the MAC is asked to start.
-    /// `walker` is the receive walker's registers, lent for its enable.
-    ///
-    /// The walker's enable is cleared first: the block's reset sets it, with
-    /// BASE at a value of no storage's
-    /// (`HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116`), and nothing of the MAC
-    /// is asked before the walker is off. The vendor clears it right after the
-    /// reset and again in `mac_txrx_init`'s suffix, and so does [`ReadyMac::configure`] again.
+impl<M: MacPlacement> RadioAccess<M, AtReset<M::Mac>> {
+    /// The first part of the one cold preparation of this reset: the MAC is asked to start
+    /// ([`AtReset::start`]). `walker` is the receive walker's registers, lent for its enable.
     ///
     /// The vendor's `wifi_reset_mac()` after `wifi_clock_enable()` is Wi-Fi's level's: this MAC is
     /// at its reset.
     pub fn begin_cold_start(self, walker: &mut WifiRxDmaRegisters<M>) -> StartingMac<M> {
-        let mut access = self.access.bring(|mac| mac.prepared(walker));
-        access.registers.mac.request_cold_start();
-        StartingMac { access }
+        self.bring(|mac| mac.start(walker))
     }
 }
 
-impl<M: MacPlacement> StartingMac<M> {
-    /// The second part: the ready edge, looked at once. How often and how long is its caller's.
-    ///
-    /// SOURCE: complete pinned `libpp[hal_mac.o]::hal_init`, offsets `0x00..0x3a`; the vendor waits
-    /// forever for the edge. Its interrupt cleanup after it (mask and clear every MAC event) is
-    /// the run's, which clears both banks as it opens them.
+impl<M: MacPlacement> RadioAccess<M, Starting<M::Mac>> {
+    /// The second part: the ready edge, looked at once ([`Starting::look`]). How often and how long
+    /// is its caller's.
     pub fn look(self) -> Started<M> {
-        let Self { access } = self;
-        match access.registers.mac.cold_start() {
-            ColdStart::Ready => Started::Ready(ReadyMac { access }),
-            ColdStart::Pending => Started::Pending(Self { access }),
+        let (mac, beside) = self.registers.part();
+        match mac.look() {
+            Look::Ready(ready) => Started::Ready(RadioAccess::from_clocked(beside.with(ready))),
+            Look::Pending(starting) => {
+                Started::Pending(RadioAccess::from_clocked(beside.with(starting)))
+            }
         }
     }
 }
 
-impl<M: MacPlacement> ReadyMac<M> {
-    /// The last part: the role-neutral configuration of the MAC, one stretch without a wait.
-    /// `platform` answers what the platform gives, `walker` is the receive walker's
-    /// registers, lent for its enable and its `RX_CONTROL` edges.
-    ///
-    /// The ordered MAC writes come from the complete pinned `libpp.a` bodies
-    /// named in this module's documentation. The preparation owns no descriptor
-    /// storage and leaves the common MAC gates closed: the core's opening is the
-    /// next state's, the ring's publication its owner's. The MAC's interrupt
-    /// bank is its own owner's, which keeps it masked until the ring's keeper
-    /// runs.
+/// What the MAC's configuration asks of what lies beside it, of this chip: the platform's answers,
+/// and Wi-Fi's words of the baseband and of the MAC's timers.
+struct Around<'c, M: MacPlacement, S> {
+    beside: &'c mut WifiRadioRegisters<M, ()>,
+    platform: &'c mut S,
+    slow_clock: SlowClockPeriod,
+}
+
+impl<M: MacPlacement, S: MacColdSources> Beside for Around<'_, M, S> {
+    fn delay(&mut self) -> DelaySlot {
+        DelaySlot::from_random(self.platform.mac_delay_random())
+    }
+    fn low_rate_off(&mut self) {
+        self.beside.configure_phy_low_rate(PhyLowRate::Disabled);
+    }
+    fn follow_slow_clock(&mut self) {
+        self.beside
+            .start_timer_update_by_slow_clock(self.slow_clock);
+    }
+    fn priorities(&mut self) -> ColdPriorities {
+        query_cold_priorities(self.platform)
+    }
+}
+
+impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
+    /// The last part: the role-neutral configuration of the MAC, one stretch without a wait
+    /// ([`Ready::configure`], whose order it is). `platform` answers what the platform gives,
+    /// `walker` is the receive walker's registers.
     pub fn configure<S: MacColdSources>(
         self,
         walker: &mut WifiRxDmaRegisters<M>,
         platform: &mut S,
         config: MacColdStartConfig,
     ) -> PreparedMac<M> {
-        let Self { mut access } = self;
-        let registers = &mut access.registers;
-        // The handshake is complete, but no receive addresses or ring exist yet.
-        // Keep the core held throughout configuration and the first BASE write.
-        registers.mac.hold();
-
-        // Direct prefix, all three exact on-chip HE callback paths, then suffix.
-        registers.mac.init_txrx_prefix();
-        let delay_slot = DelaySlot::from_random(platform.mac_delay_random());
-        registers.mac.init_txrx_callbacks(delay_slot);
-        registers.mac.init_txrx_suffix();
-        walker.clear_enable(&mut registers.mac);
-
-        // Complete four-queue direct/leaf transaction from `hal_init`.
-        registers.mac.init_receive_policies();
-
-        // `mac_rxbuf_init`'s prefix is the receive ring's cold publication's,
-        // before its one BASE (`RxRing::publish_cold`).
-
-        registers.mac.init_he_prefix();
-        // The vendor's `hal_init_tx_pwr` stands here, and again behind its tuned channel. The powers
-        // are a channel's, so ours are written once, behind the first one and before the core opens
-        // ([`PreparedMac::open`]); until then nothing of the MAC answers. The vendor's
-        // dbg_read_tx_power follows (`BLOB_LIBPP_DBG_READ_TX_POWER`): 25 more queries of the PHY,
-        // their answers dropped. Its ROM reasserts fields of the PHY's that our PHY's initialization
-        // owns; ours would compute and drop, so it is not made.
-        registers.mac.init_he_suffix();
-
-        // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs.
-        registers.mac.init_last_rx_buffer();
-
-        // `phy_disable_low_rate`, invoked by `hal_mac_disable_low_rate`.
-        registers.configure_phy_low_rate(PhyLowRate::Disabled);
-        // REDUNDANT: the baseband's hang time again: the three callbacks above
-        // wrote this value, and nothing between changes it. SOURCE: the pinned
-        // `libpp.a`, whose `hal_mac_disable_low_rate` ends in
-        // `hal_he_set_bbrxhung_time(0)`; the pair `mac-start`. Not known: an
-        // effect of the write beyond its value. So it stays.
-        registers.mac.set_bb_rx_hang_time();
-
-        // `hal_crypto_init`: even unencrypted promiscuous frames traverse the
-        // common RX crypto bypass block.
-        registers.mac.initialize_crypto_bypass();
-
-        // Complete `hal_attenna_init`: 34 RMW edges, including both reverse
-        // traversals of the eight queue/vector-bank words.
-        registers.mac.init_antenna();
-
-        // Complete direct hal_init tail before its first COEX operation.
-        registers.mac.init_tail();
-        walker.enable_hw_beacon_reload(&mut registers.mac);
-        registers.start_timer_update_by_slow_clock(config.slow_clock);
-
-        // Complete seventeen-edge COEX/PTI tail. Query values in the blob's exact
-        // callback order before the finite program.
-        registers
-            .mac
-            .init_priorities(query_cold_priorities(platform));
-
-        // The IRQ suffix of `hal_enable_mac`, the bank's enable, is the run's
-        // (`OpenMac::open_interrupts`); the core-enable edge is the opening's.
-
-        // Complete `wifi_set_rx_policy(0)`, which the vendor calls after
-        // `hal_init` and before it enables the walker: both interface addresses,
-        // each made valid by its publication, then both contexts closed. With both
-        // contexts open and no rule set, the MAC took each frame to either address
-        // as its own and acknowledged none
-        // (`HW_WIFIMAC_ADDRESS_WITHOUT_A_RULE_20261224`); with both closed it took
-        // none. The owner of an interface's rule makes its address valid again.
-        registers
-            .mac
-            .publish_address(MacInterface::Station, config.station_address);
-        registers
-            .mac
-            .publish_address(MacInterface::AccessPoint, config.access_point_address);
-        registers.mac.disable_receive_policies();
-
-        PreparedMac { access }
+        let (mac, mut beside) = self.registers.part();
+        let mut around = Around {
+            beside: &mut beside,
+            platform,
+            slow_clock: config.slow_clock,
+        };
+        let mac = mac.configure(walker, &mut around, config.addresses);
+        RadioAccess::from_clocked(beside.with(mac))
     }
 }
 

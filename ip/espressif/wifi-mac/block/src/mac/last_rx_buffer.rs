@@ -29,7 +29,7 @@ impl<P: Placement> Mac<P> {
     /// to four is a whole one (`0x0000ffff` three times, then `0xffffffff`
     /// twice), the model's step of that entry; entry five's is the described
     /// field of twelve bits, stored from zero.
-    pub fn init_last_rx_buffer(&mut self) {
+    pub(crate) fn init_last_rx_buffer(&mut self) {
         let table = &mut self.last_rx_buffer;
         entry(table, Index::constant::<0>(), 0x0002_3006, 0x0000_0608);
         table.initialize_mac_last_rx_buffer_entries_entry_parameter_b0();

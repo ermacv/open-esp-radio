@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::transmit::Silent;
 use oer_ip_espressif_wifi_mac_block::{TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair};
 use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, OpenMac, WifiOn};
+use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, WifiOn};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::channel::model::{
     BusyFor, MacActivityModel,
 };
@@ -70,7 +70,7 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<Access> {
 }
 
 /// A run up over the parts, which sends nothing, its walker taken as started.
-fn up(access: OpenAccess<Placement<'_>>) -> TestRun<'_> {
+fn up(access: OpenMac<Placement<'_>>) -> TestRun<'_> {
     MacRun::start(
         OpenMac::for_journal(access).without_transmit(),
         &WalkerEnabled::of_modelled_ring(),
@@ -105,7 +105,7 @@ fn a_stop_closes_the_banks_behind_the_edge_and_resets_the_block_last() {
         let mut halted = None;
         let halt = writes_of(log, || {
             let edge = edge.take().expect("the edge was made");
-            halted = Some(HaltedMac::halt(mac, edge, log));
+            halted = Some(mac.halt(edge, log));
         });
         // The halt makes the three itself, first of all: they are not made twice.
         let (stops, rest) = halt.split_at(timers.len());
@@ -180,7 +180,7 @@ fn powers() -> TxPowerTable {
 }
 
 /// A run whose MAC is quiet.
-fn quiet<'l>(log: &Log, access: OpenAccess<Placement<'l>>) -> TestRun<'l> {
+fn quiet<'l>(log: &Log, access: OpenMac<Placement<'l>>) -> TestRun<'l> {
     let mut run = up(access);
     let Run::Up(up) = run.now() else {
         panic!("the MAC runs")

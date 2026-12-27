@@ -11,7 +11,6 @@ use oer_portable_memory_dma::{DmaRef, DmaWindow};
 use oer_portable_values_bounded::bits::U32;
 
 use super::walker::ReceiveWalker;
-use crate::Prepared;
 use crate::registers::layouts::WifiRxDmaDescriptor;
 use crate::registers::{rx_control::WalkerEnable, rx_descriptor_base, rx_last_descriptor};
 
@@ -151,19 +150,18 @@ impl<P: Placement> ReceiveWalker<P> {
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::hal_init`, offsets
     /// `0xcc..0x12a`.
-    pub fn enable_hw_beacon_reload(&mut self, _mac: &mut Prepared<P>) {
+    pub(crate) fn enable_hw_beacon_reload(&mut self) {
         self.0.modify_rx_control(|w| {
             w.set_rxbuf_reload_use_hw_beacon_enable();
         });
     }
 
-    /// Clear the walker's enable again, without ordering it, over a MAC that is being prepared: the
-    /// last direct edge of
+    /// Clear the walker's enable again, without ordering it: the last direct edge of
     /// `mac_txrx_init`.
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac.o]::mac_txrx_init`, offsets
     /// `0xee..0x16e`.
-    pub fn clear_enable(&mut self, _mac: &mut Prepared<P>) {
+    pub(crate) fn clear_enable(&mut self) {
         self.clear_mac_rx_walker_enable();
     }
 
