@@ -1,5 +1,7 @@
 use super::peer::{AccessPoint, Curve, Draws, Eager, credential};
 use super::*;
+
+const POLICY: StaSaePolicy = crate::policy::tests::VALUES.sae;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use std::vec::Vec;
 
@@ -49,7 +51,7 @@ impl Station {
     /// Its frame, handed out at `now`.
     fn sent(&mut self, now: Instant) -> StaSaeTransmission {
         assert!(self.exchange.owes_frame());
-        let sent = self.exchange.transmission(now).unwrap().unwrap();
+        let sent = self.exchange.transmission(now, &POLICY).unwrap().unwrap();
         assert!(!self.exchange.owes_frame());
         sent
     }
@@ -136,7 +138,12 @@ fn a_full_exchange_yields_the_access_point_pmk() {
 fn over(station: &mut Station) {
     assert_eq!(station.exchange.computing(), None);
     assert!(!station.exchange.owes_frame());
-    assert!(station.exchange.transmission(Instant::EPOCH).is_none());
+    assert!(
+        station
+            .exchange
+            .transmission(Instant::EPOCH, &POLICY)
+            .is_none()
+    );
     assert!(station.exchange.operation().is_none());
     assert_eq!(station.exchange.next_deadline(), None);
     assert!(matches!(station.exchange.phase, Phase::Over));
@@ -176,7 +183,7 @@ fn the_timer_is_four_seconds_for_a_commit_then_two_for_a_confirm() {
     let _going = station.compute();
     assert_eq!(station.exchange.next_deadline(), None, "ours is to go");
     let sent = station.sent(now);
-    let deadline = now.checked_add(STA_SAE_COMMIT_TIMEOUT).unwrap();
+    let deadline = now.checked_add(POLICY.commit).unwrap();
     assert_eq!(station.exchange.next_deadline(), Some(deadline));
     let last = deadline.checked_sub(Duration::from_micros(1)).unwrap();
     assert!(matches!(
@@ -195,7 +202,7 @@ fn the_timer_is_four_seconds_for_a_commit_then_two_for_a_confirm() {
     assert!(matches!(station.compute(), StaSaeEvent::Going));
     assert_eq!(station.exchange.next_deadline(), None);
     let _confirm = station.sent(late);
-    let deadline = late.checked_add(STA_SAE_CONFIRM_TIMEOUT).unwrap();
+    let deadline = late.checked_add(POLICY.confirm).unwrap();
     assert_eq!(station.exchange.next_deadline(), Some(deadline));
     assert!(matches!(
         station
@@ -208,8 +215,6 @@ fn the_timer_is_four_seconds_for_a_commit_then_two_for_a_confirm() {
         StaSaeEvent::Failed(StaSaeFailure::Timeout)
     ));
     over(&mut station);
-    assert_eq!(STA_SAE_COMMIT_TIMEOUT, Duration::from_secs(4));
-    assert_eq!(STA_SAE_CONFIRM_TIMEOUT, Duration::from_secs(2));
 }
 
 #[test]
@@ -375,7 +380,7 @@ fn deadline_overflow_refuses_before_issuing_a_frame() {
     assert_eq!(
         station
             .exchange
-            .transmission(Instant::from_micros(u64::MAX)),
+            .transmission(Instant::from_micros(u64::MAX), &POLICY),
         Some(Err(StaSaeFailure::DeadlineOverflow))
     );
     over(&mut station);
@@ -392,7 +397,7 @@ fn confirmation_deadline_overflow_keeps_no_live_exchange() {
     let _going = station.hear(&theirs, late);
     assert!(matches!(station.compute(), StaSaeEvent::Going));
     assert_eq!(
-        station.exchange.transmission(late),
+        station.exchange.transmission(late, &POLICY),
         Some(Err(StaSaeFailure::DeadlineOverflow))
     );
     over(&mut station);

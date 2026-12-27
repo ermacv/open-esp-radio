@@ -114,7 +114,6 @@ mod tests {
         sa_query: SaQueryNumbers {
             retry: Duration::from_millis(1),
             timeout: Duration::from_millis(2),
-            requests: core::num::NonZeroU8::MIN,
         },
     };
 

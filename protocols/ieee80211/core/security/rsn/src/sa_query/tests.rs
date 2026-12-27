@@ -4,7 +4,6 @@ use super::*;
 const NUMBERS: SaQueryNumbers = SaQueryNumbers {
     retry: Duration::from_millis(200),
     timeout: Duration::from_millis(1_024),
-    requests: NonZeroU8::new(10).unwrap(),
 };
 
 fn transaction(octets: [u8; 2]) -> SaQueryTransaction {
@@ -81,23 +80,29 @@ fn a_delay_moves_both_times_and_nothing_else() {
     assert_eq!(later.matches(transaction([100, 0])), SaQueryMatch::Answered);
 }
 
-/// With a longer timeout the retry after the last Request ends it.
+/// However many Requests go, the time alone ends it, and each may still be answered.
 #[test]
-fn the_retry_after_the_last_request_ends_the_procedure() {
+fn a_longer_time_has_more_requests_and_no_other_end() {
     let numbers = SaQueryNumbers {
         timeout: Duration::from_secs(60),
-        requests: NonZeroU8::new(3).unwrap(),
         ..NUMBERS
     };
     let mut query = RunningSaQuery::begin(at(0), [0; 4], &numbers).unwrap();
-    for expected in 1..=2_u8 {
+    for expected in 1..300_u16 {
         assert_eq!(
             query.step(at(u64::from(expected) * 200_000), &numbers),
-            SaQueryStep::Request(transaction([expected, 0]))
+            SaQueryStep::Request(transaction(expected.to_le_bytes()))
         );
     }
-    assert_eq!(query.step(at(599_999), &numbers), SaQueryStep::Wait);
-    assert_eq!(query.step(at(600_000), &numbers), SaQueryStep::Unanswered);
+    assert_eq!(query.matches(transaction([44, 1])), SaQueryMatch::Another);
+    for answered in [299_u16, 299 - 254] {
+        let answered = query.matches(transaction(answered.to_le_bytes()));
+        assert_eq!(answered, SaQueryMatch::Answered);
+    }
+    assert_eq!(
+        query.step(at(60_000_000), &numbers),
+        SaQueryStep::Unanswered
+    );
 }
 
 #[test]

@@ -155,7 +155,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
 
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure};
-use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo, StaLinkPolicy};
+use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
+use crate::policy::StaPolicy;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Agreed, Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo,
     LinkFacts, NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent,
@@ -647,11 +648,8 @@ pub struct StaConfig<C: InstanceChannel> {
     /// The station's transmit Block Ack originator, which the composition
     /// builds from its policy; `None` negotiates no transmit agreement.
     pub tx_block_ack: Option<StaTxBlockAck>,
-    /// How long a frame with no deadline of its own may wait for the air: a farewell, and what a
-    /// connected station sends.
-    pub frame_lifetime: Duration,
-    /// How long a silent access point is waited for.
-    pub link: StaLinkPolicy,
+    /// The application's numbers.
+    pub policy: StaPolicy,
 }
 
 /// The receive rules a station uses, which its port must offer: checked
@@ -1716,7 +1714,7 @@ impl ConnectedRsn {
         &mut self,
         eapol: OwnedEapolFrame<DEFAULT_EAPOL_FRAME_CAPACITY>,
         protection: EapolProtection,
-        now: Instant,
+        (now, message3): (Instant, Duration),
         lent: &mut StaLent<'_, E, R>,
     ) -> Result<(), EapolRefused<E::Stop>> {
         use oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage;
@@ -1738,7 +1736,9 @@ impl ConnectedRsn {
             (EapolKeyMessage::PairwiseMessage3, _) => {
                 match self.supplicant.on_message3(eapol, lent.aes) {
                     Ok(RsnConnectedMessage3::Renewed(keys)) => {
-                        return self.renewed(keys, now).map_err(EapolRefused::ends);
+                        return self
+                            .renewed(keys, (now, message3))
+                            .map_err(EapolRefused::ends);
                     }
                     Ok(RsnConnectedMessage3::Again(request)) => Ok(request),
                     Err(error) => Err(error),
@@ -1802,9 +1802,10 @@ impl ConnectedRsn {
     fn renewed(
         &mut self,
         keys: RsnPairwiseRenewal,
-        now: Instant,
+        (now, within): (Instant, Duration),
     ) -> Result<(), StaDisconnectReason> {
-        let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
+        let Some(deadline) =
+            RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, within, now)
         else {
             return Err(StaDisconnectReason::DeadlineOverflow);
         };
@@ -2945,7 +2946,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 if !self.courier.has_block() {
                     Some(runtime.response_deadline())
                 } else {
-                    Some(runtime.next_deadline())
+                    Some(runtime.next_deadline(&self.config.policy.values().association))
                 }
             }
             State::Join(Join {
@@ -2999,7 +3000,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                             SendRoom::Free | SendRoom::Blocked => ProbeGoes::Now,
                         };
                         crate::time::earliest(
-                            watch.deadline(goes, &self.config.link),
+                            watch.deadline(goes, &self.config.policy.values().link),
                             connected.rests.until(),
                         )
                     }
@@ -3959,7 +3960,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
             }
         };
-        Ok(JoinStep::Authenticate(StaOpenAuthentication::new(), key))
+        Ok(JoinStep::Authenticate(
+            StaOpenAuthentication::new(self.config.policy.values().authentications),
+            key,
+        ))
     }
 
     fn sae_event(
@@ -3993,7 +3997,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         };
         let bssid = join.access_point.bssid;
-        match StaAssociationRuntime::new(self.config.address, bssid, protection, now) {
+        match StaAssociationRuntime::new(
+            self.config.address,
+            bssid,
+            protection,
+            now,
+            &self.config.policy.values().association,
+        ) {
             Ok(runtime) => {
                 join.step = JoinStep::Associate(runtime, key);
                 Change::Keep
@@ -4053,7 +4063,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 },
             ) => {
                 let event = if end == FrameEnd::Delivered {
-                    authentication.request_heard(now)
+                    authentication.request_heard(now, self.config.policy.values().authentication)
                 } else {
                     authentication.request_unheard()
                 };
@@ -4140,7 +4150,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let Some(rsn) = connected.rsn.as_mut() else {
                     return Err(RxDropReason::Protection.into());
                 };
-                match rsn.receive_eapol(packet, protection, now, lent) {
+                let message3 = self.config.policy.values().message3;
+                match rsn.receive_eapol(packet, protection, (now, message3), lent) {
                     Ok(()) => Change::Keep,
                     Err(EapolRefused::Drops(error)) => return Err(error.into()),
                     Err(EapolRefused::Ends(reason, code)) => {
@@ -4209,7 +4220,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         self.authentication_event(join, event, now)
                     }
                     JoinStep::Associate(runtime, key) => {
-                        match runtime.observe_management_frame(frame, now) {
+                        match runtime.observe_management_frame(
+                            frame,
+                            now,
+                            &self.config.policy.values().association,
+                        ) {
                             StaAssociationEvent::Going => Change::Keep,
                             StaAssociationEvent::Failed { failure } => {
                                 leave_unkeyed(association_failure(failure))
@@ -4388,7 +4403,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if (beacon.is_ok() || answers)
             && let Standing::Stands(watch) = &mut connected.standing
         {
-            watch.heard(now, &self.config.link);
+            watch.heard(now, &self.config.policy.values().link);
             if let Moves::Arrived = connected.moves {
                 connected.moves = Moves::Stays;
             }
@@ -4683,9 +4698,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 // The first Message 1 begins the wait for Message 3. One that comes again, which
                 // anybody can send, does not move its end.
                 if handshake.deadline.wait() == RsnStaResponseWait::Message1 {
-                    let Some(deadline) =
-                        RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, now)
-                    else {
+                    let Some(deadline) = RsnStaResponseDeadline::start(
+                        RsnStaResponseWait::Message3,
+                        self.config.policy.values().message3,
+                        now,
+                    ) else {
                         return leave_handshake_because(
                             handshake,
                             StaDisconnectReason::DeadlineOverflow,
@@ -4908,7 +4925,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return (Change::Keep, ActionProgress::Action(Owed::Notify(notice)));
         }
         if let Standing::Reports = connected.standing {
-            connected.standing = Standing::Stands(LinkWatch::begin(now, &self.config.link));
+            connected.standing =
+                Standing::Stands(LinkWatch::begin(now, &self.config.policy.values().link));
             arbiter.upstream(now, UpstreamFact::Connected(connected.channel));
         }
         // Each source in its own place, in order: an empty one moves no
@@ -4949,7 +4967,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             } else {
                 management.goes_on(now);
             }
-            if let Err(SaQueryUnanswered) = management.advance(now) {
+            if let Err(SaQueryUnanswered) =
+                management.advance(now, &self.config.policy.values().sa_query)
+            {
                 return (
                     leave_connected(
                         connected,
@@ -5043,7 +5063,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// What the watch over the link asks for: a probe, once one can go, or the end of the link.
     fn owe_link_probe(&mut self, connected: &mut Connected<T, C>, now: Instant) -> Watched<T, C> {
-        let policy = self.config.link;
+        let policy = self.config.policy.values().link;
         let Standing::Stands(watch) = &connected.standing else {
             return Watched::Nothing;
         };
@@ -5103,7 +5123,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         let management = connected.rsn.as_mut()?.management.as_mut()?;
         // The procedure begins with its first Request, which goes now.
-        let query = match management.turn(now) {
+        let query = match management.turn(now, &self.config.policy.values().sa_query) {
             Ok(query) => query?,
             Err(reason) => return Some(Err(reason)),
         };
@@ -5639,11 +5659,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             if !self.courier.has_block() {
                 return wait;
             }
-            let transmission = match authentication.transmission(now) {
-                Some(Ok(transmission)) => transmission,
-                Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
-                None => return wait,
-            };
+            let transmission =
+                match authentication.transmission(now, &self.config.policy.values().sae) {
+                    Some(Ok(transmission)) => transmission,
+                    Some(Err(reason)) => return leave(StaDisconnectReason::Sae(reason)),
+                    None => return wait,
+                };
             let source = self.config.address;
             let Some(rate) = before_link(join.channel.channel()) else {
                 return leave(StaDisconnectReason::TransmitRefused(TxRefusal::NoRate));
@@ -5778,7 +5799,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         ActionProgress::Transition,
                     );
                 };
-                let until = now.saturating_add(crate::join::STA_RESPONSE_TIMEOUT);
+                let until = now.saturating_add(self.config.policy.values().authentication);
                 let order = management_order((rate, until), FrameProtection::Unprotected);
                 let given = self.encode(TxPurpose::Authentication, order, |frame| {
                     OpenAuthenticationRequest {
@@ -5818,7 +5839,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 if !self.courier.has_block() {
                     return (Change::Keep, ActionProgress::Wait);
                 }
-                match runtime.poll(now) {
+                match runtime.poll(now, &self.config.policy.values().association) {
                     StaAssociationPoll::Transmit(_) => {
                         let capabilities = self.config.association;
                         let phy = join.phy.elements(capabilities);
@@ -5981,8 +6002,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }),
             )
         };
-        let Some(deadline) = RsnStaResponseDeadline::start(RsnStaResponseWait::Message1, now)
-        else {
+        let Some(deadline) = RsnStaResponseDeadline::start(
+            RsnStaResponseWait::Message1,
+            self.config.policy.values().message1,
+            now,
+        ) else {
             return leaves(StaDisconnectReason::DeadlineOverflow);
         };
         let Ok(nonce) = nonce(random) else {
@@ -6035,7 +6059,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
 
     /// Until when a frame lasts that has no deadline of its own.
     fn lasts(&self, now: Instant) -> Instant {
-        now.saturating_add(self.config.frame_lifetime)
+        now.saturating_add(self.config.policy.values().frame)
     }
 
     /// Encode a frame of `purpose`, which goes as `order` says, in the station's block, and give

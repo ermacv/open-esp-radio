@@ -101,7 +101,7 @@ fn a_background_scan_asks_on_no_listen_only_channel() {
 fn a_silent_access_point_on_a_listen_only_channel_is_asked_for_by_name() {
     installed(|mint| {
         let mut world = world(mint);
-        world.station.config.link = crate::link_monitor::tests::POLICY;
+        world.station.config.policy = waits(crate::link_monitor::tests::POLICY);
         let mut world = connect_open_world(world);
         let before = world.frames.len();
         world.receive(at(1_000), &beacon());

@@ -12,27 +12,30 @@ use oer_protocols_ieee80211_wire::{
 
 use oer_portable_time_values::{Duration, Instant};
 
-use super::STA_RESPONSE_TIMEOUT;
+/// The times of an association, the application's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StaAssociationPolicy {
+    /// How long the answer is awaited, from the first request on.
+    pub answer: Duration,
+    /// The time from one request to the next, while the answer is awaited.
+    pub retry: Duration,
+    /// The longest comeback time of a temporary refusal that is waited for.
+    pub comeback: ComebackTime,
+    /// How long after the named comeback time the station comes back.
+    pub comeback_margin: ComebackTime,
+}
 
-/// Compatibility schedule for Association retransmission inside the vendor
-/// one-second state deadline.
-///
-/// This 160-ms cadence comes from hardware-qualified open STA testing, not
-/// from a recovered vendor timer body. It remains explicit so
-/// later blob comparison can replace one policy value alone.
-pub struct StaAssociationRetrySchedule;
-
-impl StaAssociationRetrySchedule {
-    pub const INTERVAL: Duration = Duration::from_millis(160);
-
+impl StaAssociationPolicy {
     /// When the `ordinal`th request (from one) of an epoch is due, measured
     /// from the epoch's start, while it falls before the epoch's deadline.
-    pub const fn offset(ordinal: u16) -> Option<Duration> {
+    pub const fn offset(&self, ordinal: u16) -> Option<Duration> {
         if ordinal == 0 {
             return None;
         }
-        let offset = Self::INTERVAL.saturating_mul((ordinal as u64).saturating_sub(1));
-        if offset.is_shorter_than(STA_RESPONSE_TIMEOUT) {
+        let offset = self
+            .retry
+            .saturating_mul((ordinal as u64).saturating_sub(1));
+        if offset.is_shorter_than(self.answer) {
             Some(offset)
         } else {
             None
@@ -59,7 +62,7 @@ pub enum StaAssociationFailure {
         status_code: StatusCode,
     },
     /// The access point refused the association temporarily with a comeback
-    /// time the station does not wait for: longer than 5000 TUs, or a second
+    /// time the station does not wait for: longer than its policy's, or a second
     /// refusal after the station already came back once.
     ComebackRefused {
         comeback: ComebackTime,
@@ -100,12 +103,6 @@ pub enum StaAssociationPoll {
 /// lies: it is asked at each instant for the request that is due, takes each management frame of the
 /// access point, and names the instant at which it is to be asked next
 /// ([`Self::next_deadline`]). Behind its success or its failure nothing more is asked of it.
-///
-/// SOURCE(esp32s31): complete `libnet80211.a[ieee80211_sta.o]::
-/// ieee80211_sta_new_state` Association branch arms the 1,000-ms state timer.
-/// The 160-ms retransmission cadence is the hardware-qualified open STA policy
-/// and remains isolated in [`StaAssociationRetrySchedule`] pending recovery of
-/// the vendor timer body.
 #[derive(Debug)]
 pub struct StaAssociationRuntime {
     local: OwnAddress,
@@ -129,8 +126,11 @@ struct RequestEpoch {
 }
 
 impl RequestEpoch {
-    const fn new(start: Instant) -> Result<Self, StaAssociationFailure> {
-        let Some(deadline) = start.checked_add(STA_RESPONSE_TIMEOUT) else {
+    const fn new(
+        start: Instant,
+        policy: &StaAssociationPolicy,
+    ) -> Result<Self, StaAssociationFailure> {
+        let Some(deadline) = start.checked_add(policy.answer) else {
             return Err(StaAssociationFailure::DeadlineOverflow);
         };
         Ok(Self {
@@ -140,20 +140,15 @@ impl RequestEpoch {
         })
     }
 
-    fn next_deadline(&self) -> Instant {
-        StaAssociationRetrySchedule::offset(self.sent.saturating_add(1)).map_or(
+    fn next_deadline(&self, policy: &StaAssociationPolicy) -> Instant {
+        policy.offset(self.sent.saturating_add(1)).map_or(
             self.deadline,
-            // Construction checked the full one-second deadline. Every
+            // Construction checked the whole deadline. Every
             // offset is strictly smaller, so this addition cannot saturate.
             |offset| self.start.saturating_add(offset),
         )
     }
 }
-
-/// The longest comeback time the vendor waits for.
-const MAXIMUM_COMEBACK: ComebackTime = ComebackTime::new(5_000);
-/// The vendor comes back so long after the named comeback time.
-const COMEBACK_MARGIN: ComebackTime = ComebackTime::new(100);
 
 impl StaAssociationRuntime {
     pub const fn new(
@@ -161,8 +156,9 @@ impl StaAssociationRuntime {
         bssid: Bssid,
         security: LinkProtection,
         now: Instant,
+        policy: &StaAssociationPolicy,
     ) -> Result<Self, StaAssociationFailure> {
-        let epoch = match RequestEpoch::new(now) {
+        let epoch = match RequestEpoch::new(now, policy) {
             Ok(epoch) => epoch,
             Err(error) => return Err(error),
         };
@@ -174,10 +170,8 @@ impl StaAssociationRuntime {
         })
     }
 
-    /// Advance to `now`: expire the epoch started at construction and its
-    /// one-second deadline, or say when the retry schedule calls for a new
-    /// request.
-    pub fn poll(&mut self, now: Instant) -> StaAssociationPoll {
+    /// Advance to `now`: expire the epoch started at construction, or say when a new request is due.
+    pub fn poll(&mut self, now: Instant, policy: &StaAssociationPolicy) -> StaAssociationPoll {
         let epoch = match &mut self.stage {
             AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => epoch,
         };
@@ -187,8 +181,8 @@ impl StaAssociationRuntime {
             };
         }
         let ordinal = epoch.sent.saturating_add(1);
-        match StaAssociationRetrySchedule::offset(ordinal) {
-            Some(offset) if now >= epoch.next_deadline() => {
+        match policy.offset(ordinal) {
+            Some(offset) if now >= epoch.next_deadline(policy) => {
                 epoch.sent = ordinal;
                 StaAssociationPoll::Transmit(StaAssociationAttempt { ordinal, offset })
             }
@@ -198,10 +192,10 @@ impl StaAssociationRuntime {
 
     /// When the association next needs a poll: the end of a comeback wait,
     /// the next scheduled request or the epoch's deadline.
-    pub fn next_deadline(&self) -> Instant {
+    pub fn next_deadline(&self, policy: &StaAssociationPolicy) -> Instant {
         match &self.stage {
             AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => {
-                epoch.next_deadline()
+                epoch.next_deadline(policy)
             }
         }
     }
@@ -216,7 +210,12 @@ impl StaAssociationRuntime {
 
     /// Classify one extracted management frame for the selected peer,
     /// received at `now`.
-    pub fn observe_management_frame(&mut self, frame: &[u8], now: Instant) -> StaAssociationEvent {
+    pub fn observe_management_frame(
+        &mut self,
+        frame: &[u8],
+        now: Instant,
+        policy: &StaAssociationPolicy,
+    ) -> StaAssociationEvent {
         if let Some(disconnect) = parse_sta_disconnect(frame, self.local, self.bssid) {
             return Self::fail(StaAssociationFailure::PeerDisconnect(disconnect));
         }
@@ -227,7 +226,7 @@ impl StaAssociationRuntime {
         if response.status_code == StatusCode::REFUSED_TEMPORARILY
             && let Some(comeback) = response.association_comeback
         {
-            return self.come_back(comeback, now);
+            return self.come_back(comeback, now, policy);
         }
         if response.status_code != StatusCode::SUCCESS {
             return Self::fail(StaAssociationFailure::Rejected {
@@ -243,23 +242,28 @@ impl StaAssociationRuntime {
     /// Wait out one temporary refusal, then send a fresh Association Request
     /// under a fresh deadline, as the vendor's `sta_recv_assoc` does: it
     /// disarms the association timer and arms `sta_assoc_comeback` for the
-    /// comeback time plus 100 TUs. A second refusal, or one longer than
-    /// 5000 TUs, ends the association.
+    /// comeback time and a margin. A second refusal, or one longer than the
+    /// policy waits for, ends the association.
     ///
     /// SOURCE(esp32s31): complete pinned `libnet80211.a[ieee80211_sta.o]::
     /// sta_recv_assoc` and `sta_assoc_comeback`.
-    fn come_back(&mut self, comeback: ComebackTime, now: Instant) -> StaAssociationEvent {
-        if !matches!(self.stage, AssociationStage::Initial(_)) || comeback > MAXIMUM_COMEBACK {
+    fn come_back(
+        &mut self,
+        comeback: ComebackTime,
+        now: Instant,
+        policy: &StaAssociationPolicy,
+    ) -> StaAssociationEvent {
+        if !matches!(self.stage, AssociationStage::Initial(_)) || comeback > policy.comeback {
             return Self::fail(StaAssociationFailure::ComebackRefused { comeback });
         }
         // The station waits on its own clock, the image's monotonic time.
         let wait = comeback
             .span::<oer_portable_time_values::Monotonic>()
-            .saturating_add(COMEBACK_MARGIN.span());
+            .saturating_add(policy.comeback_margin.span());
         let Some(until) = now.checked_add(wait) else {
             return Self::fail(StaAssociationFailure::DeadlineOverflow);
         };
-        let epoch = match RequestEpoch::new(until) {
+        let epoch = match RequestEpoch::new(until, policy) {
             Ok(epoch) => epoch,
             Err(error) => return Self::fail(error),
         };

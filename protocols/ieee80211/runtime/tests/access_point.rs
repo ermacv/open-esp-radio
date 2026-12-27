@@ -701,7 +701,6 @@ fn config() -> ApConfig<ModelCaps> {
             sa_query: SaQueryNumbers {
                 retry: Duration::from_millis(200),
                 timeout: Duration::from_millis(1_024),
-                requests: NonZeroU8::new(10).unwrap(),
             },
         })
         .unwrap(),

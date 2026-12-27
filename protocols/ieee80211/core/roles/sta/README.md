@@ -377,7 +377,7 @@ chooses it together with its power-save policy, without a hidden station default
 `StaConfig::access_point_margin`: owner policy 6 dB, supplied by the
 composition.
 
-**A silent access point is asked for, and then lost** (`StaConfig::link`). Its beacons and its Probe Responses
+**A silent access point is asked for, and then lost** (`StaPolicyValues::link`). Its beacons and its Probe Responses
 say that it is there. Behind `silence` the station sends up to `probes` Probe Requests, one every `probe`, each
 with the network's name, since a hidden one answers no other: the first `directed` to the access point alone and
 the rest to everybody. An answer ends that, and the next silence is `answered` long until a beacon comes. A
@@ -445,7 +445,7 @@ so its frames go one at a time, and a frame waits for the end of the one before 
 is for. That wait has a bound: every frame says until when it goes. A probe goes until its
 visit's listening ends, an Authentication for as long as its response is waited for, an Association
 Request and the first handshake's messages until their exchange's deadline, and any other,
-a farewell among them, for `StaConfig::frame_lifetime`.
+a farewell among them, for the policy's `frame`.
 
 Authentication and Association ask for the block before beginning a request;
 a beacon, Probe Response or Authentication Response while Authentication's
@@ -539,8 +539,7 @@ the station has already is not installed again.
   group's key any client's.
 - A Message 4 that was not delivered leaves the old key, which the access point
   probably still has: its Message 3 comes again, under a larger counter, and is
-  answered. Six seconds after the first
-  (`RSN_STA_MESSAGE3_TIMEOUT`) the station leaves.
+  answered. The policy's `message3` after the first the station leaves.
 - A Message 3 that comes again while Message 4 is out may bring another group key. Delivered, that
   Message 4 brought the first one: the other is installed then, behind an answer of its own.
 - Message 4 ends once the keys are written, and until then the station sends nothing of its own.
@@ -603,6 +602,24 @@ nor `ContentionLimit` trains rate selection.
 A barrier waits only the current publication; rate selection ignores every
 withdrawal.
 
+
+## The application's numbers
+
+The core names none of them (`StaPolicyValues`; `StaPolicy::new` refuses a zero time). The vendor's, and
+where it has none, those that were run on a board:
+
+| Value | Vendor | Source |
+| --- | --- | --- |
+| `authentication`, `association.answer` | 1 s | `libnet80211.a[ieee80211_sta.o]::ieee80211_sta_new_state`: +0xd1e and +0xdec arm the state timer with 0x3e8 |
+| `authentications` | none; three | ours |
+| `association.retry` | not recovered; 160 ms | runs with an open network |
+| `association.comeback`, `comeback_margin` | 5 000 and 100 time units | `ieee80211_sta.o`, `sta_recv_assoc` and `sta_assoc_comeback` |
+| `sae` | 4 s for a Commit, 2 s for a Confirm | `ieee80211_sta.o`, `sta_auth_sae` and the SAE branch of `ieee80211_sta_new_state` |
+| `message1` | not recovered; 3 s | runs with a protected network |
+| `message3` | no time of its own; 6 s, two of the board's receive windows | ESP-IDF `4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d` `components/wpa_supplicant/src/rsn_supp/wpa.c`, `wpa_supplicant_process_1_of_4`: one Message 2 and no timer |
+| `sa_query` | 200 ms, 1 024 ms; its limit of ten Requests is never reached | `ieee80211_sta.o`, `sta_try_sa_query_process` and `sta_sa_query_process_timeout` |
+| `frame` | none; how long a frame without a deadline of its own waits for the air | |
+| `link` | in [the Espressif policy](../../../../../soc/espressif/family/radio/ieee80211/policy/README.md) | |
 
 ## Design decisions
 
