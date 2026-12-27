@@ -673,6 +673,6 @@ fn a_limit_is_the_longest_calculation_s_steps_at_the_clock_s_rate() {
         (CRYSTAL, 250_000, Pace::CRYSTAL_PROTECTED),
     ] {
         assert_eq!(limit(rate), Duration::from_micros(micros));
-        assert!(micros > 2 * u64::from(pace.product.as_micros()));
+        assert!(micros > 2 * pace.product.as_micros());
     }
 }
