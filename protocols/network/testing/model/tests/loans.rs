@@ -8,7 +8,8 @@
 //! wrong: a model that cannot fail proves nothing.
 
 use oer_protocols_network_core::{
-    BlockStorage, Brand, Loan, Loans, NetworkClaim, NotLent, Pool, claim, with_local_network,
+    BlockStorage, Brand, Lender, Loan, Loans, NetworkClaim, NotLent, Pool, claim,
+    with_local_network,
 };
 
 const SLOW: usize = 0;
@@ -56,6 +57,8 @@ struct Radio<B> {
     free: usize,
     ring: Vec<Traffic>,
     pool: TestPool<B>,
+    /// By socket.
+    lenders: [Lender<B>; 2],
     held_slow: Vec<Option<Loan<'static, B>>>,
     held_fast: Vec<Option<Loan<'static, B>>>,
     policy: Policy,
@@ -66,12 +69,12 @@ impl<B> Radio<B> {
     fn new(mut pool: TestPool<B>, policy: Policy) -> Self {
         let loans = pool.loans();
         loans.pool(BUFFERS, RESERVE).unwrap();
-        loans.grant(SLOW, CREDIT).unwrap();
-        loans.grant(FAST, CREDIT).unwrap();
+        let lenders = [SLOW, FAST].map(|_| loans.grant(CREDIT).unwrap());
         Self {
             free: BUFFERS,
             ring: Vec::new(),
             pool,
+            lenders,
             held_slow: Vec::new(),
             held_fast: Vec::new(),
             policy,
@@ -108,7 +111,10 @@ impl<B> Radio<B> {
 
     fn deliver(&mut self, socket: usize) {
         let lent = match self.policy {
-            Policy::Credits => self.loans().lend(socket).map(Some),
+            Policy::Credits => {
+                let lender = self.lenders[socket];
+                self.loans().lend(lender).map(Some)
+            }
             Policy::NoLimit => Ok(None),
         };
         match lent {
@@ -232,7 +238,8 @@ fn a_stop_is_not_held_up_by_a_buffer_held_for_ever() {
     with_local_network(|right| {
         let mut radio = holding(Radio::new(pool_of(right), Policy::Credits));
         radio.loans().stop();
-        assert_eq!(radio.loans().lend(FAST).err(), Some(NotLent::Stopping));
+        let fast = radio.lenders[FAST];
+        assert_eq!(radio.loans().lend(fast).err(), Some(NotLent::Stopping));
         assert_eq!(radio.loans().outstanding(), 1, "the stop itself is done");
         assert!(
             !radio.loans().released(),
@@ -264,10 +271,11 @@ fn a_new_installation_counts_what_the_old_one_still_holds() {
         radio.loans().stop();
         radio.loans().reinstall();
         let room = BUFFERS - RESERVE - 1;
-        assert!(radio.loans().grant(FAST, room + 1).is_err());
-        radio.loans().grant(FAST, room).unwrap();
+        assert!(radio.loans().grant(room + 1).is_err());
+        let lender = radio.loans().grant(room).unwrap();
         radio.slow_reads_one();
         assert_eq!(radio.loans().outstanding(), 0);
-        radio.loans().grant(FAST, room + 1).unwrap();
+        radio.loans().revoke(lender);
+        radio.loans().grant(room + 1).unwrap();
     });
 }

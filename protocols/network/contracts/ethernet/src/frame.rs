@@ -313,7 +313,7 @@ pub struct CopiedFrame<C> {
     pub source: Eui48,
     pub ether_type: EtherType,
     /// Its payload's octets, from the first of the place's on.
-    pub length: usize,
+    pub length: Filled,
     pub place: C,
 }
 
@@ -365,27 +365,4 @@ impl<H, C> Taken<H, C> {
     pub const fn found(&self) -> bool {
         !matches!(self, Self::Empty)
     }
-}
-
-/// What kind of work a frame is.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Class {
-    /// The network's own, which keeps it working.
-    Control,
-    /// An application's.
-    Data,
-}
-
-/// What is known of work that is ready, before any frame of it exists.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Ready {
-    pub class: Class,
-    /// The frame's length: what a slot must hold.
-    pub length: usize,
-    /// The next hop's station address, whose budget this work spends.
-    pub peer: Eui48,
-    /// The socket that wants it; control work has none.
-    pub flow: Option<u8>,
-    /// Its priority.
-    pub dscp: Dscp,
 }

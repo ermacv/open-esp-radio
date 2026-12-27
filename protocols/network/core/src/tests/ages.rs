@@ -236,7 +236,9 @@ fn a_declared_work_ends_by_its_age_with_its_tag() {
             address: Ipv4Address::new(PEER_IP),
             port: 7,
         };
-        let work = net.declare(seconds(1), &voice, remote, 5, 77).unwrap();
+        let work = net
+            .declare(seconds(1), &voice, remote, octets(5), 77)
+            .unwrap();
         net.tick(seconds(11), &mut ());
         assert_eq!(
             net.next_declared_end(&voice.ends(), &()),

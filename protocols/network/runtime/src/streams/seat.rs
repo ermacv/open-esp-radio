@@ -4,7 +4,7 @@ use crate::boundary::put;
 use oer_protocols_network_core::{ConnectRefused, ConnectionOptions, End, Remote};
 
 use super::connection::Connection;
-use super::lanes::{Call, Down, Life, Side, SideOf, Unread, Up};
+use super::lanes::{Call, Down, Life, ListenerNumber, Side, SideOf, Unread, Up};
 
 /// The service ended: it was retired, or dropped. For good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,7 +66,10 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
 
     /// The seat of an application that takes strangers' connections, of the
     /// listener so numbered.
-    pub(super) fn serves(self, listener: u8) -> Server<'a, 'm, B, SIZE, UP, DOWN, READ> {
+    pub(super) fn serves(
+        self,
+        listener: ListenerNumber,
+    ) -> Server<'a, 'm, B, SIZE, UP, DOWN, READ> {
         if let Some(side) = &self.side {
             side.voice.says(Up::Serves(listener));
         }

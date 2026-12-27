@@ -54,10 +54,14 @@ pub(crate) struct Call {
     pub(super) options: ConnectionOptions,
 }
 
+/// Which of a service's listeners a seat is of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct ListenerNumber(pub(super) usize);
+
 /// What an application tells the service.
 pub(super) enum Up<'m, B, const SIZE: usize> {
     /// The seat is a server's, of the listener so numbered.
-    Serves(u8),
+    Serves(ListenerNumber),
     /// It wants a connection: the call's, or the next stranger's.
     Opens,
     /// The stream's next text.

@@ -16,7 +16,7 @@ use oer_portable_values_bounded::{Index, RowIndex};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::block::{Block, Pool};
-use crate::machine::{Outcome, Remote, TagState};
+use crate::machine::{DatagramSize, Outcome, Remote, TagState};
 use crate::serial::Serial;
 
 /// What a command's end did to the protection of its neighbor's entry.
@@ -70,7 +70,7 @@ pub(crate) struct Sending<'m, B, const SIZE: usize> {
 #[derive(Debug)]
 pub(crate) struct Declared<T> {
     pub(crate) remote: Remote,
-    pub(crate) length: usize,
+    pub(crate) length: DatagramSize,
     pub(crate) waits: Waits,
     /// As [`Sending::hop`].
     pub(crate) hop: Option<Ipv4Address>,
@@ -936,7 +936,7 @@ mod tests {
                 address: Ipv4Address::new([192, 0, 2, 1]),
                 port: 9,
             },
-            length: 1,
+            length: DatagramSize::LEAST,
             waits: Waits {
                 since: Instant::from_micros(0),
                 patience: Duration::from_secs(1),

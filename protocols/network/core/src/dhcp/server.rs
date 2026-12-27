@@ -572,8 +572,8 @@ pub struct Due {
 /// What a frame owed is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DueFrame {
-    /// A reply of `length` octets, to the station `peer`.
-    Reply { length: MessageLength, peer: Eui48 },
+    /// A reply, to the station `peer`.
+    Reply { peer: Eui48 },
     /// An ARP request, to every station.
     Probe,
 }
@@ -1439,7 +1439,6 @@ pub(crate) mod sealed {
                 None => {
                     let reply = table.reply(serial)?;
                     DueFrame::Reply {
-                        length: reply.length(),
                         peer: reply.route().peer,
                     }
                 }

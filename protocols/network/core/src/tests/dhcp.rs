@@ -3,10 +3,10 @@
 //! points give.
 
 use super::*;
+use crate::Class;
 use crate::{AddressState, Configuration, DhcpDrop, DhcpState, Ipv4, LeaseFault, PrefixLength};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_network_contracts_ethernet::Class;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dhcp::{
     self as wire, DhcpMessage, Fixed, Flags, HardwareType, MessageType, Op, OptionCode,
@@ -1622,7 +1622,7 @@ fn an_echo_s_end_releases_the_neighbors_wait_counter() {
             port: 7,
         };
         assert_eq!(
-            stack.declare(now, &socket, next, 16, 1).err(),
+            stack.declare(now, &socket, next, octets(16), 1).err(),
             Some(SendRefusal::NeighborsFull)
         );
         let seen = stack.neighbors_changed();
@@ -1636,7 +1636,7 @@ fn an_echo_s_end_releases_the_neighbors_wait_counter() {
             seen,
             "a held producer learns that a neighbor can be used"
         );
-        assert!(stack.declare(now, &socket, next, 16, 2).is_ok());
+        assert!(stack.declare(now, &socket, next, octets(16), 2).is_ok());
     });
 }
 
@@ -1676,7 +1676,7 @@ fn a_cached_neighbor_data_does_not_hold_takes_the_reserve_like_any_other() {
             );
         }
         let socket = stack.open_local(6000, best_effort()).unwrap();
-        let _first = stack.declare(now, &socket, peer(), 16, 3).unwrap();
+        let _first = stack.declare(now, &socket, peer(), octets(16), 3).unwrap();
         let second = stack.declare(
             now,
             &socket,
@@ -1684,12 +1684,16 @@ fn a_cached_neighbor_data_does_not_hold_takes_the_reserve_like_any_other() {
                 address: Ipv4Address::new(other_ip),
                 port: 7,
             },
-            16,
+            octets(16),
             4,
         );
         assert_eq!(second.err(), Some(SendRefusal::NeighborsFull));
         // The entry data holds stays its own, expired too.
-        assert!(stack.declare(secs(100), &socket, peer(), 16, 5).is_ok());
+        assert!(
+            stack
+                .declare(secs(100), &socket, peer(), octets(16), 5)
+                .is_ok()
+        );
     });
 }
 
@@ -1713,16 +1717,16 @@ fn a_prepared_neighbor_no_work_needs_takes_the_reserve_like_any_other() {
             );
         }
         let first = stack.open_local(6000, best_effort()).unwrap();
-        let _work = stack.declare(now, &first, peer(), 16, 3).unwrap();
+        let _work = stack.declare(now, &first, peer(), octets(16), 3).unwrap();
         // The producer takes its offer back: nothing of the socket's runs.
         assert_eq!(
             stack.withdraw_declared(&first, |_| crate::TagState::Stale),
             1
         );
         let second = stack.open_local(6001, best_effort()).unwrap();
-        let _held = stack.declare(now, &second, other, 16, 4).unwrap();
+        let _held = stack.declare(now, &second, other, octets(16), 4).unwrap();
         assert_eq!(
-            stack.declare(now, &first, peer(), 16, 5).err(),
+            stack.declare(now, &first, peer(), octets(16), 5).err(),
             Some(SendRefusal::NeighborsFull)
         );
     });
@@ -1749,7 +1753,9 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
         for _ in 0..4 {
             for _ in 0..2 {
                 tag += 1;
-                stack.declare(now, &socket, peer(), 16, tag).unwrap();
+                stack
+                    .declare(now, &socket, peer(), octets(16), tag)
+                    .unwrap();
             }
             let mut passes = Passes::default();
             while let Some(demand) = stack.poll_demand(now) {
@@ -1768,7 +1774,9 @@ fn a_prepared_remote_is_prepared_once_under_the_dhcp_reserve() {
         // socket's runs at the next one.
         for _ in 0..4 {
             tag += 1;
-            stack.declare(now, &socket, peer(), 16, tag).unwrap();
+            stack
+                .declare(now, &socket, peer(), octets(16), tag)
+                .unwrap();
             let demand = stack.poll_demand(now).unwrap();
             let _sent = stack.transmit(
                 now,
@@ -1796,7 +1804,7 @@ fn warm_data_neighbors_cannot_keep_the_renewal_from_its_server() {
             );
         }
         let socket = stack.open_local(6000, best_effort()).unwrap();
-        let _first = stack.declare(now, &socket, peer(), 16, 6).unwrap();
+        let _first = stack.declare(now, &socket, peer(), octets(16), 6).unwrap();
         let _second = stack.declare(
             now,
             &socket,
@@ -1804,7 +1812,7 @@ fn warm_data_neighbors_cannot_keep_the_renewal_from_its_server() {
                 address: Ipv4Address::new(other_ip),
                 port: 7,
             },
-            16,
+            octets(16),
             7,
         );
         stack.tick(secs(500), &mut ());

@@ -11,14 +11,15 @@ use oer_portable_memory_placement::pinned;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::Index;
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace as _, FramePort, FrameSource, NoPlace, PortWakes,
 };
 use oer_protocols_network_core::{
     CommandId, CommandState, Connects, CopyPlaces, CoreBrand, Count, Demand, Ends, Evicted,
-    Eviction, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent, NetworkOwner,
-    NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Retired, Serves, SocketId,
-    Streams, Unsent,
+    Eviction, Flow, Grant, Group, Intake, Interface, LentDatagram, LoansRefused, NetEvent,
+    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Retired,
+    Serves, SocketId, Streams, Unsent,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -59,7 +60,7 @@ enum Turned {
 }
 
 /// Whether a work may go: after a declining fill, the producer's `flow` sits out the turn.
-fn sits_in<B>(flow: Option<u8>) -> impl Fn(&Demand<B>) -> bool {
+fn sits_in<B>(flow: Option<Flow>) -> impl Fn(&Demand<B>) -> bool {
     move |demand| flow.is_none_or(|flow| demand.ready().flow != Some(flow))
 }
 
@@ -271,7 +272,7 @@ struct Bound<
     /// The right to each accepted command's result and the socket's tag of
     /// it, at the command's place in the core: an end the core tells is
     /// matched here by place and generation.
-    commands: [Option<(CommandId<B>, u8)>; CREDITS],
+    commands: [Option<(CommandId<B>, Index<CREDITS>)>; CREDITS],
     closing: Option<CommandId<B>>,
     /// Whether its received datagrams flow to its lane.
     delivery: Delivery<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
@@ -376,7 +377,7 @@ pub struct Service<
     life: Life,
     /// The socket after the last one given a block: all wait in turn when
     /// blocks run out.
-    next_block: usize,
+    next_block: Index<SOCKETS>,
     memory: MemoryPolicy,
     copies: Copies<B, SIZE>,
     /// When the oldest possible victim may go, under pressure.
@@ -752,7 +753,7 @@ impl<
             bound: [const { None }; SOCKETS],
             stop,
             life: Life::Serves,
-            next_block: 0,
+            next_block: Index::FIRST,
             memory,
             copies: Copies::None,
             pressure_at: None,
@@ -911,7 +912,7 @@ impl<
             bound: core::array::from_fn(|_| None),
             stop,
             life: Life::Serves,
-            next_block: 0,
+            next_block: Index::FIRST,
             memory,
             copies: Copies::None,
             pressure_at: None,
@@ -1185,7 +1186,7 @@ impl<
         self.owner.observe_link(now);
         if kind == Turn::Full {
             self.owner.tick(now, events);
-            for index in 0..SOCKETS {
+            for index in Index::every() {
                 self.commands(now, index, events);
             }
             self.seats.hears(now, &mut self.owner, events);
@@ -1301,7 +1302,7 @@ impl<
         });
         match end {
             Some(end) => {
-                if end.lend(datagram).is_err() {
+                if end.lend(datagram.into()).is_err() {
                     report(events, || NetEvent::LentLaneFull);
                 }
             }
@@ -1410,8 +1411,13 @@ impl<
     // Each socket's commands, rare beside the frames: apart from the turn's
     // own path.
     #[inline(never)]
-    fn commands(&mut self, now: Instant, index: usize, events: &mut impl EventSink<ServiceEvent>) {
-        let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
+    fn commands(
+        &mut self,
+        now: Instant,
+        index: Index<SOCKETS>,
+        events: &mut impl EventSink<ServiceEvent>,
+    ) {
+        let Some(bound) = index.slot(&mut self.bound) else {
             return;
         };
         if let Some(side) = bound.ending.0.last.try_receive() {
@@ -1481,25 +1487,25 @@ impl<
             let bound = &self.bound;
             let next = (0..SOCKETS)
                 .filter_map(|offset| {
-                    let index = first.wrapping_add(offset).checked_rem(SOCKETS)?;
-                    let socket = bound.get(index)?.as_ref()?;
+                    let index = first.advance(offset);
+                    let socket = index.entry(bound).as_ref()?;
                     (socket.waiting() && pool.free_for(socket.group) != 0).then_some((
                         pool.held(socket.group),
                         offset,
                         index,
                     ))
                 })
-                .min();
+                .min_by_key(|(held, offset, _)| (*held, *offset));
             let Some((_, _, index)) = next else {
                 break;
             };
-            let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
+            let Some(bound) = index.slot(&mut self.bound) else {
                 break;
             };
             let Granted::Block = bound.reserve(self.owner.pool()) else {
                 break;
             };
-            self.next_block = index.wrapping_add(1);
+            self.next_block = index.advance(1);
         }
     }
 
@@ -1788,12 +1794,12 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     }
 
     /// A datagram of `tag` the core never took ended with `sent`.
-    fn unsent(&self, tag: u8, sent: Sent) {
+    fn unsent(&self, tag: Index<CREDITS>, sent: Sent) {
         self.ended(tag, sent);
     }
 
     /// The command of `tag` ended.
-    fn ended(&self, tag: u8, sent: Sent) {
+    fn ended(&self, tag: Index<CREDITS>, sent: Sent) {
         self.ending.0.credits.tell(tag, sent);
     }
 

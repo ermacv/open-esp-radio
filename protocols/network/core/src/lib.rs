@@ -91,8 +91,8 @@
 //!         let block = other.take().unwrap();
 //!         other.give(block);
 //!         pool.loans().pool(1, 0).unwrap();
-//!         pool.loans().grant(0, 1).unwrap();
-//!         let loan = pool.loans().lend(0).unwrap();
+//!         let lender = pool.loans().grant(1).unwrap();
+//!         let loan = pool.loans().lend(lender).unwrap();
 //!         pool.loans().give_back(loan);
 //!     });
 //! });
@@ -128,12 +128,12 @@ pub use dhcp::{DNS_SERVERS, DhcpDrop, DhcpState, Lease, LeaseFault, Servers};
 pub use diagnostics::Count;
 pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
 pub use interface::{Age, Interface, Ipv4, Ipv4Refused, Mtu, PrefixLength, ServingMtu};
-pub use loans::{Loan, Loans, LoansRefused, NotLent};
+pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
-    AddressState, Arrival, CommandId, CommandState, Configuration, Core, Datagram, DatagramSize,
-    Declined, Demand, Ends, Evicted, Eviction, FillFailed, Grant, LendTo, NetEvent, OpenRefused,
-    Outcome, Queued, Remote, RetiredResults, SendRefusal, SendRefused, SocketId, StaleSocket,
-    TagState, Undelivered, WhyUndelivered, WorkId,
+    AddressState, Arrival, Class, CommandId, CommandState, Configuration, Core, Datagram,
+    DatagramSize, Declined, Demand, Ends, Evicted, Eviction, FillFailed, Flow, Grant, LendTo,
+    NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, RetiredResults, SendRefusal,
+    SendRefused, SocketId, StaleSocket, TagState, Undelivered, WhyUndelivered, WorkId,
 };
 pub use owner::{Intake, LentDatagram, NetworkOwner, Retired, Transmitted, Unsent};
 pub use payload::{Payload, PayloadFull};

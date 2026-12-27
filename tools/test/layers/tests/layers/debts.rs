@@ -475,7 +475,11 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         "758/17",
     ),
     ("protocols/network/runtime/src/local.rs", 1, "759/1"),
-    ("protocols/network/runtime/src/socket.rs", 1, "759/1"),
+    (
+        "protocols/network/runtime/src/socket.rs",
+        1,
+        "correct: a final refusal, which gives the block back",
+    ),
 ];
 /// S4: statuses that hold a failure and are no outcome (an enum named
 /// `…Step`, `…Phase`, `…State`, `…Progress`, `…Poll`, `…Collected` or
