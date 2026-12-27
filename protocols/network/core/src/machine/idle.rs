@@ -31,8 +31,9 @@ fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
         );
         assert_eq!(core.neighbors.owed_requests().count(), 1);
         assert!(!core.idle(), "a request is owed");
-        let (owed, _, _) = core.neighbors.owed_requests().next().unwrap();
-        core.neighbors.request_accepted(owed, now);
+        let owed = core.neighbors.owed_requests().next().unwrap();
+        core.neighbors
+            .request_accepted(owed.index.erased(), owed.serial, now);
         assert!(core.idle(), "the request went: none is owed");
     });
 }

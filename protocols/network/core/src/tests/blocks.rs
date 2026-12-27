@@ -99,7 +99,10 @@ fn a_block_counts_toward_the_group_it_was_taken_for() {
         }
         assert_eq!((pool.held(group), pool.held(Group::shared())), (0, 0));
         assert_eq!(pool.outstanding(), 0);
-        while pool.group(1).is_ok() {}
+        // The shared one, the streams' and the one above are there.
+        for _ in 3..crate::GROUPS {
+            pool.group(1).unwrap();
+        }
         assert_eq!(pool.group(1), Err(GroupsFull));
     });
 }

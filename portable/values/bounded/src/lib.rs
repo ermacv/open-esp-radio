@@ -273,6 +273,13 @@ impl<const COUNT: usize> Index<COUNT> {
         Index(self.0)
     }
 
+    /// The index without its table's length, for a value that is given out and names none:
+    /// [`RowIndex::within`] is the way back.
+    #[must_use]
+    pub const fn erased(self) -> RowIndex {
+        RowIndex::of(self.0)
+    }
+
     /// The index under a bound `COARSE` that divides `COUNT` evenly, each of
     /// its indices covering `COUNT / COARSE` of these. Any other bound
     /// refuses to build.

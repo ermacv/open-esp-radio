@@ -9,6 +9,7 @@ use crate::{
     Ipv4, LeasePlace, LeaseTable, LeaseTime, Link, Probe, Server, ServerEvent, Servers, Serving,
     ServingMtu, Terms, TermsRefused,
 };
+use oer_portable_values_bounded::{Entries, Filled};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::dhcp::{
@@ -64,7 +65,7 @@ fn alone() -> Serving {
 }
 
 /// An empty table of `PLACES` addresses, as after a reboot.
-fn table<const PLACES: usize>(serving: Serving) -> &'static mut LeaseTable<[LeasePlace; PLACES]> {
+fn table<const PLACES: usize>(serving: Serving) -> &'static mut LeaseTable<PLACES> {
     Box::leak(Box::new(LeaseTable::new(Terms::new(serving).unwrap())))
 }
 
@@ -81,7 +82,9 @@ fn access<B: Brand>(right: NetworkClaim<B>, server: Server<'static>) -> Access<B
 fn serve<const PLACES: usize>(
     serving: Serving,
     test: impl for<'n> FnOnce(&mut Access<LocalNetwork<'n>>),
-) {
+) where
+    Entries<PLACES>: Filled<PLACES>,
+{
     with_local_network(|right| test(&mut access(right, table::<PLACES>(serving).server())));
 }
 
@@ -1339,5 +1342,5 @@ fn a_core_without_a_server_is_as_large_as_it_was() {
     assert!(size_of::<With>() <= size_of::<Without>() + 2 * size_of::<usize>());
     // The table is its composition's: the README's numbers.
     assert!(size_of::<LeasePlace>() <= 300);
-    assert!(size_of::<LeaseTable<[LeasePlace; 16]>>() <= 16 * 300 + 1300);
+    assert!(size_of::<LeaseTable<16>>() <= 16 * 300 + 1300);
 }

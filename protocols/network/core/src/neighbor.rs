@@ -4,6 +4,7 @@
 //! per second per destination.
 
 use oer_portable_time_values::{Duration, Instant};
+use oer_portable_values_bounded::{Index, RowIndex};
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::address::Ipv4Address;
 
@@ -12,9 +13,6 @@ use crate::serial::Serial;
 /// Requests before a neighbor counts as unreachable.
 pub(crate) const REQUESTS: u8 = 3;
 
-/// An entry's slot in the table, which only the table gives.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct NeighborIndex(u8);
 /// RFC 1122, 2.3.2.1: at most one request per second per destination.
 const RETRY: Duration = Duration::from_secs(1);
 const LIFETIME: Duration = Duration::from_secs(60);
@@ -40,21 +38,49 @@ pub(crate) enum Entry {
 
 /// What a look for an address found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Look {
+pub(crate) enum Look<const N: usize> {
     Known,
     /// It is asked for already.
     Asking,
     /// Nothing, and this entry is the one to ask for it in.
-    Room(NeighborIndex),
+    Room(Index<N>),
     /// Every entry holds a neighbor a datagram needs, so this one cannot be.
     Full,
 }
 
 /// An entry whose neighbor expired, and that may be asked for again there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Expired {
-    index: NeighborIndex,
+pub(crate) struct Expired<const N: usize> {
+    index: Index<N>,
     pub(crate) address: Ipv4Address,
+}
+
+/// A request the table owes the port.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Owed<const N: usize> {
+    pub(crate) index: Index<N>,
+    pub(crate) address: Ipv4Address,
+    /// Its resolution's.
+    pub(crate) serial: Serial,
+}
+
+impl<const N: usize> Owed<N> {
+    /// What the `entry` at `index` owes.
+    const fn of(index: Index<N>, entry: &Entry) -> Option<Self> {
+        match *entry {
+            Entry::Asking {
+                address,
+                serial,
+                owed: true,
+                ..
+            } => Some(Self {
+                index,
+                address,
+                serial,
+            }),
+            _ => None,
+        }
+    }
 }
 
 /// What a packet taught the table.
@@ -171,7 +197,7 @@ impl<const N: usize> Neighbors<N> {
         address: Ipv4Address,
         serial: Serial,
         needed: impl Fn(Ipv4Address) -> bool,
-    ) -> Look {
+    ) -> Look<N> {
         let look = self.look(now, address, needed);
         if let Look::Room(index) = look {
             self.ask_in(index, now, address, serial);
@@ -188,7 +214,7 @@ impl<const N: usize> Neighbors<N> {
         now: Instant,
         address: Ipv4Address,
         needed: impl Fn(Ipv4Address) -> bool,
-    ) -> Look {
+    ) -> Look<N> {
         for entry in &self.entries {
             match *entry {
                 Entry::Known {
@@ -224,11 +250,11 @@ impl<const N: usize> Neighbors<N> {
         &self,
         address: Ipv4Address,
         needed: impl Fn(Ipv4Address) -> bool,
-    ) -> Option<NeighborIndex> {
-        let mut oldest: Option<(u8, Instant)> = None;
+    ) -> Option<Index<N>> {
+        let mut oldest: Option<(Index<N>, Instant)> = None;
         let mut free = None;
         let mut own = None;
-        for (index, entry) in (0_u8..=u8::MAX).zip(&self.entries) {
+        for (index, entry) in Index::every().zip(&self.entries) {
             match *entry {
                 Entry::Known {
                     address: known,
@@ -246,22 +272,12 @@ impl<const N: usize> Neighbors<N> {
                 Entry::Free => free = free.or(Some(index)),
             }
         }
-        own.or(free)
-            .or(oldest.map(|(index, _)| index))
-            .map(NeighborIndex)
+        own.or(free).or(oldest.map(|(index, _)| index))
     }
 
     /// Ask for `address` in the entry `index`, whatever it held.
-    fn ask_in(
-        &mut self,
-        NeighborIndex(index): NeighborIndex,
-        now: Instant,
-        address: Ipv4Address,
-        serial: Serial,
-    ) {
-        let Some(entry) = self.entries.get_mut(usize::from(index)) else {
-            return;
-        };
+    fn ask_in(&mut self, index: Index<N>, now: Instant, address: Ipv4Address, serial: Serial) {
+        let entry = index.slot(&mut self.entries);
         let replaced = matches!(entry, Entry::Known { .. });
         *entry = Self::asking(now, address, serial);
         if replaced {
@@ -316,25 +332,22 @@ impl<const N: usize> Neighbors<N> {
     /// again for. Usually none, and never more
     /// than the table holds, so a caller looks at its own work only for
     /// these.
-    pub(crate) fn expired(&self, now: Instant) -> [Option<Expired>; N] {
+    pub(crate) fn expired(&self, now: Instant) -> [Option<Expired<N>>; N] {
         let mut expired = [None; N];
-        for ((slot, entry), index) in expired.iter_mut().zip(&self.entries).zip(0_u8..=u8::MAX) {
+        for ((slot, entry), index) in expired.iter_mut().zip(&self.entries).zip(Index::every()) {
             if let Entry::Known {
                 address, expires, ..
             } = *entry
                 && now >= expires
             {
-                *slot = Some(Expired {
-                    index: NeighborIndex(index),
-                    address,
-                });
+                *slot = Some(Expired { index, address });
             }
         }
         expired
     }
 
     /// Ask again for the neighbor of an `expired` entry, in its place.
-    pub(crate) fn reask(&mut self, now: Instant, expired: Expired, serial: Serial) {
+    pub(crate) fn reask(&mut self, now: Instant, expired: Expired<N>, serial: Serial) {
         self.ask_in(expired.index, now, expired.address, serial);
     }
 
@@ -373,49 +386,18 @@ impl<const N: usize> Neighbors<N> {
         Learned::Neighbor
     }
 
-    /// The requests owed: each entry with its address and resolution.
-    /// The first entry from `from` on that owes a request, as
-    /// [`Self::owed_requests`] gives it, with the index after it.
-    pub(crate) fn owed_request_from(
-        &self,
-        from: usize,
-    ) -> Option<((NeighborIndex, Ipv4Address, Serial), usize)> {
-        let rest = self.entries.get(from..)?;
-        rest.iter()
-            .zip(from..)
-            .find_map(|(entry, index)| match *entry {
-                Entry::Asking {
-                    address,
-                    serial,
-                    owed: true,
-                    ..
-                } => u8::try_from(index).ok().map(|place| {
-                    (
-                        (NeighborIndex(place), address, serial),
-                        index.saturating_add(1),
-                    )
-                }),
-                _ => None,
-            })
+    /// The first request owed from `from` on, in the table's order.
+    pub(crate) fn owed_request_from(&self, from: Index<N>) -> Option<Owed<N>> {
+        core::iter::successors(Some(from), |index| index.next())
+            .find_map(|index| Owed::of(index, index.entry(&self.entries)))
     }
 
-    pub(crate) fn owed_requests(
-        &self,
-    ) -> impl Iterator<Item = (NeighborIndex, Ipv4Address, Serial)> + Clone + '_ {
-        self.entries
-            .iter()
-            .enumerate()
-            .filter_map(|(index, entry)| match *entry {
-                Entry::Asking {
-                    address,
-                    serial,
-                    owed: true,
-                    ..
-                } => u8::try_from(index)
-                    .ok()
-                    .map(|index| (NeighborIndex(index), address, serial)),
-                _ => None,
-            })
+    /// The requests owed.
+    #[cfg(test)]
+    pub(crate) fn owed_requests(&self) -> impl Iterator<Item = Owed<N>> + Clone + '_ {
+        Index::every()
+            .zip(&self.entries)
+            .filter_map(|(index, entry)| Owed::of(index, entry))
     }
 
     /// Whether any request is owed: a look at each entry, as
@@ -426,14 +408,16 @@ impl<const N: usize> Neighbors<N> {
             .any(|entry| matches!(entry, Entry::Asking { owed: true, .. }))
     }
 
-    /// The port took the request of entry `index`.
-    pub(crate) fn request_accepted(&mut self, index: NeighborIndex, now: Instant) {
-        if let Some(Entry::Asking {
+    /// The port took the request of `resolution` at `at`.
+    pub(crate) fn request_accepted(&mut self, at: RowIndex, resolution: Serial, now: Instant) {
+        if let Entry::Asking {
+            serial,
             requests,
             next,
             owed,
             ..
-        }) = self.entries.get_mut(usize::from(index.0))
+        } = at.within().slot(&mut self.entries)
+            && *serial == resolution
         {
             *requests = requests.saturating_add(1);
             *next = now.saturating_add(RETRY);
@@ -441,15 +425,15 @@ impl<const N: usize> Neighbors<N> {
         }
     }
 
-    /// The port refused the request of entry `index` for good: this resolution
+    /// The port refused the request of `resolution` at `at` for good: this resolution
     /// ends here, and its address comes back. Nothing asks in its name, so a
     /// later resolution of that address is a new one.
     pub(crate) fn request_refused(
         &mut self,
-        index: NeighborIndex,
+        at: RowIndex,
         resolution: Serial,
     ) -> Option<Ipv4Address> {
-        let entry = self.entries.get_mut(usize::from(index.0))?;
+        let entry = at.within().slot(&mut self.entries);
         match *entry {
             Entry::Asking {
                 address, serial, ..
@@ -588,5 +572,26 @@ mod tests {
         let found = table.find(at(1), Ipv4Address::new(PEER)).unwrap();
         assert_eq!(found.hardware, station(FIRST));
         assert!(!table.holds_still(&found.holds(), at(1)));
+    }
+
+    /// An entry that asks for another by now keeps what it owes, whatever is said of the resolution
+    /// that had it before.
+    #[test]
+    fn what_became_of_an_earlier_resolution_is_nothing_to_the_entrys_next() {
+        let mut table = Neighbors::<1>::new();
+        let mut serials = crate::serial::Serials::new();
+        let (first, second) = (serials.next(), serials.next());
+        table.ask(at(0), Ipv4Address::new(PEER), first, |_| true);
+        let asked = table.owed_request_from(Index::FIRST).unwrap();
+        assert_eq!(asked.serial, first);
+        table.forget_unneeded(|_| false);
+        let other = Ipv4Address::new([192, 0, 2, 3]);
+        table.ask(at(0), other, second, |_| true);
+        table.request_accepted(asked.index.erased(), first, at(0));
+        assert_eq!(table.request_refused(asked.index.erased(), first), None);
+        let owed = table.owed_request_from(Index::FIRST).unwrap();
+        assert_eq!((owed.address, owed.serial), (other, second));
+        table.request_accepted(owed.index.erased(), second, at(0));
+        assert_eq!(table.owed_request_from(Index::FIRST), None);
     }
 }

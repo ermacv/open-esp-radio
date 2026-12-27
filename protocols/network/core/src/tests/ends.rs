@@ -7,6 +7,7 @@ use std::vec::Vec;
 
 use super::*;
 use crate::{CommandId, Ends, WorkId};
+use oer_portable_values_bounded::Index;
 
 /// Four places a socket, to see an order among them.
 type Wide<B> = NetworkOwner<'static, B, SIZE, 2, 4, 2, 2, BLOCKS, Port>;
@@ -54,6 +55,11 @@ fn transmit_next<B>(stack: &mut Wide<B>) {
         .unwrap();
 }
 
+/// The command place of `work`, of a socket with three at the most; none of a close.
+fn nth(work: WorkId) -> Option<usize> {
+    work.place::<3>().map(Index::get)
+}
+
 #[test]
 fn each_end_is_told_once_in_the_order_it_came() {
     wide(|stack| {
@@ -65,8 +71,8 @@ fn each_end_is_told_once_in_the_order_it_came() {
         assert!(told(stack, &ends).is_empty(), "running work is not told");
         // Three commands at once take the first three places.
         assert_eq!(
-            [first.work(), second.work(), third.work()].map(|work| work.place()),
-            [0, 1, 2]
+            [first.work(), second.work(), third.work()].map(nth),
+            [Some(0), Some(1), Some(2)]
         );
         transmit_next(stack);
         assert_eq!(told(stack, &ends), [first.work()]);
@@ -117,7 +123,7 @@ fn a_result_read_before_its_end_is_told_is_never_told() {
         let ends = socket.ends();
         let read = send_wide(stack, &socket, b"read");
         transmit_next(stack);
-        let place = read.work().place();
+        let place = nth(read.work());
         assert_eq!(finished(stack.take_result(read)), Outcome::Accepted);
         let unobserved = send_wide(stack, &socket, b"unobserved");
         transmit_next(stack);
@@ -125,7 +131,7 @@ fn a_result_read_before_its_end_is_told_is_never_told() {
         assert!(told(stack, &ends).is_empty());
         // The place serves again, under another generation.
         let next = send_wide(stack, &socket, b"next");
-        assert_eq!(next.work().place(), place, "the first place freed");
+        assert_eq!(nth(next.work()), place, "the first place freed");
         transmit_next(stack);
         assert_eq!(told(stack, &ends), [next.work()]);
         assert_eq!(finished(stack.take_result(next)), Outcome::Accepted);
@@ -147,7 +153,7 @@ fn a_told_end_names_its_generation_and_an_old_right_finds_nothing() {
         let [end] = told(stack, &ends)[..] else {
             panic!("one end");
         };
-        assert_eq!(end.place(), old_work.place());
+        assert_eq!(nth(end), nth(old_work));
         assert_ne!(end, old_work, "another generation");
         assert_eq!(end, new.work());
     });
@@ -190,7 +196,7 @@ fn running_work_is_offered_in_the_order_it_was_accepted() {
         assert_eq!(finished(stack.take_result(first)), Outcome::Accepted);
         // The third takes the first's place, and goes after the second.
         let third = send_wide(stack, &socket, b"third");
-        assert_eq!(third.work().place(), 0);
+        assert_eq!(nth(third.work()), Some(0));
         let order: Vec<_> = finite(stack.demands(at(1), &()))
             .map(|demand| demand.ready().length)
             .collect();

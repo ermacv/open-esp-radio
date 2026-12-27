@@ -3,6 +3,8 @@
 use core::iter::once;
 use core::num::NonZeroUsize;
 
+use crate::Index;
+
 /// A table of one entry at least, lent for `'a`, of the same type whatever its
 /// length: code over it is built once for tables of all sizes.
 ///
@@ -80,6 +82,18 @@ impl<'a, T> Row<'a, T> {
         }
     }
 
+    /// The index of the entry `at` places from the first, if there are so many.
+    #[must_use]
+    pub fn index(&self, at: usize) -> Option<RowIndex> {
+        (at < self.len().get()).then_some(RowIndex(at))
+    }
+
+    /// How many entries lie before the one at `index`.
+    #[must_use]
+    pub fn before(&self, index: RowIndex) -> usize {
+        index.0 % self.len()
+    }
+
     /// Every entry, in order.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         once(&*self.first).chain(&*self.rest)
@@ -102,6 +116,37 @@ impl<'a, T> Row<'a, T> {
 }
 
 impl RowIndex {
+    /// The place `at` of some table.
+    pub(crate) const fn of(at: usize) -> Self {
+        Self(at)
+    }
+
+    /// The index in a table of `N` entries: the way back from [`Index::erased`].
+    ///
+    /// **It proves nothing of the table.** An index of another table reads some entry of this
+    /// one, reduced below its length, and no word is said of it. So whoever gives one out keeps
+    /// beside it what tells its table and its use: a brand in the type, which no other table has,
+    /// or a serial that the entry holds too and that is compared before the entry is believed.
+    ///
+    /// ```
+    /// use oer_portable_values_bounded::Index;
+    /// let index = Index::<4>::constant::<2>();
+    /// assert_eq!(index.erased().within::<4>(), index);
+    /// assert_eq!(index.erased().within::<2>(), Index::constant::<0>());
+    /// ```
+    ///
+    /// A table without an entry refuses to build:
+    ///
+    /// ```compile_fail,E0080
+    /// let index = oer_portable_values_bounded::Index::<4>::FIRST.erased();
+    /// let nowhere = index.within::<0>();
+    /// # let _ = nowhere;
+    /// ```
+    #[must_use]
+    pub fn within<const N: usize>(self) -> Index<N> {
+        Index::residue(self.0)
+    }
+
     /// Below `length`: `None` for the first, or the place behind it.
     fn behind_first(self, length: NonZeroUsize) -> Option<usize> {
         (self.0 % length).checked_sub(1)
@@ -151,8 +196,11 @@ mod tests {
         for (at, (index, entry)) in row.indexed().enumerate() {
             assert!(core::ptr::eq(row.entry(index), entry));
             assert!(core::ptr::eq(row.get(at).unwrap(), entry));
+            assert_eq!(row.index(at), Some(index));
+            assert_eq!(row.before(index), at);
         }
         assert_eq!(row.get(3), None);
+        assert_eq!(row.index(3), None);
         assert_eq!(row.get_mut(3), None);
         assert_eq!(row.get_mut(2), Some(&mut 7));
         assert_eq!(row.get_mut(0), Some(&mut 3));

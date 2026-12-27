@@ -1532,11 +1532,9 @@ impl<
                         continue;
                     };
                     match self.owner.send(now, socket, remote, block) {
-                        // The core numbers this socket's places below
-                        // `CREDITS`.
                         Ok(command) => {
-                            if let Some(place) = bound.commands.get_mut(command.work().place()) {
-                                *place = Some((command, tag));
+                            if let Some(place) = command.work().place() {
+                                *place.slot(&mut bound.commands) = Some((command, tag));
                             }
                         }
                         Err(refused) => {
@@ -2046,10 +2044,14 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             }
             // The generation decides: a told end that is not this right's
             // command leaves the right where it is.
-            let Some(slot) = self.commands.get_mut(work.place()).filter(|slot| {
-                slot.as_ref()
-                    .is_some_and(|(command, _)| command.work() == work)
-            }) else {
+            let Some(slot) = work
+                .place()
+                .map(|place| place.slot(&mut self.commands))
+                .filter(|slot| {
+                    slot.as_ref()
+                        .is_some_and(|(command, _)| command.work() == work)
+                })
+            else {
                 continue;
             };
             let Some((command, tag)) = slot.take() else {

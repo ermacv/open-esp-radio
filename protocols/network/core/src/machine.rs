@@ -10,7 +10,7 @@ use oer_protocols_network_wire::ip::IpProtocol;
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::{Length, copy};
+use oer_portable_values_bounded::{Index, Length, RowIndex, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
@@ -35,11 +35,11 @@ use crate::diagnostics::{Count, counted};
 use crate::echo::{Echoes, IcmpDrop, Owed};
 use crate::interface::{Addressing, Interface, Ipv4, Station, is_unicast};
 use crate::loans::{LoansRefused, NotLent};
-use crate::neighbor::{Holds, Learned, Look, NeighborIndex, Neighbors};
+use crate::neighbor::{Holds, Learned, Look, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
-    Declared, Occupied, Place, PlaceNumber, PlaceState, Places, Protection, Run, Sending, Vacant,
-    Waits,
+    Declared, Occupied, Place, PlaceAt, PlaceNumber, PlaceState, Places, Protection, Run, Sending,
+    Vacant, Waits,
 };
 use crate::serial::{Serial, Serials};
 use crate::tcp::connection::Works;
@@ -79,12 +79,12 @@ enum Work {
         serial: Serial,
     },
     Request {
-        neighbor: NeighborIndex,
+        neighbor: RowIndex,
         serial: Serial,
     },
     Datagram {
-        socket: SocketIndex,
-        place: PlaceNumber,
+        socket: RowIndex,
+        place: PlaceAt,
         serial: Serial,
         /// While what its demand found of the next hop holds: none for a
         /// broadcast. The station address found goes with the grant.
@@ -219,13 +219,17 @@ pub(crate) enum Frame<'a, T, R, W> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WorkId {
     serial: Serial,
-    place: PlaceNumber,
+    place: PlaceAt,
 }
 
 impl WorkId {
-    /// The command place it runs in, among its socket's.
-    pub const fn place(self) -> usize {
-        self.place.index()
+    /// The command place it runs in, among the `CREDITS` of its socket; none of a close. Its
+    /// serial tells it from the place's other works.
+    pub fn place<const CREDITS: usize>(self) -> Option<Index<CREDITS>> {
+        match self.place {
+            PlaceAt::Command(at) => Some(at.within()),
+            PlaceAt::Close => None,
+        }
     }
 }
 
@@ -521,22 +525,12 @@ impl Prepared {
     }
 }
 
-/// A socket's slot among the core's, which only the core gives: the flow its
-/// work carries.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct SocketIndex(u8);
-
-impl SocketIndex {
-    /// Its slot.
-    const fn slot(self) -> usize {
-        self.0 as usize
-    }
-}
-
 /// A socket. Its handle is not a copy: closing consumes it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct SocketId<B> {
-    index: SocketIndex,
+    /// Its place among the core's; `serial` is that of the socket opened there.
+    index: RowIndex,
+    flow: u8,
     serial: Serial,
     brand: Tag<B>,
 }
@@ -544,7 +538,7 @@ pub struct SocketId<B> {
 impl<B> SocketId<B> {
     /// The flow this socket's work carries.
     pub const fn flow(&self) -> u8 {
-        self.index.0
+        self.flow
     }
 
     /// Where this socket's ends are told ([`Core::next_end`]): it outlives
@@ -563,7 +557,7 @@ impl<B> SocketId<B> {
 /// another, and this tells none of its ends.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Ends<B> {
-    index: SocketIndex,
+    index: RowIndex,
     serial: Serial,
     brand: Tag<B>,
 }
@@ -586,7 +580,7 @@ pub struct Queued<B> {
     pub group: Group<B>,
     /// When it was accepted.
     pub since: Instant,
-    place: PlaceNumber,
+    place: PlaceAt,
     serial: Serial,
     brand: Tag<B>,
 }
@@ -594,8 +588,8 @@ pub struct Queued<B> {
 /// A running command's right to its one result.
 #[derive(Debug, Eq, PartialEq)]
 pub struct CommandId<B> {
-    socket: SocketIndex,
-    place: PlaceNumber,
+    socket: RowIndex,
+    place: PlaceAt,
     serial: Serial,
     brand: Tag<B>,
 }
@@ -1194,8 +1188,8 @@ enum Laid {
 }
 
 /// A free place a datagram may run in, and the neighbor it goes through.
-struct Admitted {
-    vacant: Vacant,
+struct Admitted<const CREDITS: usize> {
+    vacant: Vacant<CREDITS>,
     hop: Option<Ipv4Address>,
 }
 
@@ -1470,7 +1464,7 @@ impl<
     }
 
     /// Resolve `hop` for data, within the control reserve.
-    fn resolve_for_data(&mut self, now: Instant, hop: Ipv4Address) -> Look {
+    fn resolve_for_data(&mut self, now: Instant, hop: Ipv4Address) -> Look<NEIGHBORS> {
         if !self.data_may_resolve(hop) {
             return Look::Full;
         }
@@ -1566,16 +1560,12 @@ impl<
         }
         // A refusal below skips a serial, which only has to be new.
         let serial = self.next_serial();
-        let (index, socket) = self
-            .sockets
-            .iter_mut()
-            .enumerate()
-            .find(|(_, socket)| !socket.in_use())
+        let index = Index::<SOCKETS>::every()
+            .find(|index| !index.entry(&self.sockets).in_use())
             .ok_or(OpenRefused::NoSocket)?;
-        let index_byte = SocketIndex(u8::try_from(index).map_err(|_| OpenRefused::NoSocket)?);
         // The last refusal: nothing is written before it.
-        admit(index)?;
-        let index = index_byte;
+        admit(index.get())?;
+        let socket = index.slot(&mut self.sockets);
         socket.serial = Opening::Last(serial);
         socket.opened = Opened::Open {
             port,
@@ -1585,7 +1575,8 @@ impl<
         socket.dscp = dscp;
         socket.group = group;
         Ok(SocketId {
-            index,
+            index: index.erased(),
+            flow: index.to_u8(),
             serial,
             brand: PhantomData,
         })
@@ -1593,11 +1584,10 @@ impl<
 
     fn socket_mut(
         &mut self,
-        index: SocketIndex,
+        index: RowIndex,
         serial: Serial,
     ) -> Option<&mut Socket<'m, B, SIZE, CREDITS, RECEIVED, T>> {
-        self.sockets
-            .get_mut(index.slot())
+        Some(index.within().slot(&mut self.sockets))
             .filter(|socket| socket.serial == Opening::Last(serial))
     }
 
@@ -1669,7 +1659,7 @@ impl<
         socket: &SocketId<B>,
         remote: Remote,
         length: usize,
-    ) -> Result<Admitted, SendRefusal> {
+    ) -> Result<Admitted<CREDITS>, SendRefusal> {
         let datagram = IPV4_HEADER_LEN
             .saturating_add(UDP_HEADER_LEN)
             .saturating_add(length);
@@ -1677,9 +1667,7 @@ impl<
             return Err(SendRefusal::TooLong);
         }
         let usable = self.usable(now);
-        let open = self
-            .sockets
-            .get(socket.index.slot())
+        let open = Some(socket.index.within().entry(&self.sockets))
             .filter(|open| {
                 open.serial == Opening::Last(socket.serial)
                     && matches!(open.opened, Opened::Open { .. })
@@ -1781,12 +1769,12 @@ impl<
     fn place(
         &mut self,
         socket: &SocketId<B>,
-        admitted: Admitted,
+        admitted: Admitted<CREDITS>,
         run: impl FnOnce(Option<Ipv4Address>) -> Run<'m, B, SIZE, T>,
     ) -> CommandId<B> {
         let serial = self.next_serial();
         let Admitted { vacant, hop } = admitted;
-        let place = vacant.number();
+        let place = vacant.number().erased();
         // `admit` found this place free in this open socket, and nothing ran
         // since.
         if let Some(open) = self.socket_mut(socket.index, socket.serial) {
@@ -1851,10 +1839,8 @@ impl<
 
     /// The command's result, once it ended: its place frees.
     pub fn take_result(&mut self, command: CommandId<B>) -> CommandState<B> {
-        let taken = self
-            .sockets
-            .get_mut(command.socket.slot())
-            .and_then(|socket| socket.places.take(command.place, command.serial));
+        let socket = command.socket.within().slot(&mut self.sockets);
+        let taken = socket.places.take(command.place, command.serial);
         match taken {
             None => CommandState::Gone,
             Some(crate::places::Taken::Ended(outcome)) => CommandState::Finished(outcome),
@@ -1872,7 +1858,10 @@ impl<
     pub fn next_end<C: Count + ?Sized>(&mut self, ends: &Ends<B>, count: &C) -> Option<WorkId> {
         let (place, serial) = self.socket_mut(ends.index, ends.serial)?.places.tell()?;
         counted(count, Count::told);
-        Some(WorkId { serial, place })
+        Some(WorkId {
+            serial,
+            place: place.erased(),
+        })
     }
 
     /// The next of `ends`' socket's declared works to end since this last
@@ -1889,7 +1878,14 @@ impl<
             .places
             .tell_declared()?;
         counted(count, Count::told);
-        Some((WorkId { serial, place }, tag, outcome))
+        Some((
+            WorkId {
+                serial,
+                place: place.erased(),
+            },
+            tag,
+            outcome,
+        ))
     }
 
     /// Every datagram [`Self::evict`] can take back.
@@ -1904,7 +1900,7 @@ impl<
                             flow,
                             group: sending.block.group(),
                             since: sending.waits.since,
-                            place,
+                            place: place.erased(),
                             serial,
                             brand,
                         }),
@@ -1926,15 +1922,16 @@ impl<
             .sockets
             .get_mut(usize::from(queued.flow))
             .map(|socket| &mut socket.places)
-            .filter(|places| {
-                places
-                    .of(queued.place, queued.serial)
-                    .is_some_and(|place| matches!(place.run(), Some(Run::Sending(_))))
-            })
         else {
             return Evicted::NotQueued;
         };
-        if places.end(queued.place, Outcome::Evicted(eviction), pool) == Protection::Ended {
+        let Some((place, _)) = places
+            .of(queued.place, queued.serial)
+            .filter(|(_, place)| matches!(place.run(), Some(Run::Sending(_))))
+        else {
+            return Evicted::NotQueued;
+        };
+        if places.end(place, Outcome::Evicted(eviction), pool) == Protection::Ended {
             self.neighbors_moved();
         }
         self.forget_unneeded();
@@ -1945,9 +1942,8 @@ impl<
     /// frees now; a running command keeps it until its end, so that end
     /// never reaches a later command.
     pub fn drop_observer(&mut self, command: CommandId<B>) {
-        if let Some(socket) = self.sockets.get_mut(command.socket.slot()) {
-            socket.places.unobserve(command.place, command.serial);
-        }
+        let socket = command.socket.within().slot(&mut self.sockets);
+        socket.places.unobserve(command.place, command.serial);
     }
 
     /// The next arrival of `socket`: a datagram, whose block is the caller's and
@@ -1995,7 +1991,7 @@ impl<
             .ok_or(StaleSocket)?;
         let was = core::mem::replace(&mut open.opened, Opened::Closed);
         if was.mode() == Some(Mode::Lend) {
-            pool.loans().revoke(socket.index.slot());
+            pool.loans().revoke(socket.index.within::<SOCKETS>().get());
         }
         while let Some(arrival) = open.received.pop_front() {
             if let Arrival::Datagram(datagram) = arrival {
@@ -2009,10 +2005,9 @@ impl<
             self.neighbors_moved();
         }
         self.forget_unneeded();
-        let place = Places::<'m, B, SIZE, CREDITS, T>::close_number().ok_or(StaleSocket)?;
         Ok(CommandId {
             socket: socket.index,
-            place,
+            place: PlaceAt::Close,
             serial,
             brand: PhantomData,
         })
@@ -2828,9 +2823,7 @@ impl<
         for socket in &mut self.sockets {
             let mut next = socket.places.first_running();
             while let Some(number) = next {
-                let Some((place, behind)) = socket.places.running_at(number) else {
-                    break;
-                };
+                let (place, behind) = socket.places.running_at(number);
                 next = behind;
                 let Some(run) = place.run() else { continue };
                 let Some(waits) = run.waits().copied() else {
@@ -2978,20 +2971,20 @@ impl<
             },
             brand,
         });
-        let requests = self
-            .neighbors
-            .owed_requests()
-            .map(move |(neighbor, _, serial)| Demand {
-                ready: Ready {
-                    class: Class::Control,
-                    length: ARP_FRAME,
-                    peer: Eui48::BROADCAST,
-                    flow: None,
-                    dscp: BEST_EFFORT,
-                },
-                work: Work::Request { neighbor, serial },
-                brand,
-            });
+        let requests = self.neighbors.owed_requests().map(move |owed| Demand {
+            ready: Ready {
+                class: Class::Control,
+                length: ARP_FRAME,
+                peer: Eui48::BROADCAST,
+                flow: None,
+                dscp: BEST_EFFORT,
+            },
+            work: Work::Request {
+                neighbor: owed.index.erased(),
+                serial: owed.serial,
+            },
+            brand,
+        });
         let dhcp = self
             .address
             .client()
@@ -3055,9 +3048,9 @@ impl<
             })
         });
         let datagrams = (0..SOCKETS)
-            .filter_map(|offset| self.cursor.wrapping_add(offset).checked_rem(SOCKETS))
-            .filter_map(|index| Some((index, self.sockets.get(index)?)))
-            .flat_map(move |(index, socket)| {
+            .map(|offset| Index::<SOCKETS>::residue(self.cursor.wrapping_add(offset)))
+            .flat_map(move |index| {
+                let socket = index.entry(&self.sockets);
                 socket.places.running().filter_map(move |(number, place)| {
                     counted(count, Count::walked);
                     self.datagram_demand(now, index, socket, number, place)
@@ -3085,10 +3078,10 @@ impl<
     fn datagram_demand(
         &self,
         now: Instant,
-        index: usize,
+        index: Index<SOCKETS>,
         socket: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
-        number: PlaceNumber,
-        place: &Place<'m, B, SIZE, T>,
+        number: PlaceNumber<CREDITS>,
+        place: &Place<'m, B, SIZE, CREDITS, T>,
     ) -> Option<Demand<B>> {
         let (remote, hop, length) = match place.run()? {
             Run::Sending(sending) => (sending.remote, sending.hop, sending.block.octets().len()),
@@ -3115,12 +3108,12 @@ impl<
                 class: Class::Data,
                 length: HEADERS.saturating_add(length),
                 peer,
-                flow: u8::try_from(index).ok(),
+                flow: Some(index.to_u8()),
                 dscp: socket.dscp,
             },
             work: Work::Datagram {
-                socket: SocketIndex(u8::try_from(index).ok()?),
-                place: number,
+                socket: index.erased(),
+                place: number.erased(),
                 serial,
                 found: found.map(|(holds, _)| holds),
             },
@@ -3222,11 +3215,16 @@ impl<
                 )
             }
             Work::Request { neighbor, serial } => {
-                let (_, address, _) = self
+                let owed = self
                     .neighbors
-                    .owed_requests()
-                    .find(|owed| (owed.0, owed.2) == (neighbor, serial))?;
-                self.arp_frame(Operation::Request, Eui48::BROADCAST, Eui48::ZERO, address)
+                    .owed_request_from(neighbor.within())
+                    .filter(|owed| owed.serial == serial)?;
+                self.arp_frame(
+                    Operation::Request,
+                    Eui48::BROADCAST,
+                    Eui48::ZERO,
+                    owed.address,
+                )
             }
             Work::Datagram {
                 socket,
@@ -3464,17 +3462,17 @@ impl<
     fn datagram_frame(
         &self,
         now: Instant,
-        socket: SocketIndex,
-        place: PlaceNumber,
+        socket: RowIndex,
+        place: PlaceAt,
         serial: Serial,
         (peer, found): (Eui48, Option<Holds>),
     ) -> Option<Frame<'_, T, S::Reply<'_>, X::Segment<'_>>> {
         // No frame leaves from an address past its lease's end.
         let source = self.usable(now)?.address();
-        let open = self.sockets.get(socket.slot())?;
+        let open = socket.within().entry(&self.sockets);
         // A socket being closed has no port: its running work sends nothing.
         open.opened.port()?;
-        let entry = open.places.of(place, serial)?;
+        let (_, entry) = open.places.of(place, serial)?;
         let (remote, hop, data, length) = match entry.run()? {
             Run::Sending(sending) => (
                 sending.remote,
@@ -3671,13 +3669,11 @@ impl<
         else {
             return;
         };
-        self.cursor = socket.slot().wrapping_add(1);
-        let ended = self
-            .sockets
-            .get_mut(socket.slot())
-            .map(|open| &mut open.places)
-            .filter(|places| places.of(place, serial).is_some())
-            .map(|places| places.end(place, outcome, pool));
+        let index = socket.within::<SOCKETS>();
+        self.cursor = index.get().wrapping_add(1);
+        let places = &mut index.slot(&mut self.sockets).places;
+        let running = places.of(place, serial).map(|(number, _)| number);
+        let ended = running.map(|number| places.end(number, outcome, pool));
         if ended == Some(Protection::Ended) {
             self.neighbors_moved();
         }
@@ -3698,7 +3694,9 @@ impl<
             Work::Reply { serial } => {
                 self.replies.retain(|reply| reply.serial != serial);
             }
-            Work::Request { neighbor, .. } => self.neighbors.request_accepted(neighbor, now),
+            Work::Request { neighbor, serial } => {
+                self.neighbors.request_accepted(neighbor, serial, now);
+            }
             Work::Dhcp { serial, .. } => {
                 self.identification = self.identification.wrapping_add(1);
                 self.dhcp_sent(now, serial);
@@ -3727,15 +3725,13 @@ impl<
                 serial,
                 ..
             } => {
-                self.cursor = socket.slot().wrapping_add(1);
+                let index = socket.within::<SOCKETS>();
+                self.cursor = index.get().wrapping_add(1);
                 self.identification = self.identification.wrapping_add(1);
-                let places = self
-                    .sockets
-                    .get_mut(socket.slot())
-                    .map(|open| &mut open.places)
-                    .filter(|places| places.of(place, serial).is_some());
-                let (protection, given) = match places {
-                    Some(places) => places.end_given(place, Outcome::Accepted, pool),
+                let places = &mut index.slot(&mut self.sockets).places;
+                let running = places.of(place, serial).map(|(number, _)| number);
+                let (protection, given) = match running {
+                    Some(number) => places.end_given(number, Outcome::Accepted, pool),
                     None => (Protection::NoneHeld, None),
                 };
                 if protection == Protection::Ended {
@@ -4061,11 +4057,11 @@ const fn leasing_ready(due: &Due) -> (usize, Eui48) {
 /// Where a walk of the ready work stands: each source in turn, each read in
 /// its own state, so the walk holds a few indices and no adapters.
 #[derive(Clone, Copy, Debug)]
-enum DemandAt {
+enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     /// The next ARP reply owed, by its place in the list.
     Replies(usize),
     /// The next neighbor entry to look at for an owed request.
-    Requests(usize),
+    Requests(Option<Index<NEIGHBORS>>),
     /// The DHCP client's owed message.
     Dhcp,
     /// The DHCP server's next reply owed after this serial (`None`: the
@@ -4082,7 +4078,7 @@ enum DemandAt {
     /// chain's head is next), or a connection's next text.
     Datagrams {
         offset: usize,
-        at: Option<PlaceNumber>,
+        at: Option<PlaceNumber<CREDITS>>,
     },
     Done,
 }
@@ -4108,7 +4104,7 @@ pub struct Demands<
     core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
     now: Instant,
     count: &'s C,
-    at: DemandAt,
+    at: DemandAt<CREDITS, NEIGHBORS>,
 }
 
 // A walk holds references and indices: a copy of one goes on from where it
@@ -4182,19 +4178,24 @@ impl<
                             },
                         ));
                     }
-                    None => self.at = DemandAt::Requests(0),
+                    None => self.at = DemandAt::Requests(Some(Index::FIRST)),
                 },
-                DemandAt::Requests(from) => match core.neighbors.owed_request_from(from) {
-                    Some(((neighbor, _, serial), after)) => {
-                        self.at = DemandAt::Requests(after);
-                        return Some(control(
-                            ARP_FRAME,
-                            Eui48::BROADCAST,
-                            Work::Request { neighbor, serial },
-                        ));
+                DemandAt::Requests(from) => {
+                    match from.and_then(|from| core.neighbors.owed_request_from(from)) {
+                        Some(owed) => {
+                            self.at = DemandAt::Requests(owed.index.next());
+                            return Some(control(
+                                ARP_FRAME,
+                                Eui48::BROADCAST,
+                                Work::Request {
+                                    neighbor: owed.index.erased(),
+                                    serial: owed.serial,
+                                },
+                            ));
+                        }
+                        None => self.at = DemandAt::Dhcp,
                     }
-                    None => self.at = DemandAt::Dhcp,
-                },
+                }
                 DemandAt::Dhcp => {
                     self.at = DemandAt::Leasing(None);
                     let owed = core.address.client().and_then(|client| {
@@ -4291,27 +4292,23 @@ impl<
                             None => continue,
                         }
                     }
-                    let socket = index.and_then(|index| Some((index, core.sockets.get(index)?)));
-                    let Some((index, socket)) = socket else {
+                    let index = index.and_then(|index| Index::<SOCKETS>::new(index).ok());
+                    let Some(index) = index else {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),
                             at: None,
                         };
                         continue;
                     };
-                    let number = match at {
-                        Some(number) => Some(number),
-                        None => socket.places.first_running(),
-                    };
-                    let Some((number, (place, next))) =
-                        number.and_then(|number| Some((number, socket.places.running_at(number)?)))
-                    else {
+                    let socket = index.entry(&core.sockets);
+                    let Some(number) = at.or_else(|| socket.places.first_running()) else {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),
                             at: None,
                         };
                         continue;
                     };
+                    let (place, next) = socket.places.running_at(number);
                     self.at = match next {
                         Some(next) => DemandAt::Datagrams {
                             offset,
@@ -4351,7 +4348,9 @@ enum Kept<T> {
 }
 
 impl<T> Kept<T> {
-    fn of<B, const SIZE: usize>(place: Place<'_, B, SIZE, T>) -> Self {
+    fn of<B, const SIZE: usize, const CREDITS: usize>(
+        place: Place<'_, B, SIZE, CREDITS, T>,
+    ) -> Self {
         match place.into_state() {
             PlaceState::Occupied(Occupied {
                 serial,
@@ -4387,15 +4386,14 @@ impl<B, const SOCKETS: usize, const CREDITS: usize, T: Copy>
         &mut self,
         socket: &SocketId<B>,
     ) -> impl Iterator<Item = (WorkId, T, Outcome)> + '_ {
-        let index = socket.index.slot();
-        let own = self.generations.get(index) == Some(&Opening::Last(socket.serial));
-        self.results
-            .get_mut(index)
-            .filter(|_| own)
+        let index = socket.index.within();
+        let own = index.read(&self.generations) == Opening::Last(socket.serial);
+        own.then(|| index.slot(&mut self.results))
             .into_iter()
             .flatten()
-            .zip(PlaceNumber::in_order())
+            .zip(Index::<CREDITS>::every())
             .filter_map(|(kept, place)| {
+                let place = PlaceAt::Command(place.erased());
                 let Kept::Declared {
                     serial,
                     outcome,
@@ -4411,13 +4409,10 @@ impl<B, const SOCKETS: usize, const CREDITS: usize, T: Copy>
 
     /// The command's result, once.
     pub fn take(&mut self, command: CommandId<B>) -> CommandState<B> {
-        let kept = self
-            .results
-            .get_mut(command.socket.slot())
-            .and_then(|places| places.get_mut(command.place.index()))
-            .or_else(|| self.closes.get_mut(command.socket.slot()));
-        let Some(kept) = kept else {
-            return CommandState::Gone;
+        let socket = command.socket.within::<SOCKETS>();
+        let kept = match command.place {
+            PlaceAt::Command(at) => at.within().slot(socket.slot(&mut self.results)),
+            PlaceAt::Close => socket.slot(&mut self.closes),
         };
         match *kept {
             Kept::Result { serial, outcome }
