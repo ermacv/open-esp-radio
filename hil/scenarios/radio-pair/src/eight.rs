@@ -12,8 +12,35 @@ use crate::{RECEIVER, SENDER, STEP, keep, within};
 
 type Table = Vec<serde_json::Value>;
 
-/// The port's queue of best effort, which every template goes on.
-const FROM: u8 = 2;
+/// The queue on which the port sent the last chain: the one of 0 to 3 whose CONTROL alone names a
+/// descriptor other than before, as `heads` were.
+fn sent_on(cx: &mut Cx<'_>, heads: &mut [u32; 4]) -> Result<u8, Failure> {
+    let at: Vec<u16> = (0..4).map(|queue| control(queue) + 12).collect();
+    let now = read(cx, &at)?;
+    let now: [u32; 4] = now
+        .try_into()
+        .map_err(|_| Failure::Fail("four words were asked".into()))?;
+    let moved: Vec<u8> = (0..4_u8)
+        .zip(now.iter().zip(heads.iter()))
+        .filter(|(_, (now, was))| now != was)
+        .map(|(queue, _)| queue)
+        .collect();
+    *heads = now;
+    // One that did not move is the last one's.
+    println!(
+        "measure768 {{\"heads\": {:?}, \"moved\": {moved:?}}}",
+        hex(&now)
+    );
+    match moved.as_slice() {
+        [one] => Ok(*one),
+        [] => (0..4_u8)
+            .zip(now)
+            .find(|(_, now)| *now != 0)
+            .map(|(queue, _)| queue)
+            .ok_or_else(|| Failure::Fail("no queue sent".into())),
+        more => Err(Failure::Fail(format!("queues {more:?} sent"))),
+    }
+}
 
 fn hex(words: &[u32]) -> Vec<String> {
     words.iter().map(|word| format!("{word:08x}")).collect()
@@ -100,7 +127,7 @@ pub(crate) fn template(
 }
 
 pub(crate) const PLAIN: Replay = Replay {
-    from: FROM,
+    from: 0,
     to: Bank {
         queue: 0,
         aifsn: 2,
@@ -186,6 +213,7 @@ pub(crate) fn beacon(kind: u8, to: [u8; 6], from: [u8; 6]) -> Vec<u8> {
 fn beacons(
     cx: &mut Cx<'_>,
     table: &mut Table,
+    heads: &mut [u32; 4],
     (sender, receiver): ([u8; 6], [u8; 6]),
 ) -> Result<(), Failure> {
     let rows = [
@@ -221,15 +249,17 @@ fn beacons(
     let mut start = true;
     for (name, frame, answered, rate, interface) in rows {
         let sent = template(cx, &frame, answered, rate)?;
+        let from = sent_on(cx, heads)?;
         told(
             table,
-            serde_json::json!({ "template": name, "ended": sent }),
+            serde_json::json!({ "template": name, "ended": sent, "from": from }),
         );
         for turn in 0..2 {
             for queue in 0..8 {
                 let (to, seen, stamps) = stamped(
                     cx,
                     Replay {
+                        from,
                         to: on(queue),
                         repeats: 10,
                         gap_micros: 10_000,
@@ -260,12 +290,13 @@ fn beacons(
 }
 
 /// Every pair of queues whose waits end in one slot.
-fn ties(cx: &mut Cx<'_>, table: &mut Table) -> Result<(), Failure> {
+fn ties(cx: &mut Cx<'_>, table: &mut Table, from: u8) -> Result<(), Failure> {
     for low in 0..8 {
         for high in low + 1..8 {
             let (to, against) = replay(
                 cx,
                 Replay {
+                    from,
                     to: on(low),
                     against: Some(on(high)),
                     ..PLAIN
@@ -280,39 +311,283 @@ fn ties(cx: &mut Cx<'_>, table: &mut Table) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The means' own control: the bank that sent, copied onto itself.
+fn itself(cx: &mut Cx<'_>, table: &mut Table, from: u8) -> Result<(), Failure> {
+    let (itself, _) = replay(
+        cx,
+        Replay {
+            from,
+            to: on(from),
+            ..PLAIN
+        },
+    )?;
+    told(
+        table,
+        serde_json::json!({ "onto itself": ends(&itself), "from": from }),
+    );
+    if itself.statuses[0] != 100 {
+        return Err(Failure::Fail(format!("the means: {itself:?}")));
+    }
+    Ok(())
+}
+
 pub(crate) fn first(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut table = Table::new();
     let sender = fresh_sender(cx, None)?;
     let receiver = fresh_receiver(cx, sender)?;
     target(cx, receiver)?;
-    banks(cx, &mut table)?;
+    let mut heads = [0; 4];
     let frame = beacon(0x80, [0xff; 6], sender);
     let sent = template(cx, &frame, false, Rate::Ofdm6M)?;
-    let heads: Vec<u16> = (0..8).map(|queue| control(queue) + 12).collect();
-    let heads = read(cx, &heads)?;
+    told(&mut table, serde_json::json!({ "control": sent }));
+    let from = sent_on(cx, &mut heads)?;
+    itself(cx, &mut table, from)?;
+    beacons(cx, &mut table, &mut heads, (sender, receiver))?;
+    template(cx, &frame, false, Rate::Ofdm6M)?;
+    let from = sent_on(cx, &mut heads)?;
+    ties(cx, &mut table, from)?;
+    // Behind them, since the port's first frame behind the words' row was withdrawn by its lifetime.
+    banks(cx, &mut table)?;
+    keep(cx, SENDER, "eight-first", &table);
+    stop_receiver(cx)
+}
+
+/// The sender's `single` frame of 200 octets to `to`, whose pattern the receiver knows.
+fn pattern(to: [u8; 6], from: [u8; 6]) -> Vec<u8> {
+    let mut frame = vec![0x08, 0, 0, 0];
+    frame.extend(to);
+    frame.extend(from);
+    frame.extend(to);
+    frame.extend([0x40, 0x12]);
+    frame.extend((24..200_u16).map(|offset| offset.to_le_bytes()[0]));
+    frame
+}
+
+/// `request` on each queue in turns, twice, through a window: the ends, what the receiver had, and
+/// its counters of RTS.
+fn each(cx: &mut Cx<'_>, table: &mut Table, name: &str, request: Replay) -> Result<(), Failure> {
+    for turn in 0..2 {
+        for queue in 0..8 {
+            let (before, _) = crate::figures::mac(cx)?;
+            let posted = cx.device(RECEIVER)?.post(Window {
+                millis: 900,
+                record: Record::Counts,
+            })?;
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            let (to, _) = replay(
+                cx,
+                Replay {
+                    to: Bank {
+                        queue,
+                        ..request.to
+                    },
+                    ..request
+                },
+            )?;
+            let windowed: Windowed = cx.device(RECEIVER)?.wait(posted, STEP)?;
+            let (after, _) = crate::figures::mac(cx)?;
+            let Windowed::Counted {
+                counts,
+                signal,
+                stream,
+                ..
+            } = windowed
+            else {
+                return Err(Failure::Fail(format!("window: {windowed:?}")));
+            };
+            let sealed = match cx.device(RECEIVER)?.call(Stamps { page: 0 }, STEP)? {
+                Stamped::Page { seen, stamps } => {
+                    let mut bodies: Vec<String> = stamps
+                        .iter()
+                        .map(|one| format!("{:016x}", one.timestamp))
+                        .collect();
+                    bodies.sort();
+                    bodies.dedup();
+                    serde_json::json!({ "seen": seen, "bodies": bodies })
+                }
+                Stamped::Refused(_) => serde_json::Value::Null,
+            };
+            // The BlockAck's words of every queue.
+            let words: Vec<u16> = (0..8).map(|queue| vector(queue) + 0x54).collect();
+            let bitmaps = read(cx, &words)?;
+            told(
+                table,
+                serde_json::json!({
+                    "row": name, "turn": turn, "queue": queue, "ends": ends(&to),
+                    "patterns": counts.patterns, "signal": signal, "stream": stream,
+                    "sealed": sealed, "bitmaps low": hex(&bitmaps),
+                    "rts": after.rts_interrupt.wrapping_sub(before.rts_interrupt),
+                }),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Rows A, F, P, R and G of `tasks/768`.
+pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_radio_pair::{
+        Agreement, AmpduAir, Category, Disturb, Guard, HeAir, HeGuard, HtAir, RtsThreshold,
+        SingleAir, Spacing, Stream, StreamBss, StreamCipher, StreamPpdu, Streamed, Width,
+    };
+    let mut table = Table::new();
+    let sender = fresh_sender(cx, None)?;
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    let mut heads = [0; 4];
+    let twenty = Replay {
+        repeats: 20,
+        gap_micros: 1_000,
+        ..PLAIN
+    };
+    let to_us = pattern(receiver, sender);
+    let sent = template(cx, &to_us, true, Rate::Ofdm6M)?;
+    let from = sent_on(cx, &mut heads)?;
     told(
         &mut table,
-        serde_json::json!({ "control": sent, "the queues' CONTROL": hex(&heads) }),
+        serde_json::json!({ "template": sent, "from": from }),
     );
-    // The means' own control: the bank copied onto itself.
-    let (itself, _) = replay(
+    itself(cx, &mut table, from)?;
+    let answered = Replay { from, ..twenty };
+    each(cx, &mut table, "answered", answered)?;
+    // POWER's first octet, the data's index.
+    for (name, code) in [("power 24", 24), ("power 0", 0), ("power -8", 0xf8)] {
+        let request = Replay {
+            power: (0xff, code),
+            ..answered
+        };
+        each(cx, &mut table, name, request)?;
+    }
+    // A lifetime of 16 TU under a held channel; then a chain that waits, taken back at 60 ms.
+    for (name, lifetime_tu) in [("held, 16 TU", 16), ("held, taken back", 0xfff)] {
+        let request = Replay {
+            held: true,
+            lifetime_tu,
+            repeats: 5,
+            ..answered
+        };
+        each(cx, &mut table, name, request)?;
+    }
+    each(cx, &mut table, "answered again", answered)?;
+    for (name, rate) in [
+        ("answered at 1M", Rate::Dsss1M),
+        ("answered at 54M", Rate::Ofdm54M),
+    ] {
+        template(cx, &to_us, true, rate)?;
+        let from = sent_on(cx, &mut heads)?;
+        each(cx, &mut table, name, Replay { from, ..twenty })?;
+    }
+    let sent = template(
         cx,
-        Replay {
-            to: on(FROM),
-            ..PLAIN
-        },
+        &pattern([2, 0, 0, 0, 0, 0x99], sender),
+        true,
+        Rate::Ofdm6M,
     )?;
     told(
         &mut table,
-        serde_json::json!({ "onto itself": ends(&itself) }),
+        serde_json::json!({ "template to nobody": sent }),
     );
-    if itself.completed != 100 {
-        keep(cx, SENDER, "eight-first", &table);
-        return Err(Failure::Fail(format!("the means: {itself:?}")));
+    let from = sent_on(cx, &mut heads)?;
+    each(cx, &mut table, "to nobody", Replay { from, ..twenty })?;
+
+    let he = HeAir {
+        mcs: 4,
+        guard: HeGuard::Ltf2xNs800,
+    };
+    let singles = |rate| StreamPpdu::Singles { rate };
+    let aggregates = |rate| StreamPpdu::Aggregates {
+        window: 64,
+        spacing: Spacing::NoRestriction,
+        rate,
+    };
+    let ht = AmpduAir::Ht(HtAir {
+        mcs: 7,
+        guard: Guard::Long,
+        width: Width::Mhz20,
+    });
+    let every = RtsThreshold::Every;
+    let off = RtsThreshold::Off;
+    let ccmp = StreamCipher::Ccmp128;
+    let open = StreamCipher::Open;
+    for (name, frames, cipher, threshold, ppdu) in [
+        (
+            "sealed at 6M",
+            1,
+            ccmp,
+            off,
+            singles(SingleAir::Legacy(Rate::Ofdm6M)),
+        ),
+        ("HE single", 1, open, off, singles(SingleAir::He(he))),
+        (
+            "HE behind an RTS",
+            1,
+            open,
+            every,
+            singles(SingleAir::He(he)),
+        ),
+        ("HT aggregate", 8, open, off, aggregates(ht)),
+        ("HE aggregate", 8, open, off, aggregates(AmpduAir::He(he))),
+        (
+            "HE aggregate behind an RTS",
+            8,
+            open,
+            every,
+            aggregates(AmpduAir::He(he)),
+        ),
+        ("sealed HT aggregate", 8, ccmp, off, aggregates(ht)),
+    ] {
+        let agreed = matches!(ppdu, StreamPpdu::Aggregates { .. });
+        if agreed {
+            cx.device(RECEIVER)?.call(
+                Agreement::Open {
+                    entry: 0,
+                    tid: 0,
+                    start: 0,
+                    window: 64,
+                },
+                STEP,
+            )?;
+        }
+        let sent: Streamed = cx.device(SENDER)?.call(
+            Stream {
+                frames,
+                length: 200,
+                start: 0,
+                category: Category::BestEffort,
+                cipher,
+                ppdu,
+                bss: StreamBss {
+                    color: 0,
+                    threshold,
+                },
+                disturb: Disturb::Nothing,
+            },
+            within(1_000),
+        )?;
+        let from = sent_on(cx, &mut heads)?;
+        told(
+            &mut table,
+            serde_json::json!({ "template": name, "from": from, "ended": sent.ended, "tally": sent.tally }),
+        );
+        let request = Replay {
+            from,
+            keys: cipher == ccmp,
+            ..twenty
+        };
+        each(cx, &mut table, name, request)?;
+        if name == "sealed at 6M" {
+            // The entry of the group's key, zero, in PLCP1 22:17.
+            let request = Replay {
+                plcp1: (0x3f << 17, 0),
+                ..request
+            };
+            each(cx, &mut table, "sealed by the group's entry", request)?;
+        }
+        if agreed {
+            cx.device(RECEIVER)?
+                .call(Agreement::Close { entry: 0 }, STEP)?;
+        }
     }
-    beacons(cx, &mut table, (sender, receiver))?;
-    template(cx, &frame, false, Rate::Ofdm6M)?;
-    ties(cx, &mut table)?;
-    keep(cx, SENDER, "eight-first", &table);
+    keep(cx, SENDER, "eight-second", &table);
     stop_receiver(cx)
 }

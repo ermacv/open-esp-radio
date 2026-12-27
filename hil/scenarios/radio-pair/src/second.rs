@@ -202,3 +202,59 @@ pub(crate) fn counter(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, SENDER, "second-channel", &table);
     stop_receiver(cx)
 }
+
+/// Each octet of `wifi_bb+0x01c` at -20 and at -90, and the counter under it.
+pub(crate) fn threshold(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut table = Table::new();
+    let jammer = three(cx)?;
+    cx.device(RECEIVER)?
+        .call(service::Expect { sender: jammer }, STEP)?;
+    aside(cx, Some(-8), Some(13))?;
+    heard(cx, &mut table, "on 13 at -8".into())?;
+    const AT: (Of, u16) = (Of::Bb, 0x01c);
+    let found = words(cx, &[], &[AT])?
+        .first()
+        .copied()
+        .ok_or_else(|| Failure::Fail("one word was asked".into()))?;
+    let mut settings = vec![("as found".to_owned(), found)];
+    for octet in 0..4 {
+        for level in [-20_i8, -90] {
+            let shift = 8 * octet;
+            let value = found & !(0xff << shift) | u32::from(level.cast_unsigned()) << shift;
+            settings.push((format!("octet {octet} at {level}"), value));
+        }
+    }
+    settings.push(("as found again".to_owned(), found));
+    for (name, value) in settings {
+        let mut shares = Vec::new();
+        for channel in [None, Some(13), Some(9)] {
+            let take = |cx: &mut Cx<'_>| {
+                words(cx, &[(AT.0, AT.1, value)], &[AT])?;
+                let taken = (0..5)
+                    .map(|_| counted(cx, 0x10_0000, 3))
+                    .collect::<Result<Vec<_>, _>>()?;
+                words(cx, &[(AT.0, AT.1, found)], &[AT])?;
+                Ok(taken)
+            };
+            let taken = match channel {
+                None => take(cx)?,
+                Some(_) => {
+                    aside(cx, Some(-8), channel)?;
+                    jam(cx, take)?
+                }
+            };
+            shares.push(
+                taken
+                    .iter()
+                    .map(|one| one["results"][1].clone())
+                    .collect::<Vec<_>>(),
+            );
+        }
+        told(
+            &mut table,
+            serde_json::json!({ "setting": name, "word": format!("{value:08x}"), "silent": shares[0], "on 13": shares[1], "on 9": shares[2] }),
+        );
+    }
+    keep(cx, SENDER, "threshold", &table);
+    stop_receiver(cx)
+}
