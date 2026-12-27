@@ -10,7 +10,6 @@
 //! `lbu a1, 22(a5)`). SOURCE: Blobray `function-records` of the five
 //! functions on `pin:esp32s31/rom`.
 
-use oer_portable_machine_model::AsWritten;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, observe_temperature_with_hal,
@@ -113,7 +112,7 @@ fn models(case: Case) -> Devices {
             HostScript::Idle(HostIdle::AtFirstRead),
             AnalogAsWritten::new(case.dac),
         ),
-        AsWritten,
+        super::written(),
     );
     devices.temperature = TemperatureSensor::new(SensorOutput::Code(case.code));
     devices

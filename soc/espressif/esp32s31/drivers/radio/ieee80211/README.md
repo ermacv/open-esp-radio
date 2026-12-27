@@ -56,8 +56,9 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
   that names more does not build, and the error names the first such thing. A form that no run has shown
   over the MAC's queues is not in it.
-- **The HE state** (`he`) goes to the MAC as the vendor writes it. The padding by constellation and a
-  leave that takes the identifier back are not there.
+- **The HE state** (`he`) goes to the MAC in the vendor's order, but for a padding of each constellation's
+  own and a leave that writes the start's values (the pairs `he-packet-padding` and `he-leave`). An
+  association's color is always its response's; the vendor's own rule is read and was not run.
 - **The port's life** (`life`) has two things. `Needs` joins those that ask for a
   stop (the ring's server, the transmit device, the session, the MAC's handler) into the contract's one signal, which stands until its answer.
   `Rights` makes the contract's rights: the radio is said to be stopped for a MAC at
@@ -68,7 +69,9 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   or `Auxiliary`) it pends the task that serves the ring, and for a chain's end or for what closes
   its line the port's own, each through its `Pend`, from
   the handler's own witness (`Here`). It reads the bank through
-  `MacEvents`, which the crate implements for the HAL's event registers.
+  `MacEvents`, the unit's, which its event registers are wherever they lie, so the
+  port's suite enters it over a journal. Where it parts from the vendor's handler: the pair
+  `mac-interrupt`.
   It leaves its line closed (`Leaves::Stands`) for a fatal assertion, whose RAW word is kept
   in a queue of depth one (a second while the first lies is latched as
   `FatalWordNotKept`), for a cause that is up behind the last clear, and for an entry that saw

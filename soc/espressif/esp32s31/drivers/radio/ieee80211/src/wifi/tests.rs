@@ -10,7 +10,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
 use oer_ip_espressif_wifi_mac_block::MacAddress;
-use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
+use oer_ip_espressif_wifi_mac_block::registers::status;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, PortRates, Protection, SingleAt, SinglePpdu,
 };
@@ -529,7 +529,7 @@ where
             Asks,
             Asks,
         );
-        asks::listens(raise);
+        asks::listens(raise, session.events());
         Self {
             parts: PortParts::build(
                 Box::leak(Box::new(MaybeUninit::uninit())),
@@ -641,11 +641,13 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         words.filter(|(_, word)| *word != 0).collect()
     }
 
-    /// The MAC raises `seen`: its handler enters while its line is open.
-    fn rises(&self, seen: MacInterruptSeen) {
+    /// The MAC raises `causes`: its handler enters while its line is open and a cause is enabled.
+    fn rises(&self, causes: u32) {
+        let bank = self.session.interrupts();
+        bank.raise(causes);
         let open = matches!(self.lines.borrow().last(), Some((LineStore::Opened, _)));
-        if open {
-            asks::rises(seen.set());
+        if open && bank.is_up() {
+            asks::enters(self.session.events());
         }
     }
 
@@ -663,7 +665,7 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
     fn arrives(&mut self, bytes: &[u8], header: [u8; HEADER]) {
         let unit = self.unit(bytes, header);
         if self.session.receiver().air(&unit, Air::Addressed) == Fate::Stored {
-            self.rises(MacInterruptSeen::RxSuccess);
+            self.rises(status::RX_SUCCESS_MASK);
         }
         assert_eq!(
             self.session.receiver().refused(),
@@ -691,7 +693,7 @@ impl<H: Dma, L: Layout> Stand<'_, '_, H, L> {
         if self.holds == Holds::Nothing {
             for queue in core::mem::take(&mut self.on) {
                 queues.end(queue);
-                self.rises(MacInterruptSeen::TxComplete);
+                self.rises(status::TX_COMPLETE_MASK);
             }
         }
     }
@@ -817,9 +819,9 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
             Wrong::Walk => {
                 let unit = self.unit(&[0; 24], header(24));
                 self.session.receiver().air_with_a_wrong_length(&unit);
-                self.rises(MacInterruptSeen::RxSuccess);
+                self.rises(status::RX_SUCCESS_MASK);
             }
-            Wrong::Fatal => self.rises(MacInterruptSeen::FatalAssertion),
+            Wrong::Fatal => self.rises(status::FATAL_ASSERTION_MASK),
             Wrong::Phy => self.session.needs_stop(),
         }
     }
@@ -1253,11 +1255,9 @@ fn the_line_over_two_runs<'id, H: Dma>(
         let log = seated.stand.session.log();
         let started = log.accesses().len();
         assert_eq!(stores(), [(LineStore::Opened, started)]);
-        let mut hears = |seen: MacInterruptSeen| {
-            asks::rises(match seen {
-                MacInterruptSeen::Nothing => MacInterruptSeenSet::EMPTY,
-                seen => seen.set(),
-            });
+        let mut hears = |causes: u32| {
+            seated.stand.session.interrupts().raise(causes);
+            asks::enters(seated.stand.session.events());
             let mut cx = Context::from_waker(Waker::noop());
             let port = &mut seated.stand.port;
             let needs = port.poll_facts(&mut cx, Instant::EPOCH).needs_stop;
@@ -1267,19 +1267,14 @@ fn the_line_over_two_runs<'id, H: Dma>(
             )
         };
         let opened = [LineStore::Opened].to_vec();
+        const NOTHING: u32 = 0;
+        assert_eq!(hears(NOTHING), (Signal::Quiet, opened.clone()));
         assert_eq!(
-            hears(MacInterruptSeen::Nothing),
-            (Signal::Quiet, opened.clone())
-        );
-        assert_eq!(
-            hears(MacInterruptSeen::Auxiliary),
+            hears(status::RX_ASSOCIATED_AUXILIARY_5_MASK),
             (Signal::Quiet, Vec::new())
         );
-        assert_eq!(hears(MacInterruptSeen::Nothing), (Signal::Quiet, opened));
-        assert_eq!(
-            hears(MacInterruptSeen::Nothing),
-            (Signal::Raised, Vec::new())
-        );
+        assert_eq!(hears(NOTHING), (Signal::Quiet, opened));
+        assert_eq!(hears(NOTHING), (Signal::Raised, Vec::new()));
         // Its stop, and the next run's start.
         let before = log.accesses().len();
         let running = seated.running.take().expect("the radio runs");

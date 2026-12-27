@@ -7,7 +7,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{Access, AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Access, Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{TxDcPwdetFields, within};
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
@@ -99,7 +99,7 @@ fn models(_case: Use) -> Devices {
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        super::written(),
     )
 }
 

@@ -37,7 +37,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::{FReg, Reg, Registers};
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::TxResponse;
 use oer_protocols_ieee80211_core_datapath::cost::longest_below;
@@ -226,7 +226,7 @@ fn models(_case: Case) -> Devices {
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        super::written(),
     )
 }
 

@@ -3,73 +3,14 @@
 //! and the pend of the port's task.
 
 use oer_ip_espressif_wifi_mac_block::events::{
-    ClearedMacInterrupts, MacInterruptSeen, MacInterruptSeenSet, MacInterruptSnapshot,
+    Behind, MacEvents, MacInterruptSeen, MacInterruptSeenSet,
 };
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSender, Latch, LatchRaise, LatchTake,
 };
-use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_family_interrupt_table::{
     Closed, Entry, Here, Leaves, LineByte, Open, Pend, PendLine,
 };
-
-/// What a look behind a clear found of the causes that were cleared.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Behind {
-    /// Each is down. Another cause may be up.
-    Down,
-    /// One is up again.
-    UpAgain,
-}
-
-/// The MAC bank's event words as its handler reads them: samples of STATUS, each acknowledged
-/// alone, and RAW beside a fatal assertion. The HAL's event registers are the product's; a test
-/// gives its own.
-pub trait MacEvents {
-    /// A sample of STATUS.
-    type Status;
-    /// What an acknowledgement cleared.
-    type Cleared: Copy;
-    /// Sample STATUS.
-    fn status(&self) -> Self::Status;
-    /// What a sample holds.
-    fn seen(status: &Self::Status) -> MacInterruptSeenSet;
-    /// Acknowledge a sample.
-    fn acknowledge(&mut self, status: Self::Status) -> Self::Cleared;
-    /// What a sample behind the clear of `cleared` says of its causes.
-    fn behind(status: &Self::Status, cleared: Self::Cleared) -> Behind;
-    /// The whole RAW word: what stands beside a fatal assertion.
-    fn raw_word(&self) -> u32;
-}
-
-impl MacEvents for MacInterruptEventRegisters {
-    type Status = MacInterruptSnapshot;
-    type Cleared = ClearedMacInterrupts;
-
-    fn status(&self) -> MacInterruptSnapshot {
-        self.mac_interrupt_status()
-    }
-
-    fn seen(status: &MacInterruptSnapshot) -> MacInterruptSeenSet {
-        status.observation().seen()
-    }
-
-    fn acknowledge(&mut self, status: MacInterruptSnapshot) -> ClearedMacInterrupts {
-        self.acknowledge_mac_interrupts(status)
-    }
-
-    fn behind(status: &MacInterruptSnapshot, cleared: ClearedMacInterrupts) -> Behind {
-        if status.holds_again(cleared) {
-            Behind::UpAgain
-        } else {
-            Behind::Down
-        }
-    }
-
-    fn raw_word(&self) -> u32 {
-        self.mac_interrupt_raw_word()
-    }
-}
 
 /// The line of the MAC's handler while it is closed: what a start takes and a stop gives back.
 /// The interrupt table's [`Closed`] is the product's.
@@ -234,18 +175,18 @@ const LEFT: MacInterruptSeenSet = MacInterruptSeen::FatalAssertion
 /// events of one cause that come close behind each other pass as what they are.
 pub const LOOKS: usize = 3;
 
-/// The MAC bank's handler: STATUS sampled, what it holds latched and acknowledged, and pended from
-/// this handler's witness (`here`): who serves the ring for a receive (`RxSuccess` or
-/// `Auxiliary`), the port's task for a chain's end and for what closes the line. Then STATUS again:
-/// another cause that rose meanwhile enters by itself.
-///
-/// It leaves its line closed ([`Leaves::Stands`]), and says so to the port:
-///
-/// - at once for a fatal assertion, with the RAW word kept beside it, the first until its reader
-///   takes it; a later one is seen as `FatalWordNotKept`. What raises the assertion is not known,
-///   nor whether it rises again behind its clear;
-/// - for a cause that rose again behind each of [`LOOKS`] clears;
-/// - for a first sample that held nothing.
+/// Who hears what an entry over the MAC's bank saw.
+pub trait HandlerRaise {
+    /// It saw `seen`.
+    fn raise(&mut self, seen: MacInterruptSeenSet);
+    /// It saw `seen`, a fatal assertion among them. `word` reads the RAW word beside it, for a place
+    /// that is free to keep it.
+    fn raise_fatal(&mut self, seen: MacInterruptSeenSet, word: impl FnOnce() -> u32);
+}
+
+/// The MAC bank's handler: one entry over it ([`mac_entry`]), which pends from this handler's witness
+/// (`here`): who serves the ring for a receive (`RxSuccess` or `Auxiliary`), the port's task for a
+/// chain's end and for what closes the line.
 pub fn wifi_interrupt<E, R, S, P>(
     events: &mut E,
     raise: &mut MacRaise<S, P>,
@@ -257,27 +198,35 @@ where
     S: HandlerPend<R>,
     P: HandlerPend<R>,
 {
+    mac_entry(events, &mut Witnessed { raise, here })
+}
+
+/// One entry over the MAC's bank: STATUS sampled, what it holds raised and acknowledged. Then STATUS
+/// again: another cause that rose meanwhile enters by itself.
+///
+/// It leaves its line closed ([`Leaves::Stands`]), and says so to the port:
+///
+/// - at once for a fatal assertion, with the RAW word kept beside it, the first until its reader
+///   takes it; a later one is seen as `FatalWordNotKept`. What raises the assertion is not known,
+///   nor whether it rises again behind its clear;
+/// - for a cause that rose again behind each of [`LOOKS`] clears;
+/// - for a first sample that held nothing.
+///
+/// Where it parts from the vendor's handler: the pair `mac-interrupt` (`tools/vendor/run`).
+pub fn mac_entry<E: MacEvents, H: HandlerRaise>(events: &mut E, hears: &mut H) -> Leaves {
     let mut status = events.status();
     let mut seen = E::seen(&status);
     if seen.is_empty() {
-        raise.raise(MacInterruptSeen::Nothing.set(), &here);
+        hears.raise(MacInterruptSeen::Nothing.set());
         return Leaves::Stands;
     }
     for _ in 0..LOOKS {
         if seen.contains(MacInterruptSeen::FatalAssertion) {
-            let kept = match raise.fatal.try_reserve() {
-                Ok(permit) => {
-                    permit.send(events.raw_word());
-                    seen
-                }
-                // A reservation refused: an earlier word is kept.
-                Err(_) => seen.union(MacInterruptSeen::FatalWordNotKept.set()),
-            };
-            raise.raise(kept, &here);
+            hears.raise_fatal(seen, || events.raw_word());
             events.acknowledge(status);
             return Leaves::Stands;
         }
-        raise.raise(seen, &here);
+        hears.raise(seen);
         let cleared = events.acknowledge(status);
         status = events.status();
         match E::behind(&status, cleared) {
@@ -285,8 +234,37 @@ where
             Behind::UpAgain => seen = E::seen(&status),
         }
     }
-    raise.raise(MacInterruptSeen::Standing.set(), &here);
+    hears.raise(MacInterruptSeen::Standing.set());
     Leaves::Stands
+}
+
+/// The raise of a handler, by the witness of its entry.
+struct Witnessed<'r, 'call, S, P, R> {
+    raise: &'r mut MacRaise<S, P>,
+    here: Here<'call, R>,
+}
+
+impl<S, P, R> HandlerRaise for Witnessed<'_, '_, S, P, R>
+where
+    R: Entry,
+    S: HandlerPend<R>,
+    P: HandlerPend<R>,
+{
+    fn raise(&mut self, seen: MacInterruptSeenSet) {
+        self.raise.raise(seen, &self.here);
+    }
+
+    fn raise_fatal(&mut self, seen: MacInterruptSeenSet, word: impl FnOnce() -> u32) {
+        let kept = match self.raise.fatal.try_reserve() {
+            Ok(permit) => {
+                permit.send(word());
+                seen
+            }
+            // A reservation refused: an earlier word is kept.
+            Err(_) => seen.union(MacInterruptSeen::FatalWordNotKept.set()),
+        };
+        self.raise.raise(kept, &self.here);
+    }
 }
 
 impl<S, P> MacRaise<S, P> {

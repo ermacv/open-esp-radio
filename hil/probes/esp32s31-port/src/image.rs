@@ -6,7 +6,9 @@ use core::{
     mem::MaybeUninit,
     sync::atomic::{AtomicU32, Ordering},
 };
-use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
+use oer_ip_espressif_wifi_mac_block::events::{
+    Behind, MacEvents, MacInterruptSeen, MacInterruptSeenSet,
+};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEventRegisters;
 
 use oer_hil_agent::lanes::{LanePlace, Lanes, Logs};
@@ -28,7 +30,7 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{Alarm0, Chip, First, StartFault, Time, Timer, Wake0, restart_chip},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    self as driver, Behind, MacEvents, MacRaise, link::Link, mac_hand_over,
+    self as driver, MacRaise, link::Link, mac_hand_over,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};

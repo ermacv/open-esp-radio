@@ -21,7 +21,7 @@ use oer_ip_espressif_wifi_mac_block::transmit::{
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerIndex, TxPowerPair, TxPowerTable,
 };
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_memory_dma::{
     arena::{Arena, Brand as _},
     placed::Placed,
@@ -259,7 +259,7 @@ fn models(_case: Case) -> Devices {
     PhyDevices::new(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
-        AsWritten,
+        super::written(),
     )
 }
 

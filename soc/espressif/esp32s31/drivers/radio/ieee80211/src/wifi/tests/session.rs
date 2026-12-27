@@ -10,9 +10,10 @@ use std::sync::Arc;
 use std::task::Wake;
 use std::vec::Vec;
 
+use oer_ip_espressif_wifi_mac_model::Receiver;
 use oer_ip_espressif_wifi_mac_model::activity::BusyFor;
-use oer_ip_espressif_wifi_mac_model::edge::MacReadyEdge;
-use oer_ip_espressif_wifi_mac_model::walker::{MacReceiveWalker, Reached};
+use oer_ip_espressif_wifi_mac_model::interrupts::MacInterruptBank;
+use oer_ip_espressif_wifi_mac_model::walker::Reached;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked};
 use oer_portable_memory_dma::arena::Refused;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
@@ -31,7 +32,7 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories,
 };
 
-use super::asks::Asks;
+use super::asks::{Asks, Events};
 use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
 
 /// The memory that its receive walker reaches is of another arena in each test.
@@ -155,10 +156,18 @@ impl Session {
     }
 
     /// The MAC's receive walker.
-    pub(super) fn receiver(
-        &self,
-    ) -> &'static MacReceiveWalker<Rc<dyn Reached>, MacReadyEdge<AsWritten>> {
+    pub(super) fn receiver(&self) -> &'static Receiver<Rc<dyn Reached>> {
         self.log().answers().receiver()
+    }
+
+    /// The MAC's first interrupt bank.
+    pub(super) fn interrupts(&self) -> &'static MacInterruptBank<AsWritten> {
+        self.log().answers().interrupts()
+    }
+
+    /// The same bank's words that the MAC's handler has.
+    pub(super) fn events(&self) -> Events {
+        self.parts().events
     }
 
     fn parts(&self) -> MacParts<'static, Model, Unmarked> {

@@ -274,24 +274,23 @@ struct Causes<'a> {
     receive: core::cell::Cell<bool>,
 }
 
-impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_> {
+impl oer_ip_espressif_wifi_mac_block::events::MacEvents for Causes<'_> {
     /// The sample with what it holds, told once for the counts and for the handler.
     type Status = (
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::Status,
+        <MacInterruptEventRegisters as oer_ip_espressif_wifi_mac_block::events::MacEvents>::Status,
         MacInterruptSeenSet,
     );
     type Cleared =
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::Cleared;
+        <MacInterruptEventRegisters as oer_ip_espressif_wifi_mac_block::events::MacEvents>::Cleared;
 
     fn status(&self) -> Self::Status {
         use core::sync::atomic::Ordering::Relaxed;
-        let status =
-            oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::status(&*self.events);
+        let status = oer_ip_espressif_wifi_mac_block::events::MacEvents::status(&*self.events);
         // The look behind a clear, which finds nothing but for an event that came meanwhile.
         if status.is_empty() {
             return (status, MacInterruptSeenSet::EMPTY);
         }
-        let seen = <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::seen(&status);
+        let seen = <MacInterruptEventRegisters as oer_ip_espressif_wifi_mac_block::events::MacEvents>::seen(&status);
         // ORDERING: Relaxed: the probe's diagnostic counts, written by this
         // handler and taken by the radio task on its hart; nothing is
         // published with them.
@@ -317,21 +316,20 @@ impl oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents for Causes<'_
     }
 
     fn acknowledge(&mut self, (status, _): Self::Status) -> Self::Cleared {
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::acknowledge(
-            self.events,
-            status,
-        )
+        oer_ip_espressif_wifi_mac_block::events::MacEvents::acknowledge(self.events, status)
     }
 
     fn behind(
         (status, _): &Self::Status,
         cleared: Self::Cleared,
-    ) -> oer_soc_espressif_esp32s31_drivers_radio_ieee80211::Behind {
-        <MacInterruptEventRegisters as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents>::behind(status, cleared)
+    ) -> oer_ip_espressif_wifi_mac_block::events::Behind {
+        <MacInterruptEventRegisters as oer_ip_espressif_wifi_mac_block::events::MacEvents>::behind(
+            status, cleared,
+        )
     }
 
     fn raw_word(&self) -> u32 {
-        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacEvents::raw_word(&*self.events)
+        oer_ip_espressif_wifi_mac_block::events::MacEvents::raw_word(&*self.events)
     }
 }
 

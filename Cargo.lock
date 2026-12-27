@@ -4748,6 +4748,7 @@ dependencies = [
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-espressif-wifi-mac-model",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-memory-dma",

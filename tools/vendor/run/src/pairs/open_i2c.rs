@@ -3,7 +3,7 @@
 
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+use oer_portable_machine_model::{Direction, JournalLog};
 use oer_portable_values_address_space::Offset;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     open_i2c_power, open_i2c_xpd,
@@ -87,7 +87,7 @@ fn models(_case: OpenI2c) -> Devices {
                 oer_soc_espressif_esp32s31_drivers_radio_phy::PHY_I2C_SDM_STABLE_VALUE,
             ),
         ),
-        AsWritten,
+        super::written(),
     )
 }
 

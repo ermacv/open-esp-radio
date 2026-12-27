@@ -277,5 +277,63 @@ impl<P: Placement> MacInterruptEventRegisters<P> {
     }
 }
 
+/// What a look behind a clear found of the causes that were cleared.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Behind {
+    /// Each is down. Another cause may be up.
+    Down,
+    /// One is up again.
+    UpAgain,
+}
+
+/// The MAC bank's event words as its handler reads them: samples of STATUS, each acknowledged
+/// alone, and RAW beside a fatal assertion. [`MacInterruptEventRegisters`] is the bank; a test or a
+/// probe may stand before it.
+pub trait MacEvents {
+    /// A sample of STATUS.
+    type Status;
+    /// What an acknowledgement cleared.
+    type Cleared: Copy;
+    /// Sample STATUS.
+    fn status(&self) -> Self::Status;
+    /// What a sample holds.
+    fn seen(status: &Self::Status) -> MacInterruptSeenSet;
+    /// Acknowledge a sample.
+    fn acknowledge(&mut self, status: Self::Status) -> Self::Cleared;
+    /// What a sample behind the clear of `cleared` says of its causes.
+    fn behind(status: &Self::Status, cleared: Self::Cleared) -> Behind;
+    /// The whole RAW word: what stands beside a fatal assertion.
+    fn raw_word(&self) -> u32;
+}
+
+impl<P: Placement> MacEvents for MacInterruptEventRegisters<P> {
+    type Status = MacInterruptSnapshot;
+    type Cleared = ClearedMacInterrupts;
+
+    fn status(&self) -> MacInterruptSnapshot {
+        self.mac_interrupt_status()
+    }
+
+    fn seen(status: &MacInterruptSnapshot) -> MacInterruptSeenSet {
+        status.observation().seen()
+    }
+
+    fn acknowledge(&mut self, status: MacInterruptSnapshot) -> ClearedMacInterrupts {
+        self.acknowledge_mac_interrupts(status)
+    }
+
+    fn behind(status: &MacInterruptSnapshot, cleared: ClearedMacInterrupts) -> Behind {
+        if status.holds_again(cleared) {
+            Behind::UpAgain
+        } else {
+            Behind::Down
+        }
+    }
+
+    fn raw_word(&self) -> u32 {
+        self.mac_interrupt_raw_word()
+    }
+}
+
 #[cfg(test)]
 mod tests;

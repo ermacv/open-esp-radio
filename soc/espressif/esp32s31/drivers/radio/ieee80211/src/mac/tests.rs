@@ -5,7 +5,9 @@
 extern crate std;
 
 use core::sync::atomic::{AtomicU32, Ordering};
-use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeenSet};
+use oer_ip_espressif_wifi_mac_block::events::{
+    Behind, MacEvents, MacInterruptSeen, MacInterruptSeenSet,
+};
 use std::boxed::Box;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,7 +18,7 @@ use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, PendLine, Rou
 
 use crate::wifi::tests::asks;
 
-use super::{Behind, LOOKS, MacEvents, MacRaise, OpenLine, mac_hand_over, wifi_interrupt};
+use super::{LOOKS, MacRaise, OpenLine, mac_hand_over, wifi_interrupt};
 
 oer_soc_espressif_family_interrupt_table::__fake_parts!();
 oer_soc_espressif_family_interrupt_table::__fake_controller!();

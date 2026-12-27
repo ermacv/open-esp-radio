@@ -9,7 +9,7 @@ use oer_analysis_journal_run::{
 };
 use oer_analysis_riscv_execute::{Contents, Reg, Segment};
 use oer_portable_machine_mmio::HostTooSmall;
-use oer_portable_machine_model::{AsWritten, EntryIndex, JournalLog, Region, RunInstant};
+use oer_portable_machine_model::{Answers, AsWritten, EntryIndex, JournalLog, Region, RunInstant};
 use oer_portable_values_address_space::{Address as ImageAddress, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyConfig, PhyState, fault::PhyFault, register_state,
@@ -310,7 +310,7 @@ pub fn state(log: &JournalLog<Devices, Mark>) -> State {
 }
 
 /// The state of `log`'s models over the analog register file alone.
-pub fn state_as_written(log: &JournalLog<PhyDevices<AsWritten>, Mark>) -> State {
+pub fn state_as_written<A: Answers>(log: &JournalLog<PhyDevices<A>, Mark>) -> State {
     State {
         memories: log.memories(),
         analog: log.answers().analog.space().written_bytes(),

@@ -305,7 +305,9 @@ impl<P: Placement> Mac<P> {
     /// only for a connected station whose color byte is not zero but for
     /// bit 6, so the vendor keeps the scan's color written at the connect
     /// when the response names another; this station's association takes
-    /// the response's (its peer state's) before any of its data.
+    /// the response's (its peer state's) before any of its data. The vendor's
+    /// condition is read and was not run: his function lies above the library that
+    /// the comparison runs.
     ///
     /// The HE RTS threshold is always disabled: the transmitter protects
     /// every individually addressed HE PPDU while the access point

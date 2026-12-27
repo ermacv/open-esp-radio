@@ -6,7 +6,7 @@
 use oer_analysis_journal_run::planes::Mark;
 use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
-use oer_portable_machine_model::{AsWritten, JournalLog};
+use oer_portable_machine_model::JournalLog;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
 };
@@ -87,7 +87,7 @@ fn models(_case: Cold) -> Devices {
             HostScript::Idle(HostIdle::AtFirstRead),
             AnalogAsWritten::new(0),
         ),
-        AsWritten,
+        super::written(),
     )
 }
 
