@@ -172,7 +172,9 @@ HE20; the scan's elements chose the request only. A response that lacks,
 repeats or malforms an HE element, or no longer admits HE20, makes no link:
 the station leaves with `HeNotGranted` and never keeps an HT link in its
 place; so does a response whose AID or HE parameters lie outside the port's
-`HeAssociation`. The connection notice and the Connect outcome name the PHY
+`HeAssociation`. The HT elements of a link are the response's too, and the scan's chose the request only. A
+response to an HT request without HT Capabilities makes a non-HT link where the profile's request admits
+one, and where it does not the join ends with `HtNotGranted`. The connection notice and the Connect outcome name the PHY
 mode the station associated in. The port's HE state follows the pinned
 vendor station's two stages (`StationCommand::He`): before authentication
 (and before the BSS's receive configuration) an HE20 join sets the HE BSS
@@ -262,9 +264,12 @@ Module map:
   force).
   **Each beacon of the network rules what goes behind it.** The network's rules of the air are one value
   (`BssData`): the EDCA set, the protection, the width and the color. ERP protection is each beacon's
-  own, and a beacon without the element asks for none. The width and HT Protection are the last HT
-  Operation element's: PPDUs go at 20 MHz while it names no second channel, another than the station's, or
-  lets nobody send on both (IEEE Std 802.11-2024, 11.15.4.2). The threshold of time by which an RTS goes is
+  own, and a beacon without the element asks for none. HT Protection is the last HT Operation element's.
+  In a link on a 40 MHz channel a PPDU goes at that width only where three things hold, and at 20 MHz
+  otherwise, while the link receives at 40 all the same (IEEE Std 802.11-2024, 11.15.4.2): the access point receives 40 MHz; its last
+  HT Operation element names the station's own second channel and lets its stations send on both; and the
+  operating class that it named last is 83 or 84, the global table's two of 40 MHz at 2.4 GHz. Until it
+  names one, in its Association Response or in a beacon, nothing goes at 40 MHz. The threshold of time by which an RTS goes is
   the last HE Operation element's: 0 changes nothing and 1023 ends the rule (26.2.1); a station that
   associated without HE has none. The color, the basic rates and the short preamble stay the association's.
   Every word of the link comes from `Station::poll_action`, before any other command;

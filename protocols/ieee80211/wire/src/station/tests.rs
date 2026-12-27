@@ -1,7 +1,9 @@
 use super::*;
+use crate::channel_switch::OperatingClassSaid;
 use crate::data::MsduParts;
 use crate::security::{AssociationAkm, AssociationSecurity, Pmkid, RsnAssociation, SaePwe, Spp};
 use crate::sequence::seq;
+use crate::station_beacon::HtOperationSaid;
 use oer_protocols_ieee802_wire::{EtherType, IndividualAddress};
 
 const LOCAL: [u8; 6] = [0x02, 0, 0, 0x12, 0x34, 0x56];
@@ -634,11 +636,32 @@ fn parses_association_response_and_masks_aid() {
         parse_association_response(&frame[..58], Eui48::new(LOCAL), Eui48::new(BSSID)).unwrap();
     assert_eq!(response.status_code, crate::status::StatusCode::SUCCESS);
     assert_eq!(response.association_id.aid().get(), 42);
-    assert_eq!(
-        response.ht_capability,
-        crate::scan::ElementPresence::Present
+    assert!(
+        response
+            .ht_peer
+            .unwrap()
+            .supports_short_guard_interval(crate::channel::ChannelWidth::Mhz20)
     );
+    assert_eq!(response.ht_operation, HtOperationSaid::Nothing);
+    assert_eq!(response.class, OperatingClassSaid::Nothing);
     assert!(response.wmm());
+
+    // How the network operates, and its class.
+    let mut frame = frame[..58].to_vec();
+    let mut operation = [0; 24];
+    operation[..5].copy_from_slice(&[61, 22, 6, 0x05, 0x02]);
+    frame.extend_from_slice(&operation);
+    frame.extend_from_slice(&[59, 2, 83, 81]);
+    let response =
+        parse_association_response(&frame, Eui48::new(LOCAL), Eui48::new(BSSID)).unwrap();
+    assert_eq!(
+        response.ht_operation,
+        HtOperationSaid::Operates {
+            width: crate::channel::ChannelWidth::Mhz40Above,
+            protection: crate::protection::HtProtectionMode::TwentyMhz,
+        }
+    );
+    assert!(matches!(response.class, OperatingClassSaid::Operates(class) if class.is_40_mhz()));
 }
 
 #[test]
@@ -968,21 +991,28 @@ fn an_open_qos_data_frame_carries_its_tid_and_decodes_back() {
 #[test]
 fn wmm_is_accepted_by_a_wmm_element_ht_or_he_alone() {
     use crate::scan::ElementPresence::{Absent, Present};
-    let response = |ht_capability, wmm_element, he| AssociationResponse {
+    let ht = crate::ht::ht_peer_capabilities(&{
+        let mut element = [0; 28];
+        element[..6].copy_from_slice(&[45, 26, 0, 0, 0, 0xff]);
+        element
+    });
+    let response = |ht, wmm_element, he| AssociationResponse {
         capability_info: crate::management::CapabilityInformation::from_bytes([0; 2]),
         status_code: crate::status::StatusCode::SUCCESS,
         association_id: crate::management::AidField::from_bytes([1, 0xc0]),
-        ht_capability,
+        ht_peer: ht,
+        ht_operation: HtOperationSaid::Nothing,
+        class: OperatingClassSaid::Nothing,
         he,
         wmm_element,
         wmm_parameters: None,
         association_comeback: None,
     };
     let he = ResponseHeElements::new(&[255, 4, 35, 0, 0, 0], &[]).unwrap();
-    assert!(!response(Absent, Absent, ResponseHeElements::NONE).wmm());
-    assert!(response(Absent, Present, ResponseHeElements::NONE).wmm());
-    assert!(response(Present, Absent, ResponseHeElements::NONE).wmm());
-    assert!(response(Absent, Absent, he).wmm());
+    assert!(!response(None, Absent, ResponseHeElements::NONE).wmm());
+    assert!(response(None, Present, ResponseHeElements::NONE).wmm());
+    assert!(response(ht, Absent, ResponseHeElements::NONE).wmm());
+    assert!(response(None, Absent, he).wmm());
 }
 
 /// A response matches the security selected from the scan by its Privacy
@@ -995,7 +1025,9 @@ fn a_response_matches_its_security_by_privacy() {
             .with_privacy(privacy),
         status_code: crate::status::StatusCode::SUCCESS,
         association_id: crate::management::AidField::from_bytes([1, 0xc0]),
-        ht_capability: Absent,
+        ht_peer: None,
+        ht_operation: HtOperationSaid::Nothing,
+        class: OperatingClassSaid::Nothing,
         he: ResponseHeElements::NONE,
         wmm_element: Absent,
         wmm_parameters: None,

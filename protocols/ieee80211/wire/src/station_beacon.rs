@@ -15,6 +15,7 @@ const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes(
 const FIXED_BEACON_LENGTH: usize = 36;
 
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
+use crate::channel_switch::{OperatingClass, OperatingClassSaid};
 use crate::he::TxopRtsSaid;
 use crate::ht::HtOperationInfo;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionMode};
@@ -91,7 +92,7 @@ pub enum HtOperationSaid {
 
 impl HtOperationSaid {
     /// Of the element's first two octets of information, behind its primary channel.
-    const fn of(operation: u8, protection: u8) -> Self {
+    pub(crate) const fn of(operation: u8, protection: u8) -> Self {
         Self::Operates {
             width: HtOperationInfo::from_bytes([operation]).width(),
             protection: HtProtectionMode::from_field(protection),
@@ -99,19 +100,21 @@ impl HtOperationSaid {
     }
 }
 
-/// How the BSS of one beacon operates, by its HT and HE Operation elements; its ERP elements
+/// How the BSS of one beacon operates, by its HT and HE Operation elements and its operating class; its ERP elements
 /// are [`StaBeaconFrame::erp`]'s, for the station to fold.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StaBeaconOperation {
     pub ht: HtOperationSaid,
     pub he_txop_rts: TxopRtsSaid,
+    pub class: OperatingClassSaid,
 }
 
 impl StaBeaconOperation {
-    /// A beacon with neither element.
+    /// A beacon with none of these elements.
     pub const SILENT: Self = Self {
         ht: HtOperationSaid::Nothing,
         he_txop_rts: TxopRtsSaid::Unchanged,
+        class: OperatingClassSaid::Nothing,
     };
 }
 
@@ -262,6 +265,9 @@ pub fn parse_sta_beacon(
             }
             (ElementId::DSSS_PARAMETER_SET, [number]) if primary.is_none() => {
                 primary = Some(Channel::new(band, *number, ChannelWidth::Mhz20));
+            }
+            (ElementId::SUPPORTED_OPERATING_CLASSES, [current, ..]) => {
+                operation.class = OperatingClassSaid::Operates(OperatingClass::new(*current));
             }
             // HE Operation Parameters: TXOP Duration RTS Threshold in bits
             // 13:4 of its first two octets.

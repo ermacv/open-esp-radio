@@ -35,7 +35,7 @@ fn ht_operation_protection_encodes_mode_and_non_greenfield_bits() {
     element[..2].copy_from_slice(&[61, 22]);
     element[4] = protection.information_byte();
     assert_eq!(
-        HtProtectionMode::from_operation_ie(Some(&element)),
+        HtProtectionMode::from_field(element[4]),
         HtProtectionMode::TwentyMhz
     );
 }

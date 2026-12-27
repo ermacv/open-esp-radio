@@ -86,6 +86,24 @@ oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::channel_s
     }
 }
 
+impl OperatingClass {
+    /// How wide the class lets a BSS of the 2.4 GHz band be: 40 MHz of the two global classes that are
+    /// of that width there, 20 of every other. A number of a country's own table is read as none of
+    /// 40 MHz, since it means another class in the next country's (IEEE Std 802.11-2024, Annex E).
+    pub const fn is_40_mhz(self) -> bool {
+        matches!(self, Self::GHZ2_4_MHZ40_ABOVE | Self::GHZ2_4_MHZ40_BELOW)
+    }
+}
+
+/// The operating class that a BSS is in, as a frame of its access point names it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum OperatingClassSaid {
+    /// The frame has no Supported Operating Classes element.
+    #[default]
+    Nothing,
+    Operates(OperatingClass),
+}
+
 /// The longest elements of one announcement ([`ChannelSwitch::elements`]).
 pub const CHANNEL_SWITCH_ELEMENTS_CAPACITY: usize = 8;
 
@@ -339,6 +357,10 @@ oer_portable_values_wire::bitfield! {
 
 /// The Extended Capabilities element of a station that follows an extended channel switch and says
 /// nothing else in it: the octets behind the last bit that is set are left out.
+///
+/// Who sets the bit says too that it is enabled for more than one regulatory domain
+/// (IEEE Std 802.11-2024, 11.9.1), and such a station listens before it transmits when it enters a
+/// domain (10.22.2). Ours enters none: its domain is its composition's, for its whole life.
 pub(crate) const EXTENDED_CHANNEL_SWITCHING: [u8; 3] = [
     ElementId::EXTENDED_CAPABILITIES.value(),
     1,

@@ -9,11 +9,14 @@ use oer_protocols_ieee80211_core_upper_mac::phy_mode::{
     HePeer, NegotiatedPhy, PeerFormat, PhyMode,
 };
 use oer_protocols_ieee80211_core_upper_mac::protection::{
-    BasicRates, BssProtection, TxopRtsThreshold,
+    BasicRates, BssProtection, TxopRtsThreshold, Widest,
 };
+use oer_protocols_ieee80211_wire::channel::ChannelWidth;
+use oer_protocols_ieee80211_wire::channel_switch::OperatingClassSaid;
 use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtRate, LegacyRate, PhyRate, PpduBandwidth,
 };
+use oer_protocols_ieee80211_wire::station_beacon::HtOperationSaid;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 /// Whether `access_point` offers HE as a station needs it: HE Capabilities with
@@ -307,6 +310,35 @@ pub struct StaAssociatedPeer {
     pub edca: oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet,
     /// How far its beacons are apart, as the scan found them; the last of them says it anew.
     pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
+    /// What it said last of the network's width.
+    pub width: NetworkWidth,
+}
+
+/// What an access point said last of how wide its network is, in two elements that come apart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NetworkWidth {
+    /// By its HT Operation element.
+    pub operates: ChannelWidth,
+    /// By the operating class that it named, 20 MHz until it names one (IEEE Std 802.11-2024,
+    /// 11.15.4.2, the variable 40MHzOperatingClass).
+    pub class: Width,
+}
+
+impl NetworkWidth {
+    /// What it is behind a frame of the access point that says this; an element that the frame has not
+    /// changes nothing.
+    pub fn hears(&mut self, operation: HtOperationSaid, class: OperatingClassSaid) {
+        if let HtOperationSaid::Operates { width, .. } = operation {
+            self.operates = width;
+        }
+        if let OperatingClassSaid::Operates(class) = class {
+            self.class = if class.is_40_mhz() {
+                Width::Mhz40
+            } else {
+                Width::Mhz20
+            };
+        }
+    }
 }
 
 /// Why the associated peer could not be derived.
@@ -336,6 +368,9 @@ pub enum StaAssociatedPeerError {
     /// An HE association whose AID or HE parameters lie outside their
     /// fields.
     HeAssociation(oer_protocols_ieee80211_contracts_lower_mac::HeAssociationError),
+    /// The Association Response to an HT request has no HT Capabilities, and the station's request
+    /// admits no non-HT link.
+    HtNotGranted,
 }
 
 impl StaAssociatedPeerError {
@@ -365,8 +400,24 @@ impl StaAssociatedPeer {
         }
     }
 
+    /// How wide a PPDU to it may be on `channel`. At 40 MHz one goes only where the access point
+    /// receives that width, its network is that wide on the station's own two channels, and it named an
+    /// operating class of 40 MHz (IEEE Std 802.11-2024, 11.15.4.2).
+    pub fn widest(&self, channel: Channel) -> Widest {
+        let stands = channel.width();
+        let takes = self.format.ht().is_some_and(|ht| ht.supports_40_mhz());
+        let wide = self.width.operates == stands && self.width.class == Width::Mhz40 && takes;
+        if stands == ChannelWidth::Mhz20 || wide {
+            Widest::Channel
+        } else {
+            Widest::Mhz20
+        }
+    }
+
     /// The peer `access_point`, whose ERP elements ask for `erp`, became by
-    /// `response` to an association with `phy`. An HE20 association takes
+    /// `response` to an association with `phy`, of a station whose request admits `formats`. The HT
+    /// elements of the response are the link's, and the scan's chose the request; where a response to
+    /// an HT request has no HT Capabilities the link is a non-HT one, if the request admits that. An HE20 association takes
     /// its HE facts from the response's HE elements, which must admit HE20
     /// as the scanned ones did; the scan's HE elements serve other modes. The
     /// packet padding is the HE association's, read with its peer state; an
@@ -382,7 +433,7 @@ impl StaAssociatedPeer {
         access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
-        phy: NegotiatedPhy,
+        (formats, phy): (Set<PhyFormat>, NegotiatedPhy),
         channel: C,
     ) -> Result<Self, StaAssociatedPeerError> {
         use oer_protocols_ieee80211_wire::{
@@ -396,8 +447,13 @@ impl StaAssociatedPeer {
         }
         let format = match phy {
             NegotiatedPhy::NonHt => PeerFormat::NonHt,
-            NegotiatedPhy::Ht { width, peer } => PeerFormat::Ht { width, ht: peer },
+            NegotiatedPhy::Ht { width, .. } => match response.ht_peer {
+                Some(ht) => PeerFormat::Ht { width, ht },
+                None if formats.contains(PhyFormat::NonHt) => PeerFormat::NonHt,
+                None => return Err(StaAssociatedPeerError::HtNotGranted),
+            },
             NegotiatedPhy::He { peer, .. } => {
+                let peer = response.ht_peer.unwrap_or(peer);
                 let he = &response.he;
                 if he.unusable() {
                     return Err(StaAssociatedPeerError::HeElementsUnusable);
@@ -444,15 +500,25 @@ impl StaAssociatedPeer {
         // In a 40 MHz BSS DSSS and CCK go only where its access point allows them
         // (IEEE Std 802.11-2024, 11.15.8).
         let ofdm_alone = matches!(
-            phy,
-            NegotiatedPhy::Ht { width: Width::Mhz40, peer } if !peer.allows_dsss_cck_in_40_mhz()
+            format,
+            PeerFormat::Ht { width: Width::Mhz40, ht } if !ht.allows_dsss_cck_in_40_mhz()
         );
         let sent = |rate: LegacyRate| {
             (rate.is_ofdm() || !ofdm_alone)
                 && C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel())
         };
+        let operation = match response.ht_operation {
+            HtOperationSaid::Nothing => access_point.ht_operation(),
+            said @ HtOperationSaid::Operates { .. } => said,
+        };
+        let mut width = NetworkWidth {
+            operates: ChannelWidth::Mhz20,
+            class: Width::Mhz20,
+        };
+        width.hears(operation, response.class);
         Ok(Self {
             format,
+            width,
             beacons: access_point.beacon_interval,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
@@ -463,7 +529,10 @@ impl StaAssociatedPeer {
                 .ok_or(StaAssociatedPeerError::NoCommonRate)?,
             protection: BssProtection {
                 erp,
-                ht: HtProtectionMode::from_operation_ie(access_point.ht_operation_ie_bytes()),
+                ht: match operation {
+                    HtOperationSaid::Nothing => HtProtectionMode::None,
+                    HtOperationSaid::Operates { protection, .. } => protection,
+                },
                 he_txop_rts_threshold: he_peer_state.map_or(TxopRtsThreshold::Off, |state| {
                     TxopRtsThreshold::Off.after(state.rts_threshold())
                 }),
