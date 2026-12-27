@@ -328,6 +328,76 @@ pub fn parse_channel_switch_action(
     }
 }
 
+oer_portable_values_wire::bitfield! {
+    /// The first octet of the Extended Capabilities field.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.25, Table 9-192 (Extended Capabilities field).
+    pub(crate) struct ExtendedCapabilities[1] (little) {
+        pub extended_channel_switching, with_extended_channel_switching: bool = 2..3;
+    }
+}
+
+/// The Extended Capabilities element of a station that follows an extended channel switch and says
+/// nothing else in it: the octets behind the last bit that is set are left out.
+pub(crate) const EXTENDED_CHANNEL_SWITCHING: [u8; 3] = [
+    ElementId::EXTENDED_CAPABILITIES.value(),
+    1,
+    ExtendedCapabilities::from_bytes([0])
+        .with_extended_channel_switching(true)
+        .to_bytes()[0],
+];
+
+/// The global operating classes that [`Channel`]s are of: four of 2.4 GHz, and three of each of the
+/// four parts of 5 GHz.
+const OPERATING_CLASSES: usize = 4 + 3 * 4;
+
+/// The operating classes of a station: the one it operates in and all that it can, as its
+/// Supported Operating Classes element says them. Whoever says that it follows an extended channel
+/// switch says them too (IEEE Std 802.11-2024, 11.9.1, 11.9.2).
+///
+/// They are global classes, whatever country the station is in: its peer reads them without
+/// its country's table (Annex E, Table E-4).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SupportedOperatingClasses {
+    element: [u8; Self::CAPACITY],
+    classes: Length<OPERATING_CLASSES>,
+}
+
+impl SupportedOperatingClasses {
+    /// The element's octets with every class in it.
+    pub(crate) const CAPACITY: usize = 3 + OPERATING_CLASSES;
+
+    /// Of a station that operates on `current` and can on each of `channels`, which come in the order
+    /// of its preference.
+    pub fn new(current: Channel, channels: impl IntoIterator<Item = Channel>) -> Self {
+        let mut element = [0; Self::CAPACITY];
+        let mut classes = Length::ZERO;
+        let [id, length, now, listed @ ..] = &mut element;
+        let current = operating_class_of(current).value();
+        for channel in channels.into_iter().map(operating_class_of) {
+            let class = channel.value();
+            let known = classes.get();
+            if !listed.iter().take(known).any(|other| *other == class)
+                && let Some(next) = listed.get_mut(known)
+                && let Ok(more) = Length::new(known.saturating_add(1))
+            {
+                *next = class;
+                classes = more;
+            }
+        }
+        *id = ElementId::SUPPORTED_OPERATING_CLASSES.value();
+        *length = classes.to_u8().saturating_add(1);
+        *now = current;
+        Self { element, classes }
+    }
+
+    /// The element.
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        let length = self.classes.get().saturating_add(3);
+        self.element.get(..length).unwrap_or(&self.element)
+    }
+}
+
 /// The global operating class (IEEE Std 802.11-2020 Table E-4) of a 20 or
 /// 40 MHz `channel`.
 fn operating_class_of(channel: Channel) -> OperatingClass {

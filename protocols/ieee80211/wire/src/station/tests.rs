@@ -1007,6 +1007,104 @@ fn a_response_matches_its_security_by_privacy() {
     assert!(!response(false).matches_security(LinkProtection::Ccmp));
 }
 
+/// The operating classes of a station of both bands, on channel 6.
+fn of_every_class() -> crate::channel_switch::SupportedOperatingClasses {
+    use crate::channel::{Band, Channel, ChannelWidth};
+    let widths = [
+        ChannelWidth::Mhz20,
+        ChannelWidth::Mhz40Above,
+        ChannelWidth::Mhz40Below,
+    ];
+    let every = [Band::Ghz2_4, Band::Ghz5].into_iter().flat_map(|band| {
+        (0..=u8::MAX).flat_map(move |number| {
+            widths
+                .into_iter()
+                .filter_map(move |width| Channel::new(band, number, width).ok())
+        })
+    });
+    let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    crate::channel_switch::SupportedOperatingClasses::new(channel, every)
+}
+
+/// Every request says that its station follows an extended channel switch and which operating classes
+/// it has: a non-HT one, an HT one before its WMM element, and an HE one in its own element, whose other
+/// bits stay.
+#[test]
+fn every_association_request_says_that_it_follows_an_extended_switch() {
+    use crate::power::Dbm;
+    let mut record = crate::scan::ScanRecord::new(
+        crate::address::Bssid::new(
+            oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap(),
+        )
+        .unwrap(),
+        crate::tsf::BeaconInterval::new(crate::tsf::TimeUnits::new(100)).unwrap(),
+    );
+    record.set_supported_rates(&[0x82]).unwrap();
+    let mut ht = [0; 28];
+    ht[..2].copy_from_slice(&[45, 26]);
+    let mut he = [0; 24];
+    he[..3].copy_from_slice(&[255, 22, 35]);
+    let wmm = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
+    let mut says = [0; 14];
+    says[..5].copy_from_slice(&[127, 12, 0x80, 0, 0x08]);
+    let mut elements = AssociationCapabilities {
+        ht: HtCapabilityElements {
+            mhz20: ht,
+            mhz40: ht,
+        },
+        ht_with_he: ht,
+        he,
+        he_extended: Some(says),
+        wmm,
+    };
+    let with_he = AssociationPhyElements::He {
+        ht_capability: &ht,
+        he_capability: &he,
+        power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+        he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
+    };
+    let carried = |phy, elements: &AssociationCapabilities| {
+        let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];
+        let frame = AssociationRequest {
+            source: crate::address::OwnAddress::new(
+                oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
+            ),
+            access_point: &record,
+            sequence_number: seq(2),
+            listen_interval: crate::management::ListenInterval::new(10),
+            phy,
+            operates: of_every_class(),
+            security: &SelectedRsn::OPEN,
+        }
+        .encode(&mut output, elements)
+        .unwrap();
+        let mut carried = std::vec::Vec::new();
+        let mut rest = &frame[28..];
+        while let [id, length, ..] = *rest {
+            let (element, behind) = rest.split_at(2 + usize::from(length));
+            carried.push((id, element[2..].to_vec()));
+            rest = behind;
+        }
+        carried
+    };
+    let ids = |carried: &[(u8, std::vec::Vec<u8>)]| {
+        let ids = carried.iter().map(|(id, _)| *id);
+        ids.collect::<std::vec::Vec<_>>()
+    };
+    let non_ht = carried(AssociationPhyElements::NonHt, &elements);
+    assert_eq!(ids(&non_ht), [0, 1, 59, 127]);
+    assert_eq!(non_ht[3].1, [0x04]);
+    let ht = AssociationPhyElements::Ht { ht_capability: &ht };
+    let ht = carried(ht, &elements);
+    assert_eq!(ids(&ht), [0, 1, 59, 45, 127, 221]);
+    assert_eq!(ht[4].1, [0x04]);
+    let he = carried(with_he, &elements);
+    assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 221, 127]);
+    assert_eq!(he[8].1, [0x84, 0, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    elements.he_extended = None;
+    assert_eq!(carried(with_he, &elements)[8].1, [0x04]);
+}
+
 /// An Open, non-HT Association Request: its header, Capability Information
 /// and Listen Interval at their places, and the length it wrote.
 #[test]
@@ -1040,6 +1138,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::NonHt,
+        operates: of_every_class(),
         security: &SelectedRsn::OPEN,
     }
     .encode(&mut output, &capabilities)
@@ -1053,7 +1152,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
     assert_eq!(output[24] & 0x11, 0x01);
     assert_eq!(&output[26..28], &[10, 0]);
     assert!(output[length..].iter().all(|octet| *octet == 0xa5));
-    assert_ne!(output[length - 1], 0xa5);
+    assert_eq!(&output[length - 3..length], &[127, 1, 0x04]);
 }
 
 /// The longest request there is, of each element at its longest, is as long as its capacity says, and
@@ -1107,6 +1206,7 @@ fn the_longest_association_request_has_its_capacity() {
             power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
             he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
         },
+        operates: of_every_class(),
         security: &security,
     };
     let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];

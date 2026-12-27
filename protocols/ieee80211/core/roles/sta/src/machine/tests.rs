@@ -4025,6 +4025,7 @@ fn every_encoder_waits_for_the_block_and_orders_its_frame() {
                     4 => context
                         .encode_probe(
                             Asks::Everybody(channel(1).active().unwrap()),
+                            None,
                             GOING.1,
                             TxPurpose::Probe,
                         )
@@ -5006,6 +5007,53 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     assert_eq!(
         decided(&ht40, &empty, &[below]),
         Ok((scanned, PhyMode::NON_HT))
+    );
+}
+
+/// The elements of the last of `frames` that has the first octet `kind`, from its `fixed` octets on.
+fn elements(frames: &[Vec<u8>], kind: u8, fixed: usize) -> Vec<(u8, Vec<u8>)> {
+    let frame = frames.iter().rev().find(|frame| frame[0] == kind).unwrap();
+    let mut rest = &frame[fixed..];
+    let mut elements = Vec::new();
+    while let [id, length, ..] = *rest {
+        let (element, behind) = rest.split_at(2 + usize::from(length));
+        elements.push((id, element[2..].to_vec()));
+        rest = behind;
+    }
+    elements
+}
+
+/// Where the basic HT rates of the network are not the station's, it is no HT station there: it joins as
+/// a non-HT one where its request admits that, and not at all where it does not.
+#[test]
+fn an_ht_join_needs_the_basic_ht_rates_of_the_network() {
+    use oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode;
+    let scanned = wide(13, ChannelWidth::Mhz20);
+    let below = wide(13, ChannelWidth::Mhz40Below);
+    let decided = |formats, basic: [u8; 2]| {
+        let mut offered = ht_access_point(Some(ChannelWidth::Mhz40Below));
+        let mut operation = *offered.ht_operation_ie_bytes().unwrap();
+        operation[8..10].copy_from_slice(&basic);
+        offered.set_ht_operation_ie(Some(operation));
+        negotiate(
+            &request::<WideCaps>(formats, Width::Mhz40),
+            test_he_power(),
+            &offered,
+            &[below],
+            scanned,
+        )
+        .map(|(channel, phy)| (channel, phy.mode()))
+    };
+    let ht40 = Ok((below, PhyMode::ht(Width::Mhz40)));
+    assert_eq!(decided(PHY_NON_HT_AND_HT, [0xff, 0]), ht40);
+    // MCS 8 takes two streams.
+    assert_eq!(
+        decided(PHY_NON_HT_AND_HT, [0x01, 0x01]),
+        Ok((scanned, PhyMode::NON_HT))
+    );
+    assert_eq!(
+        decided(PHY_HT, [0x01, 0x01]),
+        Err(NotNegotiated::NoAdmittedFormat)
     );
 }
 

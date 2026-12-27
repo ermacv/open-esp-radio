@@ -23,6 +23,8 @@ use oer_protocols_ieee80211_core_datapath::{
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     ccmp::{CcmpPacketNumber, GroupKeyId},
+    channel::Channel,
+    channel_switch::SupportedOperatingClasses,
     data::{DataHeaderTemplate, PeerQos},
     frame::FrameProtection,
     management::ProbeRequest,
@@ -125,6 +127,7 @@ pub(crate) fn probe(
         until,
         goes: FrameGoes::Home,
     };
+    let channel = Channel::from(crate::channel::CHANNEL);
     let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
     let encoded = GivenFrame::encode(block, order, |octets| {
         ProbeRequest {
@@ -134,6 +137,8 @@ pub(crate) fn probe(
             sequence_number: SequenceNumber::ZERO,
             ssid: oer_hil_services_wifi_port::SSID,
             supported_rates: &RATES,
+            operates: SupportedOperatingClasses::new(channel, [channel]),
+            ht_capability: None,
         }
         .encode(octets)
         .ok()

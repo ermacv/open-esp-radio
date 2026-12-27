@@ -226,6 +226,13 @@ impl ScanRecord {
             .is_some_and(HtPeerCapabilities::supports_ht_duplicate_mcs32)
     }
 
+    /// The MCSs that an HT station of the BSS has to have; none are named without an HT Operation
+    /// element.
+    pub fn basic_ht_mcs(&self) -> Option<crate::ht::BasicHtMcsSet> {
+        self.ht_operation_ie_bytes()
+            .map(crate::ht::BasicHtMcsSet::of)
+    }
+
     pub fn ht_operation_ie_bytes(&self) -> Option<&[u8; HT_OPERATION_IE_LEN]> {
         self.ht_operation_ie.as_ref()
     }
