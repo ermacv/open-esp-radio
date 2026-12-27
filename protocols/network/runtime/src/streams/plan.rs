@@ -144,22 +144,6 @@ const fn sum(seats: &[Share], waiting: &Waiting) -> usize {
     sum
 }
 
-/// The most any seat may give, and may have read.
-pub(super) const fn largest(seats: &[Share]) -> (usize, usize) {
-    let (mut given, mut read) = (0, 0);
-    let mut rest = seats;
-    while let [share, others @ ..] = rest {
-        if share.given > given {
-            given = share.given;
-        }
-        if share.read > read {
-            read = share.read;
-        }
-        rest = others;
-    }
-    (given, read)
-}
-
 /// What of a plan is past what a table of `places` holds, each with `blocks`
 /// given and a window of `cells`: a check of the build.
 const fn misfit(
@@ -283,22 +267,5 @@ impl<B, W: Plan<SEATS>, const SEATS: usize> Kept<B, W, SEATS> {
     ) -> (Self, Pool<'m, B, SIZE, POOL>) {
         let pool = pool.keeping(Self::blocks::<POOL, PLACES, BLOCKS, CELLS>());
         (Self { of: PhantomData }, pool)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Share, largest};
-
-    /// The lanes of every seat are as deep as the largest share needs.
-    #[test]
-    fn the_largest_share_is_each_number_s_own() {
-        let seats = [
-            Share::new(2, 9, 5).unwrap(),
-            Share::new(7, 1, 1).unwrap(),
-            Share::new(3, 1, 2).unwrap(),
-        ];
-        assert_eq!(largest(&seats), (7, 5));
-        assert_eq!(largest(&[]), (0, 0));
     }
 }

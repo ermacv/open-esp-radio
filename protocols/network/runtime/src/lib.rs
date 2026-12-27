@@ -36,9 +36,7 @@ pub use local::{
 pub use observation::{
     Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
 };
-pub use service::{
-    BindRefused, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, PlacesHome, Service, StopLane,
-};
+pub use service::{BindRefused, FRAMES_BETWEEN_LOOKS, MemoryPolicy, Opening, Service, StopLane};
 pub use socket::{
     LendingLanes, LendingSocket, Lent, Observer, RESERVE_AHEAD, Received, Refusal, Refused,
     RestingLanes, RestingLendingLanes, Sent, Socket, SocketClosed, SocketLanes,
@@ -46,7 +44,7 @@ pub use socket::{
 pub use streams::{
     Acknowledged, Client, Connection, Kept, Listen, Listens, NoListener, NoSeats, NotListening,
     NotOpened, NotSent, Over, Plan, Reader, Room, Said, Seat, SeatStorage, Seating, Seats, Server,
-    ServiceGone, Share, Text, Unsendable, Waiting, Writer, down_lane, up_lane,
+    ServiceGone, Share, Text, Unsendable, Waiting, Writer,
 };
 pub use watch::{ConfigurationWatch, Watch};
 

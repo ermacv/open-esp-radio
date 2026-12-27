@@ -212,8 +212,8 @@ pub trait FrameSource: PortWakes {
     /// ([`Taken::Returned`]), or by [`Self::poll_home`].
     fn take_places(&mut self, next: impl FnMut() -> Option<Self::CopyPlace>);
 
-    /// The network stops for good: this port asks for no place any more, lets go of what came, and
-    /// gives each of its places to `home`. Ready once none is out; `cx` hears of what comes.
+    /// This port is taken down: it asks for no place any more, lets go of what came, and gives
+    /// each of its places to `home`. Ready once none is out; `cx` hears of what comes.
     ///
     /// It may be asked again and again, and is ready at once from then on.
     fn poll_home(&mut self, cx: &mut Context<'_>, home: impl FnMut(Self::CopyPlace)) -> Poll<()>;

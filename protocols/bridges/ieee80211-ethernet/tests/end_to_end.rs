@@ -497,8 +497,10 @@ enum Meanwhile {
     Nothing,
     /// The station's link ends and comes again.
     Relinked,
-    /// The network stops for good.
+    /// The network stops for good, and its port is taken down.
     Stopped,
+    /// The network ends once all came, and runs again over the same port, whose radio goes on.
+    Ended,
 }
 
 /// `COUNT` datagrams go from a socket to the peer, and as many come back.
@@ -529,150 +531,175 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
             let (_stop, stopping) = Box::leak(Box::new(StopLane::empty())).split();
             let mut service: Net<'_, '_, _> = Service::new(owner, MemoryPolicy::KEEP, stopping);
             service.copy_into(copies, PLACES);
-            let storage = SocketLanes::place(Box::leak(Box::new_uninit()));
-            let mut socket = service
-                .bind(PORT, Dscp::default(), group, storage)
-                .ok()
-                .unwrap();
-
-            let mut application = pin!(async {
-                let remote = Remote {
-                    address: Ipv4Address::new(PEER_IP),
-                    port: 7,
-                };
-                let mut sent = Vec::new();
-                for number in 0..COUNT {
-                    let mut block = socket.reserve().await.unwrap();
-                    block.fill(&[number; 100]).unwrap();
-                    socket.credit().await.unwrap();
-                    sent.push(socket.send(remote, block).ok().unwrap());
-                    if number % 4 == 3 {
-                        for mut one in sent.drain(..) {
-                            one.finished().await;
-                            assert_eq!(one.take().ok(), Some(Sent::Ended(Outcome::Accepted)));
-                        }
-                        for expected in number - 3..=number {
-                            let Ok(Arrival::Datagram(datagram)) = socket.receive().await else {
-                                panic!("an answer comes");
-                            };
-                            assert_eq!(datagram.block.octets(), [expected; 60]);
-                            drop(datagram.block);
-                        }
-                    }
-                }
-            });
-            let mut events = ();
+            let mut lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
             let (radio_woken, radio_waker) = Woken::new();
-            {
-                let mut network = pin!(async {
-                    match runs {
-                        Runs::Whole => service.run(port, clock, &mut events).await,
-                        Runs::Anew => {
-                            poll_fn(|cx| pin!(service.run(port, clock, &mut events)).poll(cx))
-                                .await;
-                        }
-                    }
-                });
-                let (network_woken, network_waker) = Woken::new();
-                let (used, waker) = Woken::new();
-                let mut linked = false;
-                // How often it happens.
-                let mut again = 4;
-                let mut heard = 0;
-                let mut sequence = 0;
-                let mut back = Vec::new();
-                let mut ended = false;
-                for _ in 0..10_000 {
-                    if used.take() && !ended {
-                        let mut cx = Context::from_waker(&waker);
-                        ended = application.as_mut().poll(&mut cx).is_ready();
-                    }
-                    if network_woken.take() {
-                        let mut cx = Context::from_waker(&network_waker);
-                        assert!(network.as_mut().poll(&mut cx).is_pending());
-                    }
-                    if !radio_woken.take() {
-                        if ended && !network_woken.0.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        assert!(
-                            network_woken.0.load(Ordering::SeqCst)
-                                || used.0.load(Ordering::SeqCst)
-                                || !linked,
-                            "{runs:?}, {answers:?}: nobody was woken"
-                        );
-                        if !linked {
-                            // The network waits, its request raised, until its station has an
-                            // access point.
-                            linked = true;
-                            links!(engine, radio, model);
-                            radio_woken.0.store(true, Ordering::SeqCst);
-                        }
-                        continue;
-                    }
-                    let mut cx = Context::from_waker(&radio_waker);
-                    pass!(engine, radio, model, &mut cx);
-                    if model.buffers_free().get() < free && again > 0 {
-                        again -= 1;
-                        match meanwhile {
-                            Meanwhile::Nothing => {}
-                            Meanwhile::Relinked => {
-                                unlinks!(engine, radio, model);
-                                links!(engine, radio, model);
-                                radio_woken.0.store(true, Ordering::SeqCst);
-                            }
-                            Meanwhile::Stopped => break,
-                        }
-                    }
-                    // The peer hears what went, and answers.
-                    let went: Vec<_> = model.published()[heard..]
-                        .iter()
-                        .map(|frame| frame.frames[0].clone())
-                        .collect();
-                    heard += went.len();
-                    for mpdu in went {
-                        let (ether_type, payload) = msdu(&mpdu);
-                        if ether_type == 0x0806 {
-                            sequence += 1;
-                            let answer = from_the_air(sequence, ether_type, &[arp_answer()]);
-                            model.land(&answer, RxMeta::unavailable(channel()));
-                            continue;
-                        }
-                        let packet = Ipv4Header::parse(payload).unwrap();
-                        back.push(datagram(&[packet.payload()[8]; 60]));
-                        let units: Vec<_> = match answers {
-                            Answers::OneByOne | Answers::Joined => vec![back.split_off(0)],
-                            Answers::Together if back.len() == 4 => vec![back.split_off(0)],
-                            Answers::Together => vec![],
+            let mut linked = false;
+            let mut heard = 0;
+            let mut sequence = 0;
+            let rounds = if meanwhile == Meanwhile::Ended { 3 } else { 1 };
+            for round in 1..=rounds {
+                let mut socket = service
+                    .bind(PORT, Dscp::default(), group, lanes)
+                    .ok()
+                    .unwrap();
+
+                {
+                    let mut application = pin!(async {
+                        let remote = Remote {
+                            address: Ipv4Address::new(PEER_IP),
+                            port: 7,
                         };
-                        for msdus in units {
-                            sequence += 1;
-                            let unit = from_the_air(sequence, ether_type, &msdus);
-                            let meta = RxMeta::unavailable(channel());
-                            match answers {
-                                Answers::Joined => model.land_joined(&unit, meta),
-                                Answers::OneByOne | Answers::Together => model.land(&unit, meta),
+                        let mut sent = Vec::new();
+                        for number in 0..COUNT {
+                            let mut block = socket.reserve().await.unwrap();
+                            block.fill(&[number; 100]).unwrap();
+                            socket.credit().await.unwrap();
+                            sent.push(socket.send(remote, block).ok().unwrap());
+                            if number % 4 == 3 {
+                                for mut one in sent.drain(..) {
+                                    one.finished().await;
+                                    assert_eq!(
+                                        one.take().ok(),
+                                        Some(Sent::Ended(Outcome::Accepted))
+                                    );
+                                }
+                                for expected in number - 3..=number {
+                                    let Ok(Arrival::Datagram(datagram)) = socket.receive().await
+                                    else {
+                                        panic!("an answer comes");
+                                    };
+                                    assert_eq!(datagram.block.octets(), [expected; 60]);
+                                    drop(datagram.block);
+                                }
                             }
+                        }
+                    });
+                    let mut events = ();
+                    {
+                        let mut network = pin!(async {
+                            match runs {
+                                Runs::Whole => service.run(port, clock, &mut events).await,
+                                Runs::Anew => {
+                                    poll_fn(|cx| {
+                                        pin!(service.run(port, clock, &mut events)).poll(cx)
+                                    })
+                                    .await;
+                                }
+                            }
+                        });
+                        let (network_woken, network_waker) = Woken::new();
+                        let (used, waker) = Woken::new();
+                        // How often it happens.
+                        let mut again = 4;
+                        let mut back = Vec::new();
+                        let mut ended = false;
+                        for _ in 0..10_000 {
+                            if used.take() && !ended {
+                                let mut cx = Context::from_waker(&waker);
+                                ended = application.as_mut().poll(&mut cx).is_ready();
+                            }
+                            if network_woken.take() {
+                                let mut cx = Context::from_waker(&network_waker);
+                                assert!(network.as_mut().poll(&mut cx).is_pending());
+                            }
+                            if !radio_woken.take() {
+                                if ended && !network_woken.0.load(Ordering::SeqCst) {
+                                    break;
+                                }
+                                assert!(
+                                    network_woken.0.load(Ordering::SeqCst)
+                                        || used.0.load(Ordering::SeqCst)
+                                        || !linked,
+                                    "{runs:?}, {answers:?}: nobody was woken"
+                                );
+                                if !linked {
+                                    // The network waits, its request raised, until its station has an
+                                    // access point.
+                                    linked = true;
+                                    links!(engine, radio, model);
+                                    radio_woken.0.store(true, Ordering::SeqCst);
+                                }
+                                continue;
+                            }
+                            let mut cx = Context::from_waker(&radio_waker);
+                            pass!(engine, radio, model, &mut cx);
+                            if model.buffers_free().get() < free && again > 0 {
+                                again -= 1;
+                                match meanwhile {
+                                    Meanwhile::Nothing | Meanwhile::Ended => {}
+                                    Meanwhile::Relinked => {
+                                        unlinks!(engine, radio, model);
+                                        links!(engine, radio, model);
+                                        radio_woken.0.store(true, Ordering::SeqCst);
+                                    }
+                                    Meanwhile::Stopped => break,
+                                }
+                            }
+                            // The peer hears what went, and answers.
+                            let went: Vec<_> = model.published()[heard..]
+                                .iter()
+                                .map(|frame| frame.frames[0].clone())
+                                .collect();
+                            heard += went.len();
+                            for mpdu in went {
+                                let (ether_type, payload) = msdu(&mpdu);
+                                if ether_type == 0x0806 {
+                                    sequence += 1;
+                                    let answer =
+                                        from_the_air(sequence, ether_type, &[arp_answer()]);
+                                    model.land(&answer, RxMeta::unavailable(channel()));
+                                    continue;
+                                }
+                                let packet = Ipv4Header::parse(payload).unwrap();
+                                back.push(datagram(&[packet.payload()[8]; 60]));
+                                let units: Vec<_> = match answers {
+                                    Answers::OneByOne | Answers::Joined => vec![back.split_off(0)],
+                                    Answers::Together if back.len() == 4 => vec![back.split_off(0)],
+                                    Answers::Together => vec![],
+                                };
+                                for msdus in units {
+                                    sequence += 1;
+                                    let unit = from_the_air(sequence, ether_type, &msdus);
+                                    let meta = RxMeta::unavailable(channel());
+                                    match answers {
+                                        Answers::Joined => model.land_joined(&unit, meta),
+                                        Answers::OneByOne | Answers::Together => {
+                                            model.land(&unit, meta)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if meanwhile != Meanwhile::Stopped {
+                            assert!(ended, "{runs:?}, {answers:?}: it took too long");
                         }
                     }
                 }
-                if meanwhile != Meanwhile::Stopped {
-                    assert!(ended, "{runs:?}, {answers:?}: it took too long");
+                if round == rounds {
+                    break;
                 }
+                drop(socket);
+                let had = service.pool().held(copies);
+                assert_ne!(had, 0, "the port has its places");
+                service.end();
+                // The applications have nothing, whatever the port has.
+                assert!(pin!(service.rests()).poll(&mut cx).is_ready());
+                assert_eq!(service.pool().held(copies), had);
+                lanes = service.take_lanes().unwrap();
             }
             if meanwhile == Meanwhile::Stopped {
                 assert!(model.buffers_free().get() < free);
-                let home = {
+                {
                     let mut recall = pin!(service.recall(port));
                     assert!(recall.as_mut().poll(&mut cx).is_pending());
                     assert!(radio_woken.take(), "the radio hears of its buffers");
                     pass!(engine, radio, model, &mut cx);
-                    let Poll::Ready(home) = recall.as_mut().poll(&mut cx) else {
-                        panic!("the radio gave the places back");
-                    };
-                    home
-                };
-                service.end_whole(home);
+                    assert!(
+                        recall.as_mut().poll(&mut cx).is_ready(),
+                        "the radio gave the places back"
+                    );
+                }
+                service.end();
                 assert_eq!(service.pool().held(copies), 0);
             }
             assert_eq!(model.buffers_free().get(), free);
@@ -701,6 +728,15 @@ fn a_network_that_is_dropped_at_each_wait_loses_nothing() {
 fn a_link_that_ends_while_its_buffers_are_out_loses_nothing() {
     for runs in [Runs::Whole, Runs::Anew] {
         exchange(runs, Answers::OneByOne, Meanwhile::Relinked);
+    }
+}
+
+/// A network that ended leaves its port the places to copy into, and the next run over the same
+/// live port copies as the first did.
+#[test]
+fn the_next_run_over_the_same_port_copies_as_the_first() {
+    for runs in [Runs::Whole, Runs::Anew] {
+        exchange(runs, Answers::Joined, Meanwhile::Ended);
     }
 }
 

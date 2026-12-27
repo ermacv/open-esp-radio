@@ -6,7 +6,7 @@ use core::mem::MaybeUninit;
 use oer_portable_memory_placement::zeroed::ZeroedStatic;
 use oer_protocols_network_core::{BlockStorage, ConnectionStorage, ImageNetwork};
 
-use crate::{LendingLanes, SeatStorage, SocketLanes, StopLane, down_lane, up_lane};
+use crate::{LendingLanes, SeatStorage, SocketLanes, StopLane};
 
 type Brand = ImageNetwork<()>;
 const SIZE: usize = 256;
@@ -19,9 +19,7 @@ fn each_storage_is_made_in_a_zeroed_static() {
         ZeroedStatic::new();
     static LENDING: Zeroed<LendingLanes<'static, 'static, Brand, SIZE, 8, 4, 4, u32>> =
         ZeroedStatic::new();
-    static SEATS: Zeroed<
-        SeatStorage<'static, 'static, Brand, SIZE, 2, { up_lane(4) }, { down_lane(2) }, 2>,
-    > = ZeroedStatic::new();
+    static SEATS: Zeroed<SeatStorage<'static, 'static, Brand, SIZE, 2>> = ZeroedStatic::new();
     static TABLE: Zeroed<ConnectionStorage<'static, 'static, Brand, SIZE, 2, 4, 4, 8, 2, 2, 1>> =
         ZeroedStatic::new();
     static BLOCKS: ZeroedStatic<BlockStorage<'static, SIZE, 8>> = ZeroedStatic::new();

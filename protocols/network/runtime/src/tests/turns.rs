@@ -654,3 +654,64 @@ fn a_service_looks_for_a_buffer_behind_a_bounded_intake() {
         assert_eq!(wire.most_since_look, crate::FRAMES_BETWEEN_LOOKS);
     });
 }
+
+/// What a socket asks is served in the order it asked, a reservation and a close behind the sends
+/// before them: the datagrams were the core's when the close came, and what a reservation asked for
+/// ahead of the close is granted.
+#[test]
+fn a_reservation_and_a_close_are_served_behind_the_sends_before_them() {
+    const ONE: RequestKind = RequestKind::Reserve { blocks: 1 };
+    const SEND: RequestKind = RequestKind::Send;
+    for asks in [[SEND, ONE, SEND], [ONE, SEND, SEND]] {
+        with_local_network(|right| {
+            let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+            let (mut service, mut socket, wire, _stop) = flow(right);
+            let mut seen = Seen::default();
+            {
+                let mut run = pin!(service.run(clock, &mut seen));
+                pass(&mut run);
+                socket.reserve_ahead(2);
+                assert!(socket.try_reserve().unwrap().is_none());
+                pass(&mut run);
+                socket.reserve_ahead(1);
+                let blocks = [(); 2].map(|()| socket.try_reserve().unwrap());
+                let mut blocks = Vec::from(blocks);
+                let mut sent = Vec::new();
+                for ask in asks {
+                    if ask == SEND {
+                        let block = blocks.pop().unwrap().unwrap();
+                        sent.push(socket.send(peer(), block).ok().unwrap());
+                    } else {
+                        assert!(socket.try_reserve().unwrap().is_none());
+                    }
+                }
+                {
+                    let mut close = pin!(socket.close());
+                    let cx = &mut Context::from_waker(Waker::noop());
+                    assert!(close.as_mut().poll(cx).is_pending());
+                    pass(&mut run);
+                    pass(&mut run);
+                    assert!(close.as_mut().poll(cx).is_ready());
+                }
+                for observer in sent {
+                    assert_eq!(
+                        observer.take().ok(),
+                        Some(Sent::Ended(Outcome::Closed)),
+                        "the core had it, and closed"
+                    );
+                }
+                assert!(datagrams(&wire.0.borrow()).is_empty());
+            }
+            let took = seen.0.iter().filter_map(|event| match event {
+                ServiceEvent::Took(kind) => Some(*kind),
+                _ => None,
+            });
+            let took = took.collect::<Vec<_>>();
+            let [first, second, third] = asks;
+            assert_eq!(
+                took[took.len() - 4..],
+                [first, second, third, RequestKind::Close]
+            );
+        });
+    }
+}

@@ -216,6 +216,7 @@ const TCP_FRAME_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + tcp::H
 #[repr(C)]
 struct Placed<'m, const SIZE: usize> {
     link: Link<'m, SIZE>,
+    with: With,
     /// The block's [`Span`], set when it is taken and read by it. Its last field lies apart, so
     /// that nothing is between it and the octets.
     length: Length<SIZE>,
@@ -224,12 +225,24 @@ struct Placed<'m, const SIZE: usize> {
     bytes: [u8; SIZE],
 }
 
+/// Whose a block that is out is for now.
+/// A word, as the octets behind it lie in theirs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
+enum With {
+    /// The core's or an application's.
+    Us,
+    /// The port's, to copy a received packet into.
+    Port,
+}
+
 /// What a block holds of its octets.
 #[derive(Clone, Copy, Debug)]
 struct Span<const SIZE: usize> {
     length: Length<SIZE>,
     /// The group the block counts toward.
     group: Index<GROUPS>,
+    with: With,
     /// How far on the octets that the block holds begin: behind the headers of a packet that was
     /// copied in whole, at the first otherwise. Of two octets, it also puts the block's own where
     /// they lie in their word.
@@ -244,6 +257,7 @@ impl<const SIZE: usize> Span<SIZE> {
         Self {
             length: Length::ZERO,
             group,
+            with: With::Us,
             begins: 0,
         }
     }
@@ -254,6 +268,7 @@ impl<const SIZE: usize> Placed<'_, SIZE> {
         Span {
             length: self.length,
             group: self.group,
+            with: self.with,
             begins: self.begins,
         }
     }
@@ -262,6 +277,7 @@ impl<const SIZE: usize> Placed<'_, SIZE> {
         Span {
             length: self.length,
             group: self.group,
+            with: self.with,
             begins: self.begins,
         } = span;
     }
@@ -443,6 +459,93 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     }
 }
 
+/// Blocks on their way from one end to another of the executor, in the order they were put. Each
+/// brings its own link, so there is room for every one: nothing is refused.
+///
+/// An end puts on one chain, last first, and the other turns that round when its own is empty, so
+/// a block is moved twice, a word each time.
+pub struct BlockLane<'m, B, const SIZE: usize> {
+    under_way: Cell<UnderWay<'m, SIZE>>,
+    brand: Tag<B>,
+}
+
+/// What lies in a lane.
+enum UnderWay<'m, const SIZE: usize> {
+    Nothing,
+    Some {
+        /// Every one's: a brand has one pool.
+        home: &'m Homeward<'m, SIZE>,
+        /// The last that was put is first.
+        put: Chain<'m, SIZE>,
+        /// Before those, the first that was put first.
+        next: Chain<'m, SIZE>,
+    },
+}
+
+impl<'m, B, const SIZE: usize> BlockLane<'m, B, SIZE> {
+    /// Nothing is in it.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            under_way: Cell::new(UnderWay::Nothing),
+            brand: PhantomData,
+        }
+    }
+
+    /// `block` goes behind all that are in it.
+    pub fn put(&self, mut block: Block<'m, B, SIZE>) {
+        let home = block.home;
+        let Some(place) = block.place.take() else {
+            return;
+        };
+        let (mut put, next) = match self.under_way.replace(UnderWay::Nothing) {
+            UnderWay::Nothing => (Chain::End, Chain::End),
+            UnderWay::Some { put, next, .. } => (put, next),
+        };
+        put.push(place);
+        self.under_way.set(UnderWay::Some { home, put, next });
+    }
+
+    /// The first that was put, if one is in it.
+    pub fn take(&self) -> Option<Block<'m, B, SIZE>> {
+        let UnderWay::Some {
+            home,
+            mut put,
+            mut next,
+        } = self.under_way.replace(UnderWay::Nothing)
+        else {
+            return None;
+        };
+        if let Chain::End = next {
+            while let Some(place) = put.pop() {
+                next.push(place);
+            }
+        }
+        let place = next.pop()?;
+        if !matches!((&put, &next), (Chain::End, Chain::End)) {
+            self.under_way.set(UnderWay::Some { home, put, next });
+        }
+        Some(Block {
+            place: Some(place),
+            home,
+            brand: PhantomData,
+        })
+    }
+}
+
+impl<B, const SIZE: usize> Default for BlockLane<'_, B, SIZE> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What is in it goes home.
+impl<B, const SIZE: usize> Drop for BlockLane<'_, B, SIZE> {
+    fn drop(&mut self) {
+        while self.take().is_some() {}
+    }
+}
+
 /// A port may copy a received packet into a block of the network's.
 impl<B, const SIZE: usize> CopyPlace for Block<'_, B, SIZE> {
     const OCTETS: usize = SIZE;
@@ -510,7 +613,7 @@ pub const GROUPS: usize = 8;
 /// pool has it back, so moving it, or dropping whoever handed it over, changes
 /// nothing. A limit bounds the group and pins no block: what it does not use
 /// stays shared. The streams' group alone may have blocks of its own
-/// ([`Pool::keep`]), which no other group takes while it has not taken them.
+/// ([`NewPool::keeping`]), which no other group takes while it has not taken them.
 #[derive(Debug)]
 pub struct Group<B> {
     index: Index<GROUPS>,
@@ -588,6 +691,8 @@ pub struct Pool<'m, B, const SIZE: usize, const BLOCKS: usize> {
     groups: [Account; GROUPS],
     /// Blocks of the streams' group's own.
     streams: usize,
+    /// Blocks out that the port has.
+    at_port: usize,
     /// What receive loans hold of the driver's buffers. It stays here because
     /// loans outlive a core, as a pool does.
     loans: Loans<'m, B>,
@@ -604,6 +709,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: SHARED,
+                with: With::Us,
                 begins: 0,
                 bytes: [0; SIZE],
             }));
@@ -617,6 +723,7 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
             home,
             groups,
             streams: 0,
+            at_port: 0,
             loans: Loans::new(&home.loans),
         }
     }
@@ -679,6 +786,34 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         })
     }
 
+    /// [`Self::take_as`], for the port to copy a received packet into: it is the port's until
+    /// [`Self::port_gave`], or until it comes home.
+    pub(crate) fn take_for_port(
+        &mut self,
+        group: Group<B>,
+    ) -> Result<Block<'m, B, SIZE>, BlockRefused> {
+        let mut block = self.take_as(group)?;
+        let (span, _) = block.view();
+        block.holds(Span {
+            with: With::Port,
+            ..span
+        });
+        self.at_port = self.at_port.saturating_add(1);
+        Ok(block)
+    }
+
+    /// The port gave `block` back.
+    pub(crate) fn port_gave(&mut self, block: &mut Block<'m, B, SIZE>) {
+        let (span, _) = block.view();
+        if span.with == With::Port {
+            self.at_port = self.at_port.saturating_sub(1);
+            block.holds(Span {
+                with: With::Us,
+                ..span
+            });
+        }
+    }
+
     /// `block` counts toward `group` from here on.
     ///
     /// # Errors
@@ -722,6 +857,9 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         while let Some(place) = came.pop() {
             let account = place.group.slot(&mut self.groups);
             account.held = account.held.saturating_sub(1);
+            if place.with == With::Port {
+                self.at_port = self.at_port.saturating_sub(1);
+            }
             self.free.push(place);
             blocks = blocks.saturating_add(1);
         }
@@ -789,5 +927,10 @@ impl<'m, B, const SIZE: usize, const BLOCKS: usize> Pool<'m, B, SIZE, BLOCKS> {
         self.groups
             .iter()
             .fold(0, |out: usize, account| out.saturating_add(account.held))
+    }
+
+    /// Of the blocks that are out, those that the port has to copy into: nobody's to let go.
+    pub const fn at_port(&self) -> usize {
+        self.at_port
     }
 }

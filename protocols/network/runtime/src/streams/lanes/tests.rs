@@ -1,102 +1,76 @@
-//! What a service says while its application runs above it: between the
-//! application's last look at a lane and the word that it left.
+//! What a seat's lanes hold once its application is gone from them, whichever side wrote last.
 
 extern crate std;
 
 use std::boxed::Box;
 
-use oer_protocols_network_core::{
-    BlockStorage, Brand, LocalNetwork, Pool, claim, with_local_network,
-};
+use oer_protocols_network_core::{BlockStorage, LocalNetwork, Pool, claim, with_local_network};
 
 use super::super::seat::Seat;
-use super::{Ears, Grant, Life, Mouth, StreamLanes, Unread, Up, down_lane, split, up_lane};
-use crate::boundary::put;
+use super::{Fares, Lanes, Life, StreamLanes, Told, Wants};
 
 const SIZE: usize = 16;
-const UP: usize = up_lane(2);
-const DOWN: usize = down_lane(1);
 
 struct Ends<'n, B> {
-    seat: Seat<'n, 'n, B, SIZE, UP, DOWN, 1>,
-    ears: Ears<'n, 'n, B, SIZE, UP, DOWN, 1>,
-    mouth: Mouth<'n, 'n, B, SIZE, UP, DOWN>,
+    seat: Seat<'n, 'n, B, SIZE>,
+    lanes: &'n Lanes<'n, 'n, B, SIZE>,
     pool: Pool<'n, B, SIZE, 4>,
 }
 
 fn with_ends(test: impl for<'n> FnOnce(Ends<'n, LocalNetwork<'n>>)) {
-    fn make<'n, B: Brand + 'n>(right: oer_protocols_network_core::NetworkClaim<B>) -> Ends<'n, B> {
+    with_local_network(|right| {
         let places = Box::leak(Box::new(BlockStorage::<SIZE, 4>::uninit()));
         let (pool, _) = claim(right, places);
-        let pool = pool.plain();
-        let (seat, ears, mouth) = split(Box::leak(Box::new(StreamLanes::empty())));
-        Ends {
+        let (seat, lanes) = Box::leak(Box::new(StreamLanes::empty())).split();
+        test(Ends {
             seat,
-            ears,
-            mouth,
-            pool,
-        }
-    }
-    with_local_network(|right| test(make(right)));
-}
-
-/// A room granted after the seat was drained goes home with its side.
-#[test]
-fn a_dropped_seat_brings_what_came_too_late() {
-    with_ends(|mut ends| {
-        let room = ends.pool.take().unwrap();
-        put(&ends.mouth.grants, Grant::Room(room));
-        drop(ends.seat);
-        let side = ends.ears.last.try_receive().expect("its side");
-        side.empties();
-        ends.pool.take_home();
-        assert_eq!(ends.pool.free(), 4);
+            lanes,
+            pool: pool.plain(),
+        });
     });
 }
 
-/// A seat rests once it read the last word in both lanes, in either order,
-/// and not before: a block behind one of them goes home first.
+/// A room granted, or a text given, after the seat was dropped goes home as its lanes are given
+/// again, and the next seat finds nothing of it.
 #[test]
-fn a_seat_rests_after_both_last_words() {
+fn what_comes_after_a_dropped_seat_is_not_the_next_ones() {
+    with_ends(|mut ends| {
+        drop(ends.seat);
+        let side = ends.lanes.last.take().expect("its side");
+        ends.lanes.grants.put(ends.pool.take().unwrap());
+        ends.lanes.received.put(ends.pool.take().unwrap());
+        side.rests();
+        ends.lanes.again();
+        assert_eq!(ends.pool.take_home(), 2);
+        assert_eq!((ends.lanes.rooms.count(), ends.lanes.read.count()), (0, 0));
+    });
+}
+
+/// Leaving a connection takes all of it out of the lanes in that call: its blocks are home and
+/// counted back, and the last thing that the service hears is that it was left.
+#[test]
+fn a_connection_that_is_left_leaves_nothing_in_the_lanes() {
     with_ends(|mut ends| {
         let mut seat = ends.seat;
         let side = seat.side_for_test();
-        for (first, unread) in [(0, Unread::Down), (1, Unread::Grants)] {
+        for _ in 0..2 {
             side.life = Life::Connected;
+            ends.lanes.sends(ends.pool.take().unwrap());
+            ends.lanes.says(Wants::Finishes);
+            ends.lanes.asks();
+            ends.lanes.grants.put(ends.pool.take().unwrap());
+            ends.lanes.received.put(ends.pool.take().unwrap());
             side.leaves();
-            assert!(matches!(ends.ears.up.try_receive(), Some(Up::Left)));
-            let room = ends.pool.take().unwrap();
-            put(&ends.mouth.grants, Grant::Room(room));
-            side.clears();
-            assert_eq!(ends.ears.rooms.take(), 1, "the service hears of it");
-            assert_eq!(ends.pool.take_home(), 1, "it goes home");
-            let grants = |mouth: &Mouth<'_, '_, _, SIZE, UP, DOWN>| {
-                put(&mouth.grants, Grant::Rested);
-            };
-            let down = |mouth: &Mouth<'_, '_, _, SIZE, UP, DOWN>| {
-                put(&mouth.down, super::Down::Rested);
-            };
-            if first == 0 {
-                grants(&ends.mouth);
-            } else {
-                down(&ends.mouth);
-            }
-            side.clears();
-            assert_eq!(side.life, Life::Leaves(unread));
-            if first == 0 {
-                down(&ends.mouth);
-            } else {
-                let room = ends.pool.take().unwrap();
-                put(&ends.mouth.grants, Grant::Room(room));
-                grants(&ends.mouth);
-            }
-            side.clears();
-            assert_eq!(side.life, Life::Rests);
-            if first == 1 {
-                assert_eq!(ends.ears.rooms.take(), 1);
-                assert_eq!(ends.pool.take_home(), 1);
-            }
+            assert_eq!(ends.pool.take_home(), 3, "they go home");
+            assert_eq!((ends.lanes.rooms.take(), ends.lanes.read.take()), (1, 1));
+            assert!(matches!(ends.lanes.fares.get(), Fares::Untold));
+            assert!(matches!(ends.lanes.told.get(), Told::Nothing));
+            assert!(matches!(
+                ends.lanes.wants.replace(Wants::Nothing),
+                Wants::Leaves
+            ));
+            side.leaves();
+            assert!(matches!(ends.lanes.wants.get(), Wants::Nothing), "once");
         }
-        assert_eq!(ends.pool.free(), 4);
     });
 }

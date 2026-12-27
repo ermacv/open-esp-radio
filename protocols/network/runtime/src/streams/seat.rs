@@ -1,10 +1,10 @@
 //! A seat: what an application has a connection by.
 
-use crate::boundary::put;
+use crate::boundary::until;
 use oer_protocols_network_core::{ConnectRefused, ConnectionOptions, End, Remote};
 
 use super::connection::Connection;
-use super::lanes::{Call, Down, Life, ListenerNumber, Side, SideOf, Unread, Up};
+use super::lanes::{Call, Life, ListenerNumber, Role, SideOf, Told, Wants};
 
 /// The network ended, or its service was dropped: for this seat, for good.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -27,89 +27,53 @@ pub enum NotOpened {
 /// Dropped, it leaves what it has, a connection or the asking for one, lets go what is in its
 /// lanes, and gives the service its side of them, which gives the seat again
 /// ([`Service::take_seat`](crate::Service::take_seat)).
-pub struct Seat<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-{
+pub struct Seat<'a, 'm, B, const SIZE: usize> {
     /// `None` only inside `drop`, which gives it away.
-    side: Option<SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>>,
+    side: Option<SideOf<'a, 'm, B, SIZE>>,
 }
 
-impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Drop
-    for Seat<'_, '_, B, SIZE, UP, DOWN, READ>
-{
+impl<B, const SIZE: usize> Drop for Seat<'_, '_, B, SIZE> {
     fn drop(&mut self) {
         if let Some(side) = self.side.take() {
             side.leaves();
-            side.empties();
-            let last = side.last;
-            put(last, side);
+            let lanes = side.voice.lanes;
+            lanes.last.give(side);
         }
     }
 }
 
-impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    Seat<'a, 'm, B, SIZE, UP, DOWN, READ>
-{
-    pub(super) const fn new(side: SideOf<'a, 'm, B, SIZE, UP, DOWN, READ>) -> Self {
+impl<'a, 'm, B, const SIZE: usize> Seat<'a, 'm, B, SIZE> {
+    pub(super) const fn new(side: SideOf<'a, 'm, B, SIZE>) -> Self {
         Self { side: Some(side) }
     }
 
     #[cfg(test)]
-    pub(super) fn side_for_test(&mut self) -> &mut Side<'a, 'm, B, SIZE, UP, DOWN, READ> {
+    pub(super) fn side_for_test(&mut self) -> &mut super::lanes::Side<'a, 'm, B, SIZE> {
         self.side.as_mut().unwrap()
     }
 
     /// The seat of an application that opens its connections itself.
     #[must_use]
-    pub const fn client(self) -> Client<'a, 'm, B, SIZE, UP, DOWN, READ> {
+    pub const fn client(self) -> Client<'a, 'm, B, SIZE> {
         Client { seat: self }
     }
 
     /// The seat of an application that takes strangers' connections, of the
     /// listener so numbered.
-    pub(super) fn serves(
-        self,
-        listener: ListenerNumber,
-    ) -> Server<'a, 'm, B, SIZE, UP, DOWN, READ> {
+    pub(super) fn serves(self, listener: ListenerNumber) -> Server<'a, 'm, B, SIZE> {
         if let Some(side) = &self.side {
-            side.voice.says(Up::Serves(listener));
+            side.voice.lanes.role.set(Role::Serves(listener));
         }
         Server { seat: self }
     }
 }
 
-impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    Side<'a, 'm, B, SIZE, UP, DOWN, READ>
-{
-    /// Wait until nothing of the last connection is in the lanes.
-    async fn rest(&mut self) -> Result<(), ServiceGone> {
-        loop {
-            self.clears();
-            match self.life {
-                Life::Leaves(Unread::Both | Unread::Grants) => self.grants.ready().await,
-                Life::Leaves(Unread::Down) => self.down.ready().await,
-                Life::Gone => return Err(ServiceGone),
-                Life::Rests | Life::Opens | Life::Connected => return Ok(()),
-            }
-        }
-    }
-}
-
 /// An application's seat to open connections from.
-pub struct Client<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
-> {
-    seat: Seat<'a, 'm, B, SIZE, UP, DOWN, READ>,
+pub struct Client<'a, 'm, B, const SIZE: usize> {
+    seat: Seat<'a, 'm, B, SIZE>,
 }
 
-impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    Client<'a, 'm, B, SIZE, UP, DOWN, READ>
-{
+impl<'a, 'm, B, const SIZE: usize> Client<'a, 'm, B, SIZE> {
     /// Open a connection to `remote`, and wait until it is open. Dropped
     /// meanwhile, this drops the connection: what was begun is ended.
     ///
@@ -119,38 +83,30 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         &mut self,
         remote: Remote,
         options: ConnectionOptions,
-    ) -> Result<Connection<'_, 'a, 'm, B, SIZE, UP, DOWN, READ>, NotOpened> {
+    ) -> Result<Connection<'_, 'a, 'm, B, SIZE>, NotOpened> {
         let Some(side) = &mut self.seat.side else {
             return Err(NotOpened::Gone);
         };
         // A connection that was forgotten, not dropped, ends here.
         side.leaves();
-        side.rest().await.map_err(|ServiceGone| NotOpened::Gone)?;
+        if side.voice.lanes.is_gone() {
+            return Err(NotOpened::Gone);
+        }
         // From here on the connection is what is dropped.
         side.life = Life::Opens;
-        put(&side.call, Call { remote, options });
-        side.voice.says(Up::Opens);
+        let call = Call { remote, options };
+        side.voice.lanes.says(Wants::Calls(call));
         let connection = Connection::new(side, remote);
         connection.opens().await
     }
 }
 
 /// An application's seat to take strangers' connections in.
-pub struct Server<
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
-> {
-    seat: Seat<'a, 'm, B, SIZE, UP, DOWN, READ>,
+pub struct Server<'a, 'm, B, const SIZE: usize> {
+    seat: Seat<'a, 'm, B, SIZE>,
 }
 
-impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    Server<'a, 'm, B, SIZE, UP, DOWN, READ>
-{
+impl<'a, 'm, B, const SIZE: usize> Server<'a, 'm, B, SIZE> {
     /// The next stranger's connection. Dropped meanwhile, the asking stands:
     /// one that comes waits in this seat for the next call, or ends with the
     /// seat. The seats of a listener are served in the order they asked.
@@ -160,9 +116,7 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
     ///
     /// # Errors
     /// [`ServiceGone`].
-    pub async fn accept(
-        &mut self,
-    ) -> Result<Connection<'_, 'a, 'm, B, SIZE, UP, DOWN, READ>, ServiceGone> {
+    pub async fn accept(&mut self) -> Result<Connection<'_, 'a, 'm, B, SIZE>, ServiceGone> {
         let Some(side) = &mut self.seat.side else {
             return Err(ServiceGone);
         };
@@ -170,25 +124,20 @@ impl<'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const REA
         if side.life == Life::Connected {
             side.leaves();
         }
-        side.rest().await?;
+        let lanes = side.voice.lanes;
         if side.life == Life::Rests {
-            side.life = Life::Opens;
-            side.voice.says(Up::Opens);
-        }
-        loop {
-            match side.down.try_receive() {
-                Some(Down::Opened(remote)) => {
-                    side.life = Life::Connected;
-                    return Ok(Connection::new(side, remote));
-                }
-                Some(Down::Gone) => {
-                    side.life = Life::Gone;
-                    return Err(ServiceGone);
-                }
-                // No other word comes before a connection.
-                Some(_) => {}
-                None => side.down.ready().await,
+            if lanes.is_gone() {
+                return Err(ServiceGone);
             }
+            side.life = Life::Opens;
+            lanes.says(Wants::Accepts);
         }
+        let remote = until(&lanes.reader, || match lanes.told.get() {
+            Told::Open { remote, .. } | Told::Ended { remote, .. } => Some(Ok(remote)),
+            Told::Nothing | Told::Refused(_) => lanes.is_gone().then_some(Err(ServiceGone)),
+        })
+        .await?;
+        side.life = Life::Connected;
+        Ok(Connection::new(side, remote))
     }
 }

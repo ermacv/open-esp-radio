@@ -128,15 +128,52 @@ fn a_word_said_often_is_one() {
             peer.hears().await;
             let (mut writer, _) = connection.halves();
             assert_eq!(writer.progress().await.unwrap().octets.get(), 0);
-            for _ in 0..3 * UP {
+            for _ in 0..24 {
                 assert!(poll_once(pin!(writer.progress())).await.is_none());
             }
-            for _ in 0..3 * UP {
+            for _ in 0..24 {
                 writer.finish();
             }
             drop(connection);
             peer.hears().await;
         }
+    });
+}
+
+/// A connection is asked for in the same breath as the last one was left, with text of that one
+/// unsent and unread: the peer of the first hears its reset, and nothing of it is in the second.
+#[test]
+fn a_connection_begins_in_the_breath_that_left_the_last() {
+    with_seats(async |client, _, peer, _| {
+        let remote = peer.remote();
+        let (connection, _) = join(client.connect(remote, OPTIONS), peer.accepts()).await;
+        let mut connection = connection.ok().unwrap();
+        peer.says(b"unread");
+        settle().await;
+        let _acknowledged = peer.looks();
+        let (mut writer, _) = connection.halves();
+        let mut room = writer.reserve().await.unwrap();
+        room.fill(b"unsent").unwrap();
+        room.send().ok().unwrap();
+        writer.finish();
+        drop(connection);
+        let again = async {
+            let mut connection = client.connect(remote, OPTIONS).await.ok().unwrap();
+            let (mut writer, mut reader) = connection.halves();
+            assert_eq!(writer.progress().await.unwrap().octets.get(), 0);
+            assert!(poll_once(pin!(reader.received())).await.is_none());
+        };
+        let accepts = async {
+            let mut seen = peer.hears().await;
+            let syn = seen.pop().unwrap();
+            assert!(
+                syn.is_syn() && seen.iter().all(|seen| seen.is_reset()),
+                "{seen:?}"
+            );
+            assert_eq!(seen.len(), 1);
+            peer.answers(&syn);
+        };
+        join(again, accepts).await;
     });
 }
 

@@ -12,7 +12,7 @@ mod walk;
 use super::*;
 use crate::{
     Client, Connection, Kept, Listen, NoListener, NotListening, NotOpened, Over, Plan, Said, Seat,
-    SeatStorage, Seats, Server, ServiceGone, Share, Unsendable, Waiting, down_lane, up_lane,
+    SeatStorage, Seats, Server, ServiceGone, Share, Unsendable, Waiting,
 };
 use embassy_futures::join::join;
 use oer_portable_time_contracts_clock::{Clock, Timer};
@@ -32,9 +32,6 @@ pub const PLACES: usize = 5;
 /// The most any seat has.
 pub const GIVEN: usize = 4;
 pub const CELLS: usize = 6;
-pub const READ: usize = 3;
-pub const UP: usize = up_lane(GIVEN);
-pub const DOWN: usize = down_lane(READ);
 pub const DATAGRAMS: usize = 4;
 /// The seats' (2 + 4 + 2), (4 + 6 + 3) and (1 + 1 + 1), the window of who
 /// waits where it is more, and two who wait with two each.
@@ -58,10 +55,10 @@ impl Plan<SEATS> for Shares {
 }
 
 pub type Table<'n, B> = Connections<'n, 'n, B, SIZE>;
-pub type Storage<'n, B, const SEATS: usize> = SeatStorage<'n, 'n, B, SIZE, SEATS, UP, DOWN, READ>;
-pub type OneSeat<'n, B> = Seat<'n, 'n, B, SIZE, UP, DOWN, READ>;
-pub type OneClient<'n, B> = Client<'n, 'n, B, SIZE, UP, DOWN, READ>;
-pub type OneServer<'n, B> = Server<'n, 'n, B, SIZE, UP, DOWN, READ>;
+pub type Storage<'n, B, const SEATS: usize> = SeatStorage<'n, 'n, B, SIZE, SEATS>;
+pub type OneSeat<'n, B> = Seat<'n, 'n, B, SIZE>;
+pub type OneClient<'n, B> = Client<'n, 'n, B, SIZE>;
+pub type OneServer<'n, B> = Server<'n, 'n, B, SIZE>;
 pub type Net<'n, B> = Service<
     'n,
     'n,
@@ -79,7 +76,7 @@ pub type Net<'n, B> = Service<
     (),
     NoServer,
     &'n mut Table<'n, B>,
-    Seats<'n, 'n, B, SIZE, UP, DOWN, READ>,
+    Seats<'n, 'n, B, SIZE>,
 >;
 
 pub const OPTIONS: ConnectionOptions = ConnectionOptions {

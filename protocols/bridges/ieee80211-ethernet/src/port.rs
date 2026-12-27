@@ -113,7 +113,7 @@ enum Links {
 /// **What is out of the lane.** A buffer that a frame is written in is answered in the call that
 /// lends it. One that lay before a received frame is kept here, a part of the lane, until
 /// [`FramePort::lend`] comes to it; so a future of the network's that is dropped at a wait has
-/// none. A network that stops for good asks [`FrameSource::poll_home`].
+/// none. Who takes it down asks [`FrameSource::poll_home`].
 pub struct Port<
     'p,
     B,

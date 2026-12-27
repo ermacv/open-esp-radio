@@ -12,7 +12,7 @@ use core::mem::MaybeUninit;
 use core::ops::Range;
 
 use crate::boundary::{Queue, Receiver, Sender};
-use embassy_futures::select::select4;
+use embassy_futures::select::select3;
 use oer_protocols_network_contracts_ethernet::{EthernetFrame, FrameLengthError};
 use oer_protocols_network_core::{Arrival, Datagram, LentDatagram, Loan, Remote, Undelivered};
 
@@ -311,21 +311,23 @@ impl<
     /// [`SocketClosed`], once all that arrived was read.
     pub async fn receive(&mut self) -> Result<Received<'m, B, SIZE, H>, SocketClosed> {
         loop {
-            // In this order: nothing follows a close in the lanes.
+            // In this order: nothing arrives behind a close.
+            if let Some(side) = &self.socket.side {
+                side.told.news.take();
+            }
             if let Some(received) = self.try_receive() {
                 return Ok(received);
             }
             let Some(side) = &mut self.socket.side else {
                 return Err(SocketClosed);
             };
-            if side.life == super::Life::Closed {
+            if side.told.is_over() {
                 return Err(SocketClosed);
             }
-            let _any = select4(
+            let _any = select3(
                 poll_fn(|cx| self.lent.hears.poll_ready(cx)),
                 side.arrivals.ready(),
-                side.answers.ready(),
-                side.credits.ended(),
+                side.told.news(),
             )
             .await;
         }
@@ -335,7 +337,6 @@ impl<
     /// whose turn it is first.
     pub fn try_receive(&mut self) -> Option<Received<'m, B, SIZE, H>> {
         let side = self.socket.side.as_mut()?;
-        side.take_answers();
         let copied = || {
             side.arrivals.try_receive().map(|arrival| match arrival {
                 Arrival::Datagram(datagram) => Received::Copied(datagram),

@@ -474,7 +474,11 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
         1,
         "758/17",
     ),
-    ("protocols/network/runtime/src/local.rs", 1, "759/2"),
+    (
+        "protocols/network/runtime/src/local.rs",
+        1,
+        "correct: a final refusal, which changes nothing",
+    ),
     (
         "protocols/network/runtime/src/socket.rs",
         1,
@@ -507,7 +511,6 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] = &[
         2,
         "760/2",
     ),
-    ("protocols/network/runtime/src/boundary.rs", 1, "759/2"),
 ];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
 /// by file and name with their count, so a rename is a new entry. A dropped
@@ -575,18 +578,8 @@ const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
         "correct: which of the two waits ended first: what waits is read after it",
     ),
     (
-        "protocols/network/runtime/src/service.rs::_room_is_proven",
-        1,
-        "759/2",
-    ),
-    (
         "protocols/network/runtime/src/socket.rs::_any",
         2,
-        "correct: which of the waits ended first: what waits is read after it",
-    ),
-    (
-        "protocols/network/runtime/src/socket.rs::_either",
-        1,
         "correct: which of the waits ended first: what waits is read after it",
     ),
     (

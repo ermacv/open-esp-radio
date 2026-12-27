@@ -9,7 +9,7 @@
 //! ```compile_fail,E0597
 //! # use oer_protocols_network_runtime::{Client, Room};
 //! # use oer_protocols_network_core::{ConnectionOptions, Remote};
-//! # async fn f<'a, 'm: 'a, B: 'a>(mut client: Client<'a, 'm, B, 64, 5, 5, 1>, to: Remote, how: ConnectionOptions) {
+//! # async fn f<'a, 'm: 'a, B: 'a>(mut client: Client<'a, 'm, B, 64>, to: Remote, how: ConnectionOptions) {
 //! let mut kept = None;
 //! {
 //!     let mut connection = client.connect(to, how).await.unwrap();
@@ -25,7 +25,7 @@
 //! ```
 //! # use oer_protocols_network_runtime::{Client, Room};
 //! # use oer_protocols_network_core::{ConnectionOptions, Remote};
-//! # async fn f<'a, 'm: 'a, B: 'a>(mut client: Client<'a, 'm, B, 64, 5, 5, 1>, to: Remote, how: ConnectionOptions) {
+//! # async fn f<'a, 'm: 'a, B: 'a>(mut client: Client<'a, 'm, B, 64>, to: Remote, how: ConnectionOptions) {
 //! {
 //!     let mut connection = client.connect(to, how).await.unwrap();
 //!     let (mut writer, _) = connection.halves();
@@ -45,7 +45,6 @@ mod seats;
 pub use connection::{
     Acknowledged, Connection, NotSent, Over, Reader, Room, Said, Text, Unsendable, Writer,
 };
-pub use lanes::{down_lane, up_lane};
 pub use plan::{Kept, NoSeats, Plan, Share, Waiting};
 pub use seat::{Client, NotOpened, Seat, Server, ServiceGone};
 pub(crate) use seats::Words;

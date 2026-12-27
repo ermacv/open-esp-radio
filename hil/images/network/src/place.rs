@@ -12,7 +12,7 @@ use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
 use oer::network::runtime::{
     Counters, Counting, Counts, CountsReader, Kept, Listen, MemoryPolicy, Opening, Plan,
     ReadingClock, SeatStorage, Seats, Server, Service, Share, Socket, SocketLanes, StopLane,
-    Waiting, down_lane, up_lane,
+    Waiting,
 };
 use oer::network::wire::ip::Dscp;
 use oer_portable_time_values::Duration;
@@ -44,8 +44,6 @@ const GIVEN: usize = 4;
 const WINDOW: usize = 4;
 const READ: usize = 2;
 const CONNECTIONS: usize = 2;
-const UP: usize = up_lane(GIVEN);
-const DOWN: usize = down_lane(READ);
 
 const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
     Some(share) => share,
@@ -105,11 +103,11 @@ pub type Net<B, P, C> = Service<
     Counts<'static, C>,
     NoServer,
     &'static mut Table<B>,
-    Seats<'static, 'static, B, SIZE, UP, DOWN, READ>,
+    Seats<'static, 'static, B, SIZE>,
 >;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
-pub type Tcp<B> = Server<'static, 'static, B, SIZE, UP, DOWN, READ>;
+pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
 
 /// All that the network has. Places alone, so the boot's zeroes are the whole of
 /// it, and nothing is moved in.
@@ -122,7 +120,7 @@ pub struct Places<
 > {
     blocks: BlockStorage<'static, SIZE, POOL>,
     table: MaybeUninit<Storage<B>>,
-    seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1, UP, DOWN, READ>>,
+    seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
     counters: MaybeUninit<Counters>,

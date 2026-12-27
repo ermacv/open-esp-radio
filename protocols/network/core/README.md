@@ -27,8 +27,8 @@ is told whether more waits that the same buffer could have held.
 packet lies there from the first octet on, and a datagram's block goes to its socket as it is, with
 its data where they lie; it counts toward the socket's group from then on. For any other frame the
 block goes home. The right to give blocks (`CopyPlaces`) is made of the interface's MTU, so each
-holds a whole packet, and the pool's last one is never given. All of them come home before a service
-that gives any ends (`Service::recall`, `Service::end_whole`).
+holds a whole packet, and the pool's last one is never given. They stay the port's over a run's
+end, counted apart (`Pool::at_port`), and come home before the port is taken down (`Service::recall`).
 
 **What waits ends.** A datagram and an echo reply have an age, a policy value of the interface's
 (`Age`, given with it and without a default), from their acceptance on. One for a neighbor that
@@ -369,7 +369,7 @@ was announced is not taken back (3.8.6, SHLD-14). So a fast download does not ma
 every other connection as large as itself.
 
 What the connections receive counts toward the streams' group, `Group::streams`,
-the one group that may have blocks of its own: `Pool::keep` names how many, and no
+the one group that may have blocks of its own: `NewPool::keeping` names how many, and no
 other group takes one of them, taken or not. A window is a promise to a peer, so the
 memory for it must be there whatever the datagrams do. Every other group has a limit
 alone, which pins nothing: a datagram without a block is dropped, and nobody was

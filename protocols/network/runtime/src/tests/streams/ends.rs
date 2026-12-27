@@ -493,7 +493,7 @@ fn beside<'n, B: Brand + 'n, R>(
 
 /// Leave `connection` where it stands: with a text read, one unread, and all its rooms had.
 async fn leaves<'n, B: Brand + 'n>(
-    mut connection: crate::Connection<'_, 'n, 'n, B, SIZE, UP, DOWN, READ>,
+    mut connection: crate::Connection<'_, 'n, 'n, B, SIZE>,
     peer: &mut Peer,
 ) {
     let (mut writer, mut reader) = connection.halves();

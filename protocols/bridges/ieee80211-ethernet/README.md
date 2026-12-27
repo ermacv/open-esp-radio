@@ -74,7 +74,8 @@ cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom
 - A future of the network's that is dropped holds nothing of the engine's: a buffer that was taken
   out of the lane is answered in that call, and one that lay before a received unit stays in the
   port, for the next turn.
-- A network that ends asks `Port::poll_home` (`Service::recall`): it gives every buffer
+- A network that ends leaves its port as it is, the places to copy into with it, and its next run goes
+  on over it. Who takes the port down asks `Port::poll_home` (`Service::recall`): it gives every buffer
   back, and every place to copy into comes home, the empty ones by the radio's next pass. A program
   whose radio runs on goes on asking it, for the radio's retirement waits for its buffers.
 - A radio that is taken down for good asks `Radio::poll_end_copies`: the network's next turn says that

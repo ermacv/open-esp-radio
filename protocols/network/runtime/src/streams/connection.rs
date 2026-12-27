@@ -1,70 +1,45 @@
 //! A connection in an application's hands: its two halves, the rooms it
 //! writes in and the texts it reads.
 
-use crate::boundary::{Bell, Receiver};
+use crate::boundary::{Bell, until};
 use embassy_futures::select::{Either, select};
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
-use oer_protocols_network_core::{
-    Block, BlockTooShort, Delivery, End, ReceivedText, Remote, StreamLength,
-};
+use oer_protocols_network_core::{Block, BlockTooShort, Delivery, End, Remote, StreamLength};
 
-use super::lanes::{ANSWERS, Answer, Asked, Down, Grant, Heard, Life, Side, Speaks, Up, Voice};
+use super::lanes::{Fares, Heard, Lanes, Life, Peer, Side, Speaks, Told, Voice, Wants};
 use super::seat::{NotOpened, ServiceGone};
 
 /// An open connection, which its seat has until this is dropped. Dropped
 /// before its end came, it is aborted, and its peer reset.
-pub struct Connection<
-    's,
-    'a,
-    'm,
-    B,
-    const SIZE: usize,
-    const UP: usize,
-    const DOWN: usize,
-    const READ: usize,
-> {
-    side: &'s mut Side<'a, 'm, B, SIZE, UP, DOWN, READ>,
+pub struct Connection<'s, 'a, 'm, B, const SIZE: usize> {
+    side: &'s mut Side<'a, 'm, B, SIZE>,
     remote: Remote,
 }
 
-impl<B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize> Drop
-    for Connection<'_, '_, '_, B, SIZE, UP, DOWN, READ>
-{
+impl<B, const SIZE: usize> Drop for Connection<'_, '_, '_, B, SIZE> {
     fn drop(&mut self) {
         self.side.leaves();
     }
 }
 
-impl<'s, 'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const READ: usize>
-    Connection<'s, 'a, 'm, B, SIZE, UP, DOWN, READ>
-{
-    pub(super) const fn new(
-        side: &'s mut Side<'a, 'm, B, SIZE, UP, DOWN, READ>,
-        remote: Remote,
-    ) -> Self {
+impl<'s, 'a, 'm, B, const SIZE: usize> Connection<'s, 'a, 'm, B, SIZE> {
+    pub(super) const fn new(side: &'s mut Side<'a, 'm, B, SIZE>, remote: Remote) -> Self {
         Self { side, remote }
     }
 
     /// Wait until it is open.
     pub(super) async fn opens(self) -> Result<Self, NotOpened> {
-        loop {
-            match self.side.down.try_receive() {
-                Some(Down::Opened(_)) => {
-                    self.side.life = Life::Connected;
-                    return Ok(self);
-                }
-                Some(Down::Refused(why)) => return Err(why),
-                Some(Down::Gone) => {
-                    self.side.life = Life::Gone;
-                    return Err(NotOpened::Gone);
-                }
-                // No other word comes before a connection.
-                Some(_) => {}
-                None => self.side.down.ready().await,
-            }
-        }
+        let lanes = self.side.voice.lanes;
+        until(&lanes.reader, || match lanes.told.get() {
+            Told::Open { .. } | Told::Ended { .. } => Some(Ok(())),
+            Told::Refused(why) => Some(Err(why)),
+            Told::Nothing => lanes.is_gone().then_some(Err(NotOpened::Gone)),
+        })
+        .await?;
+        self.side.life = Life::Connected;
+        Ok(self)
     }
 
     /// Whom it is with.
@@ -74,31 +49,10 @@ impl<'s, 'a, 'm, B, const SIZE: usize, const UP: usize, const DOWN: usize, const
     }
 
     /// Its two halves, for a program that waits for both at once.
-    pub fn halves(
-        &mut self,
-    ) -> (
-        Writer<'_, 'a, 'm, B, SIZE, UP>,
-        Reader<'_, 'a, 'm, B, SIZE, DOWN>,
-    ) {
-        let Side {
-            voice,
-            grants,
-            down,
-            read,
-            answers,
-            heard,
-            asked,
-            ..
-        } = &mut *self.side;
-        (
-            Writer {
-                voice,
-                grants,
-                answers,
-                asked,
-            },
-            Reader { down, read, heard },
-        )
+    pub fn halves(&mut self) -> (Writer<'_, 'a, 'm, B, SIZE>, Reader<'_, 'a, 'm, B, SIZE>) {
+        let Side { voice, heard, .. } = &mut *self.side;
+        let lanes = voice.lanes;
+        (Writer { voice }, Reader { lanes, heard })
     }
 
     /// Finish our stream, and wait for the end: at most `within`, then it is
@@ -156,14 +110,11 @@ pub struct Acknowledged {
 }
 
 /// The half that writes.
-pub struct Writer<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> {
-    voice: &'c Voice<'a, 'm, B, SIZE, UP>,
-    grants: &'c mut Receiver<'a, Grant<'m, B, SIZE>, UP>,
-    answers: &'c mut Receiver<'a, Answer, ANSWERS>,
-    asked: &'c mut Asked,
+pub struct Writer<'c, 'a, 'm, B, const SIZE: usize> {
+    voice: &'c Voice<'a, 'm, B, SIZE>,
 }
 
-impl<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> Writer<'c, 'a, 'm, B, SIZE, UP> {
+impl<'c, 'a, 'm, B, const SIZE: usize> Writer<'c, 'a, 'm, B, SIZE> {
     /// A block to write in. The connection has its share of them from the
     /// start, so this waits only for its peer to acknowledge one, or for a
     /// room of its own to be sent or dropped. A dropped wait loses nothing.
@@ -171,24 +122,19 @@ impl<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> Writer<'c, 'a, 'm, B, SI
     ///
     /// # Errors
     /// [`Over`].
-    pub async fn reserve(&mut self) -> Result<Room<'c, 'a, 'm, B, SIZE, UP>, Over> {
-        loop {
-            if self.voice.speaks.get() != Speaks::Stream {
-                return Err(Over);
-            }
-            match self.grants.try_receive() {
-                Some(Grant::Room(block)) => {
-                    return Ok(Room {
-                        block,
-                        granted: Granted(self.voice),
-                    });
-                }
-                Some(Grant::Over | Grant::Rested | Grant::Gone) => {
-                    self.voice.speaks.set(Speaks::Over);
-                }
-                None => self.grants.ready().await,
-            }
+    pub async fn reserve(&mut self) -> Result<Room<'c, 'a, 'm, B, SIZE>, Over> {
+        let voice = self.voice;
+        if voice.speaks.get() != Speaks::Stream {
+            return Err(Over);
         }
+        until(&voice.lanes.writer, || match voice.lanes.grants.take() {
+            Some(block) => Some(Ok(Room {
+                block,
+                granted: Granted(voice),
+            })),
+            None => voice.is_over().then_some(Err(Over)),
+        })
+        .await
     }
 
     /// Ask how what was written fares: the service answers in its next turn.
@@ -201,29 +147,16 @@ impl<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> Writer<'c, 'a, 'm, B, SI
         if self.voice.speaks.get() == Speaks::Over {
             return Err(Over);
         }
-        if *self.asked == Asked::Nothing {
-            *self.asked = Asked::Progress;
-            self.voice.says(Up::Asks);
-        }
-        loop {
-            match self.answers.try_receive() {
-                Some(Answer::Open {
-                    acknowledged,
-                    delivery,
-                }) => {
-                    *self.asked = Asked::Nothing;
-                    return Ok(Acknowledged {
-                        octets: acknowledged,
-                        delivery,
-                    });
-                }
-                Some(Answer::Over) => {
-                    self.voice.speaks.set(Speaks::Over);
-                    return Err(Over);
-                }
-                None => self.answers.ready().await,
+        let voice = self.voice;
+        voice.lanes.asks();
+        until(&voice.lanes.writer, || match voice.lanes.fares.get() {
+            Fares::Told(acknowledged) => {
+                voice.lanes.fares.set(Fares::Untold);
+                Some(Ok(acknowledged))
             }
-        }
+            Fares::Untold | Fares::Asked => voice.is_over().then_some(Err(Over)),
+        })
+        .await
     }
 
     /// Our stream ends after what was sent: the peer hears a FIN. Reading goes
@@ -231,13 +164,24 @@ impl<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> Writer<'c, 'a, 'm, B, SI
     pub fn finish(&mut self) {
         if self.voice.speaks.get() == Speaks::Stream {
             self.voice.speaks.set(Speaks::Finished);
-            self.voice.says(Up::Finishes);
+            self.voice.lanes.says(Wants::Finishes);
         }
     }
 
     fn aborts(&mut self) {
         self.voice.speaks.set(Speaks::Over);
-        self.voice.says(Up::Aborts);
+        self.voice.lanes.says(Wants::Aborts);
+    }
+}
+
+impl<B, const SIZE: usize> Voice<'_, '_, B, SIZE> {
+    /// Whether nothing written goes any more, as its writer knows from here on.
+    fn is_over(&self) -> bool {
+        let over = self.lanes.is_over();
+        if over {
+            self.speaks.set(Speaks::Over);
+        }
+        over
     }
 }
 
@@ -251,12 +195,12 @@ pub enum Unsendable {
 }
 
 /// A room that was not sent, back with its writer.
-pub struct NotSent<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> {
+pub struct NotSent<'c, 'a, 'm, B, const SIZE: usize> {
     pub reason: Unsendable,
-    pub room: Room<'c, 'a, 'm, B, SIZE, UP>,
+    pub room: Room<'c, 'a, 'm, B, SIZE>,
 }
 
-impl<B, const SIZE: usize, const UP: usize> core::fmt::Debug for NotSent<'_, '_, '_, B, SIZE, UP> {
+impl<B, const SIZE: usize> core::fmt::Debug for NotSent<'_, '_, '_, B, SIZE> {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         formatter
             .debug_struct("NotSent")
@@ -267,23 +211,23 @@ impl<B, const SIZE: usize, const UP: usize> core::fmt::Debug for NotSent<'_, '_,
 
 /// A block of a connection's own, to write in. It knows its connection, so it
 /// goes to no other. Dropped, it is the connection's to grant again.
-pub struct Room<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> {
+pub struct Room<'c, 'a, 'm, B, const SIZE: usize> {
     block: Block<'m, B, SIZE>,
     /// After `block`: fields drop in order, so the block is home first.
-    granted: Granted<'c, 'a, 'm, B, SIZE, UP>,
+    granted: Granted<'c, 'a, 'm, B, SIZE>,
 }
 
 /// One of the seat's granted blocks is with its application: it says so when that is over, however
 /// it is.
-struct Granted<'c, 'a, 'm, B, const SIZE: usize, const UP: usize>(&'c Voice<'a, 'm, B, SIZE, UP>);
+struct Granted<'c, 'a, 'm, B, const SIZE: usize>(&'c Voice<'a, 'm, B, SIZE>);
 
-impl<B, const SIZE: usize, const UP: usize> Drop for Granted<'_, '_, '_, B, SIZE, UP> {
+impl<B, const SIZE: usize> Drop for Granted<'_, '_, '_, B, SIZE> {
     fn drop(&mut self) {
-        self.0.rooms.ring();
+        self.0.lanes.rooms.ring();
     }
 }
 
-impl<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> Room<'c, 'a, 'm, B, SIZE, UP> {
+impl<'c, 'a, 'm, B, const SIZE: usize> Room<'c, 'a, 'm, B, SIZE> {
     /// Write `octets` in it, in place of what it holds.
     ///
     /// # Errors
@@ -312,14 +256,14 @@ impl<'c, 'a, 'm, B, const SIZE: usize, const UP: usize> Room<'c, 'a, 'm, B, SIZE
     ///
     /// # Errors
     /// [`NotSent`], with the room.
-    pub fn send(self) -> Result<(), NotSent<'c, 'a, 'm, B, SIZE, UP>> {
+    pub fn send(self) -> Result<(), NotSent<'c, 'a, 'm, B, SIZE>> {
         let voice = self.granted.0;
         let reason = match voice.speaks.get() {
             Speaks::Finished | Speaks::Over => Unsendable::Over,
             Speaks::Stream if self.block.octets().is_empty() => Unsendable::Empty,
             Speaks::Stream => {
                 // The service counts it in the stream before it hears that it is no room.
-                voice.says(Up::Text(self.block));
+                voice.lanes.sends(self.block);
                 return Ok(());
             }
         };
@@ -343,44 +287,47 @@ pub enum Said<'a, 'm, B, const SIZE: usize> {
 }
 
 /// The half that reads.
-pub struct Reader<'c, 'a, 'm, B, const SIZE: usize, const DOWN: usize> {
-    down: &'c mut Receiver<'a, Down<'m, B, SIZE>, DOWN>,
-    read: &'a Bell,
+pub struct Reader<'c, 'a, 'm, B, const SIZE: usize> {
+    lanes: &'a Lanes<'a, 'm, B, SIZE>,
     heard: &'c mut Heard,
 }
 
-impl<'a, 'm, B, const SIZE: usize, const DOWN: usize> Reader<'_, 'a, 'm, B, SIZE, DOWN> {
+impl<'a, 'm, B, const SIZE: usize> Reader<'_, 'a, 'm, B, SIZE> {
     /// What the peer said next. A dropped wait loses nothing.
     pub async fn received(&mut self) -> Said<'a, 'm, B, SIZE> {
-        loop {
-            match *self.heard {
-                Heard::Stream => {}
-                Heard::Ended(end) => return Said::Ended(end),
-                Heard::Gone => return Said::Gone,
+        let Self { lanes, heard } = self;
+        until(&lanes.reader, || {
+            if let Some(block) = lanes.received.take() {
+                return Some(Said::Text(Text {
+                    block,
+                    _reading: Reading(&lanes.read),
+                }));
             }
-            match self.down.try_receive() {
-                Some(Down::Text(text)) => {
-                    return Said::Text(Text {
-                        text,
-                        _reading: Reading(self.read),
-                    });
+            match lanes.told.get() {
+                Told::Open {
+                    peer: Peer::Closed, ..
                 }
-                Some(Down::Finished) => return Said::Finished,
-                Some(Down::Ended(end)) => *self.heard = Heard::Ended(end),
-                Some(Down::Gone) => *self.heard = Heard::Gone,
-                // Those come before a connection, and after it was left.
-                Some(Down::Opened(_) | Down::Refused(_) | Down::Rested) => {}
-                None => self.down.ready().await,
+                | Told::Ended {
+                    peer: Peer::Closed, ..
+                } if **heard == Heard::Stream => {
+                    **heard = Heard::Finished;
+                    Some(Said::Finished)
+                }
+                Told::Ended { end, .. } => Some(Said::Ended(end)),
+                Told::Nothing | Told::Refused(_) | Told::Open { .. } => {
+                    lanes.is_gone().then_some(Said::Gone)
+                }
             }
-        }
+        })
+        .await
     }
 }
 
 /// A text the peer sent, in a block that is the connection's again once this
 /// is dropped: its window then has room for as much.
 pub struct Text<'a, 'm, B, const SIZE: usize> {
-    text: ReceivedText<'m, B, SIZE>,
-    /// After `text`: fields drop in order, so the block is home first.
+    block: Block<'m, B, SIZE>,
+    /// After `block`: fields drop in order, so the block is home first.
     _reading: Reading<'a>,
 }
 
@@ -397,6 +344,6 @@ impl<B, const SIZE: usize> Text<'_, '_, B, SIZE> {
     /// Its octets.
     #[must_use]
     pub fn octets(&self) -> &[u8] {
-        self.text.octets()
+        self.block.octets()
     }
 }
