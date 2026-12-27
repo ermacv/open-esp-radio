@@ -24,7 +24,7 @@ use oer_protocols_network_wire::icmp::{self, Echo, Notice};
 use oer_protocols_network_wire::ip::{
     Dscp, IPV4_HEADER_LEN, Ipv4Fields, Ipv4Header, Ipv4VersionIhl,
 };
-use oer_protocols_network_wire::tcp::{QuotedSegment, SegmentSize};
+use oer_protocols_network_wire::tcp::{self, QuotedSegment, SegmentSize, Span};
 use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN, UdpHeader};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
@@ -269,7 +269,7 @@ impl<T: Copy, R: ServerReply + Copy, W: SegmentText> Frame<'_, T, R, W> {
                 .len()
                 .saturating_add(reply.len())
                 .saturating_add(data.len()),
-            Self::Segment { segment, .. } => IP_HEADERS.saturating_add(segment.length()),
+            Self::Segment { segment, .. } => IP_HEADERS.saturating_add(segment.length().get()),
         }
     }
 
@@ -674,7 +674,7 @@ fn trouble_of(notice: &Notice<'_>) -> Trouble {
         icmp::IcmpCode::PROTOCOL_UNREACHABLE | icmp::IcmpCode::PORT_UNREACHABLE => Trouble::Refused,
         icmp::IcmpCode::FRAGMENTATION_NEEDED => Trouble::Narrow(match notice.next_hop_mtu {
             0 => SegmentSize::DEFAULT_IPV4,
-            mtu => SegmentSize::new(text_within(mtu)),
+            mtu => text_within(mtu),
         }),
         _ => Trouble::Lost,
     }
@@ -682,8 +682,9 @@ fn trouble_of(notice: &Notice<'_>) -> Trouble {
 
 /// The largest text of a segment in a packet of `mtu` octets (RFC 9293, 3.7.1):
 /// less the two headers, their options never counted.
-const fn text_within(mtu: u16) -> u16 {
-    mtu.saturating_sub(40)
+fn text_within(mtu: u16) -> SegmentSize {
+    const HEADERS: usize = IPV4_HEADER_LEN + tcp::HEADER_LEN;
+    SegmentSize::nearest(Span::up_to(usize::from(mtu).saturating_sub(HEADERS)))
 }
 
 /// What became of a command.
@@ -1007,7 +1008,7 @@ impl<
 
     fn streams(&self, address: Ipv4Address, counts: impl Fn(Works) -> bool) -> bool {
         (0..self.connections.places())
-            .filter_map(|place| self.connections.hop(place))
+            .filter_map(|nth| self.connections.hop(self.connections.place(nth)?))
             .any(|(hop, works)| hop == address && counts(works))
     }
 }
@@ -1461,7 +1462,7 @@ impl<
     }
 
     /// The largest text of a segment that fits the interface.
-    const fn segment_size(&self) -> u16 {
+    fn segment_size(&self) -> SegmentSize {
         text_within(self.station.mtu.octets())
     }
 
@@ -2725,7 +2726,8 @@ impl<
         // for: the reserve keeps an entry for it. So is a connection's, whose
         // last question nobody answered: its own patience ends it, no
         // neighbor's.
-        let streams = (0..self.tcp.places()).filter_map(|place| {
+        let streams = (0..self.tcp.places()).filter_map(|nth| {
+            let place = needs.connections.place(nth)?;
             let (hop, works) = needs.connections.hop(place)?;
             (works == Works::Now).then_some(hop)
         });
@@ -2928,8 +2930,10 @@ impl<
                 .server()
                 .is_none_or(|server| server.due_after(None).is_none())
             && self.sockets.iter().all(|socket| !socket.places.runs())
-            && self.tcp.answer(0).is_none()
-            && (0..self.tcp.places()).all(|place| self.tcp.due(place).is_none())
+            && self.tcp.answer(0, self.segment_size()).is_none()
+            && (0..self.tcp.places())
+                .filter_map(|nth| self.tcp.place(nth))
+                .all(|place| self.tcp.due(place, self.segment_size()).is_none())
             && !self.neighbors.owes_request()
     }
 
@@ -3124,19 +3128,19 @@ impl<
     }
 
     /// How many places the connections have.
-    fn connections(&self) -> u8 {
+    fn connections(&self) -> usize {
         self.tcp.places()
     }
 
     /// What the connection at `place` would send, if it carries `carries`,
     /// its neighbor is known and our address is its own.
-    fn segment_demand(&self, now: Instant, place: u8, carries: Carries) -> Option<Demand<B>> {
-        let due = self.tcp.due(place)?;
+    fn segment_demand(&self, now: Instant, place: RowIndex, carries: Carries) -> Option<Demand<B>> {
+        let due = self.tcp.due(place, self.segment_size())?;
         if due.carries != carries || self.usable(now)?.address() != due.local {
             return None;
         }
         let found = self.neighbors.find(now, due.hop)?;
-        let flow = usize::from(place).checked_add(SOCKETS)?;
+        let flow = self.tcp.before(place).checked_add(SOCKETS)?;
         let (class, flow) = match carries {
             Carries::Control => (Class::Control, None),
             Carries::Text => (Class::Data, Some(u8::try_from(flow).ok()?)),
@@ -3144,7 +3148,7 @@ impl<
         Some(Demand {
             ready: Ready {
                 class,
-                length: IP_HEADERS.saturating_add(due.length),
+                length: IP_HEADERS.saturating_add(due.length.get()),
                 peer: found.hardware.get(),
                 flow,
                 dscp: due.dscp,
@@ -3256,7 +3260,7 @@ impl<
         let dscp = match which {
             Which::Answer(_) | Which::Half(_) => BEST_EFFORT,
             Which::Of { place, .. } => {
-                let due = tcp.due(place)?;
+                let due = tcp.due(place, self.segment_size())?;
                 if self.next_hop(now, Some(due.hop), found, peer)? != peer {
                     return None;
                 }
@@ -3272,7 +3276,7 @@ impl<
             peer,
             (pair.local, pair.remote.address),
             (IpProtocol::TCP, dscp),
-            segment.length(),
+            segment.length().get(),
             &mut Writer::new(&mut headers),
         )?;
         Some(Frame::Segment { headers, segment })
@@ -3609,7 +3613,9 @@ impl<
     /// The turn after a connection's segment is the next one's.
     fn turn_past(&mut self, which: Which) {
         if let Which::Of { place, .. } = which {
-            self.cursor = SOCKETS.saturating_add(usize::from(place)).wrapping_add(1);
+            self.cursor = SOCKETS
+                .saturating_add(self.tcp.before(place))
+                .wrapping_add(1);
         }
     }
 
@@ -4074,7 +4080,7 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     /// The next answer to a stranger, by its place in the list.
     Answers(usize),
     /// The next connection to look at for a handshake or an acknowledgement.
-    Acknowledgements(u8),
+    Acknowledgements(Option<RowIndex>),
     /// The `offset`-th from the core's cursor among the sockets and, behind
     /// them, the connections: a socket at running place `at` (`None`: its
     /// chain's head is next), or a connection's next text.
@@ -4250,32 +4256,33 @@ impl<
                     }
                     None => self.at = DemandAt::Answers(0),
                 },
-                DemandAt::Answers(nth) => match core.tcp.answer(nth) {
+                DemandAt::Answers(nth) => match core.tcp.answer(nth, core.segment_size()) {
                     Some((which, peer, length)) => {
                         self.at = DemandAt::Answers(nth.saturating_add(1));
                         return Some(control(
-                            IP_HEADERS.saturating_add(length),
+                            IP_HEADERS.saturating_add(length.get()),
                             peer.get(),
                             Work::Segment { which, found: None },
                         ));
                     }
-                    None => self.at = DemandAt::Acknowledgements(0),
+                    None => self.at = DemandAt::Acknowledgements(core.tcp.place(0)),
                 },
                 DemandAt::Acknowledgements(place) => {
-                    if place >= core.connections() {
+                    let Some(place) = place else {
                         self.at = DemandAt::Datagrams {
                             offset: 0,
                             at: None,
                         };
                         continue;
-                    }
-                    self.at = DemandAt::Acknowledgements(place.saturating_add(1));
+                    };
+                    let next = core.tcp.before(place).saturating_add(1);
+                    self.at = DemandAt::Acknowledgements(core.tcp.place(next));
                     if let Some(demand) = core.segment_demand(self.now, place, Carries::Control) {
                         return Some(demand);
                     }
                 }
                 DemandAt::Datagrams { offset, at } => {
-                    let flows = SOCKETS.saturating_add(usize::from(core.connections()));
+                    let flows = SOCKETS.saturating_add(core.connections());
                     if offset >= flows {
                         self.at = DemandAt::Done;
                         continue;
@@ -4283,7 +4290,7 @@ impl<
                     let index = core.cursor.wrapping_add(offset).checked_rem(flows);
                     let place = index
                         .and_then(|index| index.checked_sub(SOCKETS))
-                        .and_then(|place| u8::try_from(place).ok());
+                        .and_then(|nth| core.tcp.place(nth));
                     if let Some(place) = place {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),

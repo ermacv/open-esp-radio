@@ -286,7 +286,7 @@ impl Way {
         for seen in sent.iter().filter(|seen| !seen.text.is_empty()) {
             let from = seen.sequence().wrapping_sub(first) as usize;
             assert_eq!(seen.text, text(from, seen.text.len()));
-            if 20 + seen.header.length() + seen.text.len() > self.limit {
+            if 20 + seen.header.length().get() + seen.text.len() > self.limit {
                 self.dropped += 1;
                 let rest = match self.says {
                     Says::Limit => self.limit as u16,

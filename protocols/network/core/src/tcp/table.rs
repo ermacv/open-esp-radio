@@ -10,15 +10,15 @@ use core::mem::MaybeUninit;
 use heapless::{Deque, Vec, VecView};
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
-use oer_portable_values_bounded::{Entries, Filled, Row, RowIndex};
+use oer_portable_values_bounded::{Entries, Filled, Length, Row, RowIndex};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
-use oer_protocols_network_wire::ip::{Dscp, IpProtocol};
+use oer_protocols_network_wire::ip::{Dscp, IPV4_HEADER_LEN, IpProtocol};
 use oer_protocols_network_wire::tcp::{
-    Control, Header, SackBlocks, Segment, SequenceNumber, Span, Then, Way, Window, WindowField,
-    WindowScale, fill_checksum,
+    Control, Header, SackBlocks, Segment, SegmentSize, SequenceNumber, Span, Then, Way, Window,
+    WindowField, WindowScale, fill_checksum,
 };
 use oer_protocols_network_wire::transport::Ports;
 
@@ -33,7 +33,7 @@ use crate::tcp::flight::Flight;
 use crate::tcp::send::Given;
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
-    TcpTerms, WindowBlocks, store_span,
+    StreamLength, TcpTerms, WindowBlocks, store_span,
 };
 
 /// SOURCE: RFC 6056, 3.2: the first port that is nobody's by right.
@@ -600,7 +600,7 @@ pub enum Progress {
     Opening,
     Open {
         /// Octets of ours the peer has: certain, whatever comes.
-        acknowledged: u64,
+        acknowledged: StreamLength,
         delivery: Delivery,
     },
     Ended(End),
@@ -621,7 +621,7 @@ pub struct End {
     pub ending: Ending,
     /// Octets of ours the peer had acknowledged. What is past them may have
     /// reached it or not.
-    pub acknowledged: u64,
+    pub acknowledged: StreamLength,
 }
 
 /// What a table drops, for the core to count.
@@ -660,7 +660,7 @@ pub struct Reached<'a> {
     pub(crate) from: IndividualAddress,
     pub(crate) source: Ipv4Address,
     pub(crate) destination: Ipv4Address,
-    pub(crate) segment_size: u16,
+    pub(crate) segment_size: SegmentSize,
     pub(crate) back: Hop,
     pub(crate) octets: &'a [u8],
 }
@@ -681,7 +681,7 @@ pub enum Which {
     /// The answer to a stranger's SYN.
     Half(Serial),
     Of {
-        place: u8,
+        place: RowIndex,
         serial: Serial,
         cut: Cut,
     },
@@ -693,7 +693,7 @@ pub struct DueSegment {
     pub(crate) local: Ipv4Address,
     pub(crate) hop: Ipv4Address,
     /// The TCP segment's length.
-    pub(crate) length: usize,
+    pub(crate) length: SegmentLength,
     pub(crate) dscp: Dscp,
     pub(crate) carries: Carries,
 }
@@ -711,7 +711,7 @@ pub enum Carries {
 pub struct SegmentFrame<'a, 't, 'm, B, const SIZE: usize> {
     pair: Pair,
     header: Header,
-    text: Option<(SequenceNumber, u16, &'a SendStore<'t, 'm, B, SIZE>)>,
+    text: Option<(SequenceNumber, Span, &'a SendStore<'t, 'm, B, SIZE>)>,
 }
 
 impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
@@ -1188,7 +1188,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
             .ok_or(Told::OpeningDropped)?;
         let half = take_out(&mut *self.halves, at).ok_or(Told::OpeningDropped)?;
         place.stores.send.begin(half.opening.first(), pool);
-        place.stores.acknowledged = 0;
+        place.stores.acknowledged = StreamLength::ZERO;
         let settled = half.opening.settles(arrival, syn, &mut place.stores, pool);
         place.standing = Standing::Running(Running {
             serial: serials.next(),
@@ -1282,7 +1282,7 @@ impl Standing {
 }
 
 impl Half {
-    fn header(&self, segment_size: u16) -> Header {
+    fn header(&self, segment_size: SegmentSize) -> Header {
         self.opening.header(&self.pair, segment_size)
     }
 }
@@ -1335,16 +1335,16 @@ impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
 }
 
 impl<B, const SIZE: usize> SegmentText for SegmentFrame<'_, '_, '_, B, SIZE> {
-    fn length(&self) -> usize {
-        let text = self.text.map_or(0, |(_, length, _)| usize::from(length));
-        self.header.length().saturating_add(text)
+    fn length(&self) -> SegmentLength {
+        let text = self.text.map_or(Span::ZERO, |(_, length, _)| length);
+        segment_length(&self.header, text)
     }
 
     fn write(&self, room: &mut [u8]) -> Result<(), SegmentShort> {
         let length = self.length();
-        let room = room.get_mut(..length).ok_or(SegmentShort)?;
+        let room = room.get_mut(..length.get()).ok_or(SegmentShort)?;
         let (head, text) = room
-            .split_at_mut_checked(self.header.length())
+            .split_at_mut_checked(self.header.length().get())
             .ok_or(SegmentShort)?;
         self.header
             .write(&mut Writer::new(head))
@@ -1354,7 +1354,7 @@ impl<B, const SIZE: usize> SegmentText for SegmentFrame<'_, '_, '_, B, SIZE> {
                 self.pair.local,
                 self.pair.remote.address,
                 IpProtocol::TCP,
-                u16::try_from(length).map_err(|_| SegmentShort)?,
+                length.to_u16(),
             ))
             .with(head);
         if let Some((at, _, store)) = self.text {
@@ -1373,10 +1373,20 @@ impl<B, const SIZE: usize> Clone for SegmentFrame<'_, '_, '_, B, SIZE> {
 
 impl<B, const SIZE: usize> Copy for SegmentFrame<'_, '_, '_, B, SIZE> {}
 
+/// The octets of a segment, its header with it: what one datagram carries behind the least
+/// header of IPv4 (RFC 791, 3.1).
+pub type SegmentLength = Length<{ u16::MAX as usize - IPV4_HEADER_LEN }>;
+
+/// `header` with `text` behind it. The text is a segment's, so the MTU that gave its size holds
+/// both.
+fn segment_length(header: &Header, text: Span) -> SegmentLength {
+    SegmentLength::clamped(header.length().get().saturating_add(text.octets()))
+}
+
 /// A segment as the core writes it.
 pub trait SegmentText {
     /// Its octets, header and text.
-    fn length(&self) -> usize;
+    fn length(&self) -> SegmentLength;
     /// Write it at the front of `room`, its checksum with it.
     ///
     /// # Errors
@@ -1398,7 +1408,7 @@ pub struct NoTcp;
 pub enum NoSegment {}
 
 impl SegmentText for NoSegment {
-    fn length(&self) -> usize {
+    fn length(&self) -> SegmentLength {
         match *self {}
     }
 
@@ -1429,13 +1439,14 @@ pub(crate) mod sealed {
     use oer_portable_values_bounded::RowIndex;
     use oer_protocols_ieee802_wire::IndividualAddress;
     use oer_protocols_network_wire::address::Ipv4Address;
-    use oer_protocols_network_wire::tcp::{SequenceNumber, Span};
+    use oer_protocols_network_wire::tcp::{SegmentSize, SequenceNumber, Span};
 
     use super::{
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
         HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening, NoSegment, NoTcp,
-        NotEnded, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText, Standing,
-        Stored, Stray, Told, Wanted, Which, WriteRefusal, WriteRefused,
+        NotEnded, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentLength, SegmentText,
+        Standing, Stored, Stray, StreamLength, Told, Wanted, Which, WriteRefusal, WriteRefused,
+        segment_length,
     };
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
@@ -1453,7 +1464,11 @@ pub(crate) mod sealed {
             Self: 'a;
 
         /// How many places there are.
-        fn places(&self) -> u8;
+        fn places(&self) -> usize;
+        /// The `nth` of them, if there are so many.
+        fn place(&self, nth: usize) -> Option<RowIndex>;
+        /// How many come before `place`.
+        fn before(&self, place: RowIndex) -> usize;
         /// A segment reached the interface; its address is ours, and its
         /// source a host's.
         fn input<const N: usize>(
@@ -1464,24 +1479,32 @@ pub(crate) mod sealed {
         ) -> Result<(), Told>;
         /// The `nth` answer owed to a stranger, the station it goes to and its
         /// length: to segments of no connection first, then to SYNs.
-        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress, usize)>;
+        fn answer(
+            &self,
+            nth: usize,
+            segment_size: SegmentSize,
+        ) -> Option<(Which, IndividualAddress, SegmentLength)>;
         /// What the connection at `place` would send now.
-        fn due(&self, place: u8) -> Option<DueSegment>;
+        fn due(&self, place: RowIndex, segment_size: SegmentSize) -> Option<DueSegment>;
         /// The segment `which` names, while it is still that one, and where
         /// it goes.
-        fn segment(&self, which: Which, segment_size: u16) -> Option<(Pair, Self::Segment<'_>)>;
+        fn segment(
+            &self,
+            which: Which,
+            segment_size: SegmentSize,
+        ) -> Option<(Pair, Self::Segment<'_>)>;
         /// The port took it.
         fn went(&mut self, now: Instant, which: Which);
         /// The port refused it for good.
         fn refused(&mut self, now: Instant, which: Which);
         /// The neighbor of the connection at `place`, and whether it has
         /// something for it.
-        fn hop(&self, place: u8) -> Option<(Ipv4Address, Works)>;
+        fn hop(&self, place: RowIndex) -> Option<(Ipv4Address, Works)>;
         /// Take what time brings at `now`, with `free` blocks in the pool.
         fn tick<const N: usize>(
             &mut self,
             now: Instant,
-            segment_size: u16,
+            segment_size: SegmentSize,
             pool: &mut Pool<'m, B, SIZE, N>,
         );
         /// When [`Self::tick`] has something.
@@ -1528,7 +1551,7 @@ pub(crate) mod sealed {
             &mut self,
             id: &ListenerId<B>,
             window: WindowBlocks,
-            segment_size: u16,
+            segment_size: SegmentSize,
             pool: &Pool<'m, B, SIZE, N>,
         ) -> Option<Accepted<B>>;
         /// End the listener, its handshakes and the connections nobody was
@@ -1562,7 +1585,7 @@ pub(crate) mod sealed {
         fn read<const N: usize>(
             &mut self,
             id: &ConnectionId<B>,
-            segment_size: u16,
+            segment_size: SegmentSize,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> Result<Read<'m, B, SIZE>, NoBlock>;
         fn finish<const N: usize>(
@@ -1597,7 +1620,13 @@ pub(crate) mod sealed {
     impl<'m, B, const SIZE: usize> Streams<'m, B, SIZE> for NoTcp {
         type Segment<'a> = NoSegment;
 
-        fn places(&self) -> u8 {
+        fn places(&self) -> usize {
+            0
+        }
+        fn place(&self, _: usize) -> Option<RowIndex> {
+            None
+        }
+        fn before(&self, _: RowIndex) -> usize {
             0
         }
         fn input<const N: usize>(
@@ -1608,21 +1637,31 @@ pub(crate) mod sealed {
         ) -> Result<(), Told> {
             Ok(())
         }
-        fn answer(&self, _: usize) -> Option<(Which, IndividualAddress, usize)> {
+        fn answer(
+            &self,
+            _: usize,
+            _: SegmentSize,
+        ) -> Option<(Which, IndividualAddress, SegmentLength)> {
             None
         }
-        fn due(&self, _: u8) -> Option<DueSegment> {
+        fn due(&self, _: RowIndex, _: SegmentSize) -> Option<DueSegment> {
             None
         }
-        fn segment(&self, _: Which, _: u16) -> Option<(Pair, NoSegment)> {
+        fn segment(&self, _: Which, _: SegmentSize) -> Option<(Pair, NoSegment)> {
             None
         }
         fn went(&mut self, _: Instant, _: Which) {}
         fn refused(&mut self, _: Instant, _: Which) {}
-        fn hop(&self, _: u8) -> Option<(Ipv4Address, Works)> {
+        fn hop(&self, _: RowIndex) -> Option<(Ipv4Address, Works)> {
             None
         }
-        fn tick<const N: usize>(&mut self, _: Instant, _: u16, _: &mut Pool<'m, B, SIZE, N>) {}
+        fn tick<const N: usize>(
+            &mut self,
+            _: Instant,
+            _: SegmentSize,
+            _: &mut Pool<'m, B, SIZE, N>,
+        ) {
+        }
         fn deadline(&self) -> Option<Instant> {
             None
         }
@@ -1653,9 +1692,16 @@ pub(crate) mod sealed {
         where
             Self: 'a;
 
-        fn places(&self) -> u8 {
-            // A row has 64 at most.
-            u8::try_from(self.places.len().get()).unwrap_or(u8::MAX)
+        fn places(&self) -> usize {
+            self.places.len().get()
+        }
+
+        fn place(&self, nth: usize) -> Option<RowIndex> {
+            self.places.index(nth)
+        }
+
+        fn before(&self, place: RowIndex) -> usize {
+            self.places.before(place)
         }
 
         fn input<const N: usize>(
@@ -1667,40 +1713,42 @@ pub(crate) mod sealed {
             self.arrives(reached, pool, serials)
         }
 
-        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress, usize)> {
+        fn answer(
+            &self,
+            nth: usize,
+            segment_size: SegmentSize,
+        ) -> Option<(Which, IndividualAddress, SegmentLength)> {
             let answers = self.answers.iter().map(|answer| {
                 (
                     Which::Answer(answer.serial),
                     answer.to,
-                    answer.header().length(),
+                    segment_length(&answer.header(), Span::ZERO),
                 )
             });
-            // Its length says nothing of the segment's size.
             let halves = self
                 .halves
                 .iter()
                 .filter(|half| half.opening.owes() == Owes::Syn)
                 .map(|half| {
-                    let length = half.header(0).length();
+                    let length = segment_length(&half.header(segment_size), Span::ZERO);
                     (Which::Half(half.serial), half.station, length)
                 });
             answers.chain(halves).nth(nth)
         }
 
-        fn due(&self, place: u8) -> Option<DueSegment> {
-            let place_of = self.places.get(usize::from(place))?;
+        fn due(&self, place: RowIndex, segment_size: SegmentSize) -> Option<DueSegment> {
+            let place_of = self.places.entry(place);
             let Standing::Running(running) = &place_of.standing else {
                 return None;
             };
             let cut = running.state.cut(&place_of.stores, &running.options)?;
             let (carries, text) = match cut {
-                Cut::Synchronize | Cut::Acknowledge => (Carries::Control, 0),
-                Cut::Piece(piece) => (Carries::Text, usize::from(piece.length)),
+                Cut::Synchronize | Cut::Acknowledge => (Carries::Control, Span::ZERO),
+                Cut::Piece(piece) => (Carries::Text, piece.length),
             };
-            // Its length says nothing of the segment's size.
             let header = running
                 .state
-                .header(cut, &running.pair, 0, &place_of.stores);
+                .header(cut, &running.pair, segment_size, &place_of.stores);
             Some(DueSegment {
                 which: Which::Of {
                     place,
@@ -1709,13 +1757,17 @@ pub(crate) mod sealed {
                 },
                 local: running.pair.local,
                 hop: running.through,
-                length: header.length().saturating_add(text),
+                length: segment_length(&header, text),
                 dscp: running.options.dscp,
                 carries,
             })
         }
 
-        fn segment(&self, which: Which, segment_size: u16) -> Option<(Pair, Self::Segment<'_>)> {
+        fn segment(
+            &self,
+            which: Which,
+            segment_size: SegmentSize,
+        ) -> Option<(Pair, Self::Segment<'_>)> {
             match which {
                 Which::Answer(serial) => {
                     let answer = self.answers.iter().find(|answer| answer.serial == serial)?;
@@ -1744,7 +1796,7 @@ pub(crate) mod sealed {
                     ))
                 }
                 Which::Of { place, serial, cut } => {
-                    let place = self.places.get(usize::from(place))?;
+                    let place = self.places.entry(place);
                     let Standing::Running(running) = &place.standing else {
                         return None;
                     };
@@ -1783,8 +1835,8 @@ pub(crate) mod sealed {
                     }
                 }
                 Which::Of { place, serial, cut } => {
-                    if let Some(place) = self.places.get_mut(usize::from(place))
-                        && let Standing::Running(running) = &mut place.standing
+                    let place = self.places.slot(place);
+                    if let Standing::Running(running) = &mut place.standing
                         && running.serial == serial
                     {
                         running
@@ -1801,8 +1853,8 @@ pub(crate) mod sealed {
             self.went(now, which);
         }
 
-        fn hop(&self, place: u8) -> Option<(Ipv4Address, Works)> {
-            let place = self.places.get(usize::from(place))?;
+        fn hop(&self, place: RowIndex) -> Option<(Ipv4Address, Works)> {
+            let place = self.places.entry(place);
             let Standing::Running(running) = &place.standing else {
                 return None;
             };
@@ -1813,7 +1865,7 @@ pub(crate) mod sealed {
         fn tick<const N: usize>(
             &mut self,
             now: Instant,
-            segment_size: u16,
+            segment_size: SegmentSize,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) {
             self.waits.retain(|wait| now < wait.until);
@@ -1964,7 +2016,7 @@ pub(crate) mod sealed {
             &mut self,
             id: &ListenerId<B>,
             window: WindowBlocks,
-            segment_size: u16,
+            segment_size: SegmentSize,
             pool: &Pool<'m, B, SIZE, N>,
         ) -> Option<Accepted<B>> {
             let Room { most, .. } = self.room(window);
@@ -2030,7 +2082,7 @@ pub(crate) mod sealed {
             let number = self.secret.first_number(now, &pair);
             let at = self.places.slot(place);
             at.stores.send.begin(number.plus(Span::ONE), pool);
-            at.stores.acknowledged = 0;
+            at.stores.acknowledged = StreamLength::ZERO;
             at.standing = Standing::Running(Running {
                 serial,
                 pair,
@@ -2086,7 +2138,7 @@ pub(crate) mod sealed {
         fn read<const N: usize>(
             &mut self,
             id: &ConnectionId<B>,
-            segment_size: u16,
+            segment_size: SegmentSize,
             pool: &mut Pool<'m, B, SIZE, N>,
         ) -> Result<Read<'m, B, SIZE>, NoBlock> {
             let place = self.places.slot(id.place);

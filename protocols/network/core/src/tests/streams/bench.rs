@@ -215,7 +215,7 @@ pub fn frame(header: &Header, text: &[u8]) -> Vec<u8> {
 
 /// The same from another address, by the peer's station.
 pub fn frame_from(source: [u8; 4], header: &Header, text: &[u8]) -> Vec<u8> {
-    let mut segment = std::vec![0; header.length()];
+    let mut segment = std::vec![0; header.length().get()];
     header.write(&mut Writer::new(&mut segment)).unwrap();
     segment.extend_from_slice(text);
     let length = u16::try_from(segment.len()).unwrap();
@@ -518,7 +518,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
 
     pub fn syn_options(&self) -> SynOptions {
         SynOptions {
-            segment: Some(SegmentSize::new(1460)),
+            segment: SegmentSize::new(1460),
             scale: Some(WindowScale::NONE),
             sack: self.selective == Permits::Sacks,
         }
@@ -575,7 +575,7 @@ impl<B: core::fmt::Debug> Bench<'_, B> {
     pub fn acknowledged(&self, id: &ConnectionId<B>) -> u64 {
         match self.net.progress(id) {
             Progress::Ended(End { acknowledged, .. }) | Progress::Open { acknowledged, .. } => {
-                acknowledged
+                acknowledged.get()
             }
             Progress::Opening => 0,
         }

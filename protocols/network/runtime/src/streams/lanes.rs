@@ -16,7 +16,9 @@
 use core::cell::Cell;
 
 use crate::boundary::{Queue, Receiver, Sender, put};
-use oer_protocols_network_core::{Block, ConnectionOptions, Delivery, End, ReceivedText, Remote};
+use oer_protocols_network_core::{
+    Block, ConnectionOptions, Delivery, End, ReceivedText, Remote, StreamLength,
+};
 
 use super::seat::{NotOpened, Seat};
 
@@ -98,7 +100,7 @@ pub(super) enum Down<'m, B, const SIZE: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Answer {
     Open {
-        acknowledged: u64,
+        acknowledged: StreamLength,
         delivery: Delivery,
     },
     Over,

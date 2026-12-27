@@ -25,7 +25,10 @@ fn a_client_opens_talks_and_closes() {
             assert_eq!(question.text, [round; 5]);
             peer.acknowledges(&question);
             let progress = writer.progress().await.unwrap();
-            assert_eq!((progress.octets, progress.delivery), (5, Delivery::Going));
+            assert_eq!(
+                (progress.octets.get(), progress.delivery),
+                (5, Delivery::Going)
+            );
             peer.says(b"answer");
             let Said::Text(text) = reader.received().await else {
                 panic!("a text came");
@@ -48,7 +51,7 @@ fn a_client_opens_talks_and_closes() {
             let Said::Ended(end) = reader.received().await else {
                 panic!("it ended");
             };
-            assert_eq!((end.ending, end.acknowledged), (Ending::Finished, 9));
+            assert_eq!((end.ending, end.acknowledged.get()), (Ending::Finished, 9));
             // Whoever asks again hears the same, and nothing waits.
             let Said::Ended(again) = reader.received().await else {
                 panic!("it stays ended");
@@ -92,7 +95,7 @@ fn a_server_takes_what_comes() {
             })
             .await;
             let end = end.unwrap();
-            assert_eq!((end.ending, end.acknowledged), (Ending::Finished, 6));
+            assert_eq!((end.ending, end.acknowledged.get()), (Ending::Finished, 6));
             peer.hears().await;
         }
     });
@@ -121,7 +124,7 @@ fn a_connection_that_does_not_open_says_why() {
         let Some(NotOpened::Ended(end)) = refused.err() else {
             panic!("nobody listens there");
         };
-        assert_eq!((end.ending, end.acknowledged), (Ending::Refused, 0));
+        assert_eq!((end.ending, end.acknowledged.get()), (Ending::Refused, 0));
         let before = clock.now();
         let silent = client.connect(remote, OPTIONS).await;
         let Some(NotOpened::Ended(end)) = silent.err() else {
@@ -155,7 +158,7 @@ fn a_reset_ends_both_halves() {
             end,
             Said::Ended(End {
                 ending: Ending::Reset,
-                acknowledged: 0
+                acknowledged: oer_protocols_network_core::StreamLength::ZERO
             })
         ));
         // Written after the end: it is nobody's, and its block goes home.

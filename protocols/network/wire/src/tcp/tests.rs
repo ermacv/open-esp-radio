@@ -61,7 +61,7 @@ fn written(header: &Header) -> Vec<u8> {
     let mut writer = Writer::new(&mut octets);
     header.write(&mut writer).unwrap();
     let length = writer.written();
-    assert_eq!(length, header.length());
+    assert_eq!(length, header.length().get());
     assert!(octets[length..].iter().all(|octet| *octet == 0xEE));
     octets.truncate(length);
     octets
@@ -78,7 +78,7 @@ fn a_syn_tells_its_options_and_passes_over_the_others() {
             acknowledgement: None,
             window: WindowField::new(64240),
             control: Control::Synchronize(SynOptions {
-                segment: Some(SegmentSize::new(1460)),
+                segment: SegmentSize::new(1460),
                 scale: Some(WindowScale::of_option(7)),
                 sack: true,
             }),
@@ -151,7 +151,7 @@ fn a_syn_tells_its_options_in_any_order() {
         let mut octets = piece(&options, &[]);
         octets[13] = 0x02;
         let said = SynOptions {
-            segment: Some(SegmentSize::new(1460)),
+            segment: SegmentSize::new(1460),
             scale: Some(WindowScale::of_option(7)),
             sack: true,
         };
@@ -160,9 +160,31 @@ fn a_syn_tells_its_options_in_any_order() {
     }
 }
 
+/// The option of no octets is as none at all (RFC 9293, 3.7.1, MUST-15), after a good one too.
+#[test]
+fn a_segment_size_of_zero_says_nothing() {
+    for options in [&[2, 4, 0, 0][..], &[2, 4, 5, 0xB4, 2, 4, 0, 0]] {
+        let mut octets = piece(options, &[]);
+        octets[13] = 0x02;
+        let read = Segment::parse(&octets).unwrap().fields.control;
+        assert_eq!(read, Control::Synchronize(SynOptions::default()));
+    }
+}
+
+/// What options leave of a segment is an octet at least, and a text of any length has a size.
+#[test]
+fn a_segment_has_an_octet_of_text_at_least() {
+    let most = OptionsLength::constant::<40>();
+    let left = |size| SegmentSize::new(size).unwrap().beside(most).get();
+    assert_eq!([1460, 41, 40, 1].map(left), [1420, 1, 1, 1]);
+    assert_eq!(SegmentSize::nearest(Span::ZERO).get(), 1);
+    assert_eq!(SegmentSize::nearest(Span::MAX).get(), u16::MAX);
+    assert_eq!(SegmentSize::new(0), None);
+}
+
 #[test]
 fn every_header_that_is_written_reads_back() {
-    let segment = Some(SegmentSize::new(1460));
+    let segment = SegmentSize::new(1460);
     let scale = Some(WindowScale::of_option(2));
     let mut controls = vec![Control::Reset];
     for (segment, scale) in [
@@ -214,7 +236,7 @@ fn what_is_written_lies_as_the_documents_lay_it() {
         acknowledgement: Some(number(0x0506_0708)),
         window: WindowField::new(0x1234),
         control: Control::Synchronize(SynOptions {
-            segment: Some(SegmentSize::new(1460)),
+            segment: SegmentSize::new(1460),
             scale: Some(WindowScale::of_option(2)),
             sack: true,
         }),
@@ -272,7 +294,7 @@ fn the_front_of_a_segment_says_which_it_is() {
 #[test]
 fn a_header_without_its_room_writes_nothing() {
     let header = Segment::parse(&SYN).unwrap().fields;
-    let length = header.length();
+    let length = header.length().get();
     for room in 0..length {
         let mut octets = vec![0xEE; room];
         let refused = header.write(&mut Writer::new(&mut octets));

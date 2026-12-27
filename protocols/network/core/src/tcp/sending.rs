@@ -13,7 +13,7 @@
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::tcp::{
-    SackBlock, SegmentSize, SequenceNumber, Span, Then, Way, Window,
+    OptionsLength, SackBlock, SegmentSize, SequenceNumber, Span, Then, Way, Window,
 };
 
 use crate::tcp::flight::{FlightView, How, Needs, Range, Times, Told, Went};
@@ -36,7 +36,7 @@ pub(crate) const R1: u8 = 3;
 const SILENT: u8 = 3;
 /// A segment every host takes, and every way we know of: 576 octets with its
 /// headers (RFC 1122, 3.3.2 and 3.3.3).
-const SURE: u16 = SegmentSize::DEFAULT_IPV4.get();
+const SURE: SegmentSize = SegmentSize::DEFAULT_IPV4;
 
 /// The state of our half.
 #[derive(Debug, Eq, PartialEq)]
@@ -49,7 +49,7 @@ pub(crate) struct Sending {
     /// SND.WL1 and SND.WL2: the segment that gave `window`.
     from: Said,
     /// SMSS: the largest text in a segment.
-    segment: u16,
+    segment: SegmentSize,
     /// The most numbers a segment had that reached the peer.
     proven: Span,
     reach: Reach,
@@ -204,7 +204,7 @@ enum Asked {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Piece {
     pub(crate) at: SequenceNumber,
-    pub(crate) length: u16,
+    pub(crate) length: Span,
     pub(crate) then: Then,
 }
 
@@ -247,7 +247,7 @@ pub(crate) struct Settled {
     pub(crate) first: SequenceNumber,
     pub(crate) window: Window,
     pub(crate) from: Said,
-    pub(crate) segment: u16,
+    pub(crate) segment: SegmentSize,
     pub(crate) rto: Rto,
     pub(crate) syn: SynWent,
 }
@@ -364,11 +364,11 @@ impl Sending {
         finds: &Finds,
         stream: Stream<'_>,
         coalesce: Coalesce,
-        beside: u16,
+        beside: OptionsLength,
     ) -> Option<Piece> {
         let flight = stream.flight;
         let first = flight.first();
-        let segment = Span::up_to(usize::from(self.segment.saturating_sub(beside).max(1)));
+        let segment = self.segment.beside(beside).span();
         let Range { at, end } = self.next(stream, segment);
         let left = span(at, end);
         let text = span(at, stream.end).min(left);
@@ -421,11 +421,7 @@ impl Sending {
         } else {
             Then::More
         };
-        Some(Piece {
-            at,
-            length: u16::try_from(length.get()).ok()?,
-            then,
-        })
+        Some(Piece { at, length, then })
     }
 
     /// Whether a segment of `numbers` of the `left` ones may go rather than
@@ -444,7 +440,7 @@ impl Sending {
         let full = numbers >= segment;
         let all = numbers == left;
         let closing = matches!(self.fin, Fin::Asked(_));
-        let half = numbers.get() >= self.widest.octets() >> 1;
+        let half = numbers >= self.widest.span().half();
         full || (all && (quiet || closing)) || (half && quiet)
     }
 
@@ -456,15 +452,14 @@ impl Sending {
         finds: &mut Finds,
         flight: &mut FlightView,
     ) {
-        let text = Span::up_to(usize::from(piece.length));
-        let end = piece.at.plus(text);
+        let end = piece.at.plus(piece.length);
         let to = match piece.then {
             Then::End => end.plus(Span::ONE),
             Then::More | Then::Push => end,
         };
         let new = span(flight.high(), to) != Span::ZERO;
         flight.goes(piece.at, to, now);
-        self.reno.went(text);
+        self.reno.went(piece.length);
         let answer = now.saturating_add(self.rto.now());
         match self.timer {
             Timer::Probes => {
@@ -586,13 +581,11 @@ impl Sending {
         let losing = |flight: &FlightView| Losing {
             until: flight.high(),
             outstanding,
-            flight: more(
-                more(
-                    flight.outstanding().less(flight.kept_octets()),
-                    told.acknowledged,
-                ),
-                told.held,
-            ),
+            flight: flight
+                .outstanding()
+                .less(flight.kept_octets())
+                .saturating_and(told.acknowledged)
+                .saturating_and(told.held),
         };
         let settles = match &mut *finds {
             Finds::Selective(rack) => {
@@ -628,7 +621,7 @@ impl Sending {
                 found.settles
             }
             Finds::Copies(copies) => {
-                let segment = Span::up_to(usize::from(self.segment));
+                let segment = self.segment.span();
                 // What answers a probe of a closed window says the same number
                 // again, and tells of the window alone.
                 let copy = !moved
@@ -734,7 +727,7 @@ impl Sending {
         finds: &Finds,
         stream: Stream<'_>,
         coalesce: Coalesce,
-        beside: u16,
+        beside: OptionsLength,
     ) {
         let last = self.last(stream.end);
         let owes = stream.flight.first() != last;
@@ -835,10 +828,10 @@ impl Sending {
             // What is larger than all that ever arrived may be too large. A way
             // that took as much and is silent is down, not narrow.
             let asks = flight.begins_at(flight.first()).unwrap_or(Span::ZERO);
-            if self.repeats >= SILENT && asks > self.proven && asks.get() > u32::from(SURE) {
+            if self.repeats >= SILENT && asks > self.proven && asks > SURE.span() {
                 // One of its numbers may have been a FIN's.
-                let arrived = self.proven.less(Span::ONE).get();
-                let segment = u16::try_from(arrived).unwrap_or(self.segment).max(SURE);
+                let arrived = self.proven.less(Span::ONE);
+                let segment = SegmentSize::nearest(arrived).max(SURE);
                 self.narrow(segment.min(self.segment), finds, flight);
             }
             match &mut *finds {
@@ -868,22 +861,22 @@ impl Sending {
     /// heeded of a burst of them (RFC 1191, 6.4).
     pub(crate) fn told_narrow(
         &mut self,
-        segment: u16,
+        segment: SegmentSize,
         octets: Span,
         finds: &mut Finds,
         flight: &mut FlightView,
     ) {
-        if segment < self.segment && Span::up_to(usize::from(segment)) < octets {
+        if segment < self.segment && segment.span() < octets {
             self.narrow(segment, finds, flight);
         }
     }
 
     /// No segment is of more than `segment` octets from here on, and those that
     /// went go again.
-    fn narrow(&mut self, segment: u16, finds: &mut Finds, flight: &mut FlightView) {
+    fn narrow(&mut self, segment: SegmentSize, finds: &mut Finds, flight: &mut FlightView) {
         let high = flight.high();
         self.segment = segment;
-        flight.lose_larger(Span::up_to(usize::from(segment)));
+        flight.lose_larger(segment.span());
         self.reno.narrows(segment, high);
         self.timed = high;
         if let Finds::Copies(copies) = finds {
@@ -979,7 +972,7 @@ impl Copies {
             Recovery::Fast { rate, .. } => segment.min(rate.still()),
             Recovery::TimedOut { .. } => Span::ZERO,
         };
-        let left = more(self.left, told).min(flight.under_way());
+        let left = self.left.saturating_and(told).min(flight.under_way());
         let on = left.less(self.left);
         self.left = left;
         on
@@ -990,9 +983,4 @@ impl Copies {
 /// algorithm, RFC 6298, 3), and is told of by the number itself.
 fn measures(times: Times, how: How, timed: SequenceNumber, end: SequenceNumber) -> bool {
     times == Times::Once && how == How::Acknowledged && span(timed, end) != Span::ZERO
-}
-
-/// Two parts of one flight.
-fn more(one: Span, other: Span) -> Span {
-    one.and(other).unwrap_or(Span::MAX)
 }

@@ -71,7 +71,7 @@ pub fn seen(frame: &[u8]) -> Option<Seen> {
 }
 
 fn frame(header: &Header, text: &[u8]) -> Vec<u8> {
-    let mut segment = vec![0; header.length()];
+    let mut segment = vec![0; header.length().get()];
     header.write(&mut Writer::new(&mut segment)).unwrap();
     segment.extend_from_slice(text);
     let length = u16::try_from(segment.len()).unwrap();
@@ -203,7 +203,7 @@ impl Peer {
 
     const fn options() -> SynOptions {
         SynOptions {
-            segment: Some(SegmentSize::new(1460)),
+            segment: SegmentSize::new(1460),
             scale: Some(WindowScale::NONE),
             sack: false,
         }

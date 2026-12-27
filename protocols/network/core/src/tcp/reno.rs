@@ -7,20 +7,20 @@
 //! selective acknowledgements and one without alike.
 
 use oer_portable_time_values::Instant;
-use oer_protocols_network_wire::tcp::{SequenceNumber, Span, Way};
+use oer_protocols_network_wire::tcp::{SegmentSize, SequenceNumber, Span, Way};
 
 /// The congestion window of one connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Reno {
     /// SMSS: the largest text we send in a segment.
-    segment: u32,
+    segment: SegmentSize,
     /// cwnd.
-    window: u32,
+    window: Span,
     /// ssthresh: below it the window doubles in a round trip, from it on it
     /// grows by a segment. It begins as high as it can be.
-    threshold: u32,
+    threshold: Span,
     /// Octets acknowledged toward the next growth from `threshold` on.
-    counted: u32,
+    counted: Span,
     recovery: Recovery,
 }
 
@@ -46,17 +46,29 @@ pub(crate) struct Rate {
     /// When it began: a segment lost that went later is another loss.
     since: Instant,
     /// RecoverFS.
-    flight: u32,
+    flight: Span,
     /// prr_delivered.
-    delivered: u32,
+    delivered: Span,
     /// prr_out.
-    out: u32,
+    out: Span,
 }
 
 impl Rate {
+    /// prr_delivered * ssthresh / RecoverFS, rounded up: what may have gone by now.
+    fn share(&self, threshold: Span) -> Span {
+        let flight = u64::from(self.flight.get());
+        u64::from(self.delivered.get())
+            .saturating_mul(u64::from(threshold.get()))
+            .saturating_add(flight.saturating_sub(1))
+            .checked_div(flight)
+            .and_then(|share| u32::try_from(share).ok())
+            .and_then(|share| Span::new(share).ok())
+            .unwrap_or(Span::MAX)
+    }
+
     /// Octets of the flight it began with that nobody told of as delivered.
     pub(crate) fn still(&self) -> Span {
-        Span::new(self.flight.saturating_sub(self.delivered)).unwrap_or(Span::MAX)
+        self.flight.less(self.delivered)
     }
 }
 
@@ -80,14 +92,13 @@ pub(crate) enum Going {
 
 impl Reno {
     /// The window of a connection whose SYN went `syn`, in segments of
-    /// `segment` octets.
-    pub(crate) const fn new(segment: u16, syn: SynWent) -> Self {
-        let segment = if segment == 0 { 1 } else { segment as u32 };
+    /// `segment`.
+    pub(crate) const fn new(segment: SegmentSize, syn: SynWent) -> Self {
         let mut reno = Self {
             segment,
-            window: segment,
-            threshold: u32::MAX,
-            counted: 0,
+            window: segment.span(),
+            threshold: Span::MAX,
+            counted: Span::ZERO,
             recovery: Recovery::None,
         };
         if matches!(syn, SynWent::Once) {
@@ -97,19 +108,24 @@ impl Reno {
     }
 
     /// IW: two, three or four segments by their size.
-    const fn initial(&self) -> u32 {
-        let segments = match self.segment {
-            2191.. => 2,
-            1096.. => 3,
-            _ => 4,
-        };
-        self.segment.saturating_mul(segments)
+    const fn initial(&self) -> Span {
+        let two = self.two();
+        match self.segment.get() {
+            2191.. => two,
+            1096.. => two.saturating_and(self.segment.span()),
+            _ => two.saturating_and(two),
+        }
+    }
+
+    /// Two segments: the least a threshold comes down to.
+    const fn two(&self) -> Span {
+        self.segment.span().saturating_and(self.segment.span())
     }
 
     /// What may be under way.
     #[cfg(test)]
     pub(crate) fn window(&self) -> Span {
-        Span::new(self.window).unwrap_or(Span::MAX)
+        self.window
     }
 
     /// How much may go with `under_way` in the network. As the window comes
@@ -117,12 +133,11 @@ impl Reno {
     /// go once the data in flight "matches or exceeds cwnd"), or the first
     /// repeat would wait for a second acknowledgement.
     pub(crate) fn room(&self, under_way: Span) -> Span {
-        let left = self.window.saturating_sub(under_way.get());
-        let room = match self.recovery {
-            Recovery::Fast { .. } if left != 0 => left.max(self.segment),
+        let left = self.window.less(under_way);
+        match self.recovery {
+            Recovery::Fast { .. } if left != Span::ZERO => left.max(self.segment.span()),
             Recovery::Fast { .. } | Recovery::None | Recovery::TimedOut { .. } => left,
-        };
-        Span::new(room).unwrap_or(Span::MAX)
+        }
     }
 
     pub(crate) const fn recovery(&self) -> Recovery {
@@ -140,7 +155,7 @@ impl Reno {
         match self.recovery {
             Recovery::Fast { until, .. } if until.to(first) != Way::Behind => {
                 self.window = self.threshold;
-                self.counted = 0;
+                self.counted = Span::ZERO;
                 self.recovery = Recovery::None;
                 return Ended::Yes;
             }
@@ -157,22 +172,21 @@ impl Reno {
 
     fn grows(&mut self, new: Span) {
         if self.window < self.threshold {
-            let on = new.get().min(self.segment);
-            self.window = self.window.saturating_add(on);
+            let on = new.min(self.segment.span());
+            self.window = self.window.saturating_and(on);
             return;
         }
-        self.counted = self.counted.saturating_add(new.get());
+        self.counted = self.counted.saturating_and(new);
         if self.counted >= self.window {
-            self.counted = self.counted.saturating_sub(self.window);
-            self.window = self.window.saturating_add(self.segment);
+            self.counted = self.counted.less(self.window);
+            self.window = self.window.saturating_and(self.segment.span());
         }
     }
 
     /// Equation (4). What went past the window, by limited transmit or as a
     /// probe, is not of the flight it halves (RFC 5681, 3.2, step 2).
-    fn half(&self, outstanding: Span) -> u32 {
-        let flight = outstanding.get().min(self.window);
-        (flight >> 1).max(self.segment.saturating_mul(2))
+    fn half(&self, outstanding: Span) -> Span {
+        outstanding.min(self.window).half().max(self.two())
     }
 
     /// Acknowledgements told at `now` that a segment is lost which went at
@@ -185,20 +199,20 @@ impl Reno {
         self.threshold = match self.recovery {
             Recovery::None => self.half(losing.outstanding),
             Recovery::Fast { rate, .. } if sent >= rate.since => {
-                (self.threshold >> 1).max(self.segment.saturating_mul(2))
+                self.threshold.half().max(self.two())
             }
             // The timer took the window down to one segment.
             Recovery::Fast { .. } | Recovery::TimedOut { .. } => return,
         };
-        self.counted = 0;
-        self.window = under_way.get().saturating_add(self.segment);
+        self.counted = Span::ZERO;
+        self.window = under_way.saturating_and(self.segment.span());
         self.recovery = Recovery::Fast {
             until: losing.until,
             rate: Rate {
                 since: now,
-                flight: losing.flight.get().max(1),
-                delivered: 0,
-                out: 0,
+                flight: losing.flight.max(Span::ONE),
+                delivered: Span::ZERO,
+                out: Span::ZERO,
             },
         };
     }
@@ -213,39 +227,30 @@ impl Reno {
         if delivered == Span::ZERO {
             return;
         }
-        rate.delivered = rate.delivered.saturating_add(delivered.get());
-        let under_way = under_way.get();
+        rate.delivered = rate.delivered.saturating_and(delivered);
         let count = if under_way > self.threshold {
-            let share = u64::from(rate.delivered)
-                .saturating_mul(u64::from(self.threshold))
-                // Rounding up.
-                .saturating_add(u64::from(rate.flight).saturating_sub(1))
-                .checked_div(u64::from(rate.flight))
-                .unwrap_or(0);
-            u32::try_from(share)
-                .unwrap_or(u32::MAX)
-                .saturating_sub(rate.out)
+            rate.share(self.threshold).less(rate.out)
         } else {
-            let conserved = rate.delivered.saturating_sub(rate.out).max(delivered.get());
+            let conserved = rate.delivered.less(rate.out).max(delivered);
             let bound = match going {
-                Going::Well => conserved.saturating_add(self.segment),
+                Going::Well => conserved.saturating_and(self.segment.span()),
                 Going::Unsure => conserved,
             };
-            bound.min(self.threshold.saturating_sub(under_way))
+            bound.min(self.threshold.less(under_way))
         };
         // The first of a recovery goes in any case.
-        let count = if rate.out == 0 && count == 0 {
-            self.segment
+        let count = if rate.out == Span::ZERO && count == Span::ZERO {
+            self.segment.span()
         } else {
             count
         };
-        self.window = under_way.saturating_add(count);
+        self.window = under_way.saturating_and(count);
     }
 
     /// `octets` went.
     pub(crate) fn went(&mut self, octets: Span) {
         if let Recovery::Fast { rate, .. } = &mut self.recovery {
-            rate.out = rate.out.saturating_add(octets.get());
+            rate.out = rate.out.saturating_and(octets);
         }
     }
 
@@ -255,7 +260,7 @@ impl Reno {
         if self.recovery == Recovery::None {
             self.threshold = self.half(outstanding);
             self.window = self.threshold;
-            self.counted = 0;
+            self.counted = Span::ZERO;
         }
     }
 
@@ -264,27 +269,26 @@ impl Reno {
     /// segment leaves the threshold.
     pub(crate) fn ran_out(&mut self, flight: Span, until: SequenceNumber, again: Again) {
         if again == Again::First {
-            let half = flight.get() >> 1;
-            self.threshold = half.max(self.segment.saturating_mul(2));
+            self.threshold = flight.half().max(self.two());
         }
-        self.window = self.segment;
-        self.counted = 0;
+        self.window = self.segment.span();
+        self.counted = Span::ZERO;
         self.recovery = Recovery::TimedOut { until };
     }
 
-    /// The way takes segments of `segment` octets at most, and what was larger
+    /// The way takes segments of `segment` at most, and what was larger
     /// goes again, up to `until`. That is no congestion: the window begins at
     /// one segment, and slow start brings it back to where it was (RFC 1191,
     /// 6.4).
-    pub(crate) fn narrows(&mut self, segment: u16, until: SequenceNumber) {
+    pub(crate) fn narrows(&mut self, segment: SegmentSize, until: SequenceNumber) {
         self.threshold = match self.recovery {
             Recovery::None => self.threshold.max(self.window),
             // It was coming down to there.
             Recovery::Fast { .. } | Recovery::TimedOut { .. } => self.threshold,
         };
-        self.segment = u32::from(segment.max(1));
-        self.window = self.segment;
-        self.counted = 0;
+        self.segment = segment;
+        self.window = self.segment.span();
+        self.counted = Span::ZERO;
         self.recovery = Recovery::TimedOut { until };
     }
 
@@ -295,7 +299,7 @@ impl Reno {
     }
 
     #[cfg(test)]
-    const fn threshold(&self) -> u32 {
+    const fn threshold(&self) -> Span {
         self.threshold
     }
 }
@@ -328,6 +332,10 @@ mod tests {
     /// SND.UNA, past the end of every recovery.
     const FAR: SequenceNumber = SequenceNumber::new(0);
 
+    fn size(octets: u16) -> SegmentSize {
+        SegmentSize::new(octets).unwrap()
+    }
+
     fn span(octets: u32) -> Span {
         Span::new(octets).unwrap()
     }
@@ -342,9 +350,12 @@ mod tests {
             (2190, 3 * 2190),
             (2191, 2 * 2191),
         ] {
-            assert_eq!(Reno::new(segment, SynWent::Once).window(), span(window));
             assert_eq!(
-                Reno::new(segment, SynWent::Repeated).window(),
+                Reno::new(size(segment), SynWent::Once).window(),
+                span(window)
+            );
+            assert_eq!(
+                Reno::new(size(segment), SynWent::Repeated).window(),
                 span(u32::from(segment))
             );
         }
@@ -352,7 +363,7 @@ mod tests {
 
     #[test]
     fn slow_start_grows_by_what_is_acknowledged_a_segment_at_most() {
-        let mut reno = Reno::new(1000, SynWent::Repeated);
+        let mut reno = Reno::new(size(1000), SynWent::Repeated);
         reno.acknowledged(FAR, span(1));
         assert_eq!(reno.window(), span(1001));
         reno.acknowledged(FAR, span(5000));
@@ -364,9 +375,9 @@ mod tests {
     #[test]
     fn avoidance_grows_by_a_segment_a_window() {
         for part in [100, 500, 4000] {
-            let mut reno = Reno::new(1000, SynWent::Once);
+            let mut reno = Reno::new(size(1000), SynWent::Once);
             reno.ran_out(span(8000), FAR, Again::First);
-            assert_eq!((reno.window(), reno.threshold()), (span(1000), 4000));
+            assert_eq!((reno.window(), reno.threshold()), (span(1000), span(4000)));
             for _ in 0..3 {
                 reno.acknowledged(FAR, span(1000));
             }
@@ -381,17 +392,20 @@ mod tests {
 
     #[test]
     fn a_second_loss_of_the_same_segment_keeps_the_threshold() {
-        let mut reno = Reno::new(1000, SynWent::Once);
+        let mut reno = Reno::new(size(1000), SynWent::Once);
         reno.ran_out(span(20_000), FAR, Again::First);
         reno.ran_out(span(1000), FAR, Again::Again);
-        assert_eq!((reno.window(), reno.threshold()), (span(1000), 10_000));
+        assert_eq!(
+            (reno.window(), reno.threshold()),
+            (span(1000), span(10_000))
+        );
         reno.ran_out(span(1000), FAR, Again::First);
-        assert_eq!(reno.threshold(), 2000);
+        assert_eq!(reno.threshold(), span(2000));
     }
 
     #[test]
     fn a_rest_leaves_the_first_window_at_most() {
-        let mut reno = Reno::new(1000, SynWent::Once);
+        let mut reno = Reno::new(size(1000), SynWent::Once);
         for _ in 0..10 {
             reno.acknowledged(FAR, span(1000));
         }
@@ -405,7 +419,7 @@ mod tests {
 
     #[test]
     fn a_window_never_passes_half_of_the_circle() {
-        let mut reno = Reno::new(u16::MAX, SynWent::Once);
+        let mut reno = Reno::new(size(u16::MAX), SynWent::Once);
         for _ in 0..80_000 {
             reno.acknowledged(FAR, Span::MAX);
         }
@@ -417,8 +431,8 @@ mod tests {
     /// limited transmit for each of the first two copies.
     fn figure(acks: &[(u32, u32, u32)], lost: u32) {
         const SEGMENT: u32 = 1000;
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 20 * SEGMENT;
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(20 * SEGMENT);
         let now = Instant::from_micros(1000);
         let mut in_flight = 20;
         for (nth, &(window, under_way, sent)) in (1..).zip(acks) {
@@ -492,8 +506,8 @@ mod tests {
     /// further, and 6.4: the threshold is what it ends at.
     #[test]
     fn a_recovery_that_goes_well_climbs_to_the_threshold() {
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 20_000;
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(20_000);
         let until = SequenceNumber::new(20_000);
         let losing = Losing {
             until,
@@ -502,7 +516,10 @@ mod tests {
         };
         let now = Instant::from_micros(5);
         reno.lost(now, Instant::from_micros(0), &losing, span(2000));
-        assert_eq!((reno.window(), reno.threshold()), (span(3000), 10_000));
+        assert_eq!(
+            (reno.window(), reno.threshold()),
+            (span(3000), span(10_000))
+        );
         let mut under_way = 2000;
         for window in [4000, 5000, 6000, 7000, 8000, 9000, 10_000, 10_000] {
             under_way -= 1000;
@@ -525,11 +542,27 @@ mod tests {
         assert_eq!(reno.window(), span(10_000));
     }
 
+    /// RFC 9937, 6.2: `CEIL(prr_delivered * ssthresh / RecoverFS)`, half an octet as one.
+    #[test]
+    fn the_share_of_a_recovery_is_rounded_up() {
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(20_000);
+        let losing = Losing {
+            until: SequenceNumber::new(20_000),
+            outstanding: span(20_000),
+            flight: span(20_000),
+        };
+        let at = Instant::from_micros;
+        reno.lost(at(5), at(0), &losing, span(19_000));
+        reno.delivered(span(1), span(19_000), Going::Unsure);
+        assert_eq!(reno.window(), span(19_001));
+    }
+
     /// RFC 9937, 6.4: however little went, the window is the threshold then.
     #[test]
     fn a_recovery_that_ends_at_once_ends_at_the_threshold() {
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 20_000;
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(20_000);
         let until = SequenceNumber::new(20_000);
         let losing = Losing {
             until,
@@ -547,30 +580,30 @@ mod tests {
     #[test]
     fn a_narrower_way_leaves_the_threshold() {
         let until = SequenceNumber::new(9);
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 20_000;
-        reno.threshold = 5000;
-        reno.narrows(500, until);
-        assert_eq!((reno.window(), reno.threshold()), (span(500), 20_000));
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(20_000);
+        reno.threshold = span(5000);
+        reno.narrows(size(500), until);
+        assert_eq!((reno.window(), reno.threshold()), (span(500), span(20_000)));
         let losing = Losing {
             until,
             outstanding: span(20_000),
             flight: span(20_000),
         };
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 20_000;
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(20_000);
         let now = Instant::from_micros(5);
         reno.lost(now, now, &losing, span(18_000));
-        reno.narrows(500, until);
-        assert_eq!((reno.window(), reno.threshold()), (span(500), 10_000));
+        reno.narrows(size(500), until);
+        assert_eq!((reno.window(), reno.threshold()), (span(500), span(10_000)));
     }
 
     /// RFC 5681, 4.3: what went before a loss was told of is of that loss, and
     /// what is lost of what went since is another.
     #[test]
     fn a_repeat_that_is_lost_halves_the_window_again() {
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 32_000;
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(32_000);
         let losing = Losing {
             until: SequenceNumber::new(32_000),
             outstanding: span(32_000),
@@ -578,19 +611,19 @@ mod tests {
         };
         let at = Instant::from_micros;
         reno.lost(at(100), at(10), &losing, span(20_000));
-        assert_eq!(reno.threshold(), 16_000);
+        assert_eq!(reno.threshold(), span(16_000));
         reno.lost(at(150), at(20), &losing, span(20_000));
-        assert_eq!(reno.threshold(), 16_000);
+        assert_eq!(reno.threshold(), span(16_000));
         reno.lost(at(200), at(100), &losing, span(20_000));
-        assert_eq!(reno.threshold(), 8000);
+        assert_eq!(reno.threshold(), span(8000));
         for again in 3..9 {
             reno.lost(at(again * 100), at(again * 100 - 1), &losing, span(0));
         }
-        assert_eq!(reno.threshold(), 2000, "two segments at least");
+        assert_eq!(reno.threshold(), span(2000), "two segments at least");
         // The timer has taken it down already.
         reno.ran_out(span(5000), SequenceNumber::new(32_000), Again::First);
         reno.lost(at(2000), at(1999), &losing, span(0));
-        assert_eq!((reno.window(), reno.threshold()), (span(1000), 2500));
+        assert_eq!((reno.window(), reno.threshold()), (span(1000), span(2500)));
     }
 
     /// What limited transmit added is not of the flight that is halved, and a
@@ -602,18 +635,18 @@ mod tests {
             outstanding: span(12_000),
             flight: span(12_000),
         };
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 10_000;
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(10_000);
         reno.lost(
             Instant::from_micros(9),
             Instant::from_micros(1),
             &losing,
             span(8000),
         );
-        assert_eq!(reno.threshold(), 5000);
-        let mut reno = Reno::new(1000, SynWent::Once);
-        reno.window = 10_000;
+        assert_eq!(reno.threshold(), span(5000));
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        reno.window = span(10_000);
         reno.mended(span(6000));
-        assert_eq!((reno.window(), reno.threshold()), (span(3000), 3000));
+        assert_eq!((reno.window(), reno.threshold()), (span(3000), span(3000)));
     }
 }

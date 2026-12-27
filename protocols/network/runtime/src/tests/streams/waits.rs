@@ -127,7 +127,7 @@ fn a_word_said_often_is_one() {
             let mut connection = connection.ok().unwrap();
             peer.hears().await;
             let (mut writer, _) = connection.halves();
-            assert_eq!(writer.progress().await.unwrap().octets, 0);
+            assert_eq!(writer.progress().await.unwrap().octets.get(), 0);
             for _ in 0..3 * UP {
                 assert!(poll_once(pin!(writer.progress())).await.is_none());
             }
@@ -212,8 +212,8 @@ fn a_dropped_wait_of_a_half_loses_nothing() {
             let polled = poll_once(asking.as_mut()).await;
             assert!(polled.is_none());
         }
-        assert_eq!(writer.progress().await.unwrap().octets, 6);
-        assert_eq!(writer.progress().await.unwrap().octets, 6);
+        assert_eq!(writer.progress().await.unwrap().octets.get(), 6);
+        assert_eq!(writer.progress().await.unwrap().octets.get(), 6);
     });
 }
 
@@ -270,7 +270,7 @@ fn a_room_goes_with_something_in_it_and_before_the_end() {
         assert!(sent.is_fin() && sent.text == b"text");
         // The count is still to be asked for.
         peer.acknowledges(&sent);
-        assert_eq!(writer.progress().await.unwrap().octets, 4);
+        assert_eq!(writer.progress().await.unwrap().octets.get(), 4);
     });
 }
 
@@ -447,10 +447,10 @@ fn ends_at<'n, B: Brand + 'n>(right: NetworkClaim<B>, ends: Ends, at: At) {
                 match (at, last) {
                     // It ended before its service did, and was told.
                     (At::Ended, Said::Ended(end)) => {
-                        assert_eq!((end.ending, end.acknowledged), (expected, 7));
+                        assert_eq!((end.ending, end.acknowledged.get()), (expected, 7));
                     }
                     (_, Said::Ended(end)) if ends == Ends::Retired => {
-                        assert_eq!((end.ending, end.acknowledged), (expected, 7));
+                        assert_eq!((end.ending, end.acknowledged.get()), (expected, 7));
                     }
                     (_, Said::Gone) if ends == Ends::Dropped => {}
                     _ => panic!("{at:?}, {ends:?}"),

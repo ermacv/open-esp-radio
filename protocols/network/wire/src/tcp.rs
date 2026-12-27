@@ -18,6 +18,8 @@
 //! same clause tells applications not to use the mechanism (SHLD-13), as
 //! middleboxes and stacks disagree about it. The owner's word, 2026-12-22.
 
+use core::num::NonZeroU16;
+
 use oer_portable_values_bounded::Length;
 use oer_portable_values_wire::{Error, Reader, Writer, octet_code};
 
@@ -34,6 +36,8 @@ pub use window::{Window, WindowField, WindowScale};
 pub const HEADER_LEN: usize = 20;
 /// SOURCE: RFC 9293, 3.1: the Data Offset counts fifteen words at most.
 pub const MAX_HEADER_LEN: usize = 60;
+/// The octets of options in a header, their padding with them.
+pub type OptionsLength = Length<{ MAX_HEADER_LEN - HEADER_LEN }>;
 /// SOURCE: RFC 2018, 3: what 40 octets of options hold.
 pub const SACK_BLOCKS: usize = 4;
 
@@ -146,32 +150,67 @@ pub enum TcpError {
     Option,
 }
 
-/// The largest text a peer takes in one segment.
+/// The largest text of a segment, an octet at least.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct SegmentSize(u16);
+pub struct SegmentSize(NonZeroU16);
 
 impl SegmentSize {
     /// What a peer without the option takes over IPv4.
     /// SOURCE: RFC 9293, 3.7.1 (MUST-15).
-    pub const DEFAULT_IPV4: Self = Self(536);
+    pub const DEFAULT_IPV4: Self = Self::constant::<536>();
 
-    /// `octets` octets.
+    /// `octets` octets, or `None` for none: no text goes in such segments.
     #[must_use]
-    pub const fn new(octets: u16) -> Self {
-        Self(octets)
+    pub const fn new(octets: u16) -> Option<Self> {
+        match NonZeroU16::new(octets) {
+            Some(octets) => Some(Self(octets)),
+            None => None,
+        }
+    }
+
+    /// `OCTETS` octets.
+    #[must_use]
+    pub const fn constant<const OCTETS: u16>() -> Self {
+        const {
+            match Self::new(OCTETS) {
+                Some(size) => size,
+                None => panic!("a segment has an octet of text at least"),
+            }
+        }
+    }
+
+    /// `text`, or the nearest a segment can have.
+    #[must_use]
+    pub fn nearest(text: Span) -> Self {
+        let octets = u16::try_from(text.get()).unwrap_or(u16::MAX);
+        Self(NonZeroU16::new(octets).unwrap_or(NonZeroU16::MIN))
+    }
+
+    /// What is left of it beside `options`, an octet at least (RFC 9293, 3.7.1).
+    #[must_use]
+    pub fn beside(self, options: OptionsLength) -> Self {
+        Self::nearest(self.span().less(Span::of(options)))
     }
 
     /// The octets.
     #[must_use]
     pub const fn get(self) -> u16 {
-        self.0
+        self.0.get()
+    }
+
+    /// The numbers they take.
+    #[must_use]
+    pub const fn span(self) -> Span {
+        Span::of(Length::<{ u16::MAX as usize }>::clamped(
+            self.0.get() as usize
+        ))
     }
 }
 
 /// What a SYN says of its sender.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SynOptions {
-    /// The largest segment it takes.
+    /// The largest segment it takes. An option that says zero says nothing.
     pub segment: Option<SegmentSize>,
     /// It scales windows, its own by this (RFC 7323, 2.2).
     pub scale: Option<WindowScale>,
@@ -221,18 +260,22 @@ impl SackBlocks {
 
     /// The octets their option takes in a header, its padding with it.
     #[must_use]
-    pub const fn length(&self) -> u16 {
+    pub const fn length(&self) -> OptionsLength {
         Self::length_of(self.count)
     }
 
     /// The octets that the option of `count` blocks takes: who only makes room for them needs
     /// no blocks.
     #[must_use]
-    pub const fn length_of(count: Length<SACK_BLOCKS>) -> u16 {
-        // Forty octets of options at most.
-        match count.to_u8() {
-            0 => 0,
-            blocks => (blocks as u16).saturating_mul(8).saturating_add(4),
+    pub const fn length_of(count: Length<SACK_BLOCKS>) -> OptionsLength {
+        const {
+            if SACK_BLOCKS * 8 + 4 > MAX_HEADER_LEN - HEADER_LEN {
+                panic!("a header holds the blocks");
+            }
+        }
+        match count.get() {
+            0 => Length::ZERO,
+            blocks => Length::clamped(blocks.saturating_mul(8).saturating_add(4)),
         }
     }
 
@@ -297,7 +340,7 @@ pub struct Header {
 impl Header {
     /// How long the header is, its options and their padding with it.
     #[must_use]
-    pub fn length(&self) -> usize {
+    pub fn length(&self) -> Length<MAX_HEADER_LEN> {
         let options = match &self.control {
             Control::Synchronize(options) => {
                 let mut words = 0;
@@ -313,9 +356,10 @@ impl Header {
                 words
             }
             Control::Reset => 0,
-            Control::Stream { sacks, .. } => usize::from(sacks.length()),
+            Control::Stream { sacks, .. } => sacks.length().get(),
         };
-        HEADER_LEN.saturating_add(options)
+        // Three words of a SYN's, or what the blocks take, which is shown to fit.
+        Length::clamped(HEADER_LEN.saturating_add(options))
     }
 
     /// Write the header with its checksum zero: [`fill_checksum`] comes when
@@ -325,7 +369,7 @@ impl Header {
     /// # Errors
     /// [`Error::Truncated`]: `writer` has not [`Self::length`] octets left.
     pub fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error> {
-        let length = self.length();
+        let length = self.length().get();
         if writer.remaining() < length {
             return Err(Error::Truncated {
                 required: length,
@@ -528,7 +572,7 @@ impl Options {
             (OptionKind::MAXIMUM_SEGMENT_SIZE, [high, low]) => {
                 let octets = MssValue::from_bytes([*high, *low]).octets();
                 self.syn = SynOptions {
-                    segment: Some(SegmentSize::new(octets)),
+                    segment: SegmentSize::new(octets),
                     ..self.syn
                 };
             }

@@ -6,7 +6,9 @@ use embassy_futures::select::{Either, select};
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Duration;
-use oer_protocols_network_core::{Block, BlockTooShort, Delivery, End, ReceivedText, Remote};
+use oer_protocols_network_core::{
+    Block, BlockTooShort, Delivery, End, ReceivedText, Remote, StreamLength,
+};
 
 use super::lanes::{ANSWERS, Answer, Asked, Down, Grant, Heard, Life, Side, Speaks, Up, Voice};
 use super::seat::{NotOpened, ServiceGone};
@@ -148,7 +150,7 @@ pub struct Over;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Acknowledged {
     /// Octets: certain, whatever comes.
-    pub octets: u64,
+    pub octets: StreamLength,
     /// Whether the rest fares as it should (RFC 9293, 3.8.3, SHLD-9).
     pub delivery: Delivery,
 }

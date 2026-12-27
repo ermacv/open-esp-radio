@@ -15,8 +15,8 @@
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::tcp::{
-    Control, Header, SackBlock, SackBlocks, Segment, SegmentSize, SequenceNumber, Span, SynOptions,
-    Then, Way, Window, WindowField, WindowScale,
+    Control, Header, OptionsLength, SackBlock, SackBlocks, Segment, SegmentSize, SequenceNumber,
+    Span, SynOptions, Then, Way, Window, WindowField, WindowScale,
 };
 
 use heapless::deque::DequeView;
@@ -30,7 +30,8 @@ use crate::tcp::sending::{
     Acknowledgement, Closed, Fin, Finds, Piece, R1, Reach, Repeat, Rest, Said, Sending, Settled,
 };
 use crate::tcp::{
-    BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore, span,
+    BadChecksum, ConnectionOptions, Dropped, Ending, Entered, Pair, ReceiveStore, SendStore,
+    StreamLength, span,
 };
 
 /// SOURCE: RFC 9293, 3.8.3 (MUST-23): a SYN is repeated for three minutes at
@@ -40,7 +41,7 @@ const OPENING: Duration = Duration::from_secs(180);
 const CHALLENGE: Duration = Duration::from_millis(500);
 /// The least segment a peer may ask for: less would be headers alone. Linux
 /// 6.12 has the same (`TCP_MIN_SND_MSS`).
-const LEAST_SEGMENT: u16 = 48;
+const LEAST_SEGMENT: SegmentSize = SegmentSize::constant::<48>();
 
 /// A connection's state, beside its two stores.
 #[derive(Debug, Eq, PartialEq)]
@@ -208,7 +209,7 @@ pub(crate) struct Arrival<'a> {
     /// The sum of the pseudo header and the segment's header.
     pub(crate) sum: Checksum,
     /// The largest text we take in a segment.
-    pub(crate) segment_size: u16,
+    pub(crate) segment_size: SegmentSize,
     pub(crate) delayed_ack: Duration,
 }
 
@@ -292,7 +293,7 @@ pub(crate) struct Stores<'t, 'm, B, const SIZE: usize> {
     pub(crate) send: SendStore<'t, 'm, B, SIZE>,
     pub(crate) receive: ReceiveStore<'t, 'm, B, SIZE>,
     /// Octets the peer acknowledged, since the open.
-    pub(crate) acknowledged: u64,
+    pub(crate) acknowledged: StreamLength,
 }
 
 impl<'t, 'm, B, const SIZE: usize> Stores<'t, 'm, B, SIZE> {
@@ -305,7 +306,7 @@ impl<'t, 'm, B, const SIZE: usize> Stores<'t, 'm, B, SIZE> {
         Self {
             send: SendStore::new(given, flight),
             receive: ReceiveStore::new(cells),
-            acknowledged: 0,
+            acknowledged: StreamLength::ZERO,
         }
     }
 }
@@ -365,7 +366,7 @@ impl State {
         &self,
         cut: Cut,
         pair: &Pair,
-        segment_size: u16,
+        segment_size: SegmentSize,
         stores: &Stores<'_, '_, B, SIZE>,
     ) -> Header {
         let ports = pair.ports();
@@ -464,7 +465,7 @@ impl State {
         now: Instant,
         stores: &mut Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
-        segment_size: u16,
+        segment_size: SegmentSize,
         free: usize,
     ) -> Result<(), Ending> {
         match self {
@@ -519,8 +520,12 @@ impl State {
                     // it: a forged message costs nothing.
                     Trouble::Refused | Trouble::Lost => sending.denied(),
                     Trouble::Narrow(size) => {
-                        let size = size.get().max(LEAST_SEGMENT);
-                        sending.told_narrow(size, octets, &mut open.finds, flight);
+                        sending.told_narrow(
+                            size.max(LEAST_SEGMENT),
+                            octets,
+                            &mut open.finds,
+                            flight,
+                        );
                     }
                 }
                 sending.settle(
@@ -656,7 +661,7 @@ impl Opening {
         }
     }
 
-    pub(crate) fn header(&self, pair: &Pair, segment_size: u16) -> Header {
+    pub(crate) fn header(&self, pair: &Pair, segment_size: SegmentSize) -> Header {
         let (acknowledgement, scales, sack) = match self.heard {
             Heard::Nothing => (None, true, true),
             Heard::Syn(syn) => (
@@ -678,7 +683,7 @@ impl Opening {
             // is left for a change of its own: both halves and the IP
             // header take part in it.
             control: Control::Synchronize(SynOptions {
-                segment: Some(SegmentSize::new(segment_size)),
+                segment: Some(segment_size),
                 scale: scales.then_some(self.room.scale),
                 sack,
             }),
@@ -828,12 +833,13 @@ impl Opening {
                 SynWent::Repeated
             }
         };
-        // MUST-15 and MUST-16; none is said as zero too.
-        let segment = match syn.options.segment {
-            Some(size) if size.get() != 0 => size.get().max(LEAST_SEGMENT),
-            _ => SegmentSize::DEFAULT_IPV4.get(),
-        }
-        .min(arrival.segment_size);
+        // MUST-15 and MUST-16.
+        let segment = syn
+            .options
+            .segment
+            .unwrap_or(SegmentSize::DEFAULT_IPV4)
+            .max(LEAST_SEGMENT)
+            .min(arrival.segment_size);
         // RFC 7323, 2.3: both or neither.
         let (scale, peer_scale) = match syn.options.scale {
             Some(peer) => (self.room.scale, peer),
@@ -961,10 +967,10 @@ impl Open {
     pub(crate) fn beside<B, const SIZE: usize>(
         &self,
         store: &ReceiveStore<'_, '_, B, SIZE>,
-    ) -> u16 {
+    ) -> OptionsLength {
         match self.finds {
             Finds::Selective(_) => SackBlocks::length_of(store.held()),
-            Finds::Copies(_) => 0,
+            Finds::Copies(_) => OptionsLength::ZERO,
         }
     }
 
@@ -1009,7 +1015,7 @@ impl Open {
         now: Instant,
         store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
-        beside: u16,
+        beside: OptionsLength,
     ) {
         let closed = match self.theirs {
             Theirs::Open | Theirs::Ending(_) => Closed::First,
@@ -1029,7 +1035,7 @@ impl Open {
         now: Instant,
         store: &SendStore<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
-        beside: u16,
+        beside: OptionsLength,
     ) {
         if let Ours::Sending(sending) = &mut self.ours {
             sending.settle(now, &self.finds, store.stream(), options.coalesce, beside);
@@ -1041,16 +1047,16 @@ impl Open {
     pub(crate) fn widen<B, const SIZE: usize>(
         &mut self,
         stores: &mut Stores<'_, '_, B, SIZE>,
-        segment_size: u16,
+        segment_size: SegmentSize,
         free: usize,
     ) {
         if self.theirs == Theirs::Finished {
             return;
         }
         let room = stores.receive.room(free);
-        let half = stores.receive.largest().octets() >> 1;
-        let worth = half.min(usize::from(segment_size));
-        if room.less(stores.receive.window()).octets() >= worth.max(1) {
+        let half = stores.receive.largest().half();
+        let worth = half.min(segment_size.span());
+        if room.less(stores.receive.window()) >= worth.max(Span::ONE) {
             stores.receive.open(room);
             self.owed = Owed::ONCE;
         }
@@ -1237,9 +1243,7 @@ impl Open {
         };
         let done = sending.acknowledged(&heard, end, &mut self.finds, flight);
         stores.send.frees(pool);
-        stores.acknowledged = stores
-            .acknowledged
-            .saturating_add(u64::from(done.text.get()));
+        stores.acknowledged = stores.acknowledged.saturating_and(done.text);
         if done.rest == Rest::Nothing {
             return match (self.theirs, sending.fin()) {
                 (Theirs::Finished, Fin::Asked(Closed::Answering)) => {
@@ -1296,8 +1300,9 @@ impl Open {
         if arrival.segment.text.is_empty() {
             return;
         }
-        let waiting = span(self.told, store.next()).octets();
-        let two = usize::from(arrival.segment_size).saturating_mul(2);
+        let waiting = span(self.told, store.next());
+        let segment = arrival.segment_size.span();
+        let two = segment.saturating_and(segment);
         self.owed = match (entered, self.owed) {
             (Entered::Next(_), owed) if before == Before::Whole && waiting < two => match owed {
                 Owed::Nothing => Owed::By(arrival.now.saturating_add(arrival.delayed_ack)),
