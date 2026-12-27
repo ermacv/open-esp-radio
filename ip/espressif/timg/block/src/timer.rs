@@ -13,6 +13,7 @@
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::bits::U16;
+use oer_portable_values_counter::Hertz;
 
 use crate::registers::{
     InterruptEnable, Timer0, Timer1, int_ena_timers::T0IntEna, t0config, t1config,
@@ -42,6 +43,29 @@ impl Divider {
             }),
             _ => None,
         }
+    }
+}
+
+/// A divider that makes one count of a timer a microsecond.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Microseconds(Divider);
+
+impl Microseconds {
+    /// Of a timer that `clock` drives; none where a microsecond is no whole number of its cycles, or
+    /// no divider.
+    pub const fn of(clock: Hertz) -> Option<Self> {
+        const MEGAHERTZ: u32 = 1_000_000;
+        if !clock.get().is_multiple_of(MEGAHERTZ) {
+            return None;
+        }
+        match Divider::new(clock.get() / MEGAHERTZ) {
+            Some(divider) => Some(Self(divider)),
+            None => None,
+        }
+    }
+
+    pub(crate) const fn divider(self) -> Divider {
+        self.0
     }
 }
 

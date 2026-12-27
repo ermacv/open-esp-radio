@@ -36,7 +36,7 @@ controller; the image reaches them only as the hart's `PendLines` (hart
 handle of a line fixed at build (`LinePend`) and nothing else: no clear,
 no index made at run time, no access to the part. Ordinary blocks are `peripherals::<block>`:
 `aes`, `analog_bus`, `cache_counters`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
-`system_timer`, `timg0_alarm`, `timg1_alarm`, `usb_serial_jtag` and `watchdog`. `system`
+`system_timer`, `timer_group`, `usb_serial_jtag` and `watchdog`. `system`
 holds what lies below every block: the reset root (`root`), ownership
 (`owner`), the harts (`cores`), the platform port (`platform`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
@@ -140,24 +140,13 @@ The watchdog owners retain both timer groups' clock/reset words. Runtime
 startup selects XTAL and enables TIMG0 T0 through a private watchdog operation
 that changes only `T0_SRC_SEL/T0_CLK_EN`; it preserves group reset, APB, T1 and
 watchdog clocks. MWDT0 keeps that authority inside `StoppedMainWatchdog`.
-`Hardware::timg0_alarm` adopts two disjoint owners without writes:
-`Timg0AlarmProgram`, the alarm, off, has T0's configuration, alarm and load words and
-the group's enable word; `Timg0AlarmInterrupt` observes RAW/ST and strobes T0's CLR, and
-stays with the handler. Both lack
-group-reset access. The words are the unit's divisions (`ip/espressif/timg`),
-and so are the states of T0's configuration word and the two values of the enable
-word; the divider, one count a microsecond of the crystal, is the HAL's.
-
-`Timg0AlarmProgram::on` gives the alarm on, `AlarmOn`: the timer stopped, an old event
-cleared, T0's lane enabled and no other, once. It is armed (`arm_after`), moved
-(`alarm_at`: to an absolute target on the running counter, without a stop, a reload or a
-divider reset) and disarmed by the timer's own words. Its end masks, stops and clears.
-The enable lets nobody in: who switches the alarm on opens the handler's line behind it
-and closes it before its end.
-
-`Hardware::timg1_alarm` is the same for TIMG1 T0; no product timer uses it, and T1 has
-no owner. Runtime startup also selects XTAL for TIMG1 T0 and opens its clock in group
-one's clock word, after the group's reset pulse, and closes T1's.
+The alarms are the timer group's own operations (`ip/espressif/timg`: `Alarm`, off, `AlarmOn`,
+its guard, and `AlarmInterrupt`, the handler's part). `peripherals::timer_group` holds what the chip
+says of them: the two instances, and the crystal that drives each group's timer 0, whose cycles in a
+microsecond are the divider. `Hardware::timg0_alarm` and `timg1_alarm` adopt the parts without a
+write; neither reaches its group's reset. Group zero's alarm is a level task's timer, group one's the
+profiler's, and a T1 has no owner. Runtime startup also selects XTAL for TIMG1 T0 and opens its clock
+in group one's clock word, after the group's reset pulse, and closes T1's.
 
 `Hardware::cache_counters` owns the L1 cache's access counters of
 instruction buses 0 and 1 and data buses 0 and 1 (the enable/clear word,
@@ -170,26 +159,6 @@ bits, then enables the selection in one write that sets no clear lane;
 `snapshot` reads every count, then the overflow bits; `geometry`
 decodes the one-hot size words and adds the fixed L1 ways. The L2 counters'
 enables are debug-only in the vendor header and stay unclaimed.
-
-`arm_after` takes a
-positive relative microsecond interval within generated counter geometry.
-It stops and masks T0, reloads zero, starts an increasing XTAL/divider40 one-shot
-and unmasks delivery. It does not acknowledge an existing cause. `disarm`
-only stops and masks; RAW remains for the handler's IRQ owner to observe and
-acknowledge separately. The IRQ owner's `acknowledge` samples RAW/ST and
-strobes only T0 CLR, leaving sibling causes, programming and ENA unchanged.
-Zero and out-of-range input return `InvalidDelay` before MMIO. Separate
-comparator observations at stopped count10000 cover equal/below targets;
-zero-delay arming remains outside this API.
-
-SOURCE for stop/load-zero/T0LOAD-strobe/start: ESP-IDF 4d80c1b2,
-`components/esp_hal_timg/esp32s31/include/hal/timer_ll.h:236-239` (counter),
-`:293-297` (reload value), `:319-322` (software reload).
-SOURCE: `HW23_S31_TIMG0_RELOAD_20261027`,
-`HW23_S31_TIMG0_COMPARATOR_20261027` and `HW7_S31_TIMG0_20261026` in
-`ip/espressif/timg/facts/sources.toml`: LOAD strobes reset both counter halves; rearm retains
-pending. These facts do not establish exact comparator or IRQ latency.
-No image binds the alarm's interrupt today.
 
 ## Platform clocks
 

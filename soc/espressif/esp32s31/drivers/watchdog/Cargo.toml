@@ -17,6 +17,7 @@ oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../../../portable/values/counter" }
 
 [dev-dependencies]
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block", features = ["test-support"] }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }

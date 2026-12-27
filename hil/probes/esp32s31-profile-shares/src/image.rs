@@ -19,8 +19,8 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
-use oer_soc_espressif_esp32s31_hal::peripherals::timg0_alarm::{
-    Timg0AlarmInterrupt, Timg0AlarmParts,
+use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
+    AlarmInterrupt, AlarmParts, Group0,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::ConsoleInterrupt;
 use oer_soc_espressif_family_interrupt_table::Leaves;
@@ -34,7 +34,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::image::on_usb, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
-    spin: SpinToken = Timg0AlarmInterrupt => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
+    spin: SpinToken = AlarmInterrupt<Group0> => crate::spins::interrupt, line 43, context spins, hart 0, Hardware;
     sample: SampleToken = SamplePart => SamplerPart::enter, line 44, context sampler, hart 0, Hardware;
     wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
 }
@@ -91,13 +91,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    let Timg0AlarmParts {
-        mut program,
+    let AlarmParts {
+        mut alarm,
         interrupt,
     } = chip.timg0_alarm;
     let mut spin = hart.router().bind(spin, interrupt);
     let on_hart = hart.on_hart();
-    let alarm = program.on();
+    let alarm = alarm.on();
     let _spins = spin.open(&on_hart);
     let (writer, rights) = chip.rights.next();
     let (right, _rights) = rights.next();

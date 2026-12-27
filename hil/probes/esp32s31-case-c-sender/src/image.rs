@@ -39,7 +39,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         efuse::{FactoryIdentity, Interface},
         system_timer::SystimerAlarm1,
-        timg0_alarm::Timg0AlarmInterrupt,
+        timer_group::{AlarmInterrupt, Group0},
     },
     radio::ieee80211::{client::OpenMac, registers::WifiRxDmaRegisters},
 };
@@ -106,7 +106,7 @@ pub type RadioPend = oer_soc_espressif_family_interrupt_table::Pend<
 >;
 /// TIMG0 T0's interrupt part with the radio level's pend its handler raises.
 pub type RadioAlarmPart =
-    oer_soc_espressif_family_interrupt_table::WithPend<Timg0AlarmInterrupt, RadioPend>;
+    oer_soc_espressif_family_interrupt_table::WithPend<AlarmInterrupt<Group0>, RadioPend>;
 /// The radio level's notify: a pend of its line, by the owner's task.
 pub type RadioNotify = LevelNotify<
     Esp32s31,
@@ -157,7 +157,7 @@ pub fn radio_alarm(
     alarm: &mut RadioAlarmPart,
     here: oer_soc_espressif_family_interrupt_table::Here<'_, RadioAlarm>,
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
-    if alarm.part.acknowledge().pending {
+    if alarm.part.acknowledge().came() {
         alarm.pend.from_handler(&here);
     }
     oer_soc_espressif_family_interrupt_table::Leaves::Over
@@ -217,7 +217,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: RadioPend::of_task(&radio_bound, pend_lines.line::<17>()),
         },
     );
-    let alarm = RadioAlarmProgram::new(chip.timg0_alarm.program, alarm_line);
+    let alarm = RadioAlarmProgram::new(chip.timg0_alarm.alarm, alarm_line);
     let pend = RadioPend::of_task(&radio_bound, pend_lines.line::<17>());
     let asked = RadioNotify::new(RadioPend::of_task(&radio_bound, pend_lines.line::<17>()));
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);

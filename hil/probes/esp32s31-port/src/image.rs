@@ -35,7 +35,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         efuse::{FactoryIdentity, Interface},
         system_timer::SystimerAlarm1,
-        timg0_alarm::Timg0AlarmInterrupt,
+        timer_group::{AlarmInterrupt, Group0},
         usb_serial_jtag::ConsoleInterrupt,
     },
     radio::phy::power_words::ModemBus,
@@ -69,7 +69,7 @@ type RadioLinePend = LinePend<'static, 0, 17>;
 /// A pend of the radio level by its timer's handler, or by a task below it.
 type RadioPend = Pend<RadioTask, RadioAlarm, WakeToken, RadioLinePend, 0>;
 /// The timer's interrupt with the pend that it raises.
-pub(crate) type RadioAlarmPart = WithPend<Timg0AlarmInterrupt, RadioPend>;
+pub(crate) type RadioAlarmPart = WithPend<AlarmInterrupt<Group0>, RadioPend>;
 /// The radio level's notify, by a task of the application's.
 pub(crate) type RadioNotify =
     LevelNotify<Esp32s31, RadioTask, RadioAlarm, WakeToken, RadioLinePend>;
@@ -81,7 +81,7 @@ pub(crate) type WifiPart =
 
 /// The timer's handler: its alarm acknowledged, the radio's task pended.
 pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarm>) -> Leaves {
-    if alarm.part.acknowledge().pending {
+    if alarm.part.acknowledge().came() {
         alarm.pend.from_handler(&here);
     }
     Leaves::Over
@@ -420,7 +420,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: pend(),
         },
     );
-    let alarm = Timg0LevelAlarm::new(chip.timg0_alarm.program, alarm_line);
+    let alarm = Timg0LevelAlarm::new(chip.timg0_alarm.alarm, alarm_line);
 
     let (
         mut session,

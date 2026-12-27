@@ -30,7 +30,7 @@ const PROFILE: Profile = Profile::new(
         Some(rate) => rate,
         None => panic!("the crystal runs"),
     },
-    U32::constant::<1024>(),
+    CountedCycles(U32::constant::<1024>()),
     Hertz::constant::<600_000>(),
     match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
         Ok(wait) => wait,
@@ -334,14 +334,14 @@ fn the_highest_rate_is_one() {
 
 #[test]
 fn the_profile_s_timeout_is_its_cycles_shifted_by_ten() {
-    assert_eq!(PROFILE.cycles().get(), 1024);
-    assert_eq!(PROFILE.timeout().get(), 1024 << 10);
+    assert_eq!(PROFILE.cycles().0.get(), 1024);
+    assert_eq!(PROFILE.timeout().0.get(), 1024 << 10);
     let most = Profile::new(
         PROFILE.crystal,
-        U32::constant::<{ (1 << 15) - 1 }>(),
+        CountedCycles(U32::constant::<{ (1 << 15) - 1 }>()),
         PROFILE.highest,
         PROFILE.end_periodic,
         PROFILE.count,
     );
-    assert_eq!(most.timeout().get(), ((1 << 15) - 1) << 10);
+    assert_eq!(most.timeout().0.get(), ((1 << 15) - 1) << 10);
 }

@@ -547,7 +547,7 @@ pub const fn is_in_time_unread(payload: usize, zeroed: usize) -> bool {
 /// "generates from a ~600kHz clock signal with a divider of 4").
 pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
     XTAL,
-    U32::constant::<1024>(),
+    slow::CountedCycles(U32::constant::<1024>()),
     Hertz::constant::<600_000>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
@@ -567,7 +567,7 @@ const _: () = {
     /// The crystal, whose cycles the count is of.
     enum Crystal {}
     let timeout =
-        CounterRate::<Crystal>::new(XTAL).time_up(Ticks::new(SLOW_CLOCK.timeout().get()).wide());
+        CounterRate::<Crystal>::new(XTAL).time_up(Ticks::new(SLOW_CLOCK.timeout().0.get()).wide());
     if !timeout.is_shorter_than(SLOW_CLOCK.count_wait().bound()) {
         panic!("the count's bound lies past the counter's own timeout");
     }

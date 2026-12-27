@@ -43,6 +43,7 @@ use oer_portable_machine_riscv::clic::HartLevel;
 use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::Target;
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
 /// The time between two ticks, within what a sampler runs at.
@@ -75,14 +76,19 @@ impl Period {
     pub const fn duration(self) -> Duration {
         self.0
     }
+
+    /// Where a session's first tick lies on the timer's counter.
+    const fn first(self) -> Target {
+        Target::after_start(self.0)
+    }
 }
 
 /// The timer the sessions run on, the handler's.
 pub trait Alarm {
     /// Start the counter from zero with its first alarm at `target`.
-    fn start(&mut self, target: Duration);
+    fn start(&mut self, target: Target);
     /// Move the alarm to `target` on the running counter.
-    fn alarm_at(&mut self, target: Duration);
+    fn move_to(&mut self, target: Target);
     /// Stop the counter. An event that came stands.
     fn stop(&mut self);
     /// Clear the event that entered the handler.
@@ -208,7 +214,7 @@ struct Asked {
 struct Session {
     asked: Asked,
     /// The running tick's target.
-    due: Duration,
+    due: Target,
     ticks: u32,
     missed: u32,
 }
@@ -256,7 +262,7 @@ impl<const N: usize> Queues<N> {
         let (stops, stopped) = self.stops.split();
         let (ends, ended) = self.ended.split();
         let (sent, samples) = self.samples.split();
-        alarm.start(Period::LEAST);
+        alarm.start(Target::after_start(Period::LEAST));
         (
             Task {
                 sessions,
@@ -348,7 +354,7 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
                 };
             };
             self.alarm.acknowledge();
-            self.alarm.start(asked.period.duration());
+            self.alarm.start(asked.period.first());
             self.running = Running::Session(Session::new(asked));
             return Entered {
                 leaves: Leaves::Over,
@@ -364,7 +370,7 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
         let end = match TickNumber::new(session.ticks) {
             Ok(tick) if !asked => {
                 self.alarm.acknowledge();
-                self.alarm.alarm_at(session.tick(tick, at, &self.samples));
+                self.alarm.move_to(session.tick(tick, at, &self.samples));
                 return Entered {
                     leaves: Leaves::Over,
                     // The task cannot run beside its handler, so each count is met once.
@@ -394,7 +400,7 @@ impl<A: Alarm, const N: usize> Handler<'_, A, N> {
 impl Session {
     const fn new(asked: Asked) -> Self {
         Self {
-            due: asked.period.duration(),
+            due: asked.period.first(),
             asked,
             ticks: 0,
             missed: 0,
@@ -415,12 +421,12 @@ impl Session {
         tick: TickNumber,
         at: Interrupted,
         samples: &AffineSpscSender<'_, Sample, N>,
-    ) -> Duration {
+    ) -> Target {
         self.ticks = self.ticks.saturating_add(1);
         if samples.try_send(Sample::new(tick, at)).is_err() {
             self.missed = self.missed.saturating_add(1);
         }
-        self.due = self.due.saturating_add(self.asked.period.duration());
+        self.due = self.due.later(self.asked.period.duration());
         self.due
     }
 }
@@ -554,14 +560,13 @@ mod chip {
     use core::mem::MaybeUninit;
 
     use super::{
-        Alarm, Entered, Handler, Interrupted, Period, Queues, Sampler, TICK_BITS, Task, Tells, Way,
+        Alarm, Entered, Handler, Interrupted, Period, Queues, Sampler, TICK_BITS, Target, Task,
+        Tells, Way,
     };
     use crate::{Esp32s31, secondary::Hart1Counter};
     use oer_portable_machine_riscv::OnHart;
-    use oer_portable_time_values::Duration;
-    use oer_soc_espressif_esp32s31_hal::peripherals::{
-        timg0_alarm::{AlarmDelay, AlarmOn, MAX_DELAY_MICROS},
-        timg1_alarm::{TimerPlacement, Timg1AlarmInterrupt, Timg1AlarmParts, Timg1AlarmProgram},
+    use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
+        self, AlarmInterrupt, AlarmOn, AlarmParts, Group1,
     };
     use oer_soc_espressif_family_interrupt_table::{
         Entry, InterruptSource, Leaves, Line, LineByte, Open, SourceNumber,
@@ -573,23 +578,23 @@ mod chip {
     const _: () = {
         let ticks = 1_u64 << TICK_BITS;
         match Period::MOST.as_micros().checked_mul(ticks.wrapping_add(1)) {
-            Some(last) if last <= MAX_DELAY_MICROS => {}
+            Some(last) if last <= Target::LONGEST.as_micros() => {}
             _ => panic!("a session's last tick lies within the timer's range"),
         }
     };
 
     /// TIMG1 T0, on.
     pub struct Timer {
-        alarm: AlarmOn<'static, TimerPlacement>,
+        alarm: AlarmOn<'static, Group1>,
     }
 
     impl Alarm for Timer {
-        fn start(&mut self, target: Duration) {
-            self.alarm.arm_after(AlarmDelay::clamped(target));
+        fn start(&mut self, target: Target) {
+            self.alarm.start(target);
         }
 
-        fn alarm_at(&mut self, target: Duration) {
-            self.alarm.alarm_at(AlarmDelay::clamped(target));
+        fn move_to(&mut self, target: Target) {
+            self.alarm.move_to(target);
         }
 
         fn stop(&mut self) {
@@ -655,7 +660,7 @@ mod chip {
     pub struct Memory<const N: usize> {
         queues: Queues<N>,
         /// The timer, off.
-        program: MaybeUninit<Timg1AlarmProgram>,
+        timer: MaybeUninit<timer_group::Alarm<Group1>>,
         ticks: MaybeUninit<Ticks<N>>,
     }
 
@@ -663,7 +668,7 @@ mod chip {
         pub const fn new() -> Self {
             Self {
                 queues: Queues::new(),
-                program: MaybeUninit::uninit(),
+                timer: MaybeUninit::uninit(),
                 ticks: MaybeUninit::uninit(),
             }
         }
@@ -672,17 +677,17 @@ mod chip {
         /// sampler at rest, and the part of its handler's entry.
         pub fn split(
             &'static mut self,
-            parts: Timg1AlarmParts,
+            parts: AlarmParts<Group1>,
             harts: Harts,
             signal: &'static Signal,
         ) -> (Rest<N>, SamplerPart<N>) {
             let Self {
                 queues,
-                program,
+                timer,
                 ticks,
             } = self;
             let (task, handler) = queues.split(Timer {
-                alarm: program.write(parts.program).on(),
+                alarm: timer.write(parts.alarm).on(),
             });
             let ticks = ticks.write(Ticks {
                 handler,
@@ -725,12 +730,12 @@ mod chip {
 
     /// The part of the sampler's entry: its timer's event, and the handler where it lies.
     pub struct SamplerPart<const N: usize> {
-        event: Timg1AlarmInterrupt,
+        event: AlarmInterrupt<Group1>,
         ticks: &'static mut Ticks<N>,
     }
 
     impl<const N: usize> InterruptSource for SamplerPart<N> {
-        const SOURCE: SourceNumber = Timg1AlarmInterrupt::SOURCE;
+        const SOURCE: SourceNumber = AlarmInterrupt::<Group1>::SOURCE;
     }
 
     impl<const N: usize> SamplerPart<N> {
@@ -749,7 +754,7 @@ mod chip {
             let caller = oer_soc_espressif_family_platform_runtime::stacks::interrupted_ra();
             #[cfg(not(oer_profile))]
             let caller = None;
-            if !self.event.observe().pending {
+            if !self.event.observe().came() {
                 return Leaves::Over;
             }
             let Ticks {
