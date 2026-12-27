@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::vec::Vec;
 
 use core::convert::Infallible;
 use core::mem::MaybeUninit;
@@ -90,17 +91,19 @@ use crate::stand::{
     Told, Types, UNITS, WINDOW, configuration, leaked, ms, plays, port_on, profile, resources,
 };
 
-const CLIENTS: usize = 2;
+pub const CLIENTS: usize = 2;
 /// The station's access point, the clients and the group.
 const PEERS: usize = CLIENTS + 2;
-const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
+pub const ACCESS_POINT: [u8; 6] = [2, 0, 0, 0, 0, 0x99];
+/// Our own network's name.
+pub const OWN_SSID: &[u8] = b"ours";
 /// Our own network's channel without a station's link.
 pub const OWN_ON: u8 = 11;
 
-type On = BssChannel<ModelCaps>;
+pub type On = BssChannel<ModelCaps>;
 type Port<'id> =
     ModelPort<'id, StationAccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>;
-type Tickets<'b, 'c, 'q> = LaneTickets<'b, 'c, 'q, CLIENTS>;
+pub type Tickets<'b, 'c, 'q> = LaneTickets<'b, 'c, 'q, CLIENTS>;
 type Engine<'e, 'id, 's, 'b, 'c, 'q> = EngineOfBoth<
     'e,
     'id,
@@ -134,7 +137,7 @@ type StationPart<'e, 'id> = Part<
     WINDOW,
 >;
 
-struct Lanes<'b, 'c, 'q>(core::marker::PhantomData<Tickets<'b, 'c, 'q>>);
+pub struct Lanes<'b, 'c, 'q>(core::marker::PhantomData<Tickets<'b, 'c, 'q>>);
 
 impl<'b, 'c, 'q> AccessPointTypes for Lanes<'b, 'c, 'q> {
     type Tickets = Tickets<'b, 'c, 'q>;
@@ -178,7 +181,7 @@ const fn numbered(number: u8) -> Channel {
 }
 
 /// The station's two, and the one of our own network.
-const fn channels() -> [On; 3] {
+pub const fn channels() -> [On; 3] {
     let domain = &oer_protocols_radio_regulatory::TEST_DOMAIN;
     let channels = [numbered(1), numbered(NETWORK_ON), numbered(OWN_ON)];
     match BssChannel::all(domain, &ADVERTISEMENT, channels) {
@@ -189,7 +192,7 @@ const fn channels() -> [On; 3] {
 
 static COUNTRY: BssCountry = BssChannel::country(&channels());
 
-fn access_point_configuration() -> ApConfig<ModelCaps> {
+pub fn access_point_configuration() -> ApConfig<ModelCaps> {
     ApConfig {
         address: IndividualAddress::new(Eui48::new(ACCESS_POINT)).unwrap(),
         advertisement: ADVERTISEMENT,
@@ -247,8 +250,52 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, 
     }
 }
 
-fn home<T>(place: &mut Option<T>, permission: T) {
+pub fn home<T>(place: &mut Option<T>, permission: T) {
     assert!(place.replace(permission).is_none(), "it ends once");
+}
+
+/// What the application was told of its own network, whose permissions go home to `start` and `stop`.
+pub fn own_told<'id>(
+    told: AccessPointTold<'id, CLIENTS>,
+    now: Instant,
+    start: &mut Option<Permission<'id, kind::Start>>,
+    stop: &mut Option<Permission<'id, kind::Stop>>,
+) -> Own {
+    match told {
+        AccessPointTold::Started(permission, end) => {
+            home(start, permission);
+            match end {
+                Started::Serves(on) => Own::Serves(on.number()),
+                Started::GivenUp(why) => Own::GivenUp(why),
+                Started::Replaced => Own::Replaced,
+            }
+        }
+        AccessPointTold::Stopped(permission) => {
+            home(stop, permission);
+            Own::Stopped
+        }
+        AccessPointTold::Serves(on) => Own::ServesAgain(on.number()),
+        AccessPointTold::Interrupted { again, .. } => Own::Interrupted {
+            after: again.saturating_duration_since(now),
+        },
+        AccessPointTold::GivesWay => Own::GivesWay,
+        AccessPointTold::Down { .. } => Own::Down,
+        AccessPointTold::Joined { address, .. } => Own::Joined(address.get().octets()[5]),
+        AccessPointTold::Left { address, .. } => Own::Left(address.get().octets()[5]),
+    }
+}
+
+/// The same of a command that was not taken.
+pub fn own_refused<'id>(
+    AccessPointRefused { ask, why }: AccessPointRefused<'id>,
+    start: &mut Option<Permission<'id, kind::Start>>,
+    stop: &mut Option<Permission<'id, kind::Stop>>,
+) -> Own {
+    match ask {
+        AccessPointAsk::Start(permission) => home(start, permission),
+        AccessPointAsk::Stop(permission) => home(stop, permission),
+    }
+    Own::Refused(why)
 }
 
 impl<'r, 'id, 's, 'b, 'c, 'q, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, T, Infallible>
@@ -281,12 +328,9 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, T, Inf
                 }
                 self.log.tells(Told::Refused(why));
             }
-            Of::AccessPoint(AccessPointRefused { ask, why }) => {
-                match ask {
-                    AccessPointAsk::Start(permission) => home(&mut self.start, permission),
-                    AccessPointAsk::Stop(permission) => home(&mut self.stop, permission),
-                }
-                self.log.tells(Told::Own(Own::Refused(why)));
+            Of::AccessPoint(refused) => {
+                let told = own_refused(refused, &mut self.start, &mut self.stop);
+                self.log.tells(Told::Own(told));
             }
         }
     }
@@ -317,29 +361,9 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, T, Inf
                 after: after(again),
             },
             Of::Station(StationTold::Down { .. }) => Told::Down,
-            Of::AccessPoint(told) => Told::Own(match told {
-                AccessPointTold::Started(permission, end) => {
-                    home(&mut self.start, permission);
-                    match end {
-                        Started::Serves(on) => Own::Serves(on.number()),
-                        Started::GivenUp(why) => Own::GivenUp(why),
-                        Started::Replaced => Own::Replaced,
-                    }
-                }
-                AccessPointTold::Stopped(permission) => {
-                    home(&mut self.stop, permission);
-                    Own::Stopped
-                }
-                AccessPointTold::Serves(on) => Own::ServesAgain(on.number()),
-                AccessPointTold::Interrupted { again, .. } => Own::Interrupted {
-                    after: after(again),
-                },
-                AccessPointTold::GivesWay => Own::GivesWay,
-                AccessPointTold::Down { .. } => Own::Down,
-                AccessPointTold::Joined { .. } | AccessPointTold::Left { .. } => {
-                    panic!("no client is there")
-                }
-            }),
+            Of::AccessPoint(told) => {
+                Told::Own(own_told(told, now, &mut self.start, &mut self.stop))
+            }
         };
         self.log.tells(told);
     }
@@ -359,216 +383,30 @@ impl<'r, 'id, 's, 'b, 'c, 'q, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q>, T, Inf
     }
 }
 
-/// The level, a pass at a time.
-struct Passes<'a, 'e, 'p, 'r, 's, 'b, 'c, 'q, 'u, 'id> {
-    radio: radio::Level<'a, 'p, 'r, 'id, Port<'id>>,
+/// The radio's ends of the roles' lanes.
+struct Ours<'p, 's, 'b, 'c, 'q> {
     station: station::RadioEnd<'p, 's, ModelBlock, ModelCaps>,
     access_point: access_point::RadioEnd<'p, 'b, 'c, 'q, ModelBlock, ModelCaps, CLIENTS>,
-    up: Up<'p, 'u, PEERS>,
-    engine: Occupied<'e, Engine<'e, 'id, 's, 'b, 'c, 'q>>,
-    port: &'a mut Port<'id>,
-    parties: Parties,
-    air: Air,
-    owed: Rest,
-    until: Option<Instant>,
-    now: Instant,
-    woken: Arc<Woken>,
-    acted: bool,
 }
 
-impl Passes<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
-    fn on(&mut self) -> Option<Channel> {
-        let EngineData::Flowing(_) = self.engine.data() else {
-            return None;
-        };
-        let record = self.port.record().iter().rev();
-        record.copied().find_map(|programmed| match programmed {
-            Programmed::Channel(channel) => Some(channel),
-            _ => None,
-        })
-    }
-
-    fn lands(&mut self, frame: &[u8]) {
-        if let Some(on) = self.on() {
-            self.port.land(frame, RxMeta::unavailable(on));
-        }
-    }
-
-    fn pass(&mut self) -> bool {
-        self.port.set_clock(self.now);
-        self.up.units.take_read();
-        self.woken.0.store(false, Ordering::SeqCst);
-        let waker = Waker::from(Arc::clone(&self.woken));
-        let cx = &mut Context::from_waker(&waker);
-        let came = radio::Came {
-            data: Came::poll(self.port, &mut Nobody, cx, self.now),
-            network_stopped: core::mem::take(&mut self.parties.network_stopped),
-        };
-        let mut turn = Turn::<Port<'_>, (Nobody, (), Up<'_, '_, PEERS>, Nobody)> {
-            port: self.port,
-            network: &mut Nobody,
-            events: &mut (),
-            told: &mut self.up,
-            draws: &mut Nobody,
-            now: self.now,
-        };
-        let owed =
-            station::take_commands(&mut self.engine, &mut self.station, self.owed, &mut turn);
-        let owed =
-            access_point::take_commands(&mut self.engine, &mut self.access_point, owed, &mut turn);
-        let mut others = Others {
-            parties: &mut self.parties,
-            end: |_| {},
-            room: |_| {},
-        };
-        let served = radio::pass(
-            &mut self.radio,
-            came,
-            &mut *self.engine,
-            owed,
-            &mut turn,
-            &mut others,
-            cx,
-        );
-        let station =
-            station::give_ends(&mut self.engine, &mut self.station, served.data, &mut turn);
-        let access_point = access_point::give_ends(
-            &mut self.engine,
-            &mut self.access_point,
-            station.data,
-            &mut turn,
-        );
-        self.owed = access_point.data;
-        self.until = served.until;
-        let gave = core::mem::take(&mut self.up.gave);
-        let mut acted = came != radio::Came::default()
-            || [
-                served.controller,
-                station.station,
-                access_point.access_point,
-                gave,
-            ]
-            .into_iter()
-            .any(Signal::is_raised)
-            || self.owed == Rest::Round
-            || self.parties.network_stopped.is_raised()
-            || self.woken.0.load(Ordering::SeqCst);
-        let went = core::mem::take(self.port.published_mut());
-        for frame in went.iter().flat_map(|publication| &publication.frames) {
-            acted = true;
-            let Some(on) = self.on() else { continue };
-            let ours = frame.get(10..16) == Some(&OWN[..]);
-            if ours && let Some(answer) = self.air.hears(self.now, on, frame) {
-                self.lands(&answer);
-            }
-        }
-        if let Some(message) = self.air.due(self.now) {
-            acted = true;
-            self.lands(&message);
-        }
-        acted
-    }
-}
-
-impl Level for Passes<'_, '_, '_, '_, '_, '_, '_, '_, '_, '_> {
-    fn acts(&mut self, act: Act) {
-        if act == Act::Stops {
-            self.port.raise(Anomaly::MacFatal);
-        }
-        self.acted |= self.pass();
-    }
-
-    fn serves(&mut self, pace: Pace) -> bool {
-        let mut acted = core::mem::take(&mut self.acted);
-        if pace == Pace::One {
-            return self.pass() || acted;
-        }
-        let mut quiet = 0;
-        for _ in 0..PASSES {
-            if self.pass() {
-                (acted, quiet) = (true, 0);
-            } else {
-                quiet += 1;
-            }
-            if quiet == 2 {
-                return acted;
-            }
-        }
-        panic!("pass after pass");
-    }
-
-    fn until(&mut self) -> Option<Instant> {
-        let of = [
-            self.until,
-            self.engine.deadline(),
-            self.port.deadline(),
-            self.air.deadline(),
-        ];
-        of.into_iter().flatten().min()
-    }
-
-    fn is_now(&mut self, now: Instant) {
-        self.now = now;
-    }
-
-    fn fails_the_next_start(&mut self) {
-        self.port.fail_start(StartFailure::Channel);
-    }
-
-    fn air(&mut self) -> &mut Air {
-        &mut self.air
-    }
-
-    fn farewell(&mut self) {
-        let farewell = self.air.farewell();
-        self.lands(&farewell);
-    }
-
-    fn stands(&mut self) -> Stands {
-        let on = matches!(self.engine.data(), EngineData::Flowing(_));
-        let part = self.engine.interface::<StationPart<'_, '_>>();
-        let linked =
-            part.is_some_and(|mut part| matches!(part.access_point(), PeerPlace::Linked(_)));
-        let state = self.port.interface_state::<AccessPointRole>();
-        Stands {
-            on,
-            linked,
-            serves: state.tsf.is_some(),
-            opened: None,
-        }
-    }
-}
-
-/// The two ends of a lane and its tickets: `$lane` split by `$grant`.
-macro_rules! split {
-    ($lane:expr, $grant:expr) => {{
-        let whole = $lane.split($grant);
-        (
-            access_point::Receives {
-                commands: whole.receive,
-                ends: whole.raise,
-            },
-            access_point::Sends {
-                commands: whole.send,
-                ends: whole.take,
-            },
-            whole.tickets,
-        )
-    }};
-}
-
-/// A lane whole again.
-macro_rules! whole {
-    ($receive:expr, $send:expr, $take:expr, $tickets:expr) => {
-        let _whole = Circulation::reunite(
-            Ends {
-                send: $send,
-                receive: $receive,
-                take: $take,
-            },
-            $tickets,
-        );
+passes! {
+    impl ['e, 'p, 's, 'b, 'c, 'q, 'id] over
+        Occupied<'e, Engine<'e, 'id, 's, 'b, 'c, 'q>>, Ours<'p, 's, 'b, 'c, 'q>;
+    takes |engine, lanes, owed, turn| {
+        let owed = station::take_commands(engine, &mut lanes.station, owed, turn);
+        access_point::take_commands(engine, &mut lanes.access_point, owed, turn)
     };
+    gives |owed| {
+        let station = station::give_ends(engine, &mut lanes.station, owed, turn);
+        let own = access_point::give_ends(engine, &mut lanes.access_point, station.data, turn);
+        (own.data, match station.station {
+            Signal::Raised => Signal::Raised,
+            Signal::Quiet => own.access_point,
+        })
+    };
+    linked engine.interface::<StationPart<'_, '_>>().is_some_and(|mut part| {
+        matches!(part.access_point(), PeerPlace::Linked(_))
+    })
 }
 
 /// Run `plan` from a stopped radio on, both networks named, and say what it showed. Each lane is whole behind
@@ -667,20 +505,22 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                                 machine,
                                                 lane: &mut radio_end,
                                             },
-                                            station: station::RadioEnd {
-                                                commands: station.receive,
-                                                ends: station.raise,
-                                            },
-                                            access_point: access_point::RadioEnd {
-                                                bss,
-                                                clients,
-                                                queries,
+                                            lanes: Ours {
+                                                station: station::RadioEnd {
+                                                    commands: station.receive,
+                                                    ends: station.raise,
+                                                },
+                                                access_point: access_point::RadioEnd {
+                                                    bss,
+                                                    clients,
+                                                    queries,
+                                                },
                                             },
                                             up: Up {
                                                 units: RadioUnits {
                                                     desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(
                                                         units.tickets,
-                                                        Shares::constant::<4, 4, 4>(),
+                                                        Shares::constant::<2, 3, 4>(),
                                                     ),
                                                     units: units.send,
                                                     read: units.take,
@@ -803,7 +643,7 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                         };
                                         controller
                                             .set_access_point_profile(&ApProfile {
-                                                ssid: Ssid::new(b"ours").unwrap(),
+                                                ssid: Ssid::new(OWN_SSID).unwrap(),
                                                 security: ApSecurity::Open,
                                                 dtim_period: DtimPeriod::new(1).unwrap(),
                                                 limit: ApClientLimit::ALL,
@@ -837,11 +677,16 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
                                             opened: None,
                                             serves: stands.serves,
                                             said: level.air.said,
+                                            sent: level.air.sent,
+                                            unheard: level.up.units.desk.unheard().strangers,
                                         };
                                         if let Some(retired) = application.retired {
                                             let Passes {
-                                                station,
-                                                access_point,
+                                                lanes:
+                                                    Ours {
+                                                        station,
+                                                        access_point,
+                                                    },
                                                 mut up,
                                                 port,
                                                 ..

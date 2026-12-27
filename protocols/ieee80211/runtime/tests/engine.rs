@@ -36,7 +36,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 use oer_protocols_ieee80211_core_datapath::heard::{
-    Heard as HeardUnit, Shares, UnitDesk, UnitTicket,
+    Heard as HeardUnit, Shares, Stranger, UnitDesk, UnitTicket,
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
@@ -256,7 +256,9 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn heard(&mut self, unit: HeardUnit<L, M, UnitTicket<(), 1>, PEERS>) {
         self.desk.back(unit.read());
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.desk.back(stranger.read());
+    }
 }
 
 #[derive(Default)]

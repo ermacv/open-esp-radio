@@ -14,7 +14,7 @@ use oer_portable_memory_dma::arena::Loan;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateOutcome, BackoffDraw, BackoffSource, BlockAckSnr, LinkMetric, PhyRate, RateSupport,
     Received as Heard, RetryPlan, RetryStage, RxEvidence, RxHead, Signal, SignalMetadata, VifRole,
@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::{
     engine::{CopyPermit, EmptyKeyRoom, FrameOf, LendPermit, Peer, Readers, Room, Told, Turn},
     events::{AloneEnd, DataEvent},
-    heard::{Heard as HeardUnit, Shares, UnitDesk, UnitTicket},
+    heard::{Heard as HeardUnit, Shares, Stranger, UnitDesk, UnitTicket},
     lent::LentData,
     network::{Answer, Grant, More, Receives, Sends},
     queues::{QueueId, QueueSet},
@@ -938,5 +938,7 @@ impl<'id, L: AsRef<[u8]>, M: SignalMetadata> Told<'id, L, M, PEERS> for Controll
         self.answered(unit.of(), &unit.frame());
         self.desk.back(unit.read());
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 4>>) {
+        self.desk.back(stranger.read());
+    }
 }

@@ -69,7 +69,7 @@ use oer_protocols_ieee80211_wire::station::{
 use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
 use crate::engine::ByEngine;
-use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID};
+use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client};
 use crate::scripted::ByScript;
 
 pub const UNITS: usize = 4;
@@ -186,6 +186,12 @@ pub enum Do {
     StartsFail(u8),
     /// The application names its network, or one that is nowhere.
     Names(bool),
+    /// Each of these clients of our own network asks to be authenticated, all at once.
+    Authenticate(&'static [u8]),
+    /// The same, to be associated.
+    Associate(&'static [u8]),
+    /// Each of the first sends data, and then the last one says that it leaves.
+    Data(&'static [u8], Option<u8>),
     /// Nothing but this time.
     Waits(u32),
 }
@@ -230,9 +236,14 @@ pub enum Own {
     Replaced,
     Stopped,
     ServesAgain(u8),
-    Interrupted { after: Duration },
+    Interrupted {
+        after: Duration,
+    },
     GivesWay,
     Down,
+    /// A client, by the last octet of its address.
+    Joined(u8),
+    Left(u8),
     Refused(AccessPointRefusal),
 }
 
@@ -286,6 +297,11 @@ pub struct Shown {
     pub serves: bool,
     /// How many Messages 1 the network said.
     pub said: u8,
+    /// The management frames of our own network but for its beacons, by their first octet and the last one of
+    /// whom each is for.
+    pub sent: Vec<(u8, u8)>,
+    /// How many words of strangers found no ticket.
+    pub unheard: u16,
 }
 
 /// The radio's level, as the test drives it.
@@ -302,6 +318,10 @@ pub trait Level {
     fn air(&mut self) -> &mut Air;
     /// The access point sends the station away.
     fn farewell(&mut self);
+    /// `frames` of our own network's clients come at once.
+    fn clients_say(&mut self, _frames: &[Vec<u8>]) {
+        panic!("no network of ours is there");
+    }
     fn stands(&mut self) -> Stands;
 }
 
@@ -554,6 +574,11 @@ impl RandomSource for Same {
     }
 }
 
+/// What `each` makes of the clients `from`.
+fn says(from: &[u8], each: fn(u8) -> Vec<u8>) -> Vec<Vec<u8>> {
+    from.iter().copied().map(each).collect()
+}
+
 /// The most turns between two deadlines, and the most deadlines of one [`Do`]: a rest that does not come
 /// is a failure.
 const TURNS: usize = 200;
@@ -610,6 +635,13 @@ where
             Do::Network(is) => level.air().there = is,
             Do::Admits(is) => level.air().admits = is,
             Do::Farewell => level.farewell(),
+            Do::Authenticate(from) => level.clients_say(&says(from, client::authenticates)),
+            Do::Associate(from) => level.clients_say(&says(from, client::associates)),
+            Do::Data(from, leaves) => {
+                let mut frames = says(from, client::data);
+                frames.extend(leaves.map(client::leaves));
+                level.clients_say(&frames);
+            }
             Do::Stops => level.acts(Act::Stops),
             Do::StartsFail(times) => starts.fail = times,
             Do::Names(ours) => {
@@ -716,7 +748,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                         units: RadioUnits {
                             desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(
                                 units.tickets,
-                                Shares::constant::<4, 4, 4>(),
+                                Shares::constant::<2, 3, 4>(),
                             ),
                             units: units.send,
                             read: units.take,
@@ -811,6 +843,8 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 opened: stands.opened,
                                 serves: stands.serves,
                                 said: level.air().said,
+                                sent: Vec::new(),
+                                unheard: 0,
                             };
                             (shown, application.retired, radio_up, station_up)
                         });

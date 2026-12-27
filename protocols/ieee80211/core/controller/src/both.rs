@@ -9,6 +9,7 @@ use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities, VifRole};
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, MoveOrder};
 use oer_protocols_ieee80211_core_datapath::engine::Readers;
@@ -40,11 +41,16 @@ pub struct Each<S, A> {
     pub access_point: A,
 }
 
-/// A received frame, with who reads it.
-pub struct BothUnit<'u, M> {
-    pub readers: Readers,
-    pub frame: &'u [u8],
-    pub meta: M,
+/// What came for the two.
+pub enum BothUnit<'u, M> {
+    /// A frame, with who reads it.
+    Frame {
+        readers: Readers,
+        frame: &'u [u8],
+        meta: M,
+    },
+    /// Data to our access point of an address without a link.
+    Stranger(IndividualAddress),
 }
 
 /// Why a frame changed nothing: who was to read it dropped it.
@@ -213,14 +219,21 @@ impl<
         lent: Lent<'_, E, R>,
         events: &mut impl EventSink<StaEvent>,
     ) -> Result<(), BothDropped<E::Stop>> {
-        let BothUnit {
-            readers,
-            frame,
-            meta,
-        } = unit;
+        let (readers, frame, meta) = match unit {
+            BothUnit::Frame {
+                readers,
+                frame,
+                meta,
+            } => (readers, frame, meta),
+            BothUnit::Stranger(address) => {
+                let stranger = AccessPointUnit::Stranger(address);
+                let taken = self.access_point.receive(now, stranger, lent, &mut ());
+                return taken.map_err(BothDropped::AccessPoint);
+            }
+        };
         let Lent { aes, random } = lent;
         let station = StationUnit { frame, meta };
-        let access_point = AccessPointUnit { frame, meta };
+        let access_point = AccessPointUnit::Frame { frame, meta };
         let lent = Lent {
             aes: &mut *aes,
             random: &mut *random,

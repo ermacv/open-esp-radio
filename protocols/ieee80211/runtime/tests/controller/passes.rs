@@ -1,0 +1,226 @@
+//! The level of an image, a pass at a time, for each set of roles that has an access point: what differs is the
+//! engine, the roles' lanes and what is linked.
+
+/// Define `Passes` over the engine and the roles' lanes of a module that has a `Port`, its `PEERS` and its
+/// `ACCESS_POINT`.
+macro_rules! passes {
+    (
+        impl [$($lives:lifetime),*] over $Engine:ty, $Lanes:ty;
+        takes |$engine:ident, $lanes:ident, $taken:ident, $turn:ident| $takes:expr;
+        gives |$ended:ident| $gives:expr;
+        linked $linked:expr
+    ) => {
+        /// The level, a pass at a time.
+        struct Passes<'a, 'p, 'r, 'u, 'id, E, L> {
+            radio: radio::Level<'a, 'p, 'r, 'id, Port<'id>>,
+            /// The radio's ends of the roles' lanes.
+            lanes: L,
+            up: Up<'p, 'u, PEERS>,
+            engine: E,
+            port: &'a mut Port<'id>,
+            parties: Parties,
+            air: Air,
+            owed: Rest,
+            until: Option<Instant>,
+            now: Instant,
+            woken: Arc<Woken>,
+            acted: bool,
+        }
+
+        impl<$($lives),*> Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes> {
+            fn on(&mut self) -> Option<Channel> {
+                let EngineData::Flowing(_) = self.engine.data() else {
+                    return None;
+                };
+                let record = self.port.record().iter().rev();
+                record.copied().find_map(|programmed| match programmed {
+                    Programmed::Channel(channel) => Some(channel),
+                    _ => None,
+                })
+            }
+
+            fn lands(&mut self, frame: &[u8]) {
+                if let Some(on) = self.on() {
+                    self.port.land(frame, RxMeta::unavailable(on));
+                }
+            }
+
+            fn pass(&mut self) -> bool {
+                self.port.set_clock(self.now);
+                self.up.units.take_read();
+                self.woken.0.store(false, Ordering::SeqCst);
+                let waker = Waker::from(Arc::clone(&self.woken));
+                let cx = &mut Context::from_waker(&waker);
+                let came = radio::Came {
+                    data: Came::poll(self.port, &mut Nobody, cx, self.now),
+                    network_stopped: core::mem::take(&mut self.parties.network_stopped),
+                };
+                let mut turn = Turn::<Port<'_>, (Nobody, (), Up<'_, '_, PEERS>, Nobody)> {
+                    port: self.port,
+                    network: &mut Nobody,
+                    events: &mut (),
+                    told: &mut self.up,
+                    draws: &mut Nobody,
+                    now: self.now,
+                };
+                let ($engine, $lanes, $turn) = (&mut self.engine, &mut self.lanes, &mut turn);
+                let $taken = self.owed;
+                let owed = $takes;
+                let mut others = Others {
+                    parties: &mut self.parties,
+                    end: |_| {},
+                    room: |_| {},
+                };
+                let served = radio::pass(
+                    &mut self.radio,
+                    came,
+                    &mut *self.engine,
+                    owed,
+                    &mut turn,
+                    &mut others,
+                    cx,
+                );
+                let ($engine, $lanes, $turn) = (&mut self.engine, &mut self.lanes, &mut turn);
+                let $ended = served.data;
+                let (owed, roles) = $gives;
+                self.owed = owed;
+                self.until = served.until;
+                let gave = core::mem::take(&mut self.up.gave);
+                let mut acted = came != radio::Came::default()
+                    || [
+                        served.controller,
+                        roles,
+                        gave,
+                    ]
+                    .into_iter()
+                    .any(Signal::is_raised)
+                    || self.owed == Rest::Round
+                    || self.parties.network_stopped.is_raised()
+                    || self.woken.0.load(Ordering::SeqCst);
+                let went = core::mem::take(self.port.published_mut());
+                for frame in went.iter().flat_map(|publication| &publication.frames) {
+                    acted = true;
+                    let Some(on) = self.on() else { continue };
+                    if frame.get(10..16) == Some(&ACCESS_POINT[..]) {
+                        self.air.answered(frame);
+                        continue;
+                    }
+                    if let Some(answer) = self.air.hears(self.now, on, frame) {
+                        self.lands(&answer);
+                    }
+                }
+                if let Some(message) = self.air.due(self.now) {
+                    acted = true;
+                    self.lands(&message);
+                }
+                acted
+            }
+        }
+
+        impl<$($lives),*> Level for Passes<'_, 'p, '_, '_, 'id, $Engine, $Lanes> {
+            fn acts(&mut self, act: Act) {
+                if act == Act::Stops {
+                    self.port.raise(Anomaly::MacFatal);
+                }
+                self.acted |= self.pass();
+            }
+
+            fn serves(&mut self, pace: Pace) -> bool {
+                let mut acted = core::mem::take(&mut self.acted);
+                if pace == Pace::One {
+                    return self.pass() || acted;
+                }
+                let mut quiet = 0;
+                for _ in 0..PASSES {
+                    if self.pass() {
+                        (acted, quiet) = (true, 0);
+                    } else {
+                        quiet += 1;
+                    }
+                    if quiet == 2 {
+                        return acted;
+                    }
+                }
+                panic!("pass after pass");
+            }
+
+            fn until(&mut self) -> Option<Instant> {
+                let of = [
+                    self.until,
+                    self.engine.deadline(),
+                    self.port.deadline(),
+                    self.air.deadline(),
+                ];
+                of.into_iter().flatten().min()
+            }
+
+            fn is_now(&mut self, now: Instant) {
+                self.now = now;
+            }
+
+            fn fails_the_next_start(&mut self) {
+                self.port.fail_start(StartFailure::Channel);
+            }
+
+            fn air(&mut self) -> &mut Air {
+                &mut self.air
+            }
+
+            fn farewell(&mut self) {
+                let farewell = self.air.farewell();
+                self.lands(&farewell);
+            }
+
+            fn clients_say(&mut self, frames: &[Vec<u8>]) {
+                for frame in frames {
+                    self.lands(frame);
+                }
+            }
+
+            fn stands(&mut self) -> Stands {
+                let on = matches!(self.engine.data(), EngineData::Flowing(_));
+                let $engine = &mut self.engine;
+                let linked = $linked;
+                let state = self.port.interface_state::<AccessPointRole>();
+                Stands {
+                    on,
+                    linked,
+                    serves: state.tsf.is_some(),
+                    opened: None,
+                }
+            }
+        }
+    };
+}
+
+/// The two ends of a lane and its tickets: `$lane` split by `$grant`.
+macro_rules! split {
+    ($lane:expr, $grant:expr) => {{
+        let whole = $lane.split($grant);
+        (
+            access_point::Receives {
+                commands: whole.receive,
+                ends: whole.raise,
+            },
+            access_point::Sends {
+                commands: whole.send,
+                ends: whole.take,
+            },
+            whole.tickets,
+        )
+    }};
+}
+
+/// A lane whole again.
+macro_rules! whole {
+    ($receive:expr, $send:expr, $take:expr, $tickets:expr) => {
+        let _whole = Circulation::reunite(
+            Ends {
+                send: $send,
+                receive: $receive,
+                take: $take,
+            },
+            $tickets,
+        );
+    };
+}

@@ -51,6 +51,8 @@ pub struct Air {
     message1: Option<Due>,
     /// How many Messages 1 it said, which is the Replay Counter of the last.
     pub said: u8,
+    /// What our own access point sent ([`Self::answered`]).
+    pub sent: Vec<(u8, u8)>,
 }
 
 impl Air {
@@ -62,6 +64,7 @@ impl Air {
             spacing,
             message1: None,
             said: 0,
+            sent: Vec::new(),
         }
     }
 
@@ -101,6 +104,13 @@ impl Air {
                 Some(message3(self.said))
             }
             _ => None,
+        }
+    }
+
+    /// Our own access point sent `mpdu`: a management frame but a beacon is kept.
+    pub fn answered(&mut self, mpdu: &[u8]) {
+        if mpdu[0] & 0x0c == 0 && mpdu[0] != 0x80 {
+            self.sent.push((mpdu[0], mpdu[9]));
         }
     }
 
@@ -214,4 +224,42 @@ fn message3(said: u8) -> Vec<u8> {
     );
     let message = message.unwrap().authenticate(&ptk, &mut SoftwareAes128);
     eapol(message.unwrap().as_bytes())
+}
+
+/// The frames of our own network's clients, each by the last octet of its address.
+pub mod client {
+    use std::vec::Vec;
+
+    use crate::both::{ACCESS_POINT, OWN_SSID};
+
+    fn frame(control: [u8; 2], from: u8, body: &[u8]) -> Vec<u8> {
+        let client = [2, 0, 0, 0, 1, from];
+        let mut frame = [&control[..], &[0, 0], &ACCESS_POINT, &client, &ACCESS_POINT].concat();
+        frame.extend([0, 0]);
+        frame.extend_from_slice(body);
+        frame
+    }
+
+    pub fn authenticates(from: u8) -> Vec<u8> {
+        frame([0xb0, 0], from, &[0, 0, 1, 0, 0, 0])
+    }
+
+    pub fn associates(from: u8) -> Vec<u8> {
+        let mut body = std::vec![0x21, 0x04, 10, 0, 0, OWN_SSID.len() as u8];
+        body.extend_from_slice(OWN_SSID);
+        body.extend([1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]);
+        frame([0, 0], from, &body)
+    }
+
+    pub fn data(from: u8) -> Vec<u8> {
+        frame(
+            [0x08, 0x01],
+            from,
+            &[0xaa, 0xaa, 3, 0, 0, 0, 8, 0, 1, 2, 3, 4],
+        )
+    }
+
+    pub fn leaves(from: u8) -> Vec<u8> {
+        frame([0xa0, 0], from, &[8, 0])
+    }
 }

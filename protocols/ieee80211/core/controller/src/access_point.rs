@@ -150,10 +150,12 @@ pub enum AccessPointTold<'id, const CLIENTS: usize> {
     },
 }
 
-/// A frame that is the access point's, with what the port says of it.
-pub struct AccessPointUnit<'u, M> {
-    pub frame: &'u [u8],
-    pub meta: M,
+/// What came for the access point.
+pub enum AccessPointUnit<'u, M> {
+    /// A frame, with what the port says of it.
+    Frame { frame: &'u [u8], meta: M },
+    /// Data of an address without a link: a client that does not know that it is none.
+    Stranger(IndividualAddress),
 }
 
 /// A command to the engine, by its lane.
@@ -800,13 +802,16 @@ impl<
         lent: Lent<'_, E, R>,
         _: &mut impl EventSink<Infallible>,
     ) -> Result<(), ApDrop> {
-        let AccessPointUnit { frame, meta } = unit;
         let Lent { aes, random } = lent;
-        let evidence = (Integrity::of(meta.common().crypto), meta.link_metric());
-        match self
-            .machine
-            .receive(now, frame, evidence, ApLent { aes, random })
-        {
+        let received = match unit {
+            AccessPointUnit::Frame { frame, meta } => {
+                let evidence = (Integrity::of(meta.common().crypto), meta.link_metric());
+                self.machine
+                    .receive(now, frame, evidence, ApLent { aes, random })
+            }
+            AccessPointUnit::Stranger(address) => self.machine.stranger(address),
+        };
+        match received {
             ApReceived::Taken => Ok(()),
             ApReceived::Dropped(why) => Err(why),
         }

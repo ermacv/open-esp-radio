@@ -36,7 +36,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     Switches, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{
-    Heard, Shares as UnitShares, UnitDesk, UnitTicket,
+    Heard, Shares as UnitShares, Stranger, UnitDesk, UnitTicket,
 };
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
@@ -199,7 +199,9 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
         self.frames.push(unit.frame().bytes.to_vec());
         self.desk.back(unit.read());
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.desk.back(stranger.read());
+    }
 }
 
 impl BackoffSource for Nobody {

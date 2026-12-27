@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     StationLink, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
-use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, LinkRates, PeerLink};
@@ -159,7 +159,9 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
         self.0.back(unit.read());
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.0.back(stranger.read());
+    }
 }
 
 /// Everybody about the port, and the time.

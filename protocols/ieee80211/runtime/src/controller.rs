@@ -32,6 +32,7 @@ use oer_protocols_ieee80211_core_controller::{
     Action, Command, Controller, Lent, PortChannel, Retired, Roles,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{FrameOf, Readers, Whose};
+use oer_protocols_ieee80211_core_datapath::heard::Given;
 use oer_protocols_ieee80211_core_installation::keeper::{RadioCommand, RadioEnded};
 use oer_protocols_ieee80211_core_roles_ap::machine::AccessPointTypes;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaTypes;
@@ -250,11 +251,14 @@ where
         let Some(unit) = self.units.next_unit() else {
             return UnitLane::Empty;
         };
-        let frame = unit.frame();
-        read(StationUnit {
-            frame: frame.bytes,
-            meta: *frame.meta,
-        });
+        // Of a station's engine no word of a stranger comes.
+        if let Given::Frame(unit) = &unit {
+            let frame = unit.frame();
+            read(StationUnit {
+                frame: frame.bytes,
+                meta: *frame.meta,
+            });
+        }
         self.units.was_read(unit);
         UnitLane::WasRead
     }
@@ -375,10 +379,15 @@ where
         let Some(unit) = self.units.next_unit() else {
             return UnitLane::Empty;
         };
-        let frame = unit.frame();
-        read(AccessPointUnit {
-            frame: frame.bytes,
-            meta: *frame.meta,
+        read(match &unit {
+            Given::Frame(unit) => {
+                let frame = unit.frame();
+                AccessPointUnit::Frame {
+                    frame: frame.bytes,
+                    meta: *frame.meta,
+                }
+            }
+            Given::Stranger(stranger) => AccessPointUnit::Stranger(stranger.address()),
         });
         self.units.was_read(unit);
         UnitLane::WasRead
@@ -478,18 +487,22 @@ where
         let Some(unit) = self.units.next_unit() else {
             return UnitLane::Empty;
         };
-        let readers = match unit.of() {
-            FrameOf::Stranger(readers) => readers,
-            FrameOf::Peer(peer) => Readers::One(match Whose::<CLIENTS>::of(peer) {
-                Whose::Station(_) => VifRole::Station,
-                Whose::AccessPoint(_) => VifRole::AccessPoint,
-            }),
-        };
-        let frame = unit.frame();
-        read(BothUnit {
-            readers,
-            frame: frame.bytes,
-            meta: *frame.meta,
+        read(match &unit {
+            Given::Frame(unit) => {
+                let frame = unit.frame();
+                BothUnit::Frame {
+                    readers: match unit.of() {
+                        FrameOf::Stranger(readers) => readers,
+                        FrameOf::Peer(peer) => Readers::One(match Whose::<CLIENTS>::of(peer) {
+                            Whose::Station(_) => VifRole::Station,
+                            Whose::AccessPoint(_) => VifRole::AccessPoint,
+                        }),
+                    },
+                    frame: frame.bytes,
+                    meta: *frame.meta,
+                }
+            }
+            Given::Stranger(stranger) => BothUnit::Stranger(stranger.address()),
         });
         self.units.was_read(unit);
         UnitLane::WasRead

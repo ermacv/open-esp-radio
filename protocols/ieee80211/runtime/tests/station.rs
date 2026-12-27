@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     FrameOrder, GivenFrame, InterfacePolicy, LendPermit, Peer, ReceivePolicy, Rest, Room,
     STATION_COMMANDS, StationCommand, StationEnd, StationTickets, StationWord, Told, Turn, Unsent,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -115,7 +115,9 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
         self.desk.back(unit.read());
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.desk.back(stranger.read());
+    }
 }
 
 /// What a section is lent beside the port: nobody but a controller.
