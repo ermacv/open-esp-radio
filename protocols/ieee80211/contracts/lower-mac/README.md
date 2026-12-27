@@ -184,7 +184,7 @@ made over it.
 
 `GatePort` (module `data`) holds the gate; `PortWake` the facts and
 the deadline (`poll_facts`, `deadline`): the instant at which the facts are polled
-though nothing woke, so that what the port waits for by the clock is a fact as any
+though nothing asked the task to run, so that what the port waits for by the clock is a fact as any
 other. A fact is a level: a poll takes nothing of it, it stands until the call that takes
 what it says, and none stands that no call can take. "The port needs a stop" falls as the stop
 is asked. 

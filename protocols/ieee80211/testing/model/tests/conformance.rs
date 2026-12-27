@@ -1,5 +1,9 @@
 //! The conformance suite over the model port.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::{Wake, Waker};
+
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::Eui48;
@@ -178,6 +182,18 @@ struct Model<'id, L: Served = StationModel> {
     /// The transmit buffers a frame's writer holds.
     lent: Vec<ModelRoom>,
     blocks: Vec<ModelBlock>,
+    /// The wakes of the task that polls.
+    task: Arc<Wakes>,
+}
+
+/// The wakes that a task had since it was asked last.
+#[derive(Default)]
+struct Wakes(AtomicU32);
+
+impl Wake for Wakes {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
@@ -189,6 +205,16 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
 
     fn port(&mut self) -> &mut Self::Port {
         &mut self.port
+    }
+    fn task(&mut self) -> Waker {
+        self.task = Arc::default();
+        Waker::from(Arc::clone(&self.task))
+    }
+    fn asked(&mut self) -> suite::Asked {
+        match self.task.0.swap(0, Ordering::SeqCst) {
+            0 => suite::Asked::Nothing,
+            _ => suite::Asked::ToRun,
+        }
     }
     fn channel(&self) -> <Self::Port as RadioPort<'id>>::Channel {
         channel(6)
@@ -335,6 +361,7 @@ fn installed_past_the_rules<L: Served>(
             port,
             lent: Vec::new(),
             blocks: Vec::new(),
+            task: Arc::default(),
         };
         body(
             model,
@@ -394,34 +421,34 @@ fn a_run_fails_when_its_stop_never_ends() {
 }
 
 #[test]
-fn what_rises_wakes_whoever_polled_last() {
+fn what_rises_asks_whoever_polled_last_to_run() {
     installed(|mut model, rights| {
-        suite::what_rises_wakes_whoever_polled_last(&mut model, rights);
+        suite::what_rises_asks_whoever_polled_last_to_run(&mut model, rights);
     });
 }
 
 #[test]
-#[should_panic(expected = "a unit that lands wakes whoever polled last")]
-fn what_rises_wakes_fails_when_the_port_wakes_nobody() {
+#[should_panic(expected = "a unit that lands asks whoever polled last to run")]
+fn what_rises_asks_fails_when_the_port_wakes_nobody() {
     installed(|mut model, rights| {
         model.port.fault(Fault::WakesNobody);
-        suite::what_rises_wakes_whoever_polled_last(&mut model, rights);
+        suite::what_rises_asks_whoever_polled_last_to_run(&mut model, rights);
     });
 }
 
 #[test]
-fn a_start_a_move_and_a_stop_wake_before_they_go_on() {
+fn a_start_a_move_and_a_stop_ask_before_they_go_on() {
     installed(|mut model, rights| {
-        suite::a_start_a_move_and_a_stop_wake_before_they_go_on(&mut model, rights);
+        suite::a_start_a_move_and_a_stop_ask_before_they_go_on(&mut model, rights);
     });
 }
 
 #[test]
-#[should_panic(expected = "a start wakes as it may go on")]
+#[should_panic(expected = "a start asks as it may go on")]
 fn a_start_fails_when_the_port_wakes_nobody() {
     installed(|mut model, rights| {
         model.port.fault(Fault::WakesNobody);
-        suite::a_start_a_move_and_a_stop_wake_before_they_go_on(&mut model, rights);
+        suite::a_start_a_move_and_a_stop_ask_before_they_go_on(&mut model, rights);
     });
 }
 

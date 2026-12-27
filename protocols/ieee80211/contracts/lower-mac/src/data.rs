@@ -539,12 +539,13 @@ pub trait ControlCommands<'id>: PortBase<'id> {
     fn set_values(&mut self, values: ValueCommand);
 }
 
-/// What wakes the radio's level task: the port's facts, and the instant at
-/// which it reads them without a wake.
+/// What the radio's level task runs for: the port's facts, and the instant at
+/// which it reads them though nothing asked it to.
 pub trait PortWake<'id>: PortBase<'id> {
-    /// The port's facts at `now`. The poll takes nothing ([`Facts`]). A fact that is quiet
-    /// wakes whoever polled it last as it rises. What the port waits for by the clock wakes
-    /// nobody: its instant is [`Self::deadline`].
+    /// The port's facts at `now`. The poll takes nothing ([`Facts`]). As a fact that is quiet
+    /// rises, the task that polled it last is asked to run again: by its waker, or, of a level's
+    /// task that polls at every entry of its line, by a pend of that line, and then `cx` is not
+    /// kept. What the port waits for by the clock asks nobody: its instant is [`Self::deadline`].
     fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts;
 
     /// The earliest instant at which the facts are polled though nothing woke, for what the

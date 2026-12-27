@@ -91,6 +91,16 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   the hardware did what it must not, and the port asks for its stop (`TxAnomaly::NoEnd`).
   `Port::transmit_counts` counts apart what was taken back by an edge, without one and by the gate, and
   the RTS errors without a name, each of which ends its chain as unsent.
+- **Who asks the port's task to run**, and what holds each:
+
+  | Source | Held by |
+  |---|---|
+  | the MAC's handler, for a receive, a chain's end and what closes its line | the suite's `what_rises_asks_whoever_polled_last_to_run` over the port whole, whose stand enters `wifi_interrupt` by an interrupt table; each cause by `mac/tests.rs` |
+  | a loan that comes home (`Home::came`) | the same case |
+  | the session, by its answers and its indication | the same case, and `a_start_a_move_and_a_stop_ask_before_they_go_on` |
+  | the ring's server where it is a level of its own | `port/tests.rs`: the raises of its fixture; where the port's task serves the ring the MAC's handler asks it |
+
+  The composition says what each of them pends.
 - **The line of the MAC's handler** is the port's right (`ClosedLine`, `OpenLine`, which the
   interrupt table's `Closed` and `Open` implement): the last step of a start opens it
   (`MacSeen::listen`), the first of a stop closes it, and a port let go closes it by the guard. A

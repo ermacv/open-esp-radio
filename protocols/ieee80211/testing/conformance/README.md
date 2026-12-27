@@ -35,8 +35,8 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_round_is_handed_what_a_rule_admits` | With no rule a round is handed nothing; a member of a BSS its own frames, its BSS's group's and beacons, and nothing of a stranger's; outside a BSS a station gets every beacon and Probe Response, and no more |
 | `the_ring_holds_no_more_than_the_port_says` | With units landing past it, no more than `ReceivePort::RING` are handed afterwards |
 | `a_run_hands_nothing_of_the_last_ones` | Units in the ring and a frame that ran as the radio stopped are gone; the next run hands what landed in it, and every place is free |
-| `what_rises_wakes_whoever_polled_last` | The caller that polled the quiet facts last is woken as a unit lands, a lent unit comes home, a chain ends and each anomaly is seen; the fact stands when it asks, and a poll by itself wakes nobody |
-| `a_start_a_move_and_a_stop_wake_before_they_go_on` | Each answers "not yet" while the hardware holds it and wakes nobody meanwhile; as the hardware ends, whoever polled is woken and the next poll goes on |
+| `what_rises_asks_whoever_polled_last_to_run` | The task that polled the quiet facts last is asked to run as a unit lands, a lent unit comes home, a chain ends and each anomaly is seen; the fact stands when it asks, and a poll by itself asks nobody |
+| `a_start_a_move_and_a_stop_ask_before_they_go_on` | Each answers "not yet" while the hardware holds it and asks nobody meanwhile; as the hardware ends, the task that polled is asked to run and the next poll goes on |
 | `a_deadline_ends_as_it_comes` | Polled at the instant it names, the port says a fact, or names a later one, or none; a poll before it moves it no nearer |
 | `what_an_anomaly_leaves_is_given_or_quiet` | Units in the ring and ended chains stand as each anomaly is seen: while a fact stands its call gives something, then both are quiet and the indication stands alone, also behind every other anomaly, and a round is given nothing and asks for no other |
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too, and while a lent unit that came home was taken by no round |
@@ -96,5 +96,8 @@ a frame lands.
 The suite adds no executor. A start, a move, a stop and a closing are polled a
 bounded number of times, the clock going on between the polls of the first three, and
 one that does not end fails the property that met it.
-Behind each "not yet" of the first three the caller, which counts its wakes, was
-woken before it asks again.
+Behind each "not yet" of the first three the task was asked to run before it polls again.
+
+Whether a task was asked to run is the harness's to say (`task`, `asked`): of a port
+that keeps a waker by the wakes of the last one, of a port whose task is a level's by the pends
+of its line. The request is the port's own code's. A harness that makes one itself checks nothing.

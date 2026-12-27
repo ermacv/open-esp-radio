@@ -315,4 +315,4 @@ impl<S, P> MacRaise<S, P> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
