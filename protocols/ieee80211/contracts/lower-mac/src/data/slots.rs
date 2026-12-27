@@ -22,6 +22,7 @@ use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::qos::Tid;
 
 use super::{
     Agreement, AgreementAt, AgreementSlot, ControlCommands, GatePort, GroupAt, GroupSlot,
@@ -714,7 +715,8 @@ impl<'id, I: InterfaceRole, S, A> AgreementPlace<'id, I, S, A> {
                 // successor, written over it.
                 let at = slot.at;
                 port.add_agreement(Sealed::new(), slot, &agreement);
-                self.state = AgreementState::Running(self::agreement(at), data);
+                let (_, tid, _, _) = agreement.get();
+                self.state = AgreementState::Running(self::agreement(at, tid), data);
                 Some(AgreementWritten::Added)
             }
             AgreementState::Running(running, data) => match next(data) {
@@ -733,7 +735,8 @@ impl<'id, I: InterfaceRole, S, A> AgreementPlace<'id, I, S, A> {
                     let at = running.at;
                     port.end_agreement(Sealed::new(), running);
                     port.add_agreement(Sealed::new(), &agreement_slot::<I>(at), &agreement);
-                    *running = self::agreement(at);
+                    let (_, tid, _, _) = agreement.get();
+                    *running = self::agreement(at, tid);
                     Some(AgreementWritten::BegunAnew)
                 }
             },
@@ -980,9 +983,10 @@ const fn agreement_slot<'id, I>(at: AgreementAt) -> AgreementSlot<'id, I> {
     }
 }
 
-const fn agreement<'id, I>(at: AgreementAt) -> Agreement<'id, I> {
+const fn agreement<'id, I>(at: AgreementAt, tid: Tid) -> Agreement<'id, I> {
     Agreement {
         at,
+        tid,
         brand: PhantomData,
         interface: PhantomData,
     }
