@@ -304,8 +304,8 @@ async fn live<'id, 'w>(
         let took = timer.now().saturating_duration_since(began);
         radio.flows(&running, timer.now());
         commands = reply.answer(Answer::BroughtUp(BroughtUp::Up {
-            station: identity.station,
-            access_point: identity.ap,
+            station: identity.station.get().octets(),
+            access_point: identity.ap.get().octets(),
             port_octets: count(PORT_OCTETS),
             engine_octets: count(ENGINE_OCTETS),
             start_micros: took.record_micros(),
@@ -700,7 +700,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         timer: &RadioTimer<'_>,
     ) -> Result<Option<FrameEnd>, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
-        let own = self.identity.station;
+        let own = self.identity.station.get().octets();
         let before = ends();
         let owed = role::probe(self.on(timer.now()), own, key)?;
         self.owed = self.owed.and(owed);
@@ -785,7 +785,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     async fn agrees(&mut self, at: u8, timer: &RadioTimer<'_>) -> Result<Agreed, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
-        let own = role::own(&self.identity, at);
+        let own = role::own(&self.identity, at).get().octets();
         let peer = self
             .ends
             .net

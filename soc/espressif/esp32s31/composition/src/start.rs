@@ -43,7 +43,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         bus_monitor::BusMonitor,
         reset_cause::ResetCauses,
-        software_interrupt::{FromCpu0, FromCpu0Irq},
+        software_interrupt::{FromCpu0, FromCpu0Irq, WakeLine},
         system_timer::{
             Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
             SystimerCounter,
@@ -401,7 +401,7 @@ impl<T: Table> Hart0<T> {
         self,
         own: Own<'_, A>,
         watchdog: ArmedRtcWatchdog,
-        line: HartLine<FromCpu0, Right<Cpu0Line>>,
+        line: HartLine<WakeLine<FromCpu0>, Right<Cpu0Line>>,
         wake: W,
         irq: FromCpu0Irq,
         roots: R,

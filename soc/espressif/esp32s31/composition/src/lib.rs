@@ -30,11 +30,14 @@
 //!
 //! `host_link` serves a program's host over its USB console.
 //!
+//! [`addresses`] are the station's and the access point's, made of the eFuse's.
+//!
 //! `start` is a program's start: what its `main` is given, and the steps it writes.
 //!
 //! [`secondary`] is hart 1: its bring-up by the image's start, and the runs a program
 //! lends it.
 
+pub mod addresses;
 /// The brownout detector, which a program has on from its start: its switch off and on again.
 pub mod brownout {
     pub use oer_soc_espressif_esp32s31_drivers_brownout::{

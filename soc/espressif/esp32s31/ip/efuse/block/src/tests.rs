@@ -1,38 +1,37 @@
-//! The eFuse's identity, the measured supply and the regulators' distance, over host
+//! The eFuse's address, the measured supply and the regulators' distance, over host
 //! memory.
 
 use std::{vec, vec::Vec};
 
 use oer_soc_espressif_esp32s31_pac::{
-    efuse::{rd_mac_sys5, rd_sys_part1_data4 as part},
+    efuse::{
+        CoreFuses, Efuse, SupplyFuses, rd_mac_sys0, rd_mac_sys1, rd_mac_sys5,
+        rd_sys_part1_data4 as part,
+    },
     instances,
 };
 
 use oer_portable_values_bounded::bits::U32;
 
-use super::{
-    CoreFuseRegisters, EfuseRegisters, FactoryIdentity, Interface, MeasuredSupply,
-    SupplyFuseRegisters,
-};
+use super::{AddressFuseRegisters, CoreFuseRegisters, MeasuredSupply, SupplyFuseRegisters};
 
 /// Host memory of `bytes` bytes, each word `fill`.
 fn memory(bytes: usize, fill: u32) -> Vec<u32> {
     vec![fill; bytes.div_ceil(4)]
 }
 
+/// The address starts with the high byte of the second word's low half and ends with the low
+/// byte of the first; the second word's high half is no part of it.
 #[test]
-fn the_identity_derives_each_interface_address_from_the_factory_mac() {
-    let mut words = memory(instances::efuse::SIZE, 0x0011_2033);
-    let identity = FactoryIdentity::read(
-        EfuseRegisters::host(&mut words).expect("host memory holds the block"),
-    );
-    let base = identity.base_mac();
-    assert_eq!(base, [0x20, 0x33, 0x00, 0x11, 0x20, 0x33]);
-    assert_eq!(identity.mac_extension(), 0x0011);
-    assert_eq!(identity.address(Interface::Station), base);
+fn the_factory_address_s_octets_lie_from_the_second_word_down() {
+    let mut words = memory(instances::efuse::SIZE, u32::MAX);
+    words[rd_mac_sys0::OFFSET / 4] = 0x3344_5566;
+    words[rd_mac_sys1::OFFSET / 4] = 0x0718_1122;
+    let fuses =
+        AddressFuseRegisters::new(Efuse::host(&mut words).expect("host memory holds the block"));
     assert_eq!(
-        identity.address(Interface::AccessPoint),
-        [0x22, 0x33, 0x00, 0x11, 0x20, 0x33]
+        fuses.factory_address(),
+        [0x11, 0x22, 0x33, 0x44, 0x55, 0x66]
     );
 }
 
@@ -43,8 +42,7 @@ fn the_codes_distance_is_none_on_a_chip_of_calibration_version_zero() {
         let mut words = memory(instances::efuse::SIZE, 0);
         words[0x5c / 4] = minor << 26 | major << 29;
         words[rd_mac_sys5::OFFSET / 4] = burnt << 7;
-        CoreFuseRegisters::host(&mut words)
-            .expect("host memory holds the block")
+        CoreFuseRegisters::new(CoreFuses::host(&mut words).expect("host memory holds the block"))
             .code_distance()
             .map(|distance| distance.codes())
     };
@@ -67,9 +65,10 @@ fn a_supply_is_given_as_it_is_burnt_and_is_none_where_nothing_is() {
             | U32::<{ part::SPI_LDO_1V_MUL_WIDTH }>::new(multiplier)
                 .unwrap()
                 .place::<{ part::SPI_LDO_1V_MUL_START }>(0);
-        SupplyFuseRegisters::host(&mut words)
-            .expect("host memory holds the block")
-            .measured()
+        SupplyFuseRegisters::new(
+            SupplyFuses::host(&mut words).expect("host memory holds the block"),
+        )
+        .measured()
     };
     assert_eq!(word(0, 0), None);
     for (reference, multiplier) in [(7, 4), (7, 0), (0, 4)] {
@@ -90,8 +89,7 @@ fn the_bias_code_is_given_of_a_block_of_version_one_to_four_alone() {
         let mut words = memory(instances::efuse::SIZE, 0);
         words[0x5c / 4] = minor << 26 | major << 29;
         words[0x60 / 4] = code << 8;
-        CoreFuseRegisters::host(&mut words)
-            .expect("host memory holds the block")
+        CoreFuseRegisters::new(CoreFuses::host(&mut words).expect("host memory holds the block"))
             .bias_code()
             .map(|code| code.get())
     };

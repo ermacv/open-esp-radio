@@ -49,10 +49,10 @@ use oer_ip_espressif_wifi_mac_block::receive::Limits;
 
 use crate::{
     peripherals::{
-        efuse::{CoreFuseRegisters, EfuseRegisters, SupplyFuseRegisters},
+        efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
         entropy::{EntropyRegisters, Generator},
         reset_cause::{ResetCauseRegisters, ResetCauses},
-        software_interrupt::{FromCpu1, SoftwareInterrupts},
+        software_interrupt::{FromCpu1, SoftwareInterrupts, WakeLine},
         system_timer::{self, BootstrapTimer, SystemTimer},
         timer_group::{self, AlarmParts, Group0, Group1},
         usb_serial_jtag as usb,
@@ -296,7 +296,7 @@ impl Root {
                 memspi3_psram,
                 iomux_mspi_psram_pins,
             ),
-            supply_fuses: SupplyFuseRegisters::new(supply_fuses),
+            supply_fuses: SupplyFuseRegisters::new(supply_fuses.supply_fuses),
             core_voltage: CoreVoltageParts::new(core_voltage),
             cache: L1Cache::new(cache_boot),
             cache_clock: CacheClock::new(hp_sys_clkrst_cache_clock),
@@ -536,18 +536,18 @@ impl Root {
                 ),
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
-                efuse: EfuseRegisters::new(efuse),
+                efuse: AddressFuseRegisters::new(efuse.efuse),
                 entropy: EntropyRegisters::new(
                     entropy,
                     Generator::new(trng_init, lp_periclkrst_rng_init),
                 ),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 core_voltage: CoreVoltageParts::new(core_voltage),
-                reset_cause: ResetCauseRegisters::new(reset_cause),
+                reset_cause: ResetCauseRegisters::new(reset_cause.lp_aon_reset_cause),
                 hart1: {
-                    let (line, irq) = FromCpu1::new(software_interrupt_1);
+                    let (line, irq) = FromCpu1::new(software_interrupt_1.from_cpu1);
                     let line = HartLine {
-                        line,
+                        line: WakeLine(line),
                         right: self.cpu1_line,
                     };
                     Hart1Parts {

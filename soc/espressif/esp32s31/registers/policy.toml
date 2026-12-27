@@ -120,7 +120,7 @@ registers = ["UART0_CTRL0"]
 [[partitions]]
 name = "EfusePeripherals"
 member = "efuse"
-description = "The eFuse controller's read words of the factory MAC and the chip revision, read once by the factory identity."
+description = "The eFuse controller's read words of the factory address, read once for the addresses of the chip's interfaces."
 
 [[partitions.parts]]
 name = "Efuse"

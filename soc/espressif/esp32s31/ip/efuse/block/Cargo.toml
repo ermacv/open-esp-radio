@@ -1,0 +1,20 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-efuse-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 IP block: what the chip's maker wrote into its eFuse, the factory address, the measured supply and the regulators' calibration"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
+oer-soc-espressif-esp32s31-knowledge = { path = "../../../knowledge" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

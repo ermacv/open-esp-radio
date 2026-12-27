@@ -44,6 +44,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
+    addresses::Addresses,
     console::Binding,
     platform::Entropy,
     start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer as AppTimer, Wake0},
@@ -53,7 +54,6 @@ use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
     peripherals::{
-        efuse::{FactoryIdentity, Interface},
         system_timer::SystimerAlarm1,
         timer_group::{AlarmInterrupt, Group0},
     },
@@ -385,9 +385,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, interrupts, hart) = chip.adopt(InterruptTable)?;
     let on_hart = hart.on_hart();
-    let factory = FactoryIdentity::read(chip.efuse);
-    let station = factory.address(Interface::Station);
-    let ap = factory.address(Interface::AccessPoint);
+    let Addresses {
+        station,
+        access_point: ap,
+    } = Addresses::read(chip.efuse).map_err(|_| name!("factory-address"; 32))?;
     let (radio_place, rights) = chip.rights.next();
     let (host, rights) = rights.next();
     let (link, rights) = rights.next();
@@ -1734,8 +1735,8 @@ impl oer_hil_agent::serve::Answer for Given<'_> {
         match self {
             Self::Lies(answer) => answer.write(frame),
             Self::BroughtUp(identity, waited, phy) => frame.write(&service::BroughtUp::Up {
-                station: identity.station,
-                ap: identity.ap,
+                station: identity.station.get().octets(),
+                ap: identity.ap.get().octets(),
                 lent_micros: waited.lent,
                 channel_micros: waited.channel,
                 phy: Some(**phy),
@@ -2205,7 +2206,7 @@ impl Kept<'_> {
             running,
             arena: self.arena,
             seen: &mut self.seen,
-            station: self.identity.station,
+            station: self.identity.station.get().octets(),
             sender,
             own: self.own,
         };
@@ -2773,7 +2774,7 @@ async fn window_asked<'x>(
             running,
             arena: kept.arena,
             seen: &mut kept.seen,
-            station: kept.identity.station,
+            station: kept.identity.station.get().octets(),
             sender,
             own: kept.own,
         };

@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Three devices of `LP_AON_CLKRST`, each over its PAC partition:
+//! Four devices of `LP_AON_CLKRST`, each over its PAC partition:
 //!
 //! - the CPU PLL's divider pair ([`CpllDivider`], `LpAonClkrstCpll`): the
 //!   word is handed over running; its owner compares and writes it;
@@ -9,7 +9,8 @@
 //!   `LpAonClkrstMemoryPll`): the bootstrap writes it as it sets the PLL up;
 //! - LP-fast's source selector ([`LpFastClock`], `LpAonRadioClock`): the
 //!   bootstrap writes it once; the runtime's PHY holds the same partition
-//!   through its own root and reads it alone.
+//!   through its own root and reads it alone;
+//! - why each hart last left reset ([`reset_cause`], `LpAonResetCause`): read alone.
 
 #[cfg(test)]
 extern crate std;
@@ -22,6 +23,8 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
     lp_aonclkrst::{LpAonClkrstCpll, LpAonClkrstMemoryPll, LpAonRadioClock},
 };
+
+pub mod reset_cause;
 
 /// The placement of the chip's own block.
 pub type Placed = At<instances::LpAonClkrst>;

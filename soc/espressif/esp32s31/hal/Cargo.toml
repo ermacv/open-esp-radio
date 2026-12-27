@@ -16,6 +16,7 @@ test-support = [
     "oer-portable-machine-riscv/test-support",
     "oer-portable-machine-mmio/test-support",
     "oer-portable-memory-dma/test-support",
+    "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block/test-support",
     "dep:oer-portable-machine-model",
     "dep:oer-portable-values-address-space",
     "dep:oer-soc-espressif-esp32s31-testing-models",
@@ -32,7 +33,6 @@ oer-portable-time-contracts-clock = { path = "../../../../portable/time/contract
 oer-soc-espressif-family-radio-phy = { path = "../../family/radio/phy" }
 oer-soc-espressif-family-radio-power = { path = "../../family/radio/power" }
 oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
-oer-soc-espressif-family-drivers-efuse = { path = "../../family/drivers/efuse" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-ip-espressif-systimer-block = { path = "../../../../ip/espressif/systimer/block" }
 oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }
@@ -60,6 +60,7 @@ oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block = { path = "../ip/i2c-ana-mst/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-block = { path = "../ip/hp-sys/block" }
 oer-soc-espressif-esp32s31-ip-lp-ana-block = { path = "../ip/lp-ana/block" }
+oer-soc-espressif-esp32s31-ip-efuse-block = { path = "../ip/efuse/block" }
 oer-soc-espressif-esp32s31-ip-bus-monitor-block = { path = "../ip/bus-monitor/block" }
 oer-soc-espressif-esp32s31-ip-pvt-block = { path = "../ip/pvt/block" }
 oer-soc-espressif-esp32s31-ip-lp-wdt-block = { path = "../ip/lp-wdt/block" }

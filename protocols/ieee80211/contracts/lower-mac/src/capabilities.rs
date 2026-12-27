@@ -236,9 +236,6 @@ pub struct LowerMacCapabilities {
     /// The longest MPDU a transmit buffer holds, without FCS
     /// and MIC.
     pub max_mpdu_length: MpduOctets,
-    /// The lowest [`TxPower::MaxDbm`](crate::TxPower::MaxDbm) ceiling the
-    /// backend applies; `None` when it applies none.
-    pub tx_power_ceiling_min_dbm: Option<oer_protocols_ieee80211_wire::power::Dbm>,
     /// The receive rules a station interface may request.
     pub station_receive_filters: ReceiveFilter,
     /// The receive rules an access-point interface may request.
@@ -402,14 +399,6 @@ impl LowerMacCapabilities {
                 "max_mpdu_length",
             ),
             (
-                match (self.tx_power_ceiling_min_dbm, chip.tx_power_ceiling_min_dbm) {
-                    (None, _) => true,
-                    (Some(_), None) => false,
-                    (Some(own), Some(least)) => own.get() >= least.get(),
-                },
-                "tx_power_ceiling_min_dbm",
-            ),
-            (
                 chip.station_receive_filters
                     .includes(self.station_receive_filters),
                 "station_receive_filters",
@@ -495,7 +484,6 @@ mod tests {
             },
             ampdu: AmpduCapabilities::NONE,
             max_mpdu_length: crate::MpduOctets::constant::<2304>(),
-            tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(0)),
             station_receive_filters: ReceiveRule::BSS_MEMBER,
             access_point_receive_filters: ReceiveRule::BSS_MEMBER,
             rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<7>(),
@@ -534,7 +522,6 @@ mod tests {
                 he_ldpc: Support::Unsupported,
                 ..chip.rates
             },
-            tx_power_ceiling_min_dbm: None,
             rx_block_ack_max_window: None,
             ..chip
         };
@@ -558,7 +545,7 @@ mod tests {
             ..chip
         };
         type Caps = LowerMacCapabilities;
-        let more: [(&str, Caps, Caps); 10] = [
+        let more: [(&str, Caps, Caps); 9] = [
             (
                 "bands",
                 chip,
@@ -603,16 +590,6 @@ mod tests {
                 "max_mpdu_length",
                 Caps {
                     max_mpdu_length: crate::MpduOctets::constant::<2305>(),
-                    ..chip
-                },
-                chip,
-            ),
-            (
-                "tx_power_ceiling_min_dbm",
-                Caps {
-                    tx_power_ceiling_min_dbm: Some(oer_protocols_ieee80211_wire::power::Dbm::new(
-                        -1,
-                    )),
                     ..chip
                 },
                 chip,

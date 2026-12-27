@@ -147,14 +147,10 @@ impl Ends {
             },
             words,
             // Two stations of one image draw apart.
-            draws: Draws(
-                u32::from_le_bytes([
-                    own.station[2],
-                    own.station[3],
-                    own.station[4],
-                    own.station[5],
-                ]) | 1,
-            ),
+            draws: Draws({
+                let [_, _, c, d, e, f] = own.station.get().octets();
+                u32::from_le_bytes([c, d, e, f]) | 1
+            }),
         }
     }
 
@@ -432,7 +428,7 @@ impl Net {
     /// A frame of `peer` came.
     fn read(&mut self, peer: Peer<PEERS>, msdu: MsduParts<'_>) {
         let from = self.address(peer);
-        let own = role::own(&self.own, peer.to_u8());
+        let own = role::own(&self.own, peer.to_u8()).get().octets();
         let to = msdu.destination.octets();
         let (of, destination) = if to == EVERYBODY {
             (&mut self.received.group, EVERYBODY)
@@ -553,7 +549,7 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
     }
 
     fn grant(&mut self, mut grant: Grant<Buffer, PEERS, MSDU>) {
-        let own = role::own(&self.own, grant.peer().to_u8());
+        let own = role::own(&self.own, grant.peer().to_u8()).get().octets();
         if let (Forwarding::On(ways), Some((_, from)), Some(address)) = (
             &mut self.forwarding,
             other(grant.peer()),

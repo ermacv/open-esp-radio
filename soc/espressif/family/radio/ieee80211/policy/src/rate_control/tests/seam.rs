@@ -57,7 +57,6 @@ impl Ieee80211Capabilities for Caps {
         },
         ampdu: AmpduCapabilities::NONE,
         max_mpdu_length: MpduOctets::constant::<2304>(),
-        tx_power_ceiling_min_dbm: None,
         station_receive_filters: ReceiveRule::BSS_MEMBER,
         access_point_receive_filters: ReceiveRule::BSS_MEMBER,
         rx_block_ack_max_tid: oer_protocols_ieee80211_wire::qos::Tid::constant::<0>(),

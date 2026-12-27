@@ -1,11 +1,11 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::rights::{ClockCounter, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
-    AlarmParts, CacheCounters, CoreControlRegisters, EfuseRegisters, EntropyRegisters, Group0,
-    Group1, InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1,
+    AddressFuseRegisters, AlarmParts, CacheCounters, CoreControlRegisters, EntropyRegisters,
+    Group0, Group1, InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1,
     RadioHardware, ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
-use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq};
+use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
 use crate::peripherals::usb_serial_jtag::EarlyConsole;
 use crate::system::boot::Clocks;
 use crate::system::cores::{self, Cores};
@@ -78,7 +78,7 @@ pub struct RuntimeResources {
     pub(super) software_interrupts: SoftwareInterrupts,
     pub(super) interrupt_matrix: crate::system::platform::interrupt_controller::MatrixParts,
     pub(super) pend_lines: crate::system::platform::PendLines<'static>,
-    pub(super) efuse: EfuseRegisters,
+    pub(super) efuse: AddressFuseRegisters,
     pub(super) entropy: EntropyRegisters,
     pub(super) sleep: crate::power::sleep::SleepRegisters,
     pub(super) core_voltage: super::CoreVoltageParts,
@@ -128,7 +128,7 @@ pub struct Hart1Parts {
     /// wake-stub word.
     pub permit: crate::system::cores::LaunchPermit,
     /// The hart's own software line, which wakes it where it rests.
-    pub line: HartLine<FromCpu1, Right<Cpu1Line>>,
+    pub line: HartLine<WakeLine<FromCpu1>, Right<Cpu1Line>>,
     /// That line's part for its handler.
     pub irq: FromCpu1Irq,
     /// The gate of the bus monitor, which the permit holds.
@@ -174,7 +174,7 @@ pub struct Hardware {
     /// Hart 0's pend lines: the pend handle of a level task's line, fixed
     /// at build, from either hart.
     pub pend_lines: crate::system::platform::PendLines<'static>,
-    pub efuse: EfuseRegisters,
+    pub efuse: AddressFuseRegisters,
     pub entropy: EntropyRegisters,
     /// The PMU's light-sleep request and the LP timer that wakes it.
     pub sleep: crate::power::sleep::SleepRegisters,

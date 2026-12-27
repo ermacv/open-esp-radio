@@ -39,7 +39,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::extensions::wmm::TxopLimit;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, SpatialStreams};
-use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::Tid;
 
 /// The longest A-MPDU at each rate: HT up to its longest PSDU (IEEE Std 802.11-2024, 9.4.2.54.3:
@@ -82,7 +81,6 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         max_length: &AMPDU_LENGTHS,
     },
     max_mpdu_length: MpduOctets::constant::<LONGEST_MPDU>(),
-    tx_power_ceiling_min_dbm: Some(Dbm::new(0)),
     station_receive_filters: ReceiveRule::BSS_MEMBER,
     // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
     access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),

@@ -84,3 +84,22 @@ fn a_hart_s_counter_is_read_from_its_own_word() {
         [0x4000_1000, 0x4000_2000]
     );
 }
+
+#[test]
+fn a_debugger_is_seen_at_its_own_hart_alone_and_by_its_module() {
+    use oer_soc_espressif_esp32s31_pac::bus_monitor::debug_mode;
+    for active in Hart::ALL {
+        let index = (debug_mode::OFFSET + active.get() * debug_mode::STRIDE) / 4;
+        for (mask, seen) in [
+            (debug_mode::DEBUG_MODE_MASK, false),
+            (debug_mode::DEBUG_MODULE_ACTIVE_MASK, true),
+        ] {
+            let mut words = std::vec![0_u32; instances::bus_monitor::SIZE / 4];
+            words[index] = mask;
+            let debugger = Debugger::new(DebugModeStatus::host(&mut words).expect("the words"));
+            for hart in Hart::ALL {
+                assert_eq!(debugger.attached(hart), seen && hart == active);
+            }
+        }
+    }
+}

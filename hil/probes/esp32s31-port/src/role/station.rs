@@ -1,6 +1,7 @@
 //! A station alone.
 
 use core::mem::MaybeUninit;
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_hil_services_wifi_port::{Interface, Protection, Refusal};
 use oer_portable_memory_placement::Occupied;
@@ -39,7 +40,7 @@ pub(crate) type Engine<'r, 'e, 'p, 'id> = EngineOfStation<
 >;
 
 /// The board's address towards its peer.
-pub(crate) const fn own(identity: &Identity, _at: u8) -> [u8; 6] {
+pub(crate) const fn own(identity: &Identity, _at: u8) -> IndividualAddress {
     identity.station
 }
 
@@ -53,7 +54,7 @@ pub(crate) fn place<'r, 'e, 'p, 'id>(
     rights: Rights<'id>,
     gate: TransmitGate<'id>,
 ) -> Option<Occupied<'r, Engine<'r, 'e, 'p, 'id>>> {
-    let own = super::individual(identity.station)?;
+    let own = identity.station;
     Some(Engine::place(
         room,
         BUDGET,
