@@ -504,6 +504,7 @@ pub struct TsfStands<'p, 'id> {
 /// The TSF's place, running.
 pub struct TsfRuns<'p, 'id> {
     place: &'p mut TsfPlace<'id>,
+    zero: Instant,
 }
 
 impl<'id> TsfPlace<'id> {
@@ -526,7 +527,7 @@ impl<'id> TsfPlace<'id> {
     pub const fn now(&mut self) -> TsfNow<'_, 'id> {
         match self.state {
             TsfState::Stopped(_) => TsfNow::Stopped(TsfStands { place: self }),
-            TsfState::Running(..) => TsfNow::Running(TsfRuns { place: self }),
+            TsfState::Running(_, zero) => TsfNow::Running(TsfRuns { place: self, zero }),
         }
     }
 
@@ -563,11 +564,16 @@ impl<'p, 'id> TsfStands<'p, 'id> {
         // lent to the port's write and its successor written over the place's.
         let zero = port.start_tsf(Sealed::new(), &tsf_stopped());
         place.state = TsfState::Running(tsf_running(), zero);
-        TsfRuns { place }
+        TsfRuns { place, zero }
     }
 }
 
 impl<'p, 'id> TsfRuns<'p, 'id> {
+    /// The instant from which it counts.
+    pub const fn zero(&self) -> Instant {
+        self.zero
+    }
+
     /// Stop it.
     pub fn stop<P: ControlCommands<'id>>(self, port: &mut P) -> TsfStands<'p, 'id> {
         let place = self.place;

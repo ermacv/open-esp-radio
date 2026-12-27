@@ -63,7 +63,7 @@ fn an_announced_switch_is_followed() {
 fn our_access_point_announces_the_switch_once() {
     installed(|mint| {
         let mut world = connected_world(mint);
-        world.arbiter.want_access_point();
+        world.arbiter.want_access_point(at(0), channel(6));
         world.arbiter.access_point(ours(100));
         world.run(at(90));
         world.take();

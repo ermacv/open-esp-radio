@@ -35,6 +35,10 @@ pub mod kind {
     pub enum Disconnect {}
     /// Its background scan.
     pub enum Scan {}
+    /// An access point's start.
+    pub enum Start {}
+    /// Its stop.
+    pub enum Stop {}
     /// The controller's shutdown.
     pub enum Shutdown {}
 }

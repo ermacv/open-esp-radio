@@ -100,7 +100,7 @@ fn a_receive_load_lends_every_frame_and_counts_its_turns() {
             RECEIVED,
             WirePort,
         > = Service::new(owner, MemoryPolicy::KEEP, stopping);
-        let lanes: &mut LendingLanes<'_, '_, _, SIZE, DEPTH, RECEIVED, CREDIT, WireHeld> =
+        let lanes: crate::RestingLendingLanes<'_, '_, _, SIZE, DEPTH, RECEIVED, CREDIT, WireHeld> =
             LendingLanes::place(Box::leak(Box::new_uninit()));
         let mut socket = service
             .bind_lending::<CREDIT>(PORT, Dscp::default(), group, lanes)

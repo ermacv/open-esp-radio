@@ -603,14 +603,14 @@ enum Run<C> {
 /// use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, StationChannel};
 /// use oer_protocols_ieee80211_core_arbiter::Arbiter;
 /// fn wants<'id, K: Ieee80211Capabilities>(arbiter: &mut Arbiter<'id, StationChannel<K>>) {
-///     arbiter.want_access_point();
+///     arbiter.unwant_access_point();
 /// }
 /// ```
 /// ```
 /// use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities};
 /// use oer_protocols_ieee80211_core_arbiter::Arbiter;
 /// fn wants<'id, K: Ieee80211Capabilities>(arbiter: &mut Arbiter<'id, BssChannel<K>>) {
-///     arbiter.want_access_point();
+///     arbiter.unwant_access_point();
 /// }
 /// ```
 impl<K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'_, BssChannel<K>, Path> {
@@ -620,10 +620,21 @@ impl<K: Ieee80211Capabilities, Path: PoolPath> Arbiter<'_, BssChannel<K>, Path> 
         self.beacons
     }
 
-    /// The composition wants the access point to run, in this run of the radio.
-    pub fn want_access_point(&mut self) {
+    /// The access point is to run, in this run of the radio: beside a connected station on that one's
+    /// channel, and without a link on `own`, where the port goes once the station asks for no channel.
+    /// The wish ends with the run, by [`Self::unwant_access_point`], or as the access point stops though
+    /// nobody told it to.
+    pub fn want_access_point(&mut self, now: Instant, own: BssChannel<K>) {
         if let Run::On(run) = &mut self.run {
-            run.want_access_point(&mut self.leases, &mut self.owed);
+            run.want_access_point(now, own, &mut self.leases, &mut self.owed);
+        }
+    }
+
+    /// It is to run no more, and has no channel to go back to: a start that it was not told of is taken
+    /// back, and one that runs or comes up is told to stop.
+    pub fn unwant_access_point(&mut self) {
+        if let Run::On(run) = &mut self.run {
+            run.unwant_access_point(&mut self.leases, &mut self.owed);
         }
     }
 

@@ -26,7 +26,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRole, ReceivePort, Received,
-    RxHead, TsfIs, TsfNow, TsfRuns, TsfStands,
+    RxHead, TsfIs, TsfNow, TsfStands,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
@@ -118,9 +118,10 @@ pub type EmptyClientRoom = &'static mut MaybeUninit<ClientLink>;
 
 /// What became of a BSS that was to start.
 pub enum Starts<K: 'static> {
-    /// Its interface receives, its group is linked with its key, and its TSF runs. The place of its
-    /// facts comes back with its stop.
-    Started,
+    /// Its interface receives, its group is linked with its key, and its TSF runs, from this instant on:
+    /// each target time of its beacons is counted from there. The place of its facts comes back with its
+    /// stop.
+    Started(Instant),
     /// It does not run, and nothing changed: here is the place of its facts.
     Refused(NotStarted, EmptyBssRoom<K>),
 }
@@ -289,6 +290,9 @@ pub enum BssCommand<T, B, K: 'static, const CLIENTS: usize> {
     /// group's too, and what the engine owed of its own is withdrawn. It is the last of a run's
     /// commands.
     Stop(TicketOf<bss_kind::Stop, T>),
+    /// The block of a frame's goes back to the port that lent it, in every state of the data: no frame is
+    /// given with this ticket any more. The installation's retirement waits for each.
+    Return(FrameTicket<T>, B),
 }
 
 /// What of a [`BssCommand`] lies in a lane beside its ticket.
@@ -298,6 +302,7 @@ pub enum BssWord<B, K: 'static, const CLIENTS: usize> {
     Protection(ApBssProtection),
     Switch(BssSwitch),
     Stop,
+    Return(Index<GIVEN_FRAMES>, B),
 }
 
 impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
@@ -311,6 +316,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             Self::Protection(ticket, protection) => (ticket.0, BssWord::Protection(protection)),
             Self::Switch(ticket, switch) => (ticket.0, BssWord::Switch(switch)),
             Self::Stop(ticket) => (ticket.0, BssWord::Stop),
+            Self::Return(FrameTicket { at, ticket }, block) => (ticket, BssWord::Return(at, block)),
         }
     }
 
@@ -323,6 +329,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             BssWord::Protection(protection) => Self::Protection(TicketOf::new(ticket), protection),
             BssWord::Switch(switch) => Self::Switch(TicketOf::new(ticket), switch),
             BssWord::Stop => Self::Stop(TicketOf::new(ticket)),
+            BssWord::Return(at, block) => Self::Return(FrameTicket { at, ticket }, block),
         }
     }
 }
@@ -344,6 +351,8 @@ pub enum BssEnd<T, B, K: 'static> {
     /// port or is on the air. It is told behind the end of every other command, of each lane, and
     /// brings the place of the facts of the BSS that ran.
     Stopped(TicketOf<bss_kind::Stop, T>, Option<EmptyBssRoom<K>>),
+    /// The port has the block.
+    Returned(FrameTicket<T>),
 }
 
 /// What of a [`BssEnd`] lies in a lane beside its ticket.
@@ -353,6 +362,7 @@ pub enum BssEndWord<B, K: 'static> {
     Protected(Done),
     Switches(Switches),
     Stopped(Option<EmptyBssRoom<K>>),
+    Returned(Index<GIVEN_FRAMES>),
 }
 
 impl<T, B, K> BssEnd<T, B, K> {
@@ -366,6 +376,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             Self::Protected(ticket, done) => (ticket.0, BssEndWord::Protected(done)),
             Self::Switches(ticket, switches) => (ticket.0, BssEndWord::Switches(switches)),
             Self::Stopped(ticket, room) => (ticket.0, BssEndWord::Stopped(room)),
+            Self::Returned(FrameTicket { at, ticket }) => (ticket, BssEndWord::Returned(at)),
         }
     }
 
@@ -379,6 +390,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             BssEndWord::Protected(done) => Self::Protected(TicketOf::new(ticket), done),
             BssEndWord::Switches(switches) => Self::Switches(TicketOf::new(ticket), switches),
             BssEndWord::Stopped(room) => Self::Stopped(TicketOf::new(ticket), room),
+            BssEndWord::Returned(at) => Self::Returned(FrameTicket { at, ticket }),
         }
     }
 }
@@ -511,6 +523,8 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     /// How many switches were ordered, wrapping: it tells an announcement from the next.
     orders: u32,
     pub(super) stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
+    /// Whose blocks went back to the port, by the frame's place.
+    back: [Place<T::Bss>; GIVEN_FRAMES],
     clients: [Occupied<'r, ClientCell<T>>; CLIENTS],
     /// Whose place holds a command, and whose a question: the ends are looked for in those places
     /// alone, behind each section.
@@ -556,6 +570,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
                 switch: Place::Free,
                 orders: 0,
                 stop: StopPlace::Free,
+                back: [const { Place::Free }; GIVEN_FRAMES],
                 clients: clients.each_mut().map(|place| {
                     let empty = ClientCell {
                         command: ClientPlace::Free,
@@ -665,6 +680,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
             && matches!(self.start, Place::Free)
             && matches!(self.protection, Place::Free)
             && matches!(self.switch, Place::Free)
+            && self.back.iter().all(|place| matches!(place, Place::Free))
             && self.commands.is_empty()
             && self.queries.is_empty()
     }
@@ -878,6 +894,11 @@ step! {
                 engine.parts.lane().switch = Place::Taken((ticket, switches));
                 Rest::Event
             }
+            BssCommand::Return(FrameTicket { at, ticket }, block) => {
+                turn.port.block_unused(block);
+                *at.slot(&mut engine.parts.lane().back) = Place::Taken(ticket);
+                engine.intake(turn)
+            }
             BssCommand::Stop(ticket) => {
                 engine.parts.lane().stop = StopPlace::Waits(ticket);
                 steps!(follow(engine, turn))
@@ -931,11 +952,12 @@ step! {
         // Its own rates and its preamble hold from now on, whether its members ask for more or not.
         access_point.plane.protects(bss.asks());
         // The first beacon is due at the zero, behind everything that it stands for.
-        if let TsfNow::Stopped(stands) = access_point.clock.now() {
-            let _: TsfRuns<'_, '_> = stands.start(turn.port);
-        }
+        let zero = match access_point.clock.now() {
+            TsfNow::Stopped(stands) => stands.start(turn.port).zero(),
+            TsfNow::Running(runs) => runs.zero(),
+        };
         engine.parts.lane().bss = BssIs::Runs(bss);
-        (Starts::Started, rest.and(engine.intake(turn)))
+        (Starts::Started(zero), rest.and(engine.intake(turn)))
     }
 
     /// Take a command of one client.
@@ -1298,6 +1320,11 @@ ends! {
             return Some(BssEnd::Switches(ticket, switches));
         }
         for at in Index::every() {
+            if let Some(ticket) = at.slot(&mut lane.back).give() {
+                return Some(BssEnd::Returned(FrameTicket { at, ticket }));
+            }
+        }
+        for at in Index::every() {
             let to = at.entry(&engine.parts.lane().frames).to;
             let access_point = clients!(engine);
             let unlinked = to.client().is_none_or(|client| access_point.unlinked(client));
@@ -1428,6 +1455,14 @@ pub(super) fn bss_ends<
     }
     if let Some((ticket, switches)) = lane.switch.give() {
         end(AccessPointEnd::Bss(BssEnd::Switches(ticket, switches)));
+    }
+    for at in Index::every() {
+        if let Some(ticket) = at.slot(&mut lane.back).give() {
+            end(AccessPointEnd::Bss(BssEnd::Returned(FrameTicket {
+                at,
+                ticket,
+            })));
+        }
     }
     let room = match core::mem::replace(&mut lane.bss, BssIs::Nothing) {
         BssIs::Runs(bss) => Some(bss.facts.vacate().1),

@@ -66,6 +66,12 @@ never withdrawn, and a second such join within the policy's
 `min_follow_interval` is refused with the moment to retry. An access point that does not say in time when it switches
 (`AccessPointFact::Switches`) ends the lease (`SwitchTimeout`). One that stops lets the join go alone.
 
+**Its owner wants the access point, and wants it no more** (`want_access_point`, `unwant_access_point`), and no other way
+starts or stops it. Beside a connected station it starts on that one's channel. Without a link it has the channel that
+the wish names: the port goes there once the station asks for none, and one that gave way goes back to where it ran. One
+that stopped though nobody told it to is wanted again by its owner's word alone, so that a restart keeps its delay whoever
+connects meanwhile.
+
 **The policy's times fit together** (`ArbiterPolicy::alone`, or `beside` an access point; a constant): an absence has room for both its ways, each of what is
 set aside for the air (`quiet`) and a retune, for the shortest listening, and for a lead's worth of delay at its
 beginning. Beside an access point it lies between two of its beacons, a guard from each: the interval is checked with

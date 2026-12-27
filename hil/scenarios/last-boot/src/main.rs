@@ -42,6 +42,9 @@ const TO_THE_PROGRAM: Duration = Duration::from_secs(2);
 /// The least of it where nobody reads: a start that is read takes less than a tenth of a second.
 const UNREAD_AT_LEAST: Duration = Duration::from_millis(200);
 
+/// How far behind a refused load the hart is told of it, in octets of code: some tens were seen.
+const TOLD_WITHIN: u32 = 0x100;
+
 /// The bound of an end: longer than any hold of the watchdog.
 const GONE: Duration = Duration::from_secs(20);
 
@@ -177,6 +180,8 @@ enum Told {
     IllegalInstructionInAnInterrupt,
     /// An access fault of the load from an unmapped page, by its address.
     RefusedLoad,
+    /// The same, told behind the load: the load's own instruction is told, and lies before `mepc`.
+    RefusedLoadToldLate,
     Program(&'static str),
     Restart,
     Another,
@@ -211,7 +216,15 @@ impl Told {
                 if fault.trap.mcause & CAUSE == LOAD_ACCESS_FAULT
                     && fault.trap.mtval & OFFSET == LOADED_AT =>
             {
-                Self::RefusedLoad
+                match fault.trap.failed_access {
+                    None => Self::RefusedLoad,
+                    Some(made)
+                        if (1..=TOLD_WITHIN).contains(&fault.trap.mepc.saturating_sub(made)) =>
+                    {
+                        Self::RefusedLoadToldLate
+                    }
+                    Some(_) => Self::Another,
+                }
             }
             evidence::End::Program { reason } if reason.as_str() == FAULT => Self::Program(FAULT),
             evidence::End::Program { reason } if reason.as_str() == LOAD_ANSWERED => {
@@ -421,6 +434,14 @@ const STEPS: &[Step] = &[
         stood: Place::Somewhere,
         end: Told::RefusedLoad,
         starts: 2,
+    },
+    Step {
+        name: "well-then-no-device",
+        act: Act::WellThen(Way::Unmapped(Window::Peripherals)),
+        cause: (ResetReason::Software, SOFTWARE),
+        stood: Place::Somewhere,
+        end: Told::RefusedLoadToldLate,
+        starts: 1,
     },
     Step {
         name: "well-then-trap-in-an-interrupt",
@@ -703,6 +724,7 @@ mod tests {
                     ra: 0,
                     sp: 0,
                     mscratch: 0,
+                    failed_access: None,
                 },
                 observed: None,
             })
@@ -790,6 +812,7 @@ mod tests {
                 ra: 0,
                 sp: 0x5400_0000,
                 mscratch: 0x5400_0000,
+                failed_access: None,
             },
             observed: None,
         };
@@ -818,6 +841,7 @@ mod tests {
                     ra: 0,
                     sp: 0,
                     mscratch: 0,
+                    failed_access: None,
                 },
                 observed: None,
             }))
@@ -827,5 +851,30 @@ mod tests {
         assert_eq!(fault(clic | LOAD_ACCESS_FAULT, address), Told::RefusedLoad);
         assert_eq!(fault(clic | LOAD_ACCESS_FAULT, 0), Told::Another);
         assert_eq!(fault(clic | 7, address), Told::Another);
+    }
+
+    /// The load's own instruction lies a little before the one at which the hart was told.
+    #[test]
+    fn a_load_that_was_told_late_is_told_by_its_own_instruction() {
+        let told = |failed_access| {
+            Told::of(&evidence::End::Exception(evidence::ExceptionFault {
+                trap: evidence::TrapState {
+                    hart: 0,
+                    mcause: 0x3800_0000 | LOAD_ACCESS_FAULT,
+                    mepc: 0x5001_79bc,
+                    mtval: 0x2700_0000 | LOADED_AT,
+                    ra: 0,
+                    sp: 0,
+                    mscratch: 0,
+                    failed_access,
+                },
+                observed: None,
+            }))
+        };
+        assert_eq!(told(Some(0x5001_79b0)), Told::RefusedLoadToldLate);
+        assert_eq!(told(None), Told::RefusedLoad);
+        for elsewhere in [0x5001_79bc, 0x5001_79c0, 0x5001_0000] {
+            assert_eq!(told(Some(elsewhere)), Told::Another);
+        }
     }
 }

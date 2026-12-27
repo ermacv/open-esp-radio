@@ -630,7 +630,7 @@ fn an_upstream_switch_moves_the_port_with_the_access_points_word() {
 fn an_upstream_switch_waits_for_an_access_point_that_starts() {
     installed(|mint| {
         let (arbiter, _home, _) = connected(mint);
-        arbiter.want_access_point();
+        arbiter.want_access_point(at(0), channel(1));
         assert!(matches!(
             one(arbiter, at(0)),
             ArbiterAction::AccessPoint(AccessPointCommand::Start(on)) if on == channel(1)
@@ -650,6 +650,101 @@ fn an_upstream_switch_waits_for_an_access_point_that_starts() {
         assert!(
             matches!(said, ArbiterAction::AccessPoint(command) if command == switches(6, at(260)))
         );
+    });
+}
+
+fn starts_on(action: &Action<'_>, number: u8) -> bool {
+    matches!(action, ArbiterAction::AccessPoint(AccessPointCommand::Start(on)) if *on == channel(number))
+}
+
+/// Without a station's link a wanted access point has its own channel: the port goes there and it starts,
+/// at once where the station asks for nothing, and else as that one says that it has no link.
+#[test]
+fn a_wanted_access_point_without_a_link_has_its_own_channel() {
+    installed(|mint| {
+        let (arbiter, place, _) = alone(mint);
+        let join = joins(arbiter, at(0), 6, place);
+        let _order = moves(arbiter, at(0));
+        arbiter.moved(MoveDone::Moved);
+        let _started = one(arbiter, at(0));
+        arbiter.want_access_point(at(1), channel(11));
+        assert!(actions(arbiter, at(5)).is_empty(), "the station joins");
+        arbiter.leave(join);
+        let _place = gone(arbiter, at(10));
+        arbiter.upstream(at(10), UpstreamFact::NoLink);
+        assert!(matches!(moves(arbiter, at(10)), MoveOrder::Home { to, .. } if to == channel(11)));
+        arbiter.moved(MoveDone::Moved);
+        assert!(starts_on(&one(arbiter, at(10)), 11));
+
+        arbiter.access_point(AccessPointFact::Stopped);
+        arbiter.want_access_point(at(20), channel(6));
+        let _order = moves(arbiter, at(20));
+        arbiter.moved(MoveDone::Moved);
+        assert!(starts_on(&one(arbiter, at(20)), 6));
+    });
+}
+
+/// An access point that stopped by itself, or never came up, is its owner's to want again: no station
+/// that connects starts it.
+#[test]
+fn an_access_point_that_stopped_by_itself_starts_by_its_owners_word_alone() {
+    for ran in [false, true] {
+        installed(|mint| {
+            let (arbiter, link, _) = connected(mint);
+            arbiter.want_access_point(at(0), channel(11));
+            assert!(starts_on(&one(arbiter, at(0)), 1));
+            if ran {
+                runs(arbiter, 1);
+            }
+            arbiter.access_point(AccessPointFact::Stopped);
+            arbiter.leave(link);
+            let place = gone(arbiter, at(10));
+            arbiter.upstream(at(10), UpstreamFact::NoLink);
+            let _again = joins(arbiter, at(10), 1, place);
+            let _started = one(arbiter, at(10));
+            arbiter.upstream(at(20), UpstreamFact::Connected(channel(1)));
+            assert!(actions(arbiter, at(20)).is_empty());
+            arbiter.want_access_point(at(30), channel(11));
+            assert!(starts_on(&one(arbiter, at(30)), 1));
+        });
+    }
+}
+
+/// One that is wanted no more is told to stop once it was told to start, and only then; nothing starts it
+/// again, and the port does not go for it.
+#[test]
+fn an_access_point_that_is_wanted_no_more_stays_down() {
+    installed(|mint| {
+        let (arbiter, _place, _) = alone(mint);
+        // Its way there is taken back.
+        arbiter.want_access_point(at(0), channel(6));
+        arbiter.unwant_access_point();
+        assert!(actions(arbiter, at(0)).is_empty());
+        // One that comes up, and one that runs.
+        for ran in [false, true] {
+            arbiter.want_access_point(at(2), channel(1));
+            assert!(starts_on(&one(arbiter, at(2)), 1));
+            if ran {
+                runs(arbiter, 1);
+            }
+            arbiter.unwant_access_point();
+            assert!(matches!(
+                one(arbiter, at(2)),
+                ArbiterAction::AccessPoint(AccessPointCommand::Stop)
+            ));
+            arbiter.access_point(AccessPointFact::Stopped);
+            arbiter.upstream(at(3), UpstreamFact::NoLink);
+            assert!(actions(arbiter, at(3)).is_empty());
+        }
+    });
+    // A start that it was not told of is taken back, and no stop is told.
+    installed(|mint| {
+        let (arbiter, _link, _) = connected(mint);
+        arbiter.want_access_point(at(0), channel(1));
+        arbiter.unwant_access_point();
+        assert!(actions(arbiter, at(0)).is_empty());
+        arbiter.upstream(at(1), UpstreamFact::Connected(channel(1)));
+        assert!(actions(arbiter, at(1)).is_empty());
     });
 }
 
@@ -824,7 +919,7 @@ fn a_lost_upstream_is_searched_for_then_the_access_point_stops() {
         };
         let (arbiter, mut place, _) = with(mint, policy);
         arbiter.upstream(at(0), UpstreamFact::Connected(channel(1)));
-        arbiter.want_access_point();
+        arbiter.want_access_point(at(0), channel(1));
         let _told = actions(arbiter, at(0));
         runs(arbiter, 1);
         arbiter.upstream(at(10), UpstreamFact::Lost);
@@ -922,7 +1017,7 @@ fn a_visit_that_waits_loses_none_of_its_listening() {
     for starts in [false, true] {
         installed(|mint| {
             let (arbiter, home, _) = connected(mint);
-            arbiter.want_access_point();
+            arbiter.want_access_point(at(0), channel(1));
             let _start = one(arbiter, at(0));
             if !starts {
                 runs(arbiter, 1);
@@ -958,7 +1053,7 @@ fn a_visit_that_waits_loses_none_of_its_listening() {
 fn a_visit_beside_an_access_point_that_came_up_is_asked_for_again() {
     installed(|mint| {
         let (arbiter, home, _) = connected(mint);
-        arbiter.want_access_point();
+        arbiter.want_access_point(at(0), channel(1));
         let _start = one(arbiter, at(0));
         arbiter.leave(home);
         let place = gone(arbiter, at(1));
@@ -1137,7 +1232,7 @@ fn the_arbiter_stays_through_the_ends_of_its_runs() {
 fn a_run_that_ends_takes_a_start_back_that_nobody_heard() {
     installed(|mint| {
         let (arbiter, _home, _) = connected(mint);
-        arbiter.want_access_point();
+        arbiter.want_access_point(at(0), channel(1));
         arbiter.ends(ArbiterEnd::PortFailed);
         assert!(
             actions(arbiter, at(1))

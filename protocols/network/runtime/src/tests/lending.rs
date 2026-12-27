@@ -22,7 +22,10 @@ use super::{
     BLOCKS, CREDITS, DEPTH, LOCAL, OUR_IP, RECEIVED, SIZE, TestPair, TestSocket, WireHeld,
     WirePort, run_tasks, settle, storage, udp_frame,
 };
-use crate::{LendingLanes, LendingSocket, MemoryPolicy, Received, Service, ServiceEvent, StopLane};
+use crate::{
+    LendingLanes, LendingSocket, MemoryPolicy, Received, RestingLendingLanes, Service,
+    ServiceEvent, StopLane,
+};
 
 const LENDING: u16 = 6000;
 const COPYING: u16 = 5000;
@@ -44,7 +47,7 @@ impl EventSink<ServiceEvent> for Drops {
 }
 
 fn lending_storage<'n, B: 'n>()
--> &'n mut LendingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS, WireHeld> {
+-> RestingLendingLanes<'n, 'n, B, SIZE, DEPTH, RECEIVED, CREDITS, WireHeld> {
     LendingLanes::place(Box::leak(Box::new_uninit()))
 }
 
@@ -413,7 +416,7 @@ fn a_credit_the_account_cannot_hold_refuses_the_bind_and_returns_the_storage() {
         // Nothing changed: the same storage binds a credit that fits.
         assert!(
             service
-                .bind_lending::<1>(LENDING, Dscp::default(), Group::shared(), refused.storage)
+                .bind_lending::<1>(LENDING, Dscp::default(), Group::shared(), refused.lanes)
                 .is_ok()
         );
     });
@@ -596,5 +599,49 @@ fn a_lending_socket_hears_that_nobody_has_the_port() {
         };
         run_tasks(clock, service.run(clock, &mut drops), drive);
         assert!(drops.0.is_empty());
+    });
+}
+
+/// A dropped lending socket's lanes are the next one's while a datagram is still lent: its loan
+/// counts, and nothing of it is in the lanes.
+#[test]
+fn a_dropped_lending_socket_s_lanes_are_the_next_one_s() {
+    with_local_network(|right| {
+        let (mut service, copying, mut lending, wire, _stop) = lending(right, 4, 1);
+        let clock: &VirtualClock = Box::leak(Box::new(VirtualClock::new()));
+        let mut drops = Drops::default();
+        let turns = |run: core::pin::Pin<&mut dyn Future<Output = ()>>| {
+            let cx = &mut core::task::Context::from_waker(core::task::Waker::noop());
+            let mut run = run;
+            for _ in 0..16 {
+                assert!(run.as_mut().poll(cx).is_pending());
+            }
+        };
+        let mut held = None;
+        for round in 0..2_u8 {
+            arrive(&wire, LENDING, &[round]);
+            turns(core::pin::pin!(service.run(clock, &mut drops)));
+            // The first is in hands as its socket goes; the second lies in the lane.
+            if round == 0 {
+                held = lending.try_receive();
+                assert!(held.is_some());
+            }
+            drop(lending);
+            turns(core::pin::pin!(service.run(clock, &mut drops)));
+            assert!(service.take_lanes().is_none(), "they are a lending one's");
+            let lanes = service.take_lending_lanes().unwrap();
+            if round == 0 {
+                assert_eq!(lent_out(&wire), 1, "it is still lent");
+                drop(held.take());
+            }
+            assert_eq!(lent_out(&wire), 0);
+            lending = service
+                .bind_lending::<1>(LENDING, Dscp::default(), Group::shared(), lanes)
+                .ok()
+                .unwrap();
+            assert!(lending.try_receive().is_none(), "nothing of the last one");
+        }
+        assert_eq!(drops.0, []);
+        drop((copying, lending));
     });
 }

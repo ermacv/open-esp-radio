@@ -26,8 +26,8 @@ use crate::diagnostics::{Diagnostics, Stage, Tally};
 use crate::local::{LocalEnd, LocalRefused, NextOffers, Produce, Producer, Producers};
 use crate::observation::{Blocks, Credits, LocalEvent, PublishEnd, ServiceEvent, TurnEnd, seen};
 use crate::socket::{
-    Answer, LendingLanes, LendingSocket, LentEnd, Request, Sent, ServiceEnd, Socket, SocketLanes,
-    lanes, lending_lanes,
+    Answer, Ending, LendingService, LendingSocket, Request, RestingLanes, RestingLendingLanes,
+    Sent, ServiceSide, SideOf, Socket,
 };
 use crate::streams::{Kept, Listen, Listens, Plan, Seat, SeatStorage, Seating, Seats, Words};
 use crate::watch::{ConfigurationWatch, Says, Watch};
@@ -114,7 +114,7 @@ enum Returned {
 /// The lane that stops a service: whoever holds its sender asks once.
 pub type StopLane = Queue<(), 1>;
 
-/// What a lending bind answers: the socket, or the refusal with its storage.
+/// What a lending bind answers: the socket, or the refusal with its lanes.
 type LendingBind<
     'a,
     'm,
@@ -126,7 +126,7 @@ type LendingBind<
     H,
 > = Result<
     LendingSocket<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>,
-    BindRefused<'a, LendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>>,
+    BindRefused<RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>>,
 >;
 
 /// Whether a service gives its port blocks to copy into.
@@ -236,11 +236,11 @@ struct Watching<'a> {
     seen: u32,
 }
 
-/// A socket the core refused, with its storage untouched for another try.
+/// A socket the core refused, with its lanes untouched for another try.
 #[derive(Debug)]
-pub struct BindRefused<'a, T> {
+pub struct BindRefused<T> {
     pub reason: OpenRefused,
-    pub storage: &'a mut T,
+    pub lanes: T,
 }
 
 /// A socket while it is open: only an open socket is owed blocks, so its
@@ -262,9 +262,9 @@ struct Bound<
     const CREDITS: usize,
     H,
 > {
-    end: ServiceEnd<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
-    /// A lending socket's loans.
-    lent: Option<LentEnd<'a, 'm, B, H, LANE>>,
+    side: Served<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>,
+    /// What it hears by, and what says that the service ended.
+    ending: Ending<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
     open: Option<Open<B>>,
     /// Where the core tells this socket's ends, which outlives its close.
     ends: Ends<B>,
@@ -274,19 +274,53 @@ struct Bound<
     commands: [Option<(CommandId<B>, u8)>; CREDITS],
     closing: Option<CommandId<B>>,
     /// Whether its received datagrams flow to its lane.
-    delivery: Delivery,
+    delivery: Delivery<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
     /// What this socket's reserved blocks count toward.
     group: Group<B>,
 }
 
+/// The service's side of a socket's lanes, by what the socket receives in.
+enum Served<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const LANE: usize,
+    const CREDITS: usize,
+    H,
+> {
+    Copies(&'a mut ServiceSide<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>),
+    /// The port's own buffers too.
+    Lends(&'a mut LendingService<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>),
+}
+
+impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const CREDITS: usize, H>
+    Served<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, H>
+{
+    const fn end(&mut self) -> &mut ServiceSide<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS> {
+        match self {
+            Self::Copies(end) => end,
+            Self::Lends(service) => service.end,
+        }
+    }
+}
+
 /// Whether a bound socket's received datagrams flow to its lane.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Delivery {
+enum Delivery<
+    'a,
+    'm,
+    B,
+    const SIZE: usize,
+    const DEPTH: usize,
+    const LANE: usize,
+    const CREDITS: usize,
+> {
     Flowing,
     /// A received datagram waits for room in the lane.
     Blocked,
-    /// The socket was dropped and its lanes are drained.
-    Abandoned,
+    /// The socket was dropped: its side, which went with that.
+    Abandoned(SideOf<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>),
 }
 
 /// What a service is made of, for [`Service::place`].
@@ -525,6 +559,12 @@ impl<
         seats: [Seat<'a, 'm, B, SIZE, UP, DOWN, READ>; N],
     ) -> Listens<'a, 'm, B, SIZE, UP, DOWN, READ, N> {
         self.seats.listen(&mut self.owner, listen, seats)
+    }
+
+    /// A seat that was dropped, for [`Seat::client`] or [`Self::listen`] again, with the share of
+    /// the kept blocks that it had. `None` while no turn has heard of one.
+    pub fn take_seat(&mut self) -> Option<Seat<'a, 'm, B, SIZE, UP, DOWN, READ>> {
+        self.seats.take_seat()
     }
 }
 
@@ -945,31 +985,31 @@ impl<
     /// exists only once its service holds the other. A refusal changes nothing.
     ///
     /// # Errors
-    /// [`BindRefused`], with `storage`.
+    /// [`BindRefused`], with `lanes`.
     pub fn bind(
         &mut self,
         port: u16,
         dscp: Dscp,
         group: Group<B>,
-        storage: &'a mut SocketLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
+        lanes: RestingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
     ) -> Result<
         Socket<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
-        BindRefused<'a, SocketLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>>,
+        BindRefused<RestingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>>,
     > {
         let Some(place) = self.bound.iter_mut().find(|place| place.is_none()) else {
             return Err(BindRefused {
                 reason: OpenRefused::NoSocket,
-                storage,
+                lanes,
             });
         };
         let id = match self.owner.open_in(port, dscp, group) {
             Ok(id) => id,
-            Err(reason) => return Err(BindRefused { reason, storage }),
+            Err(reason) => return Err(BindRefused { reason, lanes }),
         };
-        let (socket, end) = lanes(storage);
+        let (socket, service, ending) = lanes.wakes();
         *place = Some(Bound {
-            end,
-            lent: None,
+            side: Served::Copies(service),
+            ending,
             group,
             ends: id.ends(),
             open: Some(Open { id, reserving: 0 }),
@@ -999,14 +1039,14 @@ impl<
     /// it against the pool here. A refusal changes nothing.
     ///
     /// # Errors
-    /// [`BindRefused`], with `storage`: [`OpenRefused::Loans`] when the
+    /// [`BindRefused`], with `lanes`: [`OpenRefused::Loans`] when the
     /// account cannot hold the credit.
     pub fn bind_lending<const CREDIT: usize>(
         &mut self,
         port: u16,
         dscp: Dscp,
         group: Group<B>,
-        storage: &'a mut LendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>,
+        lanes: RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>,
     ) -> LendingBind<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held> {
         const {
             if CREDIT == 0 || CREDIT > LANE {
@@ -1016,17 +1056,17 @@ impl<
         let Some(place) = self.bound.iter_mut().find(|place| place.is_none()) else {
             return Err(BindRefused {
                 reason: OpenRefused::NoSocket,
-                storage,
+                lanes,
             });
         };
         let id = match self.owner.open_lending(port, dscp, group, CREDIT) {
             Ok(id) => id,
-            Err(reason) => return Err(BindRefused { reason, storage }),
+            Err(reason) => return Err(BindRefused { reason, lanes }),
         };
-        let (socket, end, lent) = lending_lanes(storage);
+        let (socket, service, ending) = lanes.wakes();
         *place = Some(Bound {
-            end,
-            lent: Some(lent),
+            side: Served::Lends(service),
+            ending,
             group,
             ends: id.ends(),
             open: Some(Open { id, reserving: 0 }),
@@ -1035,6 +1075,43 @@ impl<
             delivery: Delivery::Flowing,
         });
         Ok(socket)
+    }
+
+    /// The lanes of a socket that was dropped, for the next [`Self::bind`], and with them its place
+    /// here. `None` while there is no such socket: a turn has to hear that it was dropped, its close
+    /// and its commands have to end, and their observers have to read the results or give them up.
+    pub fn take_lanes(&mut self) -> Option<RestingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>> {
+        let place = self.bound.iter_mut().find(|place| {
+            matches!(place, Some(bound) if matches!(bound.side, Served::Copies(_)) && bound.rests())
+        })?;
+        match place.take() {
+            Some(Bound {
+                side: Served::Copies(service),
+                delivery: Delivery::Abandoned(side),
+                ending,
+                ..
+            }) => Some(RestingLanes::again(side, service, ending)),
+            _ => None,
+        }
+    }
+
+    /// [`Self::take_lanes`] of a lending socket, for the next [`Self::bind_lending`]. A datagram
+    /// that is still lent holds none of it.
+    pub fn take_lending_lanes(
+        &mut self,
+    ) -> Option<RestingLendingLanes<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS, P::Held>> {
+        let place = self.bound.iter_mut().find(|place| {
+            matches!(place, Some(bound) if matches!(bound.side, Served::Lends(_)) && bound.rests())
+        })?;
+        match place.take() {
+            Some(Bound {
+                side: Served::Lends(service),
+                delivery: Delivery::Abandoned(side),
+                ending,
+                ..
+            }) => Some(RestingLendingLanes::again(side, service, ending)),
+            _ => None,
+        }
     }
 
     /// Serve until a stop is asked:
@@ -1199,11 +1276,11 @@ impl<
             .is_some_and(|watching| watching.seen != self.owner.configuration_changes());
         due || unpublished
             || self.seats.said() == Words::Some
-            || self
-                .bound
-                .iter()
-                .flatten()
-                .any(|bound| bound.waiting() || !bound.end.requests.0.is_empty() || bound.dropped())
+            || self.bound.iter().flatten().any(|bound| {
+                bound.waiting()
+                    || !bound.ending.0.requests.is_empty()
+                    || !bound.ending.0.last.is_empty()
+            })
     }
 
     /// Hand a lent datagram to its socket, or say why not: its buffer then
@@ -1214,18 +1291,14 @@ impl<
         events: &mut impl EventSink<NetEvent>,
     ) {
         let flow = datagram.flow;
-        let end = self
-            .bound
-            .iter_mut()
-            .flatten()
-            .filter(|bound| bound.delivery != Delivery::Abandoned)
-            .find(|bound| {
-                bound
-                    .open
-                    .as_ref()
-                    .is_some_and(|open| open.id.flow() == flow)
-            })
-            .and_then(|bound| bound.lent.as_mut());
+        // A dropped socket is not open.
+        let end = self.bound.iter_mut().flatten().find_map(|bound| {
+            let open = bound.open.as_ref()?;
+            match &bound.side {
+                Served::Lends(service) if open.id.flow() == flow => Some(&service.lent),
+                Served::Lends(_) | Served::Copies(_) => None,
+            }
+        });
         match end {
             Some(end) => {
                 if end.lend(datagram).is_err() {
@@ -1264,8 +1337,8 @@ impl<
                 .bound
                 .iter()
                 .flatten()
-                .filter(|bound| bound.open.is_some() && bound.delivery != Delivery::Abandoned)
-                .all(|bound| bound.end.credits.any_free());
+                .filter(|bound| bound.open.is_some())
+                .all(|bound| bound.ending.0.credits.any_free());
             let loans = self.owner.pool().loans().outstanding();
             let credits = if credits_free {
                 Credits::Free
@@ -1341,13 +1414,13 @@ impl<
         let Some(bound) = self.bound.get_mut(index).and_then(Option::as_mut) else {
             return;
         };
-        if bound.dropped() {
-            bound.abort(&mut self.owner);
+        if let Some(side) = bound.ending.0.last.try_receive() {
+            bound.abort(side, &mut self.owner);
             return;
         }
         let mut spent = true;
         for _ in 0..TURN_COMMANDS {
-            let Some(request) = bound.end.requests.0.try_receive() else {
+            let Some(request) = bound.ending.0.requests.try_receive() else {
                 spent = false;
                 break;
             };
@@ -1389,7 +1462,7 @@ impl<
             }
         }
         seen(events, || {
-            (spent && !bound.end.requests.0.is_empty()).then_some(ServiceEvent::BudgetSpent)
+            (spent && !bound.ending.0.requests.is_empty()).then_some(ServiceEvent::BudgetSpent)
         });
     }
 
@@ -1687,7 +1760,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
     /// Tell the socket. Its answer lane holds all it can be owed: the
     /// reservations it may ask ahead, and a close.
     fn answer(&mut self, answer: Answer<'m, B, SIZE>) {
-        let _room_is_proven = self.end.answers.try_send(answer);
+        let _room_is_proven = self.side.end().answers.try_send(answer);
     }
 
     /// Whether the open socket is owed a block.
@@ -1721,15 +1794,20 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// The command of `tag` ended.
     fn ended(&self, tag: u8, sent: Sent) {
-        self.end.credits.tell(tag, sent);
+        self.ending.0.credits.tell(tag, sent);
     }
 
-    /// Whether the socket was dropped, and nobody here knows it yet.
-    fn dropped(&self) -> bool {
-        self.delivery != Delivery::Abandoned && self.end.abandoned.count() != 0
+    /// Whether nothing of a dropped socket is left: its close and its commands ended, and nobody
+    /// has the right to a result of theirs.
+    fn rests(&self) -> bool {
+        matches!(self.delivery, Delivery::Abandoned(_))
+            && self.closing.is_none()
+            && self.commands.iter().all(Option::is_none)
+            && self.ending.0.credits.all_free()
     }
 
-    /// The socket was dropped: its accepted commands end, and what it asked is let go.
+    /// The socket was dropped: its accepted commands end, and what it asked is let go. Its `side`
+    /// waits here for them.
     fn abort<
         const SOCKETS: usize,
         const RECEIVED: usize,
@@ -1741,6 +1819,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         X: Streams<'m, B, SIZE>,
     >(
         &mut self,
+        side: SideOf<'a, 'm, B, SIZE, DEPTH, LANE, CREDITS>,
         owner: &mut NetworkOwner<
             'm,
             B,
@@ -1756,7 +1835,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             X,
         >,
     ) {
-        while let Some(request) = self.end.requests.0.try_receive() {
+        while let Some(request) = self.ending.0.requests.try_receive() {
             if let Request::Send { tag, .. } = request {
                 self.ended(tag, Sent::Ended(Outcome::Closed));
             }
@@ -1764,7 +1843,7 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         if let Some(Open { id, .. }) = self.open.take() {
             self.closing = owner.close(id).ok();
         }
-        self.delivery = Delivery::Abandoned;
+        self.delivery = Delivery::Abandoned(side);
     }
 
     /// Hand results and arrivals back.
@@ -1834,11 +1913,11 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
             };
             self.ended(tag, sent);
         }
-        if self.delivery == Delivery::Blocked {
+        if let Delivery::Blocked = self.delivery {
             self.delivery = Delivery::Flowing;
         }
         if let Some(Open { id: socket, .. }) = &self.open {
-            while let Some(permit) = self.end.arrivals.try_reserve() {
+            while let Some(permit) = self.side.end().arrivals.try_reserve() {
                 let Ok(Some(arrival)) = owner.receive(socket) else {
                     return;
                 };
@@ -1850,17 +1929,12 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
 
     /// Ready if a lane has something for the turn; `cx` hears the next.
     fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let mut ready = {
-            pinned!(requests = self.end.requests.0.ready());
-            requests.poll(cx)
-        }
-        .is_ready();
-        if self.delivery != Delivery::Abandoned {
-            ready |= self.end.abandoned.poll(cx).is_ready();
-        }
-        if self.delivery == Delivery::Blocked {
+        let ears = self.ending.0;
+        let mut ready = ears.requests.poll_ready(cx).is_ready();
+        ready |= ears.last.poll_ready(cx).is_ready();
+        if let Delivery::Blocked = self.delivery {
             ready |= {
-                pinned!(arrivals = self.end.arrivals.ready());
+                pinned!(arrivals = self.side.end().arrivals.ready());
                 arrivals.poll(cx)
             }
             .is_ready();
@@ -1879,15 +1953,17 @@ impl<'a, 'm, B, const SIZE: usize, const DEPTH: usize, const LANE: usize, const 
         retired: &mut Retired<'m, B, SIZE, SOCKETS, CREDITS, BLOCKS, P, T, S, X>,
     ) {
         let Self {
-            end, mut commands, ..
+            ending,
+            mut commands,
+            ..
         } = self;
         for (command, tag) in commands.iter_mut().filter_map(Option::take) {
             let sent = match retired.results.take(command) {
                 CommandState::Finished(outcome) => Sent::Ended(outcome),
                 CommandState::Running(_) | CommandState::Gone => Sent::Ended(Outcome::Unknown),
             };
-            end.credits.tell(tag, sent);
+            ending.0.credits.tell(tag, sent);
         }
-        drop(end);
+        drop(ending);
     }
 }

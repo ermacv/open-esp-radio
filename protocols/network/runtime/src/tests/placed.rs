@@ -27,8 +27,8 @@ fn each_storage_is_made_in_a_zeroed_static() {
     static BLOCKS: ZeroedStatic<BlockStorage<'static, SIZE, 8>> = ZeroedStatic::new();
     static STOP: Zeroed<StopLane> = ZeroedStatic::new();
 
-    let socket: &'static mut _ = SocketLanes::place(SOCKET.try_take().unwrap());
-    let lending: &'static mut _ = LendingLanes::place(LENDING.try_take().unwrap());
+    let socket = SocketLanes::place(SOCKET.try_take().unwrap());
+    let lending = LendingLanes::place(LENDING.try_take().unwrap());
     let seats: &'static mut _ = SeatStorage::place(SEATS.try_take().unwrap());
     let table: &'static mut _ = ConnectionStorage::place(TABLE.try_take().unwrap());
     let blocks: &'static mut _ = BLOCKS.try_take().unwrap();

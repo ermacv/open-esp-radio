@@ -50,7 +50,7 @@ use crate::network::{Air, OWN};
 use crate::stand::{Act, Level, Pace, PortOn, Radio, RadioSide, Stands, UNITS, WINDOW, port_on};
 
 type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
-const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
+pub const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
 type Engine<'e, 'id, 's> = EngineOfStation<
     'e,
     'id,
@@ -80,33 +80,33 @@ type StationPart<'e, 'id> = Part<
 >;
 
 /// The most passes behind one turn: a radio that does not come to rest is a failure.
-const PASSES: usize = 100;
+pub const PASSES: usize = 100;
 
 /// A network that has nothing to send and takes nothing.
-struct Nobody;
+pub struct Nobody;
 
-impl Receives<ModelLent, 1> for Nobody {
+impl<const PEERS: usize> Receives<ModelLent, PEERS> for Nobody {
     fn round_begins(&mut self) {}
-    fn room(&self, _: Peer<1>) -> Room {
+    fn room(&self, _: Peer<PEERS>) -> Room {
         Room::new(0, 0)
     }
-    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, 1>) {}
-    fn copied(&mut self, _: Peer<1>, _: CopyPermit, _: MsduParts<'_>) {}
+    fn lent(&mut self, _: LendPermit, _: LentData<ModelLent, PEERS>) {}
+    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {}
 }
 
-impl Sends<ModelRoom, 1, MSDU> for Nobody {
+impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
     /// It raises nothing, so it is granted none.
     const BUFFERS: usize = usize::MAX;
 
-    fn linked(&mut self, _: Peer<1>, _: Eui48, _: Duration) {}
-    fn left(&mut self, _: Peer<1>) {}
-    fn raised(&mut self) -> QueueSet<1> {
+    fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _: Duration) {}
+    fn left(&mut self, _: Peer<PEERS>) {}
+    fn raised(&mut self) -> QueueSet<PEERS> {
         QueueSet::EMPTY
     }
-    fn grant(&mut self, _: Grant<ModelRoom, 1, MSDU>) {
+    fn grant(&mut self, _: Grant<ModelRoom, PEERS, MSDU>) {
         panic!("nothing was raised");
     }
-    fn answer(&mut self) -> Option<Answer<ModelRoom, 1, MSDU>> {
+    fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
         None
     }
 }
@@ -124,12 +124,12 @@ impl BackoffSource for Nobody {
 }
 
 /// The controller's end of the engine: what it hears goes up through the lane.
-struct Up<'p, 'u> {
-    units: RadioUnits<'p, 'u, ModelLent, ModelMeta, 1, UNITS>,
-    gave: Signal,
+pub struct Up<'p, 'u, const PEERS: usize = 1> {
+    pub units: RadioUnits<'p, 'u, ModelLent, ModelMeta, PEERS, UNITS>,
+    pub gave: Signal,
 }
 
-impl<'u> Told<'_, ModelLent, ModelMeta, 1> for Up<'_, 'u> {
+impl<'u, const PEERS: usize> Told<'_, ModelLent, ModelMeta, PEERS> for Up<'_, 'u, PEERS> {
     type Units = UnitDesk<Ticket<'u, UNITS>, UNITS>;
 
     fn units(&self) -> &Self::Units {
@@ -140,7 +140,7 @@ impl<'u> Told<'_, ModelLent, ModelMeta, 1> for Up<'_, 'u> {
     }
     fn heard(
         &mut self,
-        unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<'u, UNITS>, UNITS>, 1>,
+        unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<'u, UNITS>, UNITS>, PEERS>,
     ) {
         self.units.give(unit);
         self.gave = Signal::Raised;
@@ -150,8 +150,8 @@ impl<'u> Told<'_, ModelLent, ModelMeta, 1> for Up<'_, 'u> {
 
 /// The parties beside the engine and the controller: the network stops at once.
 #[derive(Default)]
-struct Parties {
-    network_stopped: Signal,
+pub struct Parties {
+    pub network_stopped: Signal,
 }
 
 impl Beside for &mut Parties {
@@ -164,7 +164,7 @@ impl Beside for &mut Parties {
 
 /// What woke the level's task.
 #[derive(Default)]
-struct Woken(AtomicBool);
+pub struct Woken(pub AtomicBool);
 
 impl Wake for Woken {
     fn wake(self: Arc<Self>) {
@@ -425,6 +425,7 @@ impl Level for Passes<'_, '_, '_, '_, '_, '_, '_> {
         Stands {
             on,
             linked,
+            serves: false,
             opened: None,
         }
     }

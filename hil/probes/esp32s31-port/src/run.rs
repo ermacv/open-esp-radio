@@ -11,10 +11,10 @@ use core::{
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent, Join,
-    Joined, Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed, Queues, RateSet,
-    Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent, Settled, Stay, Stopped,
-    Taken, TakenBack,
+    self as service, Agreed, BroughtUp, BssStarted, Command, Ending, GroupHeard, GroupSent,
+    InterfaceEnded, Join, Joined, Leave, Left, Level, LinesTaken, Moved, MovedUnder, Pace, Probed,
+    Queues, RateSet, Received, Refusal, Reinstalled, Relayed, Relays, Renew, Renewed, Sent,
+    Settled, Stay, Stopped, Taken, TakenBack,
 };
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_portable_machine_riscv::OnHart;
@@ -350,6 +350,9 @@ async fn live<'id, 'w>(
                     }
                     Command::Probe(asked) => Answer::Probed(radio.probes(asked, timer).await),
                     Command::Leave(leave) => Answer::Left(radio.leave(leave, timer).await),
+                    Command::EndInterface(asked) => {
+                        Answer::InterfaceEnded(radio.end_interface(asked, timer).await)
+                    }
                     Command::Send(asked) => Answer::Sent(radio.send(&asked, timer).await),
                     Command::Move(asked) => {
                         let (moved, left) = radio.moves(run, asked, timer).await;
@@ -922,6 +925,58 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// End one interface while frames go to a peer of the other.
+    async fn end_interface(
+        &mut self,
+        asked: service::EndInterface,
+        timer: &RadioTimer<'_>,
+    ) -> InterfaceEnded {
+        match self.ends_interface(&asked, timer).await {
+            Ok(Some((settled, took))) => InterfaceEnded::Ended {
+                settled,
+                micros: u32::try_from(took.as_micros()).unwrap_or(u32::MAX),
+            },
+            Ok(None) => InterfaceEnded::Hung,
+            Err(refusal) => InterfaceEnded::Refused(refusal),
+        }
+    }
+
+    /// The chains of the other's frames and the time that the end took; `None`: not within the bound.
+    async fn ends_interface(
+        &mut self,
+        asked: &service::EndInterface,
+        timer: &RadioTimer<'_>,
+    ) -> Result<Option<(Settled, Duration)>, Refusal> {
+        let beside = service::Send {
+            to: asked.beside,
+            first: asked.first,
+            frames: asked.frames,
+            pace: Pace::AtOnce,
+            category: service::Category::BestEffort,
+        };
+        // Behind the pass in which a chain settled the next one is out.
+        let Settling::Settled(_) = self.settling(&beside, asked.frames / 2, timer).await? else {
+            return Ok(None);
+        };
+        let began = timer.now();
+        let until = began.checked_add(BOUND).ok_or(Refusal::StepFailed)?;
+        let owed = role::ends_interface(self.on(began), asked.of)?;
+        self.owed = self.owed.and(owed);
+        let took = loop {
+            let (owed, now) = role::interface_now(self.on(timer.now()), asked.of);
+            self.owed = self.owed.and(owed);
+            if now == role::InterfaceNow::Ended {
+                break timer.now().saturating_duration_since(began);
+            }
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                self.ends.net.withdraw();
+                return Ok(None);
+            }
+        };
+        let settled = self.settled(asked.frames, timer).await;
+        Ok(settled.map(|settled| (settled, took)))
+    }
+
     /// The radio away and back in each round while half of its frames are to go.
     async fn moves_under(
         &mut self,
@@ -1192,6 +1247,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
+        Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),

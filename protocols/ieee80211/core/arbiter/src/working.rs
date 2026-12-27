@@ -669,10 +669,34 @@ impl<C: InstanceChannel> Working<C> {
 
     pub(super) fn want_access_point<Path: PoolPath>(
         &mut self,
+        now: Instant,
+        own: C,
         leases: &mut Leases<'_, C, Path>,
         owed: &mut Owed<C>,
     ) {
-        let action = self.coordinator.want_access_point();
+        let action = self.coordinator.want_access_point(own);
+        // A station that has a channel, or asks for one, says when it has no link.
+        let action = match (action, &leases.primary) {
+            (None, Primary::Free) => self.coordinator.goes_home(now),
+            (action, Primary::Free | Primary::Leased(..) | Primary::Ended(..)) => action,
+        };
+        self.apply(action, leases, owed);
+    }
+
+    pub(super) fn unwant_access_point<Path: PoolPath>(
+        &mut self,
+        leases: &mut Leases<'_, C, Path>,
+        owed: &mut Owed<C>,
+    ) {
+        // A start that nobody was told of is none.
+        if owed.access_point.starts_next() {
+            owed.access_point = ToAccessPoint::Nothing;
+            self.coordinator.start_taken_back();
+        }
+        if self.coordinator.is_awaited() {
+            self.pair = Pair::Stays;
+        }
+        let action = self.coordinator.unwant_access_point();
         self.apply(action, leases, owed);
     }
 

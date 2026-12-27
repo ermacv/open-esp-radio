@@ -28,8 +28,9 @@ mod number {
     pub(super) const MTVAL: u16 = 0x343;
 }
 
-/// This hart's machine register `CSR`, one whose read has no side effect: the
-/// ones named here, checked at build.
+/// This hart's machine register `CSR`, one whose read changes nothing of the
+/// machine's that a program relies on: the ones named here and an implementer's own,
+/// checked at build.
 #[inline(always)]
 fn read<const CSR: u16>() -> usize {
     const {
@@ -45,18 +46,46 @@ fn read<const CSR: u16>() -> usize {
             | number::MCAUSE
             | number::MTVAL
             | crate::clic::MTVT
-            | crate::clic::MINTSTATUS => {}
-            _ => panic!("a register read here has no side effect"),
+            | crate::clic::MINTSTATUS
+            // An implementer's: `read_custom`.
+            | 0x7c0..=0x7ff
+            | 0xbc0..=0xbff
+            | 0xfc0..=0xfff => {}
+            _ => panic!("a register read here is one of the named or an implementer's own"),
         }
     }
     let value;
     // SAFETY: the read of a register named above changes no state of the
-    // hart and accesses no memory; the output carries no authority.
+    // hart, and that of an implementer's own may change that register alone; neither
+    // accesses memory, and the output carries no authority. A register that the hart
+    // has not is an illegal instruction, which traps.
     unsafe {
         asm!("csrr {value}, {csr}", value = out(reg) value, csr = const CSR,
             options(nomem, nostack, preserves_flags))
     };
     value
+}
+
+/// This hart's register `CSR` of those that its implementer defines, from the machine-level
+/// ranges that the specification leaves to them; another number does not compile. What it says,
+/// and what a read of it does, is for the caller to know of its core.
+///
+/// ```compile_fail,E0080
+/// // `mepc`.
+/// let _ = oer_portable_machine_riscv::read_custom::<0x341>();
+/// ```
+///
+/// SOURCE: RISC-V Privileged Architecture, "CSR Listing": the machine-level ranges 0x7C0 to
+/// 0x7FF, 0xBC0 to 0xBFF and 0xFC0 to 0xFFF are of custom use.
+#[inline(always)]
+pub fn read_custom<const CSR: u16>() -> usize {
+    const {
+        match CSR {
+            0x7c0..=0x7ff | 0xbc0..=0xbff | 0xfc0..=0xfff => {}
+            _ => panic!("a register of an implementer's own lies in the ranges left to them"),
+        }
+    }
+    read::<CSR>()
 }
 
 #[inline(always)]

@@ -57,6 +57,7 @@ fn the_largest_end_fits_a_frame() {
             ra: u32::MAX,
             sp: u32::MAX,
             mscratch: u32::MAX,
+            failed_access: None,
         },
         observed: Some(TrapObservation {
             stopped: true,

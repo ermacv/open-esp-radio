@@ -13,10 +13,13 @@ oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/con
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-records-contracts-events = { path = "../../../../portable/records/contracts/events" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-protocols-ieee802-wire = { path = "../../../ieee802/wire" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../contracts/lower-mac" }
 oer-protocols-ieee80211-core-arbiter = { path = "../arbiter" }
 oer-protocols-ieee80211-core-datapath = { path = "../datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../installation" }
+oer-protocols-ieee80211-core-roles-ap = { path = "../roles/ap" }
 oer-protocols-ieee80211-core-roles-sta = { path = "../roles/sta" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../security/rsn" }
 oer-protocols-ieee80211-core-upper-mac = { path = "../upper-mac" }

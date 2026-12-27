@@ -104,6 +104,7 @@ pub(super) fn ends<'id>(
             StationEnd::He(_, done) => End::He(done),
             StationEnd::Is(_, end) => End::Is(end),
             StationEnd::Stopped(_) => End::Stopped,
+            StationEnd::Returned(_) => End::Returned,
         });
     }
     (ends, home)
@@ -118,6 +119,7 @@ pub(super) enum End {
     Unlinked,
     Released(Done),
     Rested(Done),
+    Returned,
     Receives(Done),
     He(Done),
     Is(FrameEnd),
@@ -928,6 +930,25 @@ fn a_command_of_a_stopped_station_says_so() {
             ]
         );
     });
+}
+
+/// The block of a controller's frames is the port's again at once, whether the data flows or not.
+#[test]
+fn a_block_goes_back_to_the_port_that_lent_it() {
+    for flows in [true, false] {
+        on_open(|engine, mut around| {
+            if !flows {
+                let _ = stop_data!(engine, &mut around.turn());
+            }
+            let free = around.port.buffers_free().get();
+            let block = around.port.lend_block().unwrap();
+            assert_eq!(around.port.buffers_free().get(), free - 1);
+            let back = StationCommand::Return(tickets().back, block);
+            let _ = engine.command(back, &mut around.turn());
+            assert_eq!(around.port.buffers_free().get(), free);
+            assert_eq!(ends(engine, &mut around).0, [End::Returned]);
+        });
+    }
 }
 
 /// A stop lets the frame that was given before it go, takes the rule, the link and its keys down

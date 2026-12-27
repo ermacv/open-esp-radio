@@ -3995,6 +3995,65 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
     });
 }
 
+/// EAPOL in the open that comes before the link is the station's to judge, with a stranger's share, when it is
+/// to the station itself and of the access point that its rule names. No other data is.
+#[test]
+fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
+    on_open(|engine, mut around| {
+        let mut flowing = station_flowing(engine);
+        let PeerPlace::Linked(peer) = flowing.access_point() else {
+            panic!("it is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        let eapol = data(1, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7);
+        let with = |at: usize, octets: &[u8]| {
+            let mut frame = eapol.clone();
+            frame[at..at + octets.len()].copy_from_slice(octets);
+            frame
+        };
+        let other = [2, 0, 0, 0, 0, 0x30];
+        let frames = [
+            eapol.clone(),
+            with(10, &other),
+            with(4, &other),
+            with(4, &[0xff; 6]),
+            // Protected, a fragment, and no EAPOL.
+            with(1, &[0x42]),
+            with(1, &[0x06]),
+            data(1, IPV4, 7),
+        ];
+        macro_rules! hears {
+            () => {
+                around.told.frames.clear();
+                around.told.classes.clear();
+                for frame in &frames {
+                    around.port.land(frame, meta());
+                }
+                let _ = engine.received(&mut around.turn());
+                assert!(around.net.received.is_empty());
+            };
+        }
+        // A rule that names no network.
+        hears!();
+        assert!(around.told.frames.is_empty());
+        let mut flowing = station_flowing(engine);
+        let ReceiveRule::Set(mut set) = flowing.rule() else {
+            panic!("the rule is set");
+        };
+        let rule = StationReceive::Bss {
+            bssid: access_point_address(),
+            filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
+                oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
+            )
+            .unwrap(),
+        };
+        set.change(&rule, InterfaceProtection::Open, &mut around.port);
+        hears!();
+        assert_eq!(around.told.frames, [(None, eapol.clone())]);
+        assert_eq!(around.told.classes, [Class::Stranger]);
+    });
+}
+
 /// A frame for the controller that finds no ticket is dropped, and nobody waits for it.
 #[test]
 fn a_frame_without_a_ticket_holds_nothing_up() {

@@ -62,15 +62,13 @@ controller](../core/controller/README.md) goes to it one input at a time, and ea
 next. **It is the one place that says in which order the lanes are read**: the radio's lane whole, the other lanes' ends, a run's
 end that was read, the received frames (as many as their lane has tickets at the most, each behind what is owed of the one before it), the deadlines, one command of the
 application's, and what is owed then. The lanes are a trait (`Lanes`), so that a test may come between two reads, and
-`StationLanes` are those of a station alone. `Above` is the application with its curve engine.
+`StationLanes`, `AccessPointLanes` and `BothLanes` are those of each set of roles. `Above` is the application with its curve engine.
 
 `tests/controller` runs it over the real lanes and an access point of the test's own, open or with WPA2, with one of two
 levels at their other end (`Plan::by`): the test's (`scripted.rs`), which takes a command or stops by itself between any two
 reads of a turn, or the level of an image (`engine.rs`), a pass of the data engine and the installation's machine over the
-reference model. A script shows the same over both. A Message 1 that comes before the application's level read the
-Association Response is lost there, for EAPOL is of a link, and the link waits for its repetition. A shutdown runs over the
-test's level alone: the retirement of a port waits for the block that it lent for the station's frames, which the controller
-gives back only behind the retirement.
+reference model. A script shows the same over both. A
+station and an access point together (`both.rs`) run over the second level alone, whose engine is that of both.
 
 Its other tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a
