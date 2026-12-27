@@ -6,7 +6,7 @@ The first-stage image: one reset root, bounded boot sequences, then stage two.
 the family runner, which owns the startup order
 ([`oer-soc-espressif-family-platform-bootstrap`](../../family/platform/bootstrap/README.md));
 block algorithms live in `oer-soc-espressif-family-boot`. The `profile` module forbids
-unsafe code and supplies the LP-fast, brownout and TRNG profiles and
+unsafe code and supplies the LP-fast and brownout profiles and
 `S31: staged_bootstrap::startup::BootProfile`, binding the root's owned HAL
 parts and the existing CPU, PSRAM, cache and flash profiles to that runner.
 LP-fast comes from the tracked chip facts, generated with the register model's

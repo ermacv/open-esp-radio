@@ -29,6 +29,10 @@ enum Event {
     Health(u16),
     Sample,
     Start,
+    End,
+    NoSample,
+    NoClock,
+    NoBusClock,
 }
 struct Soc<'a> {
     log: Vec<Event>,
@@ -96,6 +100,24 @@ impl entropy::Registers for Soc<'_> {
     fn start_health_test(&mut self) {
         self.log.push(Event::Start);
     }
+    fn end_health_tests(&mut self) {
+        self.log.push(Event::End);
+    }
+    fn disable_sampling(&mut self) {
+        self.log.push(Event::NoSample);
+    }
+    fn close_clock(&mut self) {
+        self.log.push(Event::NoClock);
+    }
+    fn close_bus_clock(&mut self) {
+        self.log.push(Event::NoBusClock);
+    }
+}
+impl soc::Registers for Soc<'_> {
+    type Generator = Self;
+    fn generator(&mut self) -> &mut Self {
+        self
+    }
 }
 fn entropy_profile() -> entropy::Profile<u8, u16> {
     entropy::Profile {
@@ -145,6 +167,27 @@ fn soc_contains_every_secondary_opens_filters_then_starts_entropy_without_anothe
             ]
         );
     }
+}
+/// The stop ends the tests before it takes what feeds them, and the bus clock, by which the
+/// other words are reached, last.
+#[test]
+fn the_generator_s_stop_ends_its_tests_first_and_its_bus_clock_last() {
+    let time = VirtualClock::new();
+    let mut registers = Soc {
+        log: vec![],
+        time: &time,
+        advance: Cell::new(false),
+    };
+    entropy::stop(&mut registers);
+    assert_eq!(
+        registers.log,
+        [
+            Event::End,
+            Event::NoSample,
+            Event::NoClock,
+            Event::NoBusClock
+        ]
+    );
 }
 #[test]
 fn soc_expired_deadline_has_no_register_effects() {

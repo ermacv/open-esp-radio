@@ -2,11 +2,13 @@
 
 use std::{vec, vec::Vec};
 
+use oer_portable_machine_mmio::Placement;
+use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_model::VirtualCounter;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP};
+use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP, State};
 
 /// A generator word whose bit 0, the health-error flag in the generator's
 /// status word, is clear.
@@ -21,8 +23,18 @@ fn memory(bytes: usize, fill: u32) -> Vec<u32> {
     vec![fill; bytes.div_ceil(4)]
 }
 
+/// Where the counter of a running generator's owner stood at its last read.
+fn last<K: SettleCounter, P: Placement, Q: Placement>(
+    entropy: &Entropy<K, P, Q>,
+) -> Reading<K::Counter> {
+    match entropy.state {
+        State::Running { last } => last,
+        State::Stopped => panic!("the generator runs"),
+    }
+}
+
 #[test]
-fn the_first_read_does_not_wait_and_later_reads_keep_the_gap() {
+fn every_read_keeps_the_gap_the_first_from_the_owner_s_making() {
     let mut trng = memory(instances::trng::SIZE, HEALTHY);
     let mut clock_words = memory(instances::lp_periclkrst::SIZE, 0);
     let clock = VirtualCounter::new(100, 1);
@@ -30,16 +42,13 @@ fn the_first_read_does_not_wait_and_later_reads_keep_the_gap() {
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
         &clock,
     );
-    assert_eq!(entropy.random(), Ok(HEALTHY));
-    let first = entropy.last.expect("a read records its time");
-    assert_eq!(
-        clock.now(),
-        Reading::new(101),
-        "the first read took one sample"
-    );
-    entropy.random().expect("a healthy generator gives a word");
-    let second = entropy.last.expect("a read records its time");
-    assert!(u64::from(second.since(first).count()) >= READ_GAP.as_micros());
+    let mut before = last(&entropy);
+    for _ in 0..3 {
+        assert_eq!(entropy.random(), Ok(HEALTHY));
+        let read = last(&entropy);
+        assert!(u64::from(read.since(before).count()) >= READ_GAP.as_micros());
+        before = read;
+    }
 }
 
 #[test]
@@ -78,10 +87,10 @@ fn a_read_keeps_the_gap_across_the_counter_s_wrap() {
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
         &clock,
     );
-    entropy.random().expect("the first read does not wait");
-    let first = entropy.last.expect("a read records its sample");
+    entropy.random().expect("a healthy generator gives a word");
+    let first = last(&entropy);
     entropy.random().expect("the second read keeps the gap");
-    let second = entropy.last.expect("a read records its sample");
+    let second = last(&entropy);
     assert!(u64::from(second.since(first).count()) >= READ_GAP.as_micros());
     // A counter that wrapped round to the last read's sample reads "too
     // soon": the read waits one gap more, never less.
@@ -131,12 +140,12 @@ fn a_read_sooner_than_the_gap_waits_it_out_and_a_later_one_does_not_wait() {
         EntropyRegisters::host(&mut trng, &mut clock_words).expect("host memory holds the blocks"),
         &counter,
     );
-    entropy.random().expect("the first read does not wait");
-    let first = entropy.last.expect("a read records its sample");
+    entropy.random().expect("a healthy generator gives a word");
+    let first = last(&entropy);
     // Less than the gap passes before the next read.
     counter.0.advance(Ticks::new(gap / 4));
     entropy.random().expect("the second read waits out the gap");
-    let second = entropy.last.expect("a read records its sample");
+    let second = last(&entropy);
     assert!(
         second.since(first) >= Ticks::new(gap),
         "the second read came {} cycles after the first",
@@ -178,3 +187,5 @@ fn the_generator_is_clocked_only_with_its_clock_enabled_and_its_reset_released()
         assert_eq!(entropy.status().clocked, clocked, "{gate:?} {reset:?}");
     }
 }
+
+mod restart;

@@ -1,0 +1,22 @@
+# What the stand showed of the generator of random numbers around a failed health
+# test. A failure was forced by a cutoff of 1, set by the measuring image alone.
+
+[[sources]]
+id = "HW_S31_TRNG_STARTUP_TEST_LENGTH_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev0, the measuring image of branch measure/734-p6-the-random-source, 2026-12-27, hart 0 at 320 MHz. How long the startup test takes, told by the error code: behind a start by the vendor's set-up the repetition cutoff became 1 after a time T, and T was halved to the border between code 2 (the startup test runs) and code 4 (it does not), five times at each limit. Limit 1024: 10283 to 11779 cycles, 32 to 37 us. Limit 64: 1555 to 3997 cycles, 5 to 12 us. Limit 65535: 1433 to 3142 cycles, 4 to 10 us, below 1024's, and why is not known. The border holds what the change of the cutoff itself takes. One board at one temperature. No register word showed the end of a test that passed: the debug data and the error code stood for 20 ms behind a start."
+
+[[sources]]
+id = "HW_S31_TRNG_FLAG_ALONE_DOES_NOT_MEND_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev0, the measuring image of branch measure/734-p6-the-random-source, 2026-12-27, hart 0 at 320 MHz. After a failure of either test the good cutoffs were set again and INT_RAW.ERROR_INT_RAW cleared by a write of one: the flag stood at the next read, 2 us later, and to the end of 100000 words, in both of two runs. After the generator's stop (the tests ended; output mode, conditioner and sampling off) and the vendor's whole set-up with its reset, the flag stood at none of 100000 words, after either test's failure, in both runs. While the flag stands the words change: none of 1000 equalled the one before. Behind a set-up the second word, 0.57 us after the first, differed from it in each of 300 trials."
+
+[[sources]]
+id = "HW_S31_TRNG_CLOCK_BIT_LOST_TO_RESET_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev0, the measuring image of branch measure/734-p6-the-random-source, 2026-12-27, hart 0 at 320 MHz. DATE.CLK_EN, set before the block's reset as the vendor's rng_ll_enable sets it, reads zero behind the set-up, the bootstrap's and the image's own. 1000 words 2 us apart changed at each read with the bit zero, and 1000 with it set again behind the reset; no health test failed in either."
+
+[[sources]]
+id = "HW_S31_TRNG_ERROR_CODES_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-a rev0, the measuring image of branch measure/734-p6-the-random-source, 2026-12-27, hart 0 at 320 MHz. DEBUG_CONF.HEALTH_TEST_ERROR_CODE by the cutoff that was set to 1 and by when: a repetition cutoff of 1 set before the startup test's start gave 2, set 5 ms behind a good start 4; an adaptive cutoff of 1 gave 3 and 5. Zero with no failure since the reset. The codes 1, 6 and 7 were not seen. A write of one to the flag leaves the code."

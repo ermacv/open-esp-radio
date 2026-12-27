@@ -13,18 +13,16 @@
 //! (`FUNC_CTRL`: the masters' filter enables) and
 //! `components/hal/esp32s31/include/hal/rng_ll.h:163-178`.
 
+use crate::peripherals::entropy::Generator;
 use crate::system::platform::{Hart, SecondaryHart, core_control::CoreControlRegisters};
 use oer_portable_machine_mmio::{At, Placement};
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, instances, lp_apm::LpApmFilter,
-    lp_peri_clkrst::LpPericlkrstRngInit, trng::TrngInit,
 };
-use oer_soc_espressif_family_boot::drivers::{access_control, cores, entropy};
+use oer_soc_espressif_family_boot::drivers::{access_control, cores, soc};
 
-/// The SoC words the bootstrap initializes: the three APM filters, the LP
-/// TRNG's configuration and clock word, and the core-control words that
-/// contain hart 1.
+/// The SoC words the bootstrap initializes: the three APM filters, the
+/// generator of random numbers, and the core-control words that contain hart 1.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct Soc<
     P: Placement = At<instances::LpApm>,
@@ -37,8 +35,7 @@ pub struct Soc<
     lp_apm: LpApmFilter<P>,
     hp_apm: HpApmFilter<Q>,
     hp_mem_apm: HpMemApmFilter<R>,
-    trng: TrngInit<S>,
-    rng_clock: LpPericlkrstRngInit<T>,
+    generator: Generator<S, T>,
     cores: C,
 }
 
@@ -48,16 +45,14 @@ impl Soc {
         lp_apm: LpApmFilter,
         hp_apm: HpApmFilter,
         hp_mem_apm: HpMemApmFilter,
-        trng: TrngInit,
-        rng_clock: LpPericlkrstRngInit,
+        generator: Generator,
         cores: CoreControlRegisters,
     ) -> Self {
         Self {
             lp_apm,
             hp_apm,
             hp_mem_apm,
-            trng,
-            rng_clock,
+            generator,
             cores,
         }
     }
@@ -110,76 +105,11 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C>
         });
     }
 }
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, C> entropy::Registers
-    for Soc<P, Q, R, S, T, C>
+impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> soc::Registers
+    for Soc<P, Q, R, S, T>
 {
-    type Noise = U32<5>;
-    type Cutoff = U32<9>;
-    fn open_bus_clock(&mut self) {
-        self.rng_clock.modify_rng_ctrl(|w| {
-            w.set_lp_rng_clk_en(oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled);
-        });
-    }
-    fn open_clock(&mut self) {
-        self.trng.modify_date(|w| {
-            w.set_clk_en();
-        });
-    }
-    fn assert_reset(&mut self) {
-        self.rng_clock.modify_rng_ctrl(|w| {
-            w.set_lp_rng_rst_en(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Asserted);
-        });
-    }
-    fn release_reset(&mut self) {
-        self.rng_clock.modify_rng_ctrl(|w| {
-            w.set_lp_rng_rst_en(oer_soc_espressif_esp32s31_pac::dictionaries::Reset::Released);
-        });
-    }
-    fn configure_noise(&mut self, profile: &entropy::Profile<Self::Noise, Self::Cutoff>) {
-        self.trng.modify_conf(|w| {
-            w.set_noise_source_sel(profile.noise_source)
-                .set_noise_pos_sel(profile.noise_position)
-                .set_repetition_value_c(profile.repetition_cutoff)
-                .set_adpative_value_c(profile.adaptive_cutoff);
-        });
-    }
-    fn configure_health_test(&mut self, samples: u16) {
-        self.trng.modify_debug_conf(|w| {
-            w.set_startup_test_limit(samples).set_health_test_bypass(
-                oer_soc_espressif_esp32s31_pac::trng::debug_conf::HealthTestBypass::NotBypassed,
-            );
-        });
-    }
-    fn enable_sampling(&mut self) {
-        self.trng.modify_conf(|w| {
-            w.set_random_output_mode()
-                .set_noise_crc_en()
-                .set_sample_enable();
-        });
-    }
-    fn start_health_test(&mut self) {
-        self.trng.trigger_debug_conf_startup_test_start();
-    }
-}
-
-#[cfg(test)]
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement> Soc<P, Q, R, S, T, ()> {
-    /// The SoC's blocks as a test places them, without the core-control
-    /// words, which no test of the filters or the entropy source reaches.
-    pub(crate) fn parts(
-        lp_apm: LpApmFilter<P>,
-        hp_apm: HpApmFilter<Q>,
-        hp_mem_apm: HpMemApmFilter<R>,
-        trng: TrngInit<S>,
-        rng_clock: LpPericlkrstRngInit<T>,
-    ) -> Self {
-        Self {
-            lp_apm,
-            hp_apm,
-            hp_mem_apm,
-            trng,
-            rng_clock,
-            cores: (),
-        }
+    type Generator = Generator<S, T>;
+    fn generator(&mut self) -> &mut Self::Generator {
+        &mut self.generator
     }
 }
