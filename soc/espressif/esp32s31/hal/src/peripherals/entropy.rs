@@ -249,7 +249,7 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
     pub fn random(&mut self) -> Result<u32, EntropyError> {
         match &self.state {
             State::Running { last } => self.keep_the_gap(*last),
-            State::Stopped => self.start_again()?,
+            State::Stopped => self.start_again(),
         }
         let word = self
             .registers
@@ -282,18 +282,18 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
         self.registers.trng.read_int_raw().error_int_raw()
     }
 
-    /// Start the stopped generator, and look whether its startup test fails.
-    fn start_again(&mut self) -> Result<(), EntropyError> {
+    /// Start the stopped generator and give its startup test the time to fail: a flag that rises
+    /// ends the wait, and the read behind it sees the flag.
+    fn start_again(&mut self) {
         entropy::start(&mut self.registers.generator, &PROFILE);
         for _ in 0..STARTUP_LOOKS {
-            match settle(Settle::new(STARTUP_LOOK, &self.counter), || {
+            let look = settle(Settle::new(STARTUP_LOOK, &self.counter), || {
                 self.failed().then_some(())
-            }) {
-                Ok(()) => return Err(self.stop()),
-                Err(Unsettled) => {}
+            });
+            if look.is_ok() {
+                break;
             }
         }
-        Ok(())
     }
 
     /// Stop the generator at a failed test: what the draw answers.
@@ -316,13 +316,11 @@ impl<K: SettleCounter, P: Placement, Q: Placement> Entropy<K, P, Q> {
     }
 
     fn fill_words(&mut self, bytes: &mut [u8]) -> Result<(), EntropyError> {
-        let (words, rest) = bytes.as_chunks_mut::<4>();
-        for place in words {
-            *place = self.random()?.to_le_bytes();
-        }
-        if !rest.is_empty() {
+        let mut places = bytes.iter_mut();
+        while let Some(first) = places.next() {
             let word = self.random()?.to_le_bytes();
-            for (byte, random) in rest.iter_mut().zip(word) {
+            let place = core::iter::once(first).chain(places.by_ref().take(3));
+            for (byte, random) in place.zip(word) {
                 *byte = random;
             }
         }

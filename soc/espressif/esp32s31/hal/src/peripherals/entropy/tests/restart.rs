@@ -176,9 +176,12 @@ fn the_next_draw_starts_by_the_bootstrap_s_set_up() {
 #[test]
 fn a_startup_test_that_fails_refuses_its_draw_and_the_next_starts_anew() {
     for rises_at in [0, 30] {
-        over(Chip::new(true, 2, rises_at), |log, _, mut entropy| {
+        over(Chip::new(true, 2, rises_at), |log, counter, mut entropy| {
             for draw in 0..3 {
+                let from = counter.now();
                 assert_eq!(entropy.random(), Err(EntropyError::HealthTest), "{draw}");
+                let took = counter.now().since(from).count();
+                assert!(took < 80, "the flag ends the wait: {took} us");
                 assert_eq!(starts(log), draw);
             }
             assert_eq!(entropy.random(), Ok(WORD));
