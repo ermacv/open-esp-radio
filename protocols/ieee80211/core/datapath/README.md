@@ -456,6 +456,9 @@ the zero and is a DTIM one.
   given up, and as the next TBTT comes at the latest, also when the last beacon still has the
   buffer and none was written.
 - **It is given up at the next TBTT.** One that never went opens no window for the group.
+- **One that lost its slot to another queue of ours has made no attempt** (`own::own_tried`): it goes
+  again at once, the same frame, until the next TBTT. Its one attempt is for the air. Every other
+  frame counts a lost slot as an attempt (IEEE Std 802.11-2024, 10.23.2.12.1).
 - **A beacon and a Probe Response are of the stay on the channel in which they were written**
   (`LiesFor::Stay`): one that waits as the radio moves does not go on the channel that it comes to.
 - **A switch of the channel is announced by the target times** (`BssCommand::Switch`,

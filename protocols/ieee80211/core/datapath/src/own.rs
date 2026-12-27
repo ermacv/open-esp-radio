@@ -20,8 +20,8 @@ use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, BackoffSource, ChainKey, Contention, Delivery, FrameRoom, Ieee80211Capabilities,
     InterfaceRole, Joins, LayingBlock, ManagementTxPlan, OnChannel, OpenGate, Ppdu, Protection,
-    Publish, Published, RemainingLifetime, Seal, Sent, Settlement, Single, SingleAt, SingleOutcome,
-    SinglePpdu, TxContender, TxOutcome, VifRole,
+    Publish, Published, RemainingLifetime, Seal, Sent, Settlement, Single, SingleAt, SingleEnd,
+    SingleOutcome, SinglePpdu, TxContender, TxOutcome, VifRole,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxBlockAckReply};
 use oer_protocols_ieee80211_core_upper_mac::protection::ProtectionPolicy;
@@ -50,7 +50,7 @@ use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, alone};
 use crate::queues::OwnList;
 use crate::queues::TxList;
 use crate::record::{
-    EngineTx, Frame, NextWindow, PacketNumberOf, Settling, Tries, What, moves_the_window,
+    EngineTx, Frame, NextWindow, PacketNumberOf, Settling, Tried, Tries, What, moves_the_window,
     single_tried,
 };
 
@@ -188,15 +188,15 @@ pub(crate) enum Came {
 }
 
 /// What a frame comes to at `now`, as `outcome` says of the single MPDU that it went as; its record
-/// is given the attempt. Without a `manner` it was given up, and does not go again.
+/// is given the attempt, which `tried` says. Without a `manner` it was given up, and does not go again.
 pub(crate) fn came<A, D>(
     record: &mut Frame,
     id: OwnId,
-    outcome: &SingleOutcome<A, D>,
+    (outcome, tried): (&SingleOutcome<A, D>, Tried),
     manner: Option<Manner>,
     now: Instant,
 ) -> Came {
-    let tries = record.tries().single(single_tried(outcome), 1);
+    let tries = record.tries().single(tried, 1);
     record.what = What::Own(id, tries);
     let unheard = Fate::unheard(tries);
     match outcome {
@@ -209,6 +209,20 @@ pub(crate) fn came<A, D>(
         TxOutcome::Ended(_) | TxOutcome::Indeterminate(_) | TxOutcome::Withdrawn => {
             Came::Left(id, unheard)
         }
+    }
+}
+
+/// What the end `outcome` of a frame of `contender`'s says of its attempt. A beacon that lost its slot
+/// to another queue of ours made none: it goes again at once, until its time is over. Its one
+/// attempt is for the air, on which nobody answers it.
+///
+/// SOURCE: IEEE Std 802.11-2024, 10.23.2.12.1: a frame that requires an acknowledgment alone has the
+/// retry count that an internal collision adds to; 11.1.3.2: from its target time on a beacon is the
+/// next frame for transmission.
+const fn own_tried<A, D>(contender: TxContender, outcome: &SingleOutcome<A, D>) -> Tried {
+    match (contender, outcome) {
+        (TxContender::Beacon, TxOutcome::Ended(SingleEnd::ContentionLimit)) => Tried::Not,
+        (TxContender::Beacon | TxContender::Category(_), outcome) => single_tried(outcome),
     }
 }
 
@@ -263,7 +277,8 @@ impl<Caps, C: Fn(&Frame) -> Option<Manner>, K, B, D> OwnEnd<'_, Caps, C, K, B, D
         match (&self.settling, &self.sent) {
             (Settling::Running { now, .. }, Sent::Single { outcome, .. }) => {
                 let manner = (self.manner)(record);
-                came(record, id, outcome, manner, *now)
+                let tried = own_tried(self.contender, outcome);
+                came(record, id, (outcome, tried), manner, *now)
             }
             (Settling::Resting, _) | (_, Sent::Aggregate { .. }) => {
                 Came::Left(id, Fate::Unanswered)

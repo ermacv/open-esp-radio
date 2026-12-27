@@ -358,6 +358,89 @@ fn a_beacon_that_did_not_go_lets_nobody_go() {
     });
 }
 
+/// A beacon that loses its slot to another queue of ours made no attempt: it goes again, the same and
+/// as the next, before what waits, until the next target time. Behind it the group's go.
+#[test]
+fn a_beacon_that_lost_its_slot_goes_again() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        let _ = powers(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        around.net.offer(1, UP0, ALL);
+        let _ = engine.offered(&mut around.turn());
+        around.port.set_air_of(TxContender::Beacon, Air::Collides);
+        around.micros = INTERVAL + 10;
+        let _ = engine.due(&mut around.turn());
+        around.net.offer(2, UP0, CLIENT_B);
+        let _ = engine.offered(&mut around.turn());
+        for _ in 0..3 {
+            let _ = engine.transmitted(&mut around.turn());
+        }
+        let lost = went(&around, 1);
+        assert!(lost.len() > 2, "more than its one attempt: {lost:x?}");
+        assert!(lost.iter().all(|frame| *frame == 0x80), "{lost:x?}");
+        around.port.set_air_of(TxContender::Beacon, Air::Ack);
+        settle(engine, &mut around);
+        let again = went(&around, 1);
+        let beacons = again.iter().take_while(|frame| **frame == 0x80).count();
+        assert_eq!(again[beacons], 0x08, "the group's go behind it");
+        assert_eq!(again[beacons + 1..], [0x88], "then the data");
+        let sent = &around.port.published()[1..=beacons];
+        assert!(
+            sent.iter().all(|one| one.frames == sent[0].frames),
+            "the same frame, without the Retry bit"
+        );
+    });
+}
+
+/// From the next target time on it goes no more: that time's beacon does, and the one that never went
+/// lets nobody of the group's go.
+#[test]
+fn a_beacon_that_lost_its_slot_goes_no_more_behind_its_time() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 2);
+        settle(engine, &mut around);
+        pass_to(engine, &mut around, INTERVAL + 10);
+        let _ = powers(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        around.net.offer(1, UP0, ALL);
+        let _ = engine.offered(&mut around.turn());
+        around.port.set_air_of(TxContender::Beacon, Air::Collides);
+        around.micros = 2 * INTERVAL + 10;
+        let _ = engine.due(&mut around.turn());
+        settle(engine, &mut around);
+        let lost = around.port.published().len();
+        assert_eq!(
+            beacons(&around)[2],
+            [0, 2, 1, 0],
+            "it announced the group's"
+        );
+        // Its last loss is told behind its time.
+        around.micros = 3 * INTERVAL + 10;
+        let _ = engine.transmitted(&mut around.turn());
+        around.port.set_air_of(TxContender::Beacon, Air::Ack);
+        settle(engine, &mut around);
+        assert_eq!(
+            went(&around, lost),
+            [0x80],
+            "one, and nothing of the group's"
+        );
+        assert_eq!(beacons(&around).last(), Some(&[1, 2, 0, 0]), "the next one");
+    });
+}
+
+/// Of every other frame a lost slot is an attempt: a Probe Response has one, and goes no more.
+#[test]
+fn an_answer_that_lost_its_slot_had_its_attempt() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        around.port.set_air(WmmAccessCategory::Voice, Air::Collides);
+        asks(engine, &mut around, 0x72, SSID);
+        settle(engine, &mut around);
+        assert_eq!(went(&around, 1), [0x50]);
+    });
+}
+
 /// Who looks for the network or for any is answered, one at a time and once, from what the beacons
 /// say; who looks for another is not, and no controller hears of either.
 #[test]
