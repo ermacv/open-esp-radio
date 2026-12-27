@@ -82,7 +82,7 @@ impl<P: Placement> ReceiveWalker<P> {
     /// SOURCE(esp32s31): first four RMWs of complete pinned
     /// `libpp.a[hal_mac.o]::mac_rxbuf_init`. Its final descriptor-base store
     /// is deliberately excluded because the RX ring owner publishes it later.
-    /// The first two words' values are ours ([`Limits`]).
+    /// The first two words' values are ours ([`Limits`]), which the pair `ring-published` states.
     pub(super) fn initialize_mac_rx_buffer_prefix<M: DmaWindow>(&mut self)
     where
         P: Reaches<M>,
@@ -123,6 +123,8 @@ impl<P: Placement> ReceiveWalker<P> {
     ///
     /// The whole word is stored and none of it read, as the vendor's `mac_rxbuf_init` and
     /// `hal_mac_rx_set_base` store it.
+    ///
+    /// SOURCE(esp32s31): `BLOB_LIBPP_RX_WALKER_RUN_20261228`.
     pub(super) fn write_mac_rx_descriptor_base<M: DmaWindow>(
         &mut self,
         head: DmaRef<WifiRxDmaDescriptor<M>>,
@@ -134,6 +136,9 @@ impl<P: Placement> ReceiveWalker<P> {
     }
 
     /// Start the walker.
+    ///
+    /// SOURCE(esp32s31): complete `libpp.a[hal_mac.o]::hal_mac_rx_enable`, run against this
+    /// (`BLOB_LIBPP_RX_WALKER_RUN_20261228`).
     pub(super) fn publish_mac_rx_walker_enable(&mut self) {
         self.set_walker(WalkerEnable::Enabled);
     }
@@ -141,6 +146,9 @@ impl<P: Placement> ReceiveWalker<P> {
     /// Ask the live walker to follow newly published descriptor links: ring
     /// the append/reload doorbell. Its completion is
     /// [`Self::mac_rx_reload_pending`] reading false.
+    ///
+    /// SOURCE(esp32s31): complete `libpp.a[hal_mac_rx.o]::hal_mac_rx_set_dscr_reload`, run against this
+    /// (`BLOB_LIBPP_RX_WALKER_RUN_20261228`).
     pub(super) fn request_mac_rx_descriptor_reload(&mut self) {
         self.0.trigger_rx_control_append_descriptor_reload();
     }
@@ -166,6 +174,9 @@ impl<P: Placement> ReceiveWalker<P> {
     }
 
     /// Clear the walker's enable.
+    ///
+    /// SOURCE(esp32s31): complete `libpp.a[hal_mac.o]::hal_mac_rx_disable`, run against this
+    /// (`BLOB_LIBPP_RX_WALKER_RUN_20261228`).
     pub(super) fn clear_mac_rx_walker_enable(&mut self) {
         self.set_walker(WalkerEnable::Disabled);
     }

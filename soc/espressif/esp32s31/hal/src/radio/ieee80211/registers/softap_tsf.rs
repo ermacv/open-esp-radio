@@ -10,7 +10,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// `libpp.a[hal_mac.o]::hal_mac_tsf_reset`. The vendor code first clears
     /// both high control bits, clears the shared TSF load words, asserts the
     /// SoftAP load request and finally sets both high control bits through a
-    /// fresh read-modify-write.
+    /// fresh read-modify-write. It was run against this: BLOB_LIBPP_SOFTAP_TSF_RUN_20261228.
     pub fn reset_and_start_softap_tsf(&mut self) {
         let control = &mut self.aux_tsf_control;
         control.modify_softap_control(|w| {

@@ -214,8 +214,8 @@ impl<P: Placement> Mac<P> {
     /// (`sll` takes the shift modulo 32); not co-hosted, clear bit 18 and
     /// set every mask bit. Two fresh-read RMWs either way, as the cold
     /// init's `hal_he_set_co_hosted_bss(0, 0)` keeps its guard read. The
-    /// vendor then reads the word once more for its log.
-    fn set_co_hosted_bss(
+    /// vendor then reads the word once more for its log, and ours does not (the pair `he-co-hosted`).
+    pub fn set_co_hosted_bss(
         &mut self,
         max_co_hosted_bssid_indicator: Option<MacMaxCoHostedBssidIndicator>,
     ) {
@@ -278,7 +278,7 @@ impl<P: Placement> Mac<P> {
     /// HE path +0x12a..0x150: `hal_he_bssid_init(0)`,
     /// `hal_mac_color_clr_bitmap()`, then `hal_he_set_bss_color(0, enabled,
     /// color, partial)` from the scanned HE Operation's BSS Color
-    /// Information.
+    /// Information. The three calls run against this: `BLOB_LIBPP_HE_ASSOCIATION_RUN_20261228`.
     pub fn connect_he_bss(
         &mut self,
         color: MacHeBssColor,
@@ -316,6 +316,8 @@ impl<P: Placement> Mac<P> {
     /// The first identifier of the broadcast units is zero, that of an access
     /// point outside a set of several BSSIDs: this station never enables
     /// Multiple BSSID (`ic_set_sta` passes the node's place in the set).
+    ///
+    /// SOURCE(esp32s31): `BLOB_LIBPP_HE_ASSOCIATION_RUN_20261228`, the nine calls run against this.
     ///
     /// With it alone the MAC answers a Trigger for the station by itself, no
     /// queue prepared (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`); a MU-BAR only for

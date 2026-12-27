@@ -43,6 +43,7 @@ pub mod chain_taken_back;
 pub mod dco_control;
 pub mod dis_hw_set_freq;
 pub mod he_ampdu_length;
+pub mod he_co_hosted;
 pub mod he_leave;
 pub mod he_packet_padding;
 pub mod he_rts_threshold;
@@ -61,9 +62,11 @@ pub mod rate_evaluated;
 pub mod rate_good;
 pub mod rate_highest;
 mod rates;
+pub mod ring_published;
 mod rx_agreement_added;
 mod rx_agreement_ended;
 mod rx_agreement_moved;
+pub mod second_bank;
 pub mod station_rule_end;
 pub mod systimer_target;
 pub mod tsens;
@@ -1057,11 +1060,19 @@ pub enum Paired {
     /// `TRC_PER_IS_GOOD`, whether a share is good enough for a faster record, against ours.
     RateGood,
     RateHighest,
+    /// `hal_he_set_co_hosted_bss`, the set of BSSIDs an HE network announces, against ours.
+    HeCoHosted,
+    /// `mac_rxbuf_init`, the walker's configuration and the ring's head, against our publication.
+    RingPublished,
+    /// `hal_agreement_add_extra_softap_rx_ba`, an access point's receive agreement, against ours.
+    SecondBankAdded,
+    /// `hal_agreement_del_extra_softap_rx_ba`, its end, against ours.
+    SecondBankEnded,
 }
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 44] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::DisHwSetFreq,
@@ -1102,6 +1113,10 @@ impl Paired {
         Self::RateEvaluated,
         Self::RateGood,
         Self::RateHighest,
+        Self::HeCoHosted,
+        Self::RingPublished,
+        Self::SecondBankAdded,
+        Self::SecondBankEnded,
     ];
 
     /// The pair's name.
@@ -1147,6 +1162,10 @@ impl Paired {
             Self::RateEvaluated => rate_evaluated::PAIR.name,
             Self::RateGood => rate_good::PAIR.name,
             Self::RateHighest => rate_highest::PAIR.name,
+            Self::HeCoHosted => he_co_hosted::PAIR.name,
+            Self::RingPublished => ring_published::PAIR.name,
+            Self::SecondBankAdded => second_bank::ADDED.name,
+            Self::SecondBankEnded => second_bank::ENDED.name,
         }
     }
 
@@ -1193,6 +1212,10 @@ impl Paired {
             Self::RateEvaluated => rate_evaluated::PAIR.vendor,
             Self::RateGood => rate_good::PAIR.vendor,
             Self::RateHighest => rate_highest::PAIR.vendor,
+            Self::HeCoHosted => he_co_hosted::PAIR.vendor,
+            Self::RingPublished => ring_published::PAIR.vendor,
+            Self::SecondBankAdded => second_bank::ADDED.vendor,
+            Self::SecondBankEnded => second_bank::ENDED.vendor,
         }
     }
 
@@ -1241,6 +1264,10 @@ impl Paired {
             Self::RateEvaluated => rate_evaluated::PAIR.standing(),
             Self::RateGood => rate_good::PAIR.standing(),
             Self::RateHighest => rate_highest::PAIR.standing(),
+            Self::HeCoHosted => he_co_hosted::PAIR.standing(),
+            Self::RingPublished => ring_published::PAIR.standing(),
+            Self::SecondBankAdded => second_bank::ADDED.standing(),
+            Self::SecondBankEnded => second_bank::ENDED.standing(),
         }
     }
 
@@ -1287,6 +1314,10 @@ impl Paired {
             Self::RateEvaluated => rate_evaluated::PAIR.differences.len(),
             Self::RateGood => rate_good::PAIR.differences.len(),
             Self::RateHighest => rate_highest::PAIR.differences.len(),
+            Self::HeCoHosted => he_co_hosted::PAIR.differences.len(),
+            Self::RingPublished => ring_published::PAIR.differences.len(),
+            Self::SecondBankAdded => second_bank::ADDED.differences.len(),
+            Self::SecondBankEnded => second_bank::ENDED.differences.len(),
         }
     }
 
@@ -1333,6 +1364,10 @@ impl Paired {
             Self::RateEvaluated => rate_evaluated::PAIR.start,
             Self::RateGood => rate_good::PAIR.start,
             Self::RateHighest => rate_highest::PAIR.start,
+            Self::HeCoHosted => he_co_hosted::PAIR.start,
+            Self::RingPublished => ring_published::PAIR.start,
+            Self::SecondBankAdded => second_bank::ADDED.start,
+            Self::SecondBankEnded => second_bank::ENDED.start,
         }
     }
 
@@ -1491,6 +1526,18 @@ impl Paired {
                 format!("{case:?}")
             }),
             Self::RateHighest => report(&rate_highest::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::HeCoHosted => report(&he_co_hosted::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::RingPublished => report(&ring_published::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::SecondBankAdded => report(&second_bank::ADDED, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::SecondBankEnded => report(&second_bank::ENDED, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
         }
