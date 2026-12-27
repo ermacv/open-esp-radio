@@ -13,7 +13,7 @@ fn a_connected_station_hands_its_link_over_once_and_releases_its_data() {
     });
 }
 
-/// The data header the station hands over with its link: QoS Data on a
+/// The ends of the data that the station hands over with its link: QoS Data on a
 /// BSS that advertises WMM, Data otherwise.
 #[test]
 fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
@@ -21,8 +21,8 @@ fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
     installed(|mint| {
         let mut world = connected_world(mint);
         let link = world.link.as_mut().expect("the holder keeps the link");
-        let header = link.data.peer.header;
-        assert_eq!(header.peer_qos(), PeerQos::NonQos);
+        let ends = link.data.peer.ends;
+        assert_eq!(ends.peer_qos(), PeerQos::NonQos);
     });
     installed(|mint| {
         let mut world = World::new(mint, 3);
@@ -36,8 +36,24 @@ fn the_handed_over_link_s_header_is_qos_data_exactly_on_a_qos_bss() {
         world.receive(at(31), &with_element(&open_association_response(), &wmm));
         assert!(world.station.is_connected());
         let link = world.link.as_mut().expect("the holder keeps the link");
-        let header = link.data.peer.header;
-        assert_eq!(header.peer_qos(), PeerQos::Qos);
+        let ends = link.data.peer.ends;
+        assert_eq!(ends.peer_qos(), PeerQos::Qos);
+    });
+}
+
+/// The network's receive rule, which says how the link's data is protected, is set before the first
+/// link is there: without it none of the link's data would go.
+#[test]
+fn the_networks_rule_is_set_before_the_first_link() {
+    use oer_protocols_ieee80211_wire::security::Spp;
+    installed(|mint| {
+        let world = connected_world(mint);
+        assert_eq!(world.ruled_at_link, [("bss", InterfaceProtection::Open)]);
+    });
+    installed(|mint| {
+        let (world, _) = wpa2_associated::<2>(mint);
+        let sealed = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
+        assert_eq!(world.ruled_at_link, [("bss", sealed)]);
     });
 }
 
@@ -67,13 +83,14 @@ fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
 /// protected, as its network is, and held until the keys are confirmed.
 #[test]
 fn a_protected_link_is_held_from_the_association_until_its_keys_are_confirmed() {
-    use oer_protocols_ieee80211_wire::security::LinkProtection;
+    use oer_protocols_ieee80211_wire::security::Spp;
     installed(|mint| {
         let (mut world, ptk) = wpa2_associated::<2>(mint);
         assert_eq!(world.link_actions, [LinkSeen::HandOver]);
         let link = world.link.as_ref().unwrap();
-        assert_eq!(link.data.peer.header.protection(), LinkProtection::Ccmp);
         assert_eq!(link.carrying, Carrying::Held);
+        let protected = InterfaceProtection::Ccmp128(Spp::NotNegotiated);
+        assert_eq!(world.protection, Some(protected));
         assert!(world.pairwise.is_none());
         world.switches.on(Switch::HoldTransmissions);
         world.receive(at(33), &retry_message3(&ptk, 2, 0x99));

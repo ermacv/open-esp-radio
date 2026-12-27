@@ -1897,7 +1897,7 @@ where
             rates: Pace::new(self.part().rates, &rates, &P::Caps::CAPS.rates, metric),
             slowest: rates.legacy_rates.slowest(),
         };
-        let (station, sleeps) = (link.data.header.receiver(), link.data.sleeps);
+        let (station, sleeps) = (link.data.ends.receiver(), link.data.sleeps);
         self.part_mut().plane.link(peer, link, kept);
         turn.network.linked(peer.peer(), station, sleeps);
         self.0.intake(turn)
@@ -1978,7 +1978,7 @@ where
         let Engine { receive, parts, .. } = &mut *self.0;
         let part = parts.part();
         if let Some(link) = part.plane.link_of(peer) {
-            receive.forget_fragments(part.own.get(), link.header.receiver());
+            receive.forget_fragments(part.own.get(), link.ends.receiver());
         }
     }
 
@@ -1990,7 +1990,7 @@ where
     fn name_tid(&mut self, peer: PeerOf<I, COUNT>, tid: WmmUserPriority) -> Result<(), NoSpace> {
         match self.part_mut().plane.linked_mut(peer) {
             Some(linked)
-                if linked.link.header.peer_qos()
+                if linked.link.ends.peer_qos()
                     == oer_protocols_ieee80211_wire::data::PeerQos::Qos =>
             {
                 linked.kept.hold = Hold::Draining(tid);

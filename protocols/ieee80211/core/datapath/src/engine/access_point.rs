@@ -36,7 +36,7 @@ use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
-use oer_protocols_ieee80211_wire::security::{LinkProtection, Spp};
+use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::beacons::{Bss, BssSays};
 use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
@@ -893,11 +893,9 @@ step! {
         if let BssIs::Runs(_) = engine.parts.lane().bss {
             return refused(NotStarted::Runs, facts);
         }
-        let (protection, sealed) = match keys {
-            BssKeys::Open => (LinkProtection::Open, InterfaceProtection::Open),
-            BssKeys::Ccmp128 { spp, .. } => {
-                (LinkProtection::Ccmp, InterfaceProtection::Ccmp128(*spp))
-            }
+        let sealed = match keys {
+            BssKeys::Open => InterfaceProtection::Open,
+            BssKeys::Ccmp128 { spp, .. } => InterfaceProtection::Ccmp128(*spp),
         };
         let access_point = clients!(engine).own;
         let Some(mut data) = data!(engine) else {
@@ -911,7 +909,6 @@ step! {
         if let GroupPlaceNow::Free(free) = data.group::<GROUPS>() {
             let link = NewGroupLink {
                 access_point,
-                protection,
                 rate: facts.group_rate,
             };
             rest = rest.and(free.link(link, turn));

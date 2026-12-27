@@ -477,7 +477,8 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
         let (engine, mut around) = access_point(run, &mut slot, 16);
         around.port.set_air(WmmAccessCategory::Voice, Air::Hold);
         around.net.pace = Pace::Later;
-        link(engine, &mut around, LinkProtection::Ccmp);
+        link(engine, &mut around, CCMP);
+        super::group::clients_keyed(engine, &mut around);
         install(engine, &mut around, 1);
         let mut world = World {
             engine,

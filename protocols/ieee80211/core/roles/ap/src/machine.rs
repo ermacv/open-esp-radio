@@ -80,8 +80,8 @@ use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::data::{
-    DataHeaderTemplate, DataInterfaceRole, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN,
-    PeerQos, decapsulate_data_frames,
+    DataInterfaceRole, DataLinkEnds, IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, PeerQos,
+    decapsulate_data_frames,
 };
 use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, FrameProtection};
@@ -1579,12 +1579,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
             }
             Owes::Link(make) => {
                 let link = PeerLink {
-                    header: DataHeaderTemplate::to_client(
-                        address,
-                        desk.config.address,
-                        make.facts.qos,
-                        make.protection,
-                    ),
+                    ends: DataLinkEnds::to_client(address, desk.config.address, make.facts.qos),
                     // The access point asks its clients for no agreement.
                     retry: None,
                     ht: match make.facts.format {

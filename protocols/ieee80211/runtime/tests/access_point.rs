@@ -82,7 +82,7 @@ use oer_protocols_ieee80211_wire::ap::profile::{
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
 use oer_protocols_ieee80211_wire::country::BssCountry;
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
 use oer_protocols_ieee80211_wire::eapol::{Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -90,8 +90,8 @@ use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::security::BssSecurityElements;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
-use oer_protocols_ieee80211_wire::security::{BssSecurityElements, LinkProtection};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::Mint;
@@ -453,12 +453,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
         let client: Client<CLIENTS> =
             PeerOf::<AccessPoint, CLIENTS>::of_index(Index::constant::<0>());
         let link = PeerLink {
-            header: DataHeaderTemplate::to_client(
-                address(CLIENT),
-                address(OWN),
-                PeerQos::Qos,
-                LinkProtection::Open,
-            ),
+            ends: DataLinkEnds::to_client(address(CLIENT), address(OWN), PeerQos::Qos),
             retry: None,
             ht: None,
             windows: [None; 8],

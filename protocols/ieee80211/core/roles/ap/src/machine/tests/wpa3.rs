@@ -81,7 +81,7 @@ fn open_system_is_answered_and_takes_nobody_s_proof() {
     assert_eq!(until(&bench), first);
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link made Ccmp, 0: association 0"
+        "0: link made, 0: association 0"
     );
 }
 
@@ -93,11 +93,11 @@ fn an_association_request_ends_no_association_of_an_authorized_client() {
         "association",
         [
             "reply: deauthentication 9",
-            "0: link made Ccmp, 0: association 0 -> associating",
-            "0: link ended, 0: link made Ccmp",
-            "0: link ended, 0: link made Ccmp, 0: association 0 -> associating",
+            "0: link made, 0: association 0 -> associating",
+            "0: link ended, 0: link made",
+            "0: link ended, 0: link made, 0: association 0 -> associating",
             "-> associating",
-            "0: link ended, 0: link made Ccmp, 0: association 0 -> associating",
+            "0: link ended, 0: link made, 0: association 0 -> associating",
             "0: protected query 9252, reply: association 30",
             "=",
         ],
@@ -470,7 +470,7 @@ fn an_unanswered_query_lets_the_request_that_comes_back_through() {
     assert_eq!(bench.hear(&client.association()), "");
     assert_eq!(
         bench.ended(NotAcknowledged),
-        "0: link ended, 0: link made Ccmp, 0: association 0"
+        "0: link ended, 0: link made, 0: association 0"
     );
     // It proves the PMK of its last exchange.
     bench.ended(Delivered);
@@ -759,7 +759,7 @@ fn a_cached_pmksa_admits_by_open_system_and_nothing_else_does() {
     client.rsn = naming(&client.pmkid);
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link made Ccmp, 0: association 0"
+        "0: link made, 0: association 0"
     );
     bench.ended(Delivered);
     client.learn(&bench.frame);
@@ -769,7 +769,7 @@ fn a_cached_pmksa_admits_by_open_system_and_nothing_else_does() {
     other.rsn = naming(&[7; 16]);
     assert_eq!(
         bench.hear(&other.association()),
-        "1: link made Ccmp, 1: association 0"
+        "1: link made, 1: association 0"
     );
 }
 
@@ -800,7 +800,7 @@ fn a_client_able_of_hash_to_element_does_not_associate_by_hunting_and_pecking() 
     client.rsnxe.clear();
     assert_eq!(
         bench.hear(&client.association()),
-        "0: link made Ccmp, 0: association 0"
+        "0: link made, 0: association 0"
     );
 }
 

@@ -25,11 +25,10 @@ use oer_protocols_ieee80211_wire::{
     ccmp::{CcmpPacketNumber, GroupKeyId},
     channel::Channel,
     channel_switch::SupportedOperatingClasses,
-    data::{DataHeaderTemplate, PeerQos},
+    data::{DataLinkEnds, PeerQos},
     frame::FrameProtection,
     management::ProbeRequest,
     phy::LegacyRate,
-    security::LinkProtection,
 };
 
 use super::{Engine, PlaceOf, WINDOW, link_rates, new_link};
@@ -77,19 +76,14 @@ fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
 fn link<'r, 'e, 'p, 'id>(
     free: FreePeer<'_, Engine<'r, 'e, 'p, 'id>, Part<'r, 'e, 'p, 'id>>,
     (own, peer): (IndividualAddress, IndividualAddress),
-    (protection, qos): (LinkProtection, PeerQos),
+    qos: PeerQos,
     turn: &mut Lent<'_, 'e, 'p, 'id>,
 ) -> Option<oer_protocols_ieee80211_core_datapath::engine::Rest> {
-    let header = DataHeaderTemplate::to_access_point(
-        OwnAddress::new(own),
-        Bssid::new(peer)?,
-        qos,
-        protection,
-    );
+    let ends = DataLinkEnds::to_access_point(OwnAddress::new(own), Bssid::new(peer)?, qos);
     let link = StationLink {
         bss: BssData::unknown(),
         link: NewLink {
-            data: new_link(header),
+            data: new_link(ends),
             first: SequenceNumber::ZERO,
         },
         rates: link_rates()?,

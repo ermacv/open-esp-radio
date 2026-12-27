@@ -183,13 +183,13 @@ fn a_protected_clients_data_waits_while_it_has_no_key() {
         let (engine, mut around) = access_point(run, &mut slot, 8);
         let _ = linked!(engine, 0).unlink(&mut around.turn());
         let mut protected = client_link(CLIENT_A);
-        protected.link.header = DataHeaderTemplate::to_client(
+        protected.link.ends = DataLinkEnds::to_client(
             IndividualAddress::new(Eui48::new(CLIENT_A)).unwrap(),
             access_point_address(),
             PeerQos::Qos,
-            LinkProtection::Ccmp,
         );
         let mut data = ap_flowing(&mut *engine);
+        rule_is!(data, access_point, CCMP, around);
         let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
             panic!("the client left");
         };
@@ -217,15 +217,14 @@ fn clients_without_qos_and_the_group_share_one_row_of_numbers() {
                 panic!("the client left");
             };
             let mut link = client_link(client);
-            link.link.header = DataHeaderTemplate::to_client(
+            link.link.ends = DataLinkEnds::to_client(
                 IndividualAddress::new(Eui48::new(client)).unwrap(),
                 access_point_address(),
                 PeerQos::NonQos,
-                LinkProtection::Open,
             );
             let _ = free.link(link, Carrying::Carrying, &mut around.turn());
         }
-        super::group::link(engine, &mut around, LinkProtection::Open);
+        super::group::link(engine, &mut around, InterfaceProtection::Open);
         for (id, to) in [
             (1, CLIENT_A),
             (2, super::group::ALL),

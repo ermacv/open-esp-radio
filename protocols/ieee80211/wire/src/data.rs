@@ -18,7 +18,7 @@ use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind};
 use crate::qos::{WmmAccessCategory, WmmUserPriority};
 
 mod template;
-pub use template::{DataHeaderFields, DataHeaderTemplate};
+pub use template::{DataHeaderFields, DataHeaderTemplate, DataLinkEnds};
 
 pub const IEEE80211_LEGACY_DATA_HEADER_LEN: usize = 24;
 pub const IEEE80211_QOS_DATA_HEADER_LEN: usize = 26;

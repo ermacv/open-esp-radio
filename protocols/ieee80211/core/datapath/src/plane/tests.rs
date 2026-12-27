@@ -10,6 +10,7 @@ use core::num::{NonZeroU8, NonZeroU16};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::InterfaceProtection;
 use oer_protocols_ieee80211_contracts_lower_mac::LinkMetric;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, ChainLength, EdcaParameterSet, FrameSet, SingleResponse, Station, SupportedEdca,
@@ -35,6 +36,7 @@ use oer_protocols_ieee80211_wire::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::protection::{ErpProtection, HtProtectionMode};
+use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::{FrameControlFields, sequence_control},
@@ -79,18 +81,17 @@ fn lives(lifetime: Duration) -> SupportedEdca<ModelCaps> {
     .expect("the standard's contention fits the model")
 }
 
-fn link(protection: LinkProtection) -> DataLink<ModelCaps> {
+fn link() -> DataLink<ModelCaps> {
     DataLink {
         bss: BssData {
             edca: lives(Duration::from_millis(100)),
             ..BssData::unknown()
         },
         peer: PeerLink {
-            header: DataHeaderTemplate::to_access_point(
+            ends: DataLinkEnds::to_access_point(
                 OwnAddress::new(IndividualAddress::new(Eui48::new(STATION)).unwrap()),
                 Bssid::new(IndividualAddress::new(Eui48::new(ACCESS_POINT)).unwrap()).unwrap(),
                 PeerQos::Qos,
-                protection,
             ),
             retry: Some(AggregateRetry { attempts: 3 }),
             ht: Some(HtLimits {
@@ -266,6 +267,8 @@ struct World<'id> {
     /// The plan the rate selection answers for a single: once at
     /// [`Self::single`] unless a test sets another.
     plan: RetryPlan<PhyRate>,
+    /// The station's receive rule.
+    rule: RuleIs,
     /// The station's pairwise key and its packet numbers.
     key: Option<KeyNumbers>,
     /// The numbers that left the port's book and were not read yet.
@@ -309,6 +312,7 @@ impl<'id> World<'id> {
             single,
             aggregate: Some(rate),
             plan: once(single),
+            rule: RuleIs::Set(InterfaceProtection::Open),
             key: None,
             left: Vec::new(),
             costs: Vec::new(),
@@ -364,7 +368,10 @@ impl<'id> World<'id> {
     fn offer(&mut self, frame: &[u8], priority: WmmUserPriority) -> Intake {
         let tid = self.plane.tid(ACCESS_POINT_PEER, priority);
         let queue = QueueOf::of_tid(tid.unwrap_or(priority));
-        let front = match self.plane.may_lend(&self.port, &QueueSet::ALL, queue) {
+        let front = match self
+            .plane
+            .may_lend(&self.port, &QueueSet::ALL, queue, self.rule)
+        {
             Ok(front) => front,
             Err(waits) => return Intake::Wait(waits),
         };
@@ -385,6 +392,7 @@ impl<'id> World<'id> {
             now,
             (
                 ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
+                self.rule,
                 || key,
             ),
         );
@@ -418,6 +426,7 @@ impl<'id> World<'id> {
         let mut told = Told::default();
         let order = Order {
             form: Form::Fits,
+            rule: self.rule,
             key: self.key.as_ref().map(KeyNumbers::serial),
         };
         let went = self.port.on_channel(|port, on| {
@@ -570,7 +579,7 @@ cases! {
 }
 
 fn expired_owes(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..3 {
         world.taken(tag, BE);
@@ -613,7 +622,7 @@ fn expired_owes(model: Installed<'_>) {
 }
 
 fn exhausted_owes(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     world.plan = times(world.single, 3);
     world.taken(0, BE);
@@ -649,7 +658,7 @@ fn exhausted_owes(model: Installed<'_>) {
 }
 
 fn ended_unlinked(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.taken(0, BE);
     world.publish();
     // The link ends while its single is on the air: the chain stays the
@@ -678,7 +687,7 @@ fn last_backoff(world: &World<'_>) -> u16 {
 
 fn window_moves(model: Installed<'_>) {
     // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10, AIFSN 3.
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.plan = times(world.single, 8);
     world.taken(0, BE);
     world.publish();
@@ -707,7 +716,7 @@ fn window_moves(model: Installed<'_>) {
 }
 
 fn edca_while_on_air(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.plan = times(world.single, 8);
     world.taken(0, BE);
     world.publish();
@@ -778,7 +787,7 @@ pub(crate) fn best_effort_set(aifsn: u8, ecw_min: u8, ecw_max: u8) -> SupportedE
 
 fn edca_holds_the_window(model: Installed<'_>) {
     // AC_BE of the standard's defaults: ECWmin 4, ECWmax 10, AIFSN 3.
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.plan = times(world.single, 8);
     world.taken(0, BE);
     world.publish();
@@ -813,7 +822,7 @@ fn times<R>(rate: R, transmissions: u8) -> RetryPlan<R> {
 }
 
 fn plan_shrank(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.plan = times(world.single, 3);
     world.taken(0, BE);
     // Two transmissions of a plan of three: kept each time.
@@ -854,7 +863,7 @@ fn two_then_one<R: Copy>(first: R, then: R) -> RetryPlan<R> {
 }
 
 fn single_stages(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     let slow = PhyRate::Legacy(LegacyRate::Ofdm6M);
     world.plan = two_then_one(world.single, slow);
     world.taken(0, BE);
@@ -882,7 +891,7 @@ fn single_stages(model: Installed<'_>) {
 }
 
 fn single_unreached(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.taken(0, BE);
     // The air was denied: the MPDU never reached it, so no
     // transmission of the plan is spent and no Retry bit is set.
@@ -905,7 +914,7 @@ fn single_unreached(model: Installed<'_>) {
 }
 
 fn aggregate_unreached(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..3 {
         world.taken(tag, BE);
@@ -926,7 +935,7 @@ fn aggregate_unreached(model: Installed<'_>) {
 }
 
 fn single_expired(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.plan = times(world.single, 3);
     world.taken(0, BE);
     world.publish();
@@ -944,7 +953,7 @@ fn single_expired(model: Installed<'_>) {
 }
 
 fn member_alone(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     let slow = PhyRate::Legacy(LegacyRate::Ofdm6M);
     world.plan = two_then_one(world.single, slow);
     world.agree(BE, 64);
@@ -982,7 +991,7 @@ const fn aggregate_octets(frames: u32) -> PsduOctets {
 }
 
 fn cost_split(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..3 {
         world.taken(tag, BE);
@@ -1013,7 +1022,7 @@ fn cost_split(model: Installed<'_>) {
 }
 
 fn cost_single(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.taken(0, BE);
     world.publish();
     world.settle();
@@ -1030,7 +1039,7 @@ fn cost_single(model: Installed<'_>) {
 }
 
 fn cost_unknown(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..2 {
         world.taken(tag, BE);
@@ -1056,7 +1065,7 @@ fn cost_unknown(model: Installed<'_>) {
 }
 
 fn laid_beside_the_air(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..8 {
         world.taken(tag, BE);
@@ -1095,7 +1104,7 @@ fn laid_beside_the_air(model: Installed<'_>) {
 }
 
 fn full_block_ack(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..4 {
         world.taken(tag, BE);
@@ -1130,7 +1139,7 @@ fn full_block_ack(model: Installed<'_>) {
 }
 
 fn partial_block_ack(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..4 {
         world.taken(tag, BE);
@@ -1175,7 +1184,7 @@ fn partial_block_ack(model: Installed<'_>) {
 /// A chain of frames 1, 3 and 4, whose BlockAck names 1 and 4 by their
 /// numbers: the third of the chain leaves, the second is kept.
 fn block_ack_over_a_gap(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..4 {
         world.taken(tag, BE);
@@ -1197,7 +1206,7 @@ fn block_ack_over_a_gap(model: Installed<'_>) {
 }
 
 fn holes_of_first_transmissions(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..4 {
         world.taken(tag, BE);
@@ -1212,7 +1221,7 @@ fn holes_of_first_transmissions(model: Installed<'_>) {
 }
 
 fn attempt_limit(model: Installed<'_>) {
-    let mut link = link(LinkProtection::Open);
+    let mut link = link();
     link.peer.retry = Some(AggregateRetry { attempts: 2 });
     let mut world = World::new(model, link);
     world.agree(BE, 64);
@@ -1246,7 +1255,7 @@ fn attempt_limit(model: Installed<'_>) {
 }
 
 fn lifetime(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     world.taken(0, BE);
     world.micros += 50_000;
@@ -1268,7 +1277,7 @@ fn lifetime(model: Installed<'_>) {
 }
 
 fn past_window(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 2);
     world.taken(0, BE);
     world.taken(1, BE);
@@ -1290,7 +1299,7 @@ fn past_window(model: Installed<'_>) {
 }
 
 fn other_tid(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     world.agree(WmmUserPriority::UP3, 64);
     world.taken(0, BE);
@@ -1315,8 +1324,13 @@ fn other_tid(model: Installed<'_>) {
 }
 
 fn key_and_link(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Ccmp));
+    let mut world = World::new(model, link());
+    world.rule = RuleIs::Set(InterfaceProtection::Ccmp128(Spp::NotNegotiated));
     assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
+    // An interface that has no rule has no word of its protection, and no data of it is written.
+    let ccmp = core::mem::replace(&mut world.rule, RuleIs::Off);
+    assert_eq!(world.take(0, BE), Intake::Refused(IntakeRefusal::NoKey));
+    world.rule = ccmp;
     world.key = Some(KeyNumbers::of_new_key(KeySerial::BEFORE_ANY));
     world.taken(1, BE);
     let (went, frames) = world.publish();
@@ -1341,7 +1355,7 @@ fn key_and_link(model: Installed<'_>) {
 }
 
 fn round_trip(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..3 {
         world.taken(tag, BE);
@@ -1364,7 +1378,7 @@ fn round_trip(model: Installed<'_>) {
 }
 
 fn single(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.taken(0, BE);
     assert_eq!(
         world.take(1, BE),
@@ -1403,7 +1417,7 @@ fn single(model: Installed<'_>) {
 }
 
 fn lone_frame(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     world.taken(0, BE);
     let (went, _) = world.publish();
@@ -1418,7 +1432,7 @@ fn lone_frame(model: Installed<'_>) {
 }
 
 fn agreement_end(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..3 {
         world.taken(tag, BE);
@@ -1443,7 +1457,7 @@ fn agreement_end(model: Installed<'_>) {
 }
 
 fn shared_spaces(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     world.taken(0, BE);
     // The station sends a frame of its own in TID 0's space between two
@@ -1461,7 +1475,8 @@ fn shared_spaces(model: Installed<'_>) {
 }
 
 fn spent_key(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Ccmp));
+    let mut world = World::new(model, link());
+    world.rule = RuleIs::Set(InterfaceProtection::Ccmp128(Spp::NotNegotiated));
     let mut spent = KeyNumbers::of_new_key(KeySerial::BEFORE_ANY);
     spent.exhaust();
     world.key = Some(spent);
@@ -1473,7 +1488,7 @@ fn spent_key(model: Installed<'_>) {
 }
 
 fn withdraw_unpublished(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     world.taken(0, BE);
     world.taken(1, BE);
@@ -1504,7 +1519,7 @@ fn withdraw_unpublished(model: Installed<'_>) {
 fn prefix(model: Installed<'_>) {
     // An aggregate of at most 3 000 octets: two subframes of a 1 000-octet
     // payload.
-    let mut data = link(LinkProtection::Open);
+    let mut data = link();
     data.peer.ht = Some(HtLimits {
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
         max_length: PsduOctets::new(3_000),
@@ -1544,7 +1559,7 @@ fn ht_mcs0() -> PhyRate {
 /// recipient's length, so the head goes as a single at the single's rate, and
 /// the next publication sends the other.
 fn second_does_not_fit(model: Installed<'_>) {
-    let mut data = link(LinkProtection::Open);
+    let mut data = link();
     data.peer.ht = data.peer.ht.map(|ht| HtLimits {
         max_length: PsduOctets::new(1_500),
         ..ht
@@ -1578,7 +1593,7 @@ fn port_length(model: Installed<'_>, mcs: u8, count: usize) {
         )
         .unwrap(),
     );
-    let mut world = World::at(model, link(LinkProtection::Open), rate);
+    let mut world = World::at(model, link(), rate);
     world.agree(BE, 64);
     for tag in 0..8 {
         assert_eq!(world.offer(&ethernet(tag, 1_000), BE), Intake::Taken(BE));
@@ -1604,7 +1619,7 @@ fn port_length_of_the_short_rate(model: Installed<'_>) {
 /// No rate for an aggregate is "no aggregate now": the frames that would have
 /// joined go one at a time.
 fn no_aggregate_rate(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.aggregate = None;
     world.agree(BE, 64);
     for tag in 0..3 {
@@ -1631,7 +1646,7 @@ fn air_of(frames: &[Vec<u8>]) -> u64 {
 /// four; best effort's limit is zero, and the PPDU's own longest time bounds
 /// it alone, at 5 484 us.
 fn txop_limit(model: Installed<'_>) {
-    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    let mut world = World::at(model, link(), ht_mcs0());
     for (tid, count, limit) in [
         (WmmUserPriority::UP6, 2, Some(47 * 32)),
         (VIDEO, 4, Some(94 * 32)),
@@ -1673,7 +1688,7 @@ fn txop_limit_of_a_wide_rate(model: Installed<'_>) {
         )
         .unwrap(),
     );
-    let mut world = World::at(model, link(LinkProtection::Open), wide);
+    let mut world = World::at(model, link(), wide);
     let voice = WmmUserPriority::UP6;
     world.agree(voice, 64);
     world.port.set_air(voice.access_category(), Air::Hold);
@@ -1705,7 +1720,7 @@ fn a_chain_is_charged_at_the_rate_that_it_went_at() {
             PhyRate::Ht(HtRate::new(HtMcs::new(0).unwrap(), bandwidth, normal).unwrap())
         };
         let (wide, narrow) = (at(PpduBandwidth::Mhz40), at(PpduBandwidth::Mhz20));
-        let mut world = World::at(model, link(LinkProtection::Open), wide);
+        let mut world = World::at(model, link(), wide);
         world.plan = once(wide);
         world.taken(0, BE);
         world.publish();
@@ -1732,7 +1747,7 @@ fn ht_mcs7_short() -> PhyRate {
 /// asks 16 us between MPDU starts and takes 440 octets: `count` of them go at
 /// `rate`, in an A-MPDU of `octets`, which the attempt is charged for.
 fn short_frames(model: Installed<'_>, rate: PhyRate, count: usize, octets: u32) {
-    let mut data = link(LinkProtection::Open);
+    let mut data = link();
     data.peer.ht = Some(HtLimits {
         spacing: oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us16,
         max_length: PsduOctets::new(440),
@@ -1793,7 +1808,7 @@ fn limited_best_effort() -> SupportedEdca<ModelCaps> {
 /// The recipient lost the first of three, and its BlockAck begins behind it: the frame goes again,
 /// marked, and arrives. Nobody is told that it was delivered before.
 fn before_the_start(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..3 {
         world.taken(tag, BE);
@@ -1816,7 +1831,7 @@ fn before_the_start(model: Installed<'_>) {
 /// them. Its BlockAck has the bits of the two behind them as well: the recipient may have them only
 /// where the eight were on the air. `next` is how many go in each chain after it.
 fn bits_behind(model: Installed<'_>, air: Air, next: [usize; 3]) {
-    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    let mut world = World::at(model, link(), ht_mcs0());
     world.agree(BE, 64);
     for tag in 0..8 {
         assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
@@ -1852,7 +1867,7 @@ fn bits_behind_a_miss(model: Installed<'_>) {
 /// The access point announces a limit for best effort between two
 /// publications: the second is bound by it.
 fn txop_limit_changed(model: Installed<'_>) {
-    let mut world = World::at(model, link(LinkProtection::Open), ht_mcs0());
+    let mut world = World::at(model, link(), ht_mcs0());
     world.agree(BE, 64);
     for tag in 0..8 {
         assert_eq!(world.offer(&ethernet(tag, 500), BE), Intake::Taken(BE));
@@ -1869,7 +1884,7 @@ fn txop_limit_changed(model: Installed<'_>) {
 /// such ends as the policy has attempts, then go on the air and are
 /// delivered.
 fn unreached(model: Installed<'_>) {
-    let mut link = link(LinkProtection::Open);
+    let mut link = link();
     link.peer.retry = Some(AggregateRetry { attempts: 2 });
     let mut world = World::new(model, link);
     world.agree(BE, 64);
@@ -1898,7 +1913,7 @@ fn unreached(model: Installed<'_>) {
 /// A link ends while its frames wait: the next link's publication finds
 /// them at the head, withdraws each, left behind, and sends its own.
 fn ended_link_head(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.taken(0, BE);
     let Some(&data) = world.plane.link_of(ACCESS_POINT_PEER) else {
         panic!("the plane holds its link");
@@ -1931,7 +1946,7 @@ fn ended_link_head(model: Installed<'_>) {
 /// it lost with its fate unknown, and every frame left is withdrawn, left
 /// behind: the book holds nothing after.
 fn rest_at_stop(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.agree(BE, 64);
     for tag in 0..2 {
         world.taken(tag, BE);
@@ -1961,7 +1976,7 @@ fn rest_at_stop(model: Installed<'_>) {
 /// 802.11-2020, 9.3.2.1; IETF RFC 1042) and its payload, and its PSDU adds
 /// the FCS.
 fn mpdu_lengths(model: Installed<'_>) {
-    let mut world = World::new(model, link(LinkProtection::Open));
+    let mut world = World::new(model, link());
     world.taken(0, BE);
     let record = world.port.queued(BEST_EFFORT)[0];
     assert_eq!(record.psdu, PSDU);
@@ -1998,7 +2013,7 @@ fn he() -> PhyRate {
 fn he_link(threshold: Option<u16>) -> DataLink<ModelCaps> {
     use oer_protocols_ieee80211_core_upper_mac::protection::TxopRtsThreshold;
     use oer_protocols_ieee80211_wire::he::TxopRtsSaid;
-    let open = link(LinkProtection::Open);
+    let open = link();
     DataLink {
         bss: BssData {
             protection: BssProtection {
@@ -2335,7 +2350,7 @@ fn a_links_number_is_no_other_linked_peers() {
         3,
     >::new(&mut peers, BssData::unknown(), RtsThreshold::Off);
     let new = || NewLink {
-        data: link(LinkProtection::Open).peer,
+        data: link().peer,
         first: SequenceNumber::ZERO,
     };
     let [a, b, c] = [0, 1, 2].map(|at| PeerOf::of_index(Index::residue(at)));

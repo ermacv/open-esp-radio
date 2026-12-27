@@ -859,6 +859,38 @@ fn a_link_lives_by_its_commands() {
     });
 }
 
+/// The rule says how the link's data goes: of a station without one none does, with the network's
+/// the same link's data goes as the network is protected, open or under its key.
+#[test]
+fn a_links_data_goes_as_the_rule_says_and_not_before_it() {
+    let nothing: [Vec<u8>; 0] = [];
+    for (protection, sealed) in [(InterfaceProtection::Open, false), (CCMP, true)] {
+        on_open(|engine, mut around| {
+            let mut data = station_flowing(&mut *engine);
+            let ReceiveRule::Set(set) = data.rule() else {
+                panic!("the rule is set");
+            };
+            set.end(&mut around.port);
+            around.net.offer(1, UP0, DESTINATION);
+            let _ = engine.offered(&mut around.turn());
+            assert_eq!(sent(&around), nothing, "nobody said how it is protected");
+            assert_eq!(around.net.offered(), [1], "it waits");
+            let rule = StationReceive::OtherBssManagement;
+            let set = StationCommand::Receive(tickets().receive, rule, protection);
+            let _ = engine.command(set, &mut around.turn());
+            if sealed {
+                let _ = engine.offered(&mut around.turn());
+                assert_eq!(sent(&around), nothing, "it has no key");
+                let _ = install_key(&mut *engine, &mut around, 1);
+            }
+            let _ = engine.offered(&mut around.turn());
+            let went = sent(&around);
+            assert_eq!(went.len(), 1);
+            assert_eq!(went[0][1] & 0x40 != 0, sealed, "Protected Frame");
+        });
+    }
+}
+
 /// Of a command that finds no data flowing the end says so, and brings home what it brought.
 #[test]
 fn a_command_of_a_stopped_station_says_so() {
@@ -1243,16 +1275,16 @@ pub(super) fn link_without_qos<'id>(engine: &mut Station<'_, 'id>, around: &mut 
         panic!("the access point is linked");
     };
     let _ = peer.unlink(&mut around.turn());
+    rule_is!(data, station, CCMP, around);
     let PeerPlace::Free(free) = data.access_point() else {
         panic!("its link ended");
     };
     let mut link = station_link(2, HOUR);
     let to = |address| IndividualAddress::new(Eui48::new(address)).unwrap();
-    link.link.data.header = DataHeaderTemplate::to_access_point(
+    link.link.data.ends = DataLinkEnds::to_access_point(
         OwnAddress::new(to(STATION)),
         Bssid::new(to(ACCESS_POINT_ADDRESS)).unwrap(),
         PeerQos::NonQos,
-        LinkProtection::Ccmp,
     );
     let _ = free.link(link, Carrying::Carrying, &mut around.turn());
 }
