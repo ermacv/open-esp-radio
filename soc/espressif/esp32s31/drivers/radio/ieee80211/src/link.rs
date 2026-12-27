@@ -151,7 +151,8 @@ pub type Ask<Q, A, N> = Asking<'static, Q, A, AtomicWaker, N>;
 /// The session's end of question `Q`, answered `A`.
 pub type Answers<Q, A, N> = Answering<'static, Q, A, AtomicWaker, N>;
 
-/// A question of the port's in its place, where the port's one state says whether it is asked.
+/// A question whose words may be said again, in its place: asked once, and then waited for. The place
+/// alone knows which of the two it is, so whoever wants the answer says the question and no more.
 pub(crate) struct Question<Q: 'static, A: 'static, N: 'static> {
     end: End<Q, A, N>,
 }
@@ -167,48 +168,57 @@ enum End<Q: 'static, A: 'static, N: 'static> {
     Taken,
 }
 
-impl<Q, A, N: QueueNotify> Question<Q, A, N> {
+impl<Q: Copy, A, N: QueueNotify> Question<Q, A, N> {
     const fn of(ask: Ask<Q, A, N>) -> Self {
         Self {
             end: End::Free(ask),
         }
     }
 
-    /// Ask it. Nothing of it is in work: its one asker waits for each answer before the next.
-    pub(crate) fn ask(&mut self, question: Q) {
-        self.end = match core::mem::replace(&mut self.end, End::Taken) {
-            End::Free(end) => End::Asked(end.ask(question)),
-            // Not a case.
-            other => other,
+    /// The answer to `question`, once it is there: the port's task is pended for it. It is asked where
+    /// it is not in work.
+    pub(crate) fn poll(&mut self, question: Q, cx: &mut Context<'_>) -> Poll<A> {
+        let asked = match core::mem::replace(&mut self.end, End::Taken) {
+            End::Free(end) => end.ask(question),
+            End::Asked(asked) => asked,
+            // Nobody sees it: this call alone takes the end, and puts it back.
+            End::Taken => return Poll::Pending,
         };
-    }
-
-    /// Its answer, once it is there: the port's task is pended for it.
-    pub(crate) fn poll(&mut self, cx: &mut Context<'_>) -> Poll<A> {
-        let (end, answer) = match core::mem::replace(&mut self.end, End::Taken) {
-            End::Asked(asked) => match asked.poll(cx) {
-                Ok((answer, end)) => (End::Free(end), Poll::Ready(answer)),
-                Err(asked) => (End::Asked(asked), Poll::Pending),
-            },
-            // Not a case.
-            other => (other, Poll::Pending),
-        };
-        self.end = end;
-        answer
+        match asked.poll(cx) {
+            Ok((answer, end)) => {
+                self.end = End::Free(end);
+                Poll::Ready(answer)
+            }
+            Err(asked) => {
+                self.end = End::Asked(asked);
+                Poll::Pending
+            }
+        }
     }
 }
 
-/// The port's four questions, each in its place.
+/// The port's two questions of a run that goes on, each in its place.
 pub(crate) struct Questions<N: 'static, M: MacPlacement + 'static> {
     pub(crate) mac: Question<NeedsMac, Lent<M>, N>,
     pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
-    pub(crate) reset: Question<HaltedMac<M>, Reset<M>, N>,
-    pub(crate) home: Question<Home<M>, (), N>,
 }
 
+/// The way of the MAC back to the session: its two questions, nothing of them in work. Each takes the
+/// MAC with it, so the state that has the MAC has them, and the one that waits for an answer has the
+/// asked end in its place.
+pub(crate) struct WayHome<N: 'static, M: MacPlacement + 'static> {
+    pub(crate) reset: Ask<HaltedMac<M>, Reset<M>, N>,
+    pub(crate) home: Ask<Home<M>, (), N>,
+}
+
+/// The halted MAC's reset, asked.
+pub(crate) type ResetAsked<N, M> = Asked<'static, HaltedMac<M>, Reset<M>, AtomicWaker, N>;
+/// The MAC's coming home, told.
+pub(crate) type HomeTold<N, M> = Asked<'static, Home<M>, (), AtomicWaker, N>;
+
 impl<N: QueueNotify, M: MacPlacement> PortLink<N, M> {
-    /// The questions in their places, and the session's word that a stop is needed.
-    pub(crate) const fn questions(self) -> (Questions<N, M>, StopNeeded) {
+    /// The questions in their places, the way home, and the session's word that a stop is needed.
+    pub(crate) const fn questions(self) -> (Questions<N, M>, WayHome<N, M>, StopNeeded) {
         let Self {
             mac,
             channel,
@@ -219,10 +229,8 @@ impl<N: QueueNotify, M: MacPlacement> PortLink<N, M> {
         let questions = Questions {
             mac: Question::of(mac),
             channel: Question::of(channel),
-            reset: Question::of(reset),
-            home: Question::of(home),
         };
-        (questions, stop)
+        (questions, WayHome { reset, home }, stop)
     }
 }
 

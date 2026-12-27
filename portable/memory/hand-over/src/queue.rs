@@ -284,10 +284,10 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         self.slot(producer).with_mut(|slot| {
         #[expect(
             unsafe_code,
-            reason = "the sole producer writes a cell proven vacant, by its permit, by the tickets' count or by the exchange's turn"
+            reason = "the sole producer writes a cell proven vacant, by its permit, by the tickets' count, by the exchange's turn or by its one value's being out"
         )]
         // SAFETY: the cell at `producer` is vacant and no other context
-        // writes it, by one of two proofs.
+        // writes it, by one of these proofs.
         // - A permit: `vacant_slot`'s Acquire load of the consumer's cursor
         //   saw the cell's prior read complete, and the producer stays
         //   borrowed by the permit until this write.
@@ -308,6 +308,12 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         //   by the receive of a question asked after the last answer's. What an
         //   earlier pair of ends left is received by the split. That receive
         //   happened before this write, by the other place's own hand-over.
+        // - A lent value's way home (`lending.rs`): its cell is a queue of depth
+        //   one, which one value enters, by the filling under the exclusive
+        //   borrow. The value outside it with its way home was made by the
+        //   receive of that value, and is the only one there is until this
+        //   write takes it. What carried it from that receive to this context
+        //   orders the two.
         // The consumer can only free more cells before the Release below.
         unsafe {
             (*slot).write(value);
@@ -439,11 +445,13 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
 }
 
 mod circulation;
+mod lending;
 
 pub use circulation::{
     Circulating, Circulation, CirculationRaise, CirculationReceive, CirculationSend,
     CirculationTake, Ends, Grant, Ticket, Whole, generation,
 };
+pub use lending::{Lender, Lending, Lent};
 
 #[cfg(all(test, not(feature = "loom")))]
 mod tests;

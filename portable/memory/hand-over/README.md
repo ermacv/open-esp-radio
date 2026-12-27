@@ -36,13 +36,14 @@ the frame of the task that has it.
 Beside the queue it has two forms of cells. `Bell` counts how often something happened,
 for one task that waits. `Latest` is the last value one side said, for one that reads it.
 
-## The four forms
+## The five forms
 
 | Form | What moves | A full place |
 |---|---|---|
 | `AffineSpscQueue<T, DEPTH>` | values of `T`, one way, in order; the sender may reserve a slot (`try_reserve`) before it gives up its value, and send through the permit | `try_send` gives the value back; `try_reserve` gives no permit. In a queue whose depth is the number of values that can enter it, neither happens. A queue of depth one keeps the first value sent: a reservation refused means "an earlier value is kept" |
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
 | `Circulation<T, E, DEPTH>` | `DEPTH` tickets, a memory's handles or the permits of commands: down by a queue, each with a value of `T`, and up by another, each with its end of `E`, both in order. A split takes a `Grant` of a fresh brand (`generation`) and mints the brand's `DEPTH` tickets; the reunion takes the down queue's two ends, the up queue's reader and every ticket and gives `Whole`; the up queue's raiser stays with the one it was given to and ends with it | never full: each queue has a cell for every ticket of the brand, so `send` and `raise` answer nothing. **One circulation a brand**: a second circulation takes a scope of its own (two types cannot be proven different at compile time; a scope's fresh lifetime can) |
+| `Lending<T, N>` | `N` values out and home again, in no order: `Lender::take` gives one with its way home (`Lent`), a cell of its own | never full: the cell is the value's and empty while it is out, so `give_back` answers nothing, and no other lender's value can enter it |
 | `Question<W>` | one question, and its answer of `W` words | the permit to ask (`Ask`) is taken by the question and comes back only with the answer's take, so a second question before the answer cannot be written |
 
 ## The forms that wait
@@ -86,8 +87,8 @@ each have a data cache brings its own layout with that fact.
 
 The unit tests and Miri run each form in one thread. Between two, every schedule of at
 most three preemptions is run by `loom`, with each load free to answer what the orders let
-it: the ring, the ends that wait, the latch, the question, the lossy queue and the exchange
-(`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
+it: the ring, the ends that wait, the latch, the question, the lossy queue, the exchange
+and the lending (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
 fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
 not among them: its brand is a scope's, and the checker's threads outlive one.
 

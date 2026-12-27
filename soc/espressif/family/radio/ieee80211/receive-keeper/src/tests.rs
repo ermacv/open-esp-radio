@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::VecDeque, vec::Vec};
 
 use oer_ip_espressif_wifi_mac_model::{Air, Buffer, FLOOR, Fate, Model, SIZE};
 use oer_ip_espressif_wifi_mac_receive_order::{Pointer, RebindBlocked, ReceiveList};
-use oer_portable_memory_hand_over::AffineSpscQueue;
+use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
 use oer_portable_values_bounded::Index;
 
 use super::*;
@@ -104,35 +104,34 @@ impl Bench {
     fn serve(&mut self) -> Report {
         let mut store = [[0_u8; L]; 4];
         let mut down = AffineSpscQueue::<Down<'_, Buffer, L>, N>::new();
-        let mut places = AffineSpscQueue::<Place<'_, L>, 4>::new();
+        let mut places = Lending::<&mut [u8; L], 4>::new();
         let (down_tx, down_rx) = down.split();
-        let (places_tx, places_rx) = places.split();
+        let mut lender = places.of(store.each_mut());
+        // Those that are not to be had are out.
+        let _out: Vec<_> = (self.places..4).map(|_| lender.take()).collect();
         for _ in self.down..N {
             let buffer = Buffer { id: 0, frame: None };
             let len = FrameBytes::new(0);
             down_tx.try_send(Down::Rebound { buffer, len }).unwrap();
         }
-        for place in store.iter_mut().take(self.places) {
-            places_tx.try_send(place).unwrap();
-        }
         let mut ends = Ends::<'_, '_, Pool, L, L, N, 4> {
             down: down_tx,
             spares: &self.pool,
-            places: places_rx,
+            places: lender,
         };
         self.model.take_asked();
         let mut walk = self.list.walk(&mut self.model);
         let served = ends.serve(&mut walk);
         assert_eq!(walk.end(), Ok(()));
         let asked = self.model.take_asked();
-        let left = core::iter::from_fn(|| ends.places.try_receive().ok()).count();
+        let left = ends.places.at_home();
         let came = core::iter::from_fn(|| down_rx.try_receive().ok())
             .filter_map(|down| match down {
                 Down::Rebound { buffer, len } => buffer
                     .frame
                     .map(|_| Came::Rebound(serial(&buffer), len.get())),
                 Down::Joined { place, len } => {
-                    let [first, ..] = *place;
+                    let [first, ..] = **place;
                     assert!(place.iter().take(len.get()).all(|octet| *octet == first));
                     Some(Came::Joined(u32::from(first), len.get()))
                 }

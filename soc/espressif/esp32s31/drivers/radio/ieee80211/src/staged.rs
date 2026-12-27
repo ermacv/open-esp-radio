@@ -246,10 +246,10 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// The units that are down taken into the free places, in the ring's order; what the port cannot
     /// give goes back at once, counted.
-    pub fn stage<const BYTES: usize, const DOWN: usize, const LONG: usize>(
+    pub fn stage<const BYTES: usize, const DOWN: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
-        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
+        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
         reception: &impl Reception,
     ) -> (StagedPlaces, Up) {
         self.stage_by(arena, ends, reception, |buffer| {
@@ -259,10 +259,10 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// [`Self::stage`], the header of a unit in its buffer read by `header`: it lies below the
     /// floor, where the hardware alone writes.
-    pub(crate) fn stage_by<const BYTES: usize, const DOWN: usize, const LONG: usize>(
+    pub(crate) fn stage_by<const BYTES: usize, const DOWN: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
-        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
+        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
         reception: &impl Reception,
         header: impl Fn(&Handle<H::Brand>) -> [u8; HEADER],
     ) -> (StagedPlaces, Up) {
@@ -303,7 +303,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                             holds: Holds::Joined(Joined { place, octets }),
                         }),
                         Err(why) => {
-                            ends.give(place);
+                            place.give_back();
                             Err(why)
                         }
                     }
@@ -367,9 +367,9 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// The round closes: the places of `back` are free, and what lies in one goes back to the ring.
-    pub fn close<const DOWN: usize, const LONG: usize>(
+    pub fn close<const DOWN: usize>(
         &mut self,
-        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
+        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
         back: PlaceSet,
     ) -> (Rest, Up) {
         let mut up = Up::Nothing;
@@ -379,7 +379,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
             }
             match core::mem::replace(&mut stage.holds, Holds::Nothing) {
                 Holds::Buffer(buffer) => ends.spares.put(buffer),
-                Holds::Joined(Joined { place, .. }) => ends.give(place),
+                Holds::Joined(Joined { place, .. }) => place.give_back(),
                 // Its owner let the buffer go: one that is home goes up for it. Which one is of no
                 // weight; what else is home is the next opening's.
                 Holds::Taken => match H::SET.pick() {
@@ -401,14 +401,11 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// The radio stopped, and no engine holds a unit: what was staged and not read goes back, and
     /// the place of a unit whose owner was dropped is free. A lent one waits for its loan.
-    pub fn stop<const DOWN: usize, const LONG: usize>(
-        &mut self,
-        ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
-    ) {
+    pub fn stop<const DOWN: usize>(&mut self, ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>) {
         for stage in &mut self.stages {
             match core::mem::replace(&mut stage.holds, Holds::Nothing) {
                 Holds::Buffer(buffer) => ends.spares.put(buffer),
-                Holds::Joined(Joined { place, .. }) => ends.give(place),
+                Holds::Joined(Joined { place, .. }) => place.give_back(),
                 Holds::Lent => stage.holds = Holds::Lent,
                 Holds::Nothing | Holds::Taken => {}
             }

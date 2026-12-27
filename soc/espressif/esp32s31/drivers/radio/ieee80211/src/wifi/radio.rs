@@ -1,29 +1,41 @@
-//! The radio's life in the port: one sum of the positions between a stopped radio and a running
-//! one, moved by the polls of a start, a retune and a stop.
+//! The radio's life in the port: where the radio is, and the way from there to where a right wants
+//! it.
 //!
-//! | Position | Waits for |
-//! |---|---|
-//! | [`Radio::Rests`] | |
-//! | [`Radio::Asked`] | the MAC, its block reset |
-//! | [`Radio::Preparing`] | the MAC's ready edge, looked at by the clock ([`Preparing`]) |
-//! | [`Radio::Tuning`] | the first channel |
-//! | [`Radio::Runs`], [`Stands::OnChannel`] | |
-//! | [`Radio::Runs`], [`Stands::Moving`] | the new channel, the MAC quiet |
-//! | [`Radio::Runs`], [`Stands::Unmoved`] | the stop, alone |
-//! | [`Radio::Leaving`] | the channel of the move that the stop interrupted |
-//! | [`Radio::Ending`] | the end of the ring's service |
-//! | [`Radio::Resetting`] | the MAC at its reset |
-//! | [`Radio::Homing`] | the session's word that the MAC is home |
+//! | Position | Its steps | Waits for |
+//! |---|---|---|
+//! | [`Radio::Rests`] | | |
+//! | [`Radio::Rises`] | [`Rising::Asked`] | the MAC, its block reset |
+//! | | [`Rising::Preparing`] | the MAC's ready edge, looked at by the clock ([`Preparing`]) |
+//! | | [`Rising::Tuning`] | the first channel |
+//! | [`Radio::Runs`] | [`Stands::OnChannel`] | |
+//! | | [`Stands::Goes`] | the end of the last chain |
+//! | | [`Stands::Moving`] | the new channel, the MAC quiet |
+//! | | [`Stands::Unmoved`] | the stop, alone |
+//! | [`Radio::Falls`] | [`Falling::Leaving`] | the channel of the move that the stop interrupted |
+//! | | [`Falling::Ending`] | the end of the ring's service |
+//! | | [`Falling::Resetting`] | the MAC at its reset |
+//! | | [`Falling::Homing`] | the session's word that the MAC is home |
 //!
 //! A position holds what exists in it. What a running radio is made of is the same on its channel, on
 //! the way to another and where that failed: its parts stay where they are, and a change of the
-//! channel writes [`Stands`] beside them alone. The way is written once ([`Port::advance`]) for a start and
-//! for a stop: what a stop does differently of a start's position is to give the MAC up. So behind
-//! every end the port holds what it held before its first start, and the next start is as that one.
+//! channel writes [`Stands`] beside them alone.
 //!
-//! **What waits, waits by the port's line or by the clock.** The session's answers and the end of
-//! the ring's service pend the port's task. The next look at the ready edge is the port's deadline
-//! ([`PortWake::deadline`]): whoever polls a start polls it then.
+//! **A right names a goal, and its poll drives the radio there from wherever it is.** The contract's
+//! rights make the wrong pairs impossible, but no pair is left without an answer: what a poll finds is
+//! told as it is, and each poll ends.
+//!
+//! | The poll of | drives to | finds the radio at rest, or brings it there |
+//! |---|---|---|
+//! | a start | a run | it did not come up: the start failed |
+//! | a stop | rest | it is stopped |
+//! | a move | its channel | it does not run: the move failed, and a stop follows |
+//!
+//! Behind every end the port holds what it held before its first start, and the next start is as that
+//! one.
+//!
+//! **What waits, waits by the port's line or by the clock.** The session's answers, the end of
+//! the ring's service and the end of a chain pend the port's task. The next look at the ready edge and
+//! the bound of a chain are the port's deadline ([`PortWake::deadline`]): whoever polls it, polls then.
 
 use core::task::{Context, Poll};
 
@@ -33,16 +45,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Running, StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight,
     Stopped, Stopping, SupportedChannel, UnitsHome,
 };
+use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{HaltedMac, PreparedMac, ResetMac};
 
 use super::{Port, PortTypes, ReceiveSide, TransmitSide};
 use crate::{
     ClosedLine, KeeperOutcome, KeeperRecord, KeeperRing, MacSeen, OpenLine, PublishedRing,
     life::Down,
-    link::{Home, NeedsMac, TuneFailed},
+    link::{self, Home, NeedsMac, TuneFailed},
     run::{MacRun, Run, RunUp},
     server::{Ended, Ending},
     start::{Looked, Preparing},
+    transmit::AirOut,
     writes::LinkWrites,
 };
 
@@ -56,6 +70,22 @@ pub struct RestParts<C: PortTypes, W: ReceiveSide> {
     pub line: C::Line,
 }
 
+/// The MAC's way back to the session, of the port's names.
+type WayHome<C> = link::WayHome<<C as PortTypes>::Notify, <C as PortTypes>::Mac>;
+
+/// A radio at rest, with the proof that it is down.
+pub(super) struct AtRest<C: PortTypes, W: ReceiveSide> {
+    pub(super) parts: RestParts<C, W>,
+    way: WayHome<C>,
+    down: Down,
+}
+
+impl<C: PortTypes, W: ReceiveSide> AtRest<C, W> {
+    pub(super) const fn new(parts: RestParts<C, W>, way: WayHome<C>, down: Down) -> Self {
+        Self { parts, way, down }
+    }
+}
+
 /// A run: the MAC open, the ring served.
 pub(super) struct Runs<C: PortTypes, W: ReceiveSide> {
     /// The handler's line, open but behind an entry that closed it. It goes first where a run is let
@@ -63,56 +93,71 @@ pub(super) struct Runs<C: PortTypes, W: ReceiveSide> {
     pub(super) line: <C::Line as ClosedLine>::Open,
     pub(super) mac: MacRun<C::Mac>,
     pub(super) served: W::Serving,
+    way: WayHome<C>,
 }
 
 /// Where the radio is ([the module](self)).
 pub(super) enum Radio<C: PortTypes, W: ReceiveSide> {
-    Rests(RestParts<C, W>),
-    Asked(RestParts<C, W>),
-    Preparing {
-        rest: RestParts<C, W>,
-        mac: Preparing<C::Mac>,
-    },
-    Tuning {
-        rest: RestParts<C, W>,
-        mac: PreparedMac<C::Mac>,
-    },
+    Rests(AtRest<C, W>),
+    Rises(RestParts<C, W>, WayHome<C>, Rising<C>),
     Runs(Runs<C, W>, Stands<C::Caps>),
-    Leaving {
-        line: C::Line,
-        mac: MacRun<C::Mac>,
-        served: W::Serving,
-    },
-    Ending {
-        line: C::Line,
-        mac: MacRun<C::Mac>,
-        stops: W::Stops,
-    },
-    Resetting {
-        ring: Behind<W::Ring>,
-        at: W::Resting,
-        line: C::Line,
-        why: Why,
-    },
-    Homing {
-        rest: RestParts<C, W>,
-        down: Down,
-        why: Why,
-    },
+    Falls(Falling<C, W>),
     /// A call of the port has it. A poll gives the position away through `&mut self` and puts the
     /// next one in its place before it returns, so nobody else sees this one.
     Taken,
 }
 
+/// A radio on its way up.
+pub(super) enum Rising<C: PortTypes> {
+    Asked,
+    Preparing(Preparing<C::Mac>),
+    Tuning(PreparedMac<C::Mac>, Ghz2_4Channel),
+}
+
 /// Where a running radio stands.
+#[derive(Clone, Copy)]
 pub(super) enum Stands<Caps> {
     /// On the port's channel.
     OnChannel,
+    /// It is to move to a channel, once no chain of its is out.
+    Goes(SupportedChannel<Caps>),
     /// On the way to the channel that it was asked, the port's once it is confirmed, with the powers
     /// there.
-    Moving(SupportedChannel<Caps>),
+    Moving(SupportedChannel<Caps>, Ghz2_4Channel),
     /// Its move failed.
     Unmoved(RetuneCause),
+}
+
+/// A radio on its way down.
+pub(super) enum Falling<C: PortTypes, W: ReceiveSide> {
+    Leaving {
+        line: C::Line,
+        mac: MacRun<C::Mac>,
+        served: W::Serving,
+        way: WayHome<C>,
+        asked: Ghz2_4Channel,
+    },
+    Ending {
+        line: C::Line,
+        mac: MacRun<C::Mac>,
+        stops: W::Stops,
+        way: WayHome<C>,
+    },
+    Resetting {
+        ring: Behind<W::Ring>,
+        at: W::Resting,
+        line: C::Line,
+        reset: link::ResetAsked<C::Notify, C::Mac>,
+        home: link::Ask<Home<C::Mac>, (), C::Notify>,
+        why: Why,
+    },
+    Homing {
+        parts: RestParts<C, W>,
+        reset: link::Ask<HaltedMac<C::Mac>, ResetMac<C::Mac>, C::Notify>,
+        home: link::HomeTold<C::Notify, C::Mac>,
+        down: Down,
+        why: Why,
+    },
 }
 
 /// The ring, as the MAC goes to its reset.
@@ -132,17 +177,28 @@ pub(super) enum Why {
     Failed(StartFailure),
 }
 
-/// What a poll wants of a position on the way.
+/// Where a poll drives the radio.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Goal {
     Run,
-    Stop,
+    Rest,
 }
 
-/// What a way came to.
+/// Where a way ended.
 enum Came {
     Runs,
-    Down(Down, Why),
+    /// At rest, by the proof of it. What failed, where its start did.
+    Down(Down, Option<StartFailure>),
+}
+
+/// What a step came to.
+enum Step<C: PortTypes, W: ReceiveSide> {
+    /// To the next one.
+    On(Radio<C, W>),
+    /// It waits where it is.
+    Waits(Radio<C, W>),
+    /// To rest.
+    Down(AtRest<C, W>, Why),
 }
 
 /// What was served in the last run that ended, and how its service ended: a record, by which nothing
@@ -183,7 +239,7 @@ impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
     /// The instant of the next look at the MAC's ready edge.
     pub(super) const fn deadline(&self) -> Option<Instant> {
         match self {
-            Self::Preparing { mac, .. } => Some(mac.next()),
+            Self::Rises(_, _, Rising::Preparing(mac)) => Some(mac.next()),
             _ => None,
         }
     }
@@ -199,183 +255,275 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     /// Move the radio on towards `goal`, as far as it goes now.
     fn advance(&mut self, goal: Goal, cx: &mut Context<'_>, now: Instant) -> Poll<Came> {
         loop {
-            self.parts.radio = match (self.take(), goal) {
-                (Radio::Asked(rest), _) => match self.parts.asks.mac.poll(cx) {
-                    Poll::Pending => {
-                        self.parts.radio = Radio::Asked(rest);
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(Err(none)) => {
-                        self.parts.radio = Radio::Rests(rest);
-                        let down = Down::no_mac(none);
-                        return Poll::Ready(Came::Down(down, Why::Failed(StartFailure::Radio)));
-                    }
-                    Poll::Ready(Ok(mac)) => match goal {
-                        Goal::Run => self.prepares(rest, mac, now),
-                        // Nothing was asked of it: it goes home as it came.
-                        Goal::Stop => {
-                            let down = Down::by_reset(&mac);
-                            self.parts.asks.home.ask(Home::Ended(mac.into()));
-                            let why = Why::Stop;
-                            Radio::Homing { rest, down, why }
-                        }
-                    },
-                },
-                (Radio::Preparing { rest, mac }, Goal::Stop) => {
-                    self.given_up(rest, mac.give_up(), Why::Stop)
+            let step = match self.take() {
+                // Where a start finds it so, it did not come up.
+                Radio::Rests(rest) => {
+                    let down = rest.down.shown();
+                    self.parts.radio = Radio::Rests(rest);
+                    return Poll::Ready(Came::Down(down, None));
                 }
-                (Radio::Preparing { mut rest, mac }, Goal::Run) => match mac.look(now) {
-                    Looked::Later(mac) => {
-                        self.parts.radio = Radio::Preparing { rest, mac };
-                        return Poll::Pending;
+                Radio::Runs(runs, stands) => match goal {
+                    Goal::Run => {
+                        self.parts.radio = Radio::Runs(runs, stands);
+                        return Poll::Ready(Came::Runs);
                     }
-                    Looked::Never(mac) => self.given_up(rest, mac, Why::Failed(StartFailure::Mac)),
-                    Looked::Ready(ready) => {
-                        let walker = W::Ring::walker(&mut rest.ring);
-                        let mac = ready.configure(
-                            walker,
-                            &mut self.parts.cold.platform,
-                            self.parts.cold.mac,
-                        );
-                        match self.parts.channel.channel().ghz2_4_channel() {
-                            Some(channel) => {
-                                self.parts.asks.channel.ask(channel);
-                                Radio::Tuning { rest, mac }
-                            }
-                            // Of a band that this radio does not have.
-                            None => {
-                                let why = Why::Failed(StartFailure::Channel);
-                                self.given_up(rest, mac.give_up(), why)
-                            }
-                        }
-                    }
+                    Goal::Rest => Step::On(Radio::Falls(self.falls(runs, stands))),
                 },
-                (Radio::Tuning { rest, mac }, _) => match self.parts.asks.channel.poll(cx) {
-                    Poll::Pending => {
-                        self.parts.radio = Radio::Tuning { rest, mac };
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(tuned) => match (tuned, goal) {
-                        (Ok(cap), Goal::Run) => {
-                            let channel = self.parts.channel.permitted();
-                            self.parts.powers.tuned(channel, cap);
-                            self.parts.radio =
-                                Radio::Runs(self.opens(rest, mac), Stands::OnChannel);
-                            return Poll::Ready(Came::Runs);
-                        }
-                        (Ok(_), Goal::Stop) => self.given_up(rest, mac.give_up(), Why::Stop),
-                        (Err(TuneFailed), _) => {
-                            let why = Why::Failed(StartFailure::Channel);
-                            self.given_up(rest, mac.give_up(), why)
-                        }
-                    },
-                },
-                (Radio::Leaving { line, mac, served }, _) => match self.parts.asks.channel.poll(cx)
-                {
-                    Poll::Pending => {
-                        self.parts.radio = Radio::Leaving { line, mac, served };
-                        return Poll::Pending;
-                    }
-                    // Whatever it says, the MAC goes to its reset.
-                    Poll::Ready(_) => self.service_ends(line, mac, served),
-                },
-                (Radio::Ending { line, mac, stops }, _) => {
-                    match self.parts.rx.poll_ended(&stops, &self.parts.hart, cx) {
-                        Poll::Pending => {
-                            self.parts.radio = Radio::Ending { line, mac, stops };
-                            return Poll::Pending;
-                        }
-                        Poll::Ready(ended) => self.halts(line, mac, ended),
-                    }
-                }
-                (
-                    Radio::Resetting {
-                        ring,
-                        at,
-                        line,
-                        why,
-                    },
-                    _,
-                ) => match self.parts.asks.reset.poll(cx) {
-                    Poll::Pending => {
-                        self.parts.radio = Radio::Resetting {
-                            ring,
-                            at,
-                            line,
-                            why,
-                        };
-                        return Poll::Pending;
-                    }
-                    Poll::Ready(mac) => {
-                        let ring = match ring {
-                            Behind::Rest(rest) => rest,
-                            Behind::Published(ring) => ring.release(&mac),
-                        };
-                        // The reset ended every chain and took every key, rule and agreement. What
-                        // was staged and not read goes back, and the places of dropped units are
-                        // free.
-                        self.tx.ended_by_reset(&mac);
-                        self.parts.rx.at_reset();
-                        self.parts.writes = LinkWrites::new();
-                        let down = Down::by_reset(&mac);
-                        self.parts.asks.home.ask(match why {
-                            Why::Failed(StartFailure::Mac) => Home::NotReady(mac.into()),
-                            Why::Stop
-                            | Why::Failed(StartFailure::Radio | StartFailure::Channel) => {
-                                Home::Ended(mac.into())
-                            }
-                        });
-                        let rest = RestParts { ring, at, line };
-                        Radio::Homing { rest, down, why }
-                    }
-                },
-                (Radio::Homing { rest, down, why }, _) => {
-                    return match self.parts.asks.home.poll(cx) {
-                        Poll::Pending => {
-                            self.parts.radio = Radio::Homing { rest, down, why };
-                            Poll::Pending
-                        }
-                        Poll::Ready(()) => {
-                            self.parts.radio = Radio::Rests(rest);
-                            Poll::Ready(Came::Down(down, why))
-                        }
-                    };
-                }
-                // Not a case: the contract's rights ask nothing of a radio at rest or of one that
-                // runs but its start and its stop, which leave it.
-                (radio @ (Radio::Rests(_) | Radio::Runs(..) | Radio::Taken), _) => {
+                Radio::Rises(parts, way, rising) => self.rises((parts, way), rising, goal, cx, now),
+                Radio::Falls(falling) => self.falls_on(falling, cx),
+                // Nobody sees it: whoever takes the position puts the next one in its place.
+                Radio::Taken => Step::Waits(Radio::Taken),
+            };
+            match step {
+                Step::On(radio) => self.parts.radio = radio,
+                Step::Waits(radio) => {
                     self.parts.radio = radio;
                     return Poll::Pending;
                 }
-            };
+                Step::Down(rest, why) => {
+                    let down = rest.down.shown();
+                    self.parts.radio = Radio::Rests(rest);
+                    let failed = match why {
+                        Why::Stop => None,
+                        Why::Failed(at) => Some(at),
+                    };
+                    return Poll::Ready(Came::Down(down, failed));
+                }
+            }
         }
+    }
+
+    /// A step of the way up; towards rest, it gives up what was begun.
+    fn rises(
+        &mut self,
+        (mut parts, way): (RestParts<C, W>, WayHome<C>),
+        rising: Rising<C>,
+        goal: Goal,
+        cx: &mut Context<'_>,
+        now: Instant,
+    ) -> Step<C, W> {
+        match (rising, goal) {
+            (Rising::Asked, _) => match self.parts.asks.mac.poll(NeedsMac, cx) {
+                Poll::Pending => Step::Waits(Radio::Rises(parts, way, Rising::Asked)),
+                Poll::Ready(Err(none)) => {
+                    let rest = AtRest::new(parts, way, Down::no_mac(none));
+                    Step::Down(rest, Why::Failed(StartFailure::Radio))
+                }
+                Poll::Ready(Ok(mac)) => match goal {
+                    Goal::Run => Step::On(self.prepares(parts, way, mac, now)),
+                    // Nothing was asked of it: it goes home as it came.
+                    Goal::Rest => {
+                        let down = Down::by_reset(&mac);
+                        let mac = Home::Ended(mac.into());
+                        Step::On(Radio::Falls(homes(parts, way, mac, down, Why::Stop)))
+                    }
+                },
+            },
+            (Rising::Preparing(mac), Goal::Rest) => {
+                Step::On(given_up(parts, way, mac.give_up(), Why::Stop))
+            }
+            (Rising::Preparing(mac), Goal::Run) => match mac.look(now) {
+                Looked::Later(mac) => Step::Waits(Radio::Rises(parts, way, Rising::Preparing(mac))),
+                Looked::Never(mac) => {
+                    Step::On(given_up(parts, way, mac, Why::Failed(StartFailure::Mac)))
+                }
+                Looked::Ready(ready) => {
+                    let walker = W::Ring::walker(&mut parts.ring);
+                    let mac =
+                        ready.configure(walker, &mut self.parts.cold.platform, self.parts.cold.mac);
+                    Step::On(match self.parts.channel.channel().ghz2_4_channel() {
+                        Some(channel) => Radio::Rises(parts, way, Rising::Tuning(mac, channel)),
+                        // Of a band that this radio does not have.
+                        None => {
+                            let why = Why::Failed(StartFailure::Channel);
+                            given_up(parts, way, mac.give_up(), why)
+                        }
+                    })
+                }
+            },
+            (Rising::Tuning(mac, asked), _) => {
+                match (self.parts.asks.channel.poll(asked, cx), goal) {
+                    (Poll::Pending, _) => {
+                        Step::Waits(Radio::Rises(parts, way, Rising::Tuning(mac, asked)))
+                    }
+                    (Poll::Ready(Ok(cap)), Goal::Run) => {
+                        let channel = self.parts.channel.permitted();
+                        self.parts.powers.tuned(channel, cap);
+                        Step::On(Radio::Runs(self.opens(parts, way, mac), Stands::OnChannel))
+                    }
+                    (Poll::Ready(Ok(_)), Goal::Rest) => {
+                        Step::On(given_up(parts, way, mac.give_up(), Why::Stop))
+                    }
+                    (Poll::Ready(Err(TuneFailed)), _) => {
+                        let why = Why::Failed(StartFailure::Channel);
+                        Step::On(given_up(parts, way, mac.give_up(), why))
+                    }
+                }
+            }
+        }
+    }
+
+    /// A step of the way down.
+    fn falls_on(&mut self, falling: Falling<C, W>, cx: &mut Context<'_>) -> Step<C, W> {
+        let falling = match falling {
+            Falling::Leaving {
+                line,
+                mac,
+                served,
+                way,
+                asked,
+            } => match self.parts.asks.channel.poll(asked, cx) {
+                Poll::Pending => {
+                    return Step::Waits(Radio::Falls(Falling::Leaving {
+                        line,
+                        mac,
+                        served,
+                        way,
+                        asked,
+                    }));
+                }
+                // Whatever it says, the MAC goes to its reset.
+                Poll::Ready(_) => self.service_ends(line, mac, served, way),
+            },
+            Falling::Ending {
+                line,
+                mac,
+                stops,
+                way,
+            } => match self.parts.rx.poll_ended(&stops, &self.parts.hart, cx) {
+                Poll::Pending => {
+                    return Step::Waits(Radio::Falls(Falling::Ending {
+                        line,
+                        mac,
+                        stops,
+                        way,
+                    }));
+                }
+                Poll::Ready(ended) => self.halts(line, mac, ended, way),
+            },
+            Falling::Resetting {
+                ring,
+                at,
+                line,
+                reset,
+                home,
+                why,
+            } => match reset.poll(cx) {
+                Err(reset) => {
+                    return Step::Waits(Radio::Falls(Falling::Resetting {
+                        ring,
+                        at,
+                        line,
+                        reset,
+                        home,
+                        why,
+                    }));
+                }
+                Ok((mac, reset)) => {
+                    let ring = match ring {
+                        Behind::Rest(rest) => rest,
+                        Behind::Published(ring) => ring.release(&mac),
+                    };
+                    // The reset ended every chain and took every key, rule and agreement. What
+                    // was staged and not read goes back, and the places of dropped units are
+                    // free.
+                    self.tx.ended_by_reset(&mac);
+                    self.parts.rx.at_reset();
+                    self.parts.writes = LinkWrites::new();
+                    let down = Down::by_reset(&mac);
+                    let mac = match why {
+                        Why::Failed(StartFailure::Mac) => Home::NotReady(mac.into()),
+                        Why::Stop | Why::Failed(StartFailure::Radio | StartFailure::Channel) => {
+                            Home::Ended(mac.into())
+                        }
+                    };
+                    let parts = RestParts { ring, at, line };
+                    homes(parts, link::WayHome { reset, home }, mac, down, why)
+                }
+            },
+            Falling::Homing {
+                parts,
+                reset,
+                home,
+                down,
+                why,
+            } => {
+                return match home.poll(cx) {
+                    Err(home) => Step::Waits(Radio::Falls(Falling::Homing {
+                        parts,
+                        reset,
+                        home,
+                        down,
+                        why,
+                    })),
+                    Ok(((), home)) => {
+                        Step::Down(AtRest::new(parts, link::WayHome { reset, home }, down), why)
+                    }
+                };
+            }
+        };
+        Step::On(Radio::Falls(falling))
     }
 
     /// The lent MAC asked to start, its ready edge looked at from now on.
     fn prepares(
         &mut self,
-        mut rest: RestParts<C, W>,
+        mut parts: RestParts<C, W>,
+        way: WayHome<C>,
         mac: ResetMac<C::Mac>,
         now: Instant,
     ) -> Radio<C, W> {
-        let walker = W::Ring::walker(&mut rest.ring);
+        let walker = W::Ring::walker(&mut parts.ring);
         match Preparing::begin(mac, walker, now, self.parts.cold.ready_within) {
-            Ok(mac) => Radio::Preparing { rest, mac },
-            Err(mac) => self.given_up(rest, mac, Why::Failed(StartFailure::Mac)),
+            Ok(mac) => Radio::Rises(parts, way, Rising::Preparing(mac)),
+            Err(mac) => given_up(parts, way, mac, Why::Failed(StartFailure::Mac)),
         }
     }
 
     /// The channel's powers written and the core opened, the ring published and served, and last the handler's line opened: one
     /// stretch, in whose middle nothing ends.
-    fn opens(&mut self, rest: RestParts<C, W>, mac: PreparedMac<C::Mac>) -> Runs<C, W> {
-        let RestParts { ring, at, line } = rest;
+    fn opens(
+        &mut self,
+        parts: RestParts<C, W>,
+        way: WayHome<C>,
+        mac: PreparedMac<C::Mac>,
+    ) -> Runs<C, W> {
+        let RestParts { ring, at, line } = parts;
         let mut open = mac.open(self.parts.powers.table());
         let (ring, walker) = self.parts.rx.publish(ring, &mut open);
         let mac = MacRun::start(open, &walker);
         self.parts.writes = LinkWrites::new();
         let served = self.parts.rx.start(at, (ring, walker), &self.parts.hart);
         let line = MacSeen::listen(&mut self.parts.seen, line);
-        Runs { line, mac, served }
+        Runs {
+            line,
+            mac,
+            served,
+            way,
+        }
+    }
+
+    /// A run ends. The handler's line closes first of all.
+    fn falls(&mut self, runs: Runs<C, W>, stands: Stands<C::Caps>) -> Falling<C, W> {
+        let Runs {
+            line,
+            mac,
+            served,
+            way,
+        } = runs;
+        let line = line.close();
+        match stands {
+            Stands::OnChannel | Stands::Goes(_) | Stands::Unmoved(_) => {
+                self.service_ends(line, mac, served, way)
+            }
+            Stands::Moving(_, asked) => Falling::Leaving {
+                line,
+                mac,
+                served,
+                way,
+                asked,
+            },
+        }
     }
 
     /// The service of the ring told to end, behind the handler's closed line.
@@ -384,10 +532,16 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         line: C::Line,
         mac: MacRun<C::Mac>,
         served: W::Serving,
-    ) -> Radio<C, W> {
+        way: WayHome<C>,
+    ) -> Falling<C, W> {
         match self.parts.rx.stop(served, &self.parts.hart) {
-            Ending::Ended(ended) => self.halts(line, mac, ended),
-            Ending::Waits(stops) => Radio::Ending { line, mac, stops },
+            Ending::Ended(ended) => self.halts(line, mac, ended, way),
+            Ending::Waits(stops) => Falling::Ending {
+                line,
+                mac,
+                stops,
+                way,
+            },
         }
     }
 
@@ -397,7 +551,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         line: C::Line,
         mac: MacRun<C::Mac>,
         ended: Ended<W::Resting, W::Ring>,
-    ) -> Radio<C, W> {
+        way: WayHome<C>,
+    ) -> Falling<C, W> {
         let Ended {
             at,
             ring,
@@ -406,27 +561,15 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
             outcome,
         } = ended;
         self.parts.last = LastRun { record, outcome };
-        self.parts
-            .asks
-            .reset
-            .ask(mac.halt(&line, edge, &self.parts.counter));
-        Radio::Resetting {
+        let link::WayHome { reset, home } = way;
+        let reset = reset.ask(mac.halt(&line, edge, &self.parts.counter));
+        Falling::Resetting {
             ring: Behind::Published(ring),
             at,
             line,
+            reset,
+            home,
             why: Why::Stop,
-        }
-    }
-
-    /// The reset asked of a MAC that was asked to start and does not run.
-    fn given_up(&mut self, rest: RestParts<C, W>, mac: HaltedMac<C::Mac>, why: Why) -> Radio<C, W> {
-        self.parts.asks.reset.ask(mac);
-        let RestParts { ring, at, line } = rest;
-        Radio::Resetting {
-            ring: Behind::Rest(ring),
-            at,
-            line,
-            why,
         }
     }
 
@@ -439,12 +582,49 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
     }
 }
 
+/// The reset asked of a MAC that was asked to start and does not run.
+fn given_up<C: PortTypes, W: ReceiveSide>(
+    parts: RestParts<C, W>,
+    way: WayHome<C>,
+    mac: HaltedMac<C::Mac>,
+    why: Why,
+) -> Radio<C, W> {
+    let RestParts { ring, at, line } = parts;
+    let link::WayHome { reset, home } = way;
+    Radio::Falls(Falling::Resetting {
+        ring: Behind::Rest(ring),
+        at,
+        line,
+        reset: reset.ask(mac),
+        home,
+        why,
+    })
+}
+
+/// The MAC goes home, `down` made of it.
+fn homes<C: PortTypes, W: ReceiveSide>(
+    parts: RestParts<C, W>,
+    way: WayHome<C>,
+    mac: Home<C::Mac>,
+    down: Down,
+    why: Why,
+) -> Falling<C, W> {
+    let link::WayHome { reset, home } = way;
+    Falling::Homing {
+        parts,
+        reset,
+        home: home.ask(mac),
+        down,
+        why,
+    }
+}
+
 impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac = C::Mac>>>
     RadioPort<'id> for Port<'_, 'id, C, T, W>
 {
     type Channel = SupportedChannel<C::Caps>;
 
-    /// What an ended run indicated is let go, and the session is asked for the MAC.
+    /// What an ended run indicated is let go. The polls ask the session for the MAC.
     fn start(
         &mut self,
         stopped: Stopped<'id>,
@@ -456,11 +636,9 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
             .begin(&mut self.parts.seen, &mut self.parts.session);
         self.parts.channel = channel;
         self.parts.radio = match self.take() {
-            Radio::Rests(rest) => {
-                self.parts.asks.mac.ask(NeedsMac);
-                Radio::Asked(rest)
-            }
-            // Not a case: a stopped radio rests.
+            // The proof that it is down goes: it is asked up.
+            Radio::Rests(AtRest { parts, way, .. }) => Radio::Rises(parts, way, Rising::Asked),
+            // The polls of the start say what becomes of it.
             other => other,
         };
         self.rights.start(stopped)
@@ -475,96 +653,97 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         match self.advance(Goal::Run, cx, now) {
             Poll::Pending => Ok(StartPoll::Pending(starting)),
             Poll::Ready(Came::Runs) => Ok(StartPoll::Running(self.rights.started(starting))),
-            Poll::Ready(Came::Down(down, why)) => {
+            Poll::Ready(Came::Down(down, failed)) => {
                 // What rose meanwhile has its answer with the failure.
                 self.parts.needs.answered();
                 Err(StartFailed {
                     stopped: self.rights.start_failed(starting, down),
-                    cause: match why {
-                        Why::Failed(cause) => cause,
-                        // Not a case: no stop was asked.
-                        Why::Stop => StartFailure::Radio,
-                    },
+                    // No level of it failed: the radio did not come up.
+                    cause: failed.unwrap_or(StartFailure::Radio),
                 })
             }
         }
     }
 
+    /// The channel is noted. The polls move the radio there.
     fn retune(
         &mut self,
         running: Running<'id>,
         channel: Self::Channel,
         _now: Instant,
     ) -> Retuning<'id> {
-        // Not a case that it does not: a running radio runs on its channel.
-        if let Radio::Runs(runs, stands @ Stands::OnChannel) = &mut self.parts.radio {
-            // The MAC quiet, then the channel asked.
-            let quiet = match (runs.mac.now(), self.tx.nothing_out()) {
-                (Run::Up(up), Poll::Ready(out)) => up.quiet(out, &self.parts.counter).is_ok(),
-                // Not a case: the gate is shut before a retune's request, behind the last chain's
-                // end.
-                _ => false,
-            };
-            *stands = match (quiet, channel.channel().ghz2_4_channel()) {
-                (true, Some(asked)) => {
-                    self.parts.asks.channel.ask(asked);
-                    Stands::Moving(channel)
-                }
-                // Of a band that this radio does not have.
-                (true, None) => Stands::Unmoved(RetuneCause::Channel),
-                (false, _) => Stands::Unmoved(RetuneCause::Mac),
-            };
+        if let Radio::Runs(_, stands @ Stands::OnChannel) = &mut self.parts.radio {
+            *stands = Stands::Goes(channel);
         }
         self.rights.retune(running)
     }
 
+    /// The MAC goes quiet behind the end of its last chain, and only then is the channel asked.
     fn poll_retune(
         &mut self,
         retuning: Retuning<'id>,
         cx: &mut Context<'_>,
         _now: Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
-        // Not a case that it does not: a retune is of a radio that runs.
-        let Radio::Runs(runs, stands) = &mut self.parts.radio else {
-            return Ok(RetunePoll::Pending(retuning));
-        };
-        if let Stands::Moving(to) = stands {
-            match self.parts.asks.channel.poll(cx) {
-                Poll::Pending => {}
-                Poll::Ready(Ok(cap)) => {
-                    self.parts.channel = *to;
-                    self.parts.powers.tuned(to.permitted(), cap);
-                    if let Run::Quiet(quiet) = runs.mac.now() {
-                        let RunUp { .. } = quiet.resume(self.parts.powers.table());
+        let cause = 'fails: {
+            // One that does not run is moved nowhere, and only a stop leaves that.
+            let Radio::Runs(runs, stands) = &mut self.parts.radio else {
+                break 'fails RetuneCause::Mac;
+            };
+            if let Stands::Goes(to) = *stands {
+                *stands = match self.tx.out() {
+                    AirOut::Ends => return Ok(RetunePoll::Pending(retuning)),
+                    AirOut::UntilReset => Stands::Unmoved(RetuneCause::Mac),
+                    AirOut::Nothing(out) => {
+                        let quiet = match runs.mac.now() {
+                            Run::Up(up) => up.quiet(out, &self.parts.counter).is_ok(),
+                            Run::Quiet(_) => true,
+                            Run::Out => false,
+                        };
+                        match (quiet, to.channel().ghz2_4_channel()) {
+                            (true, Some(asked)) => Stands::Moving(to, asked),
+                            // Of a band that this radio does not have.
+                            (true, None) => Stands::Unmoved(RetuneCause::Channel),
+                            (false, _) => Stands::Unmoved(RetuneCause::Mac),
+                        }
                     }
-                    *stands = Stands::OnChannel;
-                    return Ok(RetunePoll::Running(self.rights.retuned(retuning)));
-                }
-                Poll::Ready(Err(TuneFailed)) => *stands = Stands::Unmoved(RetuneCause::Channel),
+                };
             }
-        }
-        match stands {
-            Stands::Unmoved(cause) => Err(RetuneFailure {
-                failed: self.rights.retune_failed(retuning),
-                cause: *cause,
-            }),
-            // Not a case that it stands on its channel: a retune moves it.
-            Stands::Moving(_) | Stands::OnChannel => Ok(RetunePoll::Pending(retuning)),
-        }
+            if let Stands::Moving(to, asked) = *stands {
+                *stands = match self.parts.asks.channel.poll(asked, cx) {
+                    Poll::Pending => return Ok(RetunePoll::Pending(retuning)),
+                    Poll::Ready(Err(TuneFailed)) => Stands::Unmoved(RetuneCause::Channel),
+                    Poll::Ready(Ok(cap)) => {
+                        self.parts.channel = to;
+                        self.parts.powers.tuned(to.permitted(), cap);
+                        match runs.mac.now() {
+                            Run::Quiet(quiet) => {
+                                let RunUp { .. } = quiet.resume(self.parts.powers.table());
+                                *stands = Stands::OnChannel;
+                                return Ok(RetunePoll::Running(self.rights.retuned(retuning)));
+                            }
+                            Run::Up(_) | Run::Out => Stands::Unmoved(RetuneCause::Mac),
+                        }
+                    }
+                };
+            }
+            match *stands {
+                Stands::Unmoved(cause) => cause,
+                Stands::OnChannel | Stands::Goes(_) | Stands::Moving(..) => RetuneCause::Mac,
+            }
+        };
+        Err(RetuneFailure {
+            failed: self.rights.retune_failed(retuning),
+            cause,
+        })
     }
 
     /// The handler's line closes first of all, where a run has it open.
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
         self.parts.needs.answered();
         self.parts.radio = match self.take() {
-            Radio::Runs(Runs { line, mac, served }, stands) => {
-                let line = line.close();
-                match stands {
-                    Stands::OnChannel | Stands::Unmoved(_) => self.service_ends(line, mac, served),
-                    Stands::Moving(_) => Radio::Leaving { line, mac, served },
-                }
-            }
-            // On its way: the polls of the stop give its MAC up.
+            Radio::Runs(runs, stands) => Radio::Falls(self.falls(runs, stands)),
+            // The polls of the stop bring it to rest from where it is.
             other => other,
         };
         self.rights.stop(from)
@@ -576,11 +755,11 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         cx: &mut Context<'_>,
         now: Instant,
     ) -> StopPoll<'id> {
-        match self.advance(Goal::Stop, cx, now) {
+        match self.advance(Goal::Rest, cx, now) {
             Poll::Ready(Came::Down(down, _)) => {
                 StopPoll::Stopped(self.rights.stopped(stopping, down))
             }
-            // Not a case: a stop makes no run.
+            // Towards rest no run stands: a way that came to one goes on down at the next poll.
             Poll::Ready(Came::Runs) | Poll::Pending => StopPoll::Pending(stopping),
         }
     }

@@ -68,18 +68,19 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 
 pub mod radio;
 
-use radio::{LastRun, Radio, RestParts, Runs};
+use radio::{AtRest, LastRun, Radio, RestParts, Runs};
 
 use crate::{
     ClosedLine, KeeperRing, MacSeen, OpenLine, PortEnds, PublishedRing, Receive, he,
-    life::{LineIs, Needs, Rights},
+    life::{Down, LineIs, Needs, Rights},
     link::{PortLink, Questions, StopNeeded},
     powers::{ChannelPowers, PowerTargets},
     received::UnitMeta,
-    run::NothingOut,
     server::{Ended, Ending, RingServer},
     staged::{Asked, PlacesHome, Reception, Staging, Up},
-    transmit::{NoDenial, TX_QUEUES, TxAir, TxCounts, TxDevice, TxLaid, TxMac, TxParts, TxTime},
+    transmit::{
+        AirOut, NoDenial, TX_QUEUES, TxAir, TxCounts, TxDevice, TxLaid, TxMac, TxParts, TxTime,
+    },
     writes::{self, LinkWrites},
 };
 
@@ -244,7 +245,7 @@ impl<
         stage: impl FnOnce(
             &Arena<H::Brand, BYTES>,
             &mut Staging<H, L, STAGING>,
-            &PortEnds<HandleSet<H::Brand>, L, DOWN, LONG>,
+            &PortEnds<HandleSet<H::Brand>, L, DOWN>,
         ) -> (StagedPlaces, Up),
     ) -> (StagedPlaces, Emptied) {
         let Self {
@@ -569,7 +570,7 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
         channel: SupportedChannel<C::Caps>,
     ) -> Occupied<'p, Self> {
         crate::transmit::entries::serves::<C::Layout>();
-        let (asks, session) = session.questions();
+        let (asks, way, session) = session.questions();
         let parts = Self {
             asks,
             cold,
@@ -584,7 +585,7 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
             clock,
             hart,
             channel,
-            radio: Radio::Rests(rest),
+            radio: Radio::Rests(AtRest::new(rest, way, Down::never_started())),
         };
         Occupied::fill(place, parts)
     }
@@ -635,8 +636,8 @@ pub trait TransmitSide {
     fn home(&self) -> Result<BuffersHome<'_>, usize>;
     /// [`TxAir::gate_closes`].
     fn gate_closes(&mut self);
-    /// [`TxAir::nothing_out`], as the closing of the gate asks it.
-    fn nothing_out(&self) -> Poll<NothingOut<'_>>;
+    /// [`TxAir::out`].
+    fn out(&self) -> AirOut<'_>;
 }
 
 impl<
@@ -664,11 +665,8 @@ where
         self.air.gate_closes();
     }
 
-    fn nothing_out(&self) -> Poll<NothingOut<'_>> {
-        match self.air.nothing_out() {
-            Ok(out) => Poll::Ready(out),
-            Err(_) => Poll::Pending,
-        }
+    fn out(&self) -> AirOut<'_> {
+        self.air.out()
     }
 }
 
@@ -717,7 +715,11 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> GatePort<'id> for Port<
     }
 
     fn poll_close(&mut self, _: Sealed, _: Instant) -> Poll<()> {
-        self.tx.nothing_out().map(|_out| ())
+        match self.tx.out() {
+            AirOut::Nothing(_) => Poll::Ready(()),
+            // A chain held until the reset asked for the stop, which ends the closing too.
+            AirOut::Ends | AirOut::UntilReset => Poll::Pending,
+        }
     }
 }
 
