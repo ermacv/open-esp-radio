@@ -5,7 +5,7 @@
 use super::*;
 use crate::AggregateRetry;
 use crate::events::AloneEnd;
-use crate::heard::{Class, Heard, Shares, UnitDesk, UnitTicket};
+use crate::heard::{Class, Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use crate::lent::{LentData, Msdus};
 use crate::model::{Clients, FixedDraws, Queues, Running, running};
 use crate::plane::ClientLink;
@@ -834,8 +834,9 @@ impl<'id, M, const PEERS: usize> Told<'id, ModelLent, M, PEERS> for Controller {
         &mut self.desk
     }
 
-    fn stranger(&mut self, address: IndividualAddress) {
-        self.strangers.push(address.get().octets());
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.strangers.push(stranger.address().get().octets());
+        self.desk.back(stranger.read());
     }
 
     fn heard(&mut self, unit: Heard<ModelLent, M, UnitTicket<(), 1>, PEERS>) {

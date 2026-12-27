@@ -42,7 +42,7 @@ again. What wakes either side is the composition's.
 
 `heard` is the lane by which received frames go up to a controller, a `Circulation` too, whose tickets
 rest at the radio's end (`RadioUnits`, with the engine's `UnitDesk`): `take_read` before a pass's turn
-takes those that came back, `give` sends a unit up. The controller's end (`ControllerUnits`) takes the next one and says
+takes those that came back, `give` sends a unit up, or the word that a stranger sent data to our access point (`Given`). The controller's end (`ControllerUnits`) takes the next one and says
 that it was read, which lets its buffer go home. Both controllers of a radio with two interfaces read
 one lane.
 
@@ -68,7 +68,8 @@ application's, and what is owed then. The lanes are a trait (`Lanes`), so that a
 levels at their other end (`Plan::by`): the test's (`scripted.rs`), which takes a command or stops by itself between any two
 reads of a turn, or the level of an image (`engine.rs`), a pass of the data engine and the installation's machine over the
 reference model. A script shows the same over both. A
-station and an access point together (`both.rs`) run over the second level alone, whose engine is that of both.
+station and an access point together (`both.rs`) run over the second level alone, whose engine is that of both, and so does an access point alone (`own.rs`); the
+level of the two is written once (`passes.rs`), and clients of our own network speak to it.
 
 Its other tests run over the reference model. `tests/drive.rs`: a release's memory step waits for the
 network's units. `tests/engine.rs`, over the data engine: one source ready calls one section; a

@@ -31,7 +31,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, NewLink, Part,
     PeerPlace, ReceivePolicy, ReceiveRule, Rest, StationLink, Told, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, PeerLink};
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -202,7 +202,9 @@ impl<'id, L: AsRef<[u8]>, M: RxMetadata, const PEERS: usize> Told<'id, L, M, PEE
     fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
         self.0.back(unit.read());
     }
-    fn stranger(&mut self, _: IndividualAddress) {}
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.0.back(stranger.read());
+    }
 }
 
 /// Whether its task was woken.

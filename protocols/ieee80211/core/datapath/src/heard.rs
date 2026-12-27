@@ -7,7 +7,7 @@
 //! one is dropped, and counted. The MAC acknowledged it, so nobody sends it again.
 
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{Received, RxHead, VifRole};
 
 use crate::engine::FrameOf;
@@ -361,6 +361,78 @@ impl<L, M, T, const PEERS: usize, const UNITS: usize> Heard<L, M, UnitTicket<T, 
             meta,
             unit,
             ticket: UnitTicket { ticket, place },
+        }
+    }
+}
+
+/// The word that data or a PS-Poll came to our access point from an address that has no link. It has a ticket of
+/// the strangers' share, so nobody fills the lane with addresses, and no place of the port's.
+#[derive(Debug)]
+#[must_use = "a word is read, or its ticket never comes back"]
+pub struct Stranger<T> {
+    address: IndividualAddress,
+    ticket: T,
+}
+
+impl<T> Stranger<T> {
+    /// The word of `address`, by the ticket that it was given.
+    pub const fn new(address: IndividualAddress, ticket: T) -> Self {
+        Self { address, ticket }
+    }
+
+    /// Who sent it, as the frame says.
+    pub const fn address(&self) -> IndividualAddress {
+        self.address
+    }
+}
+
+impl<T, const UNITS: usize> Stranger<UnitTicket<T, UNITS>> {
+    /// It was read: its ticket goes back to its desk.
+    pub fn read(self) -> UnitRead<T, UNITS> {
+        let UnitTicket { ticket, place } = self.ticket;
+        UnitRead { ticket, place }
+    }
+}
+
+/// What goes up to a controller through the lane of received frames, in the order in which it came.
+#[derive(Debug)]
+#[must_use = "what was given is read, or its ticket never comes back"]
+pub enum Given<L, M, T, const PEERS: usize> {
+    Frame(Heard<L, M, T, PEERS>),
+    Stranger(Stranger<T>),
+}
+
+impl<L, M, T, const PEERS: usize, const UNITS: usize> Given<L, M, UnitTicket<T, UNITS>, PEERS> {
+    /// It was read: a unit goes home now, and this word goes back to its desk.
+    pub fn read(self) -> UnitRead<T, UNITS> {
+        match self {
+            Self::Frame(unit) => unit.read(),
+            Self::Stranger(stranger) => stranger.read(),
+        }
+    }
+
+    /// The ticket by itself, and the rest, for a lane that joins them again.
+    pub fn part(self) -> (T, Given<L, M, Index<UNITS>, PEERS>) {
+        match self {
+            Self::Frame(unit) => {
+                let (ticket, rest) = unit.part();
+                (ticket, Given::Frame(rest))
+            }
+            Self::Stranger(Stranger {
+                address,
+                ticket: UnitTicket { ticket, place },
+            }) => (ticket, Given::Stranger(Stranger::new(address, place))),
+        }
+    }
+
+    /// What was parted.
+    pub fn join((ticket, rest): (T, Given<L, M, Index<UNITS>, PEERS>)) -> Self {
+        match rest {
+            Given::Frame(rest) => Self::Frame(Heard::join((ticket, rest))),
+            Given::Stranger(Stranger {
+                address,
+                ticket: place,
+            }) => Self::Stranger(Stranger::new(address, UnitTicket { ticket, place })),
         }
     }
 }

@@ -6,9 +6,12 @@
 //! the test's: an access point on one channel, open or with WPA2. What is real in both is the order in which a
 //! turn reads, the lanes and all that the controller is made of.
 
+#[macro_use]
+mod passes;
 mod both;
 mod engine;
 mod network;
+mod own;
 mod scripted;
 mod stand;
 
@@ -555,6 +558,81 @@ fn our_own_network_is_given_up_behind_the_policys_attempts() {
     let told = both_show(&SLOWLY, &script).told;
     let [replaced, stopped] = [Own::Replaced, Own::Stopped].map(Told::Own);
     assert_eq!(told, [replaced, stopped, Told::Own(Own::Serves(OWN_ON))]);
+}
+
+/// What `script` shows of our own network, over the controller of an access point alone and over that of both.
+fn own_shows(script: &[Do]) -> Shown {
+    let plan = Plan {
+        by: By::Engine,
+        script,
+        policy: &TWICE,
+        cuts: &[],
+        pace: Pace::Whole,
+        network: Network::Open,
+        spacing: Duration::ZERO,
+        late: Duration::ZERO,
+    };
+    let [alone, both] = [own::shows, both::shows].map(|shows| shows(&plan));
+    let is = |shown: &Shown| {
+        let Shown {
+            told, sent, runs, ..
+        } = shown;
+        let stands = (shown.on, shown.serves, shown.unheard);
+        (told.clone(), sent.clone(), runs.clone(), stands)
+    };
+    assert_eq!(is(&alone), is(&both), "{script:?}");
+    alone
+}
+
+/// An access point alone lives over its own lanes as it does beside a station that is asked nothing: it runs,
+/// comes back behind a run that ended, stops, and gives everything back in a shutdown.
+#[test]
+fn an_access_point_alone_lives_over_its_own_lanes() {
+    let serves = Told::Own(Own::Serves(OWN_ON));
+    let script = [Do::Start, Do::Stops, Do::Stop, Do::Start, Do::ShutDown];
+    let shown = own_shows(&script);
+    let [interrupted, again, stopped] = [
+        Own::Interrupted { after: ms(100) },
+        Own::ServesAgain(OWN_ON),
+        Own::Stopped,
+    ]
+    .map(Told::Own);
+    let expected = [serves, interrupted, again, stopped, serves, Told::Retired];
+    assert_eq!(shown.told, expected);
+    assert_eq!(shown.runs, [OWN_ON; 3]);
+}
+
+/// Data of who has no link is answered once: a stranger is told a Deauthentication, and who is authenticated and
+/// not associated a Disassociation.
+#[test]
+fn data_without_a_link_is_answered_once() {
+    let shown = own_shows(&[Do::Start, Do::Data(&[7], None)]);
+    assert_eq!(shown.sent, [(0xc0, 7)]);
+    let shown = own_shows(&[Do::Start, Do::Authenticate(&[7]), Do::Data(&[7], None)]);
+    assert_eq!(shown.sent, [(0xb0, 7), (0xa0, 7)]);
+    assert_eq!(shown.unheard, 0);
+    // The word's ticket is home with those of the frames, which a shutdown looks at.
+    let shown = own_shows(&[Do::Start, Do::Data(&[7], None), Do::ShutDown]);
+    assert_eq!(shown.told[1..], [Told::Retired]);
+}
+
+/// Data of many addresses takes the strangers' tickets alone: a client that says in the same moment that it
+/// leaves is heard, and what found no ticket is counted.
+#[test]
+fn strangers_data_takes_no_ticket_of_a_client() {
+    const STRANGERS: &[u8] = &[1, 2, 3, 4, 5, 6];
+    let script = [
+        Do::Start,
+        Do::Authenticate(&[7]),
+        Do::Associate(&[7]),
+        Do::Data(STRANGERS, Some(7)),
+    ];
+    let shown = own_shows(&script);
+    let [joined, left] = [Own::Joined(7), Own::Left(7)].map(Told::Own);
+    assert_eq!(shown.told[1..], [joined, left]);
+    assert_eq!(shown.unheard, 4);
+    let told = shown.sent.iter().filter(|(control, _)| *control == 0xc0);
+    assert!(told.count() <= 2, "{:?}", shown.sent);
 }
 
 /// What the searches of both begin from.

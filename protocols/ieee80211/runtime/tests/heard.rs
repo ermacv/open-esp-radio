@@ -11,7 +11,7 @@ use oer_portable_memory_hand_over::{Circulating, generation};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{RxHead, VifRole};
 use oer_protocols_ieee80211_core_datapath::engine::{FrameOf, Readers};
-use oer_protocols_ieee80211_core_datapath::heard::{Class, Heard, Shares, UnitDesk, Units};
+use oer_protocols_ieee80211_core_datapath::heard::{Class, Given, Heard, Shares, UnitDesk, Units};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 
 /// A unit, which says when it went home.
@@ -63,7 +63,8 @@ fn a_unit_goes_up_and_its_ticket_comes_back_once_it_was_read() {
             };
             let of = FrameOf::Stranger(Readers::One(station));
             let unit = Unit(std::vec![from], Rc::clone(&home));
-            radio.give(Heard::new((of, Class::Stranger), (head, ()), unit, ticket));
+            let unit = Heard::new((of, Class::Stranger), (head, ()), unit, ticket);
+            radio.give(Given::Frame(unit));
             true
         };
         assert_eq!(
@@ -72,7 +73,10 @@ fn a_unit_goes_up_and_its_ticket_comes_back_once_it_was_read() {
         );
         for from in [1, 2] {
             let unit = controller.next_unit().expect("it was lent");
-            assert_eq!(unit.frame().bytes, [from]);
+            let Given::Frame(frame) = &unit else {
+                panic!("a frame was lent");
+            };
+            assert_eq!(frame.frame().bytes, [from]);
             controller.was_read(unit);
         }
         assert!(controller.next_unit().is_none());

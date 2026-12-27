@@ -11,7 +11,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyRooms, EndWord, FrameEnd, FrameKeys, FrameOf, Readers, StationWord, Then, Unsent,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Class, Heard, Units};
+use oer_protocols_ieee80211_core_datapath::heard::{Class, Given, Heard, Units};
 use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_installation::keeper::{
     NotMoved, NotStarted, RadioAnswer, RadioEndWord, RadioWord,
@@ -307,6 +307,6 @@ impl Scripted<'_, '_, '_, '_> {
             frame,
             ticket,
         );
-        self.side.units.give(unit);
+        self.side.units.give(Given::Frame(unit));
     }
 }
