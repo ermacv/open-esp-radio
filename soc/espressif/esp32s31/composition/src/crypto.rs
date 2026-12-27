@@ -128,8 +128,6 @@ impl<E: SignalExecutor, T: Timer> Timer for EccWaits<E, T> {
     }
 }
 
-/// Outside its executor's tasks a signal tells nothing, and the engine's limit
-/// ends its wait.
 impl<E: SignalExecutor, T: Timer> Waits for EccWaits<E, T> {
     fn forget(&self) {
         // An end that was told is let go; a caller outside the executor has
@@ -140,9 +138,7 @@ impl<E: SignalExecutor, T: Timer> Waits for EccWaits<E, T> {
     }
 
     async fn told(&self) {
-        if self.signal.wait().await.is_err() {
-            core::future::pending::<()>().await;
-        }
+        self.signal.wait().await;
     }
 
     fn give_way(&self) -> impl Future<Output = ()> {

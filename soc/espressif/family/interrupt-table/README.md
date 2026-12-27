@@ -220,6 +220,11 @@ task of the receiving executor itself: it cannot preempt the executor's
 round, so its raise publishes facts and pends the next round, which services them. A task on
 another hart raises no signal: it wakes the receiving task.
 
+A wait (`IrqSignal::wait`, `poll_take`) registers the task whose waker polls it. One that names
+no task of the executor, a combinator's own waker or a poll outside the executor, cannot be
+registered: it is polled again in each round, takes the facts where it may, and so ends with
+them. No such wait stays silent.
+
 An executor's wake entry must name its actual software interrupt source, and all
 participating contexts share a hart. Nested pairs declare several
 raisers of one signal; the signal's layout and atomic publication are unchanged.
