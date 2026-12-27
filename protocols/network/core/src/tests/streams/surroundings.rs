@@ -281,7 +281,7 @@ fn a_handle_lasts_until_its_end_is_taken() {
         );
         let last = End {
             ending: Ending::Retired,
-            acknowledged: 0,
+            acknowledged: crate::StreamLength::ZERO,
         };
         assert_eq!(net.progress(&first), Progress::Ended(last));
         assert!(matches!(net.read(&first), Ok(Read::Ended(Ending::Retired))));
@@ -331,7 +331,7 @@ fn a_retired_core_says_no_close_of_what_was_not_read() {
             let mut retired = b.net.retire();
             assert_eq!(retired.pool.free(), POOL);
             let end = retired.take_end(id);
-            assert_eq!((end.ending, end.acknowledged), (ending, 7));
+            assert_eq!((end.ending, end.acknowledged.get()), (ending, 7));
         });
     }
 }

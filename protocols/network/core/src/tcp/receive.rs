@@ -275,8 +275,8 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
         &mut self,
         pool: &mut Pool<'m, B, SIZE, N>,
     ) -> Result<Option<ReceivedText<'m, B, SIZE>>, NoBlock> {
-        let skip = self.place(self.unread);
-        let end = self.place(self.next).min(SIZE);
+        let skip = self.place(self.unread).octets();
+        let end = self.place(self.next).octets().min(SIZE);
         let (Ok(length), Ok(before)) = (Length::<SIZE>::new(end), Length::new(skip)) else {
             return Ok(None);
         };
@@ -316,8 +316,8 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// How far `at` is past the first cell's first octet.
-    const fn place(&self, at: SequenceNumber) -> usize {
-        span(self.base, at).octets()
+    const fn place(&self, at: SequenceNumber) -> Span {
+        span(self.base, at)
     }
 
     /// Take the cells `new` needs.
@@ -333,7 +333,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
         if !joins && self.islands.is_full() {
             return Err(Entered::Dropped(Dropped::Islands));
         }
-        let end = self.place(new.to);
+        let end = self.place(new.to).octets();
         while self.cells.storage_len().saturating_mul(SIZE) < end {
             let cell = pool
                 .take_as(Group::streams())
@@ -363,7 +363,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
             // The gap before the island, then what the text says again of it.
             let gap = span(here, earlier(held.from, new.to));
             let (now, rest) = text.split_at_checked(gap.octets())?;
-            sum = write(self.cells, span(base, here).octets(), now, sum)?;
+            sum = write(self.cells, span(base, here), now, sum)?;
             here = here.plus(gap);
             let again = span(here, earlier(held.to, new.to));
             let (now, rest) = rest.split_at_checked(again.octets())?;
@@ -372,7 +372,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
             text = rest;
         }
         let (now, late) = text.split_at_checked(span(here, new.to).octets())?;
-        sum = write(self.cells, span(base, here).octets(), now, sum)?;
+        sum = write(self.cells, span(base, here), now, sum)?;
         Some(sum.with(late))
     }
 
@@ -434,11 +434,14 @@ impl Island {
 /// before it does.
 fn write<B, const SIZE: usize>(
     cells: &mut DequeView<Block<'_, B, SIZE>>,
-    place: usize,
+    place: Span,
     text: &[u8],
     mut sum: Checksum,
 ) -> Option<Checksum> {
-    let (first, mut from) = (place.checked_div(SIZE)?, place.checked_rem(SIZE)?);
+    let (first, mut from) = (
+        place.octets().checked_div(SIZE)?,
+        place.octets().checked_rem(SIZE)?,
+    );
     let mut rest = text;
     for cell in cells.iter_mut().skip(first) {
         if rest.is_empty() {

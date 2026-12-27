@@ -83,7 +83,7 @@ fn a_stranger_is_answered_and_accepted() {
         assert_eq!(
             answer.header.control,
             Control::Synchronize(SynOptions {
-                segment: Some(SegmentSize::new(1460)),
+                segment: SegmentSize::new(1460),
                 scale: Some(WindowScale::NONE),
                 sack: false,
             })

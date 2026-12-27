@@ -33,7 +33,7 @@ fn we_close_first_and_wait() {
         assert_eq!(b.ended(&id), Some(Ending::Finished));
         assert!(matches!(b.net.read(&id), Ok(Read::Finished)));
         let end = b.net.take_end(id).unwrap();
-        assert_eq!((end.ending, end.acknowledged), (Ending::Finished, 4));
+        assert_eq!((end.ending, end.acknowledged.get()), (Ending::Finished, 4));
         assert_eq!(b.free(), POOL);
     });
 }
@@ -193,7 +193,10 @@ fn an_abort_resets_the_peer() {
         assert_eq!(b.all().len(), 2);
         b.acknowledges(1460);
         let end = b.net.abort(at(b.now), id, &mut ());
-        assert_eq!((end.ending, end.acknowledged), (Ending::Aborted, 1460));
+        assert_eq!(
+            (end.ending, end.acknowledged.get()),
+            (Ending::Aborted, 1460)
+        );
         assert_eq!(b.free(), POOL);
         let reset = b.one();
         assert!(reset.is_reset());

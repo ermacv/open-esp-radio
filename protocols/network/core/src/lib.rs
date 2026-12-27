@@ -139,8 +139,8 @@ pub use tcp::{
     Accepted, ClosedWindow, Coalesce, ConnectRefused, ConnectionId, ConnectionOptions,
     ConnectionStorage, Connections, Connects, Delivery, Dropped, End, Ending, Holds, ListenOptions,
     ListenRefused, ListenerId, NoConnections, NoTcp, NotEnded, Opened, Progress, Read,
-    ReceivedText, Secret, Stored, Streams, TcpTerms, TcpTermsRefused, WindowBlocks, WriteRefusal,
-    WriteRefused, claim_with_tcp,
+    ReceivedText, Secret, Stored, StreamLength, Streams, TcpTerms, TcpTermsRefused, WindowBlocks,
+    WriteRefusal, WriteRefused, claim_with_tcp,
 };
 
 #[cfg(test)]

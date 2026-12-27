@@ -119,6 +119,22 @@ impl Span {
         Self::new(self.0.wrapping_add(more.0))
     }
 
+    /// This and `more` behind it, or [`Self::MAX`] if they are more: for the parts of one
+    /// flight or window, which is never longer.
+    #[must_use]
+    pub const fn saturating_and(self, more: Self) -> Self {
+        match self.and(more) {
+            Ok(both) => both,
+            Err(SpanTooLong) => Self::MAX,
+        }
+    }
+
+    /// Half of it, rounded down.
+    #[must_use]
+    pub const fn half(self) -> Self {
+        Self(self.0 >> 1)
+    }
+
     /// What is left of this past its first `part`, none if `part` is longer.
     #[must_use]
     pub const fn less(self, part: Self) -> Self {

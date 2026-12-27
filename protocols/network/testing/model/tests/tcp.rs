@@ -452,7 +452,7 @@ fn run(case: Case, seed: u64) -> (End, u64) {
                     net.pool().give(text.into_block());
                 }
                 assert_eq!((got, they_got), (case.theirs, case.ours), "{case:?} {seed}");
-                assert_eq!(end.acknowledged, case.ours as u64);
+                assert_eq!(end.acknowledged.get(), case.ours as u64);
                 let taken = net.take_end(id.take().unwrap()).unwrap();
                 assert_eq!(taken, end);
                 assert_eq!(net.pool().free(), POOL, "every block is home");

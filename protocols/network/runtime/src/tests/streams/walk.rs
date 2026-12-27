@@ -80,7 +80,7 @@ async fn talks<B>(
                     }
                     Some(Said::Ended(end)) => {
                         assert!(known.is_none_or(|known| known == end));
-                        assert!(end.acknowledged <= wrote as u64);
+                        assert!(end.acknowledged.get() <= wrote as u64);
                         known = Some(end);
                     }
                     Some(Said::Gone) => panic!("the service runs"),
@@ -107,7 +107,7 @@ async fn talks<B>(
                     _ => {
                         let progress = within(clock, met, millis, writer.progress()).await;
                         if let Some(Ok(progress)) = progress {
-                            assert!(progress.octets <= wrote as u64);
+                            assert!(progress.octets.get() <= wrote as u64);
                         }
                     }
                 },

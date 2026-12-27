@@ -44,7 +44,7 @@ fn stream_over<const SEGMENTS: usize>(
         b.syn();
         b.now += TRIP;
         let options = SynOptions {
-            segment: Some(SegmentSize::new(SEGMENT as u16)),
+            segment: SegmentSize::new(SEGMENT as u16),
             ..b.syn_options()
         };
         b.hears(&b.peers(Control::Synchronize(options)), &[]);

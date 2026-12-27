@@ -196,6 +196,28 @@ const fn store_span(size: usize, cells: usize) -> Option<Span> {
     }
 }
 
+/// How many octets of a stream, since it opened: past any [`Span`], as a stream has no end to
+/// its length. It stands for a number of the application's own.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct StreamLength(u64);
+
+impl StreamLength {
+    /// None.
+    pub const ZERO: Self = Self(0);
+
+    /// This and `more` behind it. At 10 Gbit/s the integer is full after five centuries.
+    #[must_use]
+    pub(crate) fn saturating_and(self, more: Span) -> Self {
+        Self(self.0.saturating_add(u64::from(more.get())))
+    }
+
+    /// The octets.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
 /// How far `to` is past `from`, none if it is before it.
 pub(crate) const fn span(from: SequenceNumber, to: SequenceNumber) -> Span {
     match from.to(to) {

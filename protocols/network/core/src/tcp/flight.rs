@@ -352,7 +352,7 @@ impl FlightView {
             self.leaves(record.stands, octets, Whole::Yes);
             self.first = record.end;
             if record.stands != Stands::Kept {
-                told.delivered = both(told.delivered, octets);
+                told.delivered = told.delivered.saturating_and(octets);
                 each(&record.delivered(octets, How::Acknowledged));
             }
         }
@@ -360,7 +360,7 @@ impl FlightView {
             let octets = span(self.first, to);
             self.leaves(stands, octets, Whole::No);
             if stands != Stands::Kept {
-                told.delivered = both(told.delivered, octets);
+                told.delivered = told.delivered.saturating_and(octets);
             }
         }
         self.first = later(self.first, to);
@@ -379,8 +379,8 @@ impl FlightView {
             };
             if record.stands != Stands::Kept && blocks.iter().any(covered) {
                 self.stands(index, Stands::Kept, octets);
-                told.delivered = both(told.delivered, octets);
-                told.held = both(told.held, octets);
+                told.delivered = told.delivered.saturating_and(octets);
+                told.held = told.held.saturating_and(octets);
                 each(&record.delivered(octets, How::Kept));
             }
             begin = record.end;
@@ -515,11 +515,11 @@ impl FlightView {
     fn enters(&mut self, stands: Stands, octets: Span, whole: Whole) {
         let one = u16::from(whole == Whole::Yes);
         match stands {
-            Stands::UnderWay => self.under_way = both(self.under_way, octets),
+            Stands::UnderWay => self.under_way = self.under_way.saturating_and(octets),
             Stands::Lost => self.lost = self.lost.saturating_add(one),
             Stands::Kept => {
                 self.held = self.held.saturating_add(one);
-                self.held_octets = both(self.held_octets, octets);
+                self.held_octets = self.held_octets.saturating_and(octets);
             }
         }
     }
@@ -550,11 +550,6 @@ impl Record {
             how,
         }
     }
-}
-
-/// Two parts of one flight, which is less than half of the circle.
-fn both(one: Span, other: Span) -> Span {
-    one.and(other).unwrap_or(Span::MAX)
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ fn a_syn_says_what_we_take() {
         assert_eq!(
             syn.header.control,
             Control::Synchronize(SynOptions {
-                segment: Some(SegmentSize::new(1460)),
+                segment: SegmentSize::new(1460),
                 scale: Some(WindowScale::NONE),
                 sack: true,
             })
@@ -42,7 +42,7 @@ fn an_accepted_syn_is_acknowledged_at_once() {
         assert!(matches!(
             b.net.progress(&id),
             Progress::Open {
-                acknowledged: 0,
+                acknowledged: crate::StreamLength::ZERO,
                 ..
             }
         ));
@@ -72,7 +72,7 @@ fn a_refusal_ends_the_opening_and_only_a_true_one() {
         assert_eq!(b.ended(&id), Some(Ending::Refused));
         b.none();
         let end = b.net.take_end(id).unwrap();
-        assert_eq!((end.ending, end.acknowledged), (Ending::Refused, 0));
+        assert_eq!((end.ending, end.acknowledged.get()), (Ending::Refused, 0));
     });
 }
 
@@ -216,7 +216,6 @@ fn a_crossing_open_ends_either_way() {
 fn our_segments_are_what_the_peer_takes() {
     for (said, sent) in [
         (None, 536),
-        (Some(0), 536),
         (Some(1), 48),
         (Some(48), 48),
         (Some(600), 600),
@@ -227,7 +226,7 @@ fn our_segments_are_what_the_peer_takes() {
             let id = b.connects();
             b.syn();
             b.accepts(SynOptions {
-                segment: said.map(SegmentSize::new),
+                segment: said.and_then(SegmentSize::new),
                 ..b.syn_options()
             });
             b.gives(&id, &text(0, 1500));
