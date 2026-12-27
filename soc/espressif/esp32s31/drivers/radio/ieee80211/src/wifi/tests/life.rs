@@ -405,8 +405,8 @@ cases! {
         let running = life.runs();
         let log = life.stand.session.log();
         let control = |port: &TestPort<'_, '_, _, _>| match &port.parts.radio {
-            Radio::Moving(..) => "moving",
-            Radio::Runs(_) => "runs",
+            Radio::Runs(_, crate::wifi::radio::Stands::Moving(_)) => "moving",
+            Radio::Runs(..) => "runs",
             _ => "other",
         };
         life.stand.session.holds.set(Some(Question::Channel));
