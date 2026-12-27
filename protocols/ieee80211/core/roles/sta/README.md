@@ -476,7 +476,9 @@ once, and a missing connection is reported as a changed link.
 The composition gives the station its permits as it is built (`StationResources::permits`): a ticket
 of each kind of command, the frame's with its first block. A finished station gives them back whole
 (`StaFinalOutput::Permits`) once each command that was on its way ended, and takes them for its next
-run (`Station::restart`). The installation's retirement waits for the block as for every buffer.
+run (`Station::restart`). The installation's retirement waits for the block as
+for every buffer: behind the last run `StationPermits::returns` makes the command that gives it back to the port, and what is
+left of the permits by that one's end (`StationLeft`) is put together with the lane again.
 
 GTK wire IDs include zero. IEEE 802.11-2020, 12.7.2 (EAPOL-Key frames),
 defines the GTK KDE's two-bit KeyID. Frame addressing distinguishes PTK

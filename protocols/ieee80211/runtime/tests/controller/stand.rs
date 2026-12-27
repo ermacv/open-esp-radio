@@ -43,7 +43,7 @@ use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaePolicy;
 use oer_protocols_ieee80211_core_roles_sta::link_monitor::StaLinkPolicy;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile, StaRxError,
-    StaSecurity, StaTypes, Station, StationPermits, StationResources,
+    StaSecurity, StaTypes, Station, StationLeft, StationPermits, StationResources,
 };
 use oer_protocols_ieee80211_core_roles_sta::policy::{StaPolicy, StaPolicyValues};
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
@@ -392,7 +392,7 @@ impl<'id, T, P> Application<'id, T, P> {
 }
 
 impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallible>
-    for Application<'id, T, StationPermits<Types<'id, 's, B>, ModelCaps>>
+    for Application<'id, T, StationLeft<Types<'id, 's, B>, ModelCaps>>
 {
     fn command(&mut self) -> Option<Command<'id, StationAsk<'id>>> {
         let command = match self.asks.front()? {
@@ -463,7 +463,7 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
     fn completion(&mut self) -> Option<Completion<StationAsker>> {
         None
     }
-    fn retired(&mut self, retired: Retired<'id, T, StationPermits<Types<'id, 's, B>, ModelCaps>>) {
+    fn retired(&mut self, retired: Retired<'id, T, StationLeft<Types<'id, 's, B>, ModelCaps>>) {
         assert!(self.retired.replace(retired).is_none(), "it ends once");
         self.tells(Told::Retired);
     }

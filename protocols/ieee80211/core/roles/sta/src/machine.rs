@@ -185,7 +185,7 @@ pub use commands::{
     StaCommandRefused, StaCommandTerminal, StaRequest,
 };
 use courier::{Brings, Command, Courier, Ended, NotMade, With};
-pub use courier::{PermitsAt, StationPermits};
+pub use courier::{PermitsAt, StationLeft, StationPermits, StationReturns};
 use deferred_eapol::{DeferredEapol, PendingGroupM1, PendingM3};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection, SaQueryUnanswered};
