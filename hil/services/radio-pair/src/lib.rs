@@ -75,6 +75,8 @@ oer_protocols_host_link_wire::messages! {
     topic TemplateSent = "radio-pair/template-sent";
     endpoint Replay = "radio-pair/replay" => Replayed;
     topic Replayed = "radio-pair/replayed";
+    endpoint HoldKey = "radio-pair/hold-key" => KeyHeld;
+    topic KeyHeld = "radio-pair/key-held";
     endpoint Stamps = "radio-pair/stamps" => Stamped;
     topic Stamped = "radio-pair/stamped";
     endpoint Marks = "radio-pair/marks" => Marked;
@@ -1823,10 +1825,38 @@ pub struct Replay {
     /// PLCP1 and POWER in place of the template's, by a mask and its bits.
     pub plcp1: (u32, u32),
     pub power: (u32, u32),
+    /// PROTECTION's.
+    pub protection: (u32, u32),
+    /// When the queue's old events are cleared.
+    pub clears: Clears,
     /// The pair's pairwise key and its group key are in their entries meanwhile.
     pub keys: bool,
     /// Start both TSFs first.
     pub start_tsfs: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Clears {
+    /// Before its words are written.
+    Before,
+    /// Behind them, right before the publication.
+    Behind,
+    /// Behind them and a millisecond.
+    Later,
+}
+
+/// MEASURE (768): the receiver opens the sender's frames by a key: the pairwise one's octets or the
+/// group's, in its pairwise entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HoldKey {
+    Pairwise,
+    Group,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum KeyHeld {
+    Held,
+    Refused(Refusal),
 }
 
 /// How one queue's repeats of a [`Replay`] ended.
@@ -2674,6 +2704,7 @@ oer_protocols_host_link_device::service! {
         Agreement(Agreement) => command agreement,
         Marks(Marks) => command marks,
         Stamps(Stamps) => command stamps,
+        HoldKey(HoldKey) => command hold_key,
     }
 }
 

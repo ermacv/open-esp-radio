@@ -1563,11 +1563,18 @@ pub(crate) enum Answer {
     Agreed(service::Agreed),
     Marked(service::Marked),
     Stamped(service::Stamped),
+    KeyHeld(service::KeyHeld),
 }
 
 impl From<service::Agreed> for Answer {
     fn from(answer: service::Agreed) -> Self {
         Self::Agreed(answer)
+    }
+}
+
+impl From<service::KeyHeld> for Answer {
+    fn from(answer: service::KeyHeld) -> Self {
+        Self::KeyHeld(answer)
     }
 }
 
@@ -1753,6 +1760,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Agreed(answer) => frame.write(answer),
             Self::Marked(answer) => frame.write(answer),
             Self::Stamped(answer) => frame.write(answer),
+            Self::KeyHeld(answer) => frame.write(answer),
         }
     }
 }
@@ -2145,6 +2153,7 @@ pub(crate) fn refused(request: ReceiverCommand, refusal: Refusal) -> Answer {
         ReceiverCommand::SetPasses(_) => service::PassesSet::Refused(refusal).into(),
         ReceiverCommand::Marks(_) => service::Marked::Refused(refusal).into(),
         ReceiverCommand::Stamps(_) => service::Stamped::Refused(refusal).into(),
+        ReceiverCommand::HoldKey(_) => service::KeyHeld::Refused(refusal).into(),
         ReceiverCommand::Agreement(_) => service::Agreed::Refused(refusal).into(),
     }
 }
@@ -2650,6 +2659,38 @@ async fn running<'x>(
                 id.answer(Outcome::Marks(Marks { taken, answering }))
             }
             ReceiverCommand::Marks(request) => answer(id, || kept.stored.marks.page(request.page)),
+            ReceiverCommand::HoldKey(request) => {
+                use oer_ip_espressif_wifi_mac_block::{
+                    MacCcmpKeyIdentity, MacCryptoInterface, MacInterfaceCipher,
+                    registers::dictionaries::SppAmsdu,
+                };
+                use oer_portable_values_bounded::Index;
+                use oer_protocols_ieee80211_contracts_lower_mac::{ChainKey, PairwiseAt, VifRole};
+                use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::entries;
+                let key = match request {
+                    service::HoldKey::Pairwise => crate::case_c::TEMPORAL_KEY,
+                    service::HoldKey::Group => [0x6b; 16],
+                };
+                let entry = entries::entry(
+                    VifRole::Station,
+                    ChainKey::Pairwise(PairwiseAt::at(Index::<1>::FIRST)),
+                );
+                let mut hal = up.run.access().wifi_mac_hal();
+                hal.configure_ccmp_association(
+                    MacCryptoInterface::Station,
+                    SppAmsdu::Unauthenticated,
+                );
+                hal.install_ccmp_entry(
+                    MacCryptoInterface::Station,
+                    entry,
+                    MacCcmpKeyIdentity::Pairwise {
+                        peer: kept.stored.sender.unwrap_or_default(),
+                    },
+                    &key,
+                    MacInterfaceCipher::Ccmp(SppAmsdu::Unauthenticated),
+                );
+                answer(id, || service::KeyHeld::Held)
+            }
             ReceiverCommand::Stamps(request) => {
                 answer(id, || kept.stored.marks.stamps(request.page))
             }

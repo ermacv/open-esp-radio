@@ -145,7 +145,11 @@ const SMALL_RING: [Case; 3] = [
 
 /// The cases of the decided geometry, the receiver built with
 /// `buffers-1664`: the figures and the streams.
-const DECIDED: [Case; 23] = [
+const DECIDED: [Case; 24] = [
+    Case {
+        name: "eight-third",
+        run: eight::third,
+    },
     Case {
         name: "eight-second",
         run: eight::second,
@@ -250,7 +254,11 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 3] = [
+const HT40: [Case; 4] = [
+    Case {
+        name: "eight-wide",
+        run: eight::wide,
+    },
     Case {
         name: "threshold-at-40",
         run: second::threshold,

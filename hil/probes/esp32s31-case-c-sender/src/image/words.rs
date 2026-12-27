@@ -141,7 +141,10 @@ impl Bank {
         let (at, words) = (control(bank.queue), vector(bank.queue));
         let [protection, queue, config, head] = self.control;
         write(at + 12, head & !VALID_AND_ENABLE);
-        write(at, protection);
+        write(
+            at,
+            protection & !request.protection.0 | request.protection.1,
+        );
         write(at + 4, queue);
         let mut config = config & !(0x0fff | 0x3ff << 12 | 0xf << 24)
             | u32::from(request.lifetime_tu & 0xfff)
@@ -236,6 +239,17 @@ pub(super) async fn replay(timer: &(impl Timer + SettleCounter), request: &Repla
             lane.ended = false;
             acknowledge(lane.bank.queue);
             bank.write(request, lane.bank);
+        }
+        match request.clears {
+            service::Clears::Before => {}
+            service::Clears::Behind => {}
+            service::Clears::Later => wait_micros(timer, 1_000).await,
+        }
+        if request.clears != service::Clears::Before {
+            for lane in lanes.iter().flatten() {
+                acknowledge(lane.bank.queue);
+            }
+            write(CLEAR, CAUSES[0] | CAUSES[1] | CAUSES[2]);
         }
         let publish = |lane: &Option<Lane>| {
             if let Some(lane) = lane {

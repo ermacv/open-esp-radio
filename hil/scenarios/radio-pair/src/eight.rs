@@ -2,7 +2,7 @@
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_radio_pair::{
-    Bank, BankEnds, Of, Rate, Record, Replay, Replayed, Stamp, Stamped, Stamps, Template,
+    Bank, BankEnds, Clears, Of, Rate, Record, Replay, Replayed, Stamp, Stamped, Stamps, Template,
     TemplateSent, Window, Windowed,
 };
 
@@ -139,6 +139,8 @@ pub(crate) const PLAIN: Replay = Replay {
     interface: None,
     plcp1: (0, 0),
     power: (0, 0),
+    protection: (0, 0),
+    clears: Clears::Before,
     keys: false,
     start_tsfs: false,
 };
@@ -584,5 +586,176 @@ pub(crate) fn second(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     keep(cx, SENDER, "eight-second", &table);
+    stop_receiver(cx)
+}
+
+/// What the first two sessions left: the first chain of a bank, the seal opened, an RTS by the
+/// queue's own bit; and at 40 MHz an aggregate.
+pub(crate) fn third(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_radio_pair::{
+        Category, Disturb, HoldKey, KeyHeld, RtsThreshold, SingleAir, Stream, StreamBss,
+        StreamCipher, StreamPpdu, Streamed,
+    };
+    let mut table = Table::new();
+    let sender = fresh_sender(cx, None)?;
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    let to_us = pattern(receiver, sender);
+    let sent = template(cx, &to_us, true, Rate::Ofdm6M)?;
+    let from = sent_on(cx)?;
+    told(
+        &mut table,
+        serde_json::json!({ "template": sent, "from": from }),
+    );
+    // Each bank's first chain behind the MAC's start, once a boot.
+    for (queue, clears) in [
+        (1, Clears::Before),
+        (2, Clears::Behind),
+        (3, Clears::Later),
+        (4, Clears::Before),
+        (5, Clears::Behind),
+        (6, Clears::Later),
+        (7, Clears::Before),
+    ] {
+        for turn in 0..2 {
+            let (to, _) = replay(
+                cx,
+                Replay {
+                    from,
+                    to: on(queue),
+                    repeats: 1,
+                    clears,
+                    ..PLAIN
+                },
+            )?;
+            told(
+                &mut table,
+                serde_json::json!({ "first chain": queue, "clears": format!("{clears:?}"), "turn": turn, "ends": ends(&to) }),
+            );
+        }
+    }
+    let twenty = Replay {
+        from,
+        repeats: 20,
+        gap_micros: 1_000,
+        ..PLAIN
+    };
+    each(
+        cx,
+        &mut table,
+        "software RTS",
+        Replay {
+            protection: (1 << 31, 1 << 31),
+            ..twenty
+        },
+    )?;
+    fresh(cx)?;
+    let sent: Streamed = cx.device(SENDER)?.call(
+        Stream {
+            frames: 1,
+            length: 200,
+            start: 0,
+            category: Category::BestEffort,
+            cipher: StreamCipher::Ccmp128,
+            ppdu: StreamPpdu::Singles {
+                rate: SingleAir::Legacy(Rate::Ofdm6M),
+            },
+            bss: StreamBss {
+                color: 0,
+                threshold: RtsThreshold::Off,
+            },
+            disturb: Disturb::Nothing,
+        },
+        within(1_000),
+    )?;
+    let from = sent_on(cx)?;
+    told(
+        &mut table,
+        serde_json::json!({ "template": "sealed", "ended": sent.ended }),
+    );
+    for key in [HoldKey::Pairwise, HoldKey::Group] {
+        match cx.device(RECEIVER)?.call(key, STEP)? {
+            KeyHeld::Held => {}
+            other @ KeyHeld::Refused(_) => return Err(Failure::Fail(format!("key: {other:?}"))),
+        }
+        for (name, plcp1) in [("its entry", (0, 0)), ("the group's", (0x3f << 17, 0))] {
+            each(
+                cx,
+                &mut table,
+                &format!("sealed by {name}, opened by {key:?}"),
+                Replay {
+                    from,
+                    keys: true,
+                    plcp1,
+                    ..twenty
+                },
+            )?;
+        }
+    }
+    keep(cx, SENDER, "eight-third", &table);
+    stop_receiver(cx)
+}
+
+/// An HT aggregate at 40 MHz.
+pub(crate) fn wide(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_radio_pair::{
+        Agreement, AmpduAir, Category, Disturb, Guard, HtAir, RtsThreshold, Spacing, Stream,
+        StreamBss, StreamCipher, StreamPpdu, Streamed, Width,
+    };
+    let mut table = Table::new();
+    let sender = fresh_sender(cx, None)?;
+    let receiver = fresh_receiver(cx, sender)?;
+    target(cx, receiver)?;
+    cx.device(RECEIVER)?.call(
+        Agreement::Open {
+            entry: 0,
+            tid: 0,
+            start: 0,
+            window: 64,
+        },
+        STEP,
+    )?;
+    fresh(cx)?;
+    let sent: Streamed = cx.device(SENDER)?.call(
+        Stream {
+            frames: 8,
+            length: 200,
+            start: 0,
+            category: Category::BestEffort,
+            cipher: StreamCipher::Open,
+            ppdu: StreamPpdu::Aggregates {
+                window: 64,
+                spacing: Spacing::NoRestriction,
+                rate: AmpduAir::Ht(HtAir {
+                    mcs: 7,
+                    guard: Guard::Long,
+                    width: Width::Mhz40,
+                }),
+            },
+            bss: StreamBss {
+                color: 0,
+                threshold: RtsThreshold::Off,
+            },
+            disturb: Disturb::Nothing,
+        },
+        within(1_000),
+    )?;
+    let from = sent_on(cx)?;
+    told(
+        &mut table,
+        serde_json::json!({ "template": "HT40", "ended": sent.ended, "tally": sent.tally }),
+    );
+    each(
+        cx,
+        &mut table,
+        "HT aggregate at 40 MHz",
+        Replay {
+            from,
+            repeats: 20,
+            gap_micros: 1_000,
+            ..PLAIN
+        },
+    )?;
+    keep(cx, SENDER, "eight-wide", &table);
     stop_receiver(cx)
 }
