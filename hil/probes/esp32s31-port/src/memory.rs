@@ -29,6 +29,7 @@ use oer_protocols_ieee80211_core_datapath::{
     queues::TxList,
 };
 use oer_protocols_ieee80211_core_roles_ap::machine::AP_FRAME_CAPACITY;
+use oer_protocols_ieee80211_core_upper_mac::fragmentation::{FragmentContext, LEAST_CONTEXTS};
 use oer_protocols_ieee80211_wire::{
     beacon::{AP_BEACON_CAPACITY, AP_PROBE_RESPONSE_CAPACITY},
     data::DataHeaderTemplate,
@@ -222,6 +223,12 @@ type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
 static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
 pub(crate) const AIR_OCTETS: usize = size_of::<Air>();
+type OfFragments = Next<OfAirGround>;
+/// The MSDUs that come in fragments, as many as a receiver has at least.
+static FRAGMENTS: Place<OfFragments, Fragments> =
+    Place::new([const { FragmentContext::new() }; LEAST_CONTEXTS]);
+/// The engine's places for MSDUs in fragments.
+pub(crate) type Fragments = [FragmentContext; LEAST_CONTEXTS];
 /// The network that the engine serves, and what its links' rates go by.
 static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::uninit());
 /// The place in which a pairwise key crosses to the engine.
@@ -270,6 +277,7 @@ pub(crate) struct Memory {
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
     pub(crate) port: &'static mut Ground<PORT_OCTETS>,
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
+    pub(crate) fragments: &'static mut Fragments,
     pub(crate) net: &'static mut MaybeUninit<(Net, Steady)>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
@@ -305,7 +313,8 @@ impl Memory {
         let (_bss_key, rights) = rights.next();
         let (net, rights) = rights.next();
         let (port, rights) = rights.next();
-        let (air, _left) = rights.next();
+        let (air, rights) = rights.next();
+        let (fragments, _left) = rights.next();
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
@@ -364,6 +373,7 @@ impl Memory {
             ground: GROUND.take(ground),
             port: PORT.take(port),
             air: AIR.take(air),
+            fragments: FRAGMENTS.take(fragments),
             net: NET.take(net),
             key: KEY.take(key),
             words,
