@@ -63,6 +63,7 @@ const fn stream(frames: u16, length: u16, ppdu: StreamPpdu) -> Stream {
         },
         disturb: Disturb::Nothing,
         bound: oer_hil_services_radio_pair::Bound::At20,
+        ends: oer_hil_services_radio_pair::Ends::Ours,
     }
 }
 

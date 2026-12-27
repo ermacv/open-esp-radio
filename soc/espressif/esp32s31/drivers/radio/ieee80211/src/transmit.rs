@@ -655,6 +655,10 @@ where
         let mut length = AmpduLength::of_head(octets(laid.psdu));
         let mut after_head = Length::<REST>::ZERO;
         let mut last = first;
+        // MEASURE (752/17b): 0 as ours, 1 with the vendor's two ends, 2 the last frame's mark alone.
+        let ends = MEASURE_ENDS.load(core::sync::atomic::Ordering::Relaxed);
+        let mut linked = 1_u32;
+        let mut shorter = 0_u32;
         for (at, TxLaid { psdu, .. }) in rest {
             let empty = length.empty_delimiters(SubframeDistance::new(minimum.get()));
             installation.publish(
@@ -665,6 +669,12 @@ where
                 },
             );
             installation.link(last, Some(at));
+            let first_end = ends == 1 && linked == MEASURE_FIRST_END;
+            if first_end {
+                shorter = length.octets().get() << 8 | linked;
+            }
+            installation.mark(last, ends == 0 || first_end);
+            linked = linked.wrapping_add(1);
             length = length.with(empty, octets(psdu));
             after_head = after_head.increment();
             last = at;
@@ -672,6 +682,9 @@ where
         // Nothing follows the last: neither a frame nor a delimiter.
         installation.publish(last, TxPublication::default());
         installation.link(last, None);
+        installation.mark(last, true);
+        oer_ip_espressif_wifi_mac_block::MEASURE_SHORTER
+            .store(shorter, core::sync::atomic::Ordering::Relaxed);
         TxLinked {
             view,
             head: first,
@@ -686,6 +699,11 @@ where
         }
     }
 }
+
+/// MEASURE (752/17b): how an aggregate's ends are marked.
+pub static MEASURE_ENDS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// MEASURE: how many frames the shorter chain has.
+const MEASURE_FIRST_END: u32 = 4;
 
 /// The most frames of an aggregate after its head.
 const REST: usize = CHAIN_FRAMES.saturating_sub(1);

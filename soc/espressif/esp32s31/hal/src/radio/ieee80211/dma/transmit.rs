@@ -293,6 +293,17 @@ impl<const N: usize, const BYTES: usize> TxInstallation<N, BYTES> {
         entry.set_delimiters(delimiters);
     }
 
+    /// MEASURE (752/17b): the end's mark of the descriptor at `at`.
+    pub fn mark(&mut self, at: Index<N>, last: bool) {
+        let control = at.entry(self.descriptors).control();
+        let held = control.read();
+        let bare = WifiTxDmaDescriptorControl::ZERO
+            .with_size(oer_portable_values_bounded::bits::U16::field::<0>(held.size()))
+            .with_length(oer_portable_values_bounded::bits::U16::field::<0>(held.length()))
+            .with_tx_owned();
+        control.write(if last { bare.with_tx_last() } else { bare });
+    }
+
     /// Link `from`, which no chain holds, to `to` on the descriptor's
     /// side: its one link word, zero for a chain's last.
     pub fn link(&mut self, from: Index<N>, to: Option<Index<N>>) {

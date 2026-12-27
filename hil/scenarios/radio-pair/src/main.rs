@@ -236,7 +236,11 @@ const COUNT: [Case; 1] = [Case {
 }];
 
 /// The case of both boards built for a channel of 40 MHz (`ht40`).
-const HT40: [Case; 3] = [
+const HT40: [Case; 4] = [
+    Case {
+        name: "two-ends",
+        run: third::two_ends,
+    },
     Case {
         name: "jammed",
         run: third::jammed,

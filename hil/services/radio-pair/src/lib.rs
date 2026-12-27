@@ -1161,6 +1161,18 @@ pub struct Stream {
     pub bss: StreamBss,
     pub disturb: Disturb,
     pub bound: Bound,
+    pub ends: Ends,
+}
+
+/// MEASURE (752/17b): how an aggregate's ends are marked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Ends {
+    /// In every descriptor, and both widths are told the whole chain.
+    Ours,
+    /// As the vendor's: behind the fourth frame and behind the last, each width told its own chain.
+    Two,
+    /// In the last descriptor alone, both widths told the whole chain.
+    LastAlone,
 }
 
 /// MEASURE (`tasks/750`, W): the width at which a chain's time is bounded.

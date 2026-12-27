@@ -65,6 +65,7 @@ const fn stream(frames: u16, length: u16, rate: AmpduAir) -> Stream {
         },
         disturb: Disturb::Nothing,
         bound: Bound::At20,
+        ends: service::Ends::Ours,
     }
 }
 
@@ -709,6 +710,59 @@ pub(crate) fn jammed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     jam_row(cx, &mut table, "quiet, short, again", false, own, short)?;
     keep(cx, SENDER, "jammed", &table);
+    stop_receiver(cx)
+}
+
+/// 752/17b: a chain with the vendor's two ends under a third board on the second channel, at the powers
+/// at which the primary channel is left alone.
+pub(crate) fn two_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use service::{Ends, Where};
+    let mut table = Table::new();
+    let (_, receiver) = pair(cx)?;
+    let device = cx.device(JAMMER)?;
+    device.reset()?;
+    let up = device.call(service::BringUp, crate::BRING_UP)?;
+    if !matches!(up, service::BroughtUp::Up { .. }) {
+        return Err(Failure::Fail(format!("jammer: {up:?}")));
+    }
+    let aimed = device.call(service::Target { receiver }, STEP)?;
+    if aimed != service::Targeted::Targeted {
+        return Err(Failure::Fail(format!("jammer: {aimed:?}")));
+    }
+    aside(cx, None, Where::Channel13)?;
+    let short = stream(400, 1_500, ht(7, Width::Mhz40));
+    let at_20 = stream(200, 1_500, ht(7, Width::Mhz20));
+    let own = (0, 0x2020);
+    for turn in 0..2 {
+        // The third board's power: none, -26 dBm and -28 dBm at the receiver.
+        for power in [None, Some(-8), Some(32)] {
+            if power.is_some() {
+                aside(cx, power, Where::Stays)?;
+            }
+            for (row, stream) in [
+                ("20 MHz", at_20),
+                ("one end", short),
+                (
+                    "two ends",
+                    Stream {
+                        ends: Ends::Two,
+                        ..short
+                    },
+                ),
+                (
+                    "the last alone",
+                    Stream {
+                        ends: Ends::LastAlone,
+                        ..short
+                    },
+                ),
+            ] {
+                let name = format!("{turn} {row} under {power:?}");
+                jam_row(cx, &mut table, &name, power.is_some(), own, stream)?;
+            }
+        }
+    }
+    keep(cx, SENDER, "two-ends", &table);
     stop_receiver(cx)
 }
 

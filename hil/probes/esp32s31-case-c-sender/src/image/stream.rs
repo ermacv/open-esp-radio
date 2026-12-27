@@ -455,6 +455,14 @@ impl<'id> Sender<'_, 'id> {
             request.bound == service::Bound::ItsOwn,
             core::sync::atomic::Ordering::Relaxed,
         );
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::MEASURE_ENDS.store(
+            match request.ends {
+                service::Ends::Ours => 0,
+                service::Ends::Two => 1,
+                service::Ends::LastAlone => 2,
+            },
+            core::sync::atomic::Ordering::Relaxed,
+        );
         let (link, rates) = match self.planned(to, request) {
             Ok(planned) => planned,
             Err(refusal) => {

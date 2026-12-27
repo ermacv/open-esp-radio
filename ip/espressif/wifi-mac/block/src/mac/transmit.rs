@@ -899,6 +899,10 @@ impl MacTxEnds {
 const ZERO: U32<1> = U32::ZERO;
 const ONE: U32<1> = U32::constant::<1>();
 
+/// MEASURE (752/17b): where a chain has two ends, the octets of the shorter one from bit 8 and its frames
+/// below; taken by the next publication of an HT PPDU.
+pub static MEASURE_SHORTER: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
 impl<P: Placement> Mac<P> {
     /// Sample one ordinary queue without acknowledging or changing it.
     pub fn ordinary_tx_queue_snapshot(&self, queue: MacTxQueueIndex) -> MacOrdinaryTxQueueSnapshot {
@@ -1215,13 +1219,16 @@ impl<P: Placement> Mac<P> {
         // HT-SIG (stored whole), the
         // three descriptor-count edges, the three negotiated minimum-MPDU
         // spacing edges and the two length words.
+        // MEASURE (752/17b): the shorter chain in this one, its octets and its frames.
+        let two = MEASURE_SHORTER.swap(0, core::sync::atomic::Ordering::Relaxed);
+        let short = (two != 0).then_some((two >> 8) as u16);
         let vectors = &mut self.tx_queue_vector;
         vectors.store_ht_signal(
             bank,
             ht_signal::Whole {
                 mcs: parameters.rate.mcs.signal_mcs().into(),
                 cbw40: parameters.rate.channel_width,
-                length: parameters.length.get(),
+                length: short.unwrap_or(parameters.length.get()),
                 smoothing: ONE,
                 not_sounding: ht_signal::NotSounding::NotSounding,
                 required_one: ONE,
@@ -1235,14 +1242,19 @@ impl<P: Placement> Mac<P> {
             },
         );
         let count = parameters.format.descriptor_count().field();
+        let count_a = if two != 0 {
+            U32::field::<0>(two & 0x7f)
+        } else {
+            count
+        };
         vectors.modify_ht_descriptor_counts(bank, |w| {
-            w.set_descriptor_count_a(count);
+            w.set_descriptor_count_a(count_a);
         });
         vectors.modify_ht_descriptor_counts(bank, |w| {
             w.set_descriptor_count_b(count);
         });
         vectors.modify_ht_descriptor_counts(bank, |w| {
-            w.set_descriptor_count_a_copy(count);
+            w.set_descriptor_count_a_copy(count_a);
         });
 
         let spacing = parameters.minimum_mpdu_length.ht_field();
@@ -1268,7 +1280,11 @@ impl<P: Placement> Mac<P> {
             data_length::Whole {
                 ht40_length: parameters.length.ht40_field(),
                 bits_19_21_opaque: U32::ZERO,
-                ht40_eof_count: entry_class,
+                ht40_eof_count: if two != 0 {
+                    U32::constant::<2>()
+                } else {
+                    entry_class
+                },
                 ht40_txop_count: U32::ZERO,
                 ht40_mcs: parameters.rate.mcs.ht40_mcs().into(),
             },
