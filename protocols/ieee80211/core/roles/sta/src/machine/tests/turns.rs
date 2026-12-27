@@ -254,8 +254,7 @@ fn a_background_step_waits_for_the_rule_before_its_own() {
     ] {
         installed(|mint| {
             let mut world = connected_world(mint);
-            world.station.config.channels =
-                heapless::Vec::from_slice(&[scanned(channel(6))]).unwrap();
+            world.station.config.channels = scans([scanned(channel(6))]);
             world
                 .command(at(40), 3, StaCommand::BackgroundScan)
                 .unwrap();
@@ -315,7 +314,7 @@ fn the_station_says_once_that_it_is_awake() {
     installed(|mint| {
         let mut world = connected_world(mint);
         // The access point did not hear the last word that it is.
-        world.station.config.channels = heapless::Vec::from_slice(&[scanned(channel(1))]).unwrap();
+        world.station.config.channels = scans([scanned(channel(1))]);
         world
             .command(at(40), 3, StaCommand::BackgroundScan)
             .unwrap();
@@ -452,4 +451,16 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
             "its block is out"
         );
     });
+}
+
+/// A scan visits a channel at least: a list of none is refused where it is made. Behind the last
+/// there is no other.
+#[test]
+fn a_scan_has_a_channel_and_ends_behind_its_last() {
+    assert!(ScanChannels::<Ours>::new(&[]).is_none());
+    let list = scans([scanned(channel(1)), scanned(channel(6))]);
+    assert_eq!(list.channel(), channel(1));
+    let next = list.next().expect("there is a second");
+    assert_eq!(next.channel(), channel(6));
+    assert!(next.next().is_none());
 }

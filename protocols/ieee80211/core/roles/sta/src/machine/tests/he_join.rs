@@ -1121,14 +1121,13 @@ fn an_he_request_carries_the_power_of_its_channel() {
             .unwrap(),
             ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([12; 10]).unwrap(),
         };
-        world.station.config.channels = heapless::Vec::from_slice(&[
+        world.station.config.channels = scans([
             scanned(channel(1)),
             ScanChannel {
                 channel: channel(6),
                 he_power: lower,
             },
-        ])
-        .unwrap();
+        ]);
         world
             .station
             .profile
@@ -1277,7 +1276,7 @@ fn the_width_and_the_protection_follow_every_beacon() {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
         let on = active(channel(wide));
-        world.station.config.wide_channels.push(on).unwrap();
+        world.station.config.wide_channels = std::vec![on].leak();
         world.station.profile.as_mut().expect("the profile").phy = ht40;
         join(&mut world, 0, 1, &scanned);
         world.receive(

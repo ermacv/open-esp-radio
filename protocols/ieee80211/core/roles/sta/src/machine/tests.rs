@@ -730,13 +730,13 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             authority,
         );
         arbiter.begins(on);
-        let channels = channels.into_iter().map(scanned).collect();
+        let channels = scans(channels.map(scanned));
         let config = StaConfig {
             address: oer_protocols_ieee80211_wire::address::OwnAddress::new(
                 oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
             ),
             channels,
-            wide_channels: heapless::Vec::new(),
+            wide_channels: &[],
             dwell: Duration::from_millis(10),
             skipped_absences,
             access_point_margin: Decibels::new(6),
@@ -3822,7 +3822,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
             rsn: select_association_rsn(&access_point, world.station.policy().unwrap()).unwrap(),
             access_point,
             erp: observation.erp,
-            channel: world.station.config.channels[0].channel,
+            channel: world.station.config.channels.channel(),
             phy: NegotiatedPhy::NonHt,
             step: JoinStep::Associate(
                 StaAssociationRuntime::new(
@@ -5100,6 +5100,11 @@ fn request<K: Ieee80211Capabilities>(
     widest: Width,
 ) -> StaPhyRequest<K> {
     StaPhyRequest::new(formats, widest).unwrap()
+}
+
+/// The scan of these channels.
+fn scans<C: InstanceChannel, const N: usize>(channels: [ScanChannel<C>; N]) -> ScanChannels<C> {
+    ScanChannels::new(Vec::from(channels).leak()).expect("a scan visits a channel")
 }
 
 /// `channel` of a scan, with the tests' power elements.

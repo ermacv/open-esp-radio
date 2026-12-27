@@ -81,7 +81,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
-use oer_portable_values_bounded::{Index, Member, Set};
+use oer_portable_values_bounded::{Member, Set};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ActiveChannel, FrameRoom, Ieee80211Capabilities, InstanceChannel, InterfaceProtection,
     ManagementTxPlan, RxMetadata, Station as StationRole, StationHe, StationReceive, SupportedEdca,
@@ -528,11 +528,6 @@ impl StaDisconnectReason {
     }
 }
 
-/// The scan list's channels at most.
-const CHANNEL_CAPACITY: usize = 16;
-/// The 40 MHz channels a join may tune at most: a secondary above and one
-/// below for every scanned channel.
-pub const WIDE_CHANNEL_CAPACITY: usize = 2 * CHANNEL_CAPACITY;
 /// The BSSs a scan keeps at most.
 const SCAN_CAPACITY: usize = 16;
 
@@ -575,28 +570,6 @@ pub const STA_FRAME_CAPACITY: usize = {
     longer(longer(eapol, sae), ASSOCIATION_REQUEST_CAPACITY)
 };
 
-/// What the station connects to and how.
-///
-/// A scan list is a contiguous sequence of checked channels. A hole that
-/// could terminate a scan before its later channels is not representable:
-///
-/// ```compile_fail,E0308
-/// use oer_protocols_ieee80211_core_roles_sta::machine::StaConfig;
-/// use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
-/// fn holes<C: InstanceChannel>(config: &mut StaConfig<C>) {
-///     config.channels = [None; 16];
-/// }
-/// ```
-///
-/// A bounded, contiguous list uses the same checked channel values:
-///
-/// ```
-/// use oer_protocols_ieee80211_core_roles_sta::machine::{ScanChannel, StaConfig};
-/// use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
-/// fn one<C: InstanceChannel>(config: &mut StaConfig<C>, channel: ScanChannel<C>) {
-///     config.channels = heapless::Vec::from_slice(&[channel]).unwrap();
-/// }
-/// ```
 /// A channel the scan visits, with the power elements an HE Association
 /// Request carries on it: the Power Capability states the powers of the
 /// current channel (IEEE Std 802.11-2020, 9.4.2.14), so each channel has its
@@ -616,16 +589,83 @@ impl<C: InstanceChannel> Clone for ScanChannel<C> {
 
 impl<C: InstanceChannel> Copy for ScanChannel<C> {}
 
+/// The channels that a scan visits, in their order: one at least. They are lent for good: a
+/// composition has them in a constant, or fills a place of a static's as it starts, for the country
+/// that it read, and lends that.
+///
+/// ```
+/// use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
+/// use oer_protocols_ieee80211_core_roles_sta::machine::{ScanChannel, ScanChannels};
+/// const fn none<C: InstanceChannel>() -> bool {
+///     ScanChannels::<C>::new(&[]).is_none()
+/// }
+/// fn filled<C: InstanceChannel>(
+///     place: &'static mut [Option<ScanChannel<C>>; 1],
+///     channel: ScanChannel<C>,
+/// ) -> Option<ScanChannels<C>> {
+///     ScanChannels::new(core::slice::from_ref(place[0].insert(channel)))
+/// }
+/// ```
+///
+/// A hole that could end a scan before its later channels is not representable:
+///
+/// ```compile_fail,E0308
+/// use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
+/// use oer_protocols_ieee80211_core_roles_sta::machine::{ScanChannel, ScanChannels};
+/// fn holes<C: InstanceChannel>(
+///     list: &'static [Option<ScanChannel<C>>],
+/// ) -> Option<ScanChannels<C>> {
+///     ScanChannels::new(list)
+/// }
+/// ```
+pub struct ScanChannels<C: InstanceChannel> {
+    first: &'static ScanChannel<C>,
+    behind: &'static [ScanChannel<C>],
+}
+
+impl<C: InstanceChannel> Clone for ScanChannels<C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<C: InstanceChannel> Copy for ScanChannels<C> {}
+
+impl<C: InstanceChannel> ScanChannels<C> {
+    /// The channels of `list`; `None` of an empty one.
+    pub const fn new(list: &'static [ScanChannel<C>]) -> Option<Self> {
+        match list.split_first() {
+            Some((first, behind)) => Some(Self { first, behind }),
+            None => None,
+        }
+    }
+
+    /// The first.
+    const fn channel(self) -> C {
+        self.first.channel
+    }
+
+    /// Those behind the first, when there are any.
+    const fn next(self) -> Option<Self> {
+        Self::new(self.behind)
+    }
+
+    fn iter(self) -> impl Iterator<Item = &'static ScanChannel<C>> + Clone {
+        core::iter::once(self.first).chain(self.behind)
+    }
+}
+
+/// What the station connects to and how.
 pub struct StaConfig<C: InstanceChannel> {
     /// The interface's own address.
     pub address: OwnAddress,
     /// The channels the scan visits, in order, each with the power elements
     /// of an HE join on it.
-    pub channels: heapless::Vec<ScanChannel<C>, CHANNEL_CAPACITY>,
+    pub channels: ScanChannels<C>,
     /// The 40 MHz channels an HT40 join may tune: the one whose primary is
     /// the access point's scanned channel and whose secondary its HT
     /// Operation names. Without one, the join stays on the scanned channel.
-    pub wide_channels: heapless::Vec<C, WIDE_CHANNEL_CAPACITY>,
+    pub wide_channels: &'static [C],
     /// How long the scan listens on each channel, from the moment its
     /// receive rules are in place, within the visit's lease.
     pub dwell: Duration,
@@ -1109,24 +1149,10 @@ enum State<T: StaTypes, C: InstanceChannel> {
     Finished(FinalNotice),
 }
 
-/// One of the configuration's channels, which a scan visits.
-struct ScanPlace<C: InstanceChannel> {
-    index: Index<CHANNEL_CAPACITY>,
-    channel: C,
-}
-
-// Written out: a derive would ask `C` itself to be `Copy`.
-impl<C: InstanceChannel> Clone for ScanPlace<C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<C: InstanceChannel> Copy for ScanPlace<C> {}
-
 /// A visit of one scan channel.
 struct Scan<C: InstanceChannel> {
-    visit: ScanPlace<C>,
+    /// The channel, and those that are visited behind it.
+    visit: ScanChannels<C>,
     /// Consecutive cancelled leases.
     skipped: u8,
     step: ScanStep,
@@ -2127,7 +2153,8 @@ enum Rekey {
 
 /// A connected station's background scan: one visit per channel.
 struct Background<C: InstanceChannel> {
-    visit: ScanPlace<C>,
+    /// The channel, and those that are visited behind it.
+    visit: ScanChannels<C>,
     skipped: u8,
     step: BackgroundStep,
 }
@@ -3131,18 +3158,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         self.profile.security.policy()
     }
 
-    /// The configuration's channel at `index`; `None` behind the last.
-    fn place(&self, index: usize) -> Option<ScanPlace<C>> {
-        let index = Index::new(index).ok()?;
-        self.config
-            .channels
-            .get(index.get())
-            .map(|scanned| ScanPlace {
-                index,
-                channel: scanned.channel,
-            })
-    }
-
     /// `channel` as the station may stand on it: its primary alone where it may not at 40 MHz. `None`:
     /// not at all.
     fn tuned(&self, channel: Channel) -> Option<C> {
@@ -3151,11 +3166,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let stands = |other: &C| other.channel().primary() == channel.primary();
         wide.find(|wide| wide.channel() == channel)
             .or_else(|| scanned.into_iter().find(stands))
-    }
-
-    /// The channel that a scan visits behind `visit`.
-    fn after(&self, visit: ScanPlace<C>) -> Option<ScanPlace<C>> {
-        self.place(visit.index.get().saturating_add(1))
     }
 
     /// Report `state`'s step of a connect at `now`.
@@ -3191,7 +3201,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         ConnectStep::ScanListen
                     }
                 },
-                Some(scan.visit.channel.channel()),
+                Some(scan.visit.channel().channel()),
             ),
             State::Join(join) => (
                 match join.step {
@@ -3438,7 +3448,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
             }
             // The visit's listening is over: the next channel.
-            State::Scan(scan) => self.visit(self.after(scan.visit), 0, scan.access_point),
+            State::Scan(scan) => self.visit(scan.visit.next(), 0, scan.access_point),
             State::Leave(leave) if leave.step == LeaveStep::AwaitEnd => {
                 Change::Report(leave.reason)
             }
@@ -3470,7 +3480,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (State::Idle | State::Report(_), Done::Command(StaCommand::Connect)) => {
                 self.epochs.begin();
                 self.scan.clear();
-                self.visit(self.place(0), 0, None)
+                self.visit(Some(self.config.channels), 0, None)
             }
             (State::Connected(connected), Done::Command(StaCommand::Disconnect)) => {
                 leave_connected(
@@ -3494,15 +3504,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     return Change::Keep;
                 }
                 self.scan.clear();
-                if let Some(visit) = self.place(0) {
-                    connected.background = Some(Background {
-                        visit,
-                        skipped: 0,
-                        step: BackgroundStep::NeedAbsence,
-                    });
-                } else {
-                    self.commands.scan_ends(None);
-                }
+                connected.background = Some(Background {
+                    visit: self.config.channels,
+                    skipped: 0,
+                    step: BackgroundStep::NeedAbsence,
+                });
                 Change::Keep
             }
             (State::Connected(connected), done) => self.confirming_step(connected, now, done),
@@ -3784,7 +3790,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let next = if background.skipped > 0 {
             Some(background.visit)
         } else {
-            self.after(background.visit)
+            background.visit.next()
         };
         background.step = match next {
             Some(visit) => {
@@ -3818,7 +3824,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The scan's visit of a channel, or its end behind the last.
     fn visit(
         &mut self,
-        visit: Option<ScanPlace<C>>,
+        visit: Option<ScanChannels<C>>,
         skipped: u8,
         access_point: Option<C>,
     ) -> Change<T, C> {
@@ -3841,8 +3847,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             ssid, phy: request, ..
         } = self.profile;
         let policy = self.policy();
-        let channels = &self.config.channels;
-        let wide = &self.config.wide_channels;
+        let channels = self.config.channels;
+        let wide = self.config.wide_channels;
         // A network's access points: its SSID and a security selection the
         // station's policy admits, on a channel the station scans.
         let network = || {
@@ -4481,7 +4487,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         }
                         // Its end was told before.
                         Gives::Home => {
-                            let next = self.after(scan.visit);
+                            let next = scan.visit.next();
                             let access_point = scan.access_point;
                             return (
                                 self.visit(next, 0, access_point),
@@ -4490,7 +4496,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         }
                     },
                     ScanStep::NeedLease => {
-                        let channel = scan.visit.channel;
+                        let channel = scan.visit.channel();
                         match self.lease.visit(arbiter, now, (channel, self.config.dwell)) {
                             Asked::Granted(access_point) => {
                                 scan.access_point = access_point;
@@ -4517,7 +4523,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         owed
                     }
                     ScanStep::NeedProbe { until } => {
-                        let probe = scan.visit.channel.active().map(|channel| {
+                        let probe = scan.visit.channel().active().map(|channel| {
                             self.encode_probe(
                                 Asks::Everybody(channel),
                                 None,
@@ -5462,12 +5468,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let step = background.step;
             background.step = match step {
                 // The network's own channel: no absence.
-                BackgroundStep::NeedAbsence if background.visit.channel == home => {
+                BackgroundStep::NeedAbsence if background.visit.channel() == home => {
                     owed = self.configure(bss_rules(bssid, Rules::<C::Caps>::WIDENED, protection));
                     behind(&owed, step, BackgroundStep::AwaitWidened)
                 }
                 BackgroundStep::NeedAbsence => {
-                    let listens = (background.visit.channel, self.config.dwell);
+                    let listens = (background.visit.channel(), self.config.dwell);
                     background.step = match self.absence.ask(arbiter, now, listens, self.lease) {
                         Asked::Granted(()) => BackgroundStep::NeedSleep,
                         Asked::Refused(NotThere) => BackgroundStep::AwaitLinkEnd,
@@ -5491,7 +5497,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let until = back.unwrap_or_else(|| now.saturating_add(self.config.dwell));
                     match self.probe(
                         &mut connected.transmission,
-                        (background.visit.channel, link),
+                        (background.visit.channel(), link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -5515,7 +5521,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 {
                     match self.probe(
                         &mut connected.transmission,
-                        (background.visit.channel, link),
+                        (background.visit.channel(), link),
                         until,
                     )? {
                         Probed::Goes(probe) => {
@@ -6077,7 +6083,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// of the 40 MHz ones that its request lets it join, which are its country's as its composition
     /// made them.
     fn operates(&self, channel: Channel) -> SupportedOperatingClasses {
-        let wide = self.profile.phy.wide(&self.config.wide_channels);
+        let wide = self.profile.phy.wide(self.config.wide_channels);
         let wide = wide.iter().map(|wide| wide.channel());
         let scanned = self.config.channels.iter();
         let scanned = scanned.map(|scanned| scanned.channel.channel());
@@ -6108,8 +6114,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let operates = self.operates(on);
         // Of a station that has a network, as its association said: that does not change while it lasts
         // (IEEE Std 802.11-2024, 11.15.4.2).
-        let mode =
-            link.unwrap_or_else(|| self.profile.phy.unassociated(&self.config.wide_channels));
+        let mode = link.unwrap_or_else(|| self.profile.phy.unassociated(self.config.wide_channels));
         let ht_capability = mode.ht_capability(self.config.association);
         let (to, order) = match asks {
             Asks::Everybody(channel) => {
