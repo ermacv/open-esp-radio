@@ -1,5 +1,6 @@
 //! The publication of an interface's receive address.
 
+use crate::MacAddress;
 use oer_portable_values_bounded::{Index, bits::U32};
 
 use crate::mac::tests::{same, stored};
@@ -18,7 +19,12 @@ fn an_address_goes_low_then_high_from_zero_and_is_matched_last() {
         (Interface::Context3, Index::constant::<3>()),
     ] {
         same(
-            |mac| mac.publish_address(interface, [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]),
+            |mac| {
+                mac.publish_address(
+                    interface,
+                    MacAddress::new([0x02, 0x11, 0x22, 0x33, 0x44, 0x55]),
+                )
+            },
             |mac| {
                 let block = &mut mac.interface_address;
                 // Neither word is read, and nothing of it is kept.
@@ -48,7 +54,10 @@ fn an_address_goes_low_then_high_from_zero_and_is_matched_last() {
 fn an_address_leaves_nothing_of_what_the_words_held() {
     assert_eq!(
         stored(u32::MAX, |mac| {
-            mac.publish_address(Interface::Station, [0x02, 0x11, 0x22, 0x33, 0x44, 0x55]);
+            mac.publish_address(
+                Interface::Station,
+                MacAddress::new([0x02, 0x11, 0x22, 0x33, 0x44, 0x55]),
+            );
         }),
         [0x3322_1102, 0x0000_5544, 0x0001_5544]
     );

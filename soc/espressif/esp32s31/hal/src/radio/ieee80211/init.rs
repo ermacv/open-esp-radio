@@ -12,7 +12,7 @@ mod cold;
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, ResetMac, StartingMac};
 use crate::radio::ieee80211::registers::{MacPlacement, WifiRxDmaRegisters};
 use crate::types::{MacInterface, PhyLowRate, SlowClockPeriod};
-use oer_ip_espressif_wifi_mac_block::{ColdStart, DelaySlot};
+use oer_ip_espressif_wifi_mac_block::{ColdStart, DelaySlot, MacAddress};
 
 pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};
 
@@ -28,8 +28,8 @@ pub trait MacDelayEntropy {
 /// Inputs for the role-neutral Wi-Fi MAC cold transition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacColdStartConfig {
-    pub station_address: [u8; 6],
-    pub access_point_address: [u8; 6],
+    pub station_address: MacAddress,
+    pub access_point_address: MacAddress,
     /// The slow clock's period, by its rate as this start measured it.
     pub slow_clock: SlowClockPeriod,
 }

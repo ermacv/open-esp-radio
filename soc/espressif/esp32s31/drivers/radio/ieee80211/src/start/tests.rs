@@ -1,6 +1,7 @@
 use core::cell::Cell;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_ip_espressif_wifi_mac_block::MacAddress;
 
 use oer_portable_machine_model::{Answers, JournalLog, Read, Unmarked, Write};
 use oer_portable_time_contracts_clock::Clock;
@@ -80,8 +81,8 @@ fn preparing(
             access, mut walker, ..
         } = parts;
         let config = MacColdStartConfig {
-            station_address: [2, 0, 0, 0, 0, 1],
-            access_point_address: [2, 0, 0, 0, 0, 2],
+            station_address: MacAddress::new([2, 0, 0, 0, 0, 1]),
+            access_point_address: MacAddress::new([2, 0, 0, 0, 0, 2]),
             slow_clock: SLOW_CLOCK,
         };
         let mut sources = Sources;

@@ -8,6 +8,7 @@ use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::Waker;
+use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregatePpdu, PortRates, Protection, SingleAt, SinglePpdu,
 };
@@ -538,8 +539,8 @@ where
         let cold = Cold {
             platform: Sources,
             mac: MacColdStartConfig {
-                station_address: [2, 0, 0, 0, 0, 1],
-                access_point_address: [2, 0, 0, 0, 0, 2],
+                station_address: MacAddress::new([2, 0, 0, 0, 0, 1]),
+                access_point_address: MacAddress::new([2, 0, 0, 0, 0, 2]),
                 slow_clock: SLOW_CLOCK,
             },
             ready_within: READY_WITHIN,

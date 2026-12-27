@@ -22,8 +22,8 @@
 //! station the ordinary bank whole, since the access point has a bank of its own.
 
 use oer_ip_espressif_wifi_mac_block::{
-    MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher, MacRxAgreementIndex,
-    MacRxAgreementWindow,
+    MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher,
+    MacRxAgreementIndex, MacRxAgreementWindow,
     registers::{
         dictionaries::{SppAmsdu, TriggerBasedTid},
         entry_peer_control,
@@ -310,7 +310,7 @@ impl LinkWrites {
         peer: IndividualAddress,
         key: &Ccmp128Key,
     ) {
-        let peer = peer.get().octets();
+        let peer = MacAddress::new(peer.get().octets());
         self.install(mac, (role, at), MacCcmpKeyIdentity::Pairwise { peer }, key);
     }
 
@@ -342,7 +342,7 @@ impl LinkWrites {
             | (VifRole::AccessPoint, _) => Eui48::BROADCAST,
         };
         let identity = MacCcmpKeyIdentity::Group {
-            address: address.octets(),
+            address: MacAddress::new(address.octets()),
             key_id,
         };
         self.install(mac, (role, at), identity, key);
@@ -406,7 +406,7 @@ impl LinkWrites {
         self.protect(mac, role, protection);
         if role == VifRole::Station {
             // The access point's address is written with its policy.
-            mac.program_interface_address(MacInterface::Station, address.octets());
+            mac.program_interface_address(MacInterface::Station, MacAddress::new(address.octets()));
         }
         self.receive(mac, role, address, rule);
     }
@@ -434,15 +434,15 @@ impl LinkWrites {
     ) {
         let (bssid, filter) = match rule {
             Receives::Station(StationReceive::OtherBssManagement) => {
-                mac.configure_station_scan_policy(Eui48::BROADCAST.octets());
+                mac.configure_station_scan_policy(MacBssid::new(Eui48::BROADCAST.octets()));
                 (None, ReceiveRule::OtherBssManagement.set())
             }
             Receives::Station(StationReceive::Bss { bssid, filter }) => {
                 let (bssid, filter) = (bssid.get(), filter.get());
                 if filter.contains(ReceiveRule::OtherBssManagement) {
-                    mac.configure_station_scan_policy(bssid.octets());
+                    mac.configure_station_scan_policy(MacBssid::new(bssid.octets()));
                 } else {
-                    mac.configure_station_receive_policy(bssid.octets());
+                    mac.configure_station_receive_policy(MacBssid::new(bssid.octets()));
                 }
                 (Some(bssid), filter)
             }
@@ -450,7 +450,7 @@ impl LinkWrites {
                 // This policy passes the Probe Requests to everybody too.
                 //
                 // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
-                mac.configure_access_point_receive_policy(address.octets());
+                mac.configure_access_point_receive_policy(MacAddress::new(address.octets()));
                 (Some(address), access_point.filter.get())
             }
         };
@@ -514,7 +514,7 @@ pub fn add_agreement<K: Ieee80211Capabilities, M: MacPlacement>(
     agreement: &SupportedBlockAck<K>,
 ) {
     let (peer, tid, start, _) = agreement.get();
-    let peer = peer.get().octets();
+    let peer = MacAddress::new(peer.get().octets());
     let counted = counted(tid);
     let tid = U32::field::<0>(u32::from(tid.get()));
     let start = U32::field::<0>(u32::from(start.get()));

@@ -68,7 +68,9 @@ pub use transmit_statistics::TransmitStatistics;
 pub use trigger::{MacHeTbStatistics, MacHeTbTxDiagnostics, MacHeTid};
 pub use trigger_queue::{MacHeMpduLength, MacHeTbProgram, MacHeTbProgramError, MacHeTbTidLimit};
 pub use txrx_init::DelaySlot;
-pub use values::{MacHeBssColor, MacKeyEntryIndex, MacTxPtiCount, MacTxQueueIndex};
+pub use values::{
+    MacAddress, MacBssid, MacHeBssColor, MacKeyEntryIndex, MacTxPtiCount, MacTxQueueIndex,
+};
 
 macro_rules! divisions {
     ($($name:ident: $division:ident,)*) => {

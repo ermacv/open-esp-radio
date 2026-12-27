@@ -2,6 +2,7 @@
 
 extern crate std;
 
+use oer_ip_espressif_wifi_mac_block::MacAddress;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_values_address_space::Offset;
 use static_assertions::assert_not_impl_any;
@@ -65,8 +66,8 @@ fn prepared(fill: u32) -> (Came, std::vec::Vec<(Offset, u32)>) {
                 access, mut walker, ..
             } = parts;
             let config = MacColdStartConfig {
-                station_address: [2, 0, 0, 0, 0, 1],
-                access_point_address: [2, 0, 0, 0, 0, 2],
+                station_address: MacAddress::new([2, 0, 0, 0, 0, 1]),
+                access_point_address: MacAddress::new([2, 0, 0, 0, 0, 2]),
                 slow_clock: SlowClockPeriod::of(oer_portable_values_counter::Hertz::constant::<
                     150_380,
                 >())

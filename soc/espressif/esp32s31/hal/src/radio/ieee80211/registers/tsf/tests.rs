@@ -1,13 +1,37 @@
 //! The TSF transactions over host memory.
 
+use oer_portable_time_values::DomainDuration;
 use oer_soc_espressif_esp32s31_pac::modem_pwr::{
     snapshot_high, snapshot_low, soc_wakeup_clear, sta_light_sleep_wake_ahead, sta_tbtt_interval,
     sta_tsf_control::{self, StaTsfMode},
     target, tsf_load_control, value_high, value_low, wakeup_signal_clear,
 };
 
-use super::StaTbttSchedule;
+use super::{
+    AccessPointTsfInstant, StaTbttInterval, StaTbttLead, StaTbttLeads, StaTbttSchedule,
+    StationTsfInstant,
+};
 use crate::radio::ieee80211::registers::HostWords;
+
+fn interval(time_units: u16) -> StaTbttInterval {
+    StaTbttInterval::of_time_units(time_units.try_into().unwrap())
+}
+
+fn leads(event: u64, wake: u64) -> StaTbttLeads {
+    let lead = |micros| StaTbttLead::new(DomainDuration::from_micros(micros)).unwrap();
+    StaTbttLeads {
+        event: lead(event),
+        wake: lead(wake),
+    }
+}
+
+/// A lead longer than its sixteen bits is none, and is not cut.
+#[test]
+fn a_lead_is_no_longer_than_its_word() {
+    let lead = |micros| StaTbttLead::new(DomainDuration::from_micros(micros));
+    assert!(lead(0xffff).is_some());
+    assert_eq!(lead(0x1_0000), None);
+}
 
 /// The (part, offset) of each changed word.
 fn changed(before: &HostWords, after: &HostWords) -> std::vec::Vec<(&'static str, usize)> {
@@ -25,7 +49,7 @@ fn a_station_tsf_is_loaded_low_word_high_word_then_strobe() {
     words
         .owners()
         .registers
-        .set_station_tsf(0x1122_3344_5566_7788);
+        .set_station_tsf(StationTsfInstant::from_micros(0x1122_3344_5566_7788));
     let changes = before.changes(&words);
     assert_eq!(
         changed(&before, &words),
@@ -66,8 +90,14 @@ fn snapshots_select_read_and_release_without_leaving_a_change() {
             owners.registers.access_point_tsf(),
         )
     };
-    assert_eq!(station, 0x0000_0123_0bad_cafe);
-    assert_eq!(access_point, 0x0000_0123_0bad_cafe);
+    assert_eq!(
+        station,
+        StationTsfInstant::from_micros(0x0000_0123_0bad_cafe)
+    );
+    assert_eq!(
+        access_point,
+        AccessPointTsfInstant::from_micros(0x0000_0123_0bad_cafe)
+    );
     assert_eq!(before.changes(&words), []);
 }
 
@@ -135,10 +165,9 @@ fn a_tbtt_schedule_programs_every_word_of_hal_set_sta_tbtt() {
         .owners()
         .registers
         .start_station_tbtt(StaTbttSchedule {
-            first_tbtt_tsf: 0x0000_000f_ffff_fc00 | 0x3ff,
-            interval_tu: 100,
-            ahead_micros: 0x1234,
-            wake_ahead_micros: 0x0567,
+            first: StationTsfInstant::from_micros(0x0000_000f_ffff_fc00 | 0x3ff),
+            interval: interval(100),
+            leads: leads(0x1234, 0x0567),
         });
     assert_eq!(
         changed(&before, &words),
@@ -218,8 +247,10 @@ fn the_tbtt_leads_and_interval_replace_their_fields() {
     let mut words = HostWords::filled(u32::MAX);
     {
         let mut owners = words.owners();
-        owners.registers.set_station_tbtt_ahead(0x0102, 0x0304);
-        owners.registers.set_station_tbtt_interval(0x1000);
+        owners
+            .registers
+            .set_station_tbtt_leads(leads(0x0102, 0x0304));
+        owners.registers.set_station_tbtt_interval(interval(0x1000));
     }
     let owners = words.owners();
     let rtc = &owners.registers.power.rtc_timer_update;
@@ -248,10 +279,9 @@ fn the_tbtt_target_takes_tsf_bits_35_to_10() {
         .owners()
         .registers
         .start_station_tbtt(StaTbttSchedule {
-            first_tbtt_tsf: tsf,
-            interval_tu: 100,
-            ahead_micros: 0,
-            wake_ahead_micros: 0,
+            first: StationTsfInstant::from_micros(tsf),
+            interval: interval(100),
+            leads: leads(0, 0),
         });
     let owners = words.owners();
     let target = owners.registers.power.sta_tbtt_target.read_target();
