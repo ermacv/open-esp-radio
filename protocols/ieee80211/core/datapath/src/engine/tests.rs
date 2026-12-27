@@ -85,6 +85,7 @@ mod search_rx;
 mod search_seals;
 mod search_sleep;
 mod search_window;
+mod silence;
 mod sleep;
 mod sleeper;
 mod stray;

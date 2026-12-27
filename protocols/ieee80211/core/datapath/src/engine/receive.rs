@@ -92,9 +92,10 @@ use crate::lent::{LentData, Msdus, Span};
 use crate::names::PeerOf;
 use crate::plane::AsksAgain;
 use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_wire::channel::Channel;
 
 mod pressure;
-use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
+use oer_protocols_ieee80211_contracts_lower_mac::{Ieee80211Capabilities, PortRates};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Age, Arrival, Carried, RxArrival, RxDisposition, RxLane, RxOffer, RxReplyOwed, Stay,
 };
@@ -392,6 +393,8 @@ pub struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C, const PEERS: usize> {
     network: &'s mut N,
     told: &'s mut C,
     now: Instant,
+    /// The channel that the port stands on.
+    on: Channel,
     after: After,
 }
 
@@ -399,7 +402,7 @@ pub struct Section<'s, 'p, 'id, P: ReceivePort<'id>, N, C, const PEERS: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum After {
     Nothing,
-    /// A client that slept listens again and what waited for it goes, or a peer is owed a frame of
+    /// A client that slept listens again and what waited for it goes, a station's silence is over, or a peer is owed a frame of
     /// the engine's own.
     Intake,
 }
@@ -408,7 +411,12 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
     Section<'s, 'p, 'id, P, N, C, PEERS>
 {
     /// Open a round over `port` at `now`.
-    fn open(port: &'p mut P, network: &'s mut N, told: &'s mut C, now: Instant) -> Self
+    fn open(
+        port: &'p mut P,
+        network: &'s mut N,
+        told: &'s mut C,
+        (now, on): (Instant, Channel),
+    ) -> Self
     where
         N: Receives<P::Lent, PEERS>,
     {
@@ -417,6 +425,7 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
             network,
             told,
             now,
+            on,
             after: After::Nothing,
         }
     }
@@ -610,7 +619,10 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     {
         network.round_begins();
-        let mut section = Section::open(port, network, told, now);
+        let mut section = {
+            let on = port.channel();
+            Section::open(port, network, told, (now, on))
+        };
         self.delivery.pressure.reclaimed(section.round.reclaimed());
         // A client's first data goes in its turn once its link carries.
         while let Some(unit) = self.delivery.pressure.first_data(
@@ -735,7 +747,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         } = links;
         let now = section.now;
         let view = section.round.unit(&handle);
-        match senders.heard(&view, now) {
+        match senders.heard(&view, section.on, now) {
             Some(Hears::Goes) => section.after = After::Intake,
             Some(Hears::Stranger(address)) => section.told.stranger(address),
             None => {}
@@ -935,13 +947,16 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         told: &mut C,
         now: Instant,
     ) where
-        P: DataPlanePort<'id, Caps = K, Held = H>,
+        P: DataPlanePort<'id, Caps = K, Held = H> + PortRates<'id>,
         N: Receives<P::Lent, PEERS>,
         C: Told<'id, P::Lent, P::Meta, PEERS>,
         I: InterfaceRole,
         K: Ieee80211Capabilities,
     {
-        let mut section = Section::<_, _, _, PEERS>::open(port, network, told, now);
+        let mut section = {
+            let on = port.channel();
+            Section::<_, _, _, PEERS>::open(port, network, told, (now, on))
+        };
         self.delivery.pressure.reclaimed(section.round.reclaimed());
         self.ready(&mut section, links, others);
         let _: PortRest = section.round.close();

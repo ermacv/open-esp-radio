@@ -111,6 +111,7 @@ fn a_link_stands_as_the_port_goes_there_and_back() {
         world.run(at(61));
         assert!(world.station.is_connected());
         assert_eq!(world.port.on, channel(6));
+        world.receive(at(65), &beacon());
         world
             .command(at(70), 3, StaCommand::BackgroundScan)
             .unwrap();

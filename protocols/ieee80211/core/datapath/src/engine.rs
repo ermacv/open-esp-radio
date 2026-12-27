@@ -447,17 +447,44 @@ pub enum Carrying {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Carriage {
     Carrying,
-    Held { since: Instant, eapol: HeldEapol },
+    Held { since: Instant, waits: HeldFor },
 }
 
-/// The message of a handshake behind which the data of a held link comes at once.
+/// What a held link waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum HeldEapol {
-    None,
-    /// The peer's: the last EAPOL of it came for its controller then.
+enum HeldFor {
+    /// Its controller's word.
+    Word,
+    /// The same, behind a message of a handshake after which the peer's data comes at once: the last
+    /// EAPOL of it came for its controller then.
     Came(Instant),
-    /// Ours, the station's Message 4. The access point sends under the key once it verified it (IEEE Std
-    /// 802.11-2024, 12.7.6.5), so a frame that the key verifies says that it has it.
+    /// That the peer has our message, the station's Message 4. The access point sends under the key once
+    /// it verified it (IEEE Std 802.11-2024, 12.7.6.5), so a frame that the key verifies says that it has
+    /// it.
+    Went,
+    /// The end of a silence around a move of the network: nothing of the station's goes on the BSS's
+    /// channel, its data as little as its controller's frames and the engine's own. What comes is taken
+    /// as it was before. Behind it the link is as it says.
+    Silence(Silence, Behind),
+}
+
+/// Until when a station is silent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Silence {
+    /// The controller's word, or the port's move for good.
+    Rests,
+    /// The port moved for good, and nobody heard the access point there: a frame of it from the new
+    /// channel, or the controller's word.
+    Unheard,
+}
+
+/// What a link is behind a silence.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Behind {
+    Carries,
+    /// Held for the controller's word.
+    Held,
+    /// Held as [`HeldFor::Went`].
     Went,
 }
 
@@ -469,11 +496,27 @@ impl Carriage {
         }
     }
 
+    /// Whether what the peer sends is taken, as [`Self::Carrying`] says of our own data too.
     const fn is(self) -> Carrying {
         match self {
-            Self::Carrying => Carrying::Carrying,
+            Self::Carrying
+            | Self::Held {
+                waits: HeldFor::Silence(_, Behind::Carries),
+                ..
+            } => Carrying::Carrying,
             Self::Held { .. } => Carrying::Held,
         }
+    }
+
+    /// Whether nothing of the interface may go on its channel.
+    const fn is_silent(self) -> bool {
+        matches!(
+            self,
+            Self::Held {
+                waits: HeldFor::Silence(..),
+                ..
+            }
+        )
     }
 
     /// Hold it from `now` on, or as long as it is held already. No answer to our message opens it any
@@ -481,40 +524,89 @@ impl Carriage {
     const fn hold(&mut self, now: Instant) {
         match self {
             Self::Carrying => *self = Self::held(now),
-            Self::Held {
-                eapol: eapol @ HeldEapol::Went,
-                ..
-            } => *eapol = HeldEapol::None,
-            Self::Held {
-                eapol: HeldEapol::None | HeldEapol::Came(_),
-                ..
-            } => {}
+            Self::Held { waits, .. } => match waits {
+                HeldFor::Went => *waits = HeldFor::Word,
+                HeldFor::Silence(_, behind) => *behind = Behind::Held,
+                HeldFor::Word | HeldFor::Came(_) => {}
+            },
         }
     }
 
     /// Our message goes behind which the link's data does.
     const fn message_goes(&mut self) {
-        if let Self::Held { eapol, .. } = self {
-            *eapol = HeldEapol::Went;
+        if let Self::Held { waits, .. } = self {
+            match waits {
+                HeldFor::Silence(_, behind) => *behind = Behind::Went,
+                HeldFor::Word | HeldFor::Came(_) | HeldFor::Went => *waits = HeldFor::Went,
+            }
         }
     }
 
     const fn held(since: Instant) -> Self {
         Self::Held {
             since,
-            eapol: HeldEapol::None,
+            waits: HeldFor::Word,
         }
     }
 
     /// EAPOL of the peer came at `now`.
     const fn eapol_came(&mut self, now: Instant) {
         if let Self::Held {
-            eapol: eapol @ (HeldEapol::None | HeldEapol::Came(_)),
+            waits: waits @ (HeldFor::Word | HeldFor::Came(_)),
             ..
         } = self
         {
-            *eapol = HeldEapol::Came(now);
+            *waits = HeldFor::Came(now);
         }
+    }
+
+    /// The interface is silent from `now` on, until `silence` ends.
+    const fn is_silenced(&mut self, silence: Silence, now: Instant) {
+        let (since, behind) = match *self {
+            Self::Carrying => (now, Behind::Carries),
+            Self::Held { since, waits } => (
+                since,
+                match waits {
+                    HeldFor::Word | HeldFor::Came(_) => Behind::Held,
+                    HeldFor::Went => Behind::Went,
+                    HeldFor::Silence(_, behind) => behind,
+                },
+            ),
+        };
+        *self = Self::Held {
+            since,
+            waits: HeldFor::Silence(silence, behind),
+        };
+    }
+
+    /// What a silence of the kind `of` waited for came: whether there was one.
+    const fn is_over(&mut self, of: Silence) -> bool {
+        let (since, behind) = match (*self, of) {
+            (
+                Self::Held {
+                    since,
+                    waits: HeldFor::Silence(Silence::Rests, behind),
+                },
+                Silence::Rests,
+            )
+            | (
+                Self::Held {
+                    since,
+                    waits: HeldFor::Silence(Silence::Unheard, behind),
+                },
+                Silence::Unheard,
+            ) => (since, behind),
+            (Self::Carrying | Self::Held { .. }, _) => return false,
+        };
+        *self = match behind {
+            Behind::Carries => Self::Carrying,
+            Behind::Held => Self::held(since),
+            Behind::Went => Self::Held {
+                since,
+                waits: HeldFor::Went,
+            },
+        };
+        true
     }
 }
 
@@ -3666,10 +3758,11 @@ impl<Pace> Kept<Pace> {
                 matches!(
                     self.carriage,
                     Carriage::Held {
-                        eapol: HeldEapol::Went,
+                        waits: HeldFor::Went,
                         ..
                     }
                 ),
+                self.carriage.is_silent(),
             ),
             self.hold,
             // A filter that accepted nothing is as any other.
@@ -3695,7 +3788,30 @@ impl<Pace> Linked<Kept<Pace>> {
         }
     }
 
-    /// The link's data goes from `now` on.
+    /// The station is home at `now`: its link's data goes, or does behind a silence.
+    fn is_home(&mut self, now: Instant) {
+        if let Carriage::Held {
+            waits: HeldFor::Silence(_, behind),
+            ..
+        } = &mut self.kept.carriage
+        {
+            *behind = Behind::Carries;
+        } else {
+            self.carries(now);
+        }
+    }
+
+    /// What a silence of the kind `of` waited for came: whether there was one, behind which what the link
+    /// has goes from `now` on.
+    fn is_over(&mut self, of: Silence, now: Instant) -> bool {
+        let ends = self.kept.carriage.is_over(of);
+        if ends {
+            self.goes_from(now);
+        }
+        ends
+    }
+
+    /// The link's data goes from `now` on, whatever it was held for.
     fn carries(&mut self, now: Instant) {
         if self.kept.carriage != Carriage::Carrying {
             self.kept.carriage = Carriage::Carrying;

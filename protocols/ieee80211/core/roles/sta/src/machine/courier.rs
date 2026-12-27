@@ -64,7 +64,8 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     agreement: Permit<Ticket<kind::Agreement, T>, ()>,
     link: Permit<(Ticket<kind::Link, T>, EmptyLinkRoom<K>), ()>,
     unlink: Permit<Ticket<kind::Unlink, T>, ()>,
-    release: Permit<Ticket<kind::Release, T>, ()>,
+    release: Permit<Ticket<kind::Release, T>, LetGo>,
+    rest: Permit<Ticket<kind::Rest, T>, ()>,
     /// Of which connection's the rule is: an end of an earlier one's completes no step of the
     /// present one.
     receive: Permit<Ticket<kind::Receive, T>, LinkEpoch>,
@@ -100,6 +101,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             link: Permit::Home((tickets.link, link)),
             unlink: Permit::Home(tickets.unlink),
             release: Permit::Home(tickets.release),
+            rest: Permit::Home(tickets.rest),
             receive: Permit::Home(tickets.receive),
             he: Permit::Home(tickets.he),
             is: Permit::Home(tickets.is),
@@ -232,8 +234,14 @@ impl<T: StaTypes, K> Courier<T, K> {
 
     /// Let the link's data go.
     pub(super) fn release(&mut self, when: LetGo) -> Option<Command<T, K>> {
-        let ticket = self.permits_mut()?.release.take(())?;
+        let ticket = self.permits_mut()?.release.take(when)?;
         Some(StationCommand::Release(ticket, when))
+    }
+
+    /// Say nothing until the release from it.
+    pub(super) fn rest(&mut self) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.rest.take(())?;
+        Some(StationCommand::Rest(ticket))
     }
 
     /// Set the interface's receive rule for the connection `epoch`.
@@ -282,9 +290,11 @@ impl<T: StaTypes, K> Courier<T, K> {
                 has.link.back((ticket, room)).map(|()| Ended::Told)
             }
             StationEnd::Unlinked(ticket) => has.unlink.back(ticket).map(|()| Ended::Unlinked),
-            StationEnd::Released(ticket, done) => {
-                has.release.back(ticket).map(|()| Ended::Released(done))
-            }
+            StationEnd::Released(ticket, done) => has.release.back(ticket).map(|when| match when {
+                LetGo::Now | LetGo::AsShown => Ended::Released(done),
+                LetGo::FromRest => Ended::Told,
+            }),
+            StationEnd::Rested(ticket, _) => has.rest.back(ticket).map(|()| Ended::Told),
             StationEnd::Receives(ticket, _) => has.receive.back(ticket).map(Ended::Receives),
             StationEnd::He(ticket, _) => has.he.back(ticket).map(|()| Ended::Told),
             StationEnd::Is(ticket, end) => has.is.back(ticket).map(|is| Ended::Is(is, end)),
@@ -303,6 +313,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 link: Permit::Home(_),
                 unlink: Permit::Home(_),
                 release: Permit::Home(_),
+                rest: Permit::Home(_),
                 receive: Permit::Home(_),
                 he: Permit::Home(_),
                 is: Permit::Home(_),
@@ -324,6 +335,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 link: Permit::Home((link, room)),
                 unlink: Permit::Home(unlink),
                 release: Permit::Home(release),
+                rest: Permit::Home(rest),
                 receive: Permit::Home(receive),
                 he: Permit::Home(he),
                 is: Permit::Home(is),
@@ -338,6 +350,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                     link,
                     unlink,
                     release,
+                    rest,
                     receive,
                     he,
                     is,

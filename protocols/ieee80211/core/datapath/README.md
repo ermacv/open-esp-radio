@@ -218,7 +218,7 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
 
 | | On its channel | The station is away | From the access point's switch on, until the radio moved |
 |---|---|---|---|
-| a station's data, and what the engine writes for it | goes | rests | |
+| a station's data, and what the engine writes for it | goes, but in a silence | rests | |
 | a controller's frame `FrameGoes::Home` | goes | waits, until its time | waits, until its time |
 | one `FrameGoes::On` a channel | goes, where that is the channel | goes, where the station is there; else it waits, until its time | goes, where that is the channel |
 | the BSS's beacons, Probe Responses, its group, its clients' data and replies | go | rest | rest |
@@ -231,6 +231,12 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
 - **A frame for another channel names it**, and goes while the radio stands there, whoever it came for. So a
   probe can be laid before the move that it is for, and one that is late goes on no other channel. The
   engine asks the port where it stands. A narrower channel is on a wider one of the same primary.
+- **A station is silent around a move of its network** (`HeldFor::Silence`): from its controller's `Rest`, and from the
+  port's move for good by itself. That is a held link's state, which keeps what the link is behind it: carrying, held, or
+  waiting for a frame under its key. Nothing goes on the BSS's channel, whoever wrote it, and what comes is taken. A
+  `Rest` ends with its release, with the move, whose silence takes its place, or with the link. The silence behind a
+  move ends with any frame of the access point's that came on the new channel, or with the link. What waits in either
+  ends by its own time.
 - **A stay has a name** (`Stay`), which is the engine's alone: what it wrote for one stay is over behind it.
 - **A BSS leaves its channel by its own word alone.** `Leaves::Bss` takes the `Announced` that its last
   switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are
@@ -895,7 +901,8 @@ from then on it has one end, which brings the ticket back.
 | `Ask` | the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the TID's next number | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
 | `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
-| `Release` | the link's data goes: now, or as the access point shows that it has our Message 4 (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
+| `Rest` | nothing of the station's goes on its channel: the link's data, the controller's frames, what the engine writes | at once |
+| `Release` | the link's data goes: now, or as the access point shows that it has our Message 4; or a `Rest` is over, and nothing else (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
 | `Unlink` | ends the link | once none of its keys is installed or being written |
 | `Receive` | sets the interface's receive rule, and what is done with its protected frames | at once |
 | `He` | sets the interface's HE state | at once |
