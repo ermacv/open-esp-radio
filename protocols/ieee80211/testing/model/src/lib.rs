@@ -192,6 +192,8 @@ pub const MODEL_TX_BUFFERS: usize = 32;
 pub const MODEL_TX_BYTES: usize = MODEL_MAX_MPDU;
 /// The descriptors of the model's ring.
 pub const MODEL_RING: usize = RING_UNITS as usize;
+/// The joined units that the model has a place for at once.
+pub const MODEL_JOINED: usize = 2;
 /// The same, as the contract counts them.
 const RING_UNITS: u8 = 16;
 /// The station's group key slots.
@@ -960,6 +962,10 @@ pub enum Fault {
     DroppedKeepsPlace,
     /// A round frees the place of a unit whose owner was dropped.
     DroppedFreesPlace,
+    /// A joined unit is staged with each of its few places taken.
+    JoinedPastItsPlaces,
+    /// What is behind a joined unit that has no place goes before it.
+    JoinedIsPassed,
     /// A buffer that is lent is not waited for at the memory's return.
     LentForgotten,
     /// A block that is lent is not.
@@ -3192,9 +3198,18 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
             {
                 break;
             }
-            let next = match self.has(Fault::RingBackwards) {
-                true => self.ring.pop_back(),
-                false => self.ring.pop_front(),
+            let joined = self.places.iter();
+            let joined = joined.filter(|place| place.holds() && place.lies == Lies::Joined);
+            let full = joined.count() >= MODEL_JOINED && !self.has(Fault::JoinedPastItsPlaces);
+            let waits = |landed: &Landed| full && landed.lies == Lies::Joined;
+            let next = match (self.has(Fault::RingBackwards), self.ring.front()) {
+                (true, _) => self.ring.pop_back(),
+                (false, Some(front)) if waits(front) => match self.has(Fault::JoinedIsPassed) {
+                    true => self.ring.remove(1),
+                    // Neither it nor what is behind it.
+                    false => None,
+                },
+                (false, _) => self.ring.pop_front(),
             };
             let Some(landed) = next else {
                 break;
