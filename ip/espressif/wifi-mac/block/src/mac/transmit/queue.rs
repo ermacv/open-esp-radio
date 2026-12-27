@@ -196,14 +196,6 @@ pub(super) fn acknowledge_timeout<P: Placement>(
 }
 
 #[inline(always)]
-pub(super) fn queue_enabled<P: Placement>(
-    registers: &TxQueueControl<P>,
-    queue: MacTxQueueIndex,
-) -> bool {
-    registers.read_control_n(queue.bank()).enable()
-}
-
-#[inline(always)]
 pub(super) fn queue_valid<P: Placement>(
     registers: &TxQueueControl<P>,
     queue: MacTxQueueIndex,

@@ -8,7 +8,7 @@
 //! both have one arena. The MAC only reads a
 //! transmit buffer (HW_WIFIMAC_TX_BUFFER_UNCHANGED_20261223) and its descriptor
 //! (HW_WIFIMAC_TX_DESCRIPTOR_CONTROL_KEPT_20261221,
-//! HW_WIFIMAC_TX_DETACH_RELEASES_20261218); which frames it reads, and that no borrow
+//! HW_WIFIMAC_TX_COMPLETION_RELEASES_20261227); which frames it reads, and that no borrow
 //! of them is held then, is the order of the device that owns the installation.
 //!
 //! A buffer's octets, whichever way its frame goes: the transmit entry in the last two words of the

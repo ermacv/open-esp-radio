@@ -727,51 +727,6 @@ fn a_queue_with_its_enable_alone_is_on_the_air() {
     );
 }
 
-/// Both bits cleared by one change, a fence, then a read for each bit; the
-/// second is asked only where the first is clear, as it is here.
-#[test]
-fn a_detach_clears_its_queue_and_reads_it_after_a_fence() {
-    for queue in MacTxQueueIndex::ALL {
-        same(
-            |mac| {
-                assert_eq!(mac.detach_completed_mac_tx::<Memory>(queue), Ok(()));
-            },
-            |mac| {
-                let control = &mut mac.tx_queue_control;
-                control.modify_control_n(queue.bank(), |w: &mut control_n::W<Memory>| {
-                    w.clear_valid().clear_enable();
-                });
-                control.order(Fence::All);
-                control.read_control_n(queue.bank());
-                control.read_control_n(queue.bank());
-            },
-        );
-    }
-}
-
-/// A detach writes both bits zero and then reads that they are; one that still
-/// reads set is refused.
-#[test]
-fn a_detach_is_refused_while_a_bit_still_reads_set() {
-    let queue = MacTxQueueIndex::One;
-    let detach = |mac: &mut Registers<'_>| mac.detach_completed_mac_tx::<Memory>(queue);
-    assert_eq!(read(u32::MAX, detach), Ok(()));
-    const AT: usize = control_n::OFFSET + 2 * control_n::STRIDE;
-    for (answer, bit) in [
-        (
-            only::<AT, { control_n::VALID_MASK }> as fn(&Read) -> u32,
-            "VALID",
-        ),
-        (only::<AT, { control_n::ENABLE_MASK }>, "ENABLE"),
-    ] {
-        assert_eq!(
-            read_answered(answer, detach),
-            Err(MacTxDetachStuck),
-            "{bit}"
-        );
-    }
-}
-
 /// SOURCE(esp32s31): complete `libpp[hal_coex.o]::hal_set_tx_pti`: the
 /// scheduler's priority, the lanes 2, 1, 0 and 3, and the count, each by a write
 /// of its own.

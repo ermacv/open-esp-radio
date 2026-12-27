@@ -56,10 +56,10 @@ pub use transmit::{
     MacLegacyTxResponse, MacMinimumMpduLength, MacOrdinaryTxQueueSnapshot, MacTxAbortOutcome,
     MacTxBlockAck, MacTxBlockAckCompletion, MacTxCollided, MacTxCompleted,
     MacTxCompletionObservation, MacTxCompletionStatus, MacTxControlFrame, MacTxDescriptorCount,
-    MacTxDetachStuck, MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes,
-    MacTxProgram, MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership,
-    MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, TX_CCMP_MIC_BYTES,
-    TX_FCS_BYTES, TX_TAIL_BYTES, TxMic, TxPsdu,
+    MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram,
+    MacTxProtection, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueOwnership, MacTxQueuePending,
+    MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, TX_CCMP_MIC_BYTES, TX_FCS_BYTES,
+    TX_TAIL_BYTES, TxMic, TxPsdu,
 };
 pub use transmit_power::{
     PartialRu, TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable,
