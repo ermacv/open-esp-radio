@@ -1,5 +1,5 @@
 //! The keeper of a receive walk: what is done with each unit a walk offers,
-//! where its spares rest and the queues the units and the long places cross on.
+//! where its spares rest, the queue the units cross on and the long places it lends.
 //!
 //! A walk is a service of a receive list, given by its order
 //! ([`Walk`]). The keeper sees a unit
@@ -32,7 +32,7 @@ use oer_ip_espressif_wifi_mac_receive_order::{
     CopyRefused, FrameBytes, Offered, Port, RebindBlocked, UnitBytes, Walk,
 };
 use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
-use oer_portable_memory_hand_over::{AffineSpscReceiver, AffineSpscSender};
+use oer_portable_memory_hand_over::{AffineSpscSender, Lender, Lent};
 
 #[cfg(test)]
 mod tests;
@@ -63,11 +63,11 @@ impl<B: Brand> Spares for HandleSet<B> {
     }
 }
 
-/// A long place: `L` bytes a chain is joined into, lent by its owner.
-pub type Place<'p, const L: usize> = &'p mut [u8; L];
+/// A long place: `L` bytes a chain is joined into, lent by its owner, with its way home.
+pub type Place<'p, const L: usize> = Lent<'p, &'p mut [u8; L]>;
 
 /// What goes down: a frame with its bytes.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub enum Down<'p, B, const L: usize> {
     /// A single unit's buffer, rebound: its frame's bytes.
     Rebound {
@@ -91,8 +91,8 @@ pub enum Down<'p, B, const L: usize> {
 /// longest, checked at monomorphization.
 ///
 /// ```compile_fail,E0080
-/// use oer_portable_memory_hand_over::AffineSpscQueue;
-/// use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Place, Spares};
+/// use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
+/// use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Spares};
 /// use oer_ip_espressif_wifi_mac_model::{Buffer, Model};
 /// use oer_ip_espressif_wifi_mac_receive_order::ReceiveList;
 /// # struct Nowhere;
@@ -102,11 +102,12 @@ pub enum Down<'p, B, const L: usize> {
 /// #     fn pick(&self) -> Option<Buffer> { None }
 /// # }
 /// let mut down = AffineSpscQueue::<Down<'_, Buffer, 1_500>, 4>::new();
-/// let mut places = AffineSpscQueue::<Place<'_, 1_500>, 2>::new();
+/// let store = Box::leak(Box::new([[0; 1_500]; 2]));
+/// let places = Box::leak(Box::new(Lending::<_, 2>::new()));
 /// let mut ends = Ends::<'_, '_, Nowhere, 1_500, 1_600, 4, 2> {
 ///     down: down.split().0,
 ///     spares: &Nowhere,
-///     places: places.split().1,
+///     places: places.of(store.each_mut()),
 /// };
 /// // A place of 1 500 bytes for units of 1 600: refused.
 /// let mut model = Model::<4>::published();
@@ -126,8 +127,8 @@ pub struct Ends<
     pub down: AffineSpscSender<'q, Down<'p, S::Buffer, L>, DOWN>,
     /// Where the spares rest.
     pub spares: &'q S,
-    /// Long places up.
-    pub places: AffineSpscReceiver<'q, Place<'p, L>, PLACES>,
+    /// The long places, each lent with a joined unit and home by itself.
+    pub places: Lender<'p, &'p mut [u8; L], PLACES>,
 }
 
 /// Why a service stopped.
@@ -226,10 +227,10 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
             }
             Offered::Chain(chain) => match chain.fit::<L>() {
                 Ok(fit) => {
-                    let Ok(place) = self.places.try_receive() else {
+                    let Some(mut place) = self.places.lend() else {
                         return Entry::Stopped(Stop::NoPlace);
                     };
-                    let len = fit.join(place);
+                    let len = fit.join(&mut place);
                     permit.send(Down::Joined { place, len });
                     Entry::Joined
                 }

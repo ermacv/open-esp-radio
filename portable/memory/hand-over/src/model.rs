@@ -17,8 +17,8 @@ use std::boxed::Box;
 use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
 
 use crate::{
-    AffineSpscQueue, Came, Latch, LatchSet, LossyQueue, Question, WakingSpscQueue, Wish,
-    exchange::Exchange,
+    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, Question, WakingSpscQueue,
+    Wish, exchange::Exchange,
 };
 
 const PREEMPTIONS: usize = 3;
@@ -293,5 +293,31 @@ fn a_lossy_queue_tells_each_value_or_its_loss() {
         assert!(receiver.take().is_none());
         leave_none(receiver.ready());
         let _ = sender.send(|| 3);
+    });
+}
+
+/// A value goes down with its way home, is written there and comes home, while the lender looks for
+/// one: it never sees the cell half written, and what the other side wrote comes with it.
+#[test]
+fn a_lent_value_comes_home_whole() {
+    check(|| {
+        let lending = placed(Lending::<usize, 1>::new());
+        let mut lender = lending.of([1]);
+        let beside = Arc::new(AtomicUsize::new(0));
+        let (down, lies) = placed(AffineSpscQueue::<Lent<'static, usize>, 1>::new()).split();
+        assert!(down.try_send(lender.lend().expect("at home")).is_ok());
+        let theirs = beside.clone();
+        let other = thread::spawn(move || {
+            let mut lent = lies.try_receive().expect("sent before the thread began");
+            theirs.store(2, Relaxed);
+            *lent = 2;
+            lent.give_back();
+        });
+        if let Some(home) = lender.lend() {
+            assert_eq!((*home, beside.load(Relaxed)), (2, 2));
+            home.give_back();
+        }
+        other.join().unwrap();
+        assert_eq!(lender.at_home(), 1);
     });
 }

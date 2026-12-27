@@ -185,6 +185,17 @@ impl Down {
     pub(crate) const fn no_mac(_none: NoRadio) -> Self {
         Self(())
     }
+
+    /// The radio's parts are put together, and it was never asked to start.
+    pub(crate) const fn never_started() -> Self {
+        Self(())
+    }
+
+    /// Shown by the state that keeps it, a radio at rest.
+    pub(crate) const fn shown(&self) -> Self {
+        let Self(()) = self;
+        Self(())
+    }
 }
 
 /// The port's key to the contract's rights. The radio is stopped by the proof that it is down

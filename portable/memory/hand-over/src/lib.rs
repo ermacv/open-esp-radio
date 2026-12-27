@@ -14,6 +14,8 @@
 //!   comes back only with the answer.
 //! - [`Circulation`]: tickets, down by a queue with a value and up by another
 //!   with an end; neither end refuses, by the brand of a [`Grant`].
+//! - [`Lending`]: values lent out, each with a cell of its own as its way home, which
+//!   cannot refuse.
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`LossyQueue`]: the queue whose sender never waits: what finds no room is counted, and
 //!   its receiver says what is worth sending.
@@ -43,7 +45,8 @@ pub use question::{AnswerPermit, Answerer, Ask, Asked, Asker, Question};
 pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, Circulating, Circulation, CirculationRaise,
-    CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Ticket, Whole, generation,
+    CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Lender, Lending, Lent,
+    Ticket, Whole, generation,
 };
 pub use waking::{
     NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,

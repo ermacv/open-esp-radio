@@ -1139,10 +1139,7 @@ async fn window(
                     }
                     take(&mut counts, marks.as_deref_mut(), (header, frame), &seen);
                     tally(seen, &mut counts);
-                    if receive.ends.places.try_send(place).is_err() {
-                        // A slot for every place: not a case.
-                        return Err((RECEIVE_PHASE, 2));
-                    }
+                    place.give_back();
                 }
             }
         }

@@ -12,12 +12,10 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, FrameBytes};
-use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
 use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    Down, Ends, Place, Served, Spares, Stop,
-};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
 use crate::{
     Indication, KeeperEnd, KeeperOutcome, KeeperRing, KeeperStart, Orders, PortEnds, Receive,
@@ -234,11 +232,10 @@ fn fixture() -> Fixture {
     let log = Log::default();
     let down = Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, N>::new()));
     let spares: &'static Pool = Box::leak(Box::default());
-    let places = Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 1>::new()));
+    let places = Box::leak(Box::new(Lending::<&'static mut [u8; L], 1>::new()));
     let (order, orders) = Box::leak(Box::new(Latch::<Orders>::new())).split();
     let (indicated, indications) = Box::leak(Box::new(Latch::<Indication>::new())).split();
     let (down_tx, down_rx) = down.split();
-    let (places_up, places_rx) = places.split();
     spares.0.borrow_mut().extend(100..104);
     let raises = Raises::default();
     let port = Receive::new(
@@ -254,7 +251,6 @@ fn fixture() -> Fixture {
         PortEnds {
             down: down_rx,
             spares,
-            places: places_up,
         },
     );
     let at = AtRest::new(
@@ -263,7 +259,7 @@ fn fixture() -> Fixture {
             ends: Ends {
                 down: down_tx,
                 spares,
-                places: places_rx,
+                places: places.of([Box::leak(Box::new([0; L]))]),
             },
             orders,
             indication: indicated,
@@ -442,24 +438,16 @@ fn by_the_task(
 ) {
     let (down_tx, down) =
         Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, N>::new())).split();
-    let (places, places_rx) =
-        Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 1>::new())).split();
+    let places = Box::leak(Box::new(Lending::<&'static mut [u8; L], 1>::new()));
     let spares: &'static Pool = Box::leak(Box::default());
     spares.0.borrow_mut().extend(100..104);
     log.borrow_mut().clear();
     (
-        Receive::new(
-            TaskServer::new(),
-            PortEnds {
-                down,
-                spares,
-                places,
-            },
-        ),
+        Receive::new(TaskServer::new(), PortEnds { down, spares }),
         Ends {
             down: down_tx,
             spares,
-            places: places_rx,
+            places: places.of([Box::leak(Box::new([0; L]))]),
         },
     )
 }

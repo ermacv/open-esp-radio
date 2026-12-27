@@ -2,7 +2,7 @@
 //! ([`LevelServer`]), or the port's own task as it stages ([`TaskServer`]).
 //!
 //! The two are one core ([`service`]) entered from two places, over the same queues: units down,
-//! long places up, and the spares where they rest. The composition names one, and the MAC handler
+//! long places home, and the spares where they rest. The composition names one, and the MAC handler
 //! pends its task. The port asks the same of both ([`RingServer`]) and does not know which it is.
 //!
 //! A level of its own is for a port whose longest run is longer than the ring lasts; one task has

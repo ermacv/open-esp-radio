@@ -23,7 +23,7 @@ pub struct Receive<
     server: V,
     /// The port's ends; the units down are its reader's to take and give
     /// back while the port runs.
-    pub ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
+    pub ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN>,
 }
 
 impl<V: RingServer<L, DOWN, PLACES>, const L: usize, const DOWN: usize, const PLACES: usize>
@@ -32,10 +32,7 @@ where
     <V::Ring as KeeperRing>::Spares: 'static,
 {
     /// The receive side over the ring's server and the port's ends.
-    pub const fn new(
-        server: V,
-        ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN, PLACES>,
-    ) -> Self {
+    pub const fn new(server: V, ends: PortEnds<<V::Ring as KeeperRing>::Spares, L, DOWN>) -> Self {
         Self { server, ends }
     }
 

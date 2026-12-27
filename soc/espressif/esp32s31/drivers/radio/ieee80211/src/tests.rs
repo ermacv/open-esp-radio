@@ -10,10 +10,8 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, RebindBlocked};
-use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{
-    Down, Ends, Place, Served, Spares, Stop,
-};
+use oer_portable_memory_hand_over::{AffineSpscQueue, Latch, Lending};
+use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
 use super::*;
 
@@ -129,7 +127,7 @@ struct Fixture {
 
 fn fixture(services: Vec<Service<u32>>) -> Fixture {
     let down = Box::leak(Box::new(AffineSpscQueue::<Down<'static, u32, L>, 4>::new()));
-    let places = Box::leak(Box::new(AffineSpscQueue::<Place<'static, L>, 2>::new()));
+    let places = Box::leak(Box::new(Lending::<&'static mut [u8; L], 2>::new()));
     let (orders, orders_taken) = Box::leak(Box::new(Latch::new())).split();
     let (indicated, indication) = Box::leak(Box::new(Latch::new())).split();
     let asked = Rc::new(RefCell::new(Vec::new()));
@@ -146,7 +144,7 @@ fn fixture(services: Vec<Service<u32>>) -> Fixture {
                 ends: Ends {
                     down: down.split().0,
                     spares: Box::leak(Box::default()),
-                    places: places.split().1,
+                    places: places.of([(); 2].map(|()| &mut *Box::leak(Box::new([0; L])))),
                 },
                 orders: orders_taken,
                 indication: indicated,
