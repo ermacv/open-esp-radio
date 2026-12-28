@@ -7,17 +7,17 @@
 
 use core::cell::Cell;
 
+use oer_ip_espressif_fe_block::registers::{
+    self as fe, dc_i_accumulator, dc_q_accumulator, estimator_control, estimator_ready_status,
+    power_accumulator, signal_power_difference_i, signal_power_difference_q, signal_power_sum_i,
+    signal_power_sum_q, word_08d0_opaque,
+};
 use oer_portable_machine_model::{Read, Write, offset};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::{
-    PhyIqEstimatorOracle, dc_i_accumulator, dc_q_accumulator, estimator_control,
-    estimator_ready_status, power_accumulator, signal_power_difference_i,
-    signal_power_difference_q, signal_power_sum_i, signal_power_sum_q, word_08d0_opaque,
-};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 use super::pbus::Pbus;
-use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path as PbusPath, Selector};
+use oer_ip_espressif_fe_block::registers::pbus_command::{Path as PbusPath, Selector};
 
 /// The words of the front-end block a copy holds: the block's window.
 const FE_WORDS: usize = instances::fe::SIZE / 4;
@@ -254,7 +254,7 @@ impl Estimator {
             return (false, false);
         };
         *word = self.control.get();
-        let Ok(estimator) = PhyIqEstimatorOracle::host(&mut words) else {
+        let Ok(estimator) = fe::Estimator::host(&mut words) else {
             return (false, false);
         };
         let control = estimator.read_estimator_control();

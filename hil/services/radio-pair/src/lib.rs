@@ -354,8 +354,10 @@ pub enum Item {
     ModemLpconTickConf,
     /// The temperature sensor's code, read after the bring-up.
     TemperatureCode,
-    /// The RF PLL's frequency block: its control image, parameter image,
-    /// result and ready flag, observed after the bring-up.
+    /// The RF PLL's frequency block, observed after the bring-up. The control's fields are an index
+    /// each, from its lowest bit: the channel, the memory address's low bits and its high one, the
+    /// two pulses, bit 21, bits 29:22, bit 30 and the hardware's control. The parameter word is
+    /// whole; then the result and the ready flag.
     RfpllControl,
     RfpllParameter,
     RfpllResult,

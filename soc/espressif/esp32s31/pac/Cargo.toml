@@ -10,6 +10,7 @@ description = "The ESP32-S31 PAC: the exact hardware model generated from the ch
 [dependencies]
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
+oer-ip-espressif-fe-block = { path = "../../../../ip/espressif/fe/block" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-sha-block = { path = "../../../../ip/espressif/sha/block" }
 oer-ip-espressif-systimer-block = { path = "../../../../ip/espressif/systimer/block" }

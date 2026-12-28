@@ -5,10 +5,10 @@
 
 use super::TableMemoryIndex;
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
+use oer_ip_espressif_fe_block::registers::{PbusMemory, group_boundary};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::PhyMemory;
 
 /// Parameter-dependent first PBUS table word (`phy_set_pbus_mem`).
 ///
@@ -192,7 +192,7 @@ impl PhyGainMemoryEntry {
 /// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM. Group `2k` takes the even pair and
 /// group `2k + 1` the odd pair of boundary word `k`.
 pub(crate) fn configure_pbus_memory_group_boundary<P: Placement>(
-    memory: &mut PhyMemory<P>,
+    memory: &mut PbusMemory<P>,
     boundary: PbusMemoryGroupBoundary,
 ) {
     // Twelve groups halve to six words: the residue is the quotient itself.
@@ -211,16 +211,37 @@ pub(crate) fn configure_pbus_memory_group_boundary<P: Placement>(
     }
 }
 
-/// The six packed boundary words, each a whole store of its image.
+/// The first and the last entry of an even group and of the odd one behind it.
+const fn pair(even: [u8; 2], odd: [u8; 2]) -> group_boundary::Whole {
+    let [even_group_first_entry, even_group_last_entry] = even;
+    let [odd_group_first_entry, odd_group_last_entry] = odd;
+    group_boundary::Whole {
+        even_group_first_entry,
+        even_group_last_entry,
+        odd_group_first_entry,
+        odd_group_last_entry,
+    }
+}
+
+/// The bounds of the twelve groups, as the table's programming leaves them.
 ///
 /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
-pub(crate) fn restore_pbus_memory_group_boundaries<P: Placement>(memory: &mut PhyMemory<P>) {
-    memory.restore_pbus_group_boundary_0();
-    memory.restore_pbus_group_boundary_1();
-    memory.restore_pbus_group_boundary_2();
-    memory.restore_pbus_group_boundary_3();
-    memory.restore_pbus_group_boundary_4();
-    memory.restore_pbus_group_boundary_5();
+const GROUP_BOUNDARIES: [group_boundary::Whole; 6] = [
+    pair([0x00, 0x07], [0x08, 0x0c]),
+    pair([0x0d, 0x14], [0x15, 0x19]),
+    pair([0x1a, 0x1c], [0x1d, 0x1d]),
+    pair([0x1e, 0x25], [0x26, 0x2a]),
+    pair([0x2b, 0x32], [0x33, 0x37]),
+    pair([0x38, 0x3a], [0x3b, 0x3b]),
+];
+
+/// The six packed boundary words, each stored whole and not read.
+///
+/// SOURCE: ROM_REV0_PHY_SET_PBUS_REG.
+pub(crate) fn restore_pbus_memory_group_boundaries<P: Placement>(memory: &mut PbusMemory<P>) {
+    for (pair, boundary) in Index::every().zip(GROUP_BOUNDARIES) {
+        memory.store_group_boundary(pair, boundary);
+    }
 }
 
 /// Publish one PBUS-memory entry in complete rev0 ROM access order.
@@ -228,7 +249,7 @@ pub(crate) fn restore_pbus_memory_group_boundaries<P: Placement>(memory: &mut Ph
 /// SOURCE: ROM_REV0_PHY_WRITE_PBUS_MEM. The command is ten bits: its low byte
 /// is the memory index, its bits 8 and 9 the two command bits.
 pub(crate) fn program_pbus_memory_entry<P: Placement>(
-    memory: &mut PhyMemory<P>,
+    memory: &mut PbusMemory<P>,
     boundary: Option<PbusMemoryGroupBoundary>,
     data: u32,
     command: PbusMemoryCommand,
@@ -269,7 +290,7 @@ pub fn configure_table_memory_base_index<P: PhyPlacement>(
 }
 
 /// Publish one TX-CFR entry and its complete set/clear commit pulse.
-pub(crate) fn program_tx_cfr_entry<P: Placement>(memory: &mut PhyMemory<P>, data: u32, index: u8) {
+pub(crate) fn program_tx_cfr_entry<P: Placement>(memory: &mut PbusMemory<P>, data: u32, index: u8) {
     memory.write_data_0(|w| {
         w.set_value(data);
     });
@@ -291,7 +312,7 @@ pub(crate) fn program_tx_cfr_entry<P: Placement>(memory: &mut PhyMemory<P>, data
 /// SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM. The final RMW clears the low command
 /// field, writes the index and sets gain-write.
 pub(crate) fn program_gain_memory_entry<P: Placement>(
-    memory: &mut PhyMemory<P>,
+    memory: &mut PbusMemory<P>,
     entry: PhyGainMemoryEntry,
 ) {
     let [data_0, data_1, data_2] = entry.words;

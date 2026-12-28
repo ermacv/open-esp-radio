@@ -84,13 +84,15 @@ impl CoexTimerPtiValue {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct PhyForcedPowerIndex(
     oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::fe::table_memory_index_source::FORCED_POWER_INDEX_WIDTH },
+        {
+            oer_ip_espressif_fe_block::registers::table_memory_index_source::FORCED_POWER_INDEX_WIDTH
+        },
     >,
 );
 impl PhyForcedPowerIndex {
     pub const MIN: u32 = 0x00000000;
     pub const MAX: u32 =
-        oer_soc_espressif_esp32s31_pac::fe::table_memory_index_source::FORCED_POWER_INDEX_MAX;
+        oer_ip_espressif_fe_block::registers::table_memory_index_source::FORCED_POWER_INDEX_MAX;
 
     /// Construct a value only when it lies in the reviewed inclusive range.
     pub const fn new(value: u32) -> Option<Self> {
@@ -109,7 +111,9 @@ impl PhyForcedPowerIndex {
     pub const fn field(
         self,
     ) -> oer_portable_values_bounded::bits::U32<
-        { oer_soc_espressif_esp32s31_pac::fe::table_memory_index_source::FORCED_POWER_INDEX_WIDTH },
+        {
+            oer_ip_espressif_fe_block::registers::table_memory_index_source::FORCED_POWER_INDEX_WIDTH
+        },
     > {
         self.0
     }

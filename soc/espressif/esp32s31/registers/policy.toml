@@ -616,7 +616,7 @@ description = "PHY-owned Wi-Fi baseband configuration."
 [[partitions.parts]]
 name = "PhyAgcOracleFe"
 instance = "FE"
-registers = ["AGC_PARAMETER_CONTROL"]
+division = "Agc"
 
 [[partitions.parts]]
 name = "PhyAgcOracleWifiBb"
@@ -636,7 +636,7 @@ registers = ["WORD_0010_OPAQUE", "WORD_0014_OPAQUE", "WORD_001C_OPAQUE", "WORD_0
 [[partitions.parts]]
 name = "PhyBasebandConfigOracleFe"
 instance = "FE"
-registers = ["FRONT_END_AND_TONE_STOP_CONTROL", "TX_GAIN_COMPENSATION", "TX_GAIN_COMPENSATION_AUX", "TX_DC_MEASUREMENT_CONTROL_STATUS", "TONE_PATH_0_CONTROL", "TONE_PATH_1_CONTROL", "RX_GAIN_DC_CONTROL", "TONE_SELECTOR_CONTROL", "IQ_CORRECTION_CONTROL", "FRONT_END_CLEAR_CONTROL", "ADC_RATE_AND_FRONT_END_CONTROL", "POWER_DETECTOR_CONTROL", "POWER_DETECTOR_SAR_CONTROL_STATUS", "WORD_0810_OPAQUE", "POWER_DETECTOR_TABLE_1", "POWER_DETECTOR_REFERENCE", "POWER_DETECTOR_SAR_RESULT", "POWER_DETECTOR_SAR_RESULT_1", "POWER_DETECTOR_SAR_RESULT_2", "POWER_DETECTOR_SAR_RESULT_3", "TX_PA_CONTROL_0", "TX_PA_CONTROL_1", "DAC_SCALE_CONTROL", "WORD_0C08_OPAQUE", "IQ_CORRECTION_AUX", "WORD_0C20_OPAQUE"]
+division = "Baseband"
 
 [[partitions.parts]]
 name = "PhyBasebandConfigOracleWifiMac"
@@ -666,7 +666,7 @@ registers = ["CTE_DC_SHIFT", "CTE_RE_GAIN", "RX_GAIN_FORCE", "RX_COMP_CONTROL", 
 [[partitions.parts]]
 name = "PhyClockOracleFe"
 instance = "FE"
-registers = ["WORD_0400_OPAQUE", "TABLE_MEMORY_INDEX_SOURCE", "WORD_0800_OPAQUE"]
+division = "Clocks"
 
 [[partitions.parts]]
 name = "PhyClockOracleWifiBb"
@@ -676,12 +676,12 @@ registers = ["WORD_0C80_OPAQUE"]
 [[partitions.parts]]
 name = "PhyFectrlRecovered"
 instance = "FE"
-registers = ["WORD_0834_OPAQUE", "WORD_0838_OPAQUE", "WORD_083C_OPAQUE", "WORD_0840_OPAQUE"]
+division = "AntennaSwitch"
 
 [[partitions.parts]]
 name = "PhyAdcDumpRecoveredFe"
 instance = "FE"
-registers = ["WORD_08CC_OPAQUE"]
+division = "AdcDump"
 
 [[partitions.parts]]
 name = "PhyAdcDumpRecoveredBtBb"
@@ -701,17 +701,17 @@ registers = ["DUMP_CONTROL", "DUMP_CONFIG", "DUMP_LANE_SELECT"]
 [[partitions.parts]]
 name = "PhyFedataRecovered"
 instance = "FE"
-registers = ["WORD_0430_OPAQUE", "WORD_0440_OPAQUE"]
+division = "FrontEndData"
 
 [[partitions.parts]]
 name = "PhyFedataWifiRecovered"
 instance = "FE"
-registers = ["WORD_0C14_OPAQUE", "WORD_0C18_OPAQUE", "WORD_0C1C_OPAQUE"]
+division = "WifiFrontEndData"
 
 [[partitions.parts]]
 name = "PhyFrequencyChannelOracleFe"
 instance = "FE"
-registers = ["FREQUENCY_CONTROL", "FREQUENCY_MEMORY_READ_CONTROL", "WORD_0024_OPAQUE", "FREQUENCY_PARAMETER_1_STATUS", "FREQUENCY_MEMORY_DATA", "I2C_NUMBER_CONTROL", "FREQUENCY_MEMORY_READ_RESULT", "FBW_BT_FILTER_CONTROL", "I2C_NUMBER_WORD%s"]
+division = "Frequency"
 
 [[partitions.parts]]
 name = "PhyFrequencyChannelOracleWifiMac"
@@ -726,7 +726,7 @@ registers = ["NRX_FREQUENCY_CONTROL", "CHANNEL_CBW_CONTROL_0", "CHANNEL_CBW_CONT
 [[partitions.parts]]
 name = "PhyIqEstimatorOracle"
 instance = "FE"
-registers = ["ESTIMATOR_CONFIG", "ESTIMATOR_CONTROL", "SIGNAL_POWER_SUM_I", "SIGNAL_POWER_DIFFERENCE_I", "SIGNAL_POWER_DIFFERENCE_Q", "SIGNAL_POWER_SUM_Q", "DC_I_ACCUMULATOR", "DC_Q_ACCUMULATOR", "POWER_ACCUMULATOR", "ESTIMATOR_READY_STATUS", "WORD_08D0_OPAQUE"]
+division = "Estimator"
 
 [[partitions.parts]]
 name = "BluetoothLpTimerClock"
@@ -766,7 +766,7 @@ description = "PHY power-detector circuit mode."
 [[partitions.parts]]
 name = "PhyMemory"
 instance = "FE"
-registers = ["MEMORY_COMMAND", "DATA_0", "DATA_1", "DATA_2", "GROUP_BOUNDARY%s"]
+division = "PbusMemory"
 
 [[partitions.parts]]
 name = "PhyNrxRecoveredGaps"
@@ -776,12 +776,12 @@ registers = ["WORD_0800_OPAQUE", "WORD_080C_OPAQUE", "WORD_0830_OPAQUE", "WORD_0
 [[partitions.parts]]
 name = "PhyPbus"
 instance = "FE"
-registers = ["PBUS_COMMAND", "MODE", "STATUS_CLOCK_FORCE", "READ_RESULT_0", "READ_RESULT_1", "READ_RESULT_2", "READ_RESULT_3", "READ_RESULT_4"]
+division = "Pbus"
 
 [[partitions.parts]]
 name = "PhyRxDcoOracle"
 instance = "FE"
-registers = ["CONTROL"]
+division = "ReceiveDcOffset"
 
 [[partitions]]
 name = "CoexistencePeripherals"
@@ -818,7 +818,7 @@ registers = ["PTI", "CONTROL", "ENABLE_1", "ENABLE_MASK_0", "ENABLE_MASK_1"]
 [[partitions.parts]]
 name = "PhyFecoexRecovered"
 instance = "FE"
-registers = ["BT_COEX_PTI_CONFIG"]
+division = "CoexPriority"
 
 [[partitions]]
 name = "BluetoothControllerPeripherals"
@@ -1240,11 +1240,6 @@ registers = ["WORD_00B4_OPAQUE", "WORD_00B8_OPAQUE"]
 reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
 
 [[unclaimed]]
-instance = "FE"
-registers = ["WORD_0470_OPAQUE", "WORD_0474_OPAQUE"]
-reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
-
-[[unclaimed]]
 instance = "MODEM_ETM"
 registers = ["WORD_0144_OPAQUE"]
 reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
@@ -1349,11 +1344,6 @@ sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ"]
 name = "bluetooth_primary_interrupt_bank_1"
 status = "BT_MAC.IRQ_STATUS_1"
 sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ"]
-
-[[partition-image-reads]]
-name = "radio_phy_register_image"
-partition = "RadioPhyPeripherals"
-sources = ["HIL_VENDOR_CALIBRATION_REGISTERS_2026_09_27"]
 
 [[zero-based-field-writes]]
 name = "publish_phy_i2c_read_mask"
@@ -1464,20 +1454,6 @@ sources = ["BLOB_LIBBTDM_CONTROLLER_IRQ", "BLOB_LIBBTDM_BASELINE_IRQ_CURRENT"]
 # TX-gain compensation off: phy_txgain_comp_pacfg_new(0) stores zero in the
 # word without reading it (`sw zero`), then zero in TX_GAIN_COMPENSATION_AUX.
 [[fixed-register-images]]
-name = "clear_tx_gain_compensation"
-register = "FE.TX_GAIN_COMPENSATION"
-value = 0x0
-whole-word = true
-sources = ["BLOB_LIBPHY_PHY_BASEBAND_CONFIG"]
-
-[[fixed-register-images]]
-name = "frequency_parameter_0"
-register = "FE.WORD_0024_OPAQUE"
-value = 0x19800249
-whole-word = true
-sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
-
-[[fixed-register-images]]
 name = "publish_ble_phy_init_value_04ac"
 register = "BT_MAC.CONNECTION_ABORT_CONTROL"
 value = 0x00ff0002
@@ -1581,27 +1557,6 @@ register = "WIFI_BB.WORD_0C6C_OPAQUE"
 value = 0x0661a45f
 whole-word = true
 sources = ["ROM_REV0_PHY_REGISTER_INITIALIZATION"]
-
-[[fixed-register-images]]
-name = "initialize_power_detector_table_0"
-register = "FE.WORD_0810_OPAQUE"
-value = 0x0f0f0fff
-whole-word = true
-sources = ["ROM_REV0_PHY_POWER_DETECTOR"]
-
-[[fixed-register-images]]
-name = "initialize_power_detector_table_1"
-register = "FE.POWER_DETECTOR_TABLE_1"
-value = 0x00ff0f64
-whole-word = true
-sources = ["ROM_REV0_PHY_POWER_DETECTOR", "BLOB_BX16_ROM_PWDET_IMAGE_20261027"]
-
-[[fixed-register-images]]
-name = "frequency_parameter_1_initialization"
-register = "FE.FREQUENCY_PARAMETER_1_STATUS"
-value = 0x25824e58
-whole-word = true
-sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
 
 [[fixed-register-images]]
 name = "publish_ble_phy_init_configuration_word"
@@ -2537,11 +2492,6 @@ reason = "The radio pair's snapshots keep the word before and after the bring-up
 sources = ["S31_MODEM_LPCON_STRUCT", "BLOB_LIBPHY_PHY_GET_XTAL_FREQ"]
 
 [[record-words]]
-register = "FE.FREQUENCY_CONTROL"
-reason = "The facts probe's front-end records keep the frequency control word."
-sources = ["BX10_S31_FE_FREQ_ADDRESS_20261027"]
-
-[[record-words]]
 register = "CLIC.IP%s"
 reason = "A line's observation in the interrupt table's and the executor's route faults and the S31 exception record: each of its four bytes as the hardware has it."
 sources = ["ESP_IDF_4D59230D_S31_CLIC"]
@@ -2680,54 +2630,6 @@ description = "coex_hw_timer_set narrows the target tick to its low 24 bits befo
 sources = ["BLOB_LIBCOEX_HW_TIMER"]
 
 [[vendor-narrowings]]
-name = "set_rx_iq_gain_coefficient_low_bits"
-field = "FE.IQ_CORRECTION_CONTROL.RX_IQ_GAIN_COEFFICIENT"
-value = "i8"
-arithmetic = "low-bits"
-description = "phy_rxiq_set_reg stores the low bits of the signed coefficient's byte, without the saturation phy_txiq_set_reg makes."
-sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
-
-[[vendor-narrowings]]
-name = "set_rx_iq_phase_coefficient_low_bits"
-field = "FE.IQ_CORRECTION_CONTROL.RX_IQ_PHASE_COEFFICIENT"
-value = "i8"
-arithmetic = "low-bits"
-description = "phy_rxiq_set_reg stores the low bits of the signed coefficient's byte, without the saturation phy_txiq_set_reg makes."
-sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
-
-[[vendor-narrowings]]
-name = "set_estimator_control_low_bits"
-field = "FE.ESTIMATOR_CONTROL.BITS_2_16_OPAQUE"
-value = "u16"
-arithmetic = "low-bits"
-description = "phy_iq_est_enable shifts its 16-bit control left by two and masks it to the field: bit 15 is discarded."
-sources = ["ROM_REV0_PHY_IQ_ESTIMATOR"]
-
-[[vendor-narrowings]]
-name = "set_selector_of_command"
-field = "FE.PBUS_COMMAND.SELECTOR"
-value = "u32"
-arithmetic = "low-bits"
-description = "phy_pbus_force_test composes selector, test value and path, each field taking its own value and what the field below spills over its width, and stores the image under the mask 0x0001fffc: the field keeps the low bits of its value."
-sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_RX_DCO"]
-
-[[vendor-narrowings]]
-name = "set_test_value_of_command"
-field = "FE.PBUS_COMMAND.TEST_VALUE"
-value = "u32"
-arithmetic = "low-bits"
-description = "phy_pbus_force_test composes selector, test value and path, each field taking its own value and what the field below spills over its width, and stores the image under the mask 0x0001fffc: the field keeps the low bits of its value."
-sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_RX_DCO"]
-
-[[vendor-narrowings]]
-name = "set_path_of_command"
-field = "FE.PBUS_COMMAND.PATH"
-value = "u32"
-arithmetic = "low-bits"
-description = "phy_pbus_force_test composes selector, test value and path, each field taking its own value and what the field below spills over its width, and stores the image under the mask 0x0001fffc: the field keeps the low bits of its value."
-sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_RX_DCO"]
-
-[[vendor-narrowings]]
 name = "set_clk_coex_lp_div_num_low_bits"
 field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_DIV_NUM"
 value = "u32"
@@ -2766,64 +2668,6 @@ value = "u32"
 arithmetic = "low-bits"
 description = "phy_nrx_freq_set masks its signed quotient to the low 24 bits before the store."
 sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"]
-
-[[vendor-narrowings]]
-name = "set_tx_iq_gain_coefficient_saturated"
-field = "FE.IQ_CORRECTION_AUX.TX_IQ_GAIN_COEFFICIENT"
-value = "i8"
-arithmetic = "symmetric-saturation"
-description = "phy_txiq_set_reg clamps the signed coefficient to ±31, the most negative two's-complement endpoint excluded, before it stores the field."
-sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
-
-[[vendor-narrowings]]
-name = "set_tx_iq_phase_coefficient_saturated"
-field = "FE.IQ_CORRECTION_AUX.TX_IQ_PHASE_COEFFICIENT"
-value = "i8"
-arithmetic = "symmetric-saturation"
-description = "phy_txiq_set_reg clamps the signed coefficient to ±63, the most negative two's-complement endpoint excluded, before it stores the field."
-sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
-
-[[fixed-register-images]]
-name = "restore_pbus_group_boundary_0"
-register = "FE.GROUP_BOUNDARY0"
-value = 0x0c080700
-whole-word = true
-sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
-
-[[fixed-register-images]]
-name = "restore_pbus_group_boundary_1"
-register = "FE.GROUP_BOUNDARY1"
-value = 0x1915140d
-whole-word = true
-sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
-
-[[fixed-register-images]]
-name = "restore_pbus_group_boundary_2"
-register = "FE.GROUP_BOUNDARY2"
-value = 0x1d1d1c1a
-whole-word = true
-sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
-
-[[fixed-register-images]]
-name = "restore_pbus_group_boundary_3"
-register = "FE.GROUP_BOUNDARY3"
-value = 0x2a26251e
-whole-word = true
-sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
-
-[[fixed-register-images]]
-name = "restore_pbus_group_boundary_4"
-register = "FE.GROUP_BOUNDARY4"
-value = 0x3733322b
-whole-word = true
-sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
-
-[[fixed-register-images]]
-name = "restore_pbus_group_boundary_5"
-register = "FE.GROUP_BOUNDARY5"
-value = 0x3b3b3a38
-whole-word = true
-sources = ["ROM_REV0_PHY_SET_PBUS_REG"]
 
 [[fixed-register-images]]
 name = "update_rx_11b_path_control_0"

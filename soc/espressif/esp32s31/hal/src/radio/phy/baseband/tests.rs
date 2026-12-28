@@ -2,11 +2,11 @@
 //! accesses: each against the PAC's accessors with literal values on a
 //! second journal, over memory of no bits and of every bit set.
 
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{
-    fe::adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
-    wifi_bb::baseband_watchdog_enable::WatchdogResetEnable,
+use oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::{
+    Bit0Opaque, Bit1Opaque,
 };
+use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_pac::wifi_bb::baseband_watchdog_enable::WatchdogResetEnable;
 
 use super::ops;
 use crate::{
@@ -199,7 +199,7 @@ fn the_root_correction_s_begin_and_end_alternate_the_modes_and_clear_the_status(
             });
             blocks.phy_pbus.modify_status_clock_force(|w| {
                 w.set_bit_15_opaque(
-                    oer_soc_espressif_esp32s31_pac::fe::status_clock_force::Bit15Opaque::Disabled,
+                    oer_ip_espressif_fe_block::registers::status_clock_force::Bit15Opaque::Disabled,
                 );
             });
         },

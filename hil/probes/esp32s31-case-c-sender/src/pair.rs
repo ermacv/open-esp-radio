@@ -16,8 +16,8 @@ use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::ModemBus;
 
 /// The most readings a snapshot holds: the bring-up's registers, the
-/// temperature code, the RF PLL's four words and every calibration result.
-pub(crate) const READINGS: usize = 224;
+/// temperature code, the RF PLL's fields and words and every calibration result.
+pub(crate) const READINGS: usize = 232;
 
 /// A snapshot's readings, in the order the host prints them.
 pub(crate) type Readings = heapless::Vec<Reading, READINGS>;

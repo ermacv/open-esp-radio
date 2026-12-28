@@ -43,56 +43,24 @@ pub fn restore_read_configuration<P: PhyPlacement>(
     });
 }
 
-// This lookup is evaluated only in the inline const below; both offsets and
-// image geometry are generated from the register model, never a local address map.
-const fn image_index(mut offsets: &[u32], offset: usize) -> Option<usize> {
-    let mut index: usize = 0;
-    while let [first, rest @ ..] = offsets {
-        if *first as usize == offset {
-            return Some(index);
-        }
-        index = index.saturating_add(1);
-        offsets = rest;
-    }
-    None
-}
-
-/// Ordered, side-effect-free whole-word observations from the generated image.
-pub fn observe<P: PhyPlacement>(frequency: &FrequencyRegisters<P>) -> Option<super::Observation> {
-    use oer_soc_espressif_esp32s31_pac::fe::{self, PhyFrequencyChannelOracleFe};
-    let control_image = frequency.fe.radio_phy_register_image(
-        const {
-            match image_index(
-                &PhyFrequencyChannelOracleFe::<P::Fe>::RADIO_PHY_REGISTER_IMAGE_OFFSETS,
-                fe::frequency_control::OFFSET,
-            ) {
-                Some(index) => index,
-                None => panic!("the control word belongs to its owner's diagnostic image"),
-            }
-        },
-    )?;
-    let parameter_image = frequency.fe.radio_phy_register_image(
-        const {
-            match image_index(
-                &PhyFrequencyChannelOracleFe::<P::Fe>::RADIO_PHY_REGISTER_IMAGE_OFFSETS,
-                fe::frequency_parameter_1_status::OFFSET,
-            ) {
-                Some(index) => index,
-                None => panic!("the parameter word belongs to its owner's diagnostic image"),
-            }
-        },
-    )?;
+/// The control, the parameter with its ready bit and the read's result, in this order.
+pub fn observe<P: PhyPlacement>(frequency: &FrequencyRegisters<P>) -> super::Observation {
+    let control = frequency.fe.read_frequency_control();
+    let parameter_image = frequency
+        .fe
+        .read_frequency_parameter_1_status()
+        .record_word();
     let result = frequency.fe.read_frequency_memory_read_result().value();
     let ready = frequency
         .fe
         .read_frequency_parameter_1_status()
         .frequency_ready();
-    Some(super::Observation {
-        control_image,
+    super::Observation {
+        control,
         parameter_image,
         result,
         ready,
-    })
+    }
 }
 
 /// The payload of one frequency-memory write: one of the words
@@ -326,10 +294,14 @@ pub fn initialize_registers<P: PhyPlacement>(frequency: &mut FrequencyRegisters<
     frequency.fe.modify_frequency_control(|w| {
         w.set_bits_22_29_opaque(REGISTER_MODE_DEFAULT);
     });
-    // The two vendor initialization images write undeclared bits; they stay
-    // whole-word PAC operations.
-    frequency.fe.frequency_parameter_0();
-    frequency.fe.frequency_parameter_1_initialization();
+    // The two vendor initialization images write undeclared bits; they are
+    // the unit's fixed stores.
+    frequency
+        .fe
+        .initialize_frequency_parameters_word_0024_opaque();
+    frequency
+        .fe
+        .initialize_frequency_parameters_frequency_parameter_1_status();
 }
 
 /// Apply complete rev0 ROM `phy_freq_i2c_mem_write`.

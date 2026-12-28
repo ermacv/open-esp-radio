@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn active_icg_selection_preserves_inherited_bits_and_other_pmu_words() {
-        use oer_soc_espressif_esp32s31_pac::pmu::{PmuRadio, hp_active_icg_modem};
+        use oer_soc_espressif_esp32s31_pac::pmu::hp_active_icg_modem;
 
         for (inherited, selected) in [
             (0x0000_0000, 0x8000_0000),
@@ -71,27 +71,31 @@ mod tests {
             (0x5555_5555, 0x9555_5555),
             (0xaaaa_aaaa, 0xaaaa_aaaa),
         ] {
-            crate::radio::phy::registers::host::with_registers(inherited, |registers| {
-                registers.select_hp_active_modem_icg();
-                let pmu = &registers.peripherals.pmu_radio;
-                assert_eq!(
-                    pmu.read_hp_active_icg_modem()
-                        .hp_active_dig_icg_modem_code_variant(),
-                    Some(hp_active_icg_modem::HpActiveDigIcgModemCode::Active),
-                );
-                for (index, &offset) in
-                    PmuRadio::<oer_portable_machine_mmio::Host<'_>>::RADIO_PHY_REGISTER_IMAGE_OFFSETS
-                        .iter()
-                        .enumerate()
-                {
-                    let expected = if offset == hp_active_icg_modem::OFFSET as u32 {
-                        selected
-                    } else {
-                        inherited
-                    };
-                    assert_eq!(pmu.radio_phy_register_image(index), Some(expected));
-                }
-            });
+            let (code, memory) =
+                crate::radio::phy::registers::host::with_registers_memory(inherited, |registers| {
+                    registers.select_hp_active_modem_icg();
+                    registers
+                        .peripherals
+                        .pmu_radio
+                        .read_hp_active_icg_modem()
+                        .hp_active_dig_icg_modem_code_variant()
+                });
+            assert_eq!(
+                code,
+                Some(hp_active_icg_modem::HpActiveDigIcgModemCode::Active)
+            );
+            let (_, words) = memory
+                .iter()
+                .find(|(part, _)| *part == "pmu_radio")
+                .expect("the part's memory");
+            for (index, word) in words.iter().enumerate() {
+                let expected = if index == hp_active_icg_modem::OFFSET / 4 {
+                    selected
+                } else {
+                    inherited
+                };
+                assert_eq!(*word, expected, "word {index}");
+            }
         }
     }
 }

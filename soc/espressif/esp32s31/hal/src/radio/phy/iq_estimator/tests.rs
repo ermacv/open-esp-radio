@@ -2,9 +2,9 @@
 //! over its model: each operation against the PAC's accessors with literal
 //! values on a second journal, what it returned, and the model's rules.
 
+use oer_ip_espressif_fe_block::registers::estimator_control::{MeasurementEnable, StartEnable};
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_portable_values_bounded::bits::{U16, U32};
-use oer_soc_espressif_esp32s31_pac::fe::estimator_control::{MeasurementEnable, StartEnable};
 
 use super::{
     DcIqAccumulatorSnapshot, EstimatorReadiness, Indications, SignalPowerSnapshot,

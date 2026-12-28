@@ -56,6 +56,20 @@ struct UnitFile {
     sequences: Vec<FixedRegisterSequence>,
     #[serde(default)]
     narrowings: Vec<VendorNarrowing>,
+    #[serde(default)]
+    record_words: Vec<RecordWord>,
+}
+
+/// A register whose observation a diagnostic record keeps as the hardware has it: its read
+/// value gives the whole word, undecoded.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RecordWord {
+    /// The register, as the type names it.
+    pub register: String,
+    /// Which record keeps the word, and why its fields do not suffice.
+    pub reason: String,
+    pub sources: Vec<String>,
 }
 
 /// The access forms of the unit's words that no field accessor expresses,
@@ -597,6 +611,7 @@ impl Unit {
                 .to_owned();
         }
         let holders = hold(&block, &forms, &reached, &cite)?;
+        record_words(&block, &file.record_words, &reached, &cite)?;
         // A shared division reads, strobes, stores one field whole and
         // acknowledges a sample: another form writes a word others write.
         for form in forms.sequences.iter().map(|sequence| &sequence.name) {
@@ -689,12 +704,20 @@ impl Unit {
                 .ok_or_else(|| Error::new(&narrowing.name, "it names no field of the type"))?;
             narrowings.push((key, field, narrowing));
         }
-        let plan = TypePlan::new(
+        let mut plan = TypePlan::new(
             &self.block,
             Addressed::Instance,
             &layouts::carried(&self.layouts, "super::layouts"),
             &narrowings,
         )?;
+        for record in &self.file.record_words {
+            let template = plan
+                .templates
+                .iter_mut()
+                .find(|template| template.key == record.register)
+                .ok_or_else(|| Error::new(&record.register, "it is no register of the type"))?;
+            template.record = true;
+        }
         let offset_of = |entity: &str, name: &str| {
             self.offset(name)
                 .ok_or_else(|| Error::new(entity, format!("{name} is no register of the type")))
@@ -857,6 +880,55 @@ fn hold(
         begin(&narrowing.name, &narrowing.sources)?;
     }
     Ok(holders)
+}
+
+/// Each record word is a 32-bit register that some division holds, named once and with its reason,
+/// whose read has no side effect and whose every field has a value to observe.
+fn record_words(
+    block: &BlockType,
+    records: &[RecordWord],
+    reached: &[Reached],
+    cite: &impl Fn(&str, &[String]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut names = BTreeSet::new();
+    for record in records {
+        let entity = record.register.as_str();
+        let refused = |reason: &str| Err(Error::new(entity, reason));
+        if !names.insert(entity) {
+            return refused("the record word is named twice");
+        }
+        if record.reason.trim().is_empty() {
+            return refused("a record word names its reason");
+        }
+        cite(entity, &record.sources)?;
+        let Some(register) = block.templates.get(entity) else {
+            return refused("it is no register of the type");
+        };
+        let held = block
+            .elements
+            .iter()
+            .filter(|element| element.key == entity)
+            .all(|element| {
+                reached
+                    .iter()
+                    .any(|words| words.owned.contains(&element.offset))
+            });
+        if !held {
+            return refused("no division reads the record word");
+        }
+        if register.read_side_effect.is_some()
+            || register.fifo.is_some()
+            || register.data_port.is_some()
+        {
+            return refused("a record word reads without a side effect");
+        }
+        if register.fields.is_empty()
+            || !register.fields.iter().all(|field| field.class.observable())
+        {
+            return refused("a record word has a value to observe in every field");
+        }
+    }
+    Ok(())
 }
 
 /// The trait of what the type asks of its instance.

@@ -6,8 +6,9 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
+use oer_ip_espressif_fe_block::registers as fe;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::{fe, wifi_bb};
+use oer_soc_espressif_esp32s31_pac::wifi_bb;
 
 /// Enable the recovered PHY calibration clock.
 ///

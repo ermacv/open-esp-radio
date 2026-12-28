@@ -757,21 +757,7 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
                 ));
             }
             for field in word.fields() {
-                self.class(
-                    entity,
-                    field,
-                    matches!(
-                        field.class,
-                        FieldClass::Plain
-                            | FieldClass::ReadOnly
-                            | FieldClass::ReadObserved
-                            | FieldClass::SetOnly
-                            | FieldClass::SelfClearing
-                            | FieldClass::HardwareWritten
-                            | FieldClass::DebugOnly
-                    ),
-                    "a record word",
-                )?;
+                self.class(entity, field, field.class.observable(), "a record word")?;
             }
             // Some owner reads the word: the method is of its read value.
             self.owner(entity, target, None)?;

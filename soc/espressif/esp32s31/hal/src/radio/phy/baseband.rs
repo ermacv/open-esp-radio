@@ -51,7 +51,7 @@ pub fn observe_tx_dc_pwdet(registers: &impl SharedPhyAccess) -> (u8, u8) {
 /// hardware holds.
 pub fn observe_tone_path_0_control(
     registers: &impl SharedPhyAccess,
-) -> oer_soc_espressif_esp32s31_pac::fe::tone_path_0_control::R {
+) -> oer_ip_espressif_fe_block::registers::tone_path_0_control::R {
     crate::phy_blocks(registers)
         .phy_baseband_config_oracle
         .fe

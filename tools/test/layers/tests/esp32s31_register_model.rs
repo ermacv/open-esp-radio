@@ -694,7 +694,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
         "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for BluetoothInterruptBank<P>"
     ));
     // The irreducible acknowledgements render; ordinary transactions do not.
-    assert!(rendered.contains("pub fn frequency_parameter_0(&mut self)"));
+    assert!(rendered.contains("pub fn open_modem_pll_source_gate(&mut self)"));
     assert!(!rendered.contains("fn configure_bluetooth_cte_six_buffer_limit"));
     // The hardware facts the types state: the analog-I2C host words written
     // from zero.

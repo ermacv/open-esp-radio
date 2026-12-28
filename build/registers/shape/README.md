@@ -82,6 +82,8 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
     then written by its acknowledgement alone. The classes, the constraints and
     the owner of what a form reaches are checked with the chip that has the
     unit, at each instance whose division a part takes;
+  - `[[record-words]]`, the registers whose observation a diagnostic record keeps
+    whole, each with its `reason`, by the rule of the policy's kind of that name;
 - `layouts/`, the structures in RAM it reads or writes, a file a layout in the
   format of the register model's
   ([memory layouts](../model/README.md)); every file there is one, no list
