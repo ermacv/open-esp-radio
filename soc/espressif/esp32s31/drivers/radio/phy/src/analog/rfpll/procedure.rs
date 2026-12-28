@@ -10,7 +10,6 @@
 
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 #[cfg(test)]
-use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{
@@ -120,67 +119,6 @@ const SWITCH_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
 /// called this procedure, and no stand record holds the edge yet.
 pub(crate) const FREQUENCY_READY: BoundedPoll =
     BoundedPoll::constant::<10_000>(SETTLE_ONE_MICRO, Holds::Between);
-
-/// The bus's waits of a direct run at most, each an observation settle:
-/// - field writes, four waits each: three initial, three of the SDM's,
-///   four restart, the search's enable, and the code's bit 8 a sample in
-///   both directions and once for the final code;
-/// - byte writes, two waits each: three of the SDM's, and the code's low
-///   byte a sample and once for the final code;
-/// - reads, two waits each: every lock read, the two capacitor reads and a
-///   status a sample.
-#[cfg(test)]
-const SET_FREQUENCY_WAITS: u64 = {
-    let samples = 2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64;
-    (3 + 3 + 4 + 1 + samples + 1) * crate::analog::i2c::FIELD_WRITE_WAITS
-        + ((3 + samples + 1) + (LOCK_POLL.samples() as u64 + 2 + samples))
-            * crate::analog::i2c::COMMAND_WAITS
-};
-
-/// The longest a direct run waits: every lock settle, a capacitor settle a
-/// sample and one after the final code, and every wait of the bus.
-#[cfg(test)]
-pub(crate) const SET_FREQUENCY_BOUND: Duration = crate::wait::bound::total([
-    (1, LOCK_POLL.longest()),
-    (
-        2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64 + 1,
-        CAP_SETTLE.limit(),
-    ),
-    (SET_FREQUENCY_WAITS, crate::wait::poll::OBSERVATION.limit()),
-]);
-
-/// The bus's waits of the tracking's search at most, each an observation
-/// settle: field writes, four waits each (the search's enable, the code's
-/// bit 8 a sample in both directions and once for the final code); byte
-/// writes, two waits each (the code's low byte a sample and once for the
-/// final code); reads, two waits each (the two capacitor reads and a
-/// status a sample).
-#[cfg(test)]
-const TRACK_CAP_WAITS: u64 = {
-    let samples = 2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64;
-    (1 + samples + 1) * crate::analog::i2c::FIELD_WRITE_WAITS
-        + ((samples + 1) + (2 + samples)) * crate::analog::i2c::COMMAND_WAITS
-};
-
-/// The longest the tracking's search waits: a capacitor settle a sample,
-/// none after the final code, and every wait of the bus.
-#[cfg(test)]
-pub(crate) const TRACK_CAP_BOUND: Duration = crate::wait::bound::total([
-    (
-        2 * CAP_SEARCH_SAMPLES_PER_DIRECTION as u64,
-        CAP_SETTLE.limit(),
-    ),
-    (TRACK_CAP_WAITS, crate::wait::poll::OBSERVATION.limit()),
-]);
-
-/// The longest a table run waits: the switch's two settles and a settle
-/// between each two ready samples.
-#[cfg(test)]
-pub(crate) const SET_TABLE_FREQUENCY_BOUND: Duration = crate::wait::bound::total([
-    (1, SETTLE_ONE_MICRO.limit()),
-    (1, SWITCH_SETTLE.limit()),
-    (1, FREQUENCY_READY.longest()),
-]);
 
 const INITIAL: [FieldValue; 3] = [
     routed!(

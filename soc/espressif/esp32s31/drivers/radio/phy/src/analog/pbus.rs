@@ -72,29 +72,6 @@ const CLEAR: [ForceTest; 12] = {
     ]
 };
 
-/// The longest one force test waits: its one observation settle.
-#[cfg(test)]
-pub(crate) const FORCE_TEST_BOUND: oer_portable_time_values::Duration =
-    crate::wait::poll::OBSERVATION.limit();
-
-/// The longest [`work_mode`] waits: its two settles.
-#[cfg(test)]
-pub(crate) const WORK_MODE_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (1, SETTLE_ONE_MICRO.limit()),
-    (1, SETTLE_TWO_MICROS.limit()),
-]);
-
-/// The longest the PBUS clear waits: its twelve force tests and the work
-/// mode's two settles.
-#[cfg(test)]
-pub(crate) const PBUS_CLEAR_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(12, FORCE_TEST_BOUND), (1, WORK_MODE_BOUND)]);
-
-/// The longest a force or a release of TX/RX waits: its two settles.
-#[cfg(test)]
-pub(crate) const FORCE_TXRX_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(2, SETTLE_ONE_MICRO.limit())]);
-
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
 /// one poll, so its longest stretch is 20 µs of polls and its accesses; a
 /// wait that runs out is written to `record` at `site`.

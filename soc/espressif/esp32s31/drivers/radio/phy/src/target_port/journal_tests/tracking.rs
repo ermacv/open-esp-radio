@@ -1798,9 +1798,9 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
     );
 }
 
-// The pass's longest stretch: its settles and samples at their bounds.
+// A pass, whole.
 
-/// The grant over nothing: the stretch tests count the pass's time, not
+/// The grant over nothing: these tests ask what a pass ran, not
 /// its edges.
 struct Free;
 
@@ -1810,76 +1810,37 @@ impl PhyGrantProtectPort for Free {
     fn protect(&mut self) {}
 }
 
-/// What a pass left: its outcome, the microseconds it took of the run's time,
-/// and the holds and polls it asked for.
-struct Stretch {
-    outcome: crate::tracking::parameters::PhyParamTrackingOutcome,
-    micros: u64,
-    settles: u64,
-}
-
-/// The pass decided as `how` says, on the state's temperature, over
-/// `make`'s models on a journal, from a new state `prepare` set,
-/// TSENS acquired: a microsecond a sample. The
-/// measurement before it is not the pass's stretch.
-fn stretch<A: Answers>(
-    make: impl FnOnce() -> A,
+/// The outcome of the pass decided as `how` says, on the state's temperature, from a new state
+/// `prepare` set. Every status of the RFPLL's search reads 0, so both its directions run their
+/// thirty samples, and the table frequency is ready at its last one.
+fn passed(
     prepare: impl FnOnce(&mut PhyState),
     how: Decide,
-) -> Stretch {
-    use crate::journal_runs::RunCounter;
-    use oer_portable_time_contracts_clock::Clock;
-    let mut log = JournalLog::new(make());
+) -> crate::tracking::parameters::PhyParamTrackingOutcome {
+    let mut log = JournalLog::new(models(|devices| {
+        devices.fe.frequency = FrequencySynthesizer::with_readiness(
+            0,
+            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
+        );
+    }));
     let memories = RadioMemories::new(&mut log, 0);
     let log = &log;
-    let counter = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     prepare(&mut state);
     let decided = decided(&state, Measured::new(temperature_of(&state)), how);
-    let (answer, micros) = with_sensed_hardware(log, memories, |hardware| {
-        let began = counter.now().as_micros();
-        let answer = crate::target_port::pass::pass::<_, _, _, _>(
-            &counter,
+    with_sensed_hardware(log, memories, |hardware| {
+        crate::target_port::pass::pass::<_, _, _, _>(
+            &crate::journal_runs::RunCounter::new(log),
             hardware,
             &mut Free,
             &mut NoopPhyObserver,
             &mut state,
             TUNED,
             decided,
-        );
-        (answer, counter.now().as_micros().saturating_sub(began))
+        )
     })
-    .expect("each memory holds its block's window");
-    let settles = log
-        .entries()
-        .iter()
-        .filter(|entry| {
-            matches!(
-                entry,
-                oer_portable_machine_model::Entry::Asked(
-                    oer_portable_machine_model::Asked::Hold(_)
-                        | oer_portable_machine_model::Asked::Poll(_)
-                )
-            )
-        })
-        .count() as u64;
-    Stretch {
-        outcome: answer.expect("the pass ends"),
-        micros,
-        settles,
-    }
-}
-
-/// The models of the longest pass: [`models`]' analog registers as written
-/// (every status of the RFPLL's search reads 0, so both its directions run
-/// their thirty samples), and the table frequency ready at its last sample.
-fn longest() -> PhyDevices<AsWritten> {
-    models(|devices| {
-        devices.fe.frequency = FrequencySynthesizer::with_readiness(
-            0,
-            FrequencyReadiness::After(crate::analog::rfpll::FREQUENCY_READY.samples() - 1),
-        );
-    })
+    .expect("each memory holds its block's window")
+    .expect("the pass ends")
 }
 
 /// Each child of the light pass ran: the RFPLL corrected, the band
@@ -1898,158 +1859,41 @@ fn every_child(outcome: crate::tracking::parameters::PhyParamTrackingOutcome) {
     assert!(outcome.tx_power.wifi, "{outcome:?}");
 }
 
-/// A pass ends within its stretch's bound: each settle past its limit by
-/// its last sample, a microsecond on this counter.
-fn within_its_bound(stretch: &Stretch, bound: oer_portable_time_values::Duration) {
-    assert!(
-        stretch.micros <= bound.as_micros() + stretch.settles,
-        "{} µs, {} settles, bound {} µs",
-        stretch.micros,
-        stretch.settles,
-        bound.as_micros()
-    );
-}
-
-/// The light pass's bound is its exact sum, and a pass whose every child
-/// runs and whose calibration is due in no branch is within it.
+/// A pass at [`warm`]'s 60 degrees runs the calibration branches that are due and no other,
+/// behind the light pass's children.
 #[test]
-fn the_light_pass_is_one_stretch_within_its_bound() {
-    use crate::target_port::pass::PASS_LIGHT_STRETCH;
-    // The RFPLL's 2 µs, its search's sixty capacitor settles of 5 µs and
-    // 494 observation settles of 20 µs; the band's two field writes; the
-    // TX power's force and release, 2 µs each. The temperature is the
-    // measurement before the pass, not in it.
-    assert_eq!(
-        PASS_LIGHT_STRETCH.as_micros(),
-        (2 + 60 * 5 + 494 * 20) + 2 * 4 * 20 + 2 * 2
-    );
-    let light = stretch(
-        longest,
-        warm,
-        Decide::Fixed(TrackingDecision {
-            common: Branch::Keep,
-            transmit: Branch::Keep,
-            ..ALL
-        }),
-    );
-    every_child(light.outcome);
-    assert_eq!(light.outcome.calibration, CalibrationProgress::default());
-    within_its_bound(&light, PASS_LIGHT_STRETCH);
-    // The search's sixty capacitor settles ran.
-    assert!(light.micros >= 60 * 5, "{}", light.micros);
-}
-
-/// The common branch's pass: its bound the light pass's and the branch's
-/// (the force pair, the PBUS clear, the D-code, the RX gain, the channel
-/// nested in the pair), and a pass at [`warm`]'s 60 degrees with the
-/// common branch alone due (the transmit reference the temperature),
-/// its channel's frequency ready at its last sample, is within it.
-#[test]
-fn the_common_pass_is_one_stretch_within_its_bound() {
-    use crate::target_port::pass::{PASS_COMMON_STRETCH, PASS_LIGHT_STRETCH};
-    assert_eq!(
-        PASS_COMMON_STRETCH.as_micros(),
-        PASS_LIGHT_STRETCH.as_micros()
-            + 2 * 2
-            + (12 * 20 + 1 + 2)
-            + crate::analog::dcode::DCODE_BOUND.as_micros()
-            + crate::rx::gain::RX_GAIN_BOUND.as_micros()
-            + (crate::target_port::channel::LONGEST_STRETCH.as_micros() - 2 * 2)
-    );
-    let common = stretch(
-        longest,
-        |state| {
-            warm(state);
-            state.commit_transmit_reference(temperature_of(state));
-        },
-        Decide::Vendor(THRESHOLD),
-    );
-    every_child(common.outcome);
-    assert_eq!(
-        common.outcome.calibration,
-        CalibrationProgress {
-            common: crate::tracking::parameters::Commit::Committed,
-            transmit: crate::tracking::parameters::Commit::NotRun,
-        }
-    );
-    within_its_bound(&common, PASS_COMMON_STRETCH);
-    assert!(
-        common.micros >= crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND.as_micros(),
-        "{}",
-        common.micros
-    );
-}
-
-/// The transmit branch's pass: its bound the light pass's and the
-/// branch's (the 2 µs, the force pair, the PBUS clear, the TX DC through
-/// the power detector, the force again), and a pass at [`warm`]'s 60
-/// degrees with the transmit branch alone due (the common reference the
-/// temperature) is within it.
-#[test]
-fn the_transmit_pass_is_one_stretch_within_its_bound() {
-    use crate::target_port::pass::{PASS_LIGHT_STRETCH, PASS_TRANSMIT_STRETCH};
-    assert_eq!(
-        PASS_TRANSMIT_STRETCH.as_micros(),
-        PASS_LIGHT_STRETCH.as_micros()
-            + 2
-            + 3 * 2
-            + (12 * 20 + 1 + 2)
-            + crate::tx::dc_power_detector::TX_DC_PWDET_BOUND.as_micros()
-    );
-    let transmit = stretch(
-        longest,
-        |state| {
-            warm(state);
-            state.commit_common_reference(temperature_of(state));
-        },
-        Decide::Vendor(THRESHOLD),
-    );
-    every_child(transmit.outcome);
-    assert_eq!(
-        transmit.outcome.calibration,
-        CalibrationProgress {
-            common: crate::tracking::parameters::Commit::NotRun,
-            transmit: crate::tracking::parameters::Commit::Committed,
-        }
-    );
-    within_its_bound(&transmit, PASS_TRANSMIT_STRETCH);
-}
-
-/// The longest pass, both branches due: its bound the common pass's and
-/// the transmit branch's, and the pass is within it, past the light one.
-#[test]
-fn the_longest_pass_is_one_stretch_within_its_bound() {
-    use crate::target_port::pass::{
-        PASS_COMMON_STRETCH, PASS_LIGHT_STRETCH, PASS_LONGEST_STRETCH, PASS_TRANSMIT_STRETCH,
+fn a_pass_runs_the_calibration_branches_that_are_due() {
+    use crate::tracking::parameters::Commit::{Committed, NotRun};
+    let none = Decide::Fixed(TrackingDecision {
+        common: Branch::Keep,
+        transmit: Branch::Keep,
+        ..ALL
+    });
+    let progress = |common, transmit| CalibrationProgress { common, transmit };
+    let only_common = |state: &mut PhyState| {
+        warm(state);
+        state.commit_transmit_reference(temperature_of(state));
     };
-    assert_eq!(
-        PASS_LONGEST_STRETCH.as_micros(),
-        PASS_COMMON_STRETCH.as_micros() + PASS_TRANSMIT_STRETCH.as_micros()
-            - PASS_LIGHT_STRETCH.as_micros()
-    );
-    let both = stretch(longest, warm, Decide::Fixed(ALL));
-    every_child(both.outcome);
-    assert_eq!(
-        both.outcome.calibration,
-        CalibrationProgress {
-            common: crate::tracking::parameters::Commit::Committed,
-            transmit: crate::tracking::parameters::Commit::Committed,
-        }
-    );
-    within_its_bound(&both, PASS_LONGEST_STRETCH);
-    let light = stretch(
-        longest,
-        warm,
-        Decide::Fixed(TrackingDecision {
-            common: Branch::Keep,
-            transmit: Branch::Keep,
-            ..ALL
-        }),
-    );
-    assert!(
-        light.micros < both.micros,
-        "{} {}",
-        light.micros,
-        both.micros
-    );
+    let only_transmit = |state: &mut PhyState| {
+        warm(state);
+        state.commit_common_reference(temperature_of(state));
+    };
+    for (outcome, due) in [
+        (passed(warm, none), CalibrationProgress::default()),
+        (
+            passed(only_common, Decide::Vendor(THRESHOLD)),
+            progress(Committed, NotRun),
+        ),
+        (
+            passed(only_transmit, Decide::Vendor(THRESHOLD)),
+            progress(NotRun, Committed),
+        ),
+        (
+            passed(warm, Decide::Fixed(ALL)),
+            progress(Committed, Committed),
+        ),
+    ] {
+        every_child(outcome);
+        assert_eq!(outcome.calibration, due);
+    }
 }

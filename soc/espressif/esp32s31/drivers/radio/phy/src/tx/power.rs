@@ -499,15 +499,6 @@ const fn requested_attenuation(base_attenuation: i16, serial_error: i16) -> u8 {
     )
 }
 
-/// The longest [`power_control_point`] spins: its iterations, each two
-/// measurements of two tone conversions.
-#[cfg(test)]
-pub(crate) const POWER_CONTROL_POINT_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(
-        POWER_CONTROL_MAX_ITERATIONS as u64 * 4,
-        crate::tx::sar::TONE_CONVERSION_BOUND,
-    )]);
-
 /// One point of `phy_rfcal_pwrctrl`, whole: up to ten iterations of the
 /// tone at the requested attenuation and two measurements of two tone
 /// conversions each, the serial error moved by the measured error until it
@@ -585,26 +576,6 @@ pub(crate) fn power_control_point<
         iteration = iteration.wrapping_add(1);
     }
 }
-
-/// The longest [`tx_power`]'s calibration spins: the environment's two
-/// ends, each channel's table frequency, capacitance write and point, the
-/// two reference codes, and the first channel's frequency and capacitance
-/// written again after them.
-#[cfg(test)]
-pub(crate) const TX_POWER_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (1, crate::tx::calibration::ENTER_TX_CALIBRATION_BOUND),
-    (1, crate::tx::calibration::EXIT_TX_CALIBRATION_BOUND),
-    (
-        CHANNEL_FREQUENCIES.len() as u64 + 1,
-        crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND,
-    ),
-    (
-        (CHANNEL_FREQUENCIES.len() as u64 + 1) * crate::analog::i2c::COMMAND_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    ),
-    (CHANNEL_FREQUENCIES.len() as u64, POWER_CONTROL_POINT_BOUND),
-    (2 * 4, crate::tx::sar::TONE_CONVERSION_BOUND),
-]);
 
 /// What the points of a calibration found so far.
 struct Points {

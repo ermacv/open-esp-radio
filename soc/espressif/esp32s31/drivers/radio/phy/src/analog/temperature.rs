@@ -26,8 +26,6 @@ mod journal_tests;
 mod procedure;
 
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range};
-#[cfg(test)]
-pub(crate) use procedure::TEMPERATURE_BOUND;
 pub use procedure::selected_from;
 pub(crate) use procedure::temperature;
 

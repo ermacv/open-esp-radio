@@ -19,40 +19,6 @@ use crate::{
 };
 use oer_soc_espressif_esp32s31_hal::system::owner::{PhyInitializationAccess, SharedPhyAccess};
 
-/// The light pass's longest stretch: the RFPLL's correction, the band's
-/// two writes and the TX power, each at its bound; no calibration branch.
-#[cfg(test)]
-pub(crate) const PASS_LIGHT_STRETCH: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (1, super::tracking::RFPLL_BOUND),
-        (1, crate::tracking::i2c::WIFI_I2C_BAND_BOUND),
-        (1, super::tracking::TX_POWER_TRACKING_BOUND),
-    ]);
-
-/// The pass's longest stretch with the common branch alone.
-#[cfg(test)]
-pub(crate) const PASS_COMMON_STRETCH: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (1, PASS_LIGHT_STRETCH),
-        (1, super::tracking::COMMON_BRANCH_BOUND),
-    ]);
-
-/// The pass's longest stretch with the transmit branch alone.
-#[cfg(test)]
-pub(crate) const PASS_TRANSMIT_STRETCH: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (1, PASS_LIGHT_STRETCH),
-        (1, super::tracking::TRANSMIT_BRANCH_BOUND),
-    ]);
-
-/// The pass's longest stretch, both branches due: the longest of all.
-#[cfg(test)]
-pub(crate) const PASS_LONGEST_STRETCH: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (1, PASS_COMMON_STRETCH),
-        (1, super::tracking::TRANSMIT_BRANCH_BOUND),
-    ]);
-
 /// The pass's measurement: the sensor read once, the value and its window
 /// written into `state` (the record of what was measured and when, and the
 /// temperature the children read), given as the [`Measured`] the decision
@@ -95,10 +61,17 @@ where
 
 /// One pass over `state` as `decided` names it: what each child committed. Every
 /// child is a plain function and no wait leaves through the timer, so the
-/// pass is one too: its longest stretch is the whole pass,
-/// [`PASS_LONGEST_STRETCH`] of settles and samples at their bounds with
-/// both calibration branches due ([`PASS_LIGHT_STRETCH`] with none), held
-/// by `journal_tests::tracking`'s stretch tests.
+/// pass is one too, and its longest stretch is the whole pass.
+///
+/// - **With a calibration branch due**, 29.7 ms at most: the longest one
+///   measured, 19.7 ms (HW_S31_PHY_STRETCHES_20261222), and one poll at its
+///   bound, the longest a pass has: the estimator's 10 000 holds of 1 µs
+///   ([`crate::calibration::estimator`]). A poll of a pass that runs out ends
+///   it, so no second one follows.
+/// - **With none**, not measured. It has no poll but the analog bus's and the
+///   PBUS's observations of 20 µs each, and one of those that runs out ends it.
+///
+/// It holds off the tasks of its caller's level and of those below.
 ///
 /// # Errors
 ///

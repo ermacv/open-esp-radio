@@ -6,6 +6,16 @@ use super::{
 use crate::analog::rfpll::SynthesizerFrequency;
 use oer_portable_machine_mmio::LayoutWord;
 
+/// The arithmetic of rev0 ROM `phy_get_freq_mem_addr`, whole: `base + index * stride + offset`, retained to the
+/// sixteen-bit frequency-memory address domain.
+const fn phy_get_freq_mem_addr(base: u32, stride: u32, index: u32, offset: u32) -> u16 {
+    oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(
+        base.wrapping_add(index.wrapping_mul(stride))
+            .wrapping_add(offset),
+    )
+    .get()
+}
+
 const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
     parameters: PhyFrequencyTableParameters {
         middle_xtal_duty: 0x2a,
@@ -18,11 +28,8 @@ const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
 
 #[test]
 fn frequency_memory_address_matches_wrapping_rom_arithmetic() {
-    assert_eq!(super::phy_get_freq_mem_addr(0x20, 7, 84, 6), 0x272);
-    assert_eq!(
-        super::phy_get_freq_mem_addr(0xffff_ffff, 0xffff_ffff, 2, 3),
-        0
-    );
+    assert_eq!(phy_get_freq_mem_addr(0x20, 7, 84, 6), 0x272);
+    assert_eq!(phy_get_freq_mem_addr(0xffff_ffff, 0xffff_ffff, 2, 3), 0);
 }
 
 #[test]
@@ -35,7 +42,7 @@ fn record_addresses_match_the_rom_arithmetic() {
         while let Some(written) = word {
             assert_eq!(
                 record_address(current, written).get(),
-                super::phy_get_freq_mem_addr(0x20, 7, current.to_u32(), word_index * 3)
+                phy_get_freq_mem_addr(0x20, 7, current.to_u32(), word_index * 3)
             );
             words += 1;
             word_index += 1;

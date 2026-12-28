@@ -213,27 +213,6 @@ pub struct PhyTxCapOutcome {
     pub attenuation: u8,
 }
 
-/// The longest [`enter_tx_calibration`] spins: its fifteen force tests,
-/// each at its longest; the rest are writes.
-#[cfg(test)]
-pub(crate) const ENTER_TX_CALIBRATION_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(
-        TX_DEBUG_PBUS_COUNT as u64,
-        crate::analog::pbus::FORCE_TEST_BOUND,
-    )]);
-
-/// The longest [`exit_tx_calibration`] spins: its seven force tests, each
-/// at its longest, and the work mode's two settles.
-#[cfg(test)]
-pub(crate) const EXIT_TX_CALIBRATION_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (
-            TX_WORK_PBUS_COUNT as u64,
-            crate::analog::pbus::FORCE_TEST_BOUND,
-        ),
-        (1, crate::analog::pbus::WORK_MODE_BOUND),
-    ]);
-
 /// The force tests of the environment's entry ([`tx_debug_pbus`]).
 const TX_DEBUG_PBUS_COUNT: u8 = 15;
 /// The force tests of its exit ([`tx_work_pbus`]).
@@ -301,12 +280,6 @@ pub(crate) fn force_dco<
 
 /// The DCO points [`force_dco`] forces.
 const DCO_POINTS: u8 = 4;
-
-/// The longest [`force_dco`] spins: its four force tests, each at its
-/// longest.
-#[cfg(test)]
-pub(crate) const FORCE_DCO_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(DCO_POINTS as u64, crate::analog::pbus::FORCE_TEST_BOUND)]);
 
 /// The calibration path on: the TX clock, the power detector and its
 /// calibration mode.
@@ -568,21 +541,6 @@ const ONE_SAMPLE: core::num::NonZeroU8 = core::num::NonZeroU8::MIN;
 /// after each TX power calibration.
 pub(crate) const TONE_ARM: crate::tx::sar::ToneArm = crate::tx::sar::ToneArm::Kept;
 
-/// The longest [`power_attenuation`] spins: its iterations, each the
-/// tone's 2 µs and two tone conversions; the tone's writes are writes.
-#[cfg(test)]
-pub(crate) const POWER_ATTENUATION_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (
-            PHY_POWER_ATTENUATION_MAX_ITERATIONS as u64,
-            crate::wait::SETTLE_TWO_MICROS.limit(),
-        ),
-        (
-            PHY_POWER_ATTENUATION_MAX_ITERATIONS as u64 * 2,
-            crate::tx::sar::TONE_CONVERSION_BOUND,
-        ),
-    ]);
-
 /// The tone's attenuation byte of an attenuation the search holds as 16
 /// bits: its low byte. Below zero, which the back-off by 20 reaches from
 /// below 20, the byte wraps as the vendor's does (19 − 20 → 0xff).
@@ -678,22 +636,6 @@ pub(crate) fn power_attenuation<
         }
     }
 }
-
-/// The candidates of the capacitance search, both banks: 8 and 14.
-#[cfg(test)]
-const TX_CAP_CANDIDATES: u64 = 8 + 14;
-
-/// The longest [`tx_cap_search`] spins: each candidate's field write and
-/// conversion, each of the two banks' best written.
-#[cfg(test)]
-pub(crate) const TX_CAP_SEARCH_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (
-            (TX_CAP_CANDIDATES + 2) * crate::analog::i2c::FIELD_WRITE_WAITS,
-            crate::wait::poll::OBSERVATION.limit(),
-        ),
-        (TX_CAP_CANDIDATES, crate::tx::sar::TONE_CONVERSION_BOUND),
-    ]);
 
 /// The capacitance search of one channel, whole: the tone at the request's
 /// attenuation; for each bank, every candidate from its largest down

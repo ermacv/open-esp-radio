@@ -19,10 +19,10 @@
 //! whole analog-bus transaction ([`crate::analog::i2c::write_byte`],
 //! [`crate::analog::i2c::read_byte`]) whose waits are observation
 //! settles. It waits on no timer, so its longest stretch is the whole
-//! channel: [`LONGEST_STRETCH`], 10 216 µs of settles and samples at
-//! their bounds (the frequency's ready samples nearly all of it), plus its
-//! register accesses and the gain memory's 32 entries (63 µs measured,
-//! `executor/step/channel_gain.rs` at `561975d93`). The stretch holds off
+//! channel, 10.2 ms at most: the longest one measured, 160 µs
+//! (HW_S31_PHY_STRETCHES_20261222), and the frequency's ready poll at its
+//! bound, 9 999 µs of holds. That poll is the channel's longest, and one
+//! that runs out ends the channel, so no second one follows it. The stretch holds off
 //! every task of the level the program runs on and every level below it:
 //! on the pair's receiver the radio's level task (P2) and the
 //! application's executor (P1), which has no deadline; the tracking's
@@ -45,36 +45,6 @@ use crate::{
     scope::{Level, within},
     state::PhyState,
 };
-
-/// The channel's longest stretch nested in a caller's pair (the common
-/// branch's restore): its enter selects nothing and its leave forces
-/// again, one force of the three of [`LONGEST_STRETCH`].
-#[cfg(test)]
-pub(crate) const NESTED_STRETCH: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (1, crate::analog::pbus::FORCE_TXRX_BOUND),
-    (1, crate::analog::temperature::TEMPERATURE_BOUND),
-    (1, crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND),
-    (
-        2 * crate::analog::i2c::COMMAND_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    ),
-]);
-
-/// The channel's longest stretch, the whole channel, its settles and
-/// samples at their bounds, at the outermost depth (its force's set-up,
-/// its nested pair's force again and its release, 2 µs each): the
-/// temperature's bound, the table frequency's, and the TX capacitance's
-/// write and read, one byte's transaction each.
-#[cfg(test)]
-pub(crate) const LONGEST_STRETCH: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (3, crate::analog::pbus::FORCE_TXRX_BOUND),
-    (1, crate::analog::temperature::TEMPERATURE_BOUND),
-    (1, crate::analog::rfpll::SET_TABLE_FREQUENCY_BOUND),
-    (
-        2 * crate::analog::i2c::COMMAND_WAITS,
-        crate::wait::poll::OBSERVATION.limit(),
-    ),
-]);
 
 /// The TX capacitance's byte on the analog bus.
 const TX_CAP: Byte = routed_byte!(TX_CAP_ADDRESS);

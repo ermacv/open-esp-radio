@@ -29,7 +29,7 @@ use oer_soc_espressif_esp32s31_hal::{
 
 mod procedure;
 #[cfg(test)]
-pub(crate) use procedure::{CHANNEL_FREQUENCY_INIT_BOUND, FREQUENCY_I2C_BOUND, frequency_table};
+pub(crate) use procedure::frequency_table;
 pub(crate) use procedure::{cap_memory, channel_frequency_init, frequency_i2c};
 
 pub const PHY_FREQUENCY_TABLE_ENTRY_COUNT: u8 = 85;
@@ -242,18 +242,6 @@ pub(crate) fn read_word(bits: u32) -> PhyFrequencyMemoryRecordCapAndSdm {
         .with_cap_low(cap_low)
         .with_cap_high_byte(cap_high)
         .with_sdm_low_byte(sdm_low)
-}
-
-/// Exact non-I/O arithmetic of complete rev0 ROM
-/// `phy_get_freq_mem_addr`: `base + index * stride + offset`, retained to the
-/// sixteen-bit frequency-memory address domain.
-#[cfg(test)]
-pub const fn phy_get_freq_mem_addr(base: u32, stride: u32, index: u32, offset: u32) -> u16 {
-    oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(
-        base.wrapping_add(index.wrapping_mul(stride))
-            .wrapping_add(offset),
-    )
-    .get()
 }
 
 const PHY_RF_FREQUENCY_MEMORY_WRITE_MODE: u8 = 3;

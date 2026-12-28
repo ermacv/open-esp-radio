@@ -355,9 +355,7 @@ and its root, the power control point and the TX power
 ([`tx::dc_offset`](src/tx/dc_offset.rs)) and the TX DC through the power
 detector ([`tx::dc_power_detector`](src/tx/dc_power_detector.rs)). Their
 levels (the calibration environment, the PBUS debug mode, the TX DC entry,
-the detector's path) are run by [`scope::within`](src/scope.rs), and each
-declares its longest run, held by a test against a journal run that spins
-long. Each power-detector conversion is [`tx::sar::convert`](src/tx/sar.rs),
+the detector's path) are run by [`scope::within`](src/scope.rs). Each power-detector conversion is [`tx::sar::convert`](src/tx/sar.rs),
 lent the registers and the settle counter: the tone armed, a settle of
 1 µs, the SAR triggered, a settle of 2 µs, then readiness read; a tone
 conversion reads up to forty times, a microsecond held between each two, 39 µs
@@ -394,8 +392,7 @@ their level is made and write it back at its take-down, so no calibration
 leaves the word owed to the PHY's take-down. That value read for its
 take-down is debt: what removes it is the table of the word's fields'
 readers after the write-back and a stand reading of the word in the
-calibration's region. Each procedure declares its longest run, held by a
-test against a journal run that spins long; where each fault leaves PBUS's
+calibration's region. Where each fault leaves PBUS's
 mode, the loopback, the tone and the correction modes is held by a test of
 each fault point.
 Interrupts remain enabled and the physical owner remains held until terminal
@@ -459,10 +456,10 @@ MAC's per-rate table applies when it builds it
 (`PhyTxTargetPowerProfile::pair`). Its frequency step is
 `set_table_frequency`; its two TX-capacitance transactions are whole
 analog-bus transactions (`analog::i2c::write_byte`, `read_byte`). Every
-wait in it is a spun settle, so its longest stretch is the whole channel:
-10 216 µs of settles and samples at their bounds (`LONGEST_STRETCH`, the
-frequency's ready samples nearly all of it), said at its site with what it
-holds off.
+wait in it is a spun settle, so its longest stretch is the whole channel,
+said at its site with what it holds off: the longest one measured and the
+frequency's ready poll at its bound, since a poll that runs out ends the
+channel. A tracking pass says its own the same way.
 
 Wi-Fi temperature-band tracking (T3) is a plain function: its two field
 writes run in order, each one whole analog-bus transaction

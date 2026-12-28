@@ -200,22 +200,6 @@ const RX_DCO_CONTROL: u16 = 0x0fa0;
 const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
 
-/// The longest [`rx_dco`] spins: every iteration's two force tests, its
-/// settle and a DC/IQ estimate whose poll never sees ready, after the four
-/// set-up force tests.
-#[cfg(test)]
-pub(crate) const RX_DCO_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (
-        4 + 2 * MAX_ITERATIONS as u64,
-        crate::analog::pbus::FORCE_TEST_BOUND,
-    ),
-    (MAX_ITERATIONS as u64, RX_DCO_SETTLE.limit()),
-    (
-        MAX_ITERATIONS as u64,
-        crate::calibration::estimator::DC_IQ_BOUND,
-    ),
-]);
-
 /// The RX DCO's control field held cleared (pinned libphy
 /// `phy_xtal_duty_cal`, rev0 ROM `phy_pbus_rx_dco_cal`), a level run by
 /// [`crate::scope::within`]: its set-up clears the field, its take-down
@@ -389,15 +373,6 @@ fn rx_dco_rounds<
         iteration = completed;
     }
 }
-
-/// The longest [`rx_dc_minimum`] spins: every attempt a DC/IQ estimate
-/// whose poll never sees ready.
-#[cfg(test)]
-pub(crate) const RX_DC_MINIMUM_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(
-        RX_DC_MINIMUM_MAX_ATTEMPTS as u64,
-        crate::calibration::estimator::DC_IQ_BOUND,
-    )]);
 
 /// The search for the RX DC estimate of least power, whole:
 /// `phy_rxdc_est_min`. Up to eight DC/IQ estimates; an estimate below the power found so far is kept when no

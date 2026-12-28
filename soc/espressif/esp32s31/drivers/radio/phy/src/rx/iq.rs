@@ -17,9 +17,7 @@ mod procedure;
 pub(crate) use procedure::rx_iq_init;
 #[cfg(test)]
 pub(crate) use procedure::{
-    RX_IQ_COVER_BOUND, RX_IQ_DATA_BOUND, RX_IQ_ESTIMATE_BOUND, RX_IQ_GAIN_BOUND, RX_IQ_INIT_BOUND,
-    RX_IQ_RF_CALIBRATION_BOUND, rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_mismatch,
-    rx_iq_rf_calibration, rx_iq_total_power,
+    rx_iq_cover, rx_iq_data, rx_iq_gain, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

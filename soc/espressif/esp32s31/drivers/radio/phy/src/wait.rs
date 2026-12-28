@@ -11,8 +11,6 @@ use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_time_values::{DomainDuration, Duration};
 
-#[cfg(test)]
-pub(crate) mod bound;
 pub(crate) mod poll;
 
 #[cfg(test)]

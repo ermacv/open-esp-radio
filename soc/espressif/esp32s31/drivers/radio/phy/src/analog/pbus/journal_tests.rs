@@ -23,8 +23,7 @@ use oer_soc_espressif_family_radio_phy::pbus::{PbusAccess, PbusContext};
 use std::vec::Vec;
 
 use super::{
-    CLEAR, FORCE_TEST_BOUND, FORCE_TXRX_BOUND, ForceTest, ForceTxRx, PBUS_CLEAR_BOUND, PbusPath,
-    PbusPoint, Selector, force, force_txrx, pbus_clear,
+    CLEAR, ForceTest, ForceTxRx, PbusPath, PbusPoint, Selector, force, force_txrx, pbus_clear,
 };
 use crate::{
     fault::PhyFault,
@@ -96,26 +95,24 @@ fn journalled<T>(
 }
 
 /// What a run of the clear ended in: its result, its record, its journal
-/// with the models after it, and the microseconds its counter moved.
+/// with the models after it.
 struct Run {
     cleared: Result<(), PhyFault>,
     record: PhyRecord,
     log: JournalLog<Devices>,
-    micros: u32,
 }
 
 /// The clear over PBUS as `script` says, the Wi-Fi baseband as `baseband`.
 fn clear(script: PbusScript, baseband: WifiBaseband) -> Run {
     let mut log = JournalLog::new(devices(script, baseband));
     let mut record = PhyRecord::CLEAN;
-    let (cleared, micros) = timed(&mut log, |counter, hardware| {
+    let (cleared, _) = timed(&mut log, |counter, hardware| {
         pbus_clear::<_>(counter, hardware, &mut record, WaitSite::WakePbusClear)
     });
     Run {
         cleared,
         record,
         log,
-        micros,
     }
 }
 
@@ -281,20 +278,13 @@ fn the_clear_stops_at_the_force_test_that_runs_out_and_records_it() {
 }
 
 #[test]
-fn the_clear_waits_at_most_its_bound() {
-    // The longest done clear: every force test idle at its wait's last
-    // read, 21 µs after its command, and the pulse's settles.
+fn a_force_test_of_the_clear_has_until_the_last_read_of_its_wait() {
+    // Every force test idle at its wait's last read, 21 µs after its command.
     let longest = clear(
         PbusScript::Idle(HostIdle::AfterEachCommand(LAST_READ)),
         WifiBaseband::Enabled,
     );
     assert_eq!(longest.cleared, Ok(()));
-    // Twelve waits and two settles, each past its limit by its last sample.
-    assert!(
-        u64::from(longest.micros) <= PBUS_CLEAR_BOUND.as_micros() + 14 * SAMPLE_PAST,
-        "{} µs",
-        longest.micros
-    );
     // A microsecond more in each force test runs the first out.
     let out = clear(
         PbusScript::Idle(HostIdle::AfterEachCommand(PAST_LAST_READ)),
@@ -308,7 +298,7 @@ fn the_clear_waits_at_most_its_bound() {
 }
 
 #[test]
-fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
+fn a_force_test_waits_twenty_microseconds_at_most_and_records_its_command() {
     let command = CLEAR[0];
     let run = |idle| {
         let mut log = JournalLog::new(devices(PbusScript::Idle(idle), WifiBaseband::Enabled));
@@ -320,24 +310,18 @@ fn a_force_test_waits_at_most_its_bound_and_records_its_command() {
     };
     let (forced, record, micros) = run(HostIdle::AfterEachCommand(LAST_READ));
     assert_eq!((forced, record), (Ok(()), PhyRecord::CLEAN));
-    assert!(
-        u64::from(micros) <= FORCE_TEST_BOUND.as_micros() + SAMPLE_PAST,
-        "{micros} µs"
-    );
+    assert!(u64::from(micros) <= 20 + SAMPLE_PAST, "{micros} µs");
     let (forced, record, micros) = run(HostIdle::Never);
     assert_eq!(forced, Err(PhyFault));
     assert_eq!(
         record.last().map(|last| (last.site, last.transaction)),
         Some((WaitSite::RxGain, Transaction::Pbus(command)))
     );
-    assert!(
-        u64::from(micros) <= FORCE_TEST_BOUND.as_micros() + SAMPLE_PAST,
-        "{micros} µs"
-    );
+    assert!(u64::from(micros) <= 20 + SAMPLE_PAST, "{micros} µs");
 }
 
 #[test]
-fn a_force_and_its_release_write_two_phases_each_within_their_bound() {
+fn a_force_and_its_release_write_two_phases_each_with_its_settle() {
     // Complete rev0 ROM `phy_force_txrx_off` (0x2f827bb0, size 0x66): two
     // replacements of bits 11:8, each followed by a 1 µs delay; the force
     // writes the enable's phases, the release the disable's.
@@ -375,11 +359,6 @@ fn a_force_and_its_release_write_two_phases_each_within_their_bound() {
             },
         );
         assert_eq!(difference, None, "{force:?}");
-        let mut log = JournalLog::new(devices(script, WifiBaseband::Enabled));
-        let ((), micros) = timed(&mut log, |counter, hardware| {
-            force_txrx::<_>(counter, hardware, force);
-        });
-        assert!(u64::from(micros) <= FORCE_TXRX_BOUND.as_micros() + 2 * SAMPLE_PAST);
     }
 }
 

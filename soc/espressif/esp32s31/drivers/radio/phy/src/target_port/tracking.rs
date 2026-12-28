@@ -245,46 +245,6 @@ impl<R: SharedPhyContext> Level for BandwidthZero<'_, R> {
     }
 }
 
-/// The longest the RFPLL's correction waits: the hardware frequency
-/// control's 2 µs and the tracking's search; the grant, the memory's
-/// correction and the take-downs wait on nothing.
-#[cfg(test)]
-pub(crate) const RFPLL_BOUND: oer_portable_time_values::Duration = crate::wait::bound::total([
-    (1, crate::wait::SETTLE_TWO_MICROS.limit()),
-    (1, crate::analog::rfpll::TRACK_CAP_BOUND),
-]);
-
-/// The longest the TX power waits: its force and its release; the BBPLL
-/// calibration, the grant and the 32 records wait on nothing.
-#[cfg(test)]
-pub(crate) const TX_POWER_TRACKING_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([(2, crate::analog::pbus::FORCE_TXRX_BOUND)]);
-
-/// The longest the common branch waits: its force and its release, the
-/// PBUS clear, the D-code, the RX gain and the channel's restore nested in
-/// its pair.
-#[cfg(test)]
-pub(crate) const COMMON_BRANCH_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (2, crate::analog::pbus::FORCE_TXRX_BOUND),
-        (1, crate::analog::pbus::PBUS_CLEAR_BOUND),
-        (1, crate::analog::dcode::DCODE_BOUND),
-        (1, crate::rx::gain::RX_GAIN_BOUND),
-        (1, super::channel::NESTED_STRETCH),
-    ]);
-
-/// The longest the transmit branch waits: the hardware frequency control's
-/// 2 µs, its force and its release, the PBUS clear, the TX DC through the
-/// power detector and the gain pair's force again.
-#[cfg(test)]
-pub(crate) const TRANSMIT_BRANCH_BOUND: oer_portable_time_values::Duration =
-    crate::wait::bound::total([
-        (1, crate::wait::SETTLE_TWO_MICROS.limit()),
-        (3, crate::analog::pbus::FORCE_TXRX_BOUND),
-        (1, crate::analog::pbus::PBUS_CLEAR_BOUND),
-        (1, crate::tx::dc_power_detector::TX_DC_PWDET_BOUND),
-    ]);
-
 /// `phy_rfpll_cap_track_new` as one plain function: whether the capacitor's
 /// correction ran.
 ///
