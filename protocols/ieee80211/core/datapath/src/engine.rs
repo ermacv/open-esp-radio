@@ -1082,6 +1082,52 @@ enum Again {
     Anyway,
 }
 
+/// Whose data goes, as it was worked out in a turn of the intake ([`Engine::goers`]).
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Goers<const PEERS: usize> {
+    /// The queues whose data goes ([`Engine::going`]).
+    standing: QueueSet<PEERS>,
+    /// Those of them that go now, the clients behind the group's window left out ([`Parts::behind`]).
+    /// Who waits there asks for nothing, is lent nothing and bars nobody, the station least of all: its
+    /// frames are another BSS's.
+    now: QueueSet<PEERS>,
+    /// What of the group's data goes.
+    group: Goes,
+    stand: Stand,
+}
+
+impl<const PEERS: usize> Goers<PEERS> {
+    /// The group's queue, while its window is open and it may go ([`Goes::First`]).
+    fn first(&self) -> Option<QueueId<PEERS>> {
+        (self.group == Goes::First).then(|| QueueId::new(names::group(), GROUP_TID))
+    }
+
+    /// The group's queue, while it waits with one frame ahead ([`Goes::Ahead`]).
+    fn ahead(&self) -> Option<QueueId<PEERS>> {
+        (self.group == Goes::Ahead).then(|| QueueId::new(names::group(), GROUP_TID))
+    }
+}
+
+/// Whether what was done of a beacon changed whose data goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Beaten {
+    AsBefore,
+    /// The group's window opened behind it, or the BSS rests behind its switch.
+    Changed,
+}
+
+/// How long [`Goers`] stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Stand {
+    /// For the whole section: no client's poll is under way and the group's window is shut, and nobody's
+    /// link, key, sleep or radio changes inside an intake but by a beacon, which says so ([`Beaten`]).
+    Section,
+    /// Until the next step. A poll's answer is chosen of what waits, was raised, lent and laid; it ends as
+    /// nothing answers it, and goes on as its frame went. The clients wait behind the window for as long
+    /// as a frame of the group lies, is written or is on the air.
+    Step,
+}
+
 /// Whether frames that are no data of the network's lie in the port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnFrames {
@@ -1477,15 +1523,54 @@ where
 
     /// The queues that ask for a turn: their data goes, and something waits for one that may
     /// be lent a buffer, or a frame of it is being written or waits in the port.
-    fn asking(&self, port: &P) -> QueueSet<PEERS> {
-        let going = self.going_now(port);
-        let mut asking = self.parts.grantees(&self.waiting(|queue| going.has(queue)));
-        for queue in going.each() {
+    ///
+    /// And beside them those of them that a buffer may be granted for, the group's that waits with one
+    /// frame ahead among these.
+    fn asking(&self, port: &P, goers: &Goers<PEERS>) -> (QueueSet<PEERS>, QueueSet<PEERS>) {
+        let ahead = goers.ahead();
+        let granted = self.waiting(|queue| goers.now.has(queue) || ahead == Some(queue));
+        let granted = self.parts.grantees(&granted);
+        let mut asking = granted.clone();
+        if let Some(ahead) = ahead {
+            asking.remove(ahead);
+        }
+        for queue in goers.now.each() {
             if here(port, queue) != 0 {
                 asking.insert(queue);
             }
         }
-        asking
+        (asking, granted)
+    }
+
+    /// Whose data goes.
+    fn goers(&self, port: &P) -> Goers<PEERS> {
+        let standing = self.going(port);
+        let polled = |peer| match self.parts.goes(peer) {
+            Goes::Next | Goes::Again(_) | Goes::Reply => true,
+            Goes::Nothing | Goes::All | Goes::Ahead | Goes::First => false,
+        };
+        let mut links = self.parts.links_now().each().map(Peer::of_index);
+        let stand = if self.parts.window() == WindowIs::Open || links.any(polled) {
+            Stand::Step
+        } else {
+            Stand::Section
+        };
+        Goers {
+            now: standing.clone().less(&self.parts.behind(port)),
+            standing,
+            group: self.parts.goes(names::group()),
+            stand,
+        }
+    }
+
+    /// `goers` behind a step of the intake that may have changed them: [`Stand`] says of which it cannot.
+    fn goers_behind(&self, goers: &mut Goers<PEERS>, port: &P) {
+        if goers.stand == Stand::Section {
+            #[cfg(test)]
+            assert_eq!(*goers, self.goers(port));
+            return;
+        }
+        *goers = self.goers(port);
     }
 
     /// The queues whose data goes: every one of a peer that listens, of a client that
@@ -1506,19 +1591,6 @@ where
             }
         }
         going
-    }
-
-    /// The queues whose data goes now: those of [`Self::going`] but the clients' behind the
-    /// group's window ([`Parts::behind`]). Who waits there asks for nothing, is lent nothing
-    /// and bars nobody, the station least of all: its frames are another BSS's.
-    fn going_now(&self, port: &P) -> QueueSet<PEERS> {
-        self.going(port).less(&self.parts.behind(port))
-    }
-
-    /// The group's queue, while its window is open and it may go ([`Goes::First`]).
-    fn first(&self) -> Option<QueueId<PEERS>> {
-        let group = names::group();
-        (self.parts.goes(group) == Goes::First).then(|| QueueId::new(group, GROUP_TID))
     }
 
     /// The queue that answers `peer`'s poll: of the highest access category that has
@@ -1752,19 +1824,24 @@ where
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut budget = self.budget;
         let mut again = Again::Anyway;
+        let mut goers = self.goers(turn.port);
         let rest = loop {
             let mut answered = Answered::Nothing;
             if self.data == Data::Flowing {
-                self.parts.beat(turn.port, &self.queues, turn.now);
+                let beaten = self.parts.beat(turn.port, &self.queues, turn.now);
+                if beaten == Beaten::Changed {
+                    goers = self.goers(turn.port);
+                }
             }
             let granted = loop {
                 if self.answers(turn) == Answered::Laid {
                     answered = Answered::Laid;
                 }
                 self.raises(turn);
-                let asking = self.asking(turn.port);
+                self.goers_behind(&mut goers, turn.port);
+                let (asking, granted) = self.asking(turn.port, &goers);
                 self.queues.level(&asking);
-                match self.grants(turn, &mut budget) {
+                match self.grants(turn, (&goers, granted), &mut budget) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
@@ -1779,10 +1856,10 @@ where
             {
                 self.parts.end_window(turn.port, &self.queues);
                 #[cfg(test)]
-                assert_eq!(self.publish(turn).0, Publishing::Nothing);
+                assert_eq!(self.publish(turn, &mut goers).0, Publishing::Nothing);
                 Publishing::Nothing
             } else {
-                let (did, next) = self.publish(turn);
+                let (did, next) = self.publish(turn, &mut goers);
                 again = next;
                 did
             };
@@ -1811,17 +1888,17 @@ where
     fn grantable(
         &self,
         port: &P,
-        going: &QueueSet<PEERS>,
+        goers: &Goers<PEERS>,
         queue: QueueId<PEERS>,
     ) -> Option<FrontLength> {
         // The one frame that the group has ahead waits behind nobody's.
-        if matches!(self.parts.goes(queue.peer()), Goes::Ahead | Goes::First) {
+        if [goers.ahead(), goers.first()].contains(&Some(queue)) {
             return self.parts.may_lend(port, &QueueSet::EMPTY, queue);
         }
-        let first = self.first();
+        let first = goers.first();
         let spares = port.buffers_free().get() > LENT.saturating_add(S::OWN_BLOCKS);
         let mut rivals = QueueSet::EMPTY;
-        for other in going.each_of(queue.category()) {
+        for other in goers.now.each_of(queue.category()) {
             // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
             // what is laid meanwhile is ready for the moment that the group has none here.
             if first != Some(other) && !(spares && self.queues.had_less(queue, other)) {
@@ -1839,6 +1916,7 @@ where
     fn grants<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
+        of: (&Goers<PEERS>, QueueSet<PEERS>),
         budget: &mut u8,
     ) -> Granting {
         const { Holds::<X::Network, P::Room, PEERS, MSDU, LENT>::PROVEN }
@@ -1850,28 +1928,22 @@ where
         let lent = *budget != 0 && turn.port.rooms_out().get() >= LENT;
         if lent || *self.queues.waits() == QueueSet::EMPTY {
             #[cfg(test)]
-            assert_eq!(self.grants_among(turn, budget), Granting::Nothing);
+            assert_eq!(self.grants_among(turn, of, budget), Granting::Nothing);
             return Granting::Nothing;
         }
-        self.grants_among(turn, budget)
+        self.grants_among(turn, of, budget)
     }
 
     /// [`Self::grants`], of queues that something waits for.
     fn grants_among<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
+        of: (&Goers<PEERS>, QueueSet<PEERS>),
         budget: &mut u8,
     ) -> Granting {
-        // Whose frames stay when a buffer is short: also a poll's answer behind the window.
-        let standing = self.going(turn.port);
-        let going = self.going_now(turn.port);
+        let (goers, mut among) = of;
         let mut done = Granting::Nothing;
-        // The group waits with one frame ahead, which it is lent a buffer for.
-        let ahead = |queue: QueueId<PEERS>| self.parts.goes(queue.peer()) == Goes::Ahead;
-        let mut among = self
-            .parts
-            .grantees(&self.waiting(|queue| going.has(queue) || ahead(queue)));
-        let first = self.first();
+        let first = goers.first();
         while let Some(queue) = first_of(first, &among, &self.queues) {
             among.remove(queue);
             let priorities = self.asked_of(queue);
@@ -1881,7 +1953,7 @@ where
             let mut certain = true;
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
-            while let Some(front) = self.grantable(turn.port, &going, queue) {
+            while let Some(front) = self.grantable(turn.port, goers, queue) {
                 if *budget == 0 {
                     // Of a run that began, the last answer says whether more waits.
                     return match done {
@@ -1898,7 +1970,9 @@ where
                     Err(NoBuffer)
                 };
                 let Ok(room) = room else {
-                    if certain && give_up_held(turn.port, &mut self.parts, &standing, turn.events) {
+                    // Whose frames stay when a buffer is short: also a poll's answer behind the window.
+                    let stay = &goers.standing;
+                    if certain && give_up_held(turn.port, &mut self.parts, stay, turn.events) {
                         continue;
                     }
                     return done;
@@ -1919,15 +1993,17 @@ where
     fn publish<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
+        goers: &mut Goers<PEERS>,
     ) -> (Publishing, Again) {
         self.parts.end_window(turn.port, &self.queues);
-        let mut going = self.going_now(turn.port);
+        self.goers_behind(goers, turn.port);
+        let mut going = goers.now.clone();
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
         let given = self.parts.gives();
         for queue in given.each() {
             going.insert(queue);
         }
-        let first = self.first();
+        let first = goers.first();
         let GateNow::Open(gate) = self.gate.now() else {
             return (Publishing::Nothing, Again::Anyway);
         };
@@ -4231,7 +4307,7 @@ pub use end::{AccessPointRoom, EitherEnd, GivesBack};
 pub use group::{
     EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, GroupWindow, InstalledGroupTxKey, NewGroupLink,
 };
-use group::{GROUP_ADDRESS, GROUP_TID, Sleeper};
+use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use keys::{KeyIs, Keyed};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
