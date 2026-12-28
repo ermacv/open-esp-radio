@@ -1985,7 +1985,7 @@ where
 
     fn hole_gives_way(&mut self, now: Instant) {
         let (station, access_point, ..) = self;
-        match (station.hole(), access_point.hole()) {
+        match (station.hole_until(), access_point.hole_until()) {
             (Some(first), Some(second)) if second < first => access_point.hole_gives_way(now),
             (None, Some(_)) => access_point.hole_gives_way(now),
             (Some(_), _) => station.hole_gives_way(now),
@@ -2378,9 +2378,9 @@ impl<
         Some((peer.peer(), carrying))
     }
 
-    /// Since when the oldest hole of its agreements is open.
-    fn hole(&self) -> Option<Instant> {
-        self.agreements.hole()
+    /// When the wait for the oldest hole of its agreements ends.
+    fn hole_until(&self) -> Option<Instant> {
+        self.agreements.hole_until()
     }
 
     /// The first deadline of what waits by the clock.

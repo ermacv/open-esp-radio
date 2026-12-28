@@ -98,7 +98,7 @@ oer_portable_values_wire::bitfield! {
 oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.2.4.4 (Sequence Control field).
     pub struct SequenceControl[2] (little) {
-        pub fragment, with_fragment: u8 = 0..4;
+        pub fragment, with_fragment: (u8) = 0..4;
         pub sequence, with_sequence: (u16) = 4..16;
     }
 }

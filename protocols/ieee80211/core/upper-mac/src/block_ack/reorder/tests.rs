@@ -9,11 +9,15 @@ fn seq(value: u16) -> SequenceNumber {
     SequenceNumber::new(value).unwrap()
 }
 
-fn frame(sequence: u16, slot: u8) -> RxReorderMpdu {
+fn frame<const S: usize>(sequence: u16, slot: u8) -> RxReorderMpdu<S> {
     RxReorderMpdu {
         sequence: seq(sequence),
-        slot,
+        slot: slot_of(slot.into()),
     }
+}
+
+fn slot_of<const S: usize>(slot: usize) -> Index<S> {
+    Index::new(slot).unwrap()
 }
 
 /// A window of `MPDUS` in a buffer of `MOST`.
@@ -23,14 +27,14 @@ fn window<const MPDUS: u16, const MOST: usize>() -> WindowWithin<MOST> {
 
 /// What one operation released, in the order it was given, and what it did.
 #[derive(Debug, Eq, PartialEq)]
-pub(super) struct Release {
-    frames: std::vec::Vec<RxReorderMpdu>,
+pub(super) struct Release<const S: usize> {
+    frames: std::vec::Vec<RxReorderMpdu<S>>,
     pub(super) missing: u16,
     pub(super) received: Received,
 }
 
-impl Release {
-    fn of(moved: RxReorderMoved, frames: std::vec::Vec<RxReorderMpdu>) -> Self {
+impl<const S: usize> Release<S> {
+    fn of(moved: RxReorderMoved, frames: std::vec::Vec<RxReorderMpdu<S>>) -> Self {
         assert_eq!(moved.released.get(), frames.len(), "each is counted once");
         Self {
             frames,
@@ -39,46 +43,54 @@ impl Release {
         }
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = RxReorderMpdu> + '_ {
+    pub(super) fn iter(&self) -> impl Iterator<Item = RxReorderMpdu<S>> + '_ {
         self.frames.iter().copied()
     }
 }
 
 /// The buffer's operations with what they release in a list.
-pub(super) trait Lists {
-    fn ingest(&mut self, frame: RxReorderMpdu) -> Result<Release, RxReorderError> {
+pub(super) trait Lists<const S: usize> {
+    fn ingest(&mut self, frame: RxReorderMpdu<S>) -> Result<Release<S>, RxReorderError> {
         self.ingest_as(frame, Stay::Allowed)
     }
-    fn ingest_as(&mut self, frame: RxReorderMpdu, stay: Stay) -> Result<Release, RxReorderError>;
-    fn expired(&mut self) -> Release;
-    fn moved_to(&mut self, start: SequenceNumber) -> Option<Release>;
-    fn given_up(&mut self) -> Option<Release>;
-    fn stopped(&mut self) -> Release;
+    fn ingest_as(
+        &mut self,
+        frame: RxReorderMpdu<S>,
+        stay: Stay,
+    ) -> Result<Release<S>, RxReorderError>;
+    fn expired(&mut self) -> Release<S>;
+    fn moved_to(&mut self, start: SequenceNumber) -> Option<Release<S>>;
+    fn given_up(&mut self) -> Option<Release<S>>;
+    fn stopped(&mut self) -> Release<S>;
 }
 
-impl<const W: usize, const S: usize> Lists for RxReorderBuffer<W, S> {
-    fn ingest_as(&mut self, frame: RxReorderMpdu, stay: Stay) -> Result<Release, RxReorderError> {
+impl<const W: usize, const S: usize> Lists<S> for RxReorderBuffer<W, S> {
+    fn ingest_as(
+        &mut self,
+        frame: RxReorderMpdu<S>,
+        stay: Stay,
+    ) -> Result<Release<S>, RxReorderError> {
         let mut out = std::vec::Vec::new();
         let moved = self.admit(frame)?.take(stay, |mpdu| out.push(mpdu));
         assert_eq!(moved.held, self.occupied());
         Ok(Release::of(moved, out))
     }
-    fn expired(&mut self) -> Release {
+    fn expired(&mut self) -> Release<S> {
         let mut out = std::vec::Vec::new();
         let moved = self.expire_gap(|mpdu| out.push(mpdu));
         Release::of(moved, out)
     }
-    fn moved_to(&mut self, start: SequenceNumber) -> Option<Release> {
+    fn moved_to(&mut self, start: SequenceNumber) -> Option<Release<S>> {
         let mut out = std::vec::Vec::new();
         let moved = self.move_window_to(start, |mpdu| out.push(mpdu))?;
         Some(Release::of(moved, out))
     }
-    fn given_up(&mut self) -> Option<Release> {
+    fn given_up(&mut self) -> Option<Release<S>> {
         let mut out = std::vec::Vec::new();
         let moved = self.give_up_holes(|mpdu| out.push(mpdu))?;
         Some(Release::of(moved, out))
     }
-    fn stopped(&mut self) -> Release {
+    fn stopped(&mut self) -> Release<S> {
         let mut out = std::vec::Vec::new();
         let moved = self.stop(|mpdu| out.push(mpdu));
         Release::of(moved, out)
@@ -86,7 +98,7 @@ impl<const W: usize, const S: usize> Lists for RxReorderBuffer<W, S> {
 }
 
 /// Whether `release` holds exactly `expected`, in order.
-fn releases(release: &Release, expected: &[RxReorderMpdu]) -> bool {
+fn releases<const S: usize>(release: &Release<S>, expected: &[RxReorderMpdu<S>]) -> bool {
     release.iter().eq(expected.iter().copied())
 }
 
@@ -145,7 +157,7 @@ fn an_mpdu_that_may_not_stay_begins_the_window_at_itself() {
             let arrives = of(distance);
             if held & 0b1110 & (1 << distance) != 0 {
                 let again = RxReorderMpdu {
-                    slot: 30,
+                    slot: Index::constant::<30>(),
                     ..arrives
                 };
                 let refused = now.ingest_as(again, Stay::Never);
@@ -180,11 +192,11 @@ fn an_mpdu_that_may_not_stay_begins_the_window_at_itself() {
 #[test]
 fn an_mpdu_passes_at_once_only_without_a_buffered_successor() {
     let mut reorder = RxReorderBuffer::<WINDOW, 65>::new(seq(100), window::<16, _>());
-    assert_eq!(reorder.pass(frame(100, 64).sequence), Passage::AtOnce);
+    assert_eq!(reorder.pass(seq(100)), Passage::AtOnce);
     assert_eq!(reorder.next_sequence(), seq(101));
-    assert_eq!(reorder.pass(frame(103, 64).sequence), Passage::Admission);
+    assert_eq!(reorder.pass(seq(103)), Passage::Admission);
     assert!(reorder.ingest(frame(102, 2)).unwrap().received == Received::Buffered);
-    assert_eq!(reorder.pass(frame(101, 64).sequence), Passage::Admission);
+    assert_eq!(reorder.pass(seq(101)), Passage::Admission);
     let release = reorder.ingest(frame(101, 64)).unwrap();
     assert!(releases(&release, &[frame(101, 64), frame(102, 2)]));
 }
@@ -234,7 +246,7 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
     assert!(releases(&release, &[frame(0x0fff, 0), frame(0, 1)]));
     assert_eq!(
         reorder.ingest(frame(0x0fff, 2)),
-        Err(RxReorderError::Behind(frame(0x0fff, 2).sequence))
+        Err(RxReorderError::Behind(seq(0x0fff)))
     );
 }
 
@@ -242,22 +254,6 @@ fn sequence_wrap_and_stale_rejection_are_unambiguous() {
 fn a_window_of_one_retains_nothing() {
     let mut singleton = RxReorderBuffer::<WINDOW, 1>::new(seq(10), window::<1, _>());
     assert!(singleton.ingest(frame(20, 0)).unwrap().received != Received::Buffered);
-}
-
-#[test]
-fn a_slot_cannot_be_owned_twice_or_leave_its_domain() {
-    let mut reorder = Buffer::new(seq(1), window::<8, _>());
-    reorder.ingest(frame(2, 4)).unwrap();
-    assert_eq!(
-        reorder.ingest(frame(3, 4)),
-        Err(RxReorderError::SlotAlreadyOwned(4))
-    );
-    let last = u8::try_from(SLOTS - 1).unwrap();
-    assert!(reorder.ingest(frame(3, last)).is_ok());
-    assert_eq!(
-        reorder.ingest(frame(4, u8::try_from(SLOTS).unwrap())),
-        Err(RxReorderError::InvalidSlot(u8::try_from(SLOTS).unwrap()))
-    );
 }
 
 #[test]
@@ -385,7 +381,7 @@ fn one_input_returns_a_full_window_without_losing_or_repeating_any_slot() {
                     let release = reorder
                         .ingest(RxReorderMpdu {
                             sequence: start.wrapping_add(u16::try_from(offset).unwrap()),
-                            slot: u8::try_from(offset).unwrap(),
+                            slot: slot_of(offset),
                         })
                         .unwrap();
                     assert_eq!(release.received, Received::Buffered);
@@ -394,13 +390,13 @@ fn one_input_returns_a_full_window_without_losing_or_repeating_any_slot() {
                 let release = reorder
                     .ingest(RxReorderMpdu {
                         sequence: start.wrapping_add(u16::try_from(received_offset).unwrap()),
-                        slot: 0,
+                        slot: Index::FIRST,
                     })
                     .unwrap();
                 let first_offset = usize::from(received_offset != 0);
                 let expected = (first_offset..first_offset + N).map(|offset| RxReorderMpdu {
                     sequence: start.wrapping_add(u16::try_from(offset).unwrap()),
-                    slot: u8::try_from(offset % N).unwrap(),
+                    slot: slot_of(offset % N),
                 });
                 assert!(release.iter().eq(expected));
                 assert_ne!(release.received, Received::Buffered);
@@ -432,7 +428,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
                 reorder
                     .ingest(RxReorderMpdu {
                         sequence: start.wrapping_add(offset),
-                        slot: u8::try_from(offset).unwrap(),
+                        slot: slot_of(offset.into()),
                     })
                     .unwrap()
                     .received
@@ -447,14 +443,14 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
         };
         assert!(release.iter().eq((1..64).map(|offset| RxReorderMpdu {
             sequence: start.wrapping_add(offset),
-            slot: u8::try_from(offset).unwrap(),
+            slot: slot_of(offset.into()),
         })));
         assert_eq!(reorder.occupied().get(), 0);
         assert!(reorder.stopped().iter().next().is_none());
         let next = reorder.next_sequence();
         let received = RxReorderMpdu {
             sequence: next,
-            slot: 63,
+            slot: Index::constant::<63>(),
         };
         assert!(releases(&reorder.ingest(received).unwrap(), &[received]));
         assert_eq!(reorder.occupied().get(), 0);
@@ -463,7 +459,7 @@ fn every_drain_returns_all_retained_slots_at_the_capacity_boundary() {
 
 #[test]
 fn every_refusal_preserves_the_window_and_its_retained_slot() {
-    for refused in [frame(103, 7), frame(102, 6), frame(104, 34), frame(99, 6)] {
+    for refused in [frame(102, 6), frame(99, 6)] {
         let mut reorder = Buffer::new(seq(100), window::<8, _>());
         assert!(reorder.ingest(frame(102, 7)).unwrap().received == Received::Buffered);
         assert!(reorder.ingest(refused).is_err());
@@ -500,13 +496,17 @@ fn run_script<const CAPACITY: usize, const SLOT_CAPACITY: usize>(bytes: &[u8]) {
     let mut reorder =
         RxReorderBuffer::<CAPACITY, SLOT_CAPACITY>::new(start, WindowWithin::of(window));
     let window = usize::from(reorder.window().get());
-    let check = |release: &Release, reorder: &RxReorderBuffer<CAPACITY, SLOT_CAPACITY>| {
+    let check = |release: &Release<SLOT_CAPACITY>,
+                 reorder: &RxReorderBuffer<CAPACITY, SLOT_CAPACITY>| {
         assert!(release.iter().count() <= CAPACITY);
         assert!(reorder.occupied().get() <= window);
     };
     for &[kind, low, high, slot] in operations.as_chunks::<4>().0 {
         let sequence = SequenceNumber::ZERO.wrapping_add(u16::from_le_bytes([low, high]));
-        let frame = RxReorderMpdu { sequence, slot };
+        let frame = RxReorderMpdu {
+            sequence,
+            slot: Index::residue(slot.into()),
+        };
         match kind % 7 {
             0 | 1 => {
                 if let Ok(release) = reorder.ingest(frame) {

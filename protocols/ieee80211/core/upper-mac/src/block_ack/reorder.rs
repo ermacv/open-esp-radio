@@ -6,9 +6,9 @@
 //! holds the window of one agreement and decides which buffered MPDUs a
 //! received MPDU, a BlockAckReq, a gap timeout or a teardown releases.
 //!
-//! The buffer never holds frame bytes. Every retained MPDU is a checked
-//! caller-chosen slot index ([`RxReorderMpdu::slot`]) into the caller's own
-//! frame storage. **No operation builds a list**: each gives what it releases,
+//! The buffer never holds frame bytes. Every retained MPDU is a
+//! slot ([`RxReorderMpdu::slot`]) of the caller's own frame storage, which the caller
+//! chose: that no other MPDU lies in it is the caller's, who keeps the slots. **No operation builds a list**: each gives what it releases,
 //! one MPDU after another in sequence order, to a closure that it is lent, and
 //! the caller has each slot back there. An MPDU's place in the window is its
 //! distance from the window's start, so the walk is the order. The buffer never
@@ -16,7 +16,7 @@
 //! [`RxReorderBuffer::expire_gap`].
 //!
 //! `WINDOW_CAPACITY` bounds the negotiated window (at most
-//! [`MAX_RX_REORDER_WINDOW`], the width of the occupancy bitmap) and sizes
+//! [`MAX_RX_REORDER_WINDOW`]) and sizes
 //! the retained-MPDU table; `SLOT_CAPACITY` is the size of the caller's slot
 //! domain. A backend whose memory profile needs a smaller window chooses a
 //! smaller `WINDOW_CAPACITY`.
@@ -29,30 +29,23 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckWindow, WindowWithi
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-/// The widest window a [`RxReorderBuffer`] holds: its occupancy bitmap has
-/// one bit per window position.
-pub const MAX_RX_REORDER_WINDOW: u16 = 64;
-
-/// The slots a one-octet [`RxReorderMpdu::slot`] can name: `u8::MAX + 1`.
-const SLOT_DOMAIN: usize = 256;
+/// The positions of the widest window a [`RxReorderBuffer`] holds: the most that a full-state
+/// recipient's scoreboard has (IEEE Std 802.11-2024, 10.25.6.3).
+pub const MAX_RX_REORDER_WINDOW: usize = 64;
 
 /// One received MPDU of the agreement: its sequence number and the slot of
 /// the caller's storage that holds it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RxReorderMpdu {
+pub struct RxReorderMpdu<const SLOT_CAPACITY: usize> {
     pub sequence: SequenceNumber,
-    pub slot: u8,
+    pub slot: Index<SLOT_CAPACITY>,
 }
 
-/// Why the buffer refused an operation; the buffer did not change.
+/// Why the window does not take an MPDU; the buffer did not change.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RxReorderError {
-    /// A slot outside the caller's `SLOT_CAPACITY` domain.
-    InvalidSlot(u8),
     /// The sequence is already buffered.
     DuplicateSequence(SequenceNumber),
-    /// The slot already holds a buffered MPDU.
-    SlotAlreadyOwned(u8),
     /// The sequence lies behind the window: the caller discards the MPDU.
     Behind(SequenceNumber),
 }
@@ -62,13 +55,13 @@ pub enum RxReorderError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RxReorderMoved {
     /// How many it released: a whole window at most.
-    pub released: Length<{ MAX_RX_REORDER_WINDOW as usize }>,
+    pub released: Length<MAX_RX_REORDER_WINDOW>,
     /// Sequence numbers the window moved past without an MPDU.
     pub missing: u16,
     /// What became of the MPDU this operation received.
     pub received: Received,
     /// How many the window holds after it.
-    pub held: Length<{ MAX_RX_REORDER_WINDOW as usize }>,
+    pub held: Length<MAX_RX_REORDER_WINDOW>,
 }
 
 /// What became of the MPDU an operation received.
@@ -108,7 +101,7 @@ pub enum Passage {
 #[must_use = "an admitted MPDU is taken, or its frame is still its caller's"]
 pub struct AdmittedMpdu<'r, const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize> {
     reorder: &'r mut RxReorderBuffer<WINDOW_CAPACITY, SLOT_CAPACITY>,
-    frame: RxReorderMpdu,
+    frame: RxReorderMpdu<SLOT_CAPACITY>,
     /// From the window's start: within the forward half of the sequence space.
     distance: u16,
 }
@@ -119,7 +112,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// Take it: `out` gets what the window passes and the run from its start,
     /// this MPDU among them when it is of the run, which it always is when it may not stay
     /// ([`Stay::Never`]). It cannot refuse.
-    pub fn take(self, stay: Stay, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    pub fn take(self, stay: Stay, out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>)) -> RxReorderMoved {
         let Self {
             reorder,
             frame,
@@ -144,7 +137,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         }
         // Past the run, so within the window that begins behind it.
         let position = reorder.position(distance.wrapping_sub(span));
-        *position.slot(&mut reorder.frames) = Some(frame);
+        *position.slot(&mut reorder.slots) = Some(frame.slot);
         RxReorderMoved {
             received: Received::Buffered,
             held: reorder.occupied(),
@@ -161,7 +154,9 @@ pub struct RxReorderBuffer<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: us
     /// Mapping relative to this head also works when WINDOW_CAPACITY does
     /// not divide the 4096-value sequence space.
     head: Index<WINDOW_CAPACITY>,
-    frames: [Option<RxReorderMpdu>; WINDOW_CAPACITY],
+    /// The slot of the MPDU at each position, whose distance from the head is its
+    /// sequence number's from `next_sequence`.
+    slots: [Option<Index<SLOT_CAPACITY>>; WINDOW_CAPACITY],
 }
 
 impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
@@ -185,7 +180,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         window: WindowWithin<WINDOW_CAPACITY>,
     ) -> Self {
         const {
-            if WINDOW_CAPACITY == 0 || WINDOW_CAPACITY > MAX_RX_REORDER_WINDOW as usize {
+            if WINDOW_CAPACITY == 0 || WINDOW_CAPACITY > MAX_RX_REORDER_WINDOW {
                 panic!("a release and what is held count at most 64 window positions");
             }
         };
@@ -193,7 +188,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             next_sequence: starting_sequence,
             window,
             head: Index::FIRST,
-            frames: [None; WINDOW_CAPACITY],
+            slots: [None; WINDOW_CAPACITY],
         }
     }
 
@@ -207,9 +202,9 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     }
 
     /// Buffered MPDUs.
-    pub fn occupied(&self) -> Length<{ MAX_RX_REORDER_WINDOW as usize }> {
+    pub fn occupied(&self) -> Length<MAX_RX_REORDER_WINDOW> {
         let mut held = Length::ZERO;
-        for _ in self.frames.iter().flatten() {
+        for _ in self.slots.iter().flatten() {
             held = held.increment();
         }
         held
@@ -236,13 +231,11 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     ///
     /// # Errors
     ///
-    /// The window does not take it: it is behind, it is buffered already, or its
-    /// slot is not one to put it into.
+    /// The window does not take it: it is behind, or it is buffered already.
     pub fn admit(
         &mut self,
-        frame: RxReorderMpdu,
+        frame: RxReorderMpdu<SLOT_CAPACITY>,
     ) -> Result<AdmittedMpdu<'_, WINDOW_CAPACITY, SLOT_CAPACITY>, RxReorderError> {
-        self.check_received_slot(frame.slot)?;
         let distance = self.next_sequence.forward_distance(frame.sequence);
         if distance >= SequenceNumber::HALF_SPACE {
             return Err(RxReorderError::Behind(frame.sequence));
@@ -261,7 +254,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     ///
     /// The scan is bounded by the negotiated window. It never reads time or
     /// waits; the caller decides when this edge is due.
-    pub fn expire_gap(&mut self, out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    pub fn expire_gap(&mut self, out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>)) -> RxReorderMoved {
         let run = (0..self.window().get()).find_map(|distance| {
             let start = self.next_sequence.wrapping_add(distance);
             self.has_sequence(start).then_some((distance, start))
@@ -290,7 +283,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     pub fn move_window_to(
         &mut self,
         starting_sequence: SequenceNumber,
-        out: impl FnMut(RxReorderMpdu),
+        out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>),
     ) -> Option<RxReorderMoved> {
         let distance = self.next_sequence.forward_distance(starting_sequence);
         if distance == 0 || distance >= SequenceNumber::HALF_SPACE {
@@ -305,7 +298,10 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// Wait for nothing any more: release every buffered MPDU in sequence
     /// order, the window after the last of them. `None`: none is buffered, and
     /// the window stays.
-    pub fn give_up_holes(&mut self, out: impl FnMut(RxReorderMpdu)) -> Option<RxReorderMoved> {
+    pub fn give_up_holes(
+        &mut self,
+        out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>),
+    ) -> Option<RxReorderMoved> {
         let last = (0..self.window().get())
             .rev()
             .map(|distance| self.next_sequence.wrapping_add(distance))
@@ -315,7 +311,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 
     /// End the agreement: release every buffered MPDU in sequence order. The
     /// window stays where it is.
-    pub fn stop(&mut self, mut out: impl FnMut(RxReorderMpdu)) -> RxReorderMoved {
+    pub fn stop(&mut self, mut out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>)) -> RxReorderMoved {
         let mut released = Length::ZERO;
         for distance in 0..self.window().get() {
             if let Some(frame) = self.take_at(distance) {
@@ -328,22 +324,6 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
             missing: 0,
             received: Received::Nothing,
             held: Length::ZERO,
-        }
-    }
-
-    fn check_received_slot(&self, slot: u8) -> Result<(), RxReorderError> {
-        self.check_slot(slot)?;
-        if self.frames.iter().flatten().any(|owned| owned.slot == slot) {
-            return Err(RxReorderError::SlotAlreadyOwned(slot));
-        }
-        Ok(())
-    }
-
-    const fn check_slot(&self, slot: u8) -> Result<(), RxReorderError> {
-        if SLOT_CAPACITY == 0 || SLOT_CAPACITY > SLOT_DOMAIN || slot as usize >= SLOT_CAPACITY {
-            Err(RxReorderError::InvalidSlot(slot))
-        } else {
-            Ok(())
         }
     }
 
@@ -365,8 +345,8 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         &mut self,
         advance: u16,
         span: u16,
-        mut arrives: Option<(u16, RxReorderMpdu)>,
-        mut out: impl FnMut(RxReorderMpdu),
+        mut arrives: Option<(u16, RxReorderMpdu<SLOT_CAPACITY>)>,
+        mut out: impl FnMut(RxReorderMpdu<SLOT_CAPACITY>),
     ) -> RxReorderMoved {
         let mut released = Length::ZERO;
         let mut missing = advance;
@@ -405,18 +385,17 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     }
 
     /// The MPDU at `distance` from the window's start, taken out.
-    fn take_at(&mut self, distance: u16) -> Option<RxReorderMpdu> {
-        self.position(distance).slot(&mut self.frames).take()
+    fn take_at(&mut self, distance: u16) -> Option<RxReorderMpdu<SLOT_CAPACITY>> {
+        let slot = self.position(distance).slot(&mut self.slots).take()?;
+        Some(RxReorderMpdu {
+            sequence: self.next_sequence.wrapping_add(distance),
+            slot,
+        })
     }
 
     fn has_sequence(&self, sequence: SequenceNumber) -> bool {
         let distance = self.next_sequence.forward_distance(sequence);
-        if distance >= self.window().get() {
-            return false;
-        }
-        self.position(distance)
-            .entry(&self.frames)
-            .is_some_and(|frame| frame.sequence == sequence)
+        distance < self.window().get() && self.position(distance).entry(&self.slots).is_some()
     }
 
     /// Where the MPDU at `distance` from the window's start lies.

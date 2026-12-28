@@ -625,9 +625,9 @@ impl<'payload> EspNowV1Frame<'payload> {
         }
         let sequence_control =
             crate::sequence::SequenceControl::from_bytes([header[22], header[23]]);
-        if frame_control.more_fragments() || sequence_control.fragment() != 0 {
+        if frame_control.more_fragments() || sequence_control.fragment().get() != 0 {
             return Err(EspNowV1WireError::FragmentedFrame(
-                sequence_control.fragment(),
+                sequence_control.fragment().get(),
             ));
         }
         let action = EspNowV1Action::parse(action)?;
@@ -737,9 +737,9 @@ impl<'frame> EspNowProtectedV1Envelope<'frame> {
             management_header[22],
             management_header[23],
         ]);
-        if frame_control.more_fragments() || sequence_control.fragment() != 0 {
+        if frame_control.more_fragments() || sequence_control.fragment().get() != 0 {
             return Err(EspNowProtectedV1WireError::FragmentedFrame(
-                sequence_control.fragment(),
+                sequence_control.fragment().get(),
             ));
         }
 

@@ -1584,7 +1584,7 @@ where
 /// Whether a frame is a part of its MSDU: more follow, or it is not the
 /// first.
 const fn fragment(header: &RxHeader) -> bool {
-    header.control.more_fragments() || header.sequence_control.fragment() != 0
+    header.control.more_fragments() || header.sequence_control.fragment().get() != 0
 }
 
 /// Take a fragment of `sender`, which passed the look, and join it to its

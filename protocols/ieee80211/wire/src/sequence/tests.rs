@@ -13,7 +13,7 @@ fn sequence_control_carries_the_number_above_the_fragment() {
         sequence.sequence_control().to_bytes(),
         0xabc0_u16.to_le_bytes()
     );
-    assert_eq!(sequence.sequence_control().fragment(), 0);
+    assert_eq!(sequence.sequence_control().fragment().get(), 0);
     assert_eq!(
         SequenceNumber::from_sequence_control(SequenceControl::from_bytes(
             0xabc7_u16.to_le_bytes()

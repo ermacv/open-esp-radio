@@ -2,6 +2,7 @@ use super::*;
 use crate::seq;
 use oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action;
 use oer_protocols_ieee80211_wire::qos::Tid;
+use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP5: WmmUserPriority = WmmUserPriority::UP5;
@@ -14,7 +15,7 @@ const VALUES: TxBlockAckPolicyValues = TxBlockAckPolicyValues {
         attempts: NonZeroU8::new(2).unwrap(),
         interval: Duration::from_millis(10),
     },
-    idle: Idleness::After(TimeUnits::new(5_000)),
+    idle: Idleness::After(NonZeroTimeUnits::constant::<5_000>()),
     member_attempts: NonZeroU8::new(4).unwrap(),
 };
 
@@ -126,24 +127,12 @@ fn agreed(tx: &mut Negotiator, tid: WmmUserPriority, timeout: BlockAckTimeout) {
 }
 
 #[test]
-fn a_policy_names_a_window_and_an_idle_time_that_can_be() {
-    let refused = |values| TxBlockAckPolicy::new(values).err();
+fn a_policy_names_a_window_that_can_be() {
     let window = BlockAckWindow::constant::<65>();
-    for (values, why) in [
-        (
-            TxBlockAckPolicyValues { window, ..VALUES },
-            TxBlockAckPolicyError::InvalidWindow(window),
-        ),
-        (
-            TxBlockAckPolicyValues {
-                idle: Idleness::After(TimeUnits::new(0)),
-                ..VALUES
-            },
-            TxBlockAckPolicyError::ZeroIdleness,
-        ),
-    ] {
-        assert_eq!(refused(values), Some(why));
-    }
+    assert_eq!(
+        TxBlockAckPolicy::new(TxBlockAckPolicyValues { window, ..VALUES }).err(),
+        Some(TxBlockAckPolicyError::InvalidWindow(window))
+    );
 }
 
 #[test]
@@ -180,7 +169,7 @@ fn one_tid_is_negotiated_at_a_time() {
     assert_eq!(tx.asks(at(1)), None);
     tx.heard(Answer::to(ask).action());
     assert_eq!(tx.watch(), None, "the engine has not heard of it");
-    let idle = Idleness::After(TimeUnits::new(5_000));
+    let idle = Idleness::After(NonZeroTimeUnits::constant::<5_000>());
     assert_eq!(told(&mut tx), [(UP5, Agreed::Window(VALUES.window, idle))]);
     assert_eq!(tx.watch(), Some(of(&WmmUserPriority::ALL)));
     let next = asked(&mut tx, UP0, at(2));
@@ -356,7 +345,7 @@ fn an_answer_without_its_request_changes_nothing() {
 /// timeout that both agreed on, or our own wish.
 #[test]
 fn an_idle_agreement_ends_for_the_reason_of_its_time() {
-    let after = |units| Idleness::After(TimeUnits::new(units));
+    let after = |units| Idleness::After(NonZeroTimeUnits::new(TimeUnits::new(units)).unwrap());
     for (policy, units, idle, reason) in [
         (&POLICY, 0, after(5_000), ReasonCode::END_BLOCK_ACK),
         (&POLICY, 1_000, after(1_000), ReasonCode::TIMEOUT),

@@ -151,10 +151,6 @@ has none.
 The family rate controller selects rates above the backend. Protection
 selection stays here and passes its exact control-frame rate to the port.
 
-## Known defects
-
-- **Low:** `ccmp.rs` has `impl Default for CcmpRxReplayState`.
-
 The receive agreements' `receive`, `block_ack_request`, `offer`, `tick` and
 `end` take the caller's `&mut impl EventSink<RxBlockAckEvent>` and report the
 requests, reorder decisions with their held, released and missing counts, and

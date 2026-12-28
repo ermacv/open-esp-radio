@@ -40,7 +40,7 @@ impl<'a> BlockAck<'a> {
             return None;
         }
         let starting = SequenceControl::from_bytes(reader.read().ok()?);
-        let octets = match starting.fragment() {
+        let octets = match starting.fragment().get() {
             0 => 8,
             4 => 32,
             _ => return None,

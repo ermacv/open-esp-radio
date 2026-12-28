@@ -1057,7 +1057,7 @@ pub static AGREEMENTS: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAck
         attempts: NonZeroU8::new(3).unwrap(),
         interval: ms(20),
     },
-    idle: Idleness::After(oer_protocols_ieee80211_wire::tsf::TimeUnits::new(5_000)),
+    idle: Idleness::After(oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits::constant::<5_000>()),
     member_attempts: NonZeroU8::new(4).unwrap(),
 }) {
     Ok(policy) => policy,

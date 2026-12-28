@@ -95,7 +95,9 @@ fn the_engine_is_asked_for_a_negotiation_and_hears_its_agreement() {
         world.run(at(42));
         let window = Agreed::Window(
             BlockAckWindow::constant::<32>(),
-            Idleness::After(oer_protocols_ieee80211_wire::tsf::TimeUnits::new(5_000)),
+            Idleness::After(
+                oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits::constant::<5_000>(),
+            ),
         );
         assert_eq!(world.link_actions[1..], [LinkSeen::Agreement(5, window)]);
         assert_eq!(world.watch.as_ref().map(|(_, of)| *of), Some(all));

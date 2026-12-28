@@ -27,7 +27,7 @@
 //! Received bytes reach this module; nothing here panics on them.
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, Length, bits::U8};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::{LLC_SNAP_HEADER_LEN, MsduParts, rfc1042_ether_type};
@@ -173,7 +173,7 @@ struct Begun {
     source: Eui48,
     msdu: SequenceNumber,
     /// The number of the last fragment.
-    last: u8,
+    last: U8<4>,
     /// The last one's packet number.
     number: Option<CcmpPacketNumber>,
     /// Octets of the context filled, from its beginning.
@@ -253,6 +253,18 @@ impl FragmentContext {
     }
 }
 
+/// How far a context is from being that of a fragment, the nearest first.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Nearness {
+    /// The fragment's lane began an MSDU in it.
+    ItsLanes,
+    /// It is free, for a new MSDU.
+    Free,
+    /// Another lane began an MSDU in it at this moment, which gives way to a new one: the
+    /// one that began first does.
+    GivesWay(Instant),
+}
+
 /// Where a context of a receiver is, and whether an MSDU is begun in it.
 enum Shelf<'m> {
     /// Here, for a new MSDU.
@@ -265,15 +277,13 @@ enum Shelf<'m> {
 }
 
 impl Shelf<'_> {
-    /// How far its context is from being that of `fragment`, the least first;
-    /// `None`: it cannot be. What the lane began comes first, else, for a new
-    /// MSDU, a free context, else the one that began first.
-    fn rank(&self, fragment: &Fragment<'_>) -> Option<(u8, Instant)> {
+    /// How near its context is to being that of `fragment`; `None`: it cannot be.
+    fn nearness(&self, fragment: &Fragment<'_>) -> Option<Nearness> {
         let first = fragment.first();
         match self {
-            Self::Begun(context) if context.msdu.lane == fragment.lane => Some((0, Instant::EPOCH)),
-            Self::Free(_) if first => Some((1, Instant::EPOCH)),
-            Self::Begun(context) if first => Some((2, context.msdu.since)),
+            Self::Begun(context) if context.msdu.lane == fragment.lane => Some(Nearness::ItsLanes),
+            Self::Free(_) if first => Some(Nearness::Free),
+            Self::Begun(context) if first => Some(Nearness::GivesWay(context.msdu.since)),
             Self::Free(_) | Self::Begun(_) | Self::Away => None,
         }
     }
@@ -337,8 +347,8 @@ impl<'m> Fragments<'m> {
             .contexts
             .iter()
             .zip(Index::<CONTEXTS>::every())
-            .filter_map(|(shelf, number)| Some((shelf.rank(fragment)?, number)))
-            .min_by_key(|(rank, _)| *rank);
+            .filter_map(|(shelf, number)| Some((shelf.nearness(fragment)?, number)))
+            .min_by_key(|(nearness, _)| *nearness);
         // Its shelf is empty until the context comes back.
         let shelf = found
             .map(|(_, number)| core::mem::replace(number.slot(&mut self.contexts), Shelf::Away));
@@ -399,7 +409,7 @@ impl<'m> Fragments<'m> {
 impl Fragment<'_> {
     /// Whether it begins its MSDU.
     fn first(&self) -> bool {
-        self.sequence.fragment() == 0
+        self.sequence.fragment() == U8::ZERO
     }
 }
 
@@ -415,7 +425,7 @@ impl Begun {
         destination: Eui48::ZERO,
         source: Eui48::ZERO,
         msdu: SequenceNumber::ZERO,
-        last: 0,
+        last: U8::ZERO,
         number: None,
         end: Length::ZERO,
         since: Instant::EPOCH,
@@ -428,7 +438,7 @@ impl Begun {
             destination: fragment.destination,
             source: fragment.source,
             msdu: SequenceNumber::from_sequence_control(fragment.sequence),
-            last: 0,
+            last: U8::ZERO,
             number: fragment.number,
             end: Length::ZERO,
             since: now,
@@ -459,7 +469,7 @@ impl Begun {
         };
         if !follows
             || SequenceNumber::from_sequence_control(fragment.sequence) != self.msdu
-            || self.last.checked_add(1) != Some(fragment.sequence.fragment())
+            || self.last.get().checked_add(1) != Some(fragment.sequence.fragment().get())
             || (fragment.destination, fragment.source) != (self.destination, self.source)
         {
             return Err(FragmentRefused::DoesNotFollow);

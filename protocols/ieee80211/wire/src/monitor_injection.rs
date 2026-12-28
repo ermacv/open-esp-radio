@@ -62,7 +62,7 @@ impl<'frame> MonitorInjectionMpdu<'frame> {
         if control.protected() {
             return Err(MonitorInjectionFrameError::ProtectedFrame);
         }
-        if control.more_fragments() || sequence.fragment() != 0 {
+        if control.more_fragments() || sequence.fragment().get() != 0 {
             return Err(MonitorInjectionFrameError::FragmentedFrame);
         }
         if control.order() {

@@ -96,7 +96,7 @@ use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory, WmmUserPriority};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
 use oer_protocols_ieee80211_wire::{
     ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId},
     data::{DataHeaderFields, DataHeaderTemplate, DataLinkEnds, PeerQos},
@@ -151,7 +151,10 @@ enum Idle {
     /// It does not end so.
     Never,
     /// It ends when none of its BlockAcks came for `after` behind `since`.
-    After { after: TimeUnits, since: Instant },
+    After {
+        after: NonZeroTimeUnits,
+        since: Instant,
+    },
 }
 
 impl Idle {

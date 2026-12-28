@@ -296,6 +296,7 @@ pub fn parse_sta_disconnect(
         || control.more_fragments()
         || crate::sequence::SequenceControl::from_bytes(header.sequence_control().to_bytes())
             .fragment()
+            .get()
             != 0
         || (header.receiver() != local.get() && header.receiver() != Eui48::BROADCAST)
         || header.transmitter() != bssid.get()

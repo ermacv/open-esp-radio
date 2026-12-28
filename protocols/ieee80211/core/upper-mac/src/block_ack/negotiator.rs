@@ -25,10 +25,10 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::status::{ReasonCode, StatusCode};
-use oer_protocols_ieee80211_wire::tsf::TimeUnits;
+use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
 
 /// The largest originator window: what one BlockAck's bitmap answers for.
-pub const MAX_TX_BLOCK_ACK_WINDOW: u16 = 64;
+pub const MAX_TX_BLOCK_ACK_WINDOW: BlockAckWindow = BlockAckWindow::constant::<64>();
 
 /// How many requests a negotiation makes at most, and how long after one that failed the next is due.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,7 +41,7 @@ pub struct TxBlockAckRetry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Idleness {
     Never,
-    After(TimeUnits),
+    After(NonZeroTimeUnits),
 }
 
 /// The values of a [`TxBlockAckPolicy`], before their check.
@@ -64,8 +64,6 @@ pub struct TxBlockAckPolicyValues {
 pub enum TxBlockAckPolicyError {
     /// A window wider than [`MAX_TX_BLOCK_ACK_WINDOW`].
     InvalidWindow(BlockAckWindow),
-    /// An idle agreement would end at once.
-    ZeroIdleness,
 }
 
 /// What a role asks its peers for and how, checked. Who negotiates by it holds a reference to it and
@@ -103,15 +101,10 @@ impl TxBlockAckPolicy {
     ///
     /// # Errors
     ///
-    /// The window is wider than [`MAX_TX_BLOCK_ACK_WINDOW`], or an idle agreement ends at once.
+    /// The window is wider than [`MAX_TX_BLOCK_ACK_WINDOW`].
     pub const fn new(values: TxBlockAckPolicyValues) -> Result<Self, TxBlockAckPolicyError> {
-        if values.window.get() > MAX_TX_BLOCK_ACK_WINDOW {
+        if values.window.get() > MAX_TX_BLOCK_ACK_WINDOW.get() {
             return Err(TxBlockAckPolicyError::InvalidWindow(values.window));
-        }
-        if let Idleness::After(idle) = values.idle
-            && idle.get() == 0
-        {
-            return Err(TxBlockAckPolicyError::ZeroIdleness);
         }
         Ok(Self(values))
     }
@@ -129,7 +122,7 @@ impl TxBlockAckPolicy {
     /// 9.4.1.14 (a Block Ack Timeout of zero disables it), 9.4.1.7 (Reason Codes 37 and 39).
     fn idles(&self, timeout: BlockAckTimeout) -> (Idleness, ReasonCode) {
         match (timeout.after(), self.0.idle) {
-            (Some(agreed), Idleness::After(own)) if own.get() < agreed.get() => {
+            (Some(agreed), Idleness::After(own)) if own < agreed => {
                 (Idleness::After(own), ReasonCode::END_BLOCK_ACK)
             }
             (Some(agreed), _) => (Idleness::After(agreed), ReasonCode::TIMEOUT),
