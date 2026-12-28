@@ -541,6 +541,12 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         body: &[u8],
         tokens: &SaeTokenKey,
     ) -> SaeReceived<'_> {
+        // DEPARTURE: IEEE Std 802.11-2024, 12.4.8.6.3 has a Commit whose validation fails discarded silently,
+        // where 12.4.5.4 has the authentication rejected. Ours is refused with status 1, here and where the check
+        // of its point ends (`Refused::Failed`): the station learns at once that this attempt is over and does
+        // not wait for its timeout. SOURCE: the vendor answers so (ESP-IDF
+        // `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe` `components/wpa_supplicant/src/ap/ieee802_11.c`,
+        // `handle_auth_sae`). The owner's word, 2026-12-28.
         let unspecified = SaeReply::refusal(peer, StatusCode::UNSPECIFIED_FAILURE, SaeBody::EMPTY);
         let received = match SaeReceivedCommit::parse(body, method) {
             Ok(received) => received,

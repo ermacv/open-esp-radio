@@ -75,6 +75,15 @@ table, run through the public calls.
   those of the instance's channel list (`BssChannel::country`), a constant where the list is one, and the
   classes are global (Annex E, Table E-4). The class is that of the channel that the network is on, so
   it changes as the network moves.
+- Its channel and its beacons' interval are said at its start (`AccessPoint::start`), and the run alone holds them; as
+  the engine's word of a switch says that the new channel begins, it is the run's. The channel is one that the
+  composition made with the access point's advertisement (`BssChannel`), so neither a start nor a switch refuses it.
+- A network announces its move to another channel (`AccessPoint::switch`) and
+  falls silent at it until the radio has moved with it. The installation's `Mover` moves the
+  radio; without one a stop and a new start serve again.
+- A WPA2 network protects no management frames, and one of a client's that says it is protected is dropped.
+- A silent client leaves behind `inactivity` and is not asked before, as the vendor does not: the time is the
+  application's, and the engine says when the client was last heard (`ClientWord::Reads`).
 - Every frame fits `AP_FRAME_CAPACITY` octets by the build, so its writer answers a
   length and nothing else.
 - A Message 3 that is not built (the engine stopped, or there is no group key
@@ -210,20 +219,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 
 ## Limits
 
-- WPA2 clients' management frames are not protected: a management frame of
-  theirs that says it is protected is dropped.
 - The group keys are not renewed while a run lasts, a client that leaves
   included.
-- Overlapping legacy networks are not observed: the protection that beacons and association
+- The access point does not listen around itself. A 40 MHz network in 2.4 GHz neither looks for overlapping ones
+  before it starts nor narrows for its neighbours (IEEE Std 802.11-2024, 11.15.3.2 and 11.15.12), and networks without
+  HT nearby are not observed: the protection that beacons and association
   responses announce is the members' (`AccessPoint::bss_protection`).
-- A network announces its move to another channel (`AccessPoint::switch`) and
-  falls silent at it until the radio has moved with it; no machine here moves the
-  radio (that is the installation's `Mover`): without that a stop and a new start
-  serve again.
-- Its channel and its beacons' interval are said at its start (`AccessPoint::start`), and the run alone holds them; as
-  the engine's word of a switch says that the new channel begins, it is the run's. The channel is one that the
-  composition made with the access point's advertisement (`BssChannel`), so neither a start nor a switch refuses it.
-- A silent client is not polled before
-  it leaves, as the vendor does not.
-- 40 MHz in 2.4 GHz is the profile's choice: the 20/40 coexistence rules are
-  not checked here.
