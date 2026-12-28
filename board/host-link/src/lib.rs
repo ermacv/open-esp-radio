@@ -727,6 +727,8 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        // ORDERING: Release: with the worker's Acquire. The flag carries nothing but itself, and the
+        // wake behind it has the worker look at it again.
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.wake();
         if let Some(worker) = self.worker.take() {

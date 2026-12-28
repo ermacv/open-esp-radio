@@ -326,6 +326,32 @@ fn is_option(ty: &[TokenTree]) -> bool {
             .any(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == '<'))
 }
 
+/// Whether a type holds options in a row: an array or a slice of them, one of such arrays, or a
+/// `Vec` of them.
+fn is_option_row(ty: &[TokenTree]) -> bool {
+    let holds = |tokens: &[TokenTree]| {
+        let end = tokens
+            .iter()
+            .position(|token| matches!(token, TokenTree::Punct(punct) if punct.as_char() == ';'))
+            .unwrap_or(tokens.len());
+        tokens
+            .get(..end)
+            .is_some_and(|element| is_option(element) || is_option_row(element))
+    };
+    ty.iter().enumerate().any(|(at, token)| match token {
+        TokenTree::Group(group) if group.delimiter() == Delimiter::Bracket => {
+            holds(&group.stream().into_iter().collect::<Vec<_>>())
+        }
+        TokenTree::Ident(word) if word == "Vec" => ty.get(at + 2..).is_some_and(|inner| {
+            punct_at(ty, at + 1, '<')
+                && comma_parts(inner)
+                    .first()
+                    .is_some_and(|element| is_option(element))
+        }),
+        _ => false,
+    })
+}
+
 /// The item named after the keyword `keyword` at `at`, and its first group
 /// after its name and generics, before a `;` or a body of another kind.
 fn item_group<'t>(
@@ -337,16 +363,23 @@ fn item_group<'t>(
         return None;
     }
     let name = ident_at(tokens, at + 1)?;
-    let mut index = at + 2;
-    while let Some(token) = tokens.get(index) {
+    // A group inside the angle brackets is a parameter's: `C = ()`.
+    let mut depth = 0_i32;
+    for (index, token) in tokens.iter().enumerate().skip(at + 2) {
         match token {
             TokenTree::Group(group)
-                if matches!(group.delimiter(), Delimiter::Brace | Delimiter::Parenthesis) =>
+                if depth == 0
+                    && matches!(group.delimiter(), Delimiter::Brace | Delimiter::Parenthesis) =>
             {
                 return Some((name, group));
             }
-            TokenTree::Punct(punct) if punct.as_char() == ';' => return None,
-            _ => index += 1,
+            TokenTree::Punct(punct) => match punct.as_char() {
+                ';' if depth == 0 => return None,
+                '<' => depth += 1,
+                '>' if !punct_at(tokens, index - 1, '-') => depth -= 1,
+                _ => {}
+            },
+            _ => {}
         }
     }
     None
@@ -546,6 +579,37 @@ fn option_slots(select: &Select) -> BTreeSet<String> {
     slots
 }
 
+/// `OPTION_ROWS`: a field that holds options in a row, a struct's or an enum variant's, as
+/// `file::Struct.field` or `file::Enum::Variant.field`.
+fn option_rows_at(tokens: &[TokenTree], at: usize) -> Vec<String> {
+    let rows = |name: &str, fields: Vec<(String, Vec<TokenTree>)>| {
+        fields
+            .into_iter()
+            .filter(|(_, ty)| is_option_row(ty))
+            .map(|(field, _)| std::format!("{name}.{field}"))
+            .collect::<Vec<_>>()
+    };
+    if let Some((name, fields)) = struct_fields(tokens, at) {
+        return rows(&name, fields);
+    }
+    let Some((name, body)) = item_group(tokens, at, "enum") else {
+        return Vec::new();
+    };
+    let variants = body.stream().into_iter().collect::<Vec<_>>();
+    comma_parts(&variants)
+        .into_iter()
+        .filter_map(|variant| {
+            let at = past_attributes(variant);
+            let TokenTree::Group(group) = variant.get(at + 1)? else {
+                return None;
+            };
+            let variant = ident_at(variant, at)?;
+            Some(rows(&std::format!("{name}::{variant}"), body_fields(group)))
+        })
+        .flatten()
+        .collect()
+}
+
 /// The hits of a finder that reports `name N`, as `file::name` repeated `N`
 /// times: a list of paths with their counts, where a path gaining one
 /// fails as a file gaining a hit does.
@@ -605,6 +669,25 @@ fn option_slots_are_listed_and_only_shrink() {
     assert_paths(&option_slots(&slot_code), OPTION_SLOTS);
 }
 
+#[test]
+fn rows_of_options_are_each_judged() {
+    let finder: &Finder = &|tokens, at| {
+        let found = option_rows_at(tokens, at);
+        (!found.is_empty()).then(|| found.join("\n"))
+    };
+    let found = crate_hits(&slot_code, finder)
+        .into_iter()
+        .flatten()
+        .flat_map(|(file, found)| {
+            found
+                .lines()
+                .map(|row| std::format!("{file}::{row}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert_paths(&found, OPTION_ROWS);
+}
+
 /// The K0 finders on a source of each shape, its tests skipped.
 #[test]
 fn the_state_scans_find_their_shapes_and_skip_tests() {
@@ -619,6 +702,8 @@ pub struct Tuple(bool, [bool; 2]);
 pub enum Phase { Idle, Busy { started: bool, stopped: Option<bool> }, Done(bool, (u8, bool)) }
 pub struct Calls { f: fn(u8) -> bool, g: Option<fn() -> bool> }
 pub struct Slots { taken: Option<u8>, set: Option<u8>, borrowed: Option<u8>, read: Option<u8> }
+pub struct Rows<'a, C = ()> { array: [[Option<C>; 2]; 2], slice: &'a mut [Option<u8>], list: heapless::Vec<Option<u8>, 4>, plain: [u8; 2], one: Option<[u8; 2]>, call: fn([Option<u8>; 2]) }
+pub enum Row { Of { row: [Option<u8>; 3] }, None }
 fn f(this: &mut Slots, on: Option<bool>, plain: bool, cb: fn(u8) -> bool, v: Option<u8>) {
     let _ = this.taken.take();
     this.set = v;
@@ -636,11 +721,13 @@ mod tests {
     let mut flags = Vec::new();
     let mut parameters = Vec::new();
     let mut uses = Vec::new();
+    let mut rows = Vec::new();
     walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| {
         if let Seen::Token(tokens, at) = seen {
             flags.extend(state_flags_at(tokens, at));
             parameters.extend(bool_parameter_at(tokens, at));
             uses.extend(slot_use_at(tokens, at));
+            rows.extend(option_rows_at(tokens, at));
         }
     });
     // `Plain` is the lint's; a function's result is no flag.
@@ -650,6 +737,10 @@ mod tests {
     );
     assert_eq!(parameters, ["f 1"]);
     assert_eq!(uses, ["taken", "set", "borrowed"]);
+    assert_eq!(
+        rows,
+        ["Rows.array", "Rows.slice", "Rows.list", "Row::Of.row"]
+    );
 }
 
 /// K0, `HIDDEN_FLAGS`: what `struct_excessive_bools` does not see of a state
@@ -665,6 +756,128 @@ pub(crate) const HIDDEN_FLAGS: &[(&str, usize, &str)] = &[];
 /// `bool` behind a type alias, and a closure's parameter. The list only
 /// shrinks.
 pub(crate) const HIDDEN_BOOL_PARAMETERS: &[(&str, usize, &str)] = &[];
+
+/// The reasons that several rows of `OPTION_ROWS` share.
+const LINK: &str =
+    "correct: a link by its peer's number, absent for a number without one; assigned whole";
+const LIST: &str = "correct: a list no longer than the row; behind its end nothing stands";
+const AMPDU: &str = "correct: the longest aggregate of a rate, absent for a rate that sends none; a table of constants";
+const WINDOW: &str = "correct: the agreement of a TID, absent for a TID without one";
+const SET: &str = "correct: a set of so many members: one place holds one, or is free";
+const LISTENER: &str =
+    "correct: a listener by its number, absent for a number that nobody listens by";
+const POINT: &str =
+    "correct: a point of a fit, absent until it is measured; the three are read whole";
+
+/// K0, `OPTION_ROWS`: a field that holds options in a row (an array, a slice or a `Vec` of them),
+/// by `file::Struct.field` or `file::Enum::Variant.field`, each judged: what an absent one means,
+/// once, or the request that makes one enum of it and of the field that it depends on. It misses
+/// an `Option` behind a type alias.
+pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
+    (
+        "hil/probes/esp32s31-port/src/ends.rs::Net.peers",
+        "correct: a peer's address by its number, absent for a number that nobody has",
+    ),
+    (
+        "hil/probes/esp32s31-port/src/network.rs::Network.peers",
+        "correct: a peer's address by its number, absent for a number that nobody has",
+    ),
+    (
+        "protocols/bridges/ieee80211-ethernet/src/lanes.rs::Marks.links",
+        LINK,
+    ),
+    (
+        "protocols/bridges/ieee80211-ethernet/src/port.rs::Port.links",
+        LINK,
+    ),
+    ("protocols/host-link/line/src/path.rs::DiagPath.names", LIST),
+    ("protocols/host-link/line/src/path.rs::DiagPath.words", LIST),
+    (
+        "protocols/host-link/wire/src/body.rs::LaneNames.lanes",
+        LIST,
+    ),
+    (
+        "protocols/ieee80211/contracts/lower-mac/src/extensions.rs::AmpduLengthTable.he",
+        AMPDU,
+    ),
+    (
+        "protocols/ieee80211/contracts/lower-mac/src/extensions.rs::AmpduLengthTable.ht",
+        AMPDU,
+    ),
+    (
+        "protocols/ieee80211/contracts/lower-mac/src/tx.rs::RetryPlan.rest",
+        LIST,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs::Slots.behind",
+        "738/6",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/engine/senders.rs::Sender.windows",
+        WINDOW,
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/own.rs::Publication.going",
+        "correct: how the frame of a line goes now, absent for a line whose frame does not; read alone",
+    ),
+    (
+        "protocols/ieee80211/core/datapath/src/plane.rs::PeerLink.windows",
+        WINDOW,
+    ),
+    (
+        "protocols/ieee80211/core/security/rsn/src/pmksa.rs::PmksaCache.entries",
+        LIST,
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/block_ack/reorder.rs::RxReorderBuffer.slots",
+        "correct: the MPDU at a sequence number of the window, absent where it is missing: the gap is what the window waits for",
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/duplicate.rs::RxDuplicateFilter.last",
+        "correct: the last MPDU of a traffic class, absent before the first; assigned, never taken",
+    ),
+    (
+        "protocols/ieee80211/core/upper-mac/src/rate_control/legacy.rs::NegotiatedLegacyRates.constrained",
+        "correct: what a rate is replaced by, absent for one that goes as it is; made once",
+    ),
+    ("protocols/network/core/src/echo.rs::Echoes.owed", SET),
+    (
+        "protocols/network/core/src/loans.rs::Loans.credits",
+        "738/6",
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Bound.commands",
+        SET,
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Service.bound",
+        "correct: a socket's side by its number, absent for a number that no socket has",
+    ),
+    (
+        "protocols/network/runtime/src/streams/seats.rs::SeatStorage.listeners",
+        LISTENER,
+    ),
+    (
+        "protocols/network/runtime/src/streams/seats.rs::Seats.listeners",
+        LISTENER,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/radio/phy/src/tx/dc_parabola.rs::Phase::Moving.have",
+        POINT,
+    ),
+    (
+        "soc/espressif/esp32s31/drivers/radio/phy/src/tx/dc_parabola.rs::Phase::Opening.have",
+        POINT,
+    ),
+    (
+        "soc/espressif/esp32s31/hal/src/system/cores.rs::StopTheWorld.stopped",
+        "correct: the proof that a hart stopped, absent for the one that stops the others",
+    ),
+    (
+        "soc/espressif/family/interrupt-table/src/lib.rs::FakeController.routes",
+        "correct: a source's line in the tests' controller, absent before it is routed",
+    ),
+];
 
 /// K0, `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
 /// inserts into, assigns or borrows `&mut`, by `file::Struct.field`: a slot
@@ -745,6 +958,14 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "protocols/network/core/src/owner.rs::Transmitted.ended",
         "correct: the declared work that ended with this frame, absent when none did",
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Service.pressure_at",
+        "correct: when the oldest possible victim may go, absent without pressure; assigned, never taken",
+    ),
+    (
+        "protocols/network/runtime/src/service.rs::Service.watch",
+        "correct: who hears of the interface's address, absent where nobody asked to; assigned, never taken",
     ),
     (
         "protocols/network/runtime/src/socket.rs::Socket.side",
@@ -861,5 +1082,9 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     (
         "soc/espressif/esp32s31/hal/src/radio/domain.rs::SharedRadioState.last_phy_take_down",
         RECORD,
+    ),
+    (
+        "soc/espressif/family/platform/executor/src/task.rs::Root.future",
+        "correct: the root's future, absent once it finished: how the root stands is read of it alone",
     ),
 ];

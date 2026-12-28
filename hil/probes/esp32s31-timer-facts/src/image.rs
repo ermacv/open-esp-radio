@@ -522,15 +522,18 @@ fn follow(parts: Hart1Parts) -> ! {
     let bound = per_micro.saturating_mul(ALARM_BOUND.record_micros());
     let mut answered = 0;
     loop {
+        // ORDERING: Acquire: with the boot hart's Release of the request, behind the base.
         let request = REQUEST.load(Ordering::Acquire);
         if request == answered || request.is_multiple_of(2) {
             continue;
         }
+        // ORDERING: Acquire, stronger than it needs: the request's own Acquire orders the base.
         let mut target = Count::new(
             u64::from(BASE[0].load(Ordering::Acquire))
                 | u64::from(BASE[1].load(Ordering::Acquire)) << 32,
         );
         let (mut loads, mut alarms, mut missed) = (0_u32, 0_u32, 0_u32);
+        // ORDERING: Acquire, stronger than it needs: the next request asks for the end alone.
         while REQUEST.load(Ordering::Acquire) == request {
             // Acknowledged before the load: an alarm at once stays seen.
             alarm.acknowledge();
@@ -550,9 +553,11 @@ fn follow(parts: Hart1Parts) -> ! {
             }
         }
         for (count, value) in COUNTS.iter().zip([loads, alarms, missed]) {
+            // ORDERING: Relaxed: the Release of `DONE` below publishes the counts.
             count.store(value, Ordering::Relaxed);
         }
         answered = request.wrapping_add(1);
+        // ORDERING: Release: publishes the counts to the boot hart's Acquire of it.
         DONE.store(answered, Ordering::Release);
     }
 }
@@ -718,9 +723,11 @@ impl service::Commander for Owner<'_> {
                 };
                 let [low, high]: [u32; 2] =
                     bytemuck::cast(now.after(counts(STANDING_AHEAD)).count());
+                // ORDERING: Relaxed: the Release of the request below publishes the base.
                 BASE[0].store(low, Ordering::Relaxed);
                 BASE[1].store(high, Ordering::Relaxed);
                 let request = last.wrapping_add(1);
+                // ORDERING: Release: publishes the base to hart 1's Acquire of the request.
                 REQUEST.store(request, Ordering::Release);
                 self.hart1 = Hart1::Running { request };
                 Looped::Started
@@ -729,12 +736,15 @@ impl service::Commander for Owner<'_> {
             (Concurrent::Stop, Hart1::Idle { .. }) => Looped::Refused(Refusal::NotRunning),
             (Concurrent::Stop, Hart1::Running { request }) => {
                 let stop = request.wrapping_add(1);
+                // ORDERING: Release, stronger than it needs: the word carries itself alone.
                 REQUEST.store(stop, Ordering::Release);
                 let until = self.timer.now().saturating_add(HART1_ANSWER);
                 while self.timer.now() < until {
+                    // ORDERING: Acquire: with hart 1's Release, behind which its counts lie.
                     if DONE.load(Ordering::Acquire) == stop {
                         self.hart1 = Hart1::Idle { last: stop };
                         let [loads, alarms, missed] =
+                            // ORDERING: Relaxed: read behind the Acquire of `DONE`.
                             COUNTS.each_ref().map(|count| count.load(Ordering::Relaxed));
                         return Looped::Stopped {
                             loads,

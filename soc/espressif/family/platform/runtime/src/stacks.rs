@@ -302,6 +302,8 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 /// stale, the return address of the function's last call.
 #[cfg(all(target_arch = "riscv32", oer_profile))]
 pub fn interrupted_ra() -> Option<u32> {
+    // ORDERING: Relaxed: this hart's own entry wrote the word, before this code by the program's
+    // order.
     INTERRUPTED_RA
         .get(oer_portable_machine_riscv::hart_id())
         .map(|word| word.load(Ordering::Relaxed))

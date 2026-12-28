@@ -253,7 +253,12 @@ is gone both fail, so every list only shrinks:
   - `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
     inserts into, assigns or borrows `&mut` (`file::Struct.field`, the
     field found by its name in the crate); over all of `soc/` and the probes
-    too.
+    too;
+  - `OPTION_ROWS`: a field that holds options in a row, an array, a slice or a
+    `Vec` of them, over the same packages. Each is judged: a table by a key, a
+    list behind whose end nothing stands or a set of so many members may stay
+    with that word, and one that depends on the field beside it names the
+    request that makes them one enum. This list grows by a judgement.
 
 - `EXTERNAL_ASYNC_CRATES`: empty.
 

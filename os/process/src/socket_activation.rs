@@ -49,6 +49,8 @@ pub fn activated() -> Result<Option<OwnedFd>> {
     if !left_open_by_exec(&info) {
         return Err(format!("descriptor {DESCRIPTOR} is this process's own").into());
     }
+    // ORDERING: AcqRel, stronger than it needs: one swap alone answers `false`, and nothing is
+    // published with it.
     if ADOPTED.swap(true, Ordering::AcqRel) {
         return Err("the passed socket was already taken".into());
     }
