@@ -688,10 +688,7 @@ const ADVERTISEMENT: Advertisement = {
         panic!("the parameters fit their fields");
     };
     let ht = HtLocalCapabilities::new(HtCapabilityInfo::from_bytes([0x0c, 0x10]), 3, 0xff, 1);
-    let rates = LegacyRates::new(
-        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
-        [0x6c, 0x12, 0x24, 0x48],
-    );
+    let rates = LegacyRates::DSSS_BASIC;
     let said = CapabilityInformation::from_bytes([0x21, 0x04]);
     match Advertisement::new(rates, ht, wmm, said) {
         Some(advertisement) => advertisement,

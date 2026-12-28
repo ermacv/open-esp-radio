@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
-use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate, PhyRate};
+use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 
 use crate::{Count, End, Listened, Rate, Refusal, Row, Station, Touch, judge, radiotap};
 
@@ -174,7 +174,7 @@ fn a_frame_heard_again_is_a_retry_and_no_other_frame() {
     assert_eq!(
         row.rates,
         [Count {
-            of: Rate(LegacyRate::of_500_kbps(12, DsssPreamble::Long).map(PhyRate::Legacy)),
+            of: Rate(Some(PhyRate::Legacy(LegacyRate::Ofdm6M))),
             frames: 3
         }]
     );
@@ -392,7 +392,7 @@ fn an_he_rate_reads_where_the_header_knows_it() {
     }
     let rate = radiotap::read(&octets).unwrap().rate.unwrap();
     // IEEE Std 802.11-2024, Table 27-86: MCS 9 over 242 tones, one stream, 1.6 us.
-    assert_eq!(rate.nominal_kbps(), 108_333);
+    assert_eq!(rate.data_rate().kbps(), 108_333);
     // Its MCS is not said to be known.
     octets[8] = 0;
     assert_eq!(radiotap::read(&octets).unwrap().rate, None);

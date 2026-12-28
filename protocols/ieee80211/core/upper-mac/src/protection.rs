@@ -205,10 +205,10 @@ impl ProtectionPolicy {
     fn answer_rate(&self, data: PhyRate) -> LegacyRate {
         let reference = data.non_ht_reference();
         let fits = |rate: &LegacyRate| {
-            rate.is_ofdm() == reference.is_ofdm() && rate.kbps() <= reference.kbps()
+            rate.is_ofdm() == reference.is_ofdm() && rate.data_rate() <= reference.data_rate()
         };
         let faster = |one: LegacyRate, other: LegacyRate| {
-            if other.kbps() > one.kbps() {
+            if other.data_rate() > one.data_rate() {
                 other
             } else {
                 one
@@ -266,13 +266,13 @@ fn select_control_rate(
     rest: impl Iterator<Item = LegacyRate>,
     data: PhyRate,
 ) -> LegacyRate {
-    let data_kbps = data.nominal_kbps();
+    let data_rate = data.data_rate();
     rest.fold(first, |selected, candidate| {
-        let selected_kbps = selected.kbps();
-        let candidate_kbps = candidate.kbps();
-        let prefer_candidate = match (candidate_kbps <= data_kbps, selected_kbps <= data_kbps) {
-            (true, true) => candidate_kbps > selected_kbps,
-            (false, false) => candidate_kbps < selected_kbps,
+        let selected_rate = selected.data_rate();
+        let candidate_rate = candidate.data_rate();
+        let prefer_candidate = match (candidate_rate <= data_rate, selected_rate <= data_rate) {
+            (true, true) => candidate_rate > selected_rate,
+            (false, false) => candidate_rate < selected_rate,
             (true, false) => true,
             (false, true) => false,
         };

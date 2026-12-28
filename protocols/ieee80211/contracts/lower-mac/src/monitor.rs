@@ -10,7 +10,7 @@
 use core::{fmt, num::NonZeroU32};
 
 use oer_protocols_ieee80211_wire::{
-    channel::Ghz2_4Channel, monitor_injection::MonitorInjectionMpdu,
+    channel::Ghz2_4Channel, monitor_injection::MonitorInjectionMpdu, phy::LegacyRate,
 };
 
 use crate::MacRxMetadata;
@@ -107,43 +107,18 @@ impl fmt::Display for MonitorInjectionBindingError {
 
 impl core::error::Error for MonitorInjectionBindingError {}
 
-/// Standard legacy rate accepted by the portable monitor-injection boundary.
-///
-/// There is deliberately no raw rate code, HT/HE or long-range variant.  A
-/// backend must add a separately reviewed typed profile before any of those
-/// PHY geometries can reach its queue-vector or PLCP owner.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum MonitorInjectionRate {
-    #[default]
-    Dsss1MLong,
-    Dsss2MLong,
-    Cck5M5Long,
-    Cck11MLong,
-    Dsss2MShort,
-    Cck5M5Short,
-    Cck11MShort,
-    Ofdm6M,
-    Ofdm9M,
-    Ofdm12M,
-    Ofdm18M,
-    Ofdm24M,
-    Ofdm36M,
-    Ofdm48M,
-    Ofdm54M,
-}
-
 /// Complete borrowed request for one exact standalone-monitor dwell.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorInjectionRequest<'frame> {
     binding: MonitorInjectionChannelBinding,
-    rate: MonitorInjectionRate,
+    rate: LegacyRate,
     mpdu: MonitorInjectionMpdu<'frame>,
 }
 
 impl<'frame> MonitorInjectionRequest<'frame> {
     pub const fn new(
         binding: MonitorInjectionChannelBinding,
-        rate: MonitorInjectionRate,
+        rate: LegacyRate,
         mpdu: MonitorInjectionMpdu<'frame>,
     ) -> Self {
         Self {
@@ -157,7 +132,7 @@ impl<'frame> MonitorInjectionRequest<'frame> {
         self.binding
     }
 
-    pub const fn rate(self) -> MonitorInjectionRate {
+    pub const fn rate(self) -> LegacyRate {
         self.rate
     }
 

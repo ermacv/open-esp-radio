@@ -609,12 +609,7 @@ fn shared_legacy_rates(
             asked = asked.union(of_rate_elements(value, &[], RateSelection::All));
         }
     }
-    let ours = &profile.legacy_rates;
-    asked.intersection(of_rate_elements(
-        ours.supported(),
-        ours.extended(),
-        RateSelection::All,
-    ))
+    asked.intersection(profile.legacy_rates.all())
 }
 
 /// Encode the response to one successful or rejected Open System request:
@@ -804,12 +799,12 @@ impl ApAssociationResponse<'_> {
                 ElementId::SUPPORTED_RATES.value(),
                 profile::LegacyRates::SUPPORTED_LEN,
             ],
-            rates.supported(),
+            &rates.supported(),
             &[
                 ElementId::EXTENDED_SUPPORTED_RATES.value(),
                 profile::LegacyRates::EXTENDED_LEN,
             ],
-            rates.extended(),
+            &rates.extended(),
             if self.channel.band() == Band::Ghz2_4 {
                 &erp
             } else {

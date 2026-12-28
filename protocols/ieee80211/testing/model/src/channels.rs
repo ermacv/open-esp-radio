@@ -8,6 +8,10 @@ use oer_protocols_ieee80211_wire::ap::profile::{Advertisement, LegacyRates, WmmP
 use oer_protocols_ieee80211_wire::extensions::wmm::{TxopLimit, Uapsd, WmmAcParameters};
 use oer_protocols_ieee80211_wire::ht::{HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::management::CapabilityInformation;
+use oer_protocols_ieee80211_wire::rates::{
+    AdvertisedRate::{Basic, Other},
+    SupportedRate,
+};
 use oer_protocols_radio_regulatory::RegulatoryDomain;
 
 /// An access point's advertisement of these rates.
@@ -35,13 +39,24 @@ pub fn bss_channel<K: Ieee80211Capabilities>(
     domain: &RegulatoryDomain,
     channel: Channel,
 ) -> Option<BssChannel<K>> {
-    const GHZ2_4: Option<Advertisement> = advertisement(LegacyRates::new(
-        [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
-        [0x6c, 0x12, 0x24, 0x48],
-    ));
+    const GHZ2_4: Option<Advertisement> = advertisement(LegacyRates::DSSS_BASIC);
     const GHZ5: Option<Advertisement> = advertisement(LegacyRates::new(
-        [0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c],
-        [0x8c, 0x98, 0xb0, 0x6c],
+        [
+            Basic(SupportedRate::Ofdm6M),
+            Other(SupportedRate::Ofdm9M),
+            Basic(SupportedRate::Ofdm12M),
+            Other(SupportedRate::Ofdm18M),
+            Basic(SupportedRate::Ofdm24M),
+            Other(SupportedRate::Ofdm36M),
+            Other(SupportedRate::Ofdm48M),
+            Other(SupportedRate::Ofdm54M),
+        ],
+        [
+            Basic(SupportedRate::Ofdm6M),
+            Basic(SupportedRate::Ofdm12M),
+            Basic(SupportedRate::Ofdm24M),
+            Other(SupportedRate::Ofdm54M),
+        ],
     ));
     let advertisement = match channel.band() {
         Band::Ghz2_4 => GHZ2_4,

@@ -7,10 +7,7 @@ pub(crate) const TEST_ADVERTISEMENT: crate::ap::profile::Advertisement = {
         extensions::wmm::WmmAcParameters,
     };
     Advertisement::new(
-        LegacyRates::new(
-            [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60],
-            [0x6c, 0x12, 0x24, 0x48],
-        ),
+        LegacyRates::DSSS_BASIC,
         crate::ht::HtLocalCapabilities::new(
             crate::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
             0x03,
@@ -119,7 +116,10 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     };
     use crate::beacon::tests::{bss, written};
     let profile = Advertisement::new(
-        LegacyRates::new([0x82; 8], [0x84; 4]),
+        LegacyRates::new(
+            [crate::rates::AdvertisedRate::Basic(SupportedRate::Dsss1M); 8],
+            [crate::rates::AdvertisedRate::Basic(SupportedRate::Dsss2M); 4],
+        ),
         TEST_ADVERTISEMENT.ht,
         TEST_ADVERTISEMENT.wmm,
         crate::management::CapabilityInformation::from_bytes([0x01, 0x00]),
@@ -184,4 +184,17 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
                 crate::rates::RateSelection::All
             )
     ));
+}
+
+/// What the access point advertises is what a station reads of its two elements.
+#[test]
+fn the_advertised_sets_are_those_of_the_elements() {
+    use crate::rates::{RateSelection, of_rate_elements};
+    let rates = LegacyRates::DSSS_BASIC;
+    let (supported, extended) = (rates.supported(), rates.extended());
+    assert_eq!(supported, [0x8b, 0x96, 0x82, 0x84, 0x0c, 0x18, 0x30, 0x60]);
+    assert_eq!(extended, [0x6c, 0x12, 0x24, 0x48]);
+    let read = |selection| of_rate_elements(&supported, &extended, selection);
+    assert_eq!(rates.all(), read(RateSelection::All));
+    assert_eq!(rates.basic(), read(RateSelection::Basic));
 }
