@@ -256,7 +256,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
     use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
     use oer_soc_espressif_esp32s31_hal::{
-        radio::phy::{analog_i2c as rf, i2c},
+        radio::phy::{i2c, radio_supply},
         types::PhyBbpllCalibration,
     };
     let mut record = crate::record::PhyRecord::CLEAN;
@@ -284,8 +284,8 @@ fn vendor_close<A: Answers>(log: &mut JournalLog<A>) {
             routed_byte!(analog_i2c::bbtop::rf_close_control::ADDRESS),
             0x07,
         )?;
-        rf::power_off_rf_circuits(hardware);
-        rf::clear_immediate_clock_power(hardware);
+        radio_supply(hardware).cut_rf_circuits();
+        radio_supply(hardware).clear_immediate_ties();
         crate::hardware::close_phy_front_end_clocks(hardware);
         i2c::configure_bbpll_calibration(hardware, PhyBbpllCalibration::Enabled);
         bus(

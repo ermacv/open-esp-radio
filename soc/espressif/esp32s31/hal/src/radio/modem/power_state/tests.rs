@@ -16,13 +16,10 @@ fn read<P: crate::radio::phy::registers::RadioPlacement>(
     let syscon = parts.modem_syscon_clocks.maps();
     let lpcon = parts.modem_lpcon_power.maps();
     (
+        parts.modem_clocks.register_bus().reg_modem_clk_en(),
         parts
-            .hp_sys_clkrst_radio
-            .read_modem_ctrl0()
-            .reg_modem_clk_en(),
-        parts
-            .pmu_radio
-            .read_hp_active_icg_modem()
+            .radio_supply
+            .modem_code()
             .hp_active_dig_icg_modem_code(),
         [
             syscon.clk_zb_st_map(),

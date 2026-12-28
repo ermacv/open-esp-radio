@@ -50,7 +50,6 @@ pub fn power_off_rf<
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::analog_i2c;
-    use oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c as power;
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband_agc(registers).disable();
     oer_soc_espressif_esp32s31_hal::radio::phy::modem_baseband(registers)
         .set_wifi(oer_soc_espressif_esp32s31_hal::types::PhyWifiEnable::Disabled);
@@ -63,8 +62,9 @@ pub fn power_off_rf<
         record,
         crate::record::WaitSite::CloseI2c,
     );
-    power::power_off_rf_circuits(registers);
-    power::clear_immediate_clock_power(registers);
+    let supply = oer_soc_espressif_esp32s31_hal::radio::phy::radio_supply(registers);
+    supply.cut_rf_circuits();
+    supply.clear_immediate_ties();
     crate::hardware::close_phy_front_end_clocks(registers);
     closed
 }
@@ -245,9 +245,8 @@ async fn wake_body<R: CalibrationAccess>(
     crate::wait::short_settle(timer, crate::wait::SETTLE_TWO_MICROS);
     reset_wake_i2c_master(timer, software.registers(), state.record_mut())?;
     crate::hardware::open_phy_front_end_clocks(software.registers());
-    oer_soc_espressif_esp32s31_hal::radio::phy::analog_i2c::enable_frontend_baseband_power(
-        software.registers(),
-    );
+    oer_soc_espressif_esp32s31_hal::radio::phy::active_power(software.registers())
+        .enable_frontend_baseband_power();
     let mut calibrating = software.enable_bbpll_calibration();
     bus::bias_registers(&mut calibrating, timer, state.record_mut())?;
     prelude::configure_fixed_xtal_40mhz(calibrating.registers());

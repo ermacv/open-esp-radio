@@ -102,8 +102,10 @@ pub(crate) fn with_registers_memory<R>(
             phy_frequency_channel_oracle_fe,
             phy_frequency_channel_oracle_wifi_bb,
             phy_frequency_channel_oracle_wifi_mac,
-            hp_sys_clkrst_radio,
-            pmu_radio,
+            modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
+                hp_sys_clkrst_radio,
+            ),
+            radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(pmu_radio),
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(
                 pmu_active_ck_power,
             ),

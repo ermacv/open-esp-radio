@@ -10,6 +10,8 @@
 //!   radio's ([`Radio`]);
 //! - [`CoreSupply`] (`PmuCoreSupply`): the regulators of the harts' domain and of the
 //!   LP system in the active state;
+//! - [`RadioSupply`] (`PmuRadio`): the RF circuits' power, the code that gates the modem's clocks and
+//!   the baseband's analog bus's tie, the bootstrap's to put at rest and the radio's from then on;
 //! - [`SarSide`] (`PmuSarI2c`): the analog side that the temperature sensor stands on;
 //! - [`LpCore`] (`PmuLpCore`): the third core's sleep, by which the bootstrap
 //!   holds it.
@@ -22,11 +24,13 @@ extern crate std;
 
 mod active;
 mod lp_core;
+mod radio;
 mod sar;
 mod supply;
 
 pub use active::{ActivePower, Plls, Radio};
 pub use lp_core::LpCore;
+pub use radio::RadioSupply;
 pub use sar::{SAR_I2C_RESET_SETTLE, SarSide};
 pub use supply::{ACTIVE_OUTPUT, CoreSupply, LoopCodes};
 

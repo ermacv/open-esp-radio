@@ -303,8 +303,7 @@ pub enum Value {
 }
 
 /// What a snapshot reads. The registers are the bring-up's own: each one
-/// the HAL's radio power, modem, domain or Wi-Fi client modules read or
-/// write on the bring-up path (the module named on each), in the register
+/// that the radio reads or writes on the bring-up path, in the register
 /// model's names.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Item {
@@ -314,43 +313,43 @@ pub enum Item {
     /// (`ASSIST_DEBUG` `DEBUG_MODULE_ACTIVE`): 1 attached; the index the
     /// hart.
     DebuggerAttached,
-    /// `PMU.HP_ACTIVE_ICG_MODEM` (`radio/modem/platform.rs`).
+    /// `PMU.HP_ACTIVE_ICG_MODEM`.
     PmuHpActiveIcgModem,
-    /// `PMU.HP_ACTIVE_HP_CK_POWER` (`radio/modem/ops.rs`).
+    /// `PMU.HP_ACTIVE_HP_CK_POWER`.
     PmuHpActiveHpCkPower,
-    /// `PMU.RF_PWC` (`radio/modem/ops.rs`).
+    /// `PMU.RF_PWC`.
     PmuRfPwc,
-    /// `PMU.ANA_PERI_PWR_CTRL` (`radio/modem/ops.rs`, `platform.rs`).
+    /// `PMU.ANA_PERI_PWR_CTRL`.
     PmuAnaPeriPwrCtrl,
-    /// `HP_SYS_CLKRST.MODEM_CTRL0` (`radio/modem/ops.rs`, `platform.rs`).
+    /// `HP_SYS_CLKRST.MODEM_CTRL0`.
     HpSysClkrstModemCtrl0,
-    /// `HP_SYS_CLKRST.MODEM_CONF` (`radio/modem/clock_device.rs`, `platform.rs`).
+    /// `HP_SYS_CLKRST.MODEM_CONF`.
     HpSysClkrstModemConf,
-    /// `HP_SYS_CLKRST.REF_160M_CTRL0` (`power/chip_clocks.rs`).
+    /// `HP_SYS_CLKRST.REF_160M_CTRL0`.
     HpSysClkrstRef160mCtrl0,
-    /// `MODEM_SYSCON.CLK_CONF` (`radio/modem/ops.rs`, `syscon.rs`).
+    /// `MODEM_SYSCON.CLK_CONF`.
     ModemSysconClkConf,
-    /// `MODEM_SYSCON.CLK_CONF1` (`radio/modem/ops.rs`, `syscon.rs`).
+    /// `MODEM_SYSCON.CLK_CONF1`.
     ModemSysconClkConf1,
-    /// `MODEM_SYSCON.CLK_CONF_POWER_ST` (`radio/modem/ops.rs`, `shared_clock.rs`, `syscon.rs`).
+    /// `MODEM_SYSCON.CLK_CONF_POWER_ST`.
     ModemSysconClkConfPowerSt,
-    /// `MODEM_SYSCON.MODEM_RST_CONF` (`radio/modem/ops.rs`, `syscon.rs`).
+    /// `MODEM_SYSCON.MODEM_RST_CONF`.
     ModemSysconModemRstConf,
-    /// `MODEM_SYSCON.WIFI_BB_CFG` (`radio/modem/ops.rs`).
+    /// `MODEM_SYSCON.WIFI_BB_CFG`.
     ModemSysconWifiBbCfg,
-    /// `MODEM_LPCON.LP_TIMER_CONF` (`radio/modem/ops.rs`, `shared_clock.rs`).
+    /// `MODEM_LPCON.LP_TIMER_CONF`.
     ModemLpconLpTimerConf,
-    /// `MODEM_LPCON.COEX_LP_CLK_CONF` (`radio/modem/ops.rs`, `shared_clock.rs`).
+    /// `MODEM_LPCON.COEX_LP_CLK_CONF`.
     ModemLpconCoexLpClkConf,
-    /// `MODEM_LPCON.WIFI_LP_CLK_CONF` (`radio/modem/ops.rs`).
+    /// `MODEM_LPCON.WIFI_LP_CLK_CONF`.
     ModemLpconWifiLpClkConf,
-    /// `MODEM_LPCON.MODEM_32K_CLK_CONF` (`radio/modem/ops.rs`).
+    /// `MODEM_LPCON.MODEM_32K_CLK_CONF`.
     ModemLpconModem32kClkConf,
-    /// `MODEM_LPCON.CLK_CONF` (`power/chip_clocks.rs`).
+    /// `MODEM_LPCON.CLK_CONF`.
     ModemLpconClkConf,
-    /// `MODEM_LPCON.CLK_CONF_POWER_ST` (`radio/modem/ops.rs`, `shared_clock.rs`, `syscon.rs`).
+    /// `MODEM_LPCON.CLK_CONF_POWER_ST`.
     ModemLpconClkConfPowerSt,
-    /// `MODEM_LPCON.TICK_CONF` (`radio/modem/low_power_phy.rs`).
+    /// `MODEM_LPCON.TICK_CONF`.
     ModemLpconTickConf,
     /// The temperature sensor's code, read after the bring-up.
     TemperatureCode,

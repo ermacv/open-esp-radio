@@ -67,26 +67,6 @@ pub trait SharedPhyAccess: sealed::SharedPhyAccess {
     fn registration_epoch(&self) -> Option<PhyRegistrationEpoch> {
         sealed::SharedPhyAccess::route_state(self).registration_epoch()
     }
-
-    fn power_on_rf_circuits(&mut self) {
-        phy_pac_mut(self).power_on_rf_circuits();
-    }
-
-    fn power_off_rf_circuits(&mut self) {
-        phy_pac_mut(self).power_off_rf_circuits();
-    }
-
-    fn tie_baseband_i2c_power(&mut self) {
-        phy_pac_mut(self).tie_baseband_i2c_power();
-    }
-
-    fn clear_immediate_clock_power(&mut self) {
-        phy_pac_mut(self).clear_immediate_clock_power();
-    }
-
-    fn enable_frontend_baseband_power(&mut self) {
-        phy_pac_mut(self).enable_frontend_baseband_power();
-    }
 }
 
 /// Shared PHY access of the PHY's lifecycle owner: the PBus work-mode settle

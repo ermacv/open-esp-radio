@@ -118,9 +118,11 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) phy_frequency_channel_oracle_fe: fe::Frequency<P::Fe>,
     pub(crate) phy_frequency_channel_oracle_wifi_bb: wifi_bb::Channel<P::WifiBb>,
     pub(crate) phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
-    pub(crate) hp_sys_clkrst_radio:
-        oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::HpSysClkrstRadio<P::HpClock>,
-    pub(crate) pmu_radio: oer_soc_espressif_esp32s31_pac::pmu::PmuRadio<P::Pmu>,
+    /// The modem's clock from the chip's tree.
+    pub(crate) modem_clocks:
+        oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks<P::HpClock>,
+    /// What the PMU gives the radio.
+    pub(crate) radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply<P::Pmu>,
     /// The active state's clock power, in the radio's stage.
     pub(crate) active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
         oer_soc_espressif_esp32s31_ip_pmu_block::Radio,
@@ -240,8 +242,12 @@ impl RadioPhyRegisters {
                 phy_frequency_channel_oracle_fe: parts.phy_frequency_channel_oracle_fe,
                 phy_frequency_channel_oracle_wifi_bb: parts.phy_frequency_channel_oracle_wifi_bb,
                 phy_frequency_channel_oracle_wifi_mac: parts.phy_frequency_channel_oracle_wifi_mac,
-                hp_sys_clkrst_radio: parts.hp_sys_clkrst_radio,
-                pmu_radio: parts.pmu_radio,
+                modem_clocks: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ModemClocks::new(
+                    parts.hp_sys_clkrst_radio,
+                ),
+                radio_supply: oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::new(
+                    parts.pmu_radio,
+                ),
                 active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(
                     parts.pmu_active_ck_power,
                 ),

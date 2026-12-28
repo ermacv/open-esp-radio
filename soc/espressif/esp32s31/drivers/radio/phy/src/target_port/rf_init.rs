@@ -4,7 +4,9 @@
 
 use oer_ip_espressif_fe_block::front_end::AdcRate as PhyAdcRate;
 use oer_soc_espressif_esp32s31_hal::{
-    radio::phy::{analog_i2c, i2c as hal_i2c, i2c::PhyI2cConfigurationOperation as Configuration},
+    radio::phy::{
+        active_power, i2c as hal_i2c, i2c::PhyI2cConfigurationOperation as Configuration,
+    },
     system::owner::SharedPhyContext,
     types::PhyBbpllCalibration,
 };
@@ -52,7 +54,7 @@ where
     const I2C: WaitSite = WaitSite::ColdI2cConfiguration;
 
     crate::hardware::open_phy_front_end_clocks(registers);
-    analog_i2c::enable_frontend_baseband_power(registers);
+    active_power(registers).enable_frontend_baseband_power();
     hal_i2c::configure_bbpll_calibration(registers, PhyBbpllCalibration::Enabled);
     i2c_configuration(timer, registers, Configuration::BiasRegisters, record, I2C)?;
     // Both ends of the SDM's poll go on, as the vendor's does; the record

@@ -84,8 +84,7 @@ writes its known value at rest. The 160 MHz reference's gate is not the radio's
 to close, since the console's PLL chain hangs on it: a hold opens it and no
 release writes it. The registration's epoch and Wi-Fi's low-power clock choice live in
 `oer-soc-espressif-family-radio-power`.
-`oer-soc-espressif-family-radio-phy` owns analog-I2C power/reset readback decisions,
-PBus mode/completion order and short settles. The analog bus's whole
+The analog bus's whole
 transactions, the retained wake's parallel pairs among them, are the
 analog bus's IP block (`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block`): each byte is routed at compile time, a byte of a
 block no host serves failing the build. PHY calibration
@@ -204,7 +203,7 @@ PSRAM's and of the caches go with each of them. The brownout's threshold field i
 live in `oer-soc-espressif-esp32s31-drivers-brownout`, with mode 0's settings, which both stages
 read; the chip's waits and threshold live in `oer-soc-espressif-esp32s31-bootstrap`.
 
-`boot::RadioPower` holds the PMU's radio words and puts the radio's power at its
+The PMU's unit puts (`RadioSupply::rest`) the radio's power at its
 power-on value at every start: the RF circuits off (`PMU.RF_PWC`), the baseband's
 analog bus off (`PMU.HP_ACTIVE_HP_CK_POWER`, bit 22, by that word's owner) and the
 modem's gates by the code of a modem that sleeps (`PMU.HP_ACTIVE_ICG_MODEM` and its

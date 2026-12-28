@@ -135,8 +135,8 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
     /// its proof when its gate words read open. Writes nothing.
     pub fn observe_power(&self) -> (RadioPowerWords, ModemBus<'_>) {
         let parts = &self.peripherals;
-        let ctrl0 = parts.hp_sys_clkrst_radio.read_modem_ctrl0();
-        let conf = parts.hp_sys_clkrst_radio.read_modem_conf();
+        let ctrl0 = parts.modem_clocks.register_bus();
+        let conf = parts.modem_clocks.source();
         let open = ctrl0.reg_modem_clk_en() == RegModemClkEn::Enabled
             && conf.modem_apb_clk_en()
             && !conf.modem_rst_en();
@@ -157,9 +157,9 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
             lpcon_tick_conf: parts.modem_lpcon_phy_tick.read().record_word(),
         });
         let words = RadioPowerWords {
-            pmu_hp_active_icg_modem: parts.pmu_radio.read_hp_active_icg_modem().record_word(),
+            pmu_hp_active_icg_modem: parts.radio_supply.modem_code().record_word(),
             pmu_hp_active_hp_ck_power: parts.active_power.record_word(),
-            pmu_rf_pwc: parts.pmu_radio.read_rf_pwc().record_word(),
+            pmu_rf_pwc: parts.radio_supply.rf_circuits().record_word(),
             hp_sys_clkrst_modem_ctrl0: ctrl0.record_word(),
             hp_sys_clkrst_modem_conf: conf.record_word(),
         };

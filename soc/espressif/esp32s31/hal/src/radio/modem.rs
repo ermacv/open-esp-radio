@@ -1,11 +1,7 @@
 //! Shared modem clocks, resets, power and channel-disjoint event routing.
 #![forbid(unsafe_code)]
 mod clock_device;
-pub(crate) mod ops;
-#[cfg(test)]
-mod ops_tests;
 pub mod ownership;
-pub mod platform;
 pub(crate) mod power_state;
 pub mod shared_clock;
 pub mod values;

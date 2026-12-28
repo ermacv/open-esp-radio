@@ -28,7 +28,8 @@
 //! every crypto block's gate and reset, and [`Reference240`], a source of their
 //! clock.
 //!
-//! And [`VoltageMonitorClock`], the voltage monitor's clocks.
+//! And [`VoltageMonitorClock`], the voltage monitor's clocks, and [`ModemClocks`], the modem's from
+//! the tree.
 //!
 //! Who runs from the tree has its [`Share`], and the tree is the [`Trunk`] once they are out.
 //!
@@ -58,6 +59,7 @@ mod cache;
 mod calibration;
 mod crypto;
 mod flash;
+mod modem;
 mod psram;
 mod shares;
 #[cfg(test)]
@@ -73,6 +75,7 @@ pub use crypto::{
     EccClock, EccLine, Reference240, ShaClock, ShaLine,
 };
 pub use flash::{FlashClock, FlashControllerClock, FlashControllerResets, ResetLine};
+pub use modem::ModemClocks;
 /// A clock gate's two states, as [`FlashClock`] holds its three.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 /// A reset's two states, as [`PsramControllerClock::reset_controller`] takes them.
