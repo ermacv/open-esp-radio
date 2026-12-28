@@ -15,7 +15,7 @@ impl IqCorrection {
 
     /// The correction of `gain` and `phase`, each held to its bounds.
     ///
-    /// SOURCE(esp32s31): libphy `phy_rfcal_txiq` and `phy_rfcal_rxiq` by `phy_get_data_sat`.
+    /// SOURCE(esp32s31): libphy `phy_rfcal_txiq`, rev0 ROM `phy_rxiq_cover_mg_mp`.
     pub(crate) const fn new(gain: i8, phase: i8) -> Self {
         Self {
             gain: crate::calibration::math::saturate_i8(gain as i32, 31, -31),
