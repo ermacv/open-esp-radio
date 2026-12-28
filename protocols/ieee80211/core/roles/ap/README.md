@@ -57,8 +57,8 @@ table, run through the public calls.
 | Free | nothing |
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
 | Associating | the request's facts, the start (open, or the handshake), and how far the former link's end (a frame that tells of it first, if its client answered no query), the new link and the response are |
-| Handshaking | the handshake and where its present message stands; the pairwise key goes with the first Message 3, before it; from Message 2 on, a WPA3 client's management frames are protected |
-| Authorized | what the engine and the application were told, when its silence is asked after; a WPA3 client's SA Query; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
+| Handshaking | the handshake and where its present message stands; the pairwise key goes with the first Message 3, before it; from Message 2 on, the management frames of an association that protects them are protected |
+| Authorized | what the engine and the application were told, when its silence is asked after; the SA Query of a client that protects its management frames; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
 | Leaving | the cause and what is left: the frames that tell it, and the link's end behind the last of them |
 | Left | an associated client of which nothing is left but its notice |
 
@@ -81,7 +81,6 @@ table, run through the public calls.
 - A network announces its move to another channel (`AccessPoint::switch`) and
   falls silent at it until the radio has moved with it. The installation's `Mover` moves the
   radio; without one a stop and a new start serve again.
-- A WPA2 network protects no management frames, and one of a client's that says it is protected is dropped.
 - A silent client leaves behind `inactivity` and is not asked before, as the vendor does not: the time is the
   application's, and the engine says when the client was last heard (`ClientWord::Reads`).
 - Every frame fits `AP_FRAME_CAPACITY` octets by the build, so its writer answers a
@@ -127,7 +126,18 @@ point.**
   dropped before its association is told 53 and proves itself again.
 - Open System is answered: a client that names a PMKID of the cache resumes it.
   Without one its association is refused with status 53.
-- A client's Deauthentication, Disassociation and SA Query are protected under its
+
+## Protected management frames
+
+Whether an association protects them is the client's fact, held from its start: the access point is able to in every
+network that protects its links, so the client's own element decides (IEEE Std 802.11-2024, 12.6.3).
+
+| Network | It says | A client that is able to | One that is not |
+| --- | --- | --- | --- |
+| WPA2 | MFPC, BIP-CMAC-128 | protects them | joins without |
+| WPA3 | MFPC and MFPR, BIP-CMAC-128 | protects them | is refused |
+
+- Such a client's Deauthentication, Disassociation and SA Query are protected under its
   pairwise key from Message 2 on: the port opens them, and the data engine counts their packet
   numbers. An open one changes nothing from then on, nor
   does a replay.
@@ -148,7 +158,7 @@ point.**
   anybody can send. What remains, as in the standard's procedure, is somebody
   who acknowledges in the client's place.
 - The access point sends no group-addressed management frame: the IGTK, which
-  each client gets in its Message 3, protects none yet.
+  each such client gets in its Message 3, protects none yet.
 
 ## Agreements for what is sent
 

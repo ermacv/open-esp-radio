@@ -23,6 +23,7 @@ use super::client_of;
 use crate::client::{Answer, Authenticated, Client, Peer, Place, Proof, Ready, Start};
 use crate::profile::ApClientLimit;
 use crate::security_policy::{NotOffered, admit_open, admit_psk, admit_sae};
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 
 /// What admits a client of a serving network.
 pub(super) enum Admission<'m, 'r, const EXCHANGES: usize> {
@@ -122,6 +123,7 @@ pub(super) enum Admitted<'a> {
         suite: RsnApSuite,
         pmk: &'a Pmk,
         ies: OwnedAssociationSecurityIes,
+        management: FrameProtection,
     },
 }
 
@@ -133,7 +135,13 @@ impl Admitted<'_> {
         address: IndividualAddress,
         random: &mut R,
     ) -> Result<Start, ApAssociationRefusal> {
-        let Self::Rsn { suite, pmk, ies } = self else {
+        let Self::Rsn {
+            suite,
+            pmk,
+            ies,
+            management,
+        } = self
+        else {
             return Ok(Start::Open);
         };
         // SOURCE: status 17 for what the access point lacks itself: ESP-IDF
@@ -142,13 +150,16 @@ impl Admitted<'_> {
         // `hostap_new_assoc_sta` (`WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA`).
         let lacking = ApAssociationRefusal::Status(StatusCode::DENIED_NO_MORE_STAS);
         let nonce = FreshNonce::draw(random).map_err(|_| lacking)?;
-        Ok(Start::Rsn(RsnApHandshake::new(
-            suite,
-            access_point.get(),
-            address.get(),
-            nonce,
-            pmk.bind_association_security_ies(ies.as_bytes()),
-        )))
+        Ok(Start::Rsn {
+            handshake: RsnApHandshake::new(
+                suite,
+                access_point.get(),
+                address.get(),
+                nonce,
+                pmk.bind_association_security_ies(ies.as_bytes()),
+            ),
+            management,
+        })
     }
 }
 
@@ -165,11 +176,15 @@ pub(super) fn admit<'a, const EXCHANGES: usize>(
         Admission::Open => admit_open(security)
             .map(|()| Admitted::Open)
             .map_err(not_offered),
-        Admission::Wpa2(pmk) => Ok(Admitted::Rsn {
-            suite: RsnApSuite::Psk,
-            pmk,
-            ies: admit_psk(security).map_err(not_offered)?,
-        }),
+        Admission::Wpa2(pmk) => {
+            let request = admit_psk(security).map_err(not_offered)?;
+            Ok(Admitted::Rsn {
+                suite: RsnApSuite::Psk,
+                pmk,
+                ies: request.ies,
+                management: request.management,
+            })
+        }
         Admission::Wpa3 { pmksa, .. } => {
             let request = admit_sae(security).map_err(not_offered)?;
             let named = request
@@ -211,6 +226,7 @@ pub(super) fn admit<'a, const EXCHANGES: usize>(
                 suite: RsnApSuite::Sae(shared.pmkid()),
                 pmk: shared.pmk(),
                 ies: request.ies,
+                management: FrameProtection::Protected,
             })
         }
     }

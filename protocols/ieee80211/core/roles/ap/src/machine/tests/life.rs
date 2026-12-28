@@ -6,6 +6,7 @@ use FrameEnd::{Delivered, NotAcknowledged};
 use oer_protocols_ieee80211_core_security_rsn::{
     authenticator::RsnApHandshake, frames::parse_gtk_key_data,
 };
+use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 
 /// Its link did not take the frame.
 const NO_LINK: FrameEnd = FrameEnd::NotSent(Unsent::NoLink);
@@ -232,9 +233,21 @@ fn a_message3_that_was_not_sent_goes_again_behind_the_short_window() {
 
 #[test]
 fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_counts() {
+    message3s(Client::new, None);
+}
+
+/// A client that protects its management frames has the IGTK beside the GTK, and one of the same network
+/// that does not has the GTK alone.
+#[test]
+fn message3_has_the_igtk_for_a_client_that_protects_its_management_frames() {
+    message3s(Client::able, Some(GroupManagementCipher::BipCmac128));
+}
+
+/// Two Message 3s of a client of a WPA2 network, of which `protection` is what it was told of.
+fn message3s(client: fn(u8) -> Client, protection: Option<GroupManagementCipher>) {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
-    let mut client = Client::new(1);
+    let mut client = client(1);
     bench.hear(&client.authentication());
     bench.ended(Delivered);
     bench.hear(&client.association());
@@ -246,6 +259,14 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
     bench.group_number = 5;
     assert_eq!(bench.ended(Delivered), "0: m3 #2 behind its key");
     let first = message(&bench.frame);
+    assert_eq!(
+        bench.link.unwrap().link.management,
+        if protection.is_some() {
+            FrameProtection::Protected
+        } else {
+            FrameProtection::Unprotected
+        }
+    );
     bench.ended(Delivered);
     bench.group_number = 9;
     assert_eq!(at_deadline(&mut bench), (100_000, "0: m3 #3".to_string()));
@@ -269,7 +290,11 @@ fn message3_takes_the_first_window_even_acknowledged_and_a_later_answer_to_it_co
             &mut wrapped,
         )
         .unwrap();
-        let group = parse_gtk_key_data(plain, &RSN, &[], None).unwrap();
+        let igtk = plain.windows(4).any(|kde| kde == [0, 0x0f, 0xac, 9]);
+        assert_eq!(igtk, protection.is_some());
+        let elements = ApSecurityPolicy::Wpa2.advertisement();
+        let group = parse_gtk_key_data(plain, elements.rsne(), &[], protection).unwrap();
+        assert_eq!(group.igtk.is_some(), protection.is_some());
         assert_eq!(group.gtk.key_id().get(), 1);
         keys.push(*group.gtk.key().as_bytes());
     }

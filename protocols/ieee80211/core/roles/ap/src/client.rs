@@ -45,7 +45,6 @@ use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::phy::DsssPreamble;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
-use oer_protocols_ieee80211_wire::security::rsn::Akm;
 use oer_protocols_ieee80211_wire::sequence::SequenceControl;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
@@ -252,7 +251,12 @@ pub(crate) enum Start {
     /// The BSS is open: its response's acknowledgement authorizes.
     Open,
     /// Its response's acknowledgement starts the handshake.
-    Rsn(RsnApHandshake),
+    Rsn {
+        handshake: RsnApHandshake,
+        /// Whether the association protects its robust management frames: both sides are able to
+        /// (IEEE Std 802.11-2024, 12.6.3).
+        management: FrameProtection,
+    },
 }
 
 /// Where the acceptance of an association stands.
@@ -327,15 +331,17 @@ pub(crate) struct Handshaking {
     pub peer: Peer,
     pub facts: ClientFacts,
     pub handshake: RsnApHandshake,
+    /// Whether the association protects its robust management frames, as its start said.
+    pub management: FrameProtection,
     pub step: Exchanging,
     pub key: Pairwise,
 }
 
 impl Handshaking {
-    /// Whether the client's robust management frames are protected: an SAE association protects
-    /// them, from the moment its key is known.
+    /// Whether the client's robust management frames are protected: those of an association that
+    /// protects them, from the moment its key is known.
     const fn shielded(&self) -> bool {
-        matches!(self.handshake.akm(), Akm::Sae) && self.handshake.ptk().is_some()
+        matches!(self.management, FrameProtection::Protected) && self.handshake.ptk().is_some()
     }
 
     /// How the client is told of its end: under its key once the engine has it.
@@ -655,6 +661,8 @@ pub(crate) struct Sending<'p> {
     pub key: &'p mut Pairwise,
     /// Whether the client has QoS, as its link says.
     pub qos: PeerQos,
+    /// Whether the client protects its management frames: its Message 3 has the IGTK then.
+    pub management: FrameProtection,
 }
 
 impl Sending<'_> {
@@ -1004,13 +1012,14 @@ impl Place {
             Client::Handshaking(Handshaking {
                 ref facts,
                 ref mut handshake,
+                management,
                 ref mut step,
                 ref mut key,
                 ..
             }) => match (*step, handshake.message()) {
                 (Exchanging::Send(attempt), RsnApMessage::Message1(message)) if ready.on_link() => {
                     let qos = facts.qos;
-                    let sending = Sending { attempt, step, key, qos };
+                    let sending = Sending { attempt, step, key, qos, management };
                     Some(Owes::Message1(message, sending))
                 }
                 (Exchanging::Send(attempt), RsnApMessage::Message3(_)) if ready.on_link() => {
@@ -1020,7 +1029,7 @@ impl Place {
                     if ready.on_link() =>
                 {
                     let qos = facts.qos;
-                    let sending = Sending { attempt, step, key, qos };
+                    let sending = Sending { attempt, step, key, qos, management };
                     Some(Owes::Message3(message, sending, number))
                 }
                 (
@@ -1091,10 +1100,14 @@ impl Place {
                             now,
                             policy,
                         )),
-                        Start::Rsn(handshake) => Client::Handshaking(Handshaking {
+                        Start::Rsn {
+                            handshake,
+                            management,
+                        } => Client::Handshaking(Handshaking {
                             peer,
                             facts,
                             handshake,
+                            management,
                             step: Exchanging::Send(Attempt::constant::<0>()),
                             key: Pairwise::Ours,
                         }),
@@ -1396,10 +1409,7 @@ impl Associating {
             Accepting::Link if ready.word() && ready.watch() => {
                 let management = match start {
                     Start::Open => FrameProtection::Unprotected,
-                    Start::Rsn(handshake) => match handshake.akm() {
-                        Akm::Sae => FrameProtection::Protected,
-                        Akm::Psk | Akm::PskSha256 => FrameProtection::Unprotected,
-                    },
+                    Start::Rsn { management, .. } => *management,
                 };
                 Some(Owes::Link(MakeLink {
                     management,
@@ -1413,7 +1423,7 @@ impl Associating {
                     format: facts.format,
                     then: match start {
                         Start::Open => Then::Release,
-                        Start::Rsn(_) => Then::Nothing,
+                        Start::Rsn { .. } => Then::Nothing,
                     },
                     step,
                 }))

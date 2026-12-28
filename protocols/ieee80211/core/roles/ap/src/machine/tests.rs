@@ -909,6 +909,21 @@ impl Client {
         }
     }
 
+    /// A client of a WPA2 network that is able to protect its management frames.
+    fn able(last: u8) -> Self {
+        let mut rsn = RSN;
+        rsn[20] = 0x80;
+        Self {
+            rsn: rsn.to_vec(),
+            ..Self::new(last)
+        }
+    }
+
+    /// Whether its element says that it is able to protect its management frames.
+    fn protects(&self) -> bool {
+        self.rsn[20] & 0x80 != 0
+    }
+
     /// An SAE Authentication frame.
     fn sae(&mut self, transaction: u8, status: u8, body: &[u8]) -> Vec<u8> {
         let mut frame = vec![3, 0, transaction, 0, status, 0];

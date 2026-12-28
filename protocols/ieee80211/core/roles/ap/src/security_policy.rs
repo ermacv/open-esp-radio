@@ -6,20 +6,22 @@ use oer_protocols_ieee80211_core_security_rsn::{
     frames::OwnedAssociationSecurityIes,
 };
 use oer_protocols_ieee80211_wire::ap::ApAssociationSecurityObservation;
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ElementOccurrence, ElementPresence};
 use oer_protocols_ieee80211_wire::security::{
     BssSecurityElements, LinkProtection,
     rsn::{
-        Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSN_SINGLE_SUITE_ELEMENT_LEN,
-        RsnCapabilities, RsnExtendedCapabilities, RsnxElement, rsn_group_management_element,
-        rsn_single_suite_element, rsnx_capabilities, rsnx_element,
+        Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RsnCapabilities,
+        RsnExtendedCapabilities, RsnxElement, rsn_group_management_element, rsnx_capabilities,
+        rsnx_element,
     },
 };
 
 /// The security an access point offers.
 ///
-/// WPA2 keeps the reviewed PSK profile without management frame
-/// protection. WPA3 follows the vendor's: SAE alone, with
+/// WPA2 is the pre-shared key, and the network says that it is able to protect management frames
+/// and asks nobody to: an association protects them where the client is able to, and one that is
+/// not joins as before. WPA3 follows the vendor's: SAE alone, with
 /// management frame protection required, BIP-CMAC-128 as the group management
 /// cipher, and both methods of the password element, which it announces by
 /// the H2E bit of its RSNXE.
@@ -38,15 +40,17 @@ pub enum ApSecurityPolicy {
 }
 
 /// RSN element of the WPA2 access point: CCMP group and pairwise
-/// ciphers, PSK, no capabilities. It advertises no SPP A-MSDU, neither here nor by an RSNXE, so
+/// ciphers, PSK, MFPC without MFPR, no PMKID and BIP-CMAC-128. It advertises no SPP A-MSDU, neither here nor by an RSNXE, so
 /// a capable client takes ordinary CCMP. The hardware opens and seals every protected frame of an
 /// interface alike: an access point that advertised it would need one mode for all of its clients.
-pub const AP_WPA2_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] = rsn_single_suite_element(
-    CipherSuite::CCMP_128,
-    CipherSuite::CCMP_128,
-    AkmSuite::PSK,
-    RsnCapabilities::NONE,
-);
+pub const AP_WPA2_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
+    rsn_group_management_element(
+        CipherSuite::CCMP_128,
+        CipherSuite::CCMP_128,
+        AkmSuite::PSK,
+        RsnCapabilities::NONE.with_mfpc(true),
+        CipherSuite::BIP_CMAC_128,
+    );
 
 const WPA2_ELEMENTS: BssSecurityElements = match BssSecurityElements::new(&AP_WPA2_RSN_ELEMENT, &[])
 {
@@ -151,20 +155,30 @@ impl<'a> RsnRequest<'a> {
     }
 }
 
-/// Admit `request` to a WPA2 BSS: PSK over CCMP without required
-/// management frame protection and without a PMKID, as it caches none. The
-/// request's exact RSN elements.
+/// What a request to a WPA2 BSS says beside its admission.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct PskRequest {
+    pub ies: OwnedAssociationSecurityIes,
+    /// The association protects its management frames as the client is able to: the access point is.
+    pub management: FrameProtection,
+}
+
+/// Admit `request` to a WPA2 BSS: PSK over CCMP and without a PMKID, as it caches none.
 pub(crate) fn admit_psk(
     request: &ApAssociationSecurityObservation<'_>,
-) -> Result<OwnedAssociationSecurityIes, NotOffered> {
+) -> Result<PskRequest, NotOffered> {
     let request = RsnRequest::of(request)?;
-    if request.rsn.management_frame_protection().required()
-        || request.rsn.pmkids().next().is_some()
-        || !request.rsn.lists_akm(Akm::Psk)
-    {
+    if request.rsn.pmkids().next().is_some() || !request.rsn.lists_akm(Akm::Psk) {
         return Err(NotOffered);
     }
-    request.elements()
+    Ok(PskRequest {
+        ies: request.elements()?,
+        management: if request.rsn.management_frame_protection().capable() {
+            FrameProtection::Protected
+        } else {
+            FrameProtection::Unprotected
+        },
+    })
 }
 
 /// What a request to a WPA3 BSS says beside its admission.

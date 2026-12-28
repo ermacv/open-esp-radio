@@ -5,6 +5,12 @@ const PSK: [u8; 22] = [
     0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
 ];
 
+/// PSK with MFPC and without MFPR, no PMKID and BIP-CMAC-128.
+const PSK_ABLE: [u8; 28] = [
+    0x30, 26, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0x80, 0, 0,
+    0, 0, 0x0f, 0xac, 6,
+];
+
 /// SAE with MFPC and MFPR, no PMKID and BIP-CMAC-128.
 const SAE: [u8; 28] = [
     0x30, 26, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 8, 0xc0, 0, 0,
@@ -34,7 +40,7 @@ fn wpa2(rsn_ie: &[u8]) -> bool {
 
 #[test]
 fn the_personal_profile_advertises_its_recorded_element() {
-    assert_eq!(AP_WPA2_RSN_ELEMENT, PSK);
+    assert_eq!(AP_WPA2_RSN_ELEMENT, PSK_ABLE);
     assert_eq!(AP_WPA3_RSN_ELEMENT, SAE);
     assert_eq!(AP_SAE_H2E_RSNX_ELEMENT.as_bytes(), [244, 1, 0x20]);
     for policy in [
@@ -52,15 +58,28 @@ fn the_personal_profile_advertises_its_recorded_element() {
 #[test]
 fn wpa2_admits_a_psk_client_and_keeps_its_exact_elements() {
     let rsnxe = [244, 1, 0x20];
-    let ies = admit_psk(&ApAssociationSecurityObservation {
+    let admitted = admit_psk(&ApAssociationSecurityObservation {
         rsnxe: ElementOccurrence::Once(&rsnxe),
         ..request(ElementOccurrence::Once(&PSK))
     })
     .unwrap();
-    assert_eq!(ies.as_bytes(), [&PSK[..], &rsnxe].concat());
-    // A client able to protect its management frames or capable of SPP
-    // takes the ordinary profile.
-    assert!(wpa2(&with_capabilities([0x80, 0])));
+    assert_eq!(admitted.ies.as_bytes(), [&PSK[..], &rsnxe].concat());
+    assert_eq!(admitted.management, FrameProtection::Unprotected);
+    // One that is able to protect its management frames does, whether it asks for it or not, and
+    // whether it names the cipher or not.
+    let mut asks = PSK_ABLE;
+    asks[20] = 0xc0;
+    for able in [
+        &PSK_ABLE[..],
+        &asks,
+        &with_capabilities([0x80, 0]),
+        &with_capabilities([0xc0, 0]),
+    ] {
+        let admitted = admit_psk(&request(ElementOccurrence::Once(able))).unwrap();
+        assert_eq!(admitted.ies.as_bytes(), able);
+        assert_eq!(admitted.management, FrameProtection::Protected);
+    }
+    // One capable of SPP takes the ordinary profile.
     assert!(wpa2(&with_capabilities([0, 0x04])));
     // The bits that asked for SPP by the edition of 2020 are reserved.
     assert!(wpa2(&with_capabilities([0, 0x0c])));
@@ -69,8 +88,11 @@ fn wpa2_admits_a_psk_client_and_keeps_its_exact_elements() {
 
 #[test]
 fn wpa2_refuses_what_it_does_not_offer() {
-    // Required management protection.
-    assert!(!wpa2(&with_capabilities([0xc0, 0])));
+    // Protection that is asked for by one that is not able to, and by a cipher that is not ours.
+    assert!(!wpa2(&with_capabilities([0x40, 0])));
+    let mut gmac = PSK_ABLE;
+    gmac[27] = 11;
+    assert!(!wpa2(&gmac));
     // SAE alone, a PMKID, a cut element.
     let mut sae = with_capabilities([0x80, 0]);
     sae[19] = 8;

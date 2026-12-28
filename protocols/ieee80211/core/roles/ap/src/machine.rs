@@ -59,7 +59,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame,
     authenticator::{Message3, Message3Material},
-    frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnPlainKeyData},
+    frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnGtk, RsnIgtk, RsnPlainKeyData},
     pmksa::PmksaCache,
     sae::responder::{
         ResponderAsker, SaeCounts, SaeDrop, SaeFrame, SaeLent, SaeReceived, SaeReply, SaeResponder,
@@ -124,7 +124,7 @@ pub use courier::{
     ClientPermits,
 };
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
-use run::{Air, Cleared, Curve, Goes, GroupKeys, MayStart, Phase, Run, RunStep, Security};
+use run::{Air, Cleared, Curve, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -1598,7 +1598,7 @@ struct ClientStep<'a, const CLIENTS: usize> {
     address: IndividualAddress,
     facts: ResponseFacts,
     /// The run's group keys; a network without them builds no Message 3.
-    group: Option<GroupKeys<'a>>,
+    group: Option<&'a NetworkKeys>,
     owes: Owes<'a>,
 }
 
@@ -1686,8 +1686,15 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     Pairwise::Given => None,
                 };
                 let made = group.ok_or(NotMade).and_then(|keys| {
+                    let told = GroupKeys {
+                        gtk: &keys.gtk,
+                        igtk: match sending.management {
+                            FrameProtection::Protected => Some(&keys.igtk),
+                            FrameProtection::Unprotected => None,
+                        },
+                    };
                     desk.eapol(client, (address, sending.qos), |place| {
-                        write_message3(message, facts.elements, keys, last, place, aes)
+                        write_message3(message, facts.elements, told, last, place, aes)
                     })
                 });
                 let made = made.map(|made| match key {
@@ -2121,6 +2128,13 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
         .ok()
         .filter(|msdu| msdu.ether_type == EtherType::EAPOL)
         .map(|msdu| msdu.payload)
+}
+
+/// The group keys a client is told of in its Message 3.
+struct GroupKeys<'m> {
+    gtk: &'m RsnGtk,
+    /// Of one that protects its management frames.
+    igtk: Option<&'m RsnIgtk>,
 }
 
 /// Write `message` with the network's `elements` and its group keys into the front of `place`: the
