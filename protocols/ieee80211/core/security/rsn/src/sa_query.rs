@@ -59,10 +59,6 @@ pub enum SaQueryMatch {
     Another,
 }
 
-/// The procedure cannot schedule its complete response window.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SaQueryDeadlineOverflow;
-
 /// One procedure of one association, while it runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RunningSaQuery {
@@ -79,26 +75,15 @@ pub struct RunningSaQuery {
 impl RunningSaQuery {
     /// Begin a procedure: its first Request goes now
     /// ([`Self::transaction`]). `random` draws its transaction identifier.
-    ///
-    /// # Errors
-    ///
-    /// The timeout is past the end of time: PMF cannot leave this check
-    /// outstanding, so nothing began.
-    pub fn begin(
-        now: Instant,
-        random: [u8; 4],
-        numbers: &SaQueryNumbers,
-    ) -> Result<Self, SaQueryDeadlineOverflow> {
-        let timeout = now
-            .checked_add(numbers.timeout)
-            .ok_or(SaQueryDeadlineOverflow)?;
+    pub fn begin(now: Instant, random: [u8; 4], numbers: &SaQueryNumbers) -> Self {
+        let timeout = now.saturating_add(numbers.timeout);
         let first = u32::from_le_bytes(random) % TRANSACTION_MODULUS;
-        Ok(Self {
+        Self {
             transaction: SaQueryTransaction::from_bytes([0; 2]).with_identifier(first as u16),
             requests: NonZeroU8::MIN,
             next: now.saturating_add(numbers.retry).min(timeout),
             timeout,
-        })
+        }
     }
 
     /// The transaction identifier of the latest Request.

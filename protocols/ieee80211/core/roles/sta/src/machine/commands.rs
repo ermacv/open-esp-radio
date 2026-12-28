@@ -146,9 +146,6 @@ pub enum CommandRefusal {
 /// Why a background scan ended before covering its channel list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackgroundScanEnd {
-    /// A dwell deadline cannot be represented. The terminal is delivered
-    /// after restoring the connected link's receive configuration.
-    DeadlineOverflow,
     CancelledAbsences,
     LinkEnded(StaDisconnectReason),
 }

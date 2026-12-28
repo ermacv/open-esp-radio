@@ -14,8 +14,6 @@ use oer_protocols_ieee80211_wire::status::StatusCode;
 pub enum StaAuthenticationFailure {
     /// No request was heard or answered in time.
     Timeout,
-    /// The time until when the answer is awaited does not fit the clock.
-    DeadlineOverflow,
     PeerDisconnect(StaDisconnect),
     Rejected {
         status_code: StatusCode,
@@ -90,13 +88,8 @@ impl StaOpenAuthentication {
         if self.at != At::Out {
             return StaAuthenticationEvent::Going;
         }
-        match now.checked_add(within) {
-            Some(until) => {
-                self.at = At::Heard(until);
-                StaAuthenticationEvent::Going
-            }
-            None => self.fails(StaAuthenticationFailure::DeadlineOverflow),
-        }
+        self.at = At::Heard(now.saturating_add(within));
+        StaAuthenticationEvent::Going
     }
 
     /// Nobody acknowledged the request that is out.

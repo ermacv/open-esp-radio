@@ -17,7 +17,7 @@ use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
 use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
@@ -372,7 +372,7 @@ macro_rules! on_lanes {
                                     ReceivePolicy {
                                         late: Duration::from_millis(10),
                                         first: Duration::from_millis(60),
-                                        gap: Duration::from_millis(100),
+                                        gap: NonZeroDomainDuration::constant::<100_000>(),
                                         reassembly: Duration::from_millis(500),
                                     },
                                     (

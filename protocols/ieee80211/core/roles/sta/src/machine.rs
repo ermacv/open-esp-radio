@@ -450,8 +450,6 @@ pub enum StaDisconnectReason {
     /// past the interface's ([`SupportedEdca::received`]): the station sends
     /// nothing in that BSS.
     UnsupportedEdca,
-    /// The complete monotonic deadline of an operation cannot be represented.
-    DeadlineOverflow,
     /// The access point deauthenticated or disassociated the station.
     Peer {
         /// The reason code it gave.
@@ -506,7 +504,6 @@ impl StaDisconnectReason {
             | Self::HeNotGranted
             | Self::HtNotGranted
             | Self::UnsupportedEdca
-            | Self::DeadlineOverflow
             | Self::NoAdmittedAccessCategory
             | Self::NoRandom
             | Self::SaQueryTimeout
@@ -1813,9 +1810,8 @@ impl ConnectedRsn {
             (EapolKeyMessage::PairwiseMessage3, _) => {
                 match self.supplicant.on_message3(eapol, lent.aes) {
                     Ok(RsnConnectedMessage3::Renewed(keys)) => {
-                        return self
-                            .renewed(keys, (now, message3))
-                            .map_err(EapolRefused::ends);
+                        self.renewed(keys, (now, message3));
+                        return Ok(());
                     }
                     Ok(RsnConnectedMessage3::Again(request)) => Ok(request),
                     Err(error) => Err(error),
@@ -1872,20 +1868,8 @@ impl ConnectedRsn {
     /// The keys of a renewal's Message 3, verified at `now`: what the station
     /// still owed of an earlier handshake is obsolete, since the access point
     /// now takes what the new PTK authenticates.
-    ///
-    /// # Errors
-    ///
-    /// The link ends for this: the renewal's deadline does not fit the clock.
-    fn renewed(
-        &mut self,
-        keys: RsnPairwiseRenewal,
-        (now, within): (Instant, Duration),
-    ) -> Result<(), StaDisconnectReason> {
-        let Some(deadline) =
-            RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, within, now)
-        else {
-            return Err(StaDisconnectReason::DeadlineOverflow);
-        };
+    fn renewed(&mut self, keys: RsnPairwiseRenewal, (now, within): (Instant, Duration)) {
+        let deadline = RsnStaResponseDeadline::start(RsnStaResponseWait::Message3, within, now);
         self.deferred = DeferredEapol::Empty;
         if self.pairwise.owed() {
             self.pairwise = PairwiseResponse::None;
@@ -1895,7 +1879,6 @@ impl ConnectedRsn {
             answer: RenewalAnswer::Owed,
             deadline,
         });
-        Ok(())
     }
 
     /// The time by which the renewal's Message 4 is to be delivered.
@@ -2243,8 +2226,8 @@ enum BackgroundStep {
     HomeListen {
         until: Instant,
     },
-    Narrow(Option<BackgroundScanEnd>),
-    AwaitNarrowed(Option<BackgroundScanEnd>),
+    Narrow,
+    AwaitNarrowed,
 }
 
 /// The station leaving its network, and why.
@@ -3576,11 +3559,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (State::Connected(connected), Done::Command(StaCommand::BackgroundScan))
                 if connected.stands() && connected.background.is_none() =>
             {
-                if now.checked_add(self.config.dwell).is_none() {
-                    self.commands
-                        .scan_ends(Some(BackgroundScanEnd::DeadlineOverflow));
-                    return Change::Keep;
-                }
                 self.scan.clear();
                 connected.background = Some(Background {
                     visit: ScanVisit::first(self.config.channels),
@@ -3593,13 +3571,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             (State::Scan(scan), Done::Configured) if scan.step == ScanStep::AwaitConfigured => {
                 // An absence has its own time, the radio's way there in it.
                 let back = self.lease.back();
-                match back.or_else(|| now.checked_add(self.config.dwell)) {
-                    Some(until) => {
-                        scan.step = ScanStep::NeedProbe { until };
-                        Change::Keep
-                    }
-                    None => leave_unkeyed(StaDisconnectReason::DeadlineOverflow),
-                }
+                scan.step = ScanStep::NeedProbe {
+                    until: back.unwrap_or(now.saturating_add(self.config.dwell)),
+                };
+                Change::Keep
             }
             (State::Join(join), done) => self.join_step(join, now, done),
             (State::Handshake(handshake), Done::Command(StaCommand::Disconnect)) => {
@@ -3838,20 +3813,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             background.step = match (background.step, done) {
                 (BackgroundStep::AwaitConfigured, Done::Configured) => BackgroundStep::NeedProbe,
                 (BackgroundStep::AwaitHome, Done::Configured) => BackgroundStep::NeedWake,
-                (BackgroundStep::AwaitWidened, Done::Configured) => match now.checked_add(dwell) {
-                    Some(until) => BackgroundStep::HomeProbe { until },
-                    None => BackgroundStep::Narrow(Some(BackgroundScanEnd::DeadlineOverflow)),
+                (BackgroundStep::AwaitWidened, Done::Configured) => BackgroundStep::HomeProbe {
+                    until: now.saturating_add(dwell),
                 },
                 (
                     BackgroundStep::HomeProbe { until } | BackgroundStep::HomeListen { until },
                     Done::Tick,
-                ) if now >= until => BackgroundStep::Narrow(None),
-                (BackgroundStep::AwaitNarrowed(Some(reason)), Done::Configured) => {
-                    connected.background = None;
-                    self.commands.scan_ends(Some(reason));
-                    return Ok(());
-                }
-                (BackgroundStep::AwaitNarrowed(None), Done::Configured) => {
+                ) if now >= until => BackgroundStep::Narrow,
+                (BackgroundStep::AwaitNarrowed, Done::Configured) => {
                     self.next_visit(background);
                     background.step
                 }
@@ -4087,19 +4056,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         };
         let bssid = join.access_point.bssid;
-        match StaAssociationRuntime::new(
+        let runtime = StaAssociationRuntime::new(
             self.config.address,
             bssid,
             protection,
             now,
             &self.config.policy.values().association,
-        ) {
-            Ok(runtime) => {
-                join.step = JoinStep::Associate(runtime, key);
-                Change::Keep
-            }
-            Err(_) => leave_unkeyed(StaDisconnectReason::DeadlineOverflow),
-        }
+        );
+        join.step = JoinStep::Associate(runtime, key);
+        Change::Keep
     }
 
     /// The join behind what its Open System authentication came to.
@@ -4117,9 +4082,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 };
                 let key = key.duplicate();
                 self.associates(join, key, now)
-            }
-            StaAuthenticationEvent::Failed(StaAuthenticationFailure::DeadlineOverflow) => {
-                leave_unkeyed(StaDisconnectReason::DeadlineOverflow)
             }
             StaAuthenticationEvent::Failed(
                 StaAuthenticationFailure::Timeout
@@ -4789,18 +4751,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 // The first Message 1 begins the wait for Message 3. One that comes again, which
                 // anybody can send, does not move its end.
                 if handshake.deadline.wait() == RsnStaResponseWait::Message1 {
-                    let Some(deadline) = RsnStaResponseDeadline::start(
+                    handshake.deadline = RsnStaResponseDeadline::start(
                         RsnStaResponseWait::Message3,
                         self.config.policy.values().message3,
                         now,
-                    ) else {
-                        return leave_handshake_because(
-                            handshake,
-                            StaDisconnectReason::DeadlineOverflow,
-                            ReasonCode::UNSPECIFIED,
-                        );
-                    };
-                    handshake.deadline = deadline;
+                    );
                 }
                 handshake.step = HandshakeStep::Send;
                 Change::Keep
@@ -5219,10 +5174,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         let management = connected.rsn.as_mut()?.management.as_mut()?;
         // The procedure begins with its first Request, which goes now.
-        let query = match management.turn(now, &self.config.policy.values().sa_query) {
-            Ok(query) => query?,
-            Err(reason) => return Some(Err(reason)),
-        };
+        let query = management.turn(now, &self.config.policy.values().sa_query)?;
         match self.encode_management(
             StaManagementSubtype::Action,
             connected.bssid,
@@ -5524,19 +5476,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
     ) -> Result<ActionProgress<Owed<T, C>>, StaDisconnectReason> {
-        // Admission and action polling can occur at different instants. Validate
-        // again before changing receive rules or handing an absence to the arbiter.
-        if connected
-            .background
-            .as_ref()
-            .is_some_and(|background| background.step == BackgroundStep::NeedAbsence)
-            && now.checked_add(self.config.dwell).is_none()
-        {
-            connected.background = None;
-            self.commands
-                .scan_ends(Some(BackgroundScanEnd::DeadlineOverflow));
-            return Ok(ActionProgress::Transition);
-        }
         let link = connected.peer.associated.format.mode();
         let bssid = connected.bssid;
         let home = connected.channel;
@@ -5617,9 +5556,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         Probed::Waits => BackgroundStep::HomeProbe { until },
                     }
                 }
-                BackgroundStep::Narrow(reason) => {
+                BackgroundStep::Narrow => {
                     owed = self.configure(bss_rules(bssid, Rules::<C::Caps>::MEMBER, protection));
-                    behind(&owed, step, BackgroundStep::AwaitNarrowed(reason))
+                    behind(&owed, step, BackgroundStep::AwaitNarrowed)
                 }
                 step => step,
             };
@@ -6085,13 +6024,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }),
             )
         };
-        let Some(deadline) = RsnStaResponseDeadline::start(
+        let deadline = RsnStaResponseDeadline::start(
             RsnStaResponseWait::Message1,
             self.config.policy.values().message1,
             now,
-        ) else {
-            return leaves(StaDisconnectReason::DeadlineOverflow);
-        };
+        );
         let Ok(nonce) = nonce(random) else {
             return leaves(StaDisconnectReason::NoRandom);
         };
@@ -6387,7 +6324,6 @@ fn bss_rules<K>(
 /// Why a station whose association failed is not connected.
 fn association_failure(failure: StaAssociationFailure) -> StaDisconnectReason {
     match failure {
-        StaAssociationFailure::DeadlineOverflow => StaDisconnectReason::DeadlineOverflow,
         StaAssociationFailure::Timeout
         | StaAssociationFailure::PeerDisconnect(_)
         | StaAssociationFailure::Rejected { .. }

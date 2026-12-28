@@ -16,7 +16,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, NonZeroDomainDuration};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -569,7 +569,8 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                                 ReceivePolicy {
                                                     late: Duration::from_millis(10),
                                                     first: Duration::from_millis(60),
-                                                    gap: Duration::from_millis(100),
+                                                    gap: NonZeroDomainDuration::constant::<100_000>(
+                                                    ),
                                                     reassembly: Duration::from_millis(500),
                                                 },
                                                 (addresses, interface(rate), interface(slow)),

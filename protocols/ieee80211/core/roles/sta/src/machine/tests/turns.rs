@@ -250,7 +250,7 @@ fn a_background_step_waits_for_the_rule_before_its_own() {
         BackgroundStep::NeedAbsence,
         BackgroundStep::NeedConfigure,
         BackgroundStep::NeedHome,
-        BackgroundStep::Narrow(None),
+        BackgroundStep::Narrow,
     ] {
         installed(|mint| {
             let mut world = connected_world(mint);

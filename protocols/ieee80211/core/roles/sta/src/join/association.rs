@@ -55,8 +55,6 @@ pub struct StaAssociationAttempt {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaAssociationFailure {
     Timeout,
-    /// The complete response/comeback deadline cannot fit monotonic time.
-    DeadlineOverflow,
     PeerDisconnect(StaDisconnect),
     Rejected {
         status_code: StatusCode,
@@ -126,27 +124,18 @@ struct RequestEpoch {
 }
 
 impl RequestEpoch {
-    const fn new(
-        start: Instant,
-        policy: &StaAssociationPolicy,
-    ) -> Result<Self, StaAssociationFailure> {
-        let Some(deadline) = start.checked_add(policy.answer) else {
-            return Err(StaAssociationFailure::DeadlineOverflow);
-        };
-        Ok(Self {
+    const fn new(start: Instant, policy: &StaAssociationPolicy) -> Self {
+        Self {
             start,
-            deadline,
+            deadline: start.saturating_add(policy.answer),
             sent: 0,
-        })
+        }
     }
 
     fn next_deadline(&self, policy: &StaAssociationPolicy) -> Instant {
-        policy.offset(self.sent.saturating_add(1)).map_or(
-            self.deadline,
-            // Construction checked the whole deadline. Every
-            // offset is strictly smaller, so this addition cannot saturate.
-            |offset| self.start.saturating_add(offset),
-        )
+        policy
+            .offset(self.sent.saturating_add(1))
+            .map_or(self.deadline, |offset| self.start.saturating_add(offset))
     }
 }
 
@@ -157,17 +146,13 @@ impl StaAssociationRuntime {
         security: LinkProtection,
         now: Instant,
         policy: &StaAssociationPolicy,
-    ) -> Result<Self, StaAssociationFailure> {
-        let epoch = match RequestEpoch::new(now, policy) {
-            Ok(epoch) => epoch,
-            Err(error) => return Err(error),
-        };
-        Ok(Self {
+    ) -> Self {
+        Self {
             local,
             bssid,
             security,
-            stage: AssociationStage::Initial(epoch),
-        })
+            stage: AssociationStage::Initial(RequestEpoch::new(now, policy)),
+        }
     }
 
     /// Advance to `now`: expire the epoch started at construction, or say when a new request is due.
@@ -260,14 +245,8 @@ impl StaAssociationRuntime {
         let wait = comeback
             .span::<oer_portable_time_values::Monotonic>()
             .saturating_add(policy.comeback_margin.span());
-        let Some(until) = now.checked_add(wait) else {
-            return Self::fail(StaAssociationFailure::DeadlineOverflow);
-        };
-        let epoch = match RequestEpoch::new(until, policy) {
-            Ok(epoch) => epoch,
-            Err(error) => return Self::fail(error),
-        };
-        self.stage = AssociationStage::Returned(epoch);
+        self.stage =
+            AssociationStage::Returned(RequestEpoch::new(now.saturating_add(wait), policy));
         StaAssociationEvent::Going
     }
 

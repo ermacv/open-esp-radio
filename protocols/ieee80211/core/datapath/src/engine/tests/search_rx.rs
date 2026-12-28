@@ -658,7 +658,7 @@ impl<'w, 'id, const P: usize, const W: usize> World<'w, 'id, P, W> {
                 {
                     self.start = first;
                 }
-                self.around.micros += POLICY.gap.as_micros();
+                self.around.micros += POLICY.gap.get().as_micros();
                 Some(self.engine.due(&mut self.around.turn()))
             }
             Move::Late => {

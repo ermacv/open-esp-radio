@@ -3921,8 +3921,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
                     oer_protocols_ieee80211_wire::security::LinkProtection::Open,
                     at(100),
                     &crate::policy::tests::VALUES.association,
-                )
-                .unwrap(),
+                ),
                 AssociationKey::Open,
             ),
         };

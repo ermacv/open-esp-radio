@@ -6,9 +6,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_rsn::{
     bip::BipReceiver,
     frames::RsnIgtk,
-    sa_query::{
-        RunningSaQuery, SaQueryDeadlineOverflow, SaQueryMatch, SaQueryNumbers, SaQueryStep,
-    },
+    sa_query::{RunningSaQuery, SaQueryMatch, SaQueryNumbers, SaQueryStep},
 };
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
@@ -166,24 +164,15 @@ impl ManagementProtection {
 
     /// The frame that goes now, since one can: an answer to the access point before a Request of the
     /// station's, the first of which begins the procedure.
-    ///
-    /// # Errors
-    ///
-    /// The link ends for this: the answer's deadline does not fit the clock.
-    pub(super) fn turn(
-        &mut self,
-        now: Instant,
-        numbers: &SaQueryNumbers,
-    ) -> Result<Option<SaQuery>, StaDisconnectReason> {
+    pub(super) fn turn(&mut self, now: Instant, numbers: &SaQueryNumbers) -> Option<SaQuery> {
         if self.response.is_none()
             && let Query::Asked(transaction) = self.query
         {
-            let query = RunningSaQuery::begin(now, transaction, numbers)
-                .map_err(|SaQueryDeadlineOverflow| StaDisconnectReason::DeadlineOverflow)?;
+            let query = RunningSaQuery::begin(now, transaction, numbers);
             self.request = Some(query.transaction());
             self.query = Query::Running(query);
         }
-        Ok(self.pending())
+        self.pending()
     }
 
     pub(super) fn received_query(&mut self, query: SaQuery) {

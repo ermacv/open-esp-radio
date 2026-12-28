@@ -4,6 +4,7 @@
 //! [`Parts`] is what the radio asks of its parts, and nothing else crosses. A view of a part
 //! ([`FlowingData`](super::FlowingData) and what it lends) reaches the part itself.
 
+use oer_portable_time_values::{Monotonic, NonZeroDomainDuration};
 use oer_protocols_ieee80211_contracts_lower_mac::{AckSnr, BlockAckSnr, Channel, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateControl};
 
@@ -19,12 +20,11 @@ use super::senders::{At, OwnAddresses, Senders};
 use super::station::{FrameEnd, StationLane, StopPlace, Unsent, Watched};
 use super::{
     Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
-    DataPlane, Duration, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
-    Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
-    LinkProtection, NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
-    RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
-    Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
-    withdraw_queue,
+    DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold,
+    Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, LinkProtection,
+    NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, Question, QueueId, RX_BLOCK_ACK_WINDOW,
+    Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Silence, Sleep, Told,
+    VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own, withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
@@ -200,7 +200,7 @@ impl<
         own: IndividualAddress,
         interface: PolicyOf<P::Caps, Pace>,
         rights: InterfaceRights<'id, I, COUNT, GROUPS, AGREEMENTS>,
-        gap: Duration,
+        gap: NonZeroDomainDuration<Monotonic>,
     ) -> Occupied<'r, Self> {
         let InterfacePolicy {
             bss,

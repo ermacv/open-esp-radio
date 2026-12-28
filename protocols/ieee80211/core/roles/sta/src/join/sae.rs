@@ -108,7 +108,6 @@ impl From<oer_protocols_ieee80211_wire::station::StaDisconnectKind> for StaPeerD
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaSaeFailure {
     Timeout,
-    DeadlineOverflow,
     PeerDisconnect {
         kind: StaPeerDisconnectKind,
         reason_code: ReasonCode,
@@ -316,29 +315,19 @@ impl StaSaeAuthentication {
         let transmission = match &mut self.phase {
             Phase::Committed(committed, frame) => {
                 let (until, token) = match core::mem::replace(frame, CommitFrame::First) {
-                    CommitFrame::First => (now.checked_add(policy.commit), None),
-                    CommitFrame::Again(until, token) => (Some(until), Some(token)),
+                    CommitFrame::First => (now.saturating_add(policy.commit), None),
+                    CommitFrame::Again(until, token) => (until, Some(token)),
                     awaited @ CommitFrame::Awaited(_) => {
                         *frame = awaited;
                         return None;
                     }
                 };
-                match until {
-                    Some(until) => {
-                        *frame = CommitFrame::Awaited(until);
-                        encode_commit(committed.values(), pwe, token.as_deref())
-                    }
-                    None => Err(StaSaeFailure::DeadlineOverflow),
-                }
+                *frame = CommitFrame::Awaited(until);
+                encode_commit(committed.values(), pwe, token.as_deref())
             }
             Phase::Confirming(keys, frame @ ConfirmFrame::Owed(Early::None)) => {
-                match now.checked_add(policy.confirm) {
-                    Some(until) => {
-                        *frame = ConfirmFrame::Awaited(until);
-                        encode_confirm(keys)
-                    }
-                    None => Err(StaSaeFailure::DeadlineOverflow),
-                }
+                *frame = ConfirmFrame::Awaited(now.saturating_add(policy.confirm));
+                encode_confirm(keys)
             }
             Phase::Confirming(keys, frame) => {
                 let &mut ConfirmFrame::Owed(Early::Came(theirs)) = frame else {

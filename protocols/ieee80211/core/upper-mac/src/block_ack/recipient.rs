@@ -7,8 +7,7 @@ use super::{
     AdmittedMpdu, Passage, RxReorderBuffer, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
 };
 use crate::sequence::SequenceSpace;
-use core::num::NonZeroU64;
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDomainDuration};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_wire::block_ack::frame::AmsduSupport;
 use oer_protocols_ieee80211_wire::management::DialogToken;
@@ -156,7 +155,7 @@ pub struct RxBlockAckNegotiation<const WINDOW: usize> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Inactivity {
     Off,
-    At(NonZeroU64),
+    At(Instant),
 }
 
 /// The reorder gap's wait: idle while no hole is open, or until a nonzero
@@ -164,7 +163,7 @@ enum Inactivity {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GapWait {
     Idle,
-    Until(NonZeroU64),
+    Until(Instant),
 }
 
 impl<const WINDOW: usize> RxBlockAckNegotiation<WINDOW> {
@@ -190,15 +189,7 @@ impl<const WINDOW: usize> RxBlockAckNegotiation<WINDOW> {
         }
         let inactivity = match timeout.after() {
             None => Inactivity::Off,
-            Some(after) => {
-                let Some(deadline) = now
-                    .checked_add(inactivity_duration(after))
-                    .and_then(|at| NonZeroU64::new(at.as_micros()))
-                else {
-                    return Err(request.declined());
-                };
-                Inactivity::At(deadline)
-            }
+            Some(after) => Inactivity::At(now.saturating_add(inactivity_duration(after))),
         };
         // Buffer Size zero asks for the HT default of 64 positions.
         // IEEE 802.11 ADDBA Parameter Set; Linux mac80211 agg-rx.c
@@ -244,13 +235,6 @@ impl<const WINDOW: usize> RxBlockAckNegotiation<WINDOW> {
     pub const fn starting_sequence(&self) -> SequenceNumber {
         self.starting_sequence
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RxBlockAckError {
-    Reorder(RxReorderError),
-    DeadlineOverflow,
-    ZeroGapTimeout,
 }
 
 /// What tells whether a frame behind its agreement's window is an old one, or
@@ -421,13 +405,9 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn deadline(&self) -> Option<Instant> {
         // Both deadlines are nonzero microsecond instants; the sooner wins.
         match (self.inactivity, self.gap) {
-            (Inactivity::At(inactivity), GapWait::Until(gap)) => {
-                Some(Instant::from_micros(inactivity.min(gap).get()))
-            }
+            (Inactivity::At(inactivity), GapWait::Until(gap)) => Some(inactivity.min(gap)),
             (Inactivity::At(deadline), GapWait::Idle)
-            | (Inactivity::Off, GapWait::Until(deadline)) => {
-                Some(Instant::from_micros(deadline.get()))
-            }
+            | (Inactivity::Off, GapWait::Until(deadline)) => Some(deadline),
             (Inactivity::Off, GapWait::Idle) => None,
         }
     }
@@ -435,7 +415,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn expired(&self, now: Instant) -> bool {
         match self.inactivity {
             Inactivity::Off => false,
-            Inactivity::At(deadline) => now.as_micros() >= deadline.get(),
+            Inactivity::At(deadline) => now >= deadline,
         }
     }
 
@@ -444,7 +424,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn hole(&self) -> Option<Instant> {
         match self.gap {
             GapWait::Idle => None,
-            GapWait::Until(deadline) => Some(Instant::from_micros(deadline.get())),
+            GapWait::Until(deadline) => Some(deadline),
         }
     }
 
@@ -455,10 +435,8 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn heard(&mut self, now: Instant) {
         if let Inactivity::At(_) = self.inactivity
             && let Some(after) = self.negotiation.timeout.after()
-            && let Some(at) = now.checked_add(inactivity_duration(after))
-            && let Some(at) = NonZeroU64::new(at.as_micros())
         {
-            self.inactivity = Inactivity::At(at);
+            self.inactivity = Inactivity::At(now.saturating_add(inactivity_duration(after)));
         }
     }
 
@@ -468,9 +446,9 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         sequence: SequenceNumber,
-        gap_timeout: Duration,
-    ) -> Result<Passage, RxBlockAckError> {
-        let next = gap_deadline(now, gap_timeout)?;
+        gap_timeout: NonZeroDomainDuration<Monotonic>,
+    ) -> Passage {
+        let next = now.saturating_add(gap_timeout.get());
         let passage = self.reorder.pass(sequence);
         if passage == Passage::AtOnce {
             // With no hole open nothing is held, and none opens here.
@@ -478,7 +456,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
                 self.gap = GapWait::of_another_hole(self.reorder.occupied(), next);
             }
         }
-        Ok(passage)
+        passage
     }
 
     /// Admit any other MPDU ([`RxReorderBuffer::admit`]). The window does not change
@@ -487,14 +465,11 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         frame: RxReorderMpdu,
-        gap_timeout: Duration,
-    ) -> Result<AdmittedFrame<'_, WINDOW, SLOTS>, RxBlockAckError> {
-        let next_gap = gap_deadline(now, gap_timeout)?;
+        gap_timeout: NonZeroDomainDuration<Monotonic>,
+    ) -> Result<AdmittedFrame<'_, WINDOW, SLOTS>, RxReorderError> {
+        let next_gap = now.saturating_add(gap_timeout.get());
         Ok(AdmittedFrame {
-            mpdu: self
-                .reorder
-                .admit(frame)
-                .map_err(RxBlockAckError::Reorder)?,
+            mpdu: self.reorder.admit(frame)?,
             hole: (&mut self.gap, next_gap),
         })
     }
@@ -502,15 +477,15 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn expire_gap(
         &mut self,
         now: Instant,
-        gap_timeout: Duration,
+        gap_timeout: NonZeroDomainDuration<Monotonic>,
         out: impl FnMut(RxReorderMpdu),
-    ) -> Result<Option<RxReorderMoved>, RxBlockAckError> {
+    ) -> Option<RxReorderMoved> {
         match self.gap {
-            GapWait::Idle => return Ok(None),
-            GapWait::Until(deadline) if now.as_micros() < deadline.get() => return Ok(None),
+            GapWait::Idle => return None,
+            GapWait::Until(deadline) if now < deadline => return None,
             GapWait::Until(_) => {}
         }
-        self.give_up_hole(now, gap_timeout, out).map(Some)
+        Some(self.give_up_hole(now, gap_timeout, out))
     }
 
     /// Stop waiting for the first hole, due or not: the window moves past
@@ -518,13 +493,13 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     pub fn give_up_hole(
         &mut self,
         now: Instant,
-        gap_timeout: Duration,
+        gap_timeout: NonZeroDomainDuration<Monotonic>,
         out: impl FnMut(RxReorderMpdu),
-    ) -> Result<RxReorderMoved, RxBlockAckError> {
-        let next = gap_deadline(now, gap_timeout)?;
+    ) -> RxReorderMoved {
+        let next = now.saturating_add(gap_timeout.get());
         let moved = self.reorder.expire_gap(out);
         self.gap.after(&moved, next);
-        Ok(moved)
+        moved
     }
 
     /// Stop waiting for every hole: what is retained is released in order, and
@@ -541,15 +516,15 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         &mut self,
         now: Instant,
         starting_sequence: SequenceNumber,
-        gap_timeout: Duration,
+        gap_timeout: NonZeroDomainDuration<Monotonic>,
         out: impl FnMut(RxReorderMpdu),
-    ) -> Result<Option<RxReorderMoved>, RxBlockAckError> {
-        let next = gap_deadline(now, gap_timeout)?;
+    ) -> Option<RxReorderMoved> {
+        let next = now.saturating_add(gap_timeout.get());
         let moved = self.reorder.move_window_to(starting_sequence, out);
         if let Some(moved) = &moved {
             self.gap.after(moved, next);
         }
-        Ok(moved)
+        moved
     }
 
     /// Give every retained frame to `out` in order: the session holds none after
@@ -563,7 +538,7 @@ impl GapWait {
     /// The window did as `moved` says. One that went on waits for another hole, which has its
     /// whole time, until `next`. One that stayed waits for the hole it had, and later
     /// traffic postpones nothing.
-    fn after(&mut self, moved: &RxReorderMoved, next: NonZeroU64) {
+    fn after(&mut self, moved: &RxReorderMoved, next: Instant) {
         let went_on = moved.released != Length::ZERO || moved.missing != 0;
         if went_on || moved.held == Length::ZERO || *self == Self::Idle {
             *self = Self::of_another_hole(moved.held, next);
@@ -573,7 +548,7 @@ impl GapWait {
     /// The wait at a window's new start, which holds `held` behind it: with none no hole is open.
     const fn of_another_hole(
         held: Length<{ super::MAX_RX_REORDER_WINDOW as usize }>,
-        next: NonZeroU64,
+        next: Instant,
     ) -> Self {
         match held.get() {
             0 => Self::Idle,
@@ -588,7 +563,7 @@ impl GapWait {
 pub struct AdmittedFrame<'s, const WINDOW: usize, const SLOTS: usize> {
     mpdu: AdmittedMpdu<'s, WINDOW, SLOTS>,
     /// The hole's place and until when one that opens now waits.
-    hole: (&'s mut GapWait, NonZeroU64),
+    hole: (&'s mut GapWait, Instant),
 }
 
 impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
@@ -601,22 +576,10 @@ impl<const WINDOW: usize, const SLOTS: usize> AdmittedFrame<'_, WINDOW, SLOTS> {
     }
 }
 
-// Both relative intervals are nonzero, so a successful absolute deadline
-// cannot be epoch zero. The nonzero representation preserves that proof and
-// avoids a second machine word for each optional timer on RV32.
-fn gap_deadline(now: Instant, timeout: Duration) -> Result<NonZeroU64, RxBlockAckError> {
-    if timeout.is_zero() {
-        return Err(RxBlockAckError::ZeroGapTimeout);
-    }
-    now.checked_add(timeout)
-        .and_then(|at| NonZeroU64::new(at.as_micros()))
-        .ok_or(RxBlockAckError::DeadlineOverflow)
-}
-
 /// The inactivity timeout on the station's own clock: the recipient counts
 /// it on the image's monotonic time (IEEE Std 802.11-2024 10.25.6.4).
 fn inactivity_duration(timeout: oer_protocols_ieee80211_wire::tsf::TimeUnits) -> Duration {
-    timeout.span::<oer_portable_time_values::Monotonic>()
+    timeout.span::<Monotonic>()
 }
 
 #[cfg(test)]
