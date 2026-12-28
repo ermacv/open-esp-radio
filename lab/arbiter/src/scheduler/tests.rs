@@ -654,3 +654,38 @@ fn a_lease_that_a_restart_ends_is_charged_what_it_held_and_the_wall_clock_s_gap(
     let (_, resumed) = Scheduler::open(&fs, path, stand(), restart).unwrap();
     assert_eq!(resumed.abandoned[0].charged, seconds(6));
 }
+
+/// Whoever waits is told who has what it asked for and for which command: the holder with its time, who is served
+/// before it, and the laboratory itself, which has a board between two leases.
+#[test]
+fn a_waiting_request_is_told_who_has_its_board_and_for_what() {
+    let mut scheduler = ready();
+    let claims = || vec![Claim::board(&A[6..])];
+    let name = |resource: &str| format!("<{resource}>");
+    let told = |scheduler: &Scheduler, id| {
+        let waits = scheduler.waits_for(id, &name);
+        waits.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let ann = scheduler.enqueue(queued("ann", claims()), now().wall);
+    assert_eq!(grant(&mut scheduler), [ann]);
+    let bob = scheduler.enqueue(queued("bob", claims()), now().wall);
+    let eve = scheduler.enqueue(queued("eve", claims()), now().wall);
+    let other = scheduler.enqueue(queued("other", vec![Claim::board(&B[6..])]), now().wall);
+    scheduler.settle(after(seconds(5)));
+    let held = format!("ann uses <{A}> for `work of ann`, 5s of about 1m");
+    assert_eq!(told(&scheduler, bob), [held.as_str()]);
+    assert_eq!(
+        told(&scheduler, eve),
+        [held.as_str(), "bob is served first, for `work of bob`"]
+    );
+    assert!(told(&scheduler, other).is_empty());
+    assert!(told(&scheduler, ann).is_empty());
+    let ended = scheduler.end(ann, LeaseOutcome::Released, after(seconds(6)));
+    assert_eq!(ended.unwrap().recoveries.len(), 1);
+    assert_eq!(
+        told(&scheduler, bob),
+        [format!(
+            "the laboratory brings <{A}> back after its last use"
+        )]
+    );
+}

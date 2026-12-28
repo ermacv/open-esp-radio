@@ -250,7 +250,7 @@ impl Session {
                 parent,
                 root: root.clone(),
                 name: "hil",
-                command: format!("hil {}", scenario.name),
+                command: format!("cargo hil run {}", scenario.name),
             },
             selection.asked,
         )?;
@@ -275,12 +275,6 @@ impl Session {
             let texts = texts(&bundle, &run, role.name);
             bundles.push((bundle, built, image_crc32, elfs, texts, broken, bounds));
         }
-        let names = boards
-            .iter()
-            .map(oer_lab_access::Board::name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        eprintln!("hil: waiting for {names}");
         let held = Rc::new(way.session(&boards, &beside)?);
         let mut devices = Vec::with_capacity(boards.len());
         for (((board, held), role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in

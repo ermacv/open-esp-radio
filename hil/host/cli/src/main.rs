@@ -72,15 +72,7 @@ fn run(parent: Parent, cli: Cli) -> scenarios::Result<ExitCode> {
                 Program::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
             command
                 .current_dir(&root)
-                .args([
-                    "run",
-                    "--quiet",
-                    "--profile",
-                    "tools",
-                    "-p",
-                    &scenario.package,
-                    "--",
-                ])
+                .args(["run", "--profile", "tools", "-p", &scenario.package, "--"])
                 .args(arguments);
             // A stopped scenario finishes its session: it ends its
             // operations, brings the board back and releases its lease.
