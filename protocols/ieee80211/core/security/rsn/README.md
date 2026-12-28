@@ -169,20 +169,16 @@ feature.
 
 What comes again behind it is the connected supplicant's.
 `RsnConnectedSupplicant::on_message3` authenticates one that comes again under a
-larger counter with the retained PTK and gives it back as verified, where it lies (`RsnGroupKeyMessage`); what of it
-waits for its turn is an `RsnGroupKeyFrame`. Its GTK/IGTK
-preparation cannot install PTK. A key message under a counter that was used is
+larger counter with the retained PTK and gives its group keys and no pairwise one (`RsnGroupKeyInstallRequest`), and
+`on_group_message1` those of a Group Message 1, each with the answer that is owed. Both unwrap the key data in the step that
+verifies the MIC, over the lent engine, so nobody keeps a frame. A key message under a counter that was used is
 dropped before its MIC is computed, an exact repeat too (IEEE Std 802.11-2024,
 12.7.2, field d)): an authenticator that did not hear the answer counts on, and a
-recorded frame draws none. A renewal of the pairwise key has one nonce of the
+recorded frame draws none. **A counter is used as the MIC under it verifies**, whatever the key data is: one that brings no
+key draws no answer, and does not come again under its counter. A renewal of the pairwise key has one nonce of the
 station's from its first Message 1 to its Message 3 (12.7.6.2), so the answer to
-a Message 1 that was repeated is good whichever the authenticator takes. An `RsnGroupKeyFrame` holds what of its authenticated
-message the keys are made of, their data wrapped still, and no key. It has no busy latch or wrapping ticket: validation of a
-successor can proceed while the station holds the current TX.
-`prepare_group_key_install` unwraps its key data over the lent engine and,
-like install completion, checks the committed replay frontier, so an overtaken
-frame cannot roll it back. The station owns the bounded deferred-frame policy
-and TX ordering.
+a Message 1 that was repeated is good whichever the authenticator takes. The station owns the policy of which keys
+wait and the order of the answers.
 
 
 `BipReceiver` retains the last accepted `BipPacketNumber`, a distinct 48-bit

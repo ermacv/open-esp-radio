@@ -11,8 +11,6 @@ use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm};
 /// One decision of the station core.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaEvent {
-    /// The connected station dropped one RSN input and kept its link.
-    RsnInputDropped(RsnDrop),
     /// The station heard one well-formed beacon or probe response while
     /// scanning.
     ScanBssObserved(ScanOutcome),
@@ -117,18 +115,6 @@ pub struct ScanHeard {
     pub addressing: Addressing,
     /// Its received level, when the receiver reported one.
     pub rssi: Option<Dbm>,
-}
-
-/// Which ordinary RSN input of the connected link the station dropped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RsnDrop {
-    /// An EAPOL-Key frame the supplicant refused: an invalid MIC, a stale
-    /// replay counter or another non-fatal refusal.
-    EapolRefused,
-    /// The group key data did not unwrap.
-    KeyUnwrapFailed,
-    /// The group key data exceeded the station's bound.
-    KeyDataTooLong,
 }
 
 /// What the scan table did with one beacon or probe response.

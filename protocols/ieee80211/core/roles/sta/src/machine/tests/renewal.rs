@@ -176,9 +176,9 @@ fn a_message_1_in_the_open_begins_no_renewal() {
         let before = world.frames.len();
         assert_eq!(
             world.deliver(at(50), &open_message1(3, NEW_ANONCE), meta()),
-            Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
+            Err(StaRxError::Security(
                 RsnConnectedSupplicantError::UnsupportedMessage
-            )))
+            ))
         );
         world.run(at(50));
         assert_eq!(world.frames.len(), before);
@@ -451,9 +451,9 @@ fn a_message1_under_the_group_key_begins_no_renewal() {
             frame[4..10].copy_from_slice(&group);
             assert_eq!(
                 world.deliver(at(50), &frame, verified_meta()),
-                Err(StaRxError::Security(RsnConnectedProcessError::Supplicant(
+                Err(StaRxError::Security(
                     RsnConnectedSupplicantError::UnsupportedMessage
-                )))
+                ))
             );
             world.run(at(50));
         }
