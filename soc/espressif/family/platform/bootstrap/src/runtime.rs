@@ -85,6 +85,10 @@ pub struct Found {
 
 #[cfg(target_arch = "riscv32")]
 impl Found {
+    pub(crate) fn after_a_program(&self) -> bool {
+        self.previous == crate::stage_word::Previous::Reached(BootStage::RuntimeEntered)
+    }
+
     /// The low octet of this start's number, which each of its frames carries.
     pub(crate) const fn octet(&self) -> u8 {
         match self.start {

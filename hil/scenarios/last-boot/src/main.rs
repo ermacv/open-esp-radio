@@ -50,6 +50,10 @@ const GONE: Duration = Duration::from_secs(20);
 
 const CASES: &[Case] = &[
     Case {
+        name: "a-refused-start",
+        run: refused_start,
+    },
+    Case {
         name: "each-end-is-told",
         run,
     },
@@ -82,6 +86,22 @@ const CUTS: usize = 12;
 
 fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
+}
+
+/// A measure: a program's restart meets a bootstrap that refuses once.
+fn refused_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for round in 0..3 {
+        cx.call(End(Way::Restart), ANSWER)?;
+        cx.leaves_its_boot(ANSWER)?;
+        std::thread::sleep(Duration::from_secs(12));
+        cx.follow_restart()?;
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        cx.measure(
+            format!("refused-{round}"),
+            serde_json::to_value(told).unwrap_or_default(),
+        );
+    }
+    Ok(())
 }
 
 /// What a start says of a detector that it did not find as the bootstrap writes it.

@@ -487,6 +487,15 @@ pub unsafe fn run<B: BootProfile, const ENTRY: usize, const HARTS: u32>(
         B::bias_reference(&voltage, &mut B::analog_on(&mut analog), deadline),
     );
     crate::bias_taken(console, bias);
+    if previous.after_a_program() {
+        crate::fail_boot(
+            console,
+            text!("brownout"),
+            BootFailure::Wait(oer_soc_espressif_family_boot::WaitFailure::TimedOut(
+                "injected",
+            )),
+        );
+    }
     B::brownout(&mut brownout, &mut B::analog_on(&mut analog), deadline)
         .unwrap_or_else(|_| fail(console, text!("brownout"), text!("brownout-policy")));
     crate::reached(console, BootStage::Brownout, Line::Brownout);
