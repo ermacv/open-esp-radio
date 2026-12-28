@@ -358,9 +358,10 @@ fn vendor_rx_dco<A: Answers>(
 
 mod rx_dc_offset {
     use super::*;
+    use crate::rx::dc_offset::SearchedReceiveDcPair;
 
-    const CONFIGURATIONS: [[u32; 2]; 2] = [[0x0100_0100; 2], [0xfff0_0010, 0x55aa_aa55]];
-    /// Each configuration's initial I and Q: its first word's halves.
+    /// The initial I and Q of a search: the vendor's, and two halfwords of which Q's lies outside
+    /// the field.
     const INITIAL: [[u16; 2]; 2] = [[0x0100, 0x0100], [0x0010, 0xfff0]];
 
     /// Accumulators of an offset far outside every threshold: an estimate
@@ -371,7 +372,6 @@ mod rx_dc_offset {
     /// and record.
     fn run(
         devices: impl Fn() -> Devices,
-        configuration: [u32; 2],
         initial: [u16; 2],
         rounds: &[[u16; 2]],
         stuck: Option<usize>,
@@ -386,7 +386,7 @@ mod rx_dc_offset {
                 crate::rx::dc_offset::rx_dco::<_>(
                     counter,
                     hardware,
-                    configuration,
+                    SearchedReceiveDcPair::of(initial),
                     record,
                     WaitSite::RxDcOffset,
                 )
@@ -420,13 +420,12 @@ mod rx_dc_offset {
     }
 
     /// An offset within the threshold ends the calibration at its first
-    /// round, the configuration as it came.
+    /// round, the codes as they came.
     #[test]
     fn an_offset_within_the_threshold_converges_at_once() {
-        for (configuration, initial) in CONFIGURATIONS.into_iter().zip(INITIAL) {
+        for initial in INITIAL {
             let (result, record) = run(
                 || devices(constant([0, 0, 0x40])),
-                configuration,
                 initial,
                 &[initial],
                 None,
@@ -435,7 +434,7 @@ mod rx_dc_offset {
             let outcome = result.expect("the calibration ends");
             assert!(outcome.converged);
             assert_eq!(outcome.iterations, 1);
-            assert_eq!(outcome.configuration, configuration);
+            assert_eq!(outcome.dc, SearchedReceiveDcPair::of(initial));
             assert_eq!(record, PhyRecord::CLEAN);
         }
     }
@@ -443,15 +442,14 @@ mod rx_dc_offset {
     /// An offset outside the threshold at every round: each round forces
     /// the codes the last one moved by the estimate itself (the step of an
     /// estimate weighed against itself, with no population: I 4 192, Q
-    /// -4 192), twelve rounds, and the configuration ends with the codes of
-    /// the last move, its second word as it came.
+    /// -4 192), twelve rounds, and the search ends with the codes of
+    /// the last move.
     #[test]
     fn an_offset_outside_the_threshold_moves_the_codes_for_twelve_rounds() {
-        for (configuration, initial) in CONFIGURATIONS.into_iter().zip(INITIAL) {
+        for initial in INITIAL {
             let rounds = moving(initial, |_| (4_192, 4_192_u16.wrapping_neg()));
             let (result, record) = run(
                 || devices(constant(FAR)),
-                configuration,
                 initial,
                 &rounds,
                 None,
@@ -461,15 +459,12 @@ mod rx_dc_offset {
             assert!(!outcome.converged);
             assert_eq!(outcome.iterations, 12);
             assert_eq!(
-                (outcome.last_estimate.i, outcome.last_estimate.q),
+                (outcome.last_estimate.i.get(), outcome.last_estimate.q.get()),
                 (4_192, -4_192)
             );
             let [i, q] = initial;
             let (i, q) = (i.wrapping_sub(12 * 4_192), q.wrapping_add(12 * 4_192));
-            assert_eq!(
-                outcome.configuration,
-                [u32::from(i) | (u32::from(q) << 16), configuration[1]]
-            );
+            assert_eq!(outcome.dc, SearchedReceiveDcPair::of([i, q]));
             assert_eq!(record, PhyRecord::CLEAN);
         }
     }
@@ -496,7 +491,7 @@ mod rx_dc_offset {
                     crate::rx::dc_offset::rx_dco::<_>(
                         counter,
                         hardware,
-                        CONFIGURATIONS[0],
+                        SearchedReceiveDcPair::UNSET,
                         record,
                         WaitSite::RxDcOffset,
                     )
@@ -518,7 +513,7 @@ mod rx_dc_offset {
     #[test]
     fn the_pbus_result_sets_the_step() {
         for (result_word, step) in [(0b100_111100, 131_u16), (0b011_111100, 262)] {
-            for (configuration, initial) in CONFIGURATIONS.into_iter().zip(INITIAL) {
+            for initial in INITIAL {
                 let rounds = moving(initial, |_| (step, step.wrapping_neg()));
                 let (result, record) = run(
                     || {
@@ -530,7 +525,6 @@ mod rx_dc_offset {
                             constant(FAR),
                         )
                     },
-                    configuration,
                     initial,
                     &rounds,
                     None,
@@ -541,8 +535,8 @@ mod rx_dc_offset {
                 let [i, q] = initial;
                 let (i, q) = (i.wrapping_sub(12 * step), q.wrapping_add(12 * step));
                 assert_eq!(
-                    outcome.configuration,
-                    [u32::from(i) | (u32::from(q) << 16), configuration[1]],
+                    outcome.dc,
+                    SearchedReceiveDcPair::of([i, q]),
                     "{result_word:#b}"
                 );
                 assert_eq!(record, PhyRecord::CLEAN);
@@ -564,7 +558,6 @@ mod rx_dc_offset {
             let rounds = moving(INITIAL[1], |_| steps);
             let (result, _) = run(
                 || devices(constant(dc)),
-                CONFIGURATIONS[1],
                 INITIAL[1],
                 &rounds,
                 None,
@@ -602,7 +595,6 @@ mod rx_dc_offset {
                         ..script(Readiness::After(0), 0)
                     })
                 },
-                CONFIGURATIONS[1],
                 INITIAL[1],
                 &rounds,
                 None,
@@ -620,7 +612,6 @@ mod rx_dc_offset {
         for stuck in [0, 3, 4, 9] {
             let (result, record) = run(
                 || devices_with(Pbus::new(PbusScript::StuckFrom(stuck)), constant(FAR)),
-                CONFIGURATIONS[1],
                 INITIAL[1],
                 &rounds,
                 Some(stuck),
@@ -635,7 +626,6 @@ mod rx_dc_offset {
         }
         let (result, record) = run(
             || devices(script(Readiness::Never, 0)),
-            CONFIGURATIONS[1],
             INITIAL[1],
             &rounds,
             None,
@@ -850,7 +840,7 @@ mod signal_power {
 mod crystal_duty {
     use super::*;
     use crate::analog::{
-        crystal_duty::{XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
+        crystal_duty::{CrystalDuty, XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
         i2c::{Address, analog_i2c},
         rfpll::journal_tests::{AT_ONCE, Synthesizer, models, vendor_direct_frequency},
     };
@@ -961,8 +951,9 @@ mod crystal_duty {
         devices
     }
 
-    pub(super) const PARAMETER: XtalDutyCalibrationParameters =
-        XtalDutyCalibrationParameters { restore_duty: 0x21 };
+    pub(super) const PARAMETER: XtalDutyCalibrationParameters = XtalDutyCalibrationParameters {
+        restore_duty: CrystalDuty::of(0x21),
+    };
 
     /// The vendor's first candidate around the initial duty.
     ///
@@ -1138,7 +1129,7 @@ mod crystal_duty {
         )
         .expect("the bus is idle");
         path_off(counter, hardware);
-        for (pass, restore) in [PARAMETER.restore_duty, won].into_iter().enumerate() {
+        for (pass, restore) in [PARAMETER.restore_duty.get(), won].into_iter().enumerate() {
             counter.label("a pass: the path, the initial duty, the frequency");
             path_off(counter, hardware);
             duty_write(counter, hardware, initial);
@@ -1264,15 +1255,15 @@ mod crystal_duty {
                 );
                 let outcome = result.expect("the calibration ends");
                 assert_eq!(record, PhyRecord::CLEAN);
-                assert_eq!(outcome.initial_duty, initial);
+                assert_eq!(outcome.initial_duty.get(), initial);
                 assert_eq!(outcome.low_frequency.frequency.mhz(), 0x988);
-                assert_eq!(outcome.low_frequency.best_candidate, first + 5);
+                assert_eq!(outcome.low_frequency.best_candidate.get(), first + 5);
                 assert_eq!(
                     outcome.low_frequency.best_filtered_power,
                     crate::rx::signal_power::SignalPower::new(1)
                 );
                 assert_eq!(outcome.high_frequency.frequency.mhz(), 0x9b0);
-                assert_eq!(outcome.high_frequency.best_candidate, first);
+                assert_eq!(outcome.high_frequency.best_candidate.get(), first);
                 assert_eq!(
                     outcome.high_frequency.best_filtered_power,
                     crate::rx::signal_power::SignalPower::new(49)
@@ -1523,7 +1514,7 @@ mod ends {
                 crate::rx::dc_offset::rx_dco::<_>(
                     counter,
                     registers,
-                    [0x0100_0100; 2],
+                    crate::rx::dc_offset::SearchedReceiveDcPair::UNSET,
                     record,
                     WaitSite::RxDcOffset,
                 )

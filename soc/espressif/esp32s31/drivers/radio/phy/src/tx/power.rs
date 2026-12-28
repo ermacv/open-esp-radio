@@ -17,7 +17,8 @@ use crate::{
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation, phy_tx_power_db},
     tx::gain::GainAdjustment,
-    tx::power_detector::REFERENCE_CONTROLS,
+    tx::power_detector::{REFERENCE_CONTROLS, ReferenceCodes},
+    tx::sar::SarCode,
 };
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
@@ -328,14 +329,14 @@ pub(crate) fn bluetooth_tx_cap<
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    capacitance: [u8; 6],
+    capacitance: crate::tx::calibration::TxCapacitances,
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     crate::analog::i2c::write_byte(
         counter,
         registers,
         TX_CAP_BYTE,
-        crate::channel::tx_cap_value(CHANNEL_SIX, capacitance),
+        capacitance.at(CHANNEL_SIX).command(),
         record,
         crate::record::WaitSite::BluetoothTxCapField,
     )
@@ -348,7 +349,7 @@ pub struct PhyPowerControlPointRequest {
     pub base_attenuation: ToneAttenuation,
     /// What the point's first tone asks for.
     pub initial_attenuation: ToneAttenuation,
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -361,12 +362,12 @@ pub struct PhyPowerControlPointOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerParameters {
     pub environment: PhyTxCalibrationParameters,
-    pub capacitance: [u8; 6],
+    pub capacitance: crate::tx::calibration::TxCapacitances,
     pub initial_attenuation: ToneAttenuation,
     /// Existing SAR reference codes. Wi-Fi replaces these during its
     /// reference phase; Bluetooth consumes the values established earlier in
     /// the shared cold-calibration graph.
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
 }
 
 /// The transmit gain's calibration curve: what each channel's gain lies off by, measured on
@@ -441,7 +442,7 @@ impl CurveCorrections {
 /// The TX power's place, twelve bytes: written whole by [`tx_power`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerOutcome {
-    pub reference_codes: [i16; 2],
+    pub reference_codes: ReferenceCodes,
     pub power_curve: GainCurve,
     pub point_corrections: CurveCorrections,
     pub power_adjustment: GainAdjustment,
@@ -452,7 +453,7 @@ impl PhyTxPowerOutcome {
     /// The place before its calibration: zero, as the vendor's initial
     /// data, but the attenuation the calibration starts from.
     pub const UNMEASURED: Self = Self {
-        reference_codes: [0; 2],
+        reference_codes: ReferenceCodes::UNMEASURED,
         power_curve: GainCurve::of([0; 3]),
         point_corrections: CurveCorrections::of([0; 3]),
         power_adjustment: GainAdjustment::new(0),
@@ -653,7 +654,7 @@ pub(crate) fn power_control_point<
 
 /// What the points of a calibration found so far.
 struct Points {
-    reference_codes: [i16; 2],
+    reference_codes: ReferenceCodes,
     power_curve: [i8; 3],
     point_corrections: [i8; 3],
     attenuation: ToneAttenuation,
@@ -764,7 +765,7 @@ fn calibrate<
             counter,
             registers,
             TX_CAP_BYTE,
-            crate::channel::tx_cap_value(CHANNEL_SIX, parameters.capacitance),
+            parameters.capacitance.at(CHANNEL_SIX).command(),
             record,
             mode.field_site(),
         )?;
@@ -783,10 +784,10 @@ fn calibrate<
                 counter,
                 registers,
                 TX_CAP_BYTE,
-                crate::channel::tx_cap_value(
-                    this.read(&CHANNEL_FREQUENCIES),
-                    parameters.capacitance,
-                ),
+                parameters
+                    .capacitance
+                    .at(this.read(&CHANNEL_FREQUENCIES))
+                    .command(),
                 record,
                 mode.field_site(),
             )?;
@@ -820,10 +821,10 @@ fn calibrate<
                     counter,
                     registers,
                     TX_CAP_BYTE,
-                    crate::channel::tx_cap_value(
-                        this.read(&CHANNEL_FREQUENCIES),
-                        parameters.capacitance,
-                    ),
+                    parameters
+                        .capacitance
+                        .at(this.read(&CHANNEL_FREQUENCIES))
+                        .command(),
                     record,
                     mode.field_site(),
                 )?;
@@ -867,7 +868,7 @@ fn reference_codes<
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<[i16; 2], PhyFault> {
+) -> Result<ReferenceCodes, PhyFault> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector::write_reference;
     let [first, second, last] = REFERENCE_CONTROLS;
     crate::hardware::configure_phy_power_control_tone(
@@ -875,7 +876,7 @@ fn reference_codes<
         crate::hardware::ToneSelector::Calibration,
         ToneAttenuation::from_quarters(0x50),
     );
-    let mut codes = [0_i16; 2];
+    let mut codes = [SarCode::new(0); 2];
     for (code, control) in codes.iter_mut().zip([first, second]) {
         write_reference(registers, control);
         *code = crate::tx::sar::tone_sar::<K>(
@@ -886,11 +887,10 @@ fn reference_codes<
             crate::tx::calibration::TONE_ARM,
             record,
             site,
-        )?
-        .cast_signed();
+        )?;
     }
     write_reference(registers, last);
-    Ok(codes)
+    Ok(ReferenceCodes::of(codes))
 }
 
 #[cfg(test)]

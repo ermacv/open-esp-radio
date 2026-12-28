@@ -10,7 +10,7 @@
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::{
     analog::pbus::ForceTest,
-    calibration::estimator::{PhyDcIqEstimateOutcome, WholeDb},
+    calibration::estimator::{DcOffset, PhyDcIqEstimateOutcome, WholeDb},
 };
 
 pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest};
@@ -18,17 +18,151 @@ pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest}
 const MAX_ITERATIONS: u8 = 12;
 pub(crate) const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
 
-/// The two configuration words the crystal-duty pass gives the RX DC
-/// offset. ROM treats the low and high halfwords of word zero as signed
-/// I/Q compensation values, both unset here; word one is kept byte for
-/// byte though the reachable ROM body does not read it.
-/// SOURCE: pinned libphy `phy_xtal_duty_cal`, the two words it
-/// initializes before its call of ROM `phy_pbus_rx_dco_cal`.
-pub(crate) const XTAL_DUTY_CONFIGURATION: [u32; 2] = [0x0100_0100; 2];
+/// A code of a receive DC point, nine bits wide: what the gain's calibration finds and the gain
+/// memory takes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReceiveDcCode(oer_portable_values_bounded::bits::U16<9>);
+
+impl ReceiveDcCode {
+    const ZERO: Self = Self(oer_portable_values_bounded::bits::U16::constant::<0>());
+    const MIDDLE: Self = Self(oer_portable_values_bounded::bits::U16::constant::<0x100>());
+
+    pub const fn get(self) -> u16 {
+        self.0.get()
+    }
+
+    /// The code `step` lower, held to the field.
+    pub(crate) const fn less(self, step: CodeStep) -> Self {
+        let code = (self.get() as i32).wrapping_sub(step.0);
+        Self(if code < 0 {
+            oer_portable_values_bounded::bits::U16::constant::<0>()
+        } else if code > 0x1ff {
+            oer_portable_values_bounded::bits::U16::constant::<0x1ff>()
+        } else {
+            oer_portable_values_bounded::bits::U16::field_u32::<0>(code.cast_unsigned())
+        })
+    }
+}
+
+/// The receive DC codes of the two components.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReceiveDcPair {
+    pub i: ReceiveDcCode,
+    pub q: ReceiveDcCode,
+}
+
+impl ReceiveDcPair {
+    /// Before a calibration: both codes zero, as the vendor's initial data.
+    pub const UNMEASURED: Self = Self {
+        i: ReceiveDcCode::ZERO,
+        q: ReceiveDcCode::ZERO,
+    };
+    /// Both codes in the middle of their fields, where a search begins.
+    pub const MIDDLE: Self = Self {
+        i: ReceiveDcCode::MIDDLE,
+        q: ReceiveDcCode::MIDDLE,
+    };
+
+    /// The pair of `codes`, I's then Q's, which a test writes within the field.
+    #[cfg(test)]
+    pub(crate) const fn of([i, q]: [u16; 2]) -> Self {
+        const fn code(code: u16) -> ReceiveDcCode {
+            match oer_portable_values_bounded::bits::U16::new(code) {
+                Ok(code) => ReceiveDcCode(code),
+                Err(_) => panic!("a test writes nine bits"),
+            }
+        }
+        Self {
+            i: code(i),
+            q: code(q),
+        }
+    }
+
+    /// I's code, then Q's.
+    pub const fn codes(self) -> [u16; 2] {
+        [self.i.get(), self.q.get()]
+    }
+}
+
+/// How far a search moves a code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CodeStep(i32);
+
+impl CodeStep {
+    pub(crate) const NONE: Self = Self(0);
+
+    pub(crate) const fn new(codes: i32) -> Self {
+        Self(codes)
+    }
+
+    pub(crate) const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+/// A code of [`rx_dco`]'s search, the vendor's signed halfword, which nothing holds to the field's
+/// nine bits.
+///
+/// The search begins at 0x100, and a round moves a code by the measured offset over 1 to 128. The
+/// estimator's accumulator gives offsets of -8 386 to 8 386, so one round may reach -8 130 to
+/// 8 642, and twelve any halfword. Over 1, an offset of 22 that no code changes has the code out of
+/// the field by the twelfth round. The PBUS's command takes the halfword as it is: its value's nine bits are the
+/// code's low nine, and the two above them join the path's. The search forces the first path (1).
+/// A code of 0x200 to 0x3ff changes the value alone; one below zero or from 0x400 on, whose bit 10
+/// is set, asks for path 3, of which the facts name nothing. So does the vendor's.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_pbus_rx_dco_cal` (+0xae..+0xd0 stores and forces the two
+/// halfwords, +0x13e..+0x174 moves them) and `phy_pbus_force_test`, which masks the joined command and not the value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SearchedReceiveDc(i16);
+
+impl SearchedReceiveDc {
+    /// The code `step` lower, the vendor's halfword.
+    const fn less(self, step: CodeStep) -> Self {
+        Self(crate::calibration::math::low_i16(
+            (self.0 as i32).wrapping_sub(step.0),
+        ))
+    }
+
+    /// The force test of the code at `selector`'s first path.
+    const fn force(self, selector: Selector) -> ForceTest {
+        ForceTest::new(
+            PbusPoint::new(selector, PbusPath::First),
+            self.0.cast_unsigned(),
+        )
+    }
+}
+
+/// The two components' codes of a search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SearchedReceiveDcPair {
+    pub i: SearchedReceiveDc,
+    pub q: SearchedReceiveDc,
+}
+
+impl SearchedReceiveDcPair {
+    /// Where the vendor's two callers begin: both in the middle of the field.
+    ///
+    /// SOURCE: pinned libphy `phy_xtal_duty_cal` and `phy_rxiq_cal_init`, the word 0x0100_0100
+    /// before their calls of ROM `phy_pbus_rx_dco_cal`.
+    pub(crate) const UNSET: Self = Self {
+        i: SearchedReceiveDc(0x100),
+        q: SearchedReceiveDc(0x100),
+    };
+
+    /// The pair of two halfwords, I's then Q's.
+    #[cfg(test)]
+    pub(crate) const fn of([i, q]: [u16; 2]) -> Self {
+        Self {
+            i: SearchedReceiveDc(i.cast_signed()),
+            q: SearchedReceiveDc(q.cast_signed()),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcoOutcome {
-    pub configuration: [u32; 2],
+    pub dc: SearchedReceiveDcPair,
     /// Number of completed IQ measurements, in `1..=12`.
     pub iterations: u8,
     /// False means ROM's bounded iteration limit was reached. It is still a
@@ -67,8 +201,8 @@ pub enum LeastPower {
 /// What a search leaves its caller: the offset it kept last, and the least power.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcLeast {
-    pub i: i32,
-    pub q: i32,
+    pub i: DcOffset,
+    pub q: DcOffset,
     pub power: LeastPower,
 }
 
@@ -158,7 +292,13 @@ impl PhyRxDcMinimumPolicyState {
 /// All arithmetic is explicit and stateless. `upper` is the upper byte of
 /// the PBus value after shifting it right by six; its physical field name is
 /// intentionally not guessed.
-pub fn rx_dco_compensation_step(measurement: i32, previous: i32, population: u8, upper: u8) -> i32 {
+pub(crate) fn rx_dco_compensation_step(
+    measurement: DcOffset,
+    previous: DcOffset,
+    population: u8,
+    upper: u8,
+) -> CodeStep {
+    let (measurement, previous) = (measurement.get(), previous.get());
     let upper_group = u32::from(upper >= 4);
     let shift = u32::from(population).wrapping_add(upper_group);
     let mut compensation = measurement >> shift;
@@ -169,55 +309,22 @@ pub fn rx_dco_compensation_step(measurement: i32, previous: i32, population: u8,
     if reference < delta {
         compensation >>= 1;
     }
-    if compensation == 0 {
+    CodeStep(if compensation == 0 {
         if measurement > 0 { 1 } else { -1 }
     } else {
         compensation
-    }
+    })
 }
 
-const fn setup_transaction(index: u8, initial_i: i16, initial_q: i16) -> ForceTest {
-    match index {
-        0 => ForceTest::new(
-            PbusPoint::new(Selector::DcoA, PbusPath::First),
-            initial_i.cast_unsigned(),
-        ),
-        1 => ForceTest::new(
-            PbusPoint::new(Selector::DcoB, PbusPath::First),
-            initial_q.cast_unsigned(),
-        ),
-        2 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
-        _ => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
-    }
-}
-
-const fn threshold(population: u8) -> i32 {
-    if population <= 1 {
+/// How much of an offset the search lets be.
+const fn threshold(population: u8) -> DcOffset {
+    DcOffset::new(if population <= 1 {
         2
     } else if population <= 3 {
         4
     } else {
         10
-    }
-}
-
-const fn initial_i(configuration: [u32; 2]) -> i16 {
-    oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(configuration[0])
-        .get()
-        .cast_signed()
-}
-
-const fn initial_q(configuration: [u32; 2]) -> i16 {
-    oer_portable_values_bounded::bits::U16::<16>::field_u32::<16>(configuration[0])
-        .get()
-        .cast_signed()
-}
-
-const fn output_configuration(configuration: [u32; 2], i: i16, q: i16) -> [u32; 2] {
-    [
-        (i.cast_unsigned() as u32) | ((q.cast_unsigned() as u32) << 16),
-        configuration[1],
-    ]
+    })
 }
 
 /// The DC/IQ estimate's control word of every RX DCO calibration.
@@ -289,12 +396,12 @@ pub(crate) fn rx_dco<
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    configuration: [u32; 2],
+    initial: SearchedReceiveDcPair,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
     crate::scope::within(ControlCleared::new(registers), |level| {
-        rx_dco_rounds::<K>(counter, level.registers(), configuration, record, site)
+        rx_dco_rounds::<K>(counter, level.registers(), initial, record, site)
     })
 }
 
@@ -303,7 +410,7 @@ fn rx_dco_rounds<
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    configuration: [u32; 2],
+    initial: SearchedReceiveDcPair,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
@@ -317,44 +424,26 @@ fn rx_dco_rounds<
             .get();
     let upper = oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(value).get();
     let threshold = threshold(population);
-    let (initial_i, initial_q) = (initial_i(configuration), initial_q(configuration));
-    for index in 0..4 {
-        force(
-            counter,
-            registers,
-            setup_transaction(index, initial_i, initial_q),
-            record,
-            site,
-        )?;
+    let middle = ReceiveDcCode::MIDDLE.get();
+    for command in [
+        initial.i.force(Selector::DcoA),
+        initial.q.force(Selector::DcoB),
+        ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), middle),
+        ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), middle),
+    ] {
+        force(counter, registers, command, record, site)?;
     }
-    let (mut current_i, mut current_q) = (initial_i, initial_q);
+    let mut dc = initial;
     let mut previous = PhyDcIqEstimate {
-        i: 0,
-        q: 0,
+        i: DcOffset::new(0),
+        q: DcOffset::new(0),
         power: WholeDb::new(0),
     };
     let mut iteration = 0_u8;
     loop {
-        force(
-            counter,
-            registers,
-            ForceTest::new(
-                PbusPoint::new(Selector::DcoA, PbusPath::First),
-                current_i.cast_unsigned(),
-            ),
-            record,
-            site,
-        )?;
-        force(
-            counter,
-            registers,
-            ForceTest::new(
-                PbusPoint::new(Selector::DcoB, PbusPath::First),
-                current_q.cast_unsigned(),
-            ),
-            record,
-            site,
-        )?;
+        for command in [dc.i.force(Selector::DcoA), dc.q.force(Selector::DcoB)] {
+            force(counter, registers, command, record, site)?;
+        }
         crate::wait::short_settle(counter, RX_DCO_SETTLE);
         let estimate = crate::calibration::estimator::dc_iq::<K>(
             counter,
@@ -368,11 +457,11 @@ fn rx_dco_rounds<
         )?
         .estimate;
         let completed = iteration.saturating_add(1);
-        let i_within = estimate.i.wrapping_abs() <= threshold;
-        let q_within = estimate.q.wrapping_abs() <= threshold;
+        let i_within = estimate.i.size() <= threshold;
+        let q_within = estimate.q.size() <= threshold;
         if i_within && q_within {
             return Ok(PhyRxDcoOutcome {
-                configuration: output_configuration(configuration, current_i, current_q),
+                dc,
                 iterations: completed,
                 converged: true,
                 last_estimate: estimate,
@@ -383,16 +472,16 @@ fn rx_dco_rounds<
         }
         if !i_within {
             let step = rx_dco_compensation_step(estimate.i, previous.i, population, upper);
-            current_i = crate::calibration::math::low_i16(i32::from(current_i).wrapping_sub(step));
+            dc.i = dc.i.less(step);
         }
         if !q_within {
             let step = rx_dco_compensation_step(estimate.q, previous.q, population, upper);
-            current_q = crate::calibration::math::low_i16(i32::from(current_q).wrapping_sub(step));
+            dc.q = dc.q.less(step);
         }
         previous = estimate;
         if completed >= MAX_ITERATIONS {
             return Ok(PhyRxDcoOutcome {
-                configuration: output_configuration(configuration, current_i, current_q),
+                dc,
                 iterations: completed,
                 converged: false,
                 last_estimate: estimate,

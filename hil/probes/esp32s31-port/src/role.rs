@@ -110,7 +110,7 @@ pub(crate) const WINDOW: usize = 16;
 /// The longest payload behind an Ethernet header.
 pub(crate) const MSDU: usize = MPDU - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// The buffers that a section grants at the most.
-const BUDGET: u8 = 2;
+const BUDGET: u8 = if cfg!(feature = "budget-four") { 4 } else { 2 };
 
 /// What the receive half goes by. Nothing here makes a hole or a fragment, and the network has
 /// room at every round.

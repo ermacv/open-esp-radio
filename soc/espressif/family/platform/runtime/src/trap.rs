@@ -101,6 +101,7 @@ impl TrapRegisters {
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
 use crate::fault_record::Head;
 use crate::fault_record::{Class, Domain, View};
+use crate::panic::Kept;
 use crate::starts::Start;
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 
@@ -249,14 +250,17 @@ pub(crate) fn previous_exception(view: &View<'_>) -> Option<PreviousException> {
 pub(crate) fn report_exception(
     view: View<'_>,
     early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyLog,
-) -> Result<(), ()> {
+) -> Result<(), Kept> {
     if view.reason != CPU_EXCEPTION || view.class != Class::CpuException {
-        return Err(());
+        return Err(Kept::Other);
     }
     let [ra, .., mepc, mcause, _, _, mtval, mscratch, failed] = view
         .decode::<[u32; EXCEPTION_WORDS]>(Domain::CpuException)
-        .map_err(|_| ())?;
-    let mut say = |line: &EarlyLine| early.line(line).is_whole().then_some(()).ok_or(());
+        .map_err(|_| Kept::Other)?;
+    let mut say = |line: &EarlyLine| match early.line(line).is_whole() {
+        true => Ok(()),
+        false => Err(Kept::Refused),
+    };
     if failed != EXACT {
         say(&early_line!(
             Error,

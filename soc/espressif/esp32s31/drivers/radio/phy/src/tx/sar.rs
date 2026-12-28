@@ -12,6 +12,20 @@ use oer_portable_time_values::Duration;
 /// 100 forced tracking ticks.
 const READY_MEASURED: Duration = Duration::from_micros(20);
 
+/// What the power detector's converter read, or the mean of several readings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct SarCode(u16);
+
+impl SarCode {
+    pub(crate) const fn new(code: u16) -> Self {
+        Self(code)
+    }
+
+    pub(crate) const fn get(self) -> u16 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Readiness {
     /// The poll's time from the trigger's settle's end.
@@ -91,7 +105,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     watch: &mut W,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<u16, PhyFault> {
+) -> Result<SarCode, PhyFault> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::power_detector;
     crate::hardware::arm_phy_power_detector_tone(registers);
     crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
@@ -136,7 +150,7 @@ pub(crate) fn convert<K: SettleCounter + WaitTally + ?Sized, W: Watch>(
     if arm == ToneArm::Cleared {
         crate::hardware::clear_phy_power_detector_tone_arm(registers);
     }
-    Ok(power_detector::sample_sar(registers))
+    Ok(SarCode::new(power_detector::sample_sar(registers)))
 }
 
 /// `samples` conversions ([`convert`] by `poll`) and their average,
@@ -154,17 +168,17 @@ pub(crate) fn tone_sar<K: SettleCounter + WaitTally + ?Sized>(
     arm: ToneArm,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<u16, PhyFault> {
+) -> Result<SarCode, PhyFault> {
     let mut sum = 0_u32;
     for _ in 0..samples.get() {
         let value = convert::<K, _>(counter, registers, poll, arm, &mut Unwatched, record, site)?;
-        sum = sum.wrapping_add(u32::from(value));
+        sum = sum.wrapping_add(u32::from(value.get()));
     }
     // The average of `samples` values of 16 bits fits 16 bits.
-    Ok(
+    Ok(SarCode::new(
         oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(
             sum / core::num::NonZeroU32::from(samples),
         )
         .get(),
-    )
+    ))
 }

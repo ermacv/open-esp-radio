@@ -114,7 +114,13 @@ fn journalled(
 
 /// The family's run over hosts idle as `idle` says: its result, and its
 /// journal with the models after it.
-fn run(state: &mut PhyState, idle: HostIdle) -> (Result<bool, PhyFault>, JournalLog<Devices>) {
+fn run(
+    state: &mut PhyState,
+    idle: HostIdle,
+) -> (
+    Result<crate::tracking::parameters::Updated, PhyFault>,
+    JournalLog<Devices>,
+) {
     let mut log = JournalLog::new(devices(idle));
     let memories = RadioMemories::new(&mut log, 0);
     let counter = &log;
@@ -147,7 +153,10 @@ fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
                 |log| {
                     journalled(log, |counter, hardware| {
                         let mut state = moved(before, temperature);
-                        assert_eq!(track(counter, hardware, &mut state), Ok(true));
+                        assert_eq!(
+                            track(counter, hardware, &mut state),
+                            Ok(crate::tracking::parameters::Updated::Updated)
+                        );
                     })
                 },
                 |log| {
@@ -180,7 +189,7 @@ fn each_changed_band_writes_its_two_fields_as_the_vendor_does() {
 fn a_changed_band_writes_both_fields_then_the_band() {
     let mut state = state(100);
     let (result, log) = run(&mut state, HostIdle::AtFirstRead);
-    assert_eq!(result, Ok(true));
+    assert_eq!(result, Ok(crate::tracking::parameters::Updated::Updated));
     // Two field writes, each a read command and a write command.
     let analog = &log.answers().analog;
     assert_eq!(analog.commands(), 4);
@@ -193,7 +202,7 @@ fn a_changed_band_writes_both_fields_then_the_band() {
 fn an_unchanged_band_finishes_without_hardware() {
     let mut state = state(25);
     let (result, log) = run(&mut state, HostIdle::AtFirstRead);
-    assert_eq!(result, Ok(false));
+    assert_eq!(result, Ok(crate::tracking::parameters::Updated::Unchanged));
     assert_eq!(log.accesses().len(), 0);
 }
 

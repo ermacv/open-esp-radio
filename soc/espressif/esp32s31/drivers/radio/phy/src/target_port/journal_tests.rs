@@ -693,9 +693,9 @@ fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::{OnTheBus, ReadWrite, bus_view};
     let mut log = JournalLog::new(ready_at_once());
     let state = PhyState::new(PhyConfig::production());
-    let capacitance = state.tx_results().capacitance().capacitance;
-    wake(&mut log);
     let tuned = crate::channel::REGISTRATION_CHANNEL.frequency;
+    let capacitance = state.tx_results().capacitance().capacitance.at(tuned);
+    wake(&mut log);
     let written: std::vec::Vec<u8> = bus_view(&log.entries())
         .into_iter()
         .filter_map(|(_, entry)| match entry {
@@ -710,8 +710,8 @@ fn the_wake_writes_the_tx_capacitance_as_txcap_reg_then_as_txcap_reset() {
         .collect();
     // The second I2C stage's parallel pair writes the register first; the
     // channel's two writes are the wake's last.
-    let first = crate::channel::tx_cap_value(tuned, capacitance);
-    let reset = crate::channel::retained_tx_cap_value(tuned, capacitance);
+    let first = capacitance.command();
+    let reset = capacitance.both();
     assert_ne!(first, reset, "the two values differ on these models");
     assert_eq!(
         written.get(written.len().saturating_sub(2)..),

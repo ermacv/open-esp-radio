@@ -273,14 +273,14 @@ pub fn rfpll<K, R, G>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     branch: crate::tracking::decision::Branch,
-) -> Result<bool, PhyFault>
+) -> Result<crate::tracking::parameters::Updated, PhyFault>
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
     G: PhyGrantProtectPort,
 {
     if let crate::tracking::decision::Branch::Keep = branch {
-        return Ok(false);
+        return Ok(crate::tracking::parameters::Updated::Unchanged);
     }
     let request = state.rfpll_tracking_request(channel);
     let protected = grant.protect();
@@ -310,7 +310,7 @@ where
     drop(protected);
     corrected?;
     state.commit_rfpll_tracking(request.current_temperature);
-    Ok(true)
+    Ok(crate::tracking::parameters::Updated::Updated)
 }
 
 /// `phy_wifi_track_tx_power_new` → `phy_txpwr_cal_track_new` for Wi-Fi as
@@ -342,7 +342,7 @@ pub fn tx_power<K, R, G>(
     state: &mut PhyState,
     channel: crate::channel::ChannelRequest,
     recompute: crate::tracking::decision::Branch,
-) -> bool
+) -> crate::tracking::parameters::Updated
 where
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
     R: SharedPhyContext,
@@ -354,7 +354,7 @@ where
         recompute,
     );
     if !decision.update_required {
-        return false;
+        return crate::tracking::parameters::Updated::Unchanged;
     }
     let Ok(()) = within(
         BbpllCalibration { registers },
@@ -375,7 +375,7 @@ where
         },
     );
     state.set_tx_power_tracking(decision.gain_base);
-    true
+    crate::tracking::parameters::Updated::Updated
 }
 
 /// Wi-Fi's 32 gain records, generated for `frequency` at `gain_base` and
@@ -487,7 +487,7 @@ where
                         state.record_mut(),
                         WaitSite::TrackingDcode,
                     )?;
-                    state.apply_dcode_outcome(codes);
+                    state.set_dcodes(codes);
                     within(
                         BasebandOff {
                             registers: &mut *forced.registers,

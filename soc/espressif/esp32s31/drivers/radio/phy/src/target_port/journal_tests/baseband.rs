@@ -185,7 +185,7 @@ fn vendor_bluetooth_step<A: Answers>(
     let written = state
         .rf_init_parameter_snapshot()
         .filter_dcap()
-        .bluetooth_tx_power_control();
+        .auxiliary_32;
     let (tx, record) = state.tx_results_and_record();
     let capacitance = tx.capacitance().capacitance;
     crate::analog::rfpll::set_table_frequency::<_>(
@@ -238,7 +238,7 @@ fn vendor_bluetooth_step<A: Answers>(
             adjustment: power.power_adjustment,
             base: crate::tx::gain::GainBase::ZERO,
         }),
-        config: tx.iq().coefficient[0],
+        config: tx.iq().correction,
     };
     crate::target_port::bluetooth::publish_gain::<_, _>(
         timer,
@@ -619,7 +619,7 @@ fn the_core_s_take_down_follows_the_program_s() {
 #[test]
 fn the_program_writes_its_results_into_the_state() {
     let mut state = PhyState::new(PhyConfig::production());
-    state.apply_rx_iq_outcome(0x0dea);
+    state.apply_rx_iq_outcome(crate::calibration::iq::IqCorrection::new(27, -22));
     state.apply_rx_saturation(crate::rx::saturation::PhyRxSaturation {
         saturated_samples: 1,
     });
@@ -637,7 +637,7 @@ fn the_program_writes_its_results_into_the_state() {
     // third reading is in DAC 10's range.
     assert_eq!(
         (
-            after.wifi.rx_iq_coefficient,
+            after.wifi.rx_iq_coefficient.word(),
             after.wifi.rx_saturation,
             after.common.rxcal_reference_temperature,
         ),

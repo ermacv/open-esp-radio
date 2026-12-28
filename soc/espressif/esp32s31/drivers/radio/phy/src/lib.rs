@@ -137,6 +137,7 @@ pub use analog::i2c::PHY_I2C_SDM_STABLE_VALUE;
 pub use analog::i2c::{SdmStability, open_i2c_power, open_i2c_xpd};
 pub use analog::pbus::ForceTxRxDepth;
 pub use analog::pbus::pbus_clear;
+pub use calibration::iq::IqCorrection;
 /// A channel's width, as the channel's request names it: the HAL's, which
 /// translates it into the vendor's register images.
 pub use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::PhyChannelWidth;
@@ -157,22 +158,29 @@ pub use target_port::{
     execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
     register_state,
 };
-pub use tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation};
-pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
-pub use tx::dc_power_detector::{PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
+pub use tx::calibration::{
+    PhyTxCalibrationParameters, ToneAttenuation, TxCapacitance, TxCapacitances,
+};
+pub use tx::dc_offset::{
+    PhyTxDcMode, PowerDetectorRow, TransmitDcCode, TransmitDcPoints, TxDc, tx_dc,
+};
+pub use tx::dc_power_detector::{Component, PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
 pub use tx::gain::GainAdjustment;
 pub use tx::power::{CurveCorrections, GainCurve, PhyTxTargetPowerProfile};
+pub use tx::power_detector::ReferenceCodes;
 pub use tx::sar::Unwatched;
 pub use {
     analog::{
-        dcode::PhyDcodeOutcome,
+        crystal_duty::{CrystalDuties, CrystalDuty},
+        dcode::{ChannelDcodes, DcodePair, Dcodes},
+        i2c::{ChargePumpByte, FilterCode, FilterCodes, RcResult},
         rfpll::TableFrequency,
         temperature::{PhyTemperatureOutcome, selected_from},
     },
     channel::{ChannelNumber, ChannelRequest, REGISTRATION_CHANNEL},
     rx::{
-        gain_calibration::{FINE_CODES as PHY_RX_FINE_DC_CODES, PhyRxGainDcQuality},
+        dc_offset::{ReceiveDcCode, ReceiveDcPair},
+        gain_calibration::PhyRxGainDcQuality,
         saturation::RxSaturation,
     },
-    tx::dc_power_detector::PhyTxDcPwdetOutcome,
 };

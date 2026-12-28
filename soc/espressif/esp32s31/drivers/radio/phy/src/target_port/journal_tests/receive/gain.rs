@@ -26,15 +26,17 @@ const WHOLE: PhyRxGainInitParameters = PhyRxGainInitParameters {
     dc: PhyRxGainDcParameters {
         rx_saturation: crate::rx::saturation::RxSaturation::Clear,
     },
-    memory: PhyRxGainMemoryParameters { wifi_auxiliary: 3 },
+    memory: PhyRxGainMemoryParameters {
+        wifi_auxiliary: crate::IqCorrection::new(0, 3),
+    },
 };
 
 /// The tables of a calibration whose every search ends at its initial
 /// codes: every pair the DCO's unset code.
 const UNSET: PhyRxGainTables = PhyRxGainTables {
-    wifi_index_dc: [[0x100; 2]; 8],
-    wifi_fine_dc: [[0x100; 2]; 5],
-    shared_index_dc: [[0x100; 2]; 11],
+    wifi_index_dc: [crate::ReceiveDcPair::of([0x100; 2]); 8],
+    wifi_fine_dc: [crate::ReceiveDcPair::of([0x100; 2]); 5],
+    shared_index_dc: [crate::ReceiveDcPair::of([0x100; 2]); 11],
 };
 
 /// What the estimator measures at every estimate (made up for a test).
@@ -78,9 +80,9 @@ impl Receiver {
 /// from cleared tables and does not read them; a publication alone writes
 /// them.
 const LENT: PhyRxGainTables = PhyRxGainTables {
-    wifi_index_dc: [[0x111; 2]; 8],
-    wifi_fine_dc: [[0x122; 2]; 5],
-    shared_index_dc: [[0x111; 2]; 11],
+    wifi_index_dc: [crate::ReceiveDcPair::of([0x111; 2]); 8],
+    wifi_fine_dc: [crate::ReceiveDcPair::of([0x122; 2]); 5],
+    shared_index_dc: [crate::ReceiveDcPair::of([0x111; 2]); 11],
 };
 
 /// The models: PBUS idle at once, the estimator ready at once and
@@ -827,10 +829,16 @@ fn each_level_takes_itself_down_once_on_either_arm() {
         let (result, record) = same(
             || models(Receiver::Quiet),
             |counter, hardware, record| {
-                let codes = ForcedCodes::new(counter, hardware, record, Second, initial);
+                let codes = ForcedCodes::new(
+                    counter,
+                    hardware,
+                    record,
+                    Second,
+                    crate::ReceiveDcPair::of(initial),
+                );
                 within(codes, |codes| {
                     body(fails)?;
-                    codes.leave(found);
+                    codes.leave(crate::ReceiveDcPair::of(found));
                     Ok(())
                 })
             },
@@ -979,7 +987,7 @@ fn a_radio_minimum_without_an_estimate_answers_the_last_measurement() {
     assert_eq!(quality.shared_baseband(), [true; 11]);
     assert!(quality.wifi_baseband()[0]);
     // Its eight rounds move the I by 4 at each but the last.
-    assert_eq!(left.wifi_fine_dc[0], [0x100 - 7 * 4, 0x100]);
+    assert_eq!(left.wifi_fine_dc[0].codes(), [0x100 - 7 * 4, 0x100]);
 }
 
 /// The codes at which a receiver's offset is cancelled: at the DCO's
@@ -1020,10 +1028,17 @@ fn the_tables_hold_the_codes_each_search_found() {
     assert_eq!(result, Ok(()));
     // Every search converged: the record keeps nothing.
     assert_eq!(record, PhyRecord::CLEAN);
-    assert_eq!(left.wifi_index_dc, [CANCEL_FIRST; 8]);
-    assert_eq!(left.wifi_fine_dc, [CANCEL_SECOND; 5]);
+    assert_eq!(
+        left.wifi_index_dc,
+        [crate::ReceiveDcPair::of(CANCEL_FIRST); 8]
+    );
+    assert_eq!(
+        left.wifi_fine_dc,
+        [crate::ReceiveDcPair::of(CANCEL_SECOND); 5]
+    );
     let shared = left.shared_index_dc[0];
     assert_eq!(left.shared_index_dc, [shared; 11]);
+    let shared = shared.codes();
     assert_ne!(shared, [0x100; 2], "the shared bank's search moved");
     for (found, cancel) in shared.into_iter().zip(CANCEL_FIRST) {
         // The shared bank's baseband threshold, 25, over four units a code.
@@ -1080,7 +1095,7 @@ fn a_later_gain_s_search_starts_from_the_first_gain_s_codes() {
         let expected = if index == 0 {
             [0x100; 2]
         } else {
-            left.shared_index_dc[0]
+            left.shared_index_dc[0].codes()
         };
         assert_eq!(first_round(value, true), expected, "shared {index}");
     }
@@ -1088,7 +1103,7 @@ fn a_later_gain_s_search_starts_from_the_first_gain_s_codes() {
         let expected = if index == 0 {
             [0x100; 2]
         } else {
-            left.wifi_index_dc[0]
+            left.wifi_index_dc[0].codes()
         };
         assert_eq!(first_round(value, false), expected, "Wi-Fi {index}");
     }
@@ -1115,7 +1130,7 @@ fn each_fine_search_starts_from_the_last_one_s_codes() {
         .map(|window| [window[1].value, window[2].value])
         .collect();
     let mut expected = std::vec![[0x100; 2]];
-    expected.extend(left.wifi_fine_dc[..4].iter().copied());
+    expected.extend(left.wifi_fine_dc[..4].iter().map(|pair| pair.codes()));
     assert_eq!(first_rounds, expected);
 }
 

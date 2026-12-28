@@ -22,7 +22,6 @@
 
 use super::search_both::Reach;
 use super::*;
-use crate::names::QueueOf;
 use oer_protocols_ieee80211_contracts_lower_mac::ChainLength;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceSpace;
 use oer_protocols_ieee80211_testing_model::StationModel;
@@ -618,9 +617,7 @@ impl<'w, 'id> World<'w, 'id> {
             }
         }
         let part = &self.engine.parts.0;
-        let owed = TIDS
-            .iter()
-            .any(|tid| part.plane.bar_owed(QueueOf::of_tid(*tid)).is_some());
+        let owed = part.plane.bar_owed(PeerOf::ACCESS_POINT).is_some();
         let lies =
             TxList::own(VifRole::Station).any(|list| self.around.port.queue(list).laid.get() != 0);
         if owed && !lies && self.engine.parts.goes(crate::engine::ACCESS_POINT) == Goes::All {

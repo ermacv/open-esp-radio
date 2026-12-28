@@ -624,7 +624,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             let on = port.channel();
             Section::open(port, network, told, (now, on))
         });
-        part(24, || {
+        part(25, || {
             self.delivery.pressure.reclaimed(section.round.reclaimed())
         });
         // A client's first data goes in its turn once its link carries.
@@ -648,7 +648,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         }
         // What waits goes first, each interface's from its head, as the core decides with
         // what the round reads of each: until the head still waits.
-        part(24, || {
+        part(26, || {
             for line in LINES {
                 let own = parts.own().of(line).map(IndividualAddress::get);
                 loop {
@@ -678,14 +678,14 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             }
         });
         // Then what the reorder released, in its order.
-        part(24, || parts.ready(self, &mut section));
+        part(27, || parts.ready(self, &mut section));
         // The ring is read in every round, whatever waits.
         let mut staged: usize = 0;
-        while let Some(unit) = part(24, || section.round.staged()) {
+        while let Some(unit) = part(28, || section.round.staged()) {
             staged = staged.saturating_add(1);
             // It comes taken, and is released unless it is kept.
             match data {
-                Data::Flowing => match part(24, || parts.staged(self, &mut section, unit)) {
+                Data::Flowing => match part(29, || parts.staged(self, &mut section, unit)) {
                     LastPlace::Taken => parts.hole_gives_way(now),
                     LastPlace::Free => {}
                 },
@@ -694,16 +694,16 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             }
             // What the unit released, itself among them: a round leaves
             // nothing that was released to the next.
-            part(24, || parts.ready(self, &mut section));
+            part(27, || parts.ready(self, &mut section));
         }
         // Behind what this round was given: a hole whose time is over is filled by the frame that
         // just landed, and an agreement that was idle too long by the one that shows it is not.
         // One service is not the ring: a hole's frame that lies deeper, behind more units than
         // the port staged, comes late, and no busy ring holds a hole open for it.
         if data == Data::Flowing {
-            part(24, || parts.tick(&mut section));
+            part(30, || parts.tick(&mut section));
         }
-        part(24, || parts.ready(self, &mut section));
+        part(27, || parts.ready(self, &mut section));
         let after = section.after;
         // What the ring holds yet is the port's to say: its receive fact stands.
         let ring = match part(6, || section.round.close()) {

@@ -8,7 +8,8 @@ use oer_analysis_journal_run::run::Answered;
 use oer_analysis_riscv_execute::Reg;
 use oer_portable_machine_model::JournalLog;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    BluetoothTxPowerLevel, PhyTxCalibrationParameters, record::PhyRecord, within,
+    BluetoothTxPowerLevel, FilterCode, PhyTxCalibrationParameters, TransmitDcPoints,
+    record::PhyRecord, within,
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::BluetoothTxPowerControlRegister as Register;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -91,7 +92,7 @@ fn models(_case: Cold) -> Devices {
     )
 }
 
-/// The registration's byte of the control: `parameter_f0` as the stand read it
+/// The registration's byte of the control: `auxiliary_32` as the stand read it
 /// on s31-a (HW_S31_CALIBRATION_LEVEL_FIELDS_20261214).
 const REGISTRATION: u8 = 14;
 
@@ -111,10 +112,12 @@ fn run_ours<'c>(
                 counter,
                 hardware,
                 &mut record,
-                PhyTxCalibrationParameters { dco: [0; 4] },
-                REGISTRATION,
+                PhyTxCalibrationParameters {
+                    dco: TransmitDcPoints::UNMEASURED,
+                },
+                FilterCode::new(REGISTRATION),
             ),
-            |level| level.force_paths([0; 4]),
+            |level| level.force_paths(TransmitDcPoints::UNMEASURED),
         )
         .map_err(|fault| format!("{fault:?}, the record's last wait {:?}", record.last()))
     })
@@ -154,7 +157,7 @@ fn found(vendor: &[Step]) -> u8 {
 ///    that selects the first write are dropped.
 /// 2. **the exit writes the registration's byte in place of the read
 ///    ones.** The vendor's last write of each of the four registers puts
-///    back what it read; ours writes `parameter_f0`, the byte the
+///    back what it read; ours writes `auxiliary_32`, the byte the
 ///    registration's analog configuration wrote there: the low bytes
 ///    whole, the high bytes' field (`BLUETOOTH_TX_POWER_HIGH_0`) into the
 ///    byte as the vendor writes it. That byte, `registration`, is the
@@ -163,7 +166,7 @@ fn found(vendor: &[Step]) -> u8 {
 ///
 /// SOURCE: the owner's word, 2026-12-14;
 /// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards the four
-/// registers held `parameter_f0` whenever the level was made.
+/// registers held `auxiliary_32` whenever the level was made.
 fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
     use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::analog_i2c::bbtop::bluetooth_tx_power_high_0::BLUETOOTH_TX_POWER_HIGH_0 as HIGH;
     let first_write = vendor

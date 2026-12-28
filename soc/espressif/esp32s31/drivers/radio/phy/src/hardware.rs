@@ -179,32 +179,22 @@ pub(crate) fn release_phy_power_control_tone(registers: &mut impl SharedPhyAcces
     registers.release_power_control_tone();
 }
 
-/// Publish one bounded TX-IQ gain or phase coefficient.
-pub(crate) fn configure_phy_txiq_coefficient(
+/// Publish a transmit IQ correction: its gain, then its phase.
+pub(crate) fn configure_phy_tx_iq_correction(
     registers: &mut impl SharedPhyAccess,
-    kind: crate::tx::iq::PhyTxIqCoefficientKind,
-    value: i8,
+    correction: crate::calibration::iq::IqCorrection,
 ) {
-    match kind {
-        crate::tx::iq::PhyTxIqCoefficientKind::Gain => registers.set_tx_iq_gain_coefficient(value),
-        crate::tx::iq::PhyTxIqCoefficientKind::Phase => {
-            registers.set_tx_iq_phase_coefficient(value)
-        }
-    }
+    registers.set_tx_iq_gain_coefficient(correction.gain());
+    registers.set_tx_iq_phase_coefficient(correction.phase());
 }
 
-/// Publish one bounded RX-IQ gain or phase coefficient.
-pub(crate) fn configure_phy_rxiq_coefficient(
+/// Publish a receive IQ correction: its gain, then its phase.
+pub(crate) fn configure_phy_rx_iq_correction(
     registers: &mut impl SharedPhyAccess,
-    kind: crate::rx::iq::PhyRxIqCoefficientKind,
-    value: i8,
+    correction: crate::calibration::iq::IqCorrection,
 ) {
-    match kind {
-        crate::rx::iq::PhyRxIqCoefficientKind::Gain => registers.set_rx_iq_gain_coefficient(value),
-        crate::rx::iq::PhyRxIqCoefficientKind::Phase => {
-            registers.set_rx_iq_phase_coefficient(value)
-        }
-    }
+    registers.set_rx_iq_gain_coefficient(correction.gain());
+    registers.set_rx_iq_phase_coefficient(correction.phase());
 }
 
 /// Select the finite correction path at entry to ROM `phy_rfcal_rxiq`.
@@ -336,16 +326,16 @@ fn publish_tx_gains<const N: usize>(
 pub(crate) const fn tx_gain_memory_entry(
     index: u8,
     gain: crate::tx::gain::Gain,
-    seed: [u16; 4],
-    config: u16,
+    seed: crate::tx::dc_offset::TransmitDcPoints,
+    config: crate::calibration::iq::IqCorrection,
 ) -> oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry {
     oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry::transmit(
         index,
         gain.radio,
         gain.baseband.word(),
         gain.digital,
-        seed,
-        config,
+        seed.codes(),
+        config.word(),
     )
 }
 

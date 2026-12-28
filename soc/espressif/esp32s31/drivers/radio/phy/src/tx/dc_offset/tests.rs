@@ -8,10 +8,22 @@ fn gain_table_matches_complete_rom_object() {
 
 #[test]
 fn dco_adjustment_saturates_at_exact_nine_bit_limits() {
-    assert_eq!(adjusted_dco(10, 20, DcoMove::Down), 0);
-    assert_eq!(adjusted_dco(500, 20, DcoMove::Up), 511);
-    assert_eq!(adjusted_dco(256, 124, DcoMove::Down), 132);
-    assert_eq!(adjusted_dco(256, 124, DcoMove::Up), 380);
+    assert_eq!(
+        TransmitDcCode::of(10).moved(20, DcoMove::Down),
+        TransmitDcCode::of(0)
+    );
+    assert_eq!(
+        TransmitDcCode::of(500).moved(20, DcoMove::Up),
+        TransmitDcCode::of(511)
+    );
+    assert_eq!(
+        TransmitDcCode::of(256).moved(124, DcoMove::Down),
+        TransmitDcCode::of(132)
+    );
+    assert_eq!(
+        TransmitDcCode::of(256).moved(124, DcoMove::Up),
+        TransmitDcCode::of(380)
+    );
 }
 
 #[test]
@@ -22,5 +34,5 @@ fn twelve_step_search_averages_only_last_four_adjusted_values() {
         assert_eq!(search.step, expected_step.next().unwrap());
         search.apply_comparators([false, false]);
     }
-    assert_eq!(search.average(), [511, 511]);
+    assert_eq!(search.average(), [511, 511].map(TransmitDcCode::of));
 }

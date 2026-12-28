@@ -4,12 +4,13 @@ mod fault;
 use crate::retained_fault::Claim;
 use crate::{retained_fault, starts::Start};
 pub use fault::FaultReason;
+use oer_portable_values_bounded::Length;
 use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
 use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 const INVALID_HART: u32 = 2;
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::fault_record::{Class, Head};
-use crate::fault_record::{Domain, Record, View};
+use crate::fault_record::{Domain, Record, ReportError, View};
 use crate::{
     adoption::Refused,
     trap::{PreviousException, previous_exception},
@@ -41,16 +42,47 @@ pub struct PanicRecord {
     pub interrupted_pc: Option<u32>,
     pub line: u32,
     pub column: u32,
-    file: [u8; FILE_BYTES],
-    file_length: u8,
+    file: Text<FILE_BYTES>,
     message: Message,
+}
+
+/// A text that a record kept, no longer than there was room: of a path the end, of a message the
+/// start, so either may be cut inside a character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Text<const MOST: usize> {
+    octets: [u8; MOST],
+    length: Length<MOST>,
+}
+
+impl<const MOST: usize> Text<MOST> {
+    /// The first `length` of `octets`; none for a length that no text here has.
+    fn of(octets: [u8; MOST], length: u32) -> Option<Self> {
+        let length = Length::new(usize::try_from(length).ok()?).ok()?;
+        Some(Self { octets, length })
+    }
+
+    /// Its characters, without the part of one at a cut.
+    fn as_str(&self) -> &str {
+        let octets = self.length.prefix(&self.octets);
+        // The rest of a character that the cut of a path halved.
+        let halved = octets.iter().take_while(|octet| **octet & 0xc0 == 0x80);
+        let whole = octets.get(halved.count()..).unwrap_or(&[]);
+        match core::str::from_utf8(whole) {
+            Ok(text) => text,
+            // The first part of one that the cut of a message halved.
+            Err(cut) => whole
+                .get(..cut.valid_up_to())
+                .and_then(|kept| core::str::from_utf8(kept).ok())
+                .unwrap_or(""),
+        }
+    }
 }
 
 /// A panic's message as recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Message {
     /// The start of a static message.
-    Static([u8; MESSAGE_BYTES], u8),
+    Static(Text<MESSAGE_BYTES>),
     /// A message with arguments, which the entry does not format.
     Formatted,
 }
@@ -58,42 +90,16 @@ enum Message {
 impl PanicRecord {
     /// The end of the location's file path, as recorded.
     pub fn file(&self) -> &str {
-        let bytes = self
-            .file
-            .get(..usize::from(self.file_length))
-            .unwrap_or_default();
-        // The kept suffix may start inside a UTF-8 sequence; skip to the
-        // first boundary.
-        let start = (0..bytes.len())
-            .find(|&i| {
-                bytes
-                    .get(i..)
-                    .is_some_and(|tail| core::str::from_utf8(tail).is_ok())
-            })
-            .unwrap_or(bytes.len());
-        bytes
-            .get(start..)
-            .and_then(|tail| core::str::from_utf8(tail).ok())
-            .unwrap_or("")
+        self.file.as_str()
     }
 
     /// The start of the panic's message when it was a static string; `None`
     /// for a formatted one.
     pub fn message(&self) -> Option<&str> {
-        let Message::Static(bytes, length) = &self.message else {
-            return None;
-        };
-        let bytes = bytes.get(..usize::from(*length)).unwrap_or_default();
-        // The kept prefix may end inside a UTF-8 sequence; drop that part.
-        let kept = (0..=bytes.len())
-            .rev()
-            .find_map(|i| {
-                bytes
-                    .get(..i)
-                    .and_then(|head| core::str::from_utf8(head).ok())
-            })
-            .unwrap_or("");
-        Some(kept)
+        match &self.message {
+            Message::Static(text) => Some(text.as_str()),
+            Message::Formatted => None,
+        }
     }
 }
 
@@ -174,10 +180,7 @@ pub(crate) fn previous_fault(view: &View<'_>) -> Option<PreviousFault> {
 }
 
 fn decode_panic(start: Option<Start>, p: Payload) -> Option<PanicRecord> {
-    if p.in_interrupt > 1
-        || p.file_length > FILE_BYTES as u32
-        || p.message_length > MESSAGE_BYTES as u32 + 1
-    {
+    if p.in_interrupt > 1 {
         return None;
     }
     Some(PanicRecord {
@@ -187,39 +190,69 @@ fn decode_panic(start: Option<Start>, p: Payload) -> Option<PanicRecord> {
         interrupted_pc: (p.in_interrupt != 0).then_some(p.interrupted),
         line: p.line,
         column: p.column,
-        file: p.file,
-        file_length: p.file_length as u8,
-        message: match p.message_length {
-            0 => Message::Formatted,
-            n => Message::Static(p.message, n.wrapping_sub(1) as u8),
+        file: Text::of(p.file, p.file_length)?,
+        // Zero for a message with values, else one more than its length.
+        message: match p.message_length.checked_sub(1) {
+            None => Message::Formatted,
+            Some(length) => Message::Static(Text::of(p.message, length)?),
         },
     })
 }
 
-/// Called only after successful output of this exact snapshot.
-pub fn clear_previous(record: &PanicRecord) {
-    if let Some(mut slot) = retained_fault::peek(&SLOT) {
-        let _reported = slot.report(|view| {
-            (previous_panic(&view).as_ref() == Some(record))
-                .then_some(())
-                .ok_or(())
-        });
-    }
+/// Why a record stays in its slot, for the next start to say.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kept {
+    /// A fatal path of this start has the slot.
+    Taken,
+    /// What lies there is not what was said: another end, or octets that are no record.
+    Other,
+    /// The console did not take each line of it whole.
+    Refused,
 }
 
+/// Clear what lies in `slot` once `emit` said it.
+fn clear(slot: &mut Record, emit: impl FnOnce(View<'_>) -> Result<(), Kept>) -> Result<(), Kept> {
+    slot.report(emit).map_err(|error| match error {
+        ReportError::Record(_) => Kept::Other,
+        ReportError::Output(kept) => kept,
+    })
+}
+
+/// Called only after successful output of this exact snapshot.
+///
+/// # Errors
+///
+/// The record stays, for the reason that [`Kept`] names.
+pub fn clear_previous(record: &PanicRecord) -> Result<(), Kept> {
+    let mut slot = retained_fault::peek(&SLOT).ok_or(Kept::Taken)?;
+    clear(&mut slot, |view| {
+        (previous_panic(&view).as_ref() == Some(record))
+            .then_some(())
+            .ok_or(Kept::Other)
+    })
+}
+
+/// Say the end that the slot holds, but a panic, and clear it.
+///
+/// # Errors
+///
+/// The record stays, for the reason that [`Kept`] names. A slot without a record is no error.
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn report_previous_fault<E: EarlyLog>(
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
-) {
-    if let Some(mut slot) = retained_fault::peek(&SLOT) {
-        report_fault_early(&mut slot, early, beside);
-    }
+) -> Result<(), Kept> {
+    let mut slot = retained_fault::peek(&SLOT).ok_or(Kept::Taken)?;
+    report_fault_early(&mut slot, early, beside)
 }
 
 /// `line`, as a step of a report, which a line that did not go out whole ends.
-const fn whole(line: Written) -> Result<(), ()> {
-    if line.is_whole() { Ok(()) } else { Err(()) }
+const fn whole(line: Written) -> Result<(), Kept> {
+    if line.is_whole() {
+        Ok(())
+    } else {
+        Err(Kept::Refused)
+    }
 }
 
 /// Print the record that lies in `slot` by `early`, with what the chip read after
@@ -229,8 +262,11 @@ fn report_fault_early<E: EarlyLog>(
     slot: &mut Record,
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
-) {
-    let _reported = slot.report(|view| report_end(view, early, beside));
+) -> Result<(), Kept> {
+    if slot.is_empty() {
+        return Ok(());
+    }
+    clear(slot, |view| report_end(view, early, beside))
 }
 
 /// Say what a record holds, with the start it ended: one that is not the last is of an older
@@ -240,15 +276,15 @@ fn report_end<E: EarlyLog>(
     view: View<'_>,
     early: &mut E,
     beside: impl FnOnce(&mut E, &PreviousException, &[u8]) -> Result<(), Refused>,
-) -> Result<(), ()> {
+) -> Result<(), Kept> {
     let is = |domain: Domain| view.domain == domain as u32;
     if is(Domain::CpuException) {
         if let (Some(exception), Some(read)) = (previous_exception(&view), view.supplement) {
-            beside(early, &exception, read).map_err(|Refused| ())?;
+            beside(early, &exception, read).map_err(|Refused| Kept::Refused)?;
         }
         return crate::trap::report_exception(view, early);
     }
-    whole(early.line(&ended(&view).ok_or(())?))
+    whole(early.line(&ended(&view).ok_or(Kept::Other)?))
 }
 
 /// The line of a record that is no exception's; none for one of another shape.
@@ -495,11 +531,38 @@ pub(crate) mod tests {
     fn a_named_fault_survives_a_refused_report_and_clears_after_a_whole_one() {
         let mut slot = committed(FaultReason::SecondaryEarlyFault, [2, 3, 0, 1]);
         let none = |_: &mut Lines<'_>, _: &PreviousException, _: &[u8]| panic!("no exception");
-        report_fault_early(&mut slot, &mut Lines(&|| false), none);
+        assert_eq!(
+            report_fault_early(&mut slot, &mut Lines(&|| false), none),
+            Err(Kept::Refused)
+        );
         let view = slot.peek().expect("a refused report keeps the record");
         assert_eq!(view.reason, FaultReason::SecondaryEarlyFault as u32);
-        report_fault_early(&mut slot, &mut Lines(&|| true), none);
+        assert_eq!(
+            report_fault_early(&mut slot, &mut Lines(&|| true), none),
+            Ok(())
+        );
         assert!(slot.peek().is_err(), "a whole report clears it");
+        assert_eq!(
+            report_fault_early(&mut slot, &mut Lines(&|| false), none),
+            Ok(()),
+            "nothing lies there"
+        );
+    }
+
+    /// A panic is said by who reads it, and octets that are no record are said by nobody: both stay.
+    #[test]
+    fn what_is_not_said_here_stays_and_is_told_so() {
+        let none = |_: &mut Lines<'_>, _: &PreviousException, _: &[u8]| panic!("no exception");
+        let details = PanicDetails {
+            file: "src/main.rs",
+            line: 1,
+            column: 1,
+            message: None,
+        };
+        let mut slot = record(0, 3, &details);
+        let report = |slot: &mut Record| report_fault_early(slot, &mut Lines(&|| true), none);
+        assert_eq!(report(&mut slot), Err(Kept::Other));
+        assert!(previous_panic(&slot.peek().unwrap()).is_some());
     }
 
     /// Whichever line the console refuses, of the record or of what was read after it, both stay
@@ -523,15 +586,17 @@ pub(crate) mod tests {
                 at.set(at.get() + 1);
                 at.get() != refused
             };
-            report_fault_early(&mut slot, &mut Lines(&line), |early, exception, read| {
-                assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
-                assert_eq!(read, READ);
-                (0..OF_CHIP)
-                    .all(|_| early.line(&early_line!(Info, "")).is_whole())
-                    .then_some(())
-                    .ok_or(Refused)
-            });
+            let told =
+                report_fault_early(&mut slot, &mut Lines(&line), |early, exception, read| {
+                    assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
+                    assert_eq!(read, READ);
+                    (0..OF_CHIP)
+                        .all(|_| early.line(&early_line!(Info, "")).is_whole())
+                        .then_some(())
+                        .ok_or(Refused)
+                });
             let kept = slot.peek().ok().map(|view| view.supplement == Some(&READ));
+            assert_eq!(told.is_err(), kept.is_some());
             (at.get(), kept)
         };
         let mut refused = 1;
@@ -621,6 +686,32 @@ pub(crate) mod tests {
         let decoded = previous_panic(&record.peek().unwrap()).unwrap();
         assert!(decoded.file().ends_with("/lib.rs"));
         assert_eq!(decoded.message(), message.get(..MESSAGE_BYTES - 1));
+    }
+
+    /// The path keeps its end, and a character that the cut halved is not of it.
+    #[test]
+    fn a_path_cut_inside_a_character_begins_behind_it() {
+        let file = "é".repeat(FILE_BYTES);
+        let cut = file.clone() + "a";
+        for (file, kept) in [(&file, FILE_BYTES / 2), (&cut, FILE_BYTES / 2 - 1)] {
+            let details = PanicDetails {
+                file,
+                line: 0,
+                column: 0,
+                message: None,
+            };
+            let decoded = previous_panic(&panicked(None, &details).peek().unwrap()).unwrap();
+            assert_eq!(decoded.file().matches('é').count(), kept);
+            assert!(file.ends_with(decoded.file()));
+        }
+    }
+
+    /// Lengths past their room are no panic's.
+    #[test]
+    fn a_text_longer_than_its_room_is_no_record() {
+        assert!(Text::<4>::of([b'a'; 4], 4).is_some());
+        assert_eq!(Text::<4>::of([b'a'; 4], 5), None);
+        assert_eq!(Text::<4>::of([0xff; 4], 4).unwrap().as_str(), "");
     }
     #[test]
     fn every_numeric_fault_preserves_exact_words() {

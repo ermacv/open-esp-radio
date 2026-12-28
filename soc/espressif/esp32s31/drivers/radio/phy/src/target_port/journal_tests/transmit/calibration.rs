@@ -108,7 +108,7 @@ mod power_attenuation {
                 initial_attenuation.cast_signed(),
             ),
             target_power: crate::calibration::estimator::QuarterDb::new(0),
-            reference_codes: LOW_REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
         }
     }
 
@@ -377,7 +377,9 @@ mod tx_cap {
             assert_eq!(
                 search(|| sampled(Conversion::After(0), samples, IDLE), best),
                 (
-                    Ok(PhyTxCapSearchOutcome { capacitance: best }),
+                    Ok(PhyTxCapSearchOutcome {
+                        capacitance: crate::tx::calibration::TxCapacitance::of(best[0], best[1])
+                    }),
                     PhyRecord::CLEAN
                 ),
                 "{peaks:?}"
@@ -421,7 +423,7 @@ mod tx_cap {
     fn parameters() -> PhyTxCapParameters {
         PhyTxCapParameters {
             environment: ENVIRONMENT,
-            reference_codes: LOW_REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
         }
     }
 
@@ -466,7 +468,7 @@ mod tx_cap {
                             initial_attenuation:
                                 crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
                             target_power: crate::calibration::estimator::QuarterDb::new(0x28),
-                            reference_codes: LOW_REFERENCE_CODES,
+                            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
                         },
                         &mut record,
                         WaitSite::TxCap,
@@ -523,7 +525,7 @@ mod tx_cap {
             capacitance_over(at_power(0x28)),
             (
                 Ok(PhyTxCapOutcome {
-                    capacitance: [7, 13, 7, 13, 7, 13],
+                    capacitance: crate::tx::calibration::TxCapacitances::of([7, 13, 7, 13, 7, 13]),
                     attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
                 }),
                 PhyRecord::CLEAN

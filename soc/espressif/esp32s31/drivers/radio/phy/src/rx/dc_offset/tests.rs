@@ -3,11 +3,20 @@ use crate::calibration::estimator::PhyDcIqEstimateOutcome;
 
 #[test]
 fn compensation_matches_reachable_rom_branches() {
-    assert_eq!(rx_dco_compensation_step(16, 16, 0, 0), 16);
-    assert_eq!(rx_dco_compensation_step(16, 16, 2, 4), 2);
-    assert_eq!(rx_dco_compensation_step(16, -16, 0, 0), 8);
-    assert_eq!(rx_dco_compensation_step(0, 0, 6, 0), -1);
-    assert_eq!(rx_dco_compensation_step(1, 1, 6, 4), 1);
+    let step = |measurement, previous, population, upper| {
+        rx_dco_compensation_step(
+            DcOffset::new(measurement),
+            DcOffset::new(previous),
+            population,
+            upper,
+        )
+        .get()
+    };
+    assert_eq!(step(16, 16, 0, 0), 16);
+    assert_eq!(step(16, 16, 2, 4), 2);
+    assert_eq!(step(16, -16, 0, 0), 8);
+    assert_eq!(step(0, 0, 6, 0), -1);
+    assert_eq!(step(1, 1, 6, 4), 1);
 }
 
 const MINIMUM_REQUEST: PhyRxDcMinimumRequest = PhyRxDcMinimumRequest {
@@ -15,8 +24,8 @@ const MINIMUM_REQUEST: PhyRxDcMinimumRequest = PhyRxDcMinimumRequest {
     mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
     rx_saturation: crate::rx::saturation::RxSaturation::Clear,
     previous: PhyRxDcLeast {
-        i: 0,
-        q: 0,
+        i: DcOffset::new(0),
+        q: DcOffset::new(0),
         power: LeastPower::Of(WholeDb::new(0)),
     },
 };
@@ -32,8 +41,8 @@ fn minimum_outcome(
             mode: MINIMUM_REQUEST.mode,
         },
         estimate: PhyDcIqEstimate {
-            i: i32::from(attempt),
-            q: -i32::from(attempt),
+            i: DcOffset::new(i32::from(attempt)),
+            q: DcOffset::new(-i32::from(attempt)),
             power: WholeDb::new(power),
         },
         readiness_activity_edges,
@@ -70,8 +79,8 @@ fn minimum_accepts_a_first_low_power_or_a_third_mid_power_estimate() {
 #[test]
 fn rejected_searches_preserve_the_previous_slot_and_exhaust_after_eight() {
     let previous = PhyRxDcLeast {
-        i: 17,
-        q: -9,
+        i: DcOffset::new(17),
+        q: DcOffset::new(-9),
         power: LeastPower::Of(WholeDb::new(3)),
     };
     let request = PhyRxDcMinimumRequest {
@@ -92,8 +101,8 @@ fn rejected_searches_preserve_the_previous_slot_and_exhaust_after_eight() {
             assert_eq!(
                 outcome.estimate,
                 PhyRxDcLeast {
-                    i: 17,
-                    q: -9,
+                    i: DcOffset::new(17),
+                    q: DcOffset::new(-9),
                     power: LeastPower::NoneQuiet
                 }
             );
@@ -116,8 +125,8 @@ fn a_clean_attempt_after_activity_is_admitted_and_saturation_can_admit_activity(
     assert_eq!(
         outcome.estimate,
         PhyRxDcLeast {
-            i: 1,
-            q: -1,
+            i: DcOffset::new(1),
+            q: DcOffset::new(-1),
             power: LeastPower::Of(WholeDb::new(35))
         }
     );
@@ -131,4 +140,28 @@ fn a_clean_attempt_after_activity_is_admitted_and_saturation_can_admit_activity(
         policy.accept(request, minimum_outcome(0, 20, 1)),
         PhyRxDcMinimumDecision::Complete(_)
     ));
+}
+
+/// The search's code is the vendor's halfword: a step takes it out of the field, and the command it
+/// makes has the bits above the value on the path. The gain's calibration holds its code to the
+/// field by the same step.
+#[test]
+fn a_searched_code_leaves_the_field_and_a_calibrated_one_stops_at_its_edge() {
+    let first = SearchedReceiveDcPair::UNSET.i;
+    for (step, halfword, held) in [
+        (255, 1, 1),
+        (257, 0xffff, 0),
+        (-255, 0x1ff, 0x1ff),
+        (-256, 0x200, 0x1ff),
+        (8_386, (0x100_i32 - 8_386) as u16, 0),
+        (-8_386, 0x100 + 8_386, 0x1ff),
+    ] {
+        let step = CodeStep::new(step);
+        assert_eq!(
+            first.less(step).force(Selector::DcoA),
+            ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), halfword),
+            "{step:?}"
+        );
+        assert_eq!(ReceiveDcPair::MIDDLE.i.less(step).get(), held, "{step:?}");
+    }
 }

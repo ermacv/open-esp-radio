@@ -730,7 +730,7 @@ impl Beacons {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Received {
     /// A measure: of each step of a pass the thousands of cycles and of instructions, and its runs.
-    pub steps: [[u32; 3]; 24],
+    pub steps: [[u32; 3]; 32],
     /// Of each peer, by its number.
     pub from: [FromPeer; PEERS],
     /// To the group, of the station's access point.

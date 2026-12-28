@@ -14,29 +14,71 @@
 //! deadline. The ROM spin loop and synchronous microsecond delays are not
 //! copied.
 
+use crate::tx::sar::SarCode;
+
 // Complete rev0 ROM `phy_pwdet_ref_code+0x24` and `+0x50` load `a0 = 4`
 // before calling the runtime-table `phy_get_tone_sar_dout_` leaf. That leaf
 // repeats `phy_pwdet_tone_start`/`phy_read_sar_dout` exactly `a0` times and
 // returns the unsigned average.
 pub const PHY_PWDET_SAMPLES_PER_REFERENCE: u8 = 4;
 
-/// Reproduce `phy_get_sar_sig_ref` using explicit Rust-owned reference codes.
-pub const fn sar_signal_reference(sample: u16, reference_codes: [i16; 2]) -> [i16; 2] {
-    let sample = sample.wrapping_add(25);
-    let reference_0 = reference_codes[0].cast_unsigned();
-    let reference_1 = reference_codes[1].cast_unsigned();
-    [
-        if sample >= reference_0 {
-            sample.wrapping_sub(reference_0).cast_signed()
-        } else {
-            0
-        },
-        if reference_1 >= reference_0 {
-            reference_1.wrapping_sub(reference_0).cast_signed()
-        } else {
-            0
-        },
-    ]
+/// The converter's readings of the detector's two references, against which every power is
+/// measured: `offset` is what it reads of nothing, `reference` of the reference itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReferenceCodes {
+    offset: SarCode,
+    reference: SarCode,
+}
+
+/// A sample and the reference, each above the offset and not below zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct SignalReference {
+    pub(crate) signal: i16,
+    pub(crate) reference: i16,
+}
+
+impl ReferenceCodes {
+    /// Before a calibration: both zero, as the vendor's initial data.
+    pub(crate) const UNMEASURED: Self = Self::of([SarCode::new(0); 2]);
+
+    /// Of the readings in the order that they are taken in.
+    pub(crate) const fn of([offset, reference]: [SarCode; 2]) -> Self {
+        Self { offset, reference }
+    }
+
+    /// Of two halfwords, the offset's then the reference's.
+    #[cfg(test)]
+    pub(crate) const fn halfwords([offset, reference]: [i16; 2]) -> Self {
+        Self::of([
+            SarCode::new(offset.cast_unsigned()),
+            SarCode::new(reference.cast_unsigned()),
+        ])
+    }
+
+    /// The offset's, then the reference's, as the halfwords that the vendor keeps signed.
+    pub const fn signed(self) -> [i16; 2] {
+        [
+            self.offset.get().cast_signed(),
+            self.reference.get().cast_signed(),
+        ]
+    }
+
+    /// `phy_get_sar_sig_ref`: `sample` and the reference against the offset.
+    pub(crate) const fn signal_reference(self, sample: SarCode) -> SignalReference {
+        SignalReference {
+            signal: above(sample.get().wrapping_add(25), self.offset),
+            reference: above(self.reference.get(), self.offset),
+        }
+    }
+}
+
+/// How far `code` lies above `offset`, zero where it does not.
+const fn above(code: u16, offset: SarCode) -> i16 {
+    if code >= offset.get() {
+        code.wrapping_sub(offset.get()).cast_signed()
+    } else {
+        0
+    }
 }
 
 /// The SAR's reference control before each reference measurement and
@@ -75,7 +117,7 @@ pub(crate) fn pwdet<
     environment: crate::tx::calibration::PhyTxCalibrationParameters,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
-) -> Result<[i16; 2], crate::fault::PhyFault> {
+) -> Result<ReferenceCodes, crate::fault::PhyFault> {
     use crate::tx::calibration::{CalibrationPath, PbusDebug};
     crate::scope::within(
         PbusDebug::<K, _>::new(counter, registers, record, environment, site),
@@ -94,8 +136,8 @@ pub(crate) fn pwdet<
                         crate::tx::calibration::ToneAttenuation::from_quarters(0x50),
                     );
                     let [first, second, last] = REFERENCE_CONTROLS;
-                    let mut reference_codes = [0_i16; 2];
-                    for (code, control) in reference_codes.iter_mut().zip([first, second]) {
+                    let mut codes = [SarCode::new(0); 2];
+                    for (code, control) in codes.iter_mut().zip([first, second]) {
                         write_reference(registers, control);
                         // Complete rev0 ROM `phy_pwdet_ref_code+0x26` and
                         // `+0x52` store the raw `phy_get_tone_sar_dout_(4)`
@@ -108,11 +150,10 @@ pub(crate) fn pwdet<
                             crate::tx::calibration::TONE_ARM,
                             record,
                             site,
-                        )?
-                        .cast_signed();
+                        )?;
                     }
                     write_reference(registers, last);
-                    Ok(reference_codes)
+                    Ok(ReferenceCodes::of(codes))
                 },
             )
         },

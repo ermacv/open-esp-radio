@@ -14,7 +14,11 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::{
 fn sample_of_level(level: i16, codes: [i16; 2]) -> u16 {
     (0..0x2000)
         .find(|&sample| {
-            let db = crate::tx::calibration::phy_tx_power_db(sample, codes).get();
+            let db = crate::tx::calibration::phy_tx_power_db(
+                crate::tx::sar::SarCode::new(sample),
+                crate::ReferenceCodes::halfwords(codes),
+            )
+            .get();
             (db.wrapping_mul(2).wrapping_add(4) >> 3).max(0) == level
         })
         .expect("a sample of that level")
@@ -36,7 +40,7 @@ mod power_control_point {
             initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
                 base + serial,
             ),
-            reference_codes: LOW_REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(LOW_REFERENCE_CODES),
         }
     }
 
@@ -234,7 +238,8 @@ mod tx_power {
     use super::*;
     use crate::tx::power::{PhyTxPowerMode, PhyTxPowerOutcome, PhyTxPowerParameters};
 
-    const CAPACITANCE: [u8; 6] = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15];
+    const CAPACITANCE: crate::tx::calibration::TxCapacitances =
+        crate::tx::calibration::TxCapacitances::of([0, 1, 2, 3, 4, 5]);
     const BLUETOOTH: PhyTxPowerMode = PhyTxPowerMode::Bluetooth;
 
     fn parameters() -> PhyTxPowerParameters {
@@ -242,7 +247,7 @@ mod tx_power {
             environment: ENVIRONMENT,
             capacitance: CAPACITANCE,
             initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(40),
-            reference_codes: REFERENCE_CODES,
+            reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
         }
     }
 
@@ -286,14 +291,14 @@ mod tx_power {
             let selector = match mode {
                 PhyTxPowerMode::Wifi => 0x80,
                 PhyTxPowerMode::Bluetooth => {
-                    if !vendor_byte(counter, hardware, 0xd2) {
+                    if !vendor_byte(counter, hardware, 0xc2) {
                         return;
                     }
                     // `phy_param[3]`.
                     0x20
                 }
             };
-            for ((code, byte), attenuation) in [(1, 0xd0), (6, 0xd2), (11, 0xd4)]
+            for ((code, byte), attenuation) in [(1, 0xc0), (6, 0xc2), (11, 0xc4)]
                 .into_iter()
                 .zip(attenuations)
             {
@@ -442,7 +447,7 @@ mod tx_power {
         assert_eq!(
             result,
             Ok(PhyTxPowerOutcome {
-                reference_codes: REFERENCE_CODES,
+                reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
                 power_curve: crate::GainCurve::of([12, 14, 14]),
                 point_corrections: crate::CurveCorrections::of([-12, -12, -10]),
                 power_adjustment: crate::GainAdjustment::new(32),
@@ -464,7 +469,7 @@ mod tx_power {
         assert_eq!(
             result,
             Ok(PhyTxPowerOutcome {
-                reference_codes: REFERENCE_CODES,
+                reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
                 power_curve: crate::GainCurve::of([10, 12, 12]),
                 point_corrections: crate::CurveCorrections::of([32, 32, 34]),
                 power_adjustment: crate::GainAdjustment::new(78),
@@ -513,7 +518,7 @@ mod tx_power {
                     crate::tx::power::bluetooth_tx_cap(counter, hardware, CAPACITANCE, record)
                 },
                 |counter, hardware| {
-                    let _ended = vendor_byte(counter, hardware, 0xd2);
+                    let _ended = vendor_byte(counter, hardware, 0xc2);
                 },
             )
         };

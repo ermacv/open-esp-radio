@@ -217,14 +217,14 @@ fn results(
     state: &PhyState,
 ) -> (
     [crate::tracking::Temperature; 3],
-    crate::analog::dcode::PhyDcodeOutcome,
-    [[u16; 4]; 3],
+    crate::analog::dcode::Dcodes,
+    [crate::TransmitDcPoints; 3],
     crate::rx::gain_calibration::PhyRxGainTables,
 ) {
     (
         state.calibration_references(),
-        *state.tx_results().dcode(),
-        state.tx_dc_pwdet_parameters().dco,
+        state.tx_results().dcode(),
+        state.tx_results().dc().power_detector_rows(),
         state.rx_gain_tables(),
     )
 }
@@ -296,11 +296,8 @@ fn transmit_due(state: &mut PhyState) {
 /// zero, its D-codes and its TX DC rows other than any the models
 /// give, so that each write of the pass shows.
 fn fresh(state: &mut PhyState) {
-    state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes: [0x5a; 8] });
-    state.apply_tx_dc_pwdet_outcome(crate::tx::dc_power_detector::PhyTxDcPwdetOutcome {
-        dco: [[0x1a5; 4]; 3],
-        total_measurements: 0,
-    });
+    state.set_dcodes(crate::analog::dcode::ChannelDcodes::of([0x5a; 8]));
+    state.set_power_detector_rows([crate::TransmitDcPoints::of([0x1a5; 4]); 3]);
 }
 
 /// The program's pass with `threshold` over a state `prepare` set.
@@ -374,7 +371,7 @@ fn common_forced<A: Answers>(
         state.record_mut(),
         WaitSite::TrackingDcode,
     )?;
-    state.apply_dcode_outcome(codes);
+    state.set_dcodes(codes);
     frequency::disable_wifi(hardware);
     let inner = common_inner(timer, hardware, state);
     frequency::enable_mac_baseband(hardware);
@@ -1044,16 +1041,9 @@ fn vendor_pass(
         decided.calibration(),
     )
     .map_err(|_| Child::Calibration)?;
-    let updated = |changed: bool| {
-        if changed {
-            crate::tracking::parameters::Updated::Updated
-        } else {
-            crate::tracking::parameters::Updated::Unchanged
-        }
-    };
     Ok(crate::tracking::parameters::PhyParamTrackingOutcome {
-        rfpll_corrected: updated(rfpll_corrected),
-        wifi_i2c_changed: updated(wifi_i2c_changed),
+        rfpll_corrected,
+        wifi_i2c_changed,
         tx_power: crate::tracking::parameters::TxPowerProgress { wifi },
         calibration,
     })
@@ -1271,7 +1261,10 @@ fn a_decision_that_names_no_branch_writes_nothing() {
         outcome.rfpll_corrected,
         crate::tracking::parameters::Updated::Unchanged
     );
-    assert!(!outcome.tx_power.wifi);
+    assert_eq!(
+        outcome.tx_power.wifi,
+        crate::tracking::parameters::Updated::Unchanged
+    );
     assert_eq!(outcome.calibration, CalibrationProgress::default());
     assert!(ran.edges.is_empty());
 }
@@ -1347,7 +1340,10 @@ fn a_disabled_child_does_not_run() {
         crate::tracking::parameters::Updated::Unchanged
     );
     assert_eq!(outcome.calibration, CalibrationProgress::default());
-    assert!(outcome.tx_power.wifi);
+    assert_eq!(
+        outcome.tx_power.wifi,
+        crate::tracking::parameters::Updated::Updated
+    );
     let [(true, _), (false, _)] = ran.edges[..] else {
         panic!("the TX power's one grant, released: {:?}", ran.edges)
     };
@@ -1401,8 +1397,8 @@ fn vendor_tx_power<A: Answers>(
                 gain.radio,
                 gain.baseband.word(),
                 gain.digital,
-                seed,
-                config,
+                seed.codes(),
+                config.word(),
             ),
         );
     }
@@ -1452,7 +1448,7 @@ fn the_tx_power_publishes_wifi_gain_in_the_vendor_order() {
     let (Some(ours), Some(vendor)) = (ours, vendor) else {
         panic!("both ran")
     };
-    assert!(ours.answer);
+    assert_eq!(ours.answer, crate::tracking::parameters::Updated::Updated);
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(ours.edges.len(), 2);
     let gain_base = vendor.answer;
@@ -1498,7 +1494,14 @@ fn an_unchanged_gain_base_touches_no_hardware() {
             (first, second, grant.log.accesses().len() - accesses)
         },
     );
-    assert_eq!(ran.answer, (true, false, 0));
+    assert_eq!(
+        ran.answer,
+        (
+            crate::tracking::parameters::Updated::Updated,
+            crate::tracking::parameters::Updated::Unchanged,
+            0
+        )
+    );
     assert_eq!(ran.edges.len(), 2, "the first pass's grant alone");
 }
 
@@ -1631,7 +1634,7 @@ fn the_rfpll_corrects_in_the_vendor_order() {
         panic!("both ran")
     };
     let ((answer, ended), (delta, vendor_ended)) = (ours.answer, vendor.answer);
-    assert_eq!(answer, Ok(true));
+    assert_eq!(answer, Ok(crate::tracking::parameters::Updated::Updated));
     // The settles too: the journal holds no time, the run's end does.
     assert_eq!(ended, vendor_ended);
     assert_eq!(ours.edges, vendor.edges);
@@ -1669,7 +1672,10 @@ fn an_rfpll_not_due_touches_no_hardware() {
             (answer, grant.log.accesses().len() - accesses)
         },
     );
-    assert_eq!(ran.answer, (Ok(false), 0));
+    assert_eq!(
+        ran.answer,
+        (Ok(crate::tracking::parameters::Updated::Unchanged), 0)
+    );
     assert_eq!(ran.edges, []);
     assert_eq!(
         ran.state
@@ -1794,7 +1800,10 @@ fn a_zero_delta_writes_nothing_into_the_frequency_memory() {
         panic!("both ran")
     };
     assert_eq!(vendor.answer, Ok(0), "the search selected the code it read");
-    assert_eq!(ours.answer, Ok(true));
+    assert_eq!(
+        ours.answer,
+        Ok(crate::tracking::parameters::Updated::Updated)
+    );
     assert_eq!(ours.edges, vendor.edges);
     assert_eq!(
         ours.state
@@ -1862,7 +1871,11 @@ fn every_child(outcome: crate::tracking::parameters::PhyParamTrackingOutcome) {
         crate::tracking::parameters::Updated::Updated,
         "{outcome:?}"
     );
-    assert!(outcome.tx_power.wifi, "{outcome:?}");
+    assert_eq!(
+        outcome.tx_power.wifi,
+        crate::tracking::parameters::Updated::Updated,
+        "{outcome:?}"
+    );
 }
 
 /// A pass at [`warm`]'s 60 degrees runs the calibration branches that are due and no other,

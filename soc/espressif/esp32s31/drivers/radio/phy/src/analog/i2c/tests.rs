@@ -9,7 +9,7 @@ fn the_rc_calibration_derives_its_five_codes_from_the_vendor_s_formula() {
         (u8::MAX, [35, 13, 15, 12, 18]),
     ] {
         let rc = crate::analog::i2c::RcCalibration::of(result);
-        assert_eq!(rc.result(), result);
+        assert_eq!(rc.result().get(), result);
         assert_eq!(rc.filter_dcap().codes(), codes, "{result}");
     }
 }

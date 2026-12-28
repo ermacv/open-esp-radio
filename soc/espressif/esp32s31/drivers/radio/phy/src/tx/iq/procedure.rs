@@ -20,19 +20,20 @@ use oer_soc_espressif_esp32s31_hal::{
 
 use super::{
     MismatchRatio, PhyTxIqCalibrationOutcome, PhyTxIqCalibrationRequest, PhyTxIqCalibrationVariant,
-    PhyTxIqCoefficientKind, PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome,
-    PhyTxIqInitParameters, PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
-    loopback_gain_transaction, txiq_coefficient,
+    PhyTxIqCoverOutcome, PhyTxIqCoverRequest, PhyTxIqInitOutcome, PhyTxIqInitParameters,
+    PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
+    loopback_gain_transaction,
 };
+use crate::analog::dcode::{DcodePair, ExternalDcodes};
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
-    calibration::estimator::QuarterDb,
+    calibration::{estimator::QuarterDb, iq::IqCorrection},
     fault::PhyFault,
     record::{PhyRecord, WaitSite},
     scope::{Level, within},
     tx::{
         calibration::{PhyPowerAttenuationRequest, ToneAttenuation},
-        power_detector::sar_signal_reference,
+        power_detector::{ReferenceCodes, SignalReference},
         sar::{ReadyPoll, ToneArm},
     },
     wait::WaitTally,
@@ -105,7 +106,7 @@ const INTERNAL_DCODE_1: RoutedField =
 pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    reference_codes: [i16; 2],
+    reference_codes: ReferenceCodes,
     arm: ToneArm,
     record: &mut PhyRecord,
     site: WaitSite,
@@ -121,7 +122,7 @@ pub(crate) fn tx_iq_linear_power<K: SettleCounter + WaitTally + ?Sized>(
             record,
             site,
         )?;
-        let [signal, reference] = sar_signal_reference(sample, reference_codes);
+        let SignalReference { signal, reference } = reference_codes.signal_reference(sample);
         // SOURCE: libphy `phy_txtone_linear_pwr`, a zero reference read as
         // one. `None` is that zero reference: the quotient by one is the
         // dividend. The signal `<< 10` lies within 26 bits, so no quotient
@@ -247,18 +248,9 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     let mut gain_sum = 0_i8;
     let mut phase_sum = 0_i8;
     for iteration in 0..TXIQ_COVER_ITERATIONS {
-        gain = txiq_coefficient(i16::from(gain), PhyTxIqCoefficientKind::Gain);
-        crate::hardware::configure_phy_txiq_coefficient(
-            registers,
-            PhyTxIqCoefficientKind::Gain,
-            gain,
-        );
-        phase = txiq_coefficient(i16::from(phase), PhyTxIqCoefficientKind::Phase);
-        crate::hardware::configure_phy_txiq_coefficient(
-            registers,
-            PhyTxIqCoefficientKind::Phase,
-            phase,
-        );
+        let correction = IqCorrection::new(gain, phase);
+        crate::hardware::configure_phy_tx_iq_correction(registers, correction);
+        (gain, phase) = (correction.gain(), correction.phase());
         let inverted = tx_iq_mis_power::<K>(
             counter,
             registers,
@@ -286,23 +278,14 @@ pub(crate) fn tx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
             phase_sum = phase_sum.wrapping_add(phase_correction);
         }
     }
-    gain = txiq_coefficient(
-        i16::from(gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2)),
-        PhyTxIqCoefficientKind::Gain,
+    // The ROM's byte arithmetic of the averages.
+    let correction = IqCorrection::new(
+        gain.wrapping_sub(gain_sum.wrapping_add(2) >> 2),
+        phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2),
     );
-    phase = txiq_coefficient(
-        i16::from(phase.wrapping_sub(phase_sum.wrapping_add(2) >> 2)),
-        PhyTxIqCoefficientKind::Phase,
-    );
-    crate::hardware::configure_phy_txiq_coefficient(registers, PhyTxIqCoefficientKind::Gain, gain);
-    crate::hardware::configure_phy_txiq_coefficient(
-        registers,
-        PhyTxIqCoefficientKind::Phase,
-        phase,
-    );
+    crate::hardware::configure_phy_tx_iq_correction(registers, correction);
     Ok(PhyTxIqCoverOutcome {
-        gain,
-        phase,
+        correction,
         iterations: TXIQ_COVER_ITERATIONS,
     })
 }
@@ -540,12 +523,8 @@ fn measure<K: SettleCounter + WaitTally + ?Sized>(
         record,
         WaitSite::TxIq,
     )?;
-    let gain = txiq_coefficient(i16::from(cover.gain), PhyTxIqCoefficientKind::Gain);
-    let phase = txiq_coefficient(i16::from(cover.phase), PhyTxIqCoefficientKind::Phase);
     Ok(PhyTxIqCalibrationOutcome {
-        coefficient: super::txiq_word(gain, phase),
-        gain,
-        phase,
+        correction: cover.correction,
         attenuation,
     })
 }
@@ -643,16 +622,8 @@ pub(crate) fn tx_iq_calibration<K: SettleCounter + WaitTally + ?Sized, R: Shared
     })
 }
 
-/// The two D-codes the RFPLL holds now: the codes of the source its
-/// select names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Dcodes {
-    /// The codes of the selected source, six bits each.
-    pub(crate) codes: [u8; 2],
-}
-
 /// The D-codes' three field reads of `phy_txiq_cal_init`: the source's select, then the selected source's
-/// two codes.
+/// two codes: the pair the RFPLL holds now.
 ///
 /// # Errors
 ///
@@ -663,7 +634,7 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<Dcodes, PhyFault> {
+) -> Result<DcodePair, PhyFault> {
     use crate::analog::i2c::read_field;
     let (first, second) = if read_field(counter, registers, DCODE_SOURCE, record, site)?
         == analog_i2c::rfpll::dcode_0_source_select::Dcode0SourceSelect::External
@@ -674,11 +645,10 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     } else {
         (INTERNAL_DCODE_0, INTERNAL_DCODE_1)
     };
-    let codes = [
+    Ok(DcodePair::read(
         read_field(counter, registers, first, record, site)?,
         read_field(counter, registers, second, record, site)?,
-    ];
-    Ok(Dcodes { codes })
+    ))
 }
 
 /// The external D-codes' two byte writes, each its code with the external
@@ -692,11 +662,12 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    [first, second]: [u8; 2],
+    codes: ExternalDcodes,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::write_byte;
+    let [first, second] = codes.codes();
     use analog_i2c::rfpll::{dcode_0_source_select as dcode_0, dcode_1_source_select as dcode_1};
     write_byte(
         counter,
@@ -754,21 +725,18 @@ pub(crate) fn tx_iq_init<
         record,
         WaitSite::TxIqInitFrequency,
     )?;
-    let [_, _, capacitance, ..] = parameters.capacitance;
     write_byte(
         counter,
         registers,
         TX_CAP_BYTE,
-        capacitance | 0xc0,
+        parameters.capacitance.channel_6.command(),
         record,
         site,
     )?;
-    if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
-        write_external_dcodes(counter, registers, parameters.channel_6_dcode, record, site)?;
+    if let Some(codes) = parameters.channel_6_dcode.external() {
+        write_external_dcodes(counter, registers, codes, record, site)?;
     }
-    let Dcodes {
-        codes: external_dcode,
-    } = read_dcodes(counter, registers, record, site)?;
+    let external_dcode = read_dcodes(counter, registers, record, site)?;
     let phase = |variant, attenuation| PhyTxIqCalibrationRequest {
         variant,
         environment: parameters.environment,
@@ -798,8 +766,9 @@ pub(crate) fn tx_iq_init<
         record,
     )?;
     *place = PhyTxIqInitOutcome {
-        coefficient: [initial.coefficient, loopback.coefficient],
-        external_dcode,
+        correction: initial.correction,
+        loopback: loopback.correction,
+        external_dcode: Some(external_dcode),
         temperature,
     };
     Ok(super::TxIqWritten::written(place))

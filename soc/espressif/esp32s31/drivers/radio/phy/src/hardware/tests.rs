@@ -1,10 +1,10 @@
-use crate::tx::gain::{BasebandGain, Gain, Image, SeedRows};
+use crate::tx::gain::{BasebandGain, Gain, Image};
 
 /// The seed's rows, each halfword its own.
-const SEED: SeedRows = [
-    [0x1000, 0x1001, 0x1002, 0x1003],
-    [0x1004, 0x1005, 0x1006, 0x1007],
-    [0x1008, 0x1009, 0x100a, 0x100b],
+const SEED: [[u16; 4]; 3] = [
+    [0x100, 0x101, 0x102, 0x103],
+    [0x104, 0x105, 0x106, 0x107],
+    [0x108, 0x109, 0x10a, 0x10b],
 ];
 
 /// The baseband gains by the ROM's leaf `phy_txbbgain_to_index`: each with its row of the seed.
@@ -17,7 +17,7 @@ const GAINS: [(BasebandGain, u16, [u16; 4]); 3] = [
 /// A table whose every entry has values of its own and the three baseband gains in turn.
 fn image<const N: usize>() -> Image<N> {
     Image {
-        seed: SEED,
+        seed: SEED.map(crate::TransmitDcPoints::of),
         gains: core::array::from_fn(|entry| {
             let entry_byte = u8::try_from(entry).expect("a table's entry");
             Gain {
@@ -26,7 +26,7 @@ fn image<const N: usize>() -> Image<N> {
                 digital: 0x40 + entry_byte,
             }
         }),
-        config: 0x0123,
+        config: crate::IqCorrection::new(2, 35),
     }
 }
 
