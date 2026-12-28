@@ -438,10 +438,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .take(commands)
         .write(lent::exchange(RadioNotify::new(pend())))
         .split();
-    let (memory, behind) = Memory::take(rights, walker, seen, link, cycles, || {
-        RadioNotify::new(pend())
-    })?;
-    let network = NETWORK.take(network).write(Network::new(&identity, behind));
+    let (memory, network) = Memory::take(
+        rights,
+        walker,
+        seen,
+        link,
+        cycles,
+        || RadioNotify::new(pend()),
+        (NETWORK.take(network), &identity),
+    )?;
     let (orders, ordered) = ORDERS.take(orders).split();
     let (lane, said) = LANE.take(lane).split(text!("radio"), time.clock);
     let mut lanes = Lanes::new([said]);

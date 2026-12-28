@@ -58,6 +58,8 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Ch
 
 use crate::ends::{Net, Steady};
 use crate::image::OfPort;
+use crate::network::Network;
+use crate::radio::Identity;
 use crate::role::{Engine, LENT, Layout, MSDU, PEERS};
 
 /// The ring's descriptors, the staging places and a reserve of three: the product's geometry, one
@@ -396,7 +398,8 @@ pub(crate) struct Memory {
 
 impl Memory {
     /// Every place of the port's, with the walker's registers, what the MAC's handler latches, the
-    /// session's link and the settles' counter.
+    /// session's link and the settles' counter. What is behind the bridge is written into
+    /// `network`, where it stays, as the network that `identity`'s sides have.
     ///
     /// # Errors
     /// The arena has fewer buffers than the ring: by its name.
@@ -407,7 +410,8 @@ impl Memory {
         link: PortLink<crate::image::RadioNotify>,
         cycles: CycleCounter,
         notify: impl Fn() -> Radio,
-    ) -> Result<(Self, Behind), Name<32>> {
+        (network, identity): (&'static mut MaybeUninit<Network>, &Identity),
+    ) -> Result<(Self, &'static mut Network), Name<32>> {
         let (ring, rights) = rights.next();
         let (stages, rights) = rights.next();
         let (down, rights) = rights.next();
@@ -436,19 +440,17 @@ impl Memory {
         let mut ports = heapless::Vec::<_, SIDES>::new();
         let sides = LANES.take(lanes).iter_mut().zip(MARKS.take(marks));
         for (((lanes, marks), (radio, port)), way) in sides.zip(NET_ENDS.take(net_ends)).zip(WAYS) {
-            let (network, home) = (Told::new(), Told::new());
+            let (told, home) = (Told::new(), Told::new());
             let (answers, room) = (notify(), notify());
-            let lanes = lanes.write(Lanes::new(network, home, answers, room, notify(), notify()));
+            let lanes = lanes.write(Lanes::new(told, home, answers, room, notify(), notify()));
             let (radio, port) = lanes.split(marks, (radio, port), way);
             // One of each a side.
             let _full = (radios.push(radio).is_err(), ports.push(port).is_err());
         }
         let radios = radios.into_array().map_err(|_| name!("net-sides"; 32))?;
         let ports = ports.into_array().map_err(|_| name!("net-sides"; 32))?;
-        let behind = Behind {
-            ports,
-            blocks: BLOCKS.take(blocks),
-        };
+        let blocks = BLOCKS.take(blocks);
+        let network = network.write(Network::new(identity, Behind { ports, blocks }));
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
@@ -514,7 +516,7 @@ impl Memory {
             key: KEY.take(key),
             words,
         };
-        Ok((memory, behind))
+        Ok((memory, network))
     }
 }
 
