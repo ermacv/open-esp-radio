@@ -23,7 +23,7 @@ use crate::{
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
             PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables,
             ReceiveGainWord, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN,
-            calibration_path, calibration_threshold, fine_code, set_rx_gain,
+            calibration_path, calibration_threshold, fine_force, set_rx_gain,
             shared_mixer_dgain_transaction,
         },
     },
@@ -360,13 +360,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         let mut current = ReceiveDcPair::MIDDLE;
         let mut position = Some(FinePosition::FIRST);
         while let Some(fine) = position {
-            crate::analog::pbus::force(
-                self.counter,
-                registers,
-                ForceTest::new(crate::analog::pbus::BB_SECOND, fine_code(fine)),
-                record,
-                SITE,
-            )?;
+            crate::analog::pbus::force(self.counter, registers, fine_force(fine), record, SITE)?;
             let request = PhyRxDcCalibrationRequest {
                 bank: PhyRxGainDcBank::Wifi,
                 stage: PhyRxDcCalibrationStage::Radio,
@@ -400,10 +394,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             let registers = cleared.registers();
             let value =
                 oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(registers, BB_SECOND);
-            let population = oer_portable_values_bounded::bits::U8::<8>::field_u32::<0>(
-                (value & 0x3f).count_ones(),
-            )
-            .get();
+            let population = crate::rx::dc_offset::ControlPopulation::of(value);
             let threshold = calibration_threshold(request, population);
             let path = calibration_path(request.stage);
             let mut policy = PhyRxDcCalibrationPolicyState::new(request.initial);

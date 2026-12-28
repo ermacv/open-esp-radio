@@ -12,7 +12,7 @@
 //! action completed by the caller.
 
 use crate::analog::crystal_duty::CrystalDuty;
-use crate::analog::rfpll::CapacitorReading;
+use crate::analog::rfpll::{CapacitorReading, RfpllCapacitorCode};
 use crate::analog::{
     i2c::{Address, analog_i2c},
     rfpll::{RfpllFrequencyOutcome, calculate_rfpll_sdm},
@@ -162,19 +162,17 @@ pub const fn phy_frequency_xtal_duty(
     }
 }
 
-const fn interpolated_cap(low: CapacitorReading, high: CapacitorReading, entry: TableEntry) -> u16 {
+const fn interpolated_cap(
+    low: CapacitorReading,
+    high: CapacitorReading,
+    entry: TableEntry,
+) -> RfpllCapacitorCode {
     let low = low.get().cast_signed() as i32;
     let delta = (high.get().cast_signed() as i32).wrapping_sub(low);
     let interpolated =
         low.wrapping_add(delta.wrapping_mul(entry.to_u8() as i32) / CAP_INTERPOLATION_DIVISOR);
-    if interpolated < 0 {
-        0
-    } else if interpolated > 0x1ff {
-        0x1ff
-    } else {
-        // Within 0 to 0x1ff: its low halfword is all of it.
-        crate::calibration::math::low_u16(interpolated)
-    }
+    // Held to the nine bits a code has.
+    RfpllCapacitorCode::clamped(interpolated)
 }
 
 /// Reproduce one packed three-word `phy_wr_rf_freq_mem` input record.
@@ -197,12 +195,7 @@ pub(crate) const fn phy_frequency_memory_record(
         )
         .apply(0),
     );
-    // The code's high bit is one bit: either image of the one-bit field.
-    let cap_high = if oer_portable_values_bounded::bits::U8::<8>::field_u16::<8>(cap).get() == 0 {
-        placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0).apply(CAP_CONFIGURATION)
-    } else {
-        placed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 1).apply(CAP_CONFIGURATION)
-    };
+    let cap_high = cap.high_field().apply(CAP_CONFIGURATION);
     let sdm_low = image.low().apply(request.parameters.sdm_register_six_upper);
     let xtal_duty = phy_frequency_xtal_duty(
         frequency,
@@ -212,7 +205,7 @@ pub(crate) const fn phy_frequency_memory_record(
 
     PhyFrequencyMemoryRecord {
         cap_and_sdm: PhyFrequencyMemoryRecordCapAndSdm::ZERO
-            .with_cap_low(oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(cap).get())
+            .with_cap_low(cap.low_byte())
             .with_cap_high_byte(cap_high)
             .with_sdm_low_byte(sdm_low),
         sdm_high: PhyFrequencyMemoryRecordSdmHigh::ZERO

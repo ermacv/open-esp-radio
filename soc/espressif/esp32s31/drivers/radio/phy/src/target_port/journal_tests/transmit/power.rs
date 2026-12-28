@@ -93,7 +93,9 @@ mod power_control_point {
         iterations: u8,
     ) -> Result<PhyPowerControlPointOutcome, PhyFault> {
         Ok(PhyPowerControlPointOutcome {
-            correction: (attenuation.cast_signed() - base).max(-24),
+            correction: crate::tx::power::CurvePoint::new(
+                (attenuation.cast_signed() - base).max(-24),
+            ),
             attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
                 attenuation.cast_signed(),
             ),
@@ -448,8 +450,8 @@ mod tx_power {
             result,
             Ok(PhyTxPowerOutcome {
                 reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
-                power_curve: crate::GainCurve::of([12, 14, 14]),
-                point_corrections: crate::CurveCorrections::of([-12, -12, -10]),
+                power_curve: crate::GainCurve::quarters([12, 14, 14]),
+                point_corrections: crate::CurveCorrections::quarters([-12, -12, -10]),
                 power_adjustment: crate::GainAdjustment::new(32),
                 final_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(42),
             }),
@@ -470,8 +472,8 @@ mod tx_power {
             result,
             Ok(PhyTxPowerOutcome {
                 reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
-                power_curve: crate::GainCurve::of([10, 12, 12]),
-                point_corrections: crate::CurveCorrections::of([32, 32, 34]),
+                power_curve: crate::GainCurve::quarters([10, 12, 12]),
+                point_corrections: crate::CurveCorrections::quarters([32, 32, 34]),
                 power_adjustment: crate::GainAdjustment::new(78),
                 final_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(42),
             })

@@ -170,6 +170,7 @@ fn modeled_frequency_records_match_the_old_packing() {
                     crate::analog::rfpll::CapacitorReading::of(high),
                     TableEntry::try_from_byte(index).expect("an entry of the table"),
                 );
+                let cap = u16::from_le_bytes([cap.low_byte(), cap.high_bit()]);
                 let sdm = crate::analog::rfpll::calculate_rfpll_sdm(
                     SynthesizerFrequency::from_mhz(frequency),
                 )

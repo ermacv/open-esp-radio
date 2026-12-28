@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+use super::TableMemoryIndex;
 use crate::radio::phy::registers::{ClockRegisters, PhyPlacement};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
@@ -87,7 +88,7 @@ impl PbusMemoryCommand {
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub struct PhyGainMemoryEntry {
     words: [u32; 3],
-    index: u8,
+    index: TableMemoryIndex,
 }
 
 impl core::fmt::Debug for PhyGainMemoryEntry {
@@ -109,7 +110,7 @@ impl PhyGainMemoryEntry {
     /// SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM, the receive-gain encoder's
     /// packing of the three data words.
     pub const fn generated_receive(
-        index: u8,
+        index: TableMemoryIndex,
         dc: [u16; 2],
         index_dc: [u16; 2],
         auxiliary: u16,
@@ -140,7 +141,7 @@ impl PhyGainMemoryEntry {
     /// Encode one fixed-form receive-table initialization entry.
     ///
     /// SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM.
-    pub const fn receive_table(index: u8, parameter_002: u8) -> Self {
+    pub const fn receive_table(index: TableMemoryIndex, parameter_002: u8) -> Self {
         Self {
             words: [
                 RECEIVE_TABLE_DATA_0,
@@ -156,7 +157,7 @@ impl PhyGainMemoryEntry {
     /// SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM, the transmit-gain encoder's
     /// packing of the three data words.
     pub const fn transmit(
-        index: u8,
+        index: TableMemoryIndex,
         gain_72: u16,
         gain_64: u16,
         gain_32: u8,
@@ -305,7 +306,7 @@ pub(crate) fn program_gain_memory_entry<P: Placement>(
     });
     memory.modify_memory_command(|w| {
         w.set_bits_0_10_opaque(U32::constant::<0>())
-            .set_memory_index(entry.index)
+            .set_memory_index(entry.index.byte())
             .set_gain_write_or_pbus_command_bit_8();
     });
 }

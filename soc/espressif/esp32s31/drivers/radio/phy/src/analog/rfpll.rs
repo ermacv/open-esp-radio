@@ -124,6 +124,18 @@ impl RfpllCapacitorCode {
         }
     }
 
+    /// `value` held to the codes there are.
+    pub(crate) const fn clamped(value: i32) -> Self {
+        Self(if value < 0 {
+            0
+        } else if value > Self::MAX as i32 {
+            Self::MAX
+        } else {
+            // Within the nine bits: its low halfword is all of it.
+            crate::calibration::math::low_u16(value)
+        })
+    }
+
     /// The low byte, for `RFPLL_CAPACITOR_LOW`.
     pub const fn low_byte(self) -> u8 {
         oer_portable_values_bounded::bits::U8::<8>::field_u16::<0>(self.0).get()

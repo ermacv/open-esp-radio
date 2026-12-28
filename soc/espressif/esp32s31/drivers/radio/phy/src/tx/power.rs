@@ -354,7 +354,7 @@ pub struct PhyPowerControlPointRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyPowerControlPointOutcome {
-    pub correction: i8,
+    pub correction: CurvePoint,
     pub attenuation: ToneAttenuation,
     pub iterations: u8,
 }
@@ -370,14 +370,31 @@ pub struct PhyTxPowerParameters {
     pub reference_codes: ReferenceCodes,
 }
 
+/// How far a point's tone lies from its base, in the attenuation's quarters of a decibel.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CurvePoint(i8);
+
+impl CurvePoint {
+    pub(crate) const ZERO: Self = Self(0);
+
+    pub(crate) const fn new(quarters: i8) -> Self {
+        Self(quarters)
+    }
+
+    /// The quarters of a decibel.
+    pub const fn get(self) -> i8 {
+        self.0
+    }
+}
+
 /// The transmit gain's calibration curve: what each channel's gain lies off by, measured on
 /// channels 1, 6 and 11. Between two points it is a line; past channel 11 there is no point, and
 /// 12 to 14 take channel 11's plus [`Self::PAST_CHANNEL_11`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GainCurve {
-    pub channel_1: i8,
-    pub channel_6: i8,
-    pub channel_11: i8,
+    pub channel_1: CurvePoint,
+    pub channel_6: CurvePoint,
+    pub channel_11: CurvePoint,
 }
 
 impl GainCurve {
@@ -387,7 +404,7 @@ impl GainCurve {
     const PAST_CHANNEL_11: i32 = 2;
 
     /// The curve through the points of channels 1, 6 and 11, in order.
-    pub(crate) const fn of([channel_1, channel_6, channel_11]: [i8; 3]) -> Self {
+    pub(crate) const fn of([channel_1, channel_6, channel_11]: [CurvePoint; 3]) -> Self {
         Self {
             channel_1,
             channel_6,
@@ -395,30 +412,36 @@ impl GainCurve {
         }
     }
 
+    /// The curve through points of so many quarters, for a test.
+    #[cfg(test)]
+    pub(crate) fn quarters(points: [i8; 3]) -> Self {
+        Self::of(points.map(CurvePoint::new))
+    }
+
     /// The points of channels 1, 6 and 11, in order.
     pub const fn points(self) -> [i8; 3] {
-        [self.channel_1, self.channel_6, self.channel_11]
+        [self.channel_1.0, self.channel_6.0, self.channel_11.0]
     }
 
     /// The curve at `channel`, by the ROM's 32-bit arithmetic: bytes and a channel's difference,
     /// no wrap.
-    pub(crate) const fn at(self, channel: crate::channel::ChannelNumber) -> i8 {
+    pub(crate) const fn at(self, channel: crate::channel::ChannelNumber) -> CurvePoint {
         let step = channel.number().wrapping_sub(1);
         let value = if step <= 5 {
             line(self.channel_1, self.channel_6, step)
         } else if step <= 10 {
             line(self.channel_6, self.channel_11, step.wrapping_sub(5))
         } else {
-            (self.channel_11 as i32).wrapping_add(Self::PAST_CHANNEL_11)
+            (self.channel_11.0 as i32).wrapping_add(Self::PAST_CHANNEL_11)
         };
         // The ROM's byte store of its 32-bit interpolation.
-        crate::calibration::math::low_i8(value)
+        CurvePoint(crate::calibration::math::low_i8(value))
     }
 }
 
 /// The point `fifths` of the way from `low` to `high`, the ROM's division toward zero.
-const fn line(low: i8, high: i8, fifths: u16) -> i32 {
-    let (low, high) = (low as i32, high as i32);
+const fn line(low: CurvePoint, high: CurvePoint, fifths: u16) -> i32 {
+    let (low, high) = (low.0 as i32, high.0 as i32);
     (high.wrapping_sub(low).wrapping_mul(fifths as i32) / 5).wrapping_add(low)
 }
 
@@ -426,16 +449,23 @@ const fn line(low: i8, high: i8, fifths: u16) -> i32 {
 /// curve before its own adjustments. No calculation reads it; the vendor keeps it behind the
 /// curve, and the calibration's report has it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct CurveCorrections([i8; 3]);
+pub struct CurveCorrections([CurvePoint; 3]);
 
 impl CurveCorrections {
-    pub(crate) const fn of(points: [i8; 3]) -> Self {
+    pub(crate) const fn of(points: [CurvePoint; 3]) -> Self {
         Self(points)
+    }
+
+    /// The corrections of so many quarters, for a test.
+    #[cfg(test)]
+    pub(crate) fn quarters(points: [i8; 3]) -> Self {
+        Self::of(points.map(CurvePoint::new))
     }
 
     /// The corrections of channels 1, 6 and 11, in order.
     pub const fn points(self) -> [i8; 3] {
-        self.0
+        let [channel_1, channel_6, channel_11] = self.0;
+        [channel_1.0, channel_6.0, channel_11.0]
     }
 }
 
@@ -454,8 +484,8 @@ impl PhyTxPowerOutcome {
     /// data, but the attenuation the calibration starts from.
     pub const UNMEASURED: Self = Self {
         reference_codes: ReferenceCodes::UNMEASURED,
-        power_curve: GainCurve::of([0; 3]),
-        point_corrections: CurveCorrections::of([0; 3]),
+        power_curve: GainCurve::of([CurvePoint::ZERO; 3]),
+        point_corrections: CurveCorrections::of([CurvePoint::ZERO; 3]),
         power_adjustment: GainAdjustment::new(0),
         final_attenuation: crate::tx::calibration::INITIAL_ATTENUATION,
     };
@@ -637,7 +667,7 @@ pub(crate) fn power_control_point<
             let raw = i16::from(requested.quarters()).wrapping_sub(base);
             return Ok(PhyPowerControlPointOutcome {
                 // The ROM's byte store of the correction, -24 at least.
-                correction: crate::calibration::math::low_i8(i32::from(raw.max(-24))),
+                correction: CurvePoint(crate::calibration::math::low_i8(i32::from(raw.max(-24)))),
                 attenuation: requested,
                 iterations: iteration.wrapping_add(1),
             });
@@ -655,8 +685,8 @@ pub(crate) fn power_control_point<
 /// What the points of a calibration found so far.
 struct Points {
     reference_codes: ReferenceCodes,
-    power_curve: [i8; 3],
-    point_corrections: [i8; 3],
+    power_curve: [CurvePoint; 3],
+    point_corrections: [CurvePoint; 3],
     attenuation: ToneAttenuation,
 }
 
@@ -710,12 +740,16 @@ pub(crate) fn tx_power<
     // The first point outside the mode's accepted range shifts every
     // point and the adjustment by its distance from the mode's centre.
     let shift = shift_of(mode, points.power_curve[0]);
-    let power_curve = GainCurve::of(points.power_curve.map(|point| point.wrapping_sub(shift)));
+    let power_curve = GainCurve::of(
+        points
+            .power_curve
+            .map(|point| CurvePoint(point.0.wrapping_sub(shift.0))),
+    );
     // The ROM's byte store of the adjustment.
     let power_adjustment = GainAdjustment::new(crate::calibration::math::low_i8(i32::from(
         56_i16
             .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
-            .wrapping_add(i16::from(shift)),
+            .wrapping_add(i16::from(shift.0)),
     )));
     *place = PhyTxPowerOutcome {
         reference_codes: points.reference_codes,
@@ -729,16 +763,16 @@ pub(crate) fn tx_power<
 
 /// The shift of every point when the first lies outside the mode's
 /// accepted range: its distance from the mode's centre, within ±40.
-fn shift_of(mode: PhyTxPowerMode, first: i8) -> i8 {
-    let first = i16::from(first);
+fn shift_of(mode: PhyTxPowerMode, first: CurvePoint) -> CurvePoint {
+    let first = i16::from(first.0);
     if mode.accepted_first_power().contains(&first) {
-        0
+        CurvePoint::ZERO
     } else {
-        crate::calibration::math::saturate_i8(
+        CurvePoint(crate::calibration::math::saturate_i8(
             i32::from(first.wrapping_sub(mode.adjustment_center())),
             40,
             -40,
-        )
+        ))
     }
 }
 
@@ -756,8 +790,8 @@ fn calibrate<
 ) -> Result<Points, PhyFault> {
     let mut points = Points {
         reference_codes: parameters.reference_codes,
-        power_curve: [0; 3],
-        point_corrections: [0; 3],
+        power_curve: [CurvePoint::ZERO; 3],
+        point_corrections: [CurvePoint::ZERO; 3],
         attenuation: parameters.initial_attenuation,
     };
     if let PhyTxPowerMode::Bluetooth = mode {
@@ -846,14 +880,14 @@ fn calibrate<
         )?;
         *this.slot(&mut points.point_corrections) = outcome.correction;
         let point = if this.get() == 1 {
-            outcome.correction.wrapping_add(2)
+            CurvePoint(outcome.correction.0.wrapping_add(2))
         } else {
             outcome.correction
         };
         *this.slot(&mut points.power_curve) = point;
         // The ROM's byte store of the sum.
         points.attenuation =
-            ToneAttenuation::from_quarters(point.wrapping_add(base_attenuation.quarters()));
+            ToneAttenuation::from_quarters(point.0.wrapping_add(base_attenuation.quarters()));
         channel = this.next();
     }
     Ok(points)

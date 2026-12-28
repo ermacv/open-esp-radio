@@ -298,22 +298,41 @@ pub(crate) fn publish_phy_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
     image: &crate::channel::WifiTxGainImage,
 ) {
-    publish_tx_gains(registers, image, 0);
+    publish_tx_gains(registers, image, GainBank::Wifi);
 }
 
-/// The entries of `image`, from the one `offset` behind the table memory's base.
+/// A bank of the transmit gain memory.
+#[derive(Clone, Copy)]
+enum GainBank {
+    /// From the table memory's base.
+    Wifi,
+    /// Behind Wi-Fi's thirty-two.
+    Bluetooth,
+}
+
+impl GainBank {
+    /// Its first entry behind the base.
+    const fn first(self) -> u8 {
+        match self {
+            Self::Wifi => 0,
+            Self::Bluetooth => 32,
+        }
+    }
+}
+
+/// The entries of `image`, in `bank`.
 fn publish_tx_gains<const N: usize>(
     registers: &mut impl SharedPhyAccess,
     image: &crate::tx::gain::Image<N>,
-    offset: u8,
+    bank: GainBank,
 ) {
     use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
-    let first = memory::read_table_memory_base_index(registers).wrapping_add(offset);
+    let first = memory::read_table_memory_base_index(registers).after(bank.first());
     for (entry, gain) in (0_u8..).zip(&image.gains) {
         memory::program_gain_memory_entry(
             registers,
             tx_gain_memory_entry(
-                first.wrapping_add(entry),
+                first.after(entry),
                 *gain,
                 gain.baseband.row(&image.seed),
                 image.config,
@@ -324,7 +343,7 @@ fn publish_tx_gains<const N: usize>(
 
 /// The memory's entry `index` of a generated gain, its seed and the table's configuration.
 pub(crate) const fn tx_gain_memory_entry(
-    index: u8,
+    index: oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex,
     gain: crate::tx::gain::Gain,
     seed: crate::tx::dc_offset::TransmitDcPoints,
     config: crate::calibration::iq::IqCorrection,
@@ -347,8 +366,7 @@ pub(crate) fn publish_bluetooth_tx_gain_memory(
     registers: &mut impl SharedPhyAccess,
     image: &crate::tx::gain::Image<{ crate::calibration::bluetooth::BLUETOOTH_TX_GAINS }>,
 ) {
-    // Behind Wi-Fi's bank.
-    publish_tx_gains(registers, image, 32);
+    publish_tx_gains(registers, image, GainBank::Bluetooth);
 }
 
 #[cfg(test)]

@@ -55,10 +55,36 @@ impl TransmitDcCode {
     }
 
     /// The code `step` away, held to the field.
-    pub(crate) const fn moved(self, step: u16, direction: DcoMove) -> Self {
+    pub(crate) const fn moved(self, step: CodeDistance, direction: DcoMove) -> Self {
         Self::clamped(match direction {
-            DcoMove::Down => self.get().saturating_sub(step),
-            DcoMove::Up => self.get().saturating_add(step),
+            DcoMove::Down => self.get().saturating_sub(step.0),
+            DcoMove::Up => self.get().saturating_add(step.0),
+        })
+    }
+}
+
+/// How far one transmit DC code lies from another.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct CodeDistance(u16);
+
+impl CodeDistance {
+    pub(crate) const fn new(codes: u16) -> Self {
+        Self(codes)
+    }
+
+    pub(crate) const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// The next step of the comparators' search.
+    ///
+    /// SOURCE: libphy `phy_txdc_cal_new`: half a step and one, and one behind two.
+    const fn next(self) -> Self {
+        Self(if self.0 == 2 {
+            1
+        } else {
+            // The ROM's byte arithmetic: half a step plus one cannot wrap.
+            (self.0 >> 1).wrapping_add(1)
         })
     }
 }
@@ -255,7 +281,7 @@ struct Search {
     iteration: u8,
     i: TransmitDcCode,
     q: TransmitDcCode,
-    step: u16,
+    step: CodeDistance,
     i_sum: u16,
     q_sum: u16,
 }
@@ -267,7 +293,7 @@ impl Search {
             iteration: 0,
             i: TransmitDcCode::MIDDLE,
             q: TransmitDcCode::MIDDLE,
-            step: 124,
+            step: CodeDistance::new(124),
             i_sum: 0,
             q_sum: 0,
         }
@@ -278,12 +304,7 @@ impl Search {
         let [i, q] = comparator_high.map(|high| if high { DcoMove::Down } else { DcoMove::Up });
         self.i = self.i.moved(self.step, i);
         self.q = self.q.moved(self.step, q);
-        self.step = if self.step == 2 {
-            1
-        } else {
-            // The ROM's byte arithmetic: half a step plus one cannot wrap.
-            (self.step >> 1).wrapping_add(1)
-        };
+        self.step = self.step.next();
         if self.iteration > 7 {
             self.i_sum = self.i_sum.wrapping_add(self.i.get());
             self.q_sum = self.q_sum.wrapping_add(self.q.get());

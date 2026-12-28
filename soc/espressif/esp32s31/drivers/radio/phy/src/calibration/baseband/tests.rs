@@ -44,7 +44,7 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
             super::PhyRxGainEntry::FIRST
         ),
         PhyGainMemoryEntry::generated_receive(
-            0,
+            oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(0),
             [11, 22],
             [3, 4],
             5,
@@ -159,7 +159,7 @@ fn the_rx_table_s_entries_lie_at_their_own_places() {
         assert_eq!(
             super::phy_rx_table_gain_entry(index),
             oer_soc_espressif_esp32s31_hal::radio::phy::memory::PhyGainMemoryEntry::receive_table(
-                place,
+                oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(place),
                 crate::analog::pbus::RX_PATH
             ),
             "{place}"

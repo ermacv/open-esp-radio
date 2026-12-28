@@ -837,10 +837,10 @@ fn tx_cfr_reads_the_base_once_then_writes_every_entry_in_order() {
         |log| {
             over(log, async |_timer, hardware, _state| {
                 base_at(hardware);
-                assert_eq!(memory::read_table_memory_base_index(hardware), 0xfa);
+                assert_eq!(memory::read_table_memory_base_index(hardware).byte(), 0xfa);
                 for number in 0..32_u8 {
                     let data = if number < 10 { 0x0000_0e13 } else { 0 };
-                    let index = memory::TableMemoryIndex::after(0xfa, number);
+                    let index = memory::TableMemoryIndex::new(0xfa).after(number);
                     assert_eq!(index.byte(), 0xfa_u8.wrapping_add(number));
                     memory::program_tx_cfr_entry(hardware, data, index);
                 }

@@ -1393,7 +1393,7 @@ fn vendor_tx_power<A: Answers>(
         memory::program_gain_memory_entry(
             hardware,
             PhyGainMemoryEntry::transmit(
-                base.wrapping_add(entry),
+                base.after(entry),
                 gain.radio,
                 gain.baseband.word(),
                 gain.digital,

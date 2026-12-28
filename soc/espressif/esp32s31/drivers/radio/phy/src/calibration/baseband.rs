@@ -59,11 +59,7 @@ pub fn tx_cfr(registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner
     use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
     let base = memory::read_table_memory_base_index(registers);
     for place in Index::<TX_CFR_ENTRIES>::every() {
-        memory::program_tx_cfr_entry(
-            registers,
-            tx_cfr_data(place),
-            memory::TableMemoryIndex::after(base, place.to_u8()),
-        );
+        memory::program_tx_cfr_entry(registers, tx_cfr_data(place), base.after(place.to_u8()));
     }
 }
 /// Hardware initialization count/limit used by `phy_reg_init`: not either
@@ -232,7 +228,7 @@ pub fn phy_generated_rx_gain_memory_entry(
         PhyRxGainBank::Shared => index.to_u8().wrapping_add(0x50),
     };
     PhyGainMemoryEntry::generated_receive(
-        memory_index,
+        oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(memory_index),
         dc.codes(),
         index_dc.codes(),
         auxiliary.word(),
@@ -388,7 +384,10 @@ pub(crate) type PhyRxTableEntry = Index<{ PHY_RX_TABLE_ENTRY_COUNT as usize }>;
 
 /// Reproduce one of the 79 fixed-form `phy_rx_table_init` entries.
 pub const fn phy_rx_table_gain_entry(index: PhyRxTableEntry) -> PhyGainMemoryEntry {
-    PhyGainMemoryEntry::receive_table(index.to_u8(), crate::analog::pbus::RX_PATH)
+    PhyGainMemoryEntry::receive_table(
+        oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(index.to_u8()),
+        crate::analog::pbus::RX_PATH,
+    )
 }
 
 #[cfg(test)]

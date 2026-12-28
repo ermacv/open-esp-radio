@@ -555,7 +555,15 @@ fn publish<A: Answers>(
             memory::program_gain_memory_entry(
                 hardware,
                 memory::PhyGainMemoryEntry::generated_receive(
-                    index, dc, index_dc, auxiliary, encoded, mixer, PATH,
+                    oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(
+                        index,
+                    ),
+                    dc,
+                    index_dc,
+                    auxiliary,
+                    encoded,
+                    mixer,
+                    PATH,
                 ),
             );
         }

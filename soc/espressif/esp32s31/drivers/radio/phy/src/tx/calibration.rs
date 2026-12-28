@@ -239,13 +239,11 @@ pub struct PhyTxCapSearchOutcome {
     pub capacitance: TxCapacitance,
 }
 
-const fn tx_cap_field(bank: u8) -> crate::analog::i2c::Field {
-    if bank == 0 {
-        analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW
-    } else {
-        analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH
-    }
-}
+/// The two banks' fields, low and high.
+const TX_CAP_FIELDS: [crate::analog::i2c::Field; 2] = [
+    analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_LOW,
+    analog_i2c::txrf::tx_capacitor_low::TX_CAPACITOR_HIGH,
+];
 
 const fn tx_cap_max(bank: TxCapBank) -> TxCapCandidate {
     Index::clamped(if bank.get() == 0 { 7 } else { 13 })
@@ -261,7 +259,7 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
     // Each bank's sixteen places in turn, walked as slices; every place is
     // written, bank 0's zero fills them first.
     let filler =
-        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(tx_cap_field(0)) {
+        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(TX_CAP_FIELDS[0]) {
             Some(field) => match field.place(0) {
                 Some(zero) => zero,
                 None => panic!("zero fits every field"),
@@ -270,14 +268,12 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
         };
     let mut banks = [[filler; 16]; 2];
     let mut rest: &mut [[TxCapWrite; 16]] = &mut banks;
-    let mut bank = 0;
-    while let [writes, later @ ..] = rest {
-        let field =
-            match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(tx_cap_field(bank))
-            {
-                Some(field) => field,
-                None => panic!("a host serves the capacitance's block"),
-            };
+    let mut fields: &[crate::analog::i2c::Field] = &TX_CAP_FIELDS;
+    while let ([writes, later @ ..], [field, others @ ..]) = (rest, fields) {
+        let field = match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::routed_field(*field) {
+            Some(field) => field,
+            None => panic!("a host serves the capacitance's block"),
+        };
         let mut places: &mut [TxCapWrite] = writes;
         let mut value = 0;
         while let [place, more @ ..] = places {
@@ -288,8 +284,8 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
             value += 1;
             places = more;
         }
-        bank += 1;
         rest = later;
+        fields = others;
     }
     banks
 };

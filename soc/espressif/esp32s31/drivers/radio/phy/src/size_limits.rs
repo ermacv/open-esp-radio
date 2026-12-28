@@ -11,10 +11,8 @@ use crate::PhyState;
 // These ceilings are rounded above the reviewed RV32 layouts; they prevent
 // a return to an opaque 508-byte state without making compiler padding part
 // of the API.
-const PHY_STATE_LIMIT: usize = 384;
-
 const _: () = {
-    if size_of::<PhyState>() > PHY_STATE_LIMIT {
+    if size_of::<PhyState>() > 384 {
         panic!("a PHY state outgrew its size limit");
     }
 };

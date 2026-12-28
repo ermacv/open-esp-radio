@@ -7,7 +7,7 @@ fn compensation_matches_reachable_rom_branches() {
         rx_dco_compensation_step(
             DcOffset::new(measurement),
             DcOffset::new(previous),
-            population,
+            crate::rx::dc_offset::ControlPopulation::number(population),
             upper,
         )
         .get()

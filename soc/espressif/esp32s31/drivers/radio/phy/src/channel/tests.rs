@@ -13,7 +13,9 @@ fn pure_channel_frequency_helpers_match_24ghz_reference_edges() {
     // Below the first centre, the ROM's byte of a negative quotient.
     assert_eq!(number(2_400), 49);
     assert_eq!(
-        ChannelNumber::of(TableFrequency::clamped(2_413)).centre_mhz(),
+        ChannelNumber::of(TableFrequency::clamped(2_413))
+            .centre()
+            .mhz(),
         2_412
     );
 }
@@ -137,15 +139,13 @@ fn the_tx_cap_command_selects_one_channel_group_s_byte() {
 /// truncates toward zero.
 #[test]
 fn the_curve_interpolates_in_fifths_and_adds_two_past_channel_eleven() {
-    let curve = GainCurve {
-        channel_1: 0,
-        channel_6: 20,
-        channel_11: -10,
-    };
+    let curve = GainCurve::quarters([0, 20, -10]);
     let at = |channel| {
-        curve.at(ChannelNumber::of(
-            crate::analog::rfpll::TableFrequency::new(channel).expect("a channel of the table"),
-        ))
+        curve
+            .at(ChannelNumber::of(
+                crate::analog::rfpll::TableFrequency::new(channel).expect("a channel of the table"),
+            ))
+            .get()
     };
     assert_eq!(at(1), 0);
     assert_eq!(at(2), 4);

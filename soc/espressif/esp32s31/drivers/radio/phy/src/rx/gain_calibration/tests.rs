@@ -30,7 +30,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
                 assert!(
                     policy.accept(
                         request,
-                        0,
+                        crate::rx::dc_offset::ControlPopulation::number(0),
                         DcOffset::new(3),
                         super::DcLevel::Low,
                         crate::rx::dc_offset::PhyRxDcLeast {
@@ -44,7 +44,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
             }
             let result = policy.accept(
                 request,
-                0,
+                crate::rx::dc_offset::ControlPopulation::number(0),
                 DcOffset::new(3),
                 super::DcLevel::High,
                 crate::rx::dc_offset::PhyRxDcLeast {
@@ -117,8 +117,14 @@ fn a_saturated_baseband_correction_moves_each_code_at_most_five() {
             power: LeastPower::Of(WholeDb::new(1)),
         };
         assert!(
-            policy.accept(request, 0, DcOffset::new(3), super::DcLevel::Low, low, 0)
-                == super::Round::LowKept
+            policy.accept(
+                request,
+                crate::rx::dc_offset::ControlPopulation::number(0),
+                DcOffset::new(3),
+                super::DcLevel::Low,
+                low,
+                0
+            ) == super::Round::LowKept
         );
         let high = crate::rx::dc_offset::PhyRxDcLeast {
             i: DcOffset::new(4_000),
@@ -126,8 +132,14 @@ fn a_saturated_baseband_correction_moves_each_code_at_most_five() {
             power: LeastPower::Of(WholeDb::new(1)),
         };
         assert!(
-            policy.accept(request, 0, DcOffset::new(3), super::DcLevel::High, high, 0)
-                == super::Round::Again
+            policy.accept(
+                request,
+                crate::rx::dc_offset::ControlPopulation::number(0),
+                DcOffset::new(3),
+                super::DcLevel::High,
+                high,
+                0
+            ) == super::Round::Again
         );
         [
             0x100_i32 - i32::from(policy.current.i.get()),

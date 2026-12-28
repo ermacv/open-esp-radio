@@ -24,7 +24,7 @@
 use core::num::NonZeroU32;
 
 use crate::tx::{
-    dc_offset::{DcoMove, TransmitDcCode},
+    dc_offset::{CodeDistance, DcoMove, TransmitDcCode},
     sar::SarCode,
 };
 
@@ -32,7 +32,7 @@ use crate::tx::{
 /// replay of HW_S31_TX_DC_DENSE_SCAN_20261212: at 12, no triple of 12 000
 /// was without a vertex and the vertex lay within 0.8 codes of the least in nine of ten
 /// fits; 12 is also the reach of the measured scan.
-pub(crate) const SPACING: u16 = 12;
+pub(crate) const SPACING: CodeDistance = CodeDistance::new(12);
 
 /// The fits one search may take. A fit without a vertex moves one spacing
 /// towards its lower readings, so a start `d` codes from the least needs
@@ -42,27 +42,29 @@ pub(crate) const SPACING: u16 = 12;
 pub(crate) const FIT_LIMIT: u8 = 6;
 
 /// The vendor's reach from its start, in codes.
-const VENDOR_REACH: u16 = 59;
+const VENDOR_REACH: CodeDistance = CodeDistance::new(59);
 
 const _: () = {
     // The moves of all fits but the last reach the vendor's reach, and one
     // move fewer does not.
     let moves = FIT_LIMIT as u16 - 1;
-    if moves * SPACING < VENDOR_REACH || (moves - 1) * SPACING >= VENDOR_REACH {
+    if moves * SPACING.get() < VENDOR_REACH.get()
+        || (moves - 1) * SPACING.get() >= VENDOR_REACH.get()
+    {
         panic!("the fit limit is not the vendor's reach in spacings, plus one");
     }
 };
 
 /// The highest code of a DCO component's field.
-const FIELD_MAX: u16 = TransmitDcCode::clamped(u16::MAX).get();
+const FIELD_MAX: TransmitDcCode = TransmitDcCode::clamped(u16::MAX);
 
 /// The centres whose three points lie in the field.
-const LOWEST_CENTRE: TransmitDcCode = TransmitDcCode::clamped(SPACING);
+const LOWEST_CENTRE: TransmitDcCode = TransmitDcCode::clamped(SPACING.get());
 const HIGHEST_CENTRE: TransmitDcCode = {
-    if FIELD_MAX < 2 * SPACING {
+    if FIELD_MAX.get() < 2 * SPACING.get() {
         panic!("the field holds no three points");
     }
-    TransmitDcCode::clamped(FIELD_MAX - SPACING)
+    TransmitDcCode::clamped(FIELD_MAX.get() - SPACING.get())
 };
 
 /// `code` brought into `LOWEST_CENTRE..=HIGHEST_CENTRE`, which the bounds'
@@ -174,12 +176,12 @@ fn fit(low: Point, centre: Point, high: Point) -> Fit {
     };
     let Some(numerator) = below
         .checked_sub(above)
-        .and_then(|slope| slope.checked_mul(i32::from(SPACING)))
+        .and_then(|slope| slope.checked_mul(i32::from(SPACING.get())))
     else {
         return Fit::Flat;
     };
     let magnitude = numerator.unsigned_abs();
-    let Some(reach) = denominator.get().checked_mul(u32::from(SPACING)) else {
+    let Some(reach) = denominator.get().checked_mul(u32::from(SPACING.get())) else {
         return Fit::Flat;
     };
     if magnitude > reach {
@@ -205,7 +207,7 @@ fn fit(low: Point, centre: Point, high: Point) -> Fit {
     } else {
         DcoMove::Down
     };
-    Fit::Vertex(centre.code.moved(offset, direction))
+    Fit::Vertex(centre.code.moved(CodeDistance::new(offset), direction))
 }
 
 /// The search of one DCO component's code from `start`: three readings
@@ -284,11 +286,14 @@ enum Filled {
     Moved,
 }
 
+/// A point of a fit: the low one, the centre, the high one.
+type PointPlace = oer_portable_values_bounded::Index<3>;
+
 /// A code the search asked for, at its place in the fit.
 #[derive(Clone, Copy)]
 struct Asked {
     code: TransmitDcCode,
-    place: usize,
+    place: PointPlace,
 }
 
 /// The codes of a fit's three points around `centre`, which lies within
@@ -299,11 +304,6 @@ fn codes(centre: TransmitDcCode) -> [TransmitDcCode; 3] {
         centre,
         centre.moved(SPACING, DcoMove::Up),
     ]
-}
-
-/// The point of `place` among `have`'s, if measured.
-fn at(have: &[Option<Point>; 3], place: usize) -> Option<Point> {
-    have.iter().copied().nth(place).flatten()
 }
 
 impl Search {
@@ -336,10 +336,10 @@ impl Search {
             Phase::Moving { held, have, least } => {
                 // A held point at a code of this fit is kept; the first
                 // place still empty after that is measured.
-                for (place, code) in codes.into_iter().enumerate() {
-                    if let Some(slot) = have.get_mut(place)
-                        && slot.is_none()
-                    {
+                for place in PointPlace::every() {
+                    let code = place.read(&codes);
+                    let slot = place.slot(have);
+                    if slot.is_none() {
                         match held.iter().find(|point| point.code == code) {
                             Some(point) => *slot = Some(*point),
                             None => return Filled::Ask(Step::Measure(Asked { code, place })),
@@ -349,11 +349,11 @@ impl Search {
                 (have, Some(*least))
             }
         };
-        if let Some(place) = have.iter().position(Option::is_none) {
-            let code = codes.into_iter().nth(place).unwrap_or(self.centre);
+        if let Some(place) = PointPlace::every().find(|place| place.read(have).is_none()) {
+            let code = place.read(&codes);
             return Filled::Ask(Step::Measure(Asked { code, place }));
         }
-        let (Some(low), Some(middle), Some(high)) = (at(have, 0), at(have, 1), at(have, 2)) else {
+        let [Some(low), Some(middle), Some(high)] = *have else {
             // Every place is filled here; a gap answers the centre.
             return Filled::Ask(self.done(Vertex::Missed { code: self.centre }));
         };
@@ -392,9 +392,7 @@ impl Search {
             reading,
         };
         let (Phase::Opening { have } | Phase::Moving { have, .. }) = &mut self.phase;
-        if let Some(slot) = have.get_mut(asked.place) {
-            *slot = Some(point);
-        }
+        *asked.place.slot(have) = Some(point);
         if let Phase::Moving { least, .. } = &mut self.phase
             && point.reading < least.reading
         {

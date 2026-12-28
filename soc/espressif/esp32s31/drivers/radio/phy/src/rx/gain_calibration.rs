@@ -77,7 +77,7 @@ const fn saturate_signed_5(step: CodeStep) -> CodeStep {
 pub(crate) const fn rx_dc_calibration_correction(
     delta: DcOffset,
     threshold: DcOffset,
-    shift: u8,
+    shift: u32,
 ) -> CodeStep {
     if delta.size().get() >= threshold.get() {
         CodeStep::new(delta.get() >> shift)
@@ -132,7 +132,7 @@ impl PhyRxDcCalibrationPolicyState {
     pub(super) fn accept(
         &mut self,
         request: PhyRxDcCalibrationRequest,
-        population: u8,
+        population: crate::rx::dc_offset::ControlPopulation,
         threshold: DcOffset,
         level: DcLevel,
         estimate: crate::rx::dc_offset::PhyRxDcLeast,
@@ -152,7 +152,7 @@ impl PhyRxDcCalibrationPolicyState {
                 estimate.i,
                 estimate.q,
                 estimate.power,
-                population.max(2).wrapping_sub(2),
+                population.get().max(2).wrapping_sub(2),
             ),
             PhyRxDcCalibrationStage::Baseband => (
                 estimate.i.from(self.low.i),
@@ -221,8 +221,8 @@ impl PhyRxDcCalibrationPolicyState {
 }
 
 /// Right shifts applied to baseband observations of each bank.
-const SHARED_BASEBAND_SHIFT: u8 = 5;
-const WIFI_BASEBAND_SHIFT: u8 = 2;
+const SHARED_BASEBAND_SHIFT: u32 = 5;
+const WIFI_BASEBAND_SHIFT: u32 = 2;
 /// Baseband observation thresholds of each bank.
 const SHARED_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(25);
 const WIFI_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(3);
@@ -231,11 +231,11 @@ const WIFI_BASEBAND_THRESHOLD: DcOffset = DcOffset::new(3);
 /// bits read before the search: `2 * population + 1`.
 pub(super) const fn calibration_threshold(
     request: PhyRxDcCalibrationRequest,
-    population: u8,
+    population: crate::rx::dc_offset::ControlPopulation,
 ) -> DcOffset {
     match request.stage {
         PhyRxDcCalibrationStage::Radio => {
-            DcOffset::new((population as i32).wrapping_mul(2).wrapping_add(1))
+            DcOffset::new((population.get() as i32).wrapping_mul(2).wrapping_add(1))
         }
         PhyRxDcCalibrationStage::Baseband if matches!(request.bank, PhyRxGainDcBank::Shared) => {
             SHARED_BASEBAND_THRESHOLD
@@ -355,8 +355,8 @@ pub const FINE_CODES: usize = 5;
 /// A search of `phy_rxdc_fine_cal`.
 pub(crate) type FinePosition = oer_portable_values_bounded::Index<FINE_CODES>;
 
-pub(crate) fn fine_code(index: FinePosition) -> u16 {
-    index.read(&FINE_CODE_TABLE)
+pub(crate) fn fine_force(index: FinePosition) -> ForceTest {
+    ForceTest::new(crate::analog::pbus::BB_SECOND, index.read(&FINE_CODE_TABLE))
 }
 
 /// Expand complete ROM `phy_pbus_set_rxgain`, size 92, into its three

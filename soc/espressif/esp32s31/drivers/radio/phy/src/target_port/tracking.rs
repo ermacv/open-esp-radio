@@ -392,7 +392,7 @@ fn publish_wifi_gain<R: SharedPhyContext>(
         let (seed, config) = state.tracking_gain_seed(gain.baseband);
         oer_soc_espressif_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
             registers,
-            crate::hardware::tx_gain_memory_entry(base.wrapping_add(entry), gain, seed, config),
+            crate::hardware::tx_gain_memory_entry(base.after(entry), gain, seed, config),
         );
     }
 }

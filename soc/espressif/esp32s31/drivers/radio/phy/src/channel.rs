@@ -84,7 +84,7 @@ pub(crate) const fn begin_wifi_tx_gain(request: WifiTxGainRequest) -> gain::Gene
         target: (request.base.get() as i16)
             .wrapping_add(0x54)
             .wrapping_sub(request.adjustment.get() as i16),
-        interpolation: request.curve.at(ChannelNumber::of(request.frequency)),
+        interpolation: request.curve.at(ChannelNumber::of(request.frequency)).get(),
         table_index: gain::GainPosition::FIRST,
     }
 }
@@ -165,10 +165,10 @@ impl ChannelNumber {
         self.0
     }
 
-    /// The centre of the channel in MHz, as rev0 ROM `phy_chan_to_freq`
+    /// The centre of the channel, as rev0 ROM `phy_chan_to_freq`
     /// gives it for the number.
-    pub(crate) const fn centre_mhz(self) -> u16 {
-        rom_code_mhz(self.0)
+    pub(crate) const fn centre(self) -> crate::analog::rfpll::SynthesizerFrequency {
+        crate::analog::rfpll::SynthesizerFrequency::from_mhz(rom_code_mhz(self.0))
     }
 }
 
