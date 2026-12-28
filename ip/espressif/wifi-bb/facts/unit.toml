@@ -3,12 +3,13 @@
 # roles for its instance, and says which divisions of it have an owner.
 #
 # The words from 0x1000 on are the receive block's, which answers on a condition of its
-# own: no division holds words of both.
+# own, `bus`: a load of one without that clock holds the hart. No division holds words
+# of both.
 
 [inputs]
-clocks = ["f22m", "f40m", "f44m", "f80m", "f40x", "f80x", "f40x1", "f80x1", "f160x1"]
+clocks = ["bus", "f22m", "f40m", "f44m", "f80m", "f40x", "f80x", "f40x1", "f80x1", "f160x1"]
 resets = ["block"]
-sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L435", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L441", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L453", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L459", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L465", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L471", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"]
+sources = ["HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L435", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L441", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L453", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L459", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L465", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L471", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"]
 
 [[divisions]]
 name = "NoiseFloor"
@@ -20,7 +21,7 @@ sources = ["ROM_REV0_PHY_READ_NOISE_FLOOR"]
 name = "LowRateReceiver"
 description = "The receiver of the low rates of Espressif's long range. Words of the receive block: an operation asks for the proof that the baseband's bus clock is on."
 registers = ["LOW_RATE_PRIMARY_CONTROL", "LOW_RATE_SECONDARY_CONTROL"]
-sources = ["ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
+sources = ["ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG", "HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"]
 
 [[divisions]]
 name = "Agc"
@@ -32,7 +33,7 @@ sources = ["ROM_REV0_PHY_AGC"]
 name = "ReceiverAgc"
 description = "The gain control's and 11b's words of the receive block: an operation asks for the proof that the baseband's bus clock is on."
 registers = ["RX_11B_MODE_CONTROL", "WORD_1010_OPAQUE", "WORD_1018_OPAQUE", "WORD_101C_OPAQUE", "WORD_1020_OPAQUE", "WORD_1028_OPAQUE", "WORD_102C_OPAQUE", "WORD_1070_OPAQUE", "AGC_UPDATE_8078_CONTROL"]
-sources = ["ROM_REV0_PHY_AGC", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
+sources = ["ROM_REV0_PHY_AGC", "HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"]
 
 [[divisions]]
 name = "ReceiveSense"
@@ -56,7 +57,7 @@ sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
 name = "ReceiverFrequency"
 description = "The receive block's word of the carrier's correction. No operation reaches it."
 registers = ["WORD_1050_OPAQUE"]
-sources = ["ROM_REV0_PHY_BLOBRAY_GAPS", "HW_S31_WIFI_BB_BRX_CLOCKS_20261226"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS", "HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"]
 
 [[divisions]]
 name = "Clock"
