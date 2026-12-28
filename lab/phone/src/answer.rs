@@ -145,6 +145,8 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Sought {
     pub row: Option<Bounds>,
+    /// A text that has our network's name in it.
+    pub named: Option<Bounds>,
     pub key: Option<Bounds>,
     pub join: Option<Bounds>,
     pub list: Option<Bounds>,
@@ -167,6 +169,7 @@ pub fn screen(text: &str) -> Result<Screen> {
         let (what, bounds) = line.split_once(' ').ok_or_else(refused)?;
         let place = match what {
             "row" => &mut sought.row,
+            "named" => &mut sought.named,
             "key" => &mut sought.key,
             "join" => &mut sought.join,
             "list" => &mut sought.list,

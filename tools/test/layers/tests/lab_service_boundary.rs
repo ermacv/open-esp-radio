@@ -2,7 +2,7 @@
 //! `cargo fw`, `cargo hil`, `cargo stand`, the HIL harness and the HIL
 //! scenarios that read the service's answers build against
 //! its protocol and client (`oer-lab-client`), never against the service,
-//! the board drivers (`oer-board-device` beneath them) the phone's ADB or the router's SSH, directly or through another crate.
+//! the board drivers (`oer-board-device` beneath them), the phone's ADB or the router's SSH, directly or through another crate.
 //! The records they exchange (`oer-lab-records`) lie below every one
 //! of their writers and readers. One package, named here, holds both the
 //! service and the client commands: `cargo stand`'s executable

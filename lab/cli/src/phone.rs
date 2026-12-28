@@ -8,7 +8,10 @@ use oer_lab_records::{
     claims::{AIR, Claim},
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{PHONE, ROUTER},
-    router::{EchoCount, RouterChannelWidth, RouterOperation},
+    router::{
+        EchoCount, ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat,
+        RouterOperation, RouterSecurity, RsnOverriding,
+    },
 };
 
 use crate::Result;
@@ -25,10 +28,80 @@ enum PhoneCommand {
     /// Print where the phone's Wi-Fi is as JSON; a network that is not ours
     /// has no name there. The phone lies on USB, unlocked.
     State,
-    /// The phone joins the router's WPA2 network, twenty echoes go each way
+    /// The phone joins the router's network, twenty echoes go each way
     /// and it forgets the network: a line for each. The phone lies on USB,
     /// unlocked, and nobody works it meanwhile.
-    Check,
+    Check(CheckArgs),
+}
+
+#[derive(clap::Args)]
+struct CheckArgs {
+    /// How the network is joined.
+    #[arg(long, value_enum, default_value_t = SecurityArg::Wpa2)]
+    security: SecurityArg,
+    /// The best of its frames.
+    #[arg(long, value_enum, default_value_t = FormatArg::Ht20)]
+    format: FormatArg,
+    /// The network heeds others on its channels and asks for a scan every so many seconds.
+    #[arg(long, value_name = "SECONDS")]
+    coexist: Option<u16>,
+    /// The network stops and starts once: the phone leaves it, and joins it again by a tap.
+    #[arg(long)]
+    restart: bool,
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum SecurityArg {
+    Wpa2,
+    /// WPA2 whose management frames may be protected.
+    Wpa2Offered,
+    /// WPA2 whose management frames have to be.
+    Wpa2Required,
+    Wpa3,
+    /// WPA2 and WPA3 at once.
+    Mixed,
+    /// The same, with the elements of RSN overriding.
+    MixedOverriding,
+}
+
+impl SecurityArg {
+    const fn is(self) -> RouterSecurity {
+        match self {
+            Self::Wpa2 => RouterSecurity::Wpa2(ManagementProtection::Off),
+            Self::Wpa2Offered => RouterSecurity::Wpa2(ManagementProtection::Offered),
+            Self::Wpa2Required => RouterSecurity::Wpa2(ManagementProtection::Required),
+            Self::Wpa3 => RouterSecurity::Wpa3,
+            Self::Mixed => RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
+            Self::MixedOverriding => RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+enum FormatArg {
+    NonHt,
+    Ht20,
+    Ht40,
+    He20,
+    He40,
+}
+
+impl FormatArg {
+    /// On `channel`, the secondary where the router has an HE network's too.
+    const fn on(self, channel: u8) -> RouterFormat {
+        let wide = if channel < 7 {
+            RouterChannelWidth::Mhz40Above
+        } else {
+            RouterChannelWidth::Mhz40Below
+        };
+        match self {
+            Self::NonHt => RouterFormat::NonHt,
+            Self::Ht20 => RouterFormat::Ht(RouterChannelWidth::Mhz20),
+            Self::Ht40 => RouterFormat::Ht(wide),
+            Self::He20 => RouterFormat::He(RouterChannelWidth::Mhz20),
+            Self::He40 => RouterFormat::He(wide),
+        }
+    }
 }
 
 /// Echoes each way: so many series of ten.
@@ -47,7 +120,7 @@ pub(crate) fn phone(owner: String, cli: PhoneCli) -> Result<ExitCode> {
             println!("{}", serde_json::to_string_pretty(&wifi)?);
             Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
         }
-        PhoneCommand::Check => {
+        PhoneCommand::Check(args) => {
             let stand = oer_lab_model::Stand::load(
                 &oer_os_files::Host,
                 &oer_lab_model::paths::stand_file()?,
@@ -67,7 +140,7 @@ pub(crate) fn phone(owner: String, cli: PhoneCli) -> Result<ExitCode> {
                     Claim::exclusive(AIR),
                 ],
             )?;
-            let whole = check(&mut client, channel)?;
+            let whole = check(&mut client, channel, &args)?;
             let code = if whole {
                 ExitCode::SUCCESS
             } else {
@@ -85,36 +158,79 @@ fn asks<T: serde::de::DeserializeOwned>(client: &mut Client, request: PhoneOpera
     Ok(serde_json::from_value(answer)?)
 }
 
+fn router(client: &mut Client, request: RouterOperation) -> Result<serde_json::Value> {
+    oer_os_process::check_cancelled()?;
+    crate::service::run(client, Operation::Router { request })
+}
+
+/// Ask the phone where its Wi-Fi is until `holds`, `longest` at the most: how long it took.
+fn until(
+    client: &mut Client,
+    longest: std::time::Duration,
+    holds: impl Fn(&PhoneWifi) -> bool,
+) -> Result<std::time::Duration> {
+    let began = std::time::Instant::now();
+    while !holds(&asks(client, PhoneOperation::State)?) {
+        if began.elapsed() > longest {
+            return Err(format!("the phone did not say so in {} s", longest.as_secs()).into());
+        }
+        oer_os_process::sleep(std::time::Duration::from_secs(1))?;
+    }
+    Ok(began.elapsed())
+}
+
+/// How long a phone may take to see that its network is gone.
+const NOTICES: std::time::Duration = std::time::Duration::from_secs(60);
 /// Whether every echo was answered.
-fn check(client: &mut Client, channel: u8) -> Result<bool> {
+fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
     let (ssid, passphrase) = (format!("oer-phone-{}", random(4)?), random(16)?);
-    crate::service::run(
+    let profile = router(
         client,
-        Operation::Router {
-            request: RouterOperation::ApplyStationProfile {
-                ssid: ssid.clone(),
-                passphrase: passphrase.clone(),
-                channel,
-                width: RouterChannelWidth::Ht20,
-                forward_host: None,
-            },
-        },
-    )?;
-    let joined: PhoneJoined = asks(
-        client,
-        PhoneOperation::Join {
+        RouterOperation::ApplyStationProfile {
             ssid: ssid.clone(),
-            passphrase: Some(passphrase),
+            passphrase: passphrase.clone(),
+            channel,
+            format: args.format.on(channel),
+            security: args.security.is(),
+            coexistence: args
+                .coexist
+                .map_or(RouterCoexistence::Ignored, |scan_seconds| {
+                    RouterCoexistence::Heeded { scan_seconds }
+                }),
+            forward_host: None,
         },
     )?;
+    println!("network: {:?}, {profile}", args.security);
+    let join = || PhoneOperation::Join {
+        ssid: ssid.clone(),
+        passphrase: Some(passphrase.clone()),
+    };
+    let joined: PhoneJoined = asks(client, join())?;
     println!(
         "joined: {:?} at {} MHz, {} ms from the tap to the address",
         joined.link.security, joined.link.frequency_mhz, joined.took_ms
     );
-    let address = joined
+    let mut address = joined
         .link
         .address
         .ok_or("the phone joined without an address")?;
+    if args.restart {
+        router(client, RouterOperation::StopAccessPoint)?;
+        // The phone notices some time later. What comes back has first to be gone.
+        let left = until(client, NOTICES, |wifi| !matches!(wifi, PhoneWifi::Ours(_)))?;
+        router(client, RouterOperation::StartAccessPoint)?;
+        // It may be on its owner's network by now, which it prefers: ours is tapped again, and asks for nothing.
+        let again: PhoneJoined = asks(client, join())?;
+        println!(
+            "stopped and started: the phone left {} s behind the stop, and was back {} ms behind a tap",
+            left.as_secs(),
+            again.took_ms
+        );
+        address = again
+            .link
+            .address
+            .ok_or("the phone joined again without an address")?;
+    }
     let mut from_the_phone = Vec::new();
     for _ in 0..SERIES {
         let echoes: PhoneEchoes = asks(
@@ -129,13 +245,11 @@ fn check(client: &mut Client, channel: u8) -> Result<bool> {
     println!("phone to router: {}", said(&from_the_phone));
     let mut from_the_router = Vec::new();
     for _ in 0..SERIES {
-        let echoes = crate::service::run(
+        let echoes = router(
             client,
-            Operation::Router {
-                request: RouterOperation::Ping {
-                    address,
-                    count: EchoCount::Ten,
-                },
+            RouterOperation::Ping {
+                address,
+                count: EchoCount::Ten,
             },
         )?;
         from_the_router.extend(answered(&echoes)?);
