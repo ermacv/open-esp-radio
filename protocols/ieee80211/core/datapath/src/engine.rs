@@ -3957,6 +3957,8 @@ where
 /// delete what it buffers when buffers are short). The bound of
 /// 11.2.3.10, the station's Listen Interval, is of a deletion for age;
 /// the time here only orders the clients.
+#[cold]
+#[inline(never)]
 fn give_up_held<
     'id,
     P,
