@@ -28,6 +28,7 @@ use oer_lab_model::{ResetStep, Stand, hubs::PortNumber, rom::ResetPath};
 use oer_lab_records::{
     claims::{AIR, Claim, covers},
     journal::ImageIdentity,
+    laptop::LaptopOperation,
     phone::PhoneOperation,
     readiness::{Emission, LAPTOP, PHONE, ROUTER, resources},
 };
@@ -397,8 +398,8 @@ impl Drivers for StandDrivers {
                 Ok(()) => Confirmation::Ready,
                 Err(reason) => Confirmation::Unavailable {
                     reason: format!("the laptop's radio is not given back: {reason}"),
-                    // It listens, and sends nothing.
-                    emission: Emission::Quiet,
+                    // An access point of ours may still be on it.
+                    emission: Emission::Unknown,
                 },
             };
         }
@@ -794,6 +795,11 @@ impl<'a> IntoConsole for BoardIntoConsole<'a> {
 fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
     let request = match operation {
         Operation::Router { request } => request,
+        Operation::Laptop {
+            request: LaptopOperation::Serve { .. },
+        } if !covers(claims, &[Claim::shared(AIR)]) => {
+            return Some("the laptop's network radiates: the lease must hold the air".to_owned());
+        }
         Operation::Phone {
             request: PhoneOperation::Join { .. } | PhoneOperation::Ping { .. },
         } if !covers(claims, &[Claim::shared(AIR)]) => {

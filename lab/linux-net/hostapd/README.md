@@ -1,26 +1,21 @@
 # Linux fixture hostapd
 
-`cargo stand fixture build-hostapd` owns downloading, SHA-256 verification,
-patching, configuration, compilation and parser verification, without root.
-No prebuilt binary from
-`/tmp` or an unrelated system package is used.
+`cargo stand fixture build-hostapd` downloads, verifies by SHA-256, patches, configures, compiles and tries the parser of
+[hostapd 2.12](https://w1.fi/releases/hostapd-2.12.tar.gz), without root (`oer_lab_fixture::hostapd`). The archive and
+the work lie in the checkout's `target/hil/hostapd`. The program and its `provenance.json`, the hashes of what it was made
+of, stand beside the runs of the LAB service, in `$XDG_DATA_HOME/open-esp-radio/hostapd`: the service starts it without a
+checkout.
 
-The source is [hostapd 2.12](https://w1.fi/releases/hostapd-2.12.tar.gz), pinned
-by archive SHA-256 in `lab/fixture/src/hostapd.rs`. The tracked `build.config`
-enables nl80211, HT/VHT/HE, WPA2 and control sockets for this fixture.
-`300-noscan.patch` is the unmodified OpenWrt patch included in this directory.
-Its author and provenance remain in the patch header. It adds configuration
-policy, not a bypass of the kernel's channel availability checks.
+**Nobody has to think of it.** A client that wants the laptop's radio runs the command before it asks for the lease
+(`oer_lab_client::client::prepare`). Of the same inputs it does nothing; a new program takes the place of the old one by
+a rename. The compiler and the system's libraries are inputs too.
 
-The build produces ignored `target/hil/hostapd/hostapd` and `provenance.json`.
-The provenance records source/config/patch/builder hashes, compiler and library
-versions, and the resulting binary hash. Reuse requires matching inputs and
-binary hash. Build outputs use the current Linux compiler and system libraries;
-this does not promise identical binaries across different host toolchains.
-The network helper runs `target/hil/hostapd/hostapd` from the checkout.
+`build.config` has nl80211, HT, VHT and HE, WPA2, SAE and the control socket. The patches, in their order:
 
-The helper selects `noscan=0` for normal coexistence. Explicit `force-ht40`
-selects `noscan=1` for HT40 only. In this patch, `noscan` skips both the initial
-OBSS scan and subsequent coexistence actions and client intolerance handling.
-`ht_coex=1` stays explicit; setting only `ht_coex=0` would not skip the initial
-scan. Neither mode relaxes the runner's actual channel/width validation.
+| Patch | Whose | What |
+| --- | --- | --- |
+| `300-noscan.patch` | OpenWrt's, unmodified; its author and origin stand in its header | `noscan=1` takes away the scan for neighbours before 40 MHz **and** the reading of the stations' 20/40 reports; `ht_coex=0` the reports alone |
+| `310-ht40-unscanned.patch` | ours | `oer_ht40_unscanned=1` takes away the scan alone: the network begins at 40 MHz, and a report narrows it |
+
+Ours is for one run, whose narrowing would have nothing left to narrow beside the neighbours of a house
+(`LaptopCoexistence::HeededUnscanned`); no other profile writes its word. No patch bypasses the kernel's channel checks.

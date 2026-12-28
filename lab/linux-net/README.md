@@ -39,8 +39,9 @@ their work and end with exit 1.
 ## One-time setup
 
 As the operator, from the checkout root. The helper takes its programs
-from the checkout: `target/hil/hostapd/hostapd`, `target/hil/udhcpc/busybox`
-and `target/debug/open-radio-net-client`.
+from the checkout, `target/hil/udhcpc/busybox` and
+`target/debug/open-radio-net-client`, and `hostapd` from where its build
+puts it ([hostapd](hostapd/README.md)).
 
 ```console
 install -D -m 0700 /usr/bin/setpriv ~/.local/libexec/oer-net-caps

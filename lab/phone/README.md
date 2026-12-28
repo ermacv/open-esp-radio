@@ -48,7 +48,7 @@ cargo stand phone check
 ```
 
 `check` has the phone join the router's network, of WPA2 at HT20 or as `--security`, `--format`, `--coexist` say, stops and starts it
-with `--restart`, sends twenty echoes each way and has it forget the network.
+with `--restart`, or the laptop's with `--laptop`, sends twenty echoes each way and has it forget the network.
 
 The names of the settings' package and of the dialog's button are those of one phone, a OnePlus with Android 13; another
 may have others (`script::PACKAGES`, `script::look`).

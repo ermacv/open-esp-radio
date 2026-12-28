@@ -1,11 +1,13 @@
 //! The operations of the laptop's Wi-Fi radio, this host's own, by `oer-lab-laptop`.
 
+use std::sync::atomic::Ordering;
+
 use oer_lab_capture::{
     channel::Ghz2_4Channel,
     monitor::{self, Kept},
 };
 use oer_lab_fixture::linux_net::state_dir;
-use oer_lab_laptop::{radio::Radio, shell::Shell};
+use oer_lab_laptop::{radio::Radio, serve::Served, shell::Shell};
 use oer_lab_model::Stand;
 use oer_lab_records::{laptop::LaptopOperation, router::CAPTURE_OCTETS};
 use oer_os_process::Parent;
@@ -33,28 +35,52 @@ pub(crate) fn run(
     stand: &Stand,
     io: &OperationIo,
 ) -> Result<serde_json::Value> {
-    let LaptopOperation::Listen {
-        channel,
-        width,
-        octets,
-    } = operation;
-    let on =
-        Ghz2_4Channel::new(*channel, monitor::width(*width)).map_err(|error| error.to_string())?;
-    beside_a_run(on, &io.air)?;
-    let kept = Kept::new(*octets).ok_or_else(|| {
-        format!("{octets} octets of a frame do not hold its headers, {CAPTURE_OCTETS} do")
-    })?;
-    let mut radio = radio(parent, stand)?;
-    radio.take()?;
-    let mut sink = Capture { io };
-    let report = monitor::capture(
-        &mut radio.listener(),
-        on,
-        kept,
-        &mut sink,
-        &monitor::HostClock,
-    )?;
-    serde_json::to_value(report).map_err(|error| error.to_string())
+    match operation {
+        LaptopOperation::Listen {
+            channel,
+            width,
+            octets,
+        } => {
+            let on = Ghz2_4Channel::new(*channel, monitor::width(*width))
+                .map_err(|error| error.to_string())?;
+            beside_a_run(on, &io.air)?;
+            let kept = Kept::new(*octets).ok_or_else(|| {
+                format!("{octets} octets of a frame do not hold its headers, {CAPTURE_OCTETS} do")
+            })?;
+            let mut radio = radio(parent, stand)?;
+            radio.take()?;
+            let mut sink = Capture { io };
+            serde_json::to_value(monitor::capture(
+                &mut radio.listener(),
+                on,
+                kept,
+                &mut sink,
+                &monitor::HostClock,
+            )?)
+        }
+        LaptopOperation::Serve {
+            ssid,
+            passphrase,
+            channel,
+            network,
+        } => {
+            let country = stand
+                .local_station
+                .as_ref()
+                .and_then(|station| station.country.as_deref())
+                .or_else(|| stand.legacy_bss.as_ref().map(|bss| bss.country.as_str()))
+                .ok_or("the stand file names no country for the laptop's network: [legacy_bss].country")?;
+            let served = Served::new(ssid, passphrase, *channel, *network, country)?;
+            let hostapd = oer_lab_fixture::hostapd::installed().map_err(|error| error.to_string())?;
+            serde_json::to_value(radio(parent, stand)?.serve(
+                &served,
+                &hostapd,
+                || io.output.ready(),
+                || io.stop.load(Ordering::SeqCst),
+            )?)
+        }
+    }
+    .map_err(|error| error.to_string())
 }
 
 /// Mark the radio as the service's, for a lease that names it.
