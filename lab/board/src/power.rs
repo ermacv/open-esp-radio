@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use oer_portable_values_bounded::{Index, Length};
+use oer_board_device::examine::ResetCause;
 
 /// The switchable hub port that powers a board whose reset ladder includes
 /// `power`: the hub's USB 2 location (`uhubctl --location`) and the port.
@@ -329,89 +329,6 @@ impl PowerLoss {
                 "the board left USB and returned, but its reset cause was not read",
             )),
         }
-    }
-}
-
-/// Where a chip holds why it last reset: one field of its platform
-/// publication, resolved through the binding index, and the code of a
-/// power-on reset (the value the chip profile's `[reset-cause]` names).
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ResetCauseField {
-    /// The address of the word holding the field.
-    pub address: u32,
-    pub bit_offset: Index<32>,
-    pub bit_width: Length<32>,
-    pub power_on: u32,
-}
-
-impl ResetCauseField {
-    /// The field `profile` names (`INSTANCE.REGISTER.FIELD` of the chip
-    /// root), from the register model of `chip` in the repository at `root`.
-    pub fn resolve(
-        root: &std::path::Path,
-        chip: &str,
-        profile: &oer_build_chip_facts::ResetCause,
-    ) -> crate::power::Result<Self> {
-        let loaded = oer_build_registers_model::Chip::load(&oer_os_files::Host, root, chip)?;
-        Self::of(&loaded.model, profile)
-            .map_err(|error| format!("{chip}'s register model: {error}").into())
-    }
-
-    fn of(
-        model: &oer_build_registers_model::chip_model::ChipModel,
-        profile: &oer_build_chip_facts::ResetCause,
-    ) -> std::result::Result<Self, String> {
-        let (register, _) = profile
-            .field
-            .rsplit_once('.')
-            .ok_or_else(|| format!("`{}` is not INSTANCE.REGISTER.FIELD", profile.field))?;
-        let field = model
-            .field(&profile.field)
-            .ok_or_else(|| format!("no field {}", profile.field))?;
-        let address = match model.register(register).map(|register| register.location) {
-            Some(oer_build_registers_model::chip_model::Location::Mmio { address }) => {
-                u32::try_from(address).map_err(|_| format!("{register} lies above 4 GiB"))?
-            }
-            _ => return Err(format!("no MMIO register {register}")),
-        };
-        let power_on = model
-            .field_value(&profile.field, &profile.power_on)
-            .ok_or_else(|| format!("{} has no value {}", profile.field, profile.power_on))?;
-        Ok(Self {
-            address,
-            bit_offset: field.low,
-            bit_width: field.width,
-            power_on,
-        })
-    }
-
-    /// The reset cause `word`, read at [`Self::address`], holds.
-    pub fn cause(&self, word: u32) -> ResetCause {
-        let above = 32_u32.saturating_sub(self.bit_width.to_u32());
-        let mask = u32::MAX.unbounded_shr(above);
-        ResetCause {
-            code: (word >> self.bit_offset.to_u32()) & mask,
-            power_on: self.power_on,
-        }
-    }
-}
-
-/// A chip's reset cause code, with the code of a power-on reset.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ResetCause {
-    pub code: u32,
-    power_on: u32,
-}
-
-impl ResetCause {
-    pub fn power_on(self) -> bool {
-        self.code == self.power_on
-    }
-}
-
-impl std::fmt::Display for ResetCause {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:#x}", self.code)
     }
 }
 

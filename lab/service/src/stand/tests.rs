@@ -436,66 +436,6 @@ fn a_stand_file_that_cannot_be_looked_at_refuses_the_resources() {
 }
 
 #[test]
-fn an_examination_names_each_hart_s_registers_or_why_it_was_not_read() {
-    use oer_board_device::openocd::{HartState, HartView};
-    let examination = oer_lab_board::stand::BoardExamination {
-        harts: vec![
-            HartView {
-                target: String::from("chip.cpu0"),
-                state: HartState::Examined(vec![
-                    (String::from("pc"), Some(0x2f81_f5a2)),
-                    (String::from("mtval"), None),
-                ]),
-            },
-            HartView {
-                target: String::from("chip.cpu1"),
-                state: HartState::Unexamined(String::from("Target not examined yet")),
-            },
-        ],
-        reset_cause: Some(3),
-        boot_stage: Some(oer_lab_board::stand::BootStageRead {
-            word: RUNTIME_ENTERED,
-            stage: oer_soc_espressif_family_contracts_layout::boot_stage::BootStage::read(
-                RUNTIME_ENTERED,
-            ),
-        }),
-    };
-    assert_eq!(
-        super::examination_json(&examination),
-        serde_json::json!({
-            "harts": [
-                {"target": "chip.cpu0", "registers": {"pc": 0x2f81_f5a2_u32, "mtval": null}},
-                {"target": "chip.cpu1", "unexamined": "Target not examined yet"},
-            ],
-            "reset_cause": 3,
-            "boot_stage": {"word": "0xb0070009", "stage": "RUNTIME"},
-        })
-    );
-    // A word that records no stage keeps its raw value; an unread word is
-    // null.
-    let garbage = oer_lab_board::stand::BoardExamination {
-        harts: Vec::new(),
-        reset_cause: None,
-        boot_stage: Some(oer_lab_board::stand::BootStageRead {
-            word: 0xdead_beef,
-            stage: None,
-        }),
-    };
-    assert_eq!(
-        super::examination_json(&garbage)["boot_stage"],
-        serde_json::json!({"word": "0xdeadbeef", "stage": null})
-    );
-    let unread = oer_lab_board::stand::BoardExamination {
-        boot_stage: None,
-        ..garbage
-    };
-    assert!(super::examination_json(&unread)["boot_stage"].is_null());
-}
-
-/// The word of the runtime's entry (`BootStage::RuntimeEntered`).
-const RUNTIME_ENTERED: u32 = 0xb007_0009;
-
-#[test]
 fn a_port_stays_off_no_longer_than_the_bound_and_no_shorter_than_a_second() {
     let drivers = drivers(&Memory::new());
     let port = PortNumber::new(1).unwrap();

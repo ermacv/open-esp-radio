@@ -982,7 +982,7 @@ fn the_counts_name_every_boot_with_a_loss_or_an_asked_hello_once_and_only_the_de
 fn run_resetting(case: Case) -> (Vec<(Option<&'static str>, u8)>, String, String) {
     let (device, link) = Device::new(50);
     let server = thread::spawn(move || serve(device));
-    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true, true)]);
+    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true)]);
     board.image_up.set(true);
     board.hello = hello;
     board.serve = answer;
@@ -1068,7 +1068,7 @@ fn a_clean_run_with_a_reset_prints_no_counters_and_no_notes() {
 fn the_examination_of_a_board_that_said_no_hello_is_kept_beside_the_case() {
     let (device, link) = Device::new(50);
     let server = thread::spawn(move || serve(device));
-    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(true, false)]);
+    let mut board = crate::fakes::FakeBoard::new(vec![crate::fakes::rts(false)]);
     board.image_up.set(true);
     board.hello = hello;
     board.serve = answer;

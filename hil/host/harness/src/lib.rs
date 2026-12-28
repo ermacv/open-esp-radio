@@ -59,7 +59,7 @@ pub use examine::CrashChain;
 pub use finish::Cleanup;
 pub use oer_analysis_profile::{Permille, Table};
 pub use oer_build_image_bundle::BuildChoice;
-pub use oer_lab_client::protocol::Operation;
+pub use oer_lab_access::laboratory::Operation;
 pub use operate::{Operated, Operating};
 pub use profile::Profiled;
 pub use run::{Outcome, Verdict};
@@ -112,7 +112,7 @@ pub struct Scenario {
     /// command, so a scenario that never commands one leases the board
     /// alone), shared when they turn a radio on, exclusive when they
     /// measure it.
-    pub(crate) air: Option<oer_lab_records::claims::Mode>,
+    pub(crate) air: Option<oer_lab_access::laboratory::Mode>,
     /// The period of its profile, where its cases judge it:
     /// it has one whether the run asks for it or not.
     profile: Option<Duration>,
@@ -166,7 +166,7 @@ impl Scenario {
     /// This scenario, whose cases turn a radio on.
     pub const fn using_air(self) -> Self {
         Self {
-            air: Some(oer_lab_records::claims::Mode::Shared),
+            air: Some(oer_lab_access::laboratory::Mode::Shared),
             ..self
         }
     }
@@ -175,7 +175,7 @@ impl Scenario {
     /// runs beside it.
     pub const fn using_air_exclusively(self) -> Self {
         Self {
-            air: Some(oer_lab_records::claims::Mode::Exclusive),
+            air: Some(oer_lab_access::laboratory::Mode::Exclusive),
             ..self
         }
     }
@@ -729,11 +729,15 @@ fn failure(error: CallError) -> Failure {
 /// The command line every scenario program takes.
 #[derive(clap::Parser)]
 struct Arguments {
-    /// The device under test, by its stand-file id or MAC; without it, the
-    /// one board of the image's chip with the `dut` role. A scenario of
+    /// The device under test, by its MAC, its port or its stand-file id; without it, the
+    /// one board of the image's chip, of a laboratory's those with the `dut` role. A scenario of
     /// several devices names each role's: `--board <role>=<board>`, repeated.
     #[arg(long = "board")]
     boards: Vec<String>,
+    /// Go to the board itself, past the laboratory's service of this computer, which does not see it
+    /// then: for a scenario of one board that needs nothing else.
+    #[arg(long)]
+    direct: bool,
     /// Run only this case. May be repeated.
     #[arg(long = "case")]
     cases: Vec<String>,
@@ -749,7 +753,7 @@ struct Arguments {
     features: Vec<String>,
     /// Run images that break a check, each a probe: the last line and the results
     /// file name the flag and the checks. Without it such an image is refused
-    /// before a board is leased.
+    /// before a board is held.
     #[arg(long)]
     diagnostic: bool,
     /// Shuffle the ordinary code and read-only data of every image by this
@@ -832,6 +836,10 @@ fn scenario_main(
     let selection = stand::Selection {
         boards: arguments.boards.clone(),
         needs: build::needs(groups, &selected),
+        asked: match arguments.direct {
+            true => oer_lab_access::Asked::Direct,
+            false => oer_lab_access::Asked::Nothing,
+        },
     };
     let (outcomes, cleanup) = match stand::Session::open(parent, scenario, &selection, &choice) {
         Ok(mut session) => {

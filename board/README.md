@@ -18,6 +18,7 @@ how its power is switched, is `lab`'s, which stands on these crates.
 | `port` | `Port`, the one opener of a serial line: by path with `Settings` (line rate, read timeout, modem lines `Kept` or `Released`, how long a busy open is retried); reads, writes, RTS/DTR, clearing input and the descriptor, no protocol. The console, resets, the flash writer, and whoever reads a console open through it |
 | `flash` | The one flash writer: an image bundle's segments through one espflash library connection for the chip its profile names, retries of a failed serial link, unchanged segments skipped after an MD5 comparison, the OTA selection last |
 | `reset` | The USB Serial/JTAG openers and resets: into the image, and into the ROM's download mode |
+| `examine` | A board that stopped answering, looked at by its JTAG without a reset: each hart's registers, why the chip last reset and how far its boot came |
 | `openocd` | The one OpenOCD: located in the ESP-IDF tools of the shared cache; reset, register and word reads without a reset |
 | `console` | The one serial line reader and its bounded reads |
 | `host` | What this host could not be read (`Unreadable`: a path of sysfs, `/dev` or the ESP-IDF tools, or the serial ports' enumeration) with its next step; absence is an answer only where it is the fact asked |

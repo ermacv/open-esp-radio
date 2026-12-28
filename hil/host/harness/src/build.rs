@@ -1,7 +1,7 @@
 //! The build a run's images are made with, by role, and the groups of cases
 //! each build is for.
 
-use oer_lab_records::claims::{
+use oer_lab_access::laboratory::{
     Claim,
     spectrum::{self, Emits, Spectrum},
 };

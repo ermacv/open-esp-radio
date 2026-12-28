@@ -538,7 +538,7 @@ impl Drivers for StandDrivers {
             Operation::Examine { board } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 let examination = self.profiled(board)?.examine().map_err(text)?;
-                Ok(examination_json(&examination))
+                Ok(examination.record())
             }
             Operation::Console { board, reset } => {
                 let (board, _turn) = self.board(board, claims, &stop)?;
@@ -856,39 +856,3 @@ fn inventory(
 
 #[cfg(test)]
 mod tests;
-
-/// The result of `Operation::Examine`: each hart's registers or why it was
-/// not read, the reset cause's code, and the boot's stage word (`word`, and
-/// `stage`, its name or null when the word records no stage), null when
-/// not read.
-fn examination_json(examination: &oer_lab_board::stand::BoardExamination) -> serde_json::Value {
-    use oer_board_device::openocd::HartState;
-    let harts = examination
-        .harts
-        .iter()
-        .map(|hart| match &hart.state {
-            HartState::Examined(registers) => serde_json::json!({
-                "target": hart.target,
-                "registers": registers
-                    .iter()
-                    .map(|(name, value)| (name.clone(), serde_json::json!(value)))
-                    .collect::<serde_json::Map<_, _>>(),
-            }),
-            HartState::Unexamined(reason) => serde_json::json!({
-                "target": hart.target,
-                "unexamined": reason,
-            }),
-        })
-        .collect::<Vec<_>>();
-    let boot_stage = examination.boot_stage.map(|read| {
-        serde_json::json!({
-            "word": format!("{:#010x}", read.word),
-            "stage": read.stage.map(|stage| stage.name()),
-        })
-    });
-    serde_json::json!({
-        "harts": harts,
-        "reset_cause": examination.reset_cause,
-        "boot_stage": boot_stage,
-    })
-}

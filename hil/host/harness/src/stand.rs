@@ -1,31 +1,19 @@
-//! The scenario's session on the stand: its image built, its board leased
-//! from the LAB service and written, and the link on the board's console.
+//! The scenario's session on its boards: its image built, its board held
+//! and written, and the link on the board's console. Which way the boards are reached, directly or
+//! through a laboratory's service, is `oer-lab-access`'s, and the same for all below.
 //! [`Session::finish`] checks the device under test at the end of the
-//! cases and [`Session::release`] ends the lease with the LAB service's
-//! report of the board's end state; dropping the session releases the link
-//! and the lease without that report, also when a stage of opening failed.
-//! The service owns the board throughout: every write, reset and console
-//! goes through it, and it alone brings the board to its end state.
+//! cases and [`Session::release`] lets the boards go, with what a laboratory reports of
+//! their end; dropping the session releases the link
+//! and the boards without that report, also when a stage of opening failed.
 
-use std::{
-    num::NonZeroU32,
-    path::Path,
-    path::PathBuf,
-    sync::{Mutex, PoisonError},
-    time::Duration,
-};
+use std::{num::NonZeroU32, path::Path, path::PathBuf, rc::Rc, time::Duration};
 
 use oer_board_host_link::Link;
 use oer_build_image_build::images;
 use oer_build_image_bundle::ImageBundle;
-use oer_lab_client::{
-    client::Client,
-    protocol::{LeaseRequest, Operation},
-};
-use oer_lab_model::{BoardRole, Stand};
-use oer_lab_records::{
-    claims::{AIR, Claim},
-    journal::ImageIdentity,
+use oer_lab_access::{
+    Asked, Beside, Held, Program, Reset, Start, Uses, Way,
+    laboratory::{AIR, Claim, Operation},
 };
 
 use crate::finish::{self, Cleanup, Ending, Waits};
@@ -44,7 +32,7 @@ pub(crate) const WAITS: Waits = Waits {
 pub(crate) struct Choice {
     pub(crate) features: crate::build::RoleFeatures,
     pub(crate) default_features: bool,
-    /// What becomes of a check that an image breaks: a refusal before any board is leased, or
+    /// What becomes of a check that an image breaks: a refusal before any board is held, or
     /// its name in the run's last line.
     pub(crate) broken: images::WhenBroken,
     /// The seed every image is shuffled by.
@@ -53,16 +41,18 @@ pub(crate) struct Choice {
 
 /// What a run takes of the stand: each role's board, as the command line names it, and what
 /// its cases need.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Selection {
     /// `role=board`, or a bare board for a scenario of one device.
     pub(crate) boards: Vec<String>,
     /// What the run's cases need beside the boards.
     pub(crate) needs: Vec<Need>,
+    /// Which way the boards are reached.
+    pub(crate) asked: Asked,
 }
 
 /// One device under test of the session. Declared in drop order: the link
-/// closes its console before the lease ends with the client.
+/// closes its console before its board is let go.
 pub(crate) struct SessionDevice {
     link: Option<Link>,
     image_crc32: u32,
@@ -71,7 +61,7 @@ pub(crate) struct SessionDevice {
     /// The seed the image was shuffled by, as its bundle records it.
     layout_seed: Option<NonZeroU32>,
     board: StandBoard,
-    /// The board's stand-file id.
+    /// The board's name: its stand-file id, or its MAC.
     board_id: String,
     /// The functions of the images written, which name an examination's
     /// addresses.
@@ -119,7 +109,7 @@ impl SessionDevice {
         self.layout_seed
     }
 
-    /// The board's stand-file id.
+    /// The board's name: its stand-file id, or its MAC.
     pub(crate) fn board_id(&self) -> &str {
         &self.board_id
     }
@@ -215,8 +205,6 @@ fn images(elfs: &[(&'static str, PathBuf)]) -> Vec<oer_board_host_link::Function
 pub(crate) struct Session {
     devices: Vec<SessionDevice>,
     equipment: StandEquipment,
-    /// The lease's client, which every board of the session shares.
-    client: std::rc::Rc<Mutex<Client>>,
     /// The checkout the scenario runs in.
     root: PathBuf,
     /// The checkout's source when the images were built.
@@ -242,11 +230,11 @@ pub(crate) fn package_choice(
 }
 
 impl Session {
-    /// Resolve each role's board (the one device under test of the image's
-    /// chip for a scenario of one) and the stand owner, then
-    /// build each role's image, lease the boards, write each image unless its
-    /// board runs it, and open each link with a reset. A selection or an
-    /// owner that cannot be resolved fails before the build. Git and the
+    /// Find each role's board (the one device under test of the image's
+    /// chip for a scenario of one) and whether the way to it has what the run's cases need, then
+    /// build each role's image, hold the boards, write each image unless its
+    /// board runs it, and open each link with a reset. What cannot be had
+    /// fails before the build. Git and the
     /// image pipeline start under `parent`.
     pub(crate) fn open(
         parent: oer_os_process::Parent,
@@ -257,9 +245,20 @@ impl Session {
         let root = oer_build_repository_checkout::Checkout::discover("HIL scenario")?.root;
         // Read before the build: the images are built from this checkout.
         let source = crate::source::Source::read(parent, &root)?;
-        let stand = Stand::load(&oer_os_files::Host, &oer_lab_model::path()?)?;
-        let (boards, owner) = resolve(&stand, scenario, selection, || {
-            Ok(oer_lab_client::owner::from_environment()?.to_string())
+        let way = Way::choose(
+            Program {
+                parent,
+                root: root.clone(),
+                name: "hil",
+                command: format!("hil {}", scenario.name),
+            },
+            selection.asked,
+        )?;
+        let beside = beside(scenario, &selection.needs);
+        way.has(scenario.roles().len(), &beside)?;
+        let boards = resolve(scenario, &selection.boards, |named| match named {
+            Named::Any(named) => way.device(named, &[images::CHIP]),
+            Named::Role(name) => way.board(Some(name), Uses::Changes(&[images::CHIP])),
         })?;
         let run = run_folder(&root, scenario);
         let mut bundles = Vec::with_capacity(boards.len());
@@ -276,51 +275,31 @@ impl Session {
             let texts = texts(&bundle, &run, role.name);
             bundles.push((bundle, built, image_crc32, elfs, texts, broken, bounds));
         }
-        let mut client = Client::open(parent, &format!("hil {}", scenario.name))?;
         let names = boards
             .iter()
-            .map(|board| board.id.as_str())
+            .map(oer_lab_access::Board::name)
             .collect::<Vec<_>>()
             .join(", ");
         eprintln!("hil: waiting for {names}");
-        let macs = boards
-            .iter()
-            .map(|board| board.mac.clone())
-            .collect::<Vec<_>>();
-        let claims = claims(&macs, scenario, &selection.needs);
-        oer_lab_client::client::prepare(parent, &claims)?;
-        client.acquire(
-            LeaseRequest {
-                owner: owner.clone(),
-                work: format!("hil {}", scenario.name),
-                scenarios: vec![scenario.name.to_owned()],
-                run: None,
-                claims,
-                maintenance: None,
-                divisible: false,
-            },
-            &mut |message| eprintln!("hil: {message}"),
-        )?;
-        let client = std::rc::Rc::new(Mutex::new(client));
+        let held = Rc::new(way.session(&boards, &beside)?);
         let mut devices = Vec::with_capacity(boards.len());
-        for ((board, role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in
-            boards.iter().zip(scenario.roles()).zip(bundles)
+        for (((board, held), role), (bundle, built, image_crc32, elfs, texts, broken, bounds)) in
+            boards
+                .iter()
+                .zip(held.boards())
+                .zip(scenario.roles())
+                .zip(bundles)
         {
-            let stand_board = StandBoard {
-                parent,
-                client: std::rc::Rc::clone(&client),
-                board: board.mac.clone(),
-                owner: owner.clone(),
-            };
-            stand_board.write(&root, role.image, &bundle)?;
-            let link = stand_board.link(true)?;
+            let stand_board = StandBoard(held.clone());
+            stand_board.write(role.image, &bundle)?;
+            let link = stand_board.link(Start::Resets)?;
             devices.push(SessionDevice {
                 link: Some(link),
                 image_crc32,
                 built,
                 layout_seed: bundle.layout_seed,
                 board: stand_board,
-                board_id: board.id.clone(),
+                board_id: board.name().to_owned(),
                 images: images(&elfs),
                 texts,
                 chip: bundle.chip.clone(),
@@ -329,14 +308,10 @@ impl Session {
                 bounds,
             });
         }
-        let equipment = StandEquipment {
-            client: std::rc::Rc::clone(&client),
-            run,
-        };
+        let equipment = StandEquipment { held, run };
         Ok(Self {
             devices,
             equipment,
-            client,
             root,
             source,
         })
@@ -382,107 +357,63 @@ impl Session {
         cleanup
     }
 
-    /// Close the links and finish the lease: the
-    /// LAB service stops its operations and confirms the boards' end state,
-    /// or says why not.
+    /// Close the links and let the boards go: a laboratory's service stops its operations and resets
+    /// the boards, or says what it left unavailable.
     pub(crate) fn release(&mut self) -> std::result::Result<(), String> {
         for device in &mut self.devices {
             drop(device.link.take());
         }
-        self.client
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .release()
-            .into_result()
+        self.equipment.held.end()
     }
 }
 
-/// A leased board, reached through the service; its write asks Git under
-/// `parent`.
-pub(crate) struct StandBoard {
-    parent: oer_os_process::Parent,
-    client: std::rc::Rc<Mutex<Client>>,
-    /// The board's MAC.
-    board: String,
-    owner: String,
-}
+/// A board that the session holds.
+pub(crate) struct StandBoard(Held);
 
 impl StandBoard {
-    fn client(&self) -> std::sync::MutexGuard<'_, Client> {
-        self.client.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Run `operation` to its result, its output discarded.
-    fn run(&self, operation: Operation) -> std::result::Result<serde_json::Value, String> {
-        self.client().run(operation, &mut std::io::sink(), None)
-    }
-
-    /// Write `bundle` unless the board runs it; the service journals it.
-    fn write(&self, root: &Path, image: &str, bundle: &ImageBundle) -> Result<()> {
+    /// Write `bundle` unless the board runs it.
+    fn write(&self, image: &str, bundle: &ImageBundle) -> Result<()> {
         eprintln!("hil: writing {image} unless the board runs it");
-        let git = |arguments: &[&str]| {
-            oer_build_repository_checkout::git::text(self.parent, root, arguments).ok()
-        };
-        let written = self.run(Operation::Flash {
-            board: self.board.clone(),
-            bundle: bundle.directory().display().to_string(),
-            image: ImageIdentity {
-                name: image.to_owned(),
-                sha256: String::new(),
-                commit: git(&["rev-parse", "HEAD"]),
-                dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
-                origin: std::env::args().collect::<Vec<_>>().join(" "),
-            },
-            owner: self.owner.clone(),
-            skip_carried: true,
-        })?;
-        if written.get("written") == Some(&serde_json::Value::Bool(false)) {
+        if !self.0.carry(image, bundle)? {
             eprintln!("hil: the board runs {image} already");
         }
         Ok(())
     }
 
-    /// A link on the board's console, opened with a reset into its image
-    /// when `reset`.
-    fn link(&self, reset: bool) -> std::result::Result<Link, String> {
-        let console = self.client().start(Operation::Console {
-            board: self.board.clone(),
-            reset,
-        })?;
-        let line = oer_lab_client::line::bridge(console).map_err(|error| error.to_string())?;
+    /// A link on the board's console, opened as `start` says.
+    fn link(&self, start: Start) -> std::result::Result<Link, String> {
+        let line = oer_lab_access::console::line(self.0.console(start)?)
+            .map_err(|error| error.to_string())?;
         Link::start(
             Box::new(line),
             std::sync::Arc::new(oer_os_clock::HostClock::new()),
         )
         .map_err(|error| error.to_string())
     }
+
+    fn reset_by(&self, reset: Reset) -> std::result::Result<(), String> {
+        self.0
+            .reset(reset)
+            .map(drop)
+            .map_err(|error| error.to_string())
+    }
 }
 
 impl finish::Board for StandBoard {
     fn examine(&self) -> std::result::Result<serde_json::Value, String> {
-        self.run(Operation::Examine {
-            board: self.board.clone(),
-        })
+        self.0.examine().map_err(|error| error.to_string())
     }
 
     fn reset(&self) -> std::result::Result<(), String> {
-        self.run(Operation::Reset {
-            board: self.board.clone(),
-            path: None,
-        })
-        .map(drop)
+        self.reset_by(Reset::First)
     }
 
     fn power_cycle(&self) -> std::result::Result<(), String> {
-        self.run(Operation::Reset {
-            board: self.board.clone(),
-            path: Some(oer_lab_model::rom::ResetPath::Power),
-        })
-        .map(drop)
+        self.reset_by(Reset::Power)
     }
 
     fn connect(&self) -> std::result::Result<Link, String> {
-        self.link(false)
+        self.link(Start::Joins)
     }
 }
 
@@ -497,9 +428,9 @@ fn run_folder(root: &Path, scenario: &Scenario) -> PathBuf {
         .join(format!("{}-{nanos}", scenario.name))
 }
 
-/// The LAB service's operations under the run's lease, and the run's folder.
+/// The operations on what the session holds beside its boards, and the run's folder.
 pub(crate) struct StandEquipment {
-    client: std::rc::Rc<Mutex<Client>>,
+    held: Rc<oer_lab_access::Session>,
     run: PathBuf,
 }
 
@@ -523,11 +454,7 @@ pub(crate) fn new_file(path: &Path) -> std::io::Result<std::fs::File> {
 
 impl Equipment for StandEquipment {
     fn start(&self, operation: Operation) -> std::result::Result<Started, String> {
-        let mut running = self
-            .client
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .start(operation)?;
+        let mut running = self.held.start(operation)?;
         let input = running.input();
         Ok(Started {
             events: Box::new(move || running.event()),
@@ -551,13 +478,12 @@ impl Equipment for StandEquipment {
     }
 }
 
-/// What a run of `scenario` on the boards with `macs` leases: the boards,
+/// What a run of `scenario` takes beside its boards:
 /// what its cases need, and the air as the scenario uses it.
-fn claims(macs: &[String], scenario: &Scenario, needs: &[Need]) -> Vec<Claim> {
-    let mut claims = macs
+fn beside(scenario: &Scenario, needs: &[Need]) -> Beside {
+    let mut claims = needs
         .iter()
-        .map(|mac| Claim::board(mac))
-        .chain(needs.iter().flat_map(|need| need.claims()))
+        .flat_map(|need| need.claims())
         .collect::<Vec<_>>();
     if let Some(mode) = scenario.air {
         claims.push(Claim {
@@ -565,7 +491,11 @@ fn claims(macs: &[String], scenario: &Scenario, needs: &[Need]) -> Vec<Claim> {
             mode,
         });
     }
-    claims
+    Beside {
+        scenario: Some(scenario.name),
+        equipment: needs.iter().filter_map(|need| need.resource()).collect(),
+        claims,
+    }
 }
 
 /// Where an image built with `features` lies, `output` being its place without them: beside it, so
@@ -618,115 +548,61 @@ fn build(
     Ok((bundle, crate::run::Broken::of(&report), bounds))
 }
 
-/// Each role's board on `stand` as `selection` names it (the one device
-/// under test of the image's chip for a scenario of one, named or not) and
-/// the owner `owner` resolves, in that order: everything a run needs from
-/// the stand before it builds anything.
-type Resolved = (Vec<oer_lab_model::Board>, String);
-
-fn resolve(
-    stand: &Stand,
-    scenario: &Scenario,
-    selection: &Selection,
-    owner: impl FnOnce() -> Result<String>,
-) -> Result<Resolved> {
-    let roles = scenario.roles();
-    let resources = oer_lab_records::readiness::resources(stand);
-    if let Some(missing) = selection
-        .needs
-        .iter()
-        .filter_map(|need| need.resource())
-        .find(|need| !resources.iter().any(|resource| resource == need))
-    {
-        return Err(
-            format!("the stand file names no `{missing}`, which the run's cases need").into(),
-        );
-    }
-    let named = |selector: &str| {
-        stand
-            .board(selector)
-            .cloned()
-            .ok_or_else(|| -> Box<dyn std::error::Error + Send + Sync> {
-                format!("the stand file has no board `{selector}`").into()
-            })
-    };
-    let boards = match (roles, selection.boards.as_slice()) {
-        ([_], [selector]) if !selector.contains('=') => vec![named(selector)?],
-        ([_], []) => vec![device_under_test(stand)?.clone()],
-        _ => {
-            let mut boards = Vec::with_capacity(roles.len());
-            for role in roles {
-                let prefix = format!("{}=", role.name);
-                let Some(selector) = selection
-                    .boards
-                    .iter()
-                    .find_map(|selector| selector.strip_prefix(prefix.as_str()))
-                else {
-                    return Err(format!(
-                        "name the board of the role `{}` with --board {}=<board>",
-                        role.name, role.name
-                    )
-                    .into());
-                };
-                boards.push(named(selector)?);
-            }
-            if let Some(unknown) = selection.boards.iter().find(|selector| {
-                !roles
-                    .iter()
-                    .any(|role| selector.starts_with(&format!("{}=", role.name)))
-            }) {
-                return Err(format!("the scenario has no role for --board {unknown}").into());
-            }
-            boards
-        }
-    };
-    Ok((boards, owner()?))
+/// How the command line names a device's board.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Named<'a> {
+    /// The one device of a scenario, named or not.
+    Any(Option<&'a str>),
+    /// The device of a role.
+    Role(&'a str),
 }
 
-/// The one board of the image's chip that may be a device under test.
-fn device_under_test(stand: &Stand) -> Result<&oer_lab_model::Board> {
-    let candidates = stand
-        .boards
-        .iter()
-        .filter(|board| board.chip == images::CHIP && board.has_role(BoardRole::Dut))
-        .collect::<Vec<_>>();
-    match candidates.as_slice() {
-        [board] => Ok(board),
-        [] => Err(format!(
-            "the stand file has no {} board with the dut role",
-            images::CHIP
-        )
-        .into()),
-        _ => Err(format!(
-            "the stand file has several {} boards with the dut role; name one with --board",
-            images::CHIP
-        )
-        .into()),
+/// Each role's board, in the scenario's order, as `boards` of the command line name them and `find` finds them.
+fn resolve<B>(
+    scenario: &Scenario,
+    boards: &[String],
+    mut find: impl FnMut(Named<'_>) -> Result<B>,
+) -> Result<Vec<B>> {
+    let roles = scenario.roles();
+    match (roles, boards) {
+        ([_], []) => return Ok(vec![find(Named::Any(None))?]),
+        ([_], [board]) if !board.contains('=') => {
+            return Ok(vec![find(Named::Any(Some(board)))?]);
+        }
+        _ => {}
     }
+    let of = |role: &crate::Role| {
+        boards.iter().find_map(|board| {
+            board
+                .split_once('=')
+                .filter(|(name, _)| *name == role.name)
+                .map(|(_, board)| board)
+        })
+    };
+    let mut found = Vec::with_capacity(roles.len());
+    for role in roles {
+        let Some(board) = of(role) else {
+            return Err(format!(
+                "name the board of the role `{}` with --board {}=<board>",
+                role.name, role.name
+            )
+            .into());
+        };
+        found.push(find(Named::Role(board))?);
+    }
+    if let Some(unknown) = boards.iter().find(|board| {
+        !roles
+            .iter()
+            .any(|role| board.starts_with(&format!("{}=", role.name)))
+    }) {
+        return Err(format!("the scenario has no role for --board {unknown}").into());
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A stand with `duts` boards of the image's chip that may be the
-    /// device under test.
-    fn stand_with(duts: usize) -> Stand {
-        let mut text = String::from(
-            "schema = 2\n[stand]\nid = \"t\"\nair = \"exclusive\"\n\
-             [[hub]]\nid = \"h\"\nusb2 = \"1-1\"\n",
-        );
-        for index in 0..duts {
-            text.push_str(&format!(
-                "[[board]]\nid = \"dut-{index}\"\nusb-serial = \"02:00:00:00:25:6{index}\"\n\
-                 chip = \"{chip}\"\nradios = [\"wifi-2g4\"]\nroles = [\"dut\", \"peer\"]\n\
-                 port = {{ hub = \"h\", port = {port} }}\nreset = [\"jtag\"]\n",
-                chip = images::CHIP,
-                port = index + 1,
-            ));
-        }
-        Stand::parse(&text).unwrap()
-    }
 
     const ONE: Scenario = Scenario::new("aes", "hil-aes", &[]);
     const PAIR_ROLES: &[crate::Role] = &[
@@ -734,17 +610,6 @@ mod tests {
         crate::Role::new("sender", "esp32s31-case-c-sender", &[]),
     ];
     const PAIR: Scenario = Scenario::with_roles("pair", PAIR_ROLES);
-
-    fn selecting(boards: &[&str]) -> Selection {
-        Selection {
-            boards: boards.iter().map(|board| (*board).to_owned()).collect(),
-            needs: Vec::new(),
-        }
-    }
-
-    fn ids(boards: &[oer_lab_model::Board]) -> Vec<&str> {
-        boards.iter().map(|board| board.id.as_str()).collect()
-    }
 
     #[test]
     fn the_images_of_two_roles_that_differ_in_features_lie_apart() {
@@ -763,115 +628,63 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_ambiguous_board_selection_fails_before_the_owner_or_the_build() {
-        let stand = stand_with(2);
-        let mut asked = false;
-        let error = resolve(&stand, &ONE, &selecting(&[]), || {
-            asked = true;
-            Ok("owner".to_owned())
-        })
-        .unwrap_err();
-        assert!(
-            error.to_string().contains("name one with --board"),
-            "{error}"
-        );
-        assert!(!asked, "the owner is asked only for a resolved board");
-        let error = resolve(&stand, &ONE, &selecting(&["dut-9"]), || {
-            Ok("owner".to_owned())
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("no board `dut-9`"), "{error}");
+    /// The boards of `scenario` as its command line `boards` names them, each as it is asked for.
+    fn asked(scenario: &Scenario, boards: &[&str]) -> Result<Vec<String>> {
+        let boards = boards
+            .iter()
+            .map(|&board| board.to_owned())
+            .collect::<Vec<_>>();
+        resolve(scenario, &boards, |named| Ok(format!("{named:?}")))
     }
 
     #[test]
-    fn a_named_or_single_board_resolves_with_its_owner() {
-        let stand = stand_with(2);
-        let (boards, owner) = resolve(&stand, &ONE, &selecting(&["dut-1"]), || {
-            Ok("owner".to_owned())
-        })
-        .unwrap();
-        assert_eq!((ids(&boards), owner.as_str()), (vec!["dut-1"], "owner"));
-        let single = stand_with(1);
-        let (boards, ..) =
-            resolve(&single, &ONE, &selecting(&[]), || Ok("owner".to_owned())).unwrap();
-        assert_eq!(ids(&boards), ["dut-0"]);
-        let error = resolve(&single, &ONE, &selecting(&[]), || {
-            Err("no stand owner is registered".into())
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("no stand owner"), "{error}");
+    fn one_device_is_named_or_the_only_one() {
+        assert_eq!(asked(&ONE, &[]).unwrap(), ["Any(None)"]);
+        assert_eq!(asked(&ONE, &["dut-1"]).unwrap(), ["Any(Some(\"dut-1\"))"]);
+        assert_eq!(asked(&ONE, &["dut=dut-1"]).unwrap(), ["Role(\"dut-1\")"]);
+        let refused = resolve::<()>(&ONE, &[], |_| Err("several boards".into()));
+        assert!(refused.unwrap_err().to_string().contains("several boards"));
     }
 
     #[test]
     fn each_role_names_its_board() {
-        let stand = stand_with(3);
-        let owner = || Ok("owner".to_owned());
-        let (boards, _) = resolve(
-            &stand,
-            &PAIR,
-            &selecting(&["sender=dut-1", "receiver=dut-0"]),
-            owner,
-        )
-        .unwrap();
-        assert_eq!(ids(&boards), ["dut-0", "dut-1"], "the scenario's order");
-        for (selection, expected) in [
-            (selecting(&["receiver=dut-0"]), "--board sender=<board>"),
+        assert_eq!(
+            asked(&PAIR, &["sender=dut-1", "receiver=dut-0"]).unwrap(),
+            ["Role(\"dut-0\")", "Role(\"dut-1\")"],
+            "the scenario's order"
+        );
+        for (boards, expected) in [
+            (&["receiver=dut-0"][..], "--board sender=<board>"),
+            (&[], "--board receiver=<board>"),
             (
-                selecting(&["receiver=dut-0", "sender=dut-1", "other=dut-2"]),
+                &["receiver=dut-0", "sender=dut-1", "other=dut-2"],
                 "no role for --board other=dut-2",
             ),
         ] {
-            let error = resolve(&stand, &PAIR, &selection, owner).unwrap_err();
+            let error = asked(&PAIR, boards).unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
     }
 
-    /// Before anything is built: the owner is not asked for yet.
     #[test]
-    fn a_need_the_stand_file_does_not_name_is_refused() {
-        let selection = Selection {
-            needs: vec![Need::Exclusive("router")],
-            ..selecting(&[])
-        };
-        let error = resolve(&stand_with(1), &ONE, &selection, || {
-            panic!("the owner is asked for a run that cannot be")
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("names no `router`"), "{error}");
-    }
-
-    #[test]
-    fn a_run_leases_the_air_only_for_a_scenario_that_turns_a_radio_on() {
-        let mac = "02:00:00:00:00:01";
-        let macs = [mac.to_owned()];
+    fn a_run_takes_the_air_only_for_a_scenario_that_turns_a_radio_on() {
         let quiet = Scenario::new("aes", "hil-aes", &[]);
-        assert_eq!(claims(&macs, &quiet, &[]), [Claim::board(mac)]);
+        assert_eq!(beside(&quiet, &[]).claims, []);
+        assert_eq!(beside(&quiet.using_air(), &[]).claims, [Claim::shared(AIR)]);
         assert_eq!(
-            claims(&macs, &quiet.using_air(), &[]),
-            [Claim::board(mac), Claim::shared(AIR)]
-        );
-        assert_eq!(
-            claims(&macs, &quiet.using_air_exclusively(), &[]),
-            [Claim::board(mac), Claim::exclusive(AIR)]
+            beside(&quiet.using_air_exclusively(), &[]).claims,
+            [Claim::exclusive(AIR)]
         );
     }
 
     #[test]
-    fn a_pair_leases_both_boards_what_its_cases_need_and_the_air() {
-        let macs = [
-            "02:00:00:00:00:01".to_owned(),
-            "02:00:00:00:00:02".to_owned(),
-        ];
-        let pair = PAIR.using_air_exclusively();
+    fn a_pair_takes_what_its_cases_need_and_the_air() {
+        let taken = beside(&PAIR.using_air_exclusively(), &[Need::Exclusive("router")]);
         assert_eq!(
-            claims(&macs, &pair, &[Need::Exclusive("router")]),
-            [
-                Claim::board("02:00:00:00:00:01"),
-                Claim::board("02:00:00:00:00:02"),
-                Claim::exclusive("router"),
-                Claim::exclusive(AIR)
-            ]
+            taken.claims,
+            [Claim::exclusive("router"), Claim::exclusive(AIR)]
         );
+        assert_eq!(taken.equipment, ["router"]);
+        assert_eq!(taken.scenario, Some("pair"));
     }
 }

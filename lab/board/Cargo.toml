@@ -12,21 +12,18 @@ description = "A board of the stand: its hub port, its power, its ladder of rese
 oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-chip-facts = { path = "../../build/chip/facts" }
 oer-build-chip-boot-chain = { path = "../../build/chip/boot-chain" }
-oer-soc-espressif-family-contracts-layout = { path = "../../soc/espressif/family/contracts/layout" }
 oer-board-device = { path = "../../board/device" }
 oer-board-identity = { path = "../../board/identity" }
 oer-lab-model = { path = "../model" }
-oer-portable-values-bounded = { path = "../../portable/values/bounded" }
 oer-os-files = { path = "../../os/files" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-os-process = { path = "../../os/process" }
 serde = { workspace = true, features = ["derive"] }
-oer-build-registers-model = { path = "../../build/registers/model" }
 
 [dev-dependencies]
 oer-os-files = { path = "../../os/files", features = ["test-support"] }
 oer-os-process = { path = "../../os/process", features = ["test-support"] }
-oer-build-registers-model = { path = "../../build/registers/model", features = ["test-support"] }
+oer-portable-values-bounded = { path = "../../portable/values/bounded" }
 
 [lints]
 workspace = true

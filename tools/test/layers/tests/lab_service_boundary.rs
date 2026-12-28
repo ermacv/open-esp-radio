@@ -1,10 +1,9 @@
 //! The stand's clients reach its hardware only through the LAB service:
-//! `cargo hil`, `cargo stand`, the HIL harness and the HIL
-//! scenarios that read the service's answers build against
+//! `cargo stand` builds against
 //! its protocol and client (`oer-lab-client`), never against the service,
 //! the board drivers (`oer-board-device` beneath them), the laptop's radio, the phone's ADB or the router's SSH, directly or through another crate.
-//! `cargo fw` is anybody's who has a board. It reaches one by the way to a board alone (`oer-lab-access`), whose
-//! direct way opens the board's own port and nothing of a laboratory's.
+//! `cargo fw`, `cargo hil` and a scenario of one board are anybody's who has a board. They reach one by the way to a
+//! board alone (`oer-lab-access`), whose direct way opens the board's own port and nothing of a laboratory's.
 //! The records they exchange (`oer-lab-records`) lie below every one
 //! of their writers and readers. One package, named here, holds both the
 //! service and the client commands: `cargo stand`'s executable
@@ -27,12 +26,9 @@ const IMPLEMENTATION: [&str; 7] = [
 const ENTRY: &str = "oer-lab-stand";
 
 /// The service's clients.
-const CLIENTS: [&str; 4] = [
-    "oer-lab-client",
-    "oer-hil-host-harness",
-    "oer-hil-host-cli",
-    "oer-lab-cli",
-];
+const CLIENTS: [&str; 2] = ["oer-lab-client", "oer-lab-cli"];
+/// Those that work on anybody's board.
+const ON_THE_WAY: [&str; 3] = ["oer-tools-fw", "oer-hil-host-harness", "oer-hil-host-cli"];
 /// What opens one attached board, and those that name it: the service with its boards, and the way to a board.
 const ONE_BOARD: &str = "oer-board-device";
 const ON_ONE_BOARD: [&str; 3] = ["oer-lab-access", "oer-lab-board", "oer-lab-service"];
@@ -122,16 +118,18 @@ fn a_board_is_opened_by_the_service_and_by_the_way_to_a_board_alone() {
         .map(|(package, _)| package.as_str())
         .collect::<Vec<_>>();
     assert_eq!(naming, ON_ONE_BOARD);
-    let reached = closure(&lock, "oer-tools-fw");
-    let laboratory = IMPLEMENTATION
-        .iter()
-        .filter(|implementation| **implementation != ONE_BOARD)
-        .filter(|implementation| reached.contains(**implementation))
-        .collect::<Vec<_>>();
-    assert!(
-        reached.contains("oer-lab-access") && laboratory.is_empty(),
-        "{laboratory:?}"
-    );
+    for program in ON_THE_WAY {
+        let reached = closure(&lock, program);
+        let laboratory = IMPLEMENTATION
+            .iter()
+            .filter(|implementation| **implementation != ONE_BOARD)
+            .filter(|implementation| reached.contains(**implementation))
+            .collect::<Vec<_>>();
+        assert!(
+            reached.contains("oer-lab-access") && laboratory.is_empty(),
+            "{program}: {laboratory:?}"
+        );
+    }
 }
 
 #[test]

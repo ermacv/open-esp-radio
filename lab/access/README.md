@@ -1,7 +1,7 @@
 # The way to a board
 
 `oer-lab-access` is what a program that works on a board knows of a laboratory: the board's own port, or the LAB
-service, by one set of operations. `cargo fw` stands on it.
+service, by one set of operations. `cargo fw` stands on it, and so does the harness of the HIL scenarios.
 
 A command chooses its way once, as it begins (`Way::choose`):
 
@@ -28,6 +28,12 @@ the port, which opens for one: the refusal names it where this user may see it, 
 
 **The same is left behind**: the image that was written runs on, and the board's receipt says what it is. One thing differs. A
 console that was only joined leaves a board alone on the direct way; behind a lease the service resets it into its image.
+
+**A session** (`Way::session`) holds several boards at once, with the air and the equipment that stand beside them
+(`Beside`, in the words of `laboratory`). `Way::has` answers before a build of minutes. The direct way has one board and
+nothing beside it, and names what it lacks; the service's is one lease. `Held` has two operations more for it: `carry`, a write unless the
+board's receipt says that it runs the image, and `examine`, a look by JTAG at a board that stopped answering, which
+needs the OpenOCD of ESP-IDF's tools and says so where there is none.
 
 What the direct way does not have is a laboratory's: no hub's power, no ladder of resets, no journal. A board that is not on
 USB is brought back by a person.
