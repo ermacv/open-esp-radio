@@ -11,6 +11,7 @@ with the `aes` crate. The operands are random, the same each run.
 | `times` | 256 runs each of a multiplication (plain and constant-time), a check, an addition, a modular multiplication and a division, from both clock sources | every result the host's |
 | `operands` | a modular multiplication of ten chosen pairs of the field, from both sources, its raw status read once a run at moments a cycle apart | the ends of all pairs are one moment, to a cycle of the block from the crystal |
 | `scalars` | eleven chosen products, sixteen times each, in the plain mode and in the constant-time mode, from both sources: whether the time tells of the scalar or of the point | answered; the times are the result |
+| `points` | a product in the constant-time mode of one random scalar by 64 random points, eight of a small x and four of a small y, four times each, from both sources | from the crystal all take one time, to the cycle |
 | `borders` | scalars around zero and n, equal and opposite points, infinity, points off the curve, a division by zero | answered |
 | `software` | the `p256` crate on the hart | every result the host's |
 | `root-by-multiplications` | a root by 260 modular multiplications, an inverse by one division | every result the host's |
