@@ -107,26 +107,6 @@ impl Msdus {
             Some(msdu)
         })
     }
-
-    /// The payload of the one that lies by itself.
-    pub(crate) const fn alone(&self) -> Option<Span> {
-        match self {
-            Self::One { payload, .. } => Some(*payload),
-            Self::Aggregate { .. } => None,
-        }
-    }
-}
-
-impl Span {
-    /// Where it begins.
-    pub(crate) const fn begins(self) -> u16 {
-        self.at
-    }
-
-    /// How long it is.
-    pub(crate) const fn length(self) -> u16 {
-        self.length
-    }
 }
 
 /// Which MSDU of a unit is read next ([`LentData::msdu`]): a value that the network keeps between
@@ -174,20 +154,10 @@ impl<L: AsRef<[u8]>, const PEERS: usize> LentData<L, PEERS> {
         self.msdus.each(self.unit.as_ref())
     }
 
-    /// The payload, when it is one MSDU, and the unit.
-    pub(crate) const fn unit_mut(&mut self) -> (Option<Span>, &mut L) {
-        (self.msdus.alone(), &mut self.unit)
-    }
-
     /// The unit, and where its MSDUs lie.
     #[cfg(test)]
     pub(crate) fn into_parts(self) -> (L, Msdus) {
         (self.unit, self.msdus)
-    }
-
-    /// The unit, to let go.
-    pub(crate) fn into_unit(self) -> L {
-        self.unit
     }
 }
 
