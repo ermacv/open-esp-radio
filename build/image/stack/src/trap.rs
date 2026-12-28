@@ -186,7 +186,13 @@ fn check(
             let end = start.checked_add(Offset::of_field("symbol size", symbol.size).ok()?)?;
             (end > start).then_some(start..end)
         });
-    let mut pending = vec![State::entry(entry, record)];
+    // The trial of tasks/650: an interrupt's entry stands on its stack already.
+    let mut first = State::entry(entry, record);
+    if returns {
+        first.registers[Reg::SP.get()] = Value::At(Base::Stack, 0);
+        first.trap_sp = Value::At(Base::Stack, 0);
+    }
+    let mut pending = vec![first];
     let mut paths = 0;
     let mut found: Option<TrapEntry> = None;
     while let Some(mut state) = pending.pop() {
