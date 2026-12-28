@@ -6,16 +6,19 @@
 //!
 //! [`Radio`] is the network as the engine sees it, on the radio's level; [`Port`] is the engine as
 //! the network sees it, a port that lends its buffers, on the application's. Between them lie
-//! [`Lanes`], whose place the composition gives. [`qos`] says which user priority a packet has.
+//! [`Lanes`], whose place the composition gives. [`Both`] joins the [`Radio`]s of a station and an access
+//! point on one radio. [`qos`] says which user priority a packet has.
 
 #[cfg(all(test, feature = "loom"))]
 extern crate std;
 
+mod both;
 mod lanes;
 mod port;
 pub mod qos;
 mod radio;
 
+pub use both::{Both, RadioEnd};
 pub use lanes::{Ends, Interface, Lanes, Marks, Places};
 pub use port::{Kept, Port};
 pub use radio::{Counted, Radio};

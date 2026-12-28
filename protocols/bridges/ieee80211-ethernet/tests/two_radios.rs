@@ -16,7 +16,7 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
-use oer_protocols_bridges_ieee80211_ethernet::{Lanes, Marks};
+use oer_protocols_bridges_ieee80211_ethernet::{Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy};

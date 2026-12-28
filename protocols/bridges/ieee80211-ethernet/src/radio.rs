@@ -16,6 +16,7 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
+use crate::both::RadioEnd;
 use crate::lanes::{Down, Marked, PRIORITIES, Peers, Said, Station, Unheard, at};
 
 /// The writing ends of what goes to the network: the words in their order, the units, the frames
@@ -189,38 +190,6 @@ impl<
             links: [Told::All; PEERS],
             lacked: Cell::new(Lacked::Nothing),
         })
-    }
-
-    /// Ready if the network raised something or answered; if not, `cx` hears of it. It stands until
-    /// the engine's next intake.
-    pub fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let answered = self.answers.poll_ready(cx);
-        self.marked.register(cx);
-        self.look();
-        let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
-        if self.waits.iter().any(goes) {
-            Poll::Ready(())
-        } else {
-            answered
-        }
-    }
-
-    /// Ready if there is room for a received unit again, since the engine asked in vain; if not,
-    /// `cx` hears of it. It stands until the engine's next receive round.
-    pub fn poll_receives(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let (cell, place) = match self.lacked.get() {
-            Lacked::Nothing => return Poll::Pending,
-            Lacked::Cell => (true, false),
-            Lacked::Place => (false, true),
-            Lacked::Both => (true, true),
-        };
-        let room = cell && self.units.poll_room(cx).is_ready();
-        let copies = place && self.places.poll_ready(cx).is_ready();
-        if room || copies {
-            Poll::Ready(())
-        } else {
-            Poll::Pending
-        }
     }
 
     /// What became of the frames that could not be lent, since this was asked last. Those that found
@@ -460,5 +429,49 @@ impl<
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
         self.answers.try_receive()
+    }
+}
+
+impl<
+    B,
+    L,
+    C: CopyPlace,
+    const PEERS: usize,
+    const MSDU: usize,
+    const BUFFERS: usize,
+    const UNITS: usize,
+    const COPIES: usize,
+    const LANE: usize,
+    N: QueueNotify,
+    M: QueueNotify,
+> RadioEnd<B, L, PEERS, MSDU>
+    for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M>
+{
+    fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let answered = self.answers.poll_ready(cx);
+        self.marked.register(cx);
+        self.look();
+        let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
+        if self.waits.iter().any(goes) {
+            Poll::Ready(())
+        } else {
+            answered
+        }
+    }
+
+    fn poll_receives(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        let (cell, place) = match self.lacked.get() {
+            Lacked::Nothing => return Poll::Pending,
+            Lacked::Cell => (true, false),
+            Lacked::Place => (false, true),
+            Lacked::Both => (true, true),
+        };
+        let room = cell && self.units.poll_room(cx).is_ready();
+        let copies = place && self.places.poll_ready(cx).is_ready();
+        if room || copies {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
     }
 }

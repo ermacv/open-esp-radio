@@ -8,6 +8,7 @@ other: this crate joins the two, and a composition builds it.
 | Part | What it is |
 | --- | --- |
 | `Radio` | the network as the engine sees it, on the radio's level |
+| `Both` | two `Radio`s as one network, for an engine that is a station and an access point |
 | `Port` | the engine as the network sees it, on the application's level: `FramePort`, `PortWakes`, `FrameSource` |
 | `Lanes`, `Marks` | what lies between them, in places that the composition gives, with the wakes that it names: it knows on which harts and levels the two ends lie |
 | `qos` | the user priority of a packet |
@@ -16,6 +17,19 @@ Each end is made in a place of the composition's and stays there (`Lanes::split`
 reference, and the network's service takes that for its port.
 
 One pair of ends is one interface, a station's or an access point's.
+
+## Two interfaces of one radio
+
+An engine of both roles takes one network. `Both` is that: it has the `Radio` of the station's network and that of the
+access point's, and gives each peer's calls to the one whose peer it is, by the engine's own names (`Whose::of`). A
+composition keeps no list of peers beside the engine's, and one that says another number of clients does not build.
+
+- The buffers that the engine may lend at once are the lesser network's room, for all of them may go to one interface.
+- Either network wakes the radio's task (`RadioEnd`), and a received unit asks the room of its own network alone: what one
+  does not read holds nothing of the other's.
+- Each network is taken down by itself, through `Both::station` and `Both::access_point`.
+- **A buffer that one network does not answer holds its access category for the other's peers too**: the air is one,
+  and the promise to answer in time is each network's (`network` of the engine).
 
 ## Sending
 
@@ -68,6 +82,8 @@ threads:
 ```console
 cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom --lib
 ```
+
+`tests/both.rs` has the engine of both roles over the model of a port, with a network played by hand behind each interface.
 
 ## Two radios
 
