@@ -1,0 +1,654 @@
+//! The two tasks of a radio with a station alone, and an application beside them: each is polled when
+//! its own waker was woken and never else, so a wake that nobody gives shows as a rest that does not end.
+//!
+//! The level is over the model port, with the open network of the radios' tests on its air.
+
+use core::cell::{Cell, RefCell};
+use core::future::poll_fn;
+use core::mem::MaybeUninit;
+use core::pin::{Pin, pin};
+use core::sync::atomic::{AtomicBool, Ordering};
+use core::task::{Context, Poll, Waker};
+use std::sync::Arc;
+use std::task::Wake;
+
+use oer_portable_crypto_software_aes::SoftwareAes128;
+use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
+use oer_portable_memory_hand_over::{
+    AtomicWaker, Circulating, Circulation, Grant, WakingSpscQueue, WakingSpscSender,
+};
+use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
+use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
+use oer_portable_time_model::VirtualClock;
+use oer_portable_time_values::{Duration, NonZeroDuration};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    Install, PhyRate, PortPools, RxMeta, StationChannel, TxPort as _,
+};
+use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
+use oer_protocols_ieee80211_core_controller::retry::Attempts;
+use oer_protocols_ieee80211_core_controller::station::{Connected, StationPolicy, StationRefusal};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    EngineOfStation, FragmentContext, InterfacePolicy, ReceivePolicy, StationTickets, Turn,
+};
+use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
+use oer_protocols_ieee80211_core_datapath::queues::TxList;
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
+use oer_protocols_ieee80211_core_installation::mover::Mover;
+use oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_runtime::data::{self, Came};
+use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
+use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::radio;
+use oer_protocols_ieee80211_runtime::station;
+use oer_protocols_ieee80211_runtime::station_alone::application::{
+    self, ArbiterOf, Asks, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent, LinkStands,
+    Owners, Policies, Program,
+};
+use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Between, Up};
+use oer_protocols_ieee80211_testing_model::{
+    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
+    ModelCaps, ModelLent, ModelMeta, ModelPort, Programmed, StationModel,
+};
+use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
+use oer_protocols_ieee80211_testing_radios::network::{Air, NETWORK_ON, Network, OWN};
+use oer_protocols_ieee80211_testing_radios::stand::{
+    BEHIND_A_LINK, Draws, FOREVER, PortOn, STEADY, UNITS, WINDOW, channel, configuration, leaked,
+    ms, port_on, profile, retry,
+};
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_radio_contracts_installation::branded;
+
+own_series! { Linked; Alone; Stopped; }
+type OfRadio<T> = Right<Own<T>>;
+type OfStation<T> = Right<Next<Own<T>>>;
+type OfUnits<T> = Right<Next<Next<Own<T>>>>;
+
+type On = StationChannel<ModelCaps>;
+type Port<'id> = ModelPort<'id, StationModel, MODEL_PLACES, Frame, TxList<1>>;
+type Engine<'e, 'id, T> = EngineOfStation<
+    'e,
+    'id,
+    Port<'id>,
+    OneRate,
+    8,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MSDU,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
+    MODEL_PLACES,
+    WINDOW,
+    station::StationTicket<OfStation<T>>,
+>;
+type RadioLane = Circulation<
+    oer_protocols_ieee80211_core_installation::keeper::RadioWord<PortOn>,
+    oer_protocols_ieee80211_core_installation::keeper::RadioEndWord,
+    { oer_protocols_ieee80211_core_installation::keeper::RADIO_TICKETS },
+>;
+type StationLane = Circulation<
+    oer_protocols_ieee80211_core_datapath::engine::StationWord<ModelBlock, ModelCaps>,
+    oer_protocols_ieee80211_core_datapath::engine::EndWord<ModelBlock, ModelCaps>,
+    { oer_protocols_ieee80211_core_datapath::engine::STATION_COMMANDS },
+>;
+
+/// The types of a radio over the model.
+struct Model<T>(core::marker::PhantomData<T>);
+impl<T: Once> Composed for Model<T> {
+    type Channel = On;
+    type Block = ModelBlock;
+    type Unit = ModelLent;
+    type Meta = ModelMeta;
+    type Down = Down;
+    type OfRadio = OfRadio<T>;
+    type OfStation = OfStation<T>;
+    type OfUnits = OfUnits<T>;
+}
+
+/// What was asked of whoever has what is under the port.
+#[derive(Clone, Copy)]
+struct Down;
+
+/// The waker of one task.
+struct Task(AtomicBool);
+
+impl Wake for Task {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// What one installation of the radio's level showed.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+struct Shown {
+    /// The frames that went, by their first octet.
+    went: Vec<u8>,
+    /// The channels that the port was tuned to.
+    tuned: Vec<u8>,
+}
+
+/// The rests between two deadlines are few, and the script is short: more polls than these are no rest.
+const POLLS: usize = 20_000;
+
+/// Poll the first of `tasks` to its end beside the others, which have none, the time going on where all
+/// rest.
+fn runs<'f>(clock: &VirtualClock, tasks: &mut [Pin<&mut (dyn Future<Output = ()> + 'f)>]) {
+    let wakes: Vec<_> = tasks
+        .iter()
+        .map(|_| Arc::new(Task(AtomicBool::new(true))))
+        .collect();
+    for _ in 0..POLLS {
+        let mut rests = true;
+        for (at, (future, wake)) in tasks.iter_mut().zip(&wakes).enumerate() {
+            if !wake.0.swap(false, Ordering::SeqCst) {
+                continue;
+            }
+            rests = false;
+            let waker = Waker::from(Arc::clone(wake));
+            let polled = future.as_mut().poll(&mut Context::from_waker(&waker));
+            match polled {
+                Poll::Ready(()) if at == 0 => return,
+                Poll::Ready(()) => panic!("task {at} has no end"),
+                Poll::Pending => {}
+            }
+        }
+        if rests {
+            let next = clock.advance_to_next_deadline();
+            assert!(next.is_some(), "everybody rests for good");
+        }
+    }
+    panic!("the application does not come to its end");
+}
+
+/// The radio's level: one installation behind the other over `air`, what each showed in `shown`.
+struct Radio<'p, T> {
+    lane: radio::RadioEnd<'p, OfRadio<T>, PortOn>,
+    station: station::RadioEnd<'p, OfStation<T>, ModelBlock, ModelCaps>,
+    up: Up<'p, OfUnits<T>, ModelLent, ModelMeta, 1, UNITS>,
+    blocks: WakingSpscSender<'p, ModelBlock, 1>,
+}
+
+async fn radio_level<T: Once>(
+    level: Radio<'_, T>,
+    air: &RefCell<Air>,
+    shown: &RefCell<Vec<Shown>>,
+    (told, controller): (&AtomicWaker, &AtomicWaker),
+    clock: &VirtualClock,
+    by: By,
+) {
+    let Radio {
+        mut lane,
+        mut station,
+        mut up,
+        blocks,
+    } = level;
+    loop {
+        up.take_read();
+        assert!(
+            up.desk().is_whole(),
+            "an installation begins with every ticket"
+        );
+        let (lane, station, up, blocks) = (&mut lane, &mut station, &mut up, &blocks);
+        let installed = pin!(branded::<PortPools<StationModel>, _>(
+            async move |mint, _grant| {
+                let install: Install<'_, _> = mint.into_pools();
+                let mut port = Port::new(install.key, port_on(1));
+                let block = port.lend_block().expect("nobody has one yet");
+                assert!(blocks.try_send(block).is_ok(), "the last one was taken");
+                let mut fragments = [const { FragmentContext::new() }; 3];
+                let mut place = MaybeUninit::uninit();
+                let mut engine = Engine::<'_, '_, T>::place(
+                    &mut place,
+                    8,
+                    ReceivePolicy {
+                        late: ms(10),
+                        first: ms(60),
+                        gap: NonZeroDuration::constant::<100_000>(),
+                        reassembly: ms(500),
+                    },
+                    (
+                        IndividualAddress::new(Eui48::new(OWN)).unwrap(),
+                        InterfacePolicy {
+                            bss: BssData::unknown(),
+                            rts: RtsThreshold::Off,
+                            agreements: BankShare::new(u8::try_from(MODEL_AGREEMENTS).unwrap()),
+                            rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+                        },
+                    ),
+                    install.data,
+                    install.gate,
+                    &mut fragments,
+                );
+                let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+                let mut keeper = MaybeUninit::uninit();
+                let (machine, live) =
+                    MachineOf::<Port<'_>>::place(&mut machine, install.stopped, install.right);
+                let mut level = radio::Level {
+                    keeper: Keeper::place(&mut keeper, live),
+                    mover: Mover::<PortOn>::place(&mut mover),
+                    machine,
+                    lane,
+                };
+                if by == By::Product {
+                    let released = level::serve(
+                        &mut level,
+                        station,
+                        &mut engine,
+                        Around {
+                            port: &mut port,
+                            network: &mut Nobody,
+                            events: &mut (),
+                            draws: &mut Nobody,
+                        },
+                        up,
+                        (told, controller),
+                        &clock,
+                    )
+                    .await;
+                    shown.borrow_mut().push(Shown::default());
+                    return (released, ());
+                }
+                let mut has = Shown::default();
+                let mut between = Between::FIRST;
+                loop {
+                    let passed = poll_fn(|cx| {
+                        told.register(cx.waker());
+                        up.take_read();
+                        let now = clock.now();
+                        port.set_clock(now);
+                        let came = Came::poll(&mut port, &mut Nobody, cx, now);
+                        let mut turn = Turn::<
+                            Port<'_>,
+                            (Nobody, (), Up<'_, OfUnits<T>, _, _, 1, UNITS>, Nobody),
+                        > {
+                            port: &mut port,
+                            network: &mut Nobody,
+                            events: &mut (),
+                            told: up,
+                            draws: &mut Nobody,
+                            now,
+                        };
+                        Poll::Ready(level::pass(
+                            &mut level,
+                            station,
+                            &mut engine,
+                            between,
+                            came,
+                            &mut turn,
+                            cx,
+                        ))
+                    })
+                    .await;
+                    if passed.controller.is_raised() || up.gave().is_raised() {
+                        controller.wake();
+                    }
+                    if let Some(released) = passed.released {
+                        shown.borrow_mut().push(has);
+                        return (released, ());
+                    }
+                    between = passed.between;
+                    has.tuned = tuned(&port);
+                    let on = has.tuned.last().copied().map(channel);
+                    let went = core::mem::take(port.published_mut());
+                    for frame in went.iter().flat_map(|publication| &publication.frames) {
+                        has.went.push(frame[0]);
+                        let on = on.expect("a frame goes on a channel");
+                        if let Some(answer) = air.borrow_mut().hears(clock.now(), on, frame) {
+                            port.land(&answer, RxMeta::unavailable(on));
+                        }
+                    }
+                    if passed.acted.is_raised() {
+                        continue;
+                    }
+                    let network = &mut Nobody;
+                    let mut came = pin!(data::wait(
+                        &engine,
+                        &mut port,
+                        network,
+                        between.data,
+                        &clock
+                    ));
+                    let mut moves = pin!(async {
+                        match between.until {
+                            Some(at) => clock.wait_until(at).await,
+                            None => core::future::pending().await,
+                        }
+                    });
+                    poll_fn(|cx| {
+                        if came.as_mut().poll(cx).is_ready() {
+                            return Poll::Ready(());
+                        }
+                        moves.as_mut().poll(cx)
+                    })
+                    .await;
+                }
+            }
+        ));
+        installed.await;
+    }
+}
+
+/// The channels that `port` was tuned to, one behind the other.
+fn tuned(port: &Port<'_>) -> Vec<u8> {
+    let programmed = port.record().iter();
+    programmed
+        .filter_map(|programmed| match programmed {
+            Programmed::Channel(channel) => Some(channel.number()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whose loop the level's task is.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum By {
+    /// The product's, on an air that nobody answers on.
+    Product,
+    /// The test's, around the product's pass, with the test's network on the air.
+    Test,
+}
+
+type MachineIn = application::MachineOf<'static, 'static, Model<Linked>>;
+type ControllerIn = ControllerOf<'static, 'static, 'static, Model<Linked>>;
+
+/// Answer each question for what is under the port, and count them.
+async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>) {
+    loop {
+        asked.next().await.give(());
+        downs.set(downs.get() + 1);
+    }
+}
+
+/// Run `script` as the application of a radio whose level is `by`: what each installation showed, but for
+/// the last one, and how often all under the port went down.
+fn station_of<T: Once>(
+    by: By,
+    script: impl AsyncFnOnce(Asks<'_, ModelCaps>, &VirtualClock),
+) -> (Vec<Shown>, u32) {
+    let (radio_lane, station_lane) = (&mut RadioLane::new(), &mut StationLane::new());
+    let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
+    let (blocks, desk) = (&mut WakingSpscQueue::new(), &mut Desk::new());
+    let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
+    let (of_radio, rights) = Rights::<Own<T>>::of_one_test().next();
+    let (of_station, rights) = rights.next();
+    let (of_units, _) = rights.next();
+    let Circulating {
+        send,
+        receive,
+        raise,
+        take,
+        tickets,
+    } = radio_lane.split(Grant::of(of_radio));
+    let radio_end = radio::RadioEnd {
+        commands: receive,
+        ends: raise,
+    };
+    let radio_up = radio::ControllerEnd {
+        commands: send,
+        ends: take,
+    };
+    let radio_tickets = RadioTickets::of(tickets);
+    let Circulating {
+        send,
+        receive,
+        raise,
+        take,
+        tickets,
+    } = station_lane.split(Grant::of(of_station));
+    let station_end = station::RadioEnd {
+        commands: receive,
+        ends: raise,
+    };
+    let station_up = station::ControllerEnd {
+        commands: send,
+        ends: take,
+    };
+    let station_tickets = StationTickets::of(tickets);
+    let Circulating {
+        send,
+        receive,
+        raise,
+        take,
+        tickets,
+    } = unit_lane.split(Grant::of(of_units));
+    let up = Up::new(RadioUnits {
+        desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(tickets, Shares::constant::<2, 3, 4>()),
+        units: send,
+        read: take,
+    });
+    let units_up = ControllerUnits {
+        units: receive,
+        read: raise,
+    };
+    let (block_in, block_out) = blocks.split();
+    let (asks, answers) = desk.split();
+    let (ask_curve, _nobody_asks) = curve.split();
+    let (ask_down, asked_down) = down.split();
+
+    let clock = VirtualClock::new();
+    let (level_told, controller_told) = (AtomicWaker::new(), AtomicWaker::new());
+    let air = RefCell::new(Air::new(Network::Open, Duration::ZERO));
+    let (shown, downs) = (RefCell::default(), Cell::new(0));
+    {
+        let level = pin!(radio_level(
+            Radio {
+                lane: radio_end,
+                station: station_end,
+                up,
+                blocks: block_in
+            },
+            &air,
+            &shown,
+            (&level_told, &controller_told),
+            &clock,
+            by,
+        ));
+        let policy = retry(Attempts::AtMost(core::num::NonZeroU16::MIN));
+        let policy: &'static _ = Box::leak(Box::new(policy));
+        let policies = Policies {
+            arbiter: ArbiterPolicy {
+                absence: ms(20),
+                quiet: Duration::ZERO,
+                lead: Duration::ZERO,
+                ..ArbiterPolicy::DEFAULT
+            }
+            .alone()
+            .unwrap(),
+            station: StationPolicy {
+                retry: policy,
+                behind_a_link: BEHIND_A_LINK,
+            },
+            radio: &STEADY,
+        };
+        // No size of them hangs on the test's name.
+        let grounds = (
+            &mut Ground::<{ size_of::<ArbiterOf<'static, Model<Linked>>>() }>::new(),
+            &mut Ground::<{ size_of::<MachineIn>() }>::new(),
+            &mut Ground::<{ size_of::<ControllerIn>() }>::new(),
+        );
+        let controller = pin!(async {
+            application::serve::<Model<T>, _, _, _, _, UNITS, 2, _, _, _>(
+                Program {
+                    ends: Ends {
+                        radio: radio_up,
+                        station: station_up,
+                        units: units_up,
+                    },
+                    rest: AtRest {
+                        radio: radio_tickets,
+                        station: station_tickets,
+                        link: leaked(),
+                        pairwise: leaked(),
+                        group: leaked(),
+                    },
+                    blocks: block_out,
+                    answers,
+                    owners: Owners {
+                        curve: ask_curve,
+                        under_the_port: ask_down,
+                        down: Down,
+                    },
+                },
+                Grounds {
+                    arbiter: grounds.0,
+                    machine: grounds.1,
+                    controller: grounds.2,
+                },
+                (
+                    || {
+                        let channels = StationChannel::all(
+                            &oer_protocols_radio_regulatory::TEST_DOMAIN,
+                            [1, NETWORK_ON].map(channel),
+                        );
+                        configuration(channels.unwrap(), FOREVER, 0)
+                    },
+                    &policies,
+                ),
+                Lent {
+                    aes: &mut SoftwareAes128,
+                    random: &mut Draws::Same,
+                    events: &mut (),
+                    drops: &mut (),
+                },
+                (&controller_told, &level_told),
+                &&clock,
+                GroupCapacity::<2>::new(),
+            )
+            .await
+        });
+        let under = pin!(under_the_port(asked_down, &downs));
+        let script = pin!(script(asks, &clock));
+        runs(&clock, &mut [script, level, controller, under]);
+    }
+    (shown.into_inner(), downs.get())
+}
+
+/// Name the network, or one that is nowhere, and connect: what it came to.
+async fn connects<'d>(
+    asks: Asks<'d, ModelCaps>,
+    ours: bool,
+) -> (Result<Connected, StationRefusal>, Asks<'d, ModelCaps>) {
+    let Asks {
+        network,
+        connect,
+        disconnect,
+        stop,
+        standing,
+    } = asks;
+    let (named, network) = network
+        .ask(profile(ours, Network::Open, 0))
+        .answered()
+        .await;
+    assert!(matches!(named, Ok(Ok(()))), "it rests, and takes a network");
+    let (came, connect) = connect.ask(()).answered().await;
+    let asks = Asks {
+        network,
+        connect,
+        disconnect,
+        stop,
+        standing,
+    };
+    (came.expect("the task lives"), asks)
+}
+
+/// Stop the installation.
+async fn stops(asks: Asks<'_, ModelCaps>) -> Asks<'_, ModelCaps> {
+    let (ended, stop) = asks.stop.ask(()).answered().await;
+    assert_eq!(ended, Ok(()));
+    Asks { stop, ..asks }
+}
+
+#[test]
+fn a_second_start_behind_a_stop_is_as_the_first() {
+    let (shown, downs) = station_of::<Linked>(By::Test, async |mut asks, _| {
+        for _ in 0..2 {
+            // An installation knows no network of the last one's.
+            let (came, connect) = asks.connect.ask(()).answered().await;
+            assert!(matches!(came, Ok(Err(StationRefusal::NoNetwork))));
+            asks.connect = connect;
+            let (came, left) = connects(asks, true).await;
+            let Ok(Connected::Linked(link)) = came else {
+                panic!("{came:?}");
+            };
+            assert_eq!(link.channel.number(), NETWORK_ON);
+            let (stands, standing) = left.standing.ask(()).answered().await;
+            assert_eq!(stands.unwrap().link, LinkStands::Linked(link));
+            let (_, disconnect) = left.disconnect.ask(()).answered().await;
+            let (stands, standing) = standing.ask(()).answered().await;
+            assert_eq!(stands.unwrap().link, LinkStands::None);
+            // The network is the station's until a stop.
+            let (came, connect) = left.connect.ask(()).answered().await;
+            assert!(matches!(came, Ok(Ok(Connected::Linked(_)))));
+            asks = stops(Asks {
+                disconnect,
+                standing,
+                connect,
+                ..left
+            })
+            .await;
+            let (stands, standing) = asks.standing.ask(()).answered().await;
+            assert_eq!(stands.unwrap().link, LinkStands::None);
+            asks.standing = standing;
+        }
+    });
+    let [first, second] = &shown[..] else {
+        panic!("{} installations ended", shown.len());
+    };
+    assert!(!first.went.is_empty());
+    assert_eq!(first, second);
+    assert_eq!(downs, 2, "all under the port goes down with each stop");
+}
+
+#[test]
+fn a_radio_that_finds_no_network_stops_and_starts_again() {
+    let (shown, downs) = station_of::<Alone>(By::Product, async |mut asks, _| {
+        for _ in 0..3 {
+            let (came, left) = connects(asks, true).await;
+            assert!(matches!(came, Ok(Connected::GivenUp(_))), "{came:?}");
+            let (stands, standing) = left.standing.ask(()).answered().await;
+            assert!(matches!(stands.unwrap().link, LinkStands::GivenUp(_)));
+            asks = stops(Asks { standing, ..left }).await;
+        }
+    });
+    assert_eq!((shown.len(), downs), (3, 3));
+}
+
+#[test]
+fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
+    let (shown, _) = station_of::<Stopped>(By::Test, async |asks, clock| {
+        let Asks {
+            network,
+            connect,
+            disconnect,
+            stop,
+            standing,
+        } = asks;
+        let (_, network) = network
+            .ask(profile(false, Network::Open, 0))
+            .answered()
+            .await;
+        let out = connect.ask(());
+        // It is at its scan.
+        clock.wait_until(clock.now().saturating_add(ms(5))).await;
+        let (ended, stop) = stop.ask(()).answered().await;
+        assert_eq!(ended, Ok(()));
+        let (came, connect) = out.answered().await;
+        assert!(matches!(came, Ok(Ok(Connected::Replaced))), "{came:?}");
+        let asks = Asks {
+            network,
+            connect,
+            disconnect,
+            stop,
+            standing,
+        };
+        let (came, asks) = connects(asks, true).await;
+        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+        stops(asks).await;
+    });
+    assert_eq!(shown.len(), 2);
+}

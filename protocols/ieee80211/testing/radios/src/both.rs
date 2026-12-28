@@ -639,17 +639,14 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                         watches,
                                                     },
                                                 },
-                                                up: Up {
-                                                    units: RadioUnits {
-                                                        desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(
-                                                            units.tickets,
-                                                            Shares::constant::<2, 3, 4>(),
-                                                        ),
-                                                        units: units.send,
-                                                        read: units.take,
-                                                    },
-                                                    gave: Signal::Quiet,
-                                                },
+                                                up: Up::new(RadioUnits {
+                                                    desk: UnitDesk::new::<WINDOW, MODEL_PLACES>(
+                                                        units.tickets,
+                                                        Shares::constant::<2, 3, 4>(),
+                                                    ),
+                                                    units: units.send,
+                                                    read: units.take,
+                                                }),
                                                 engine,
                                                 port: &mut port,
                                                 parties: Parties::default(),
@@ -832,7 +829,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                         .interface_state::<AccessPointRole>(),
                                                 ),
                                                 sent: level.air.sent,
-                                                unheard: level.up.units.desk.unheard().strangers,
+                                                unheard: level.up.desk().unheard().strangers,
                                             };
                                             if let Some(retired) = application.retired {
                                                 let Passes {
@@ -845,8 +842,8 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                     port,
                                                     ..
                                                 } = level;
-                                                up.units.take_read();
-                                                assert!(up.units.desk.is_whole());
+                                                up.take_read();
+                                                assert!(up.desk().is_whole());
                                                 assert_eq!(port.buffers_free(), free);
                                                 let Each {
                                                     station: left,

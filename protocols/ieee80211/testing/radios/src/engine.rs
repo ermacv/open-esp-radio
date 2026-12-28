@@ -10,7 +10,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
-use oer_portable_memory_hand_over::{Scope, Ticket};
+use oer_portable_memory_hand_over::Scope;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Length;
@@ -22,9 +22,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     CopyPermit, EngineData, EngineOfStation, FragmentContext, InterfacePolicy, LendPermit, Part,
-    Peer, PeerPlace, ReceivePolicy, Rest, Room, Told, Turn,
+    Peer, PeerPlace, ReceivePolicy, Rest, Room, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Given, Heard, Stranger, UnitDesk, UnitTicket};
 use oer_protocols_ieee80211_core_datapath::lent::LentData;
 use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -37,10 +36,10 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::data::{self, NetworkReady, NetworkWake};
-use oer_protocols_ieee80211_runtime::heard::RadioUnits;
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::radio::{self, Beside, Others};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket, give_ends, take_commands};
+use oer_protocols_ieee80211_runtime::station_alone::level;
 use oer_protocols_ieee80211_testing_model::{
     Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
     ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
@@ -261,32 +260,8 @@ impl BackoffSource for Nobody {
 }
 
 /// The controller's end of the engine: what it hears goes up through the lane.
-pub struct Up<'p, 'u, const PEERS: usize = 1> {
-    pub units: RadioUnits<'p, Scope<'u>, ModelLent, ModelMeta, PEERS, UNITS>,
-    pub gave: Signal,
-}
-
-impl<'u, const PEERS: usize> Told<'_, ModelLent, ModelMeta, PEERS> for Up<'_, 'u, PEERS> {
-    type Units = UnitDesk<Ticket<Scope<'u>, UNITS>, UNITS>;
-
-    fn units(&self) -> &Self::Units {
-        &self.units.desk
-    }
-    fn units_mut(&mut self) -> &mut Self::Units {
-        &mut self.units.desk
-    }
-    fn heard(
-        &mut self,
-        unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<Scope<'u>, UNITS>, UNITS>, PEERS>,
-    ) {
-        self.units.give(Given::Frame(unit));
-        self.gave = Signal::Raised;
-    }
-    fn stranger(&mut self, stranger: Stranger<UnitTicket<Ticket<Scope<'u>, UNITS>, UNITS>>) {
-        self.units.give(Given::Stranger(stranger));
-        self.gave = Signal::Raised;
-    }
-}
+pub type Up<'p, 'u, const PEERS: usize = 1> =
+    level::Up<'p, Scope<'u>, ModelLent, ModelMeta, PEERS, UNITS>;
 
 /// The parties beside the engine and the controller, and what a pass had to tell them.
 #[derive(Default)]
@@ -376,10 +351,7 @@ impl Radio for ByEngine {
                     lane: &mut radio,
                 },
                 station,
-                up: Up {
-                    units,
-                    gave: Signal::Quiet,
-                },
+                up: Up::new(units),
                 engine,
                 port: &mut port,
                 parties: Parties::default(),
@@ -392,7 +364,7 @@ impl Radio for ByEngine {
             };
             let shown = body(&mut level, block);
             let Passes { station, up, .. } = level;
-            let units = up.units;
+            let units = up.into_units();
             let side = RadioSide {
                 radio,
                 station,
@@ -447,7 +419,7 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
     /// A pass, and what the air does with it: whether anything came of it.
     fn pass(&mut self) -> bool {
         self.port.set_clock(self.now);
-        self.up.units.take_read();
+        self.up.take_read();
         self.woken.0.store(false, Ordering::SeqCst);
         let waker = Waker::from(Arc::clone(&self.woken));
         let cx = &mut Context::from_waker(&waker);
@@ -481,7 +453,7 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
         let given = give_ends(&mut self.engine, &mut self.station, served.data, &mut turn);
         self.owed = given.data;
         self.until = served.until;
-        let gave = core::mem::take(&mut self.up.gave);
+        let gave = self.up.gave();
         let mut acted = came != radio::Came::default()
             || [served.controller, given.station, gave]
                 .into_iter()

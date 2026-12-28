@@ -28,3 +28,4 @@ pub mod installation;
 mod mover;
 pub mod radio;
 pub mod station;
+pub mod station_alone;
