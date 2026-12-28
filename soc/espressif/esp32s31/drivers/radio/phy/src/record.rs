@@ -272,8 +272,8 @@ pub enum Waits {
 /// the fits it took and the code it kept, its least reading's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MissedVertex {
-    pub row: u8,
-    pub component: u8,
+    pub row: crate::tx::dc_offset::PowerDetectorRow,
+    pub component: crate::tx::dc_power_detector::Component,
     pub fits: u8,
     pub code: crate::tx::dc_offset::TransmitDcCode,
 }
@@ -488,8 +488,8 @@ mod tests {
     fn a_missed_vertex_is_kept_apart_from_the_waits() {
         let mut record = PhyRecord::CLEAN;
         let first = MissedVertex {
-            row: 1,
-            component: 0,
+            row: oer_portable_values_bounded::Index::constant::<1>(),
+            component: crate::tx::dc_power_detector::Component::First,
             fits: 1,
             code: crate::TransmitDcCode::of(256),
         };
@@ -497,8 +497,8 @@ mod tests {
         assert_eq!((record.waits(), record.count()), (Waits::Clean, 0));
         record.exhausted(WaitSite::TxIq, Transaction::Pbus(COMMAND));
         let second = MissedVertex {
-            row: 2,
-            component: 1,
+            row: oer_portable_values_bounded::Index::constant::<2>(),
+            component: crate::tx::dc_power_detector::Component::Second,
             fits: 6,
             code: crate::TransmitDcCode::of(316),
         };

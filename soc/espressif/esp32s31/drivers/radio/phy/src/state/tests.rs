@@ -1,5 +1,6 @@
 use super::*;
 use crate::PhyTemperatureOutcome;
+use crate::analog::crystal_duty::CrystalDuty;
 use crate::tracking::Temperature;
 
 #[test]
@@ -201,7 +202,7 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
     state.wifi.tx.iq = crate::tx::iq::PhyTxIqInitOutcome {
         correction: IqCorrection::new(2, 35),
         loopback: IqCorrection::new(20, 53),
-        external_dcode: [0, 0],
+        external_dcode: None,
         temperature: crate::PhyTemperatureOutcome {
             temperature: Temperature::from_celsius(25),
             sensor_range:
@@ -278,9 +279,7 @@ fn calibration_outputs_have_named_cache_fields() {
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
         next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
     });
-    state.apply_dcode_outcome(PhyDcodeOutcome {
-        codes: [1, 2, 3, 4, 5, 6, 7, 8],
-    });
+    state.set_dcodes(ChannelDcodes::of([1, 2, 3, 4, 5, 6, 7, 8]));
 
     let snapshot = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
     assert_eq!(snapshot.common.temperature, Temperature::from_celsius(-37));
@@ -288,7 +287,10 @@ fn calibration_outputs_have_named_cache_fields() {
         snapshot.common.sensor_range,
         oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50
     );
-    assert_eq!(snapshot.common.dcode, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(
+        snapshot.common.dcode.map(ChannelDcodes::codes),
+        Some([1, 2, 3, 4, 5, 6, 7, 8])
+    );
 }
 
 /// The tracking's revision of the TX DC writes the place's first three
@@ -332,6 +334,40 @@ fn the_tracking_s_revision_writes_the_tx_dc_s_first_three_rows() {
     );
 }
 
+/// A pair of D-codes read with a zero in it is a reading: the IQ calibrations write neither code,
+/// as the vendor's, and the snapshot holds both as read. Before a reading there is no pair.
+#[test]
+fn a_pair_read_with_a_zero_code_is_kept_and_not_written() {
+    let mut state = PhyState::default();
+    let kept = |state: &PhyState| {
+        state
+            .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
+            .common
+            .dcode
+            .map(ChannelDcodes::codes)
+    };
+    let written = |state: &PhyState| {
+        state
+            .rx_iq_parameters()
+            .channel_6_dcode
+            .map(|pair| pair.external().is_some())
+    };
+    assert_eq!((kept(&state), written(&state)), (None, None));
+    for (pair, external) in [
+        ([5, 0], false),
+        ([0, 5], false),
+        ([0, 0], false),
+        ([5, 6], true),
+    ] {
+        let codes = [1, 2, pair[0], pair[1], 3, 4, 7, 8];
+        state.set_dcodes(ChannelDcodes::of(codes));
+        assert_eq!(
+            (kept(&state), written(&state)),
+            (Some(codes), Some(external))
+        );
+    }
+}
+
 /// The cold calibration's results reach the wake's parameters and the
 /// diagnostic snapshot whole: the RC result and its codes, the parameter
 /// 0x18e and the three crystal duties.
@@ -343,48 +379,56 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
         .common;
     assert_eq!(
         (
-            before.rc_result,
-            before.filter_dcap,
-            before.i2c_frequency_parameter,
-            before.xtal_duty
+            before.rc_result.get(),
+            before.filter_dcap.codes(),
+            before.charge_pump.get(),
+            before.xtal_duty.bytes()
         ),
         (0, [0; 5], 0, [0; 3])
     );
     let rc = crate::analog::i2c::RcCalibration::of(45);
-    let parameter = crate::analog::i2c::PhyRfInitParameterSnapshot::new(rc, 0x5a);
+    let parameter = crate::analog::i2c::PhyRfInitParameterSnapshot::new(
+        rc,
+        crate::analog::i2c::ChargePumpByte::read(0x5a),
+    );
     state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         parameter,
-        [0x2a, 0x35, 0x36],
+        crate::analog::crystal_duty::CrystalDuties {
+            initial: CrystalDuty::of(0x2a),
+            middle: CrystalDuty::of(0x35),
+            outer: CrystalDuty::of(0x36),
+        },
     ));
     assert_eq!(state.rf_init_parameter_snapshot(), parameter);
     let common = state
         .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
         .common;
-    assert_eq!(common.rc_result, 45);
-    assert_eq!(common.filter_dcap, [33, 12, 14, 11, 16]);
-    assert_eq!(common.i2c_frequency_parameter, 0x5a);
-    assert_eq!(common.xtal_duty, [0x2a, 0x35, 0x36]);
+    assert_eq!(common.rc_result.get(), 45);
+    assert_eq!(common.filter_dcap.codes(), [33, 12, 14, 11, 16]);
+    assert_eq!(common.charge_pump.get(), 0x5a);
+    assert_eq!(common.xtal_duty.bytes(), [0x2a, 0x35, 0x36]);
 }
 
 #[test]
 fn the_calibration_snapshot_reads_committed_state() {
     let mut state = PhyState::default();
     let codes = [1, 2, 3, 4, 5, 6, 7, 8];
-    state.apply_dcode_outcome(crate::analog::dcode::PhyDcodeOutcome { codes });
+    state.set_dcodes(ChannelDcodes::of(codes));
     let snapshot = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
-    assert_eq!(snapshot.common.dcode, codes);
+    assert_eq!(snapshot.common.dcode.map(ChannelDcodes::codes), Some(codes));
     state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(41),
-            0,
+            crate::analog::i2c::ChargePumpByte::ZERO,
         ),
-        [0; 3],
+        crate::analog::crystal_duty::CrystalDuties::ZERO,
     ));
     assert_eq!(
         state
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .common
-            .rc_result,
+            .rc_result
+            .get(),
         41
     );
     assert_eq!(

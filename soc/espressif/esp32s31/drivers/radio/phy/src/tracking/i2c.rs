@@ -67,10 +67,10 @@ pub fn track<
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
     state: &mut crate::state::PhyState,
-) -> Result<bool, crate::fault::PhyFault> {
+) -> Result<super::parameters::Updated, crate::fault::PhyFault> {
     let band = PhyWifiI2cTrackingBand::for_temperature(state.temperature());
     if band == state.wifi_i2c_band() {
-        return Ok(false);
+        return Ok(super::parameters::Updated::Unchanged);
     }
     for value in band.writes() {
         crate::analog::i2c::write_field(
@@ -82,7 +82,7 @@ pub fn track<
         )?;
     }
     state.set_wifi_i2c_band(band);
-    Ok(true)
+    Ok(super::parameters::Updated::Updated)
 }
 
 #[cfg(test)]

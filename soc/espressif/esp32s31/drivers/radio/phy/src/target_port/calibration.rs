@@ -199,8 +199,9 @@ where
             record,
         )
     })?;
-    *dcode = crate::analog::dcode::dcode::<K>(counter, registers, record, WaitSite::BasebandDcode)?;
-    let [_, _, channel_6_low, channel_6_high, ..] = dcode.codes;
+    let codes =
+        crate::analog::dcode::dcode::<K>(counter, registers, record, WaitSite::BasebandDcode)?;
+    *dcode = Some(codes);
     let iq = crate::tx::iq::tx_iq_init::<K, _>(
         counter,
         registers,
@@ -209,7 +210,7 @@ where
                 dco: dc.place().first_row(),
             },
             capacitance: capacitance.capacitance,
-            channel_6_dcode: [channel_6_low, channel_6_high],
+            channel_6_dcode: codes.channel_5,
             initial_attenuation: power.place().final_attenuation,
             reference_codes: power.place().reference_codes,
         },

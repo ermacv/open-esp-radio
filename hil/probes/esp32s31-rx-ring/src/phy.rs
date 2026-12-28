@@ -16,7 +16,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     PollSpan, Polled, Seen, WaitTally, Waited,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, PhyObserver, Rf};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{
+    ChannelDcodes, DcodePair, PhyCalibrationSnapshot, PhyObserver, Rf,
+};
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range, SensorSupply};
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
@@ -164,8 +166,8 @@ pub(crate) fn searches_of(record: &PhyRecord) -> service::Searches {
             Vertices::Found => service::Vertices::Found,
             Vertices::Missed { last, count } => service::Vertices::Missed {
                 last: service::MissedVertex {
-                    row: last.row,
-                    component: last.component,
+                    row: last.row.to_u8(),
+                    component: last.component.index(),
                     fits: last.fits,
                     code: last.code.get(),
                 },
@@ -359,27 +361,31 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::CalibrationRcResult,
-        [u32::from(common.rc_result)],
+        [u32::from(common.rc_result.get())],
     );
     words(
         readings,
         Item::CalibrationFilterDcap,
-        common.filter_dcap.map(u32::from),
+        common.filter_dcap.codes().map(u32::from),
     );
     words(
         readings,
         Item::CalibrationDcode,
-        common.dcode.map(u32::from),
+        common
+            .dcode
+            // Zeros until the codes were read, as the vendor's parameters.
+            .map_or([0; 8], ChannelDcodes::codes)
+            .map(u32::from),
     );
     words(
         readings,
         Item::CalibrationI2cFrequencyParameter,
-        [u32::from(common.i2c_frequency_parameter)],
+        [u32::from(common.charge_pump.get())],
     );
     words(
         readings,
         Item::CalibrationXtalDuty,
-        common.xtal_duty.map(u32::from),
+        common.xtal_duty.bytes().map(u32::from),
     );
     let wifi = &snapshot.wifi;
     words(
@@ -406,7 +412,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiTxCapacitance,
-        wifi.tx_capacitance.map(u32::from),
+        wifi.tx_capacitance.codes().map(u32::from),
     );
     signed(
         readings,
@@ -446,7 +452,9 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::WifiExternalDcode,
-        wifi.external_dcode.map(u32::from),
+        wifi.external_dcode
+            .map_or([0; 2], DcodePair::codes)
+            .map(u32::from),
     );
     signed(
         readings,

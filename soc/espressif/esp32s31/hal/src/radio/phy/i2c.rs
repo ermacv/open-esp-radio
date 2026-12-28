@@ -30,7 +30,7 @@ pub enum BluetoothTxPowerControlOperation {
     ConfigureCalibration,
     /// Write the four registers back to the registration's value: the byte
     /// the analog I2C configuration wrote there (the filter D-cap result
-    /// `parameter_f0`), to both low registers whole and its high field into
+    /// `auxiliary_32`), to both low registers whole and its high field into
     /// both high registers. Known values: nothing is read to be written
     /// back.
     Restore {

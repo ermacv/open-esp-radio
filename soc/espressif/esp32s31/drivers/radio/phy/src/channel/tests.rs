@@ -69,46 +69,64 @@ fn the_gain_request_reads_the_tx_power_s_curve_and_adjustment() {
 
 #[test]
 fn retained_wake_tx_cap_selects_both_channel_group_nibbles() {
-    let capacitance = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+    let capacitance = crate::tx::calibration::TxCapacitances::of([1, 2, 3, 4, 5, 6]);
     assert_eq!(
-        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(1), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(1))
+            .both(),
         0x21
     );
     assert_eq!(
-        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(3), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(3))
+            .both(),
         0x21
     );
     assert_eq!(
-        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(4), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(4))
+            .both(),
         0x43
     );
     assert_eq!(
-        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(8), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(8))
+            .both(),
         0x43
     );
     assert_eq!(
-        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(9), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(9))
+            .both(),
         0x65
     );
     assert_eq!(
-        retained_tx_cap_value(crate::analog::rfpll::table_frequency!(13), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(13))
+            .both(),
         0x65
     );
 }
 
 #[test]
 fn the_tx_cap_command_selects_one_channel_group_s_byte() {
-    let capacitance = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06];
+    let capacitance = crate::tx::calibration::TxCapacitances::of([1, 2, 3, 4, 5, 6]);
     assert_eq!(
-        tx_cap_value(crate::analog::rfpll::table_frequency!(1), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(1))
+            .command(),
         0xc1
     );
     assert_eq!(
-        tx_cap_value(crate::analog::rfpll::table_frequency!(4), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(4))
+            .command(),
         0xc3
     );
     assert_eq!(
-        tx_cap_value(crate::analog::rfpll::table_frequency!(13), capacitance),
+        capacitance
+            .at(crate::analog::rfpll::table_frequency!(13))
+            .command(),
         0xc5
     );
 }

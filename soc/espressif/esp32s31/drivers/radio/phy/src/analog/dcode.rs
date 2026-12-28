@@ -16,9 +16,79 @@ mod procedure;
 pub use procedure::dcode;
 pub(crate) use procedure::reset_ckgen;
 
+/// Two D-codes read from the RFPLL, six bits each. A pair that was not read is no pair: the
+/// absence is its holder's `Option`, and a code read as zero is a reading.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyDcodeOutcome {
-    pub codes: [u8; 8],
+pub struct DcodePair {
+    first: u8,
+    second: u8,
+}
+
+impl DcodePair {
+    /// The two fields as read.
+    pub(crate) const fn read(first: u8, second: u8) -> Self {
+        Self { first, second }
+    }
+
+    /// The two codes.
+    pub const fn codes(self) -> [u8; 2] {
+        [self.first, self.second]
+    }
+
+    /// The pair as external codes, none when either is zero.
+    ///
+    /// SOURCE(esp32s31): libphy `phy_txiq_cal_init` and `phy_set_rx_gain_cal_iq_new` write
+    /// channel six's two codes only where neither is zero.
+    pub(crate) const fn external(self) -> Option<ExternalDcodes> {
+        if self.first == 0 || self.second == 0 {
+            None
+        } else {
+            Some(ExternalDcodes(self))
+        }
+    }
+}
+
+/// A pair the RFPLL takes as its external codes: neither is zero.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct ExternalDcodes(DcodePair);
+
+impl ExternalDcodes {
+    /// The two codes.
+    pub(crate) const fn codes(self) -> [u8; 2] {
+        self.0.codes()
+    }
+}
+
+/// The D-codes of the four channels [`dcode`] visits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ChannelDcodes {
+    pub channel_1: DcodePair,
+    /// The pair the IQ calibrations write at channel six.
+    pub channel_5: DcodePair,
+    pub channel_10: DcodePair,
+    pub channel_14: DcodePair,
+}
+
+impl ChannelDcodes {
+    /// The eight codes in the channels' order, as the vendor's parameters hold them.
+    pub const fn codes(self) -> [u8; 8] {
+        let [a, b] = self.channel_1.codes();
+        let [c, d] = self.channel_5.codes();
+        let [e, f] = self.channel_10.codes();
+        let [g, h] = self.channel_14.codes();
+        [a, b, c, d, e, f, g, h]
+    }
+
+    /// Codes for a test.
+    #[cfg(test)]
+    pub(crate) const fn of([a, b, c, d, e, f, g, h]: [u8; 8]) -> Self {
+        Self {
+            channel_1: DcodePair::read(a, b),
+            channel_5: DcodePair::read(c, d),
+            channel_10: DcodePair::read(e, f),
+            channel_14: DcodePair::read(g, h),
+        }
+    }
 }
 
 #[cfg(test)]

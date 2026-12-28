@@ -7,6 +7,7 @@ use super::transmit::{
     iq::{vendor_loopback, vendor_write},
     vendor_byte,
 };
+use crate::analog::dcode::DcodePair;
 use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
 use crate::journal_runs::{self as runs, same, settle, vendor_force, work_mode};
 use crate::rx::iq::{
@@ -468,8 +469,8 @@ fn vendor_root<A: Answers>(
 /// The root's parameters.
 const fn root_parameters() -> PhyRxIqInitParameters {
     PhyRxIqInitParameters {
-        capacitance: [0x11, 0x12, 0x13, 0x14, 0x15, 0x16],
-        channel_6_dcode: [0x21, 0x1e],
+        capacitance: crate::tx::calibration::TxCapacitances::of([1, 2, 3, 4, 5, 6]),
+        channel_6_dcode: Some(DcodePair::read(0x21, 0x1e)),
         loopback_tx_iq: LOOPBACK,
     }
 }
@@ -824,7 +825,7 @@ fn the_data_ends_at_two_calibrations_within_one_or_at_four() {
 /// word `loopback`, against the vendor's as `search` says.
 fn searched(
     script: EstimatorScript,
-    dcode: [u8; 2],
+    dcode: Option<DcodePair>,
     loopback: IqCorrection,
     search: Search,
 ) -> (Result<PhyRxIqGainOutcome, PhyFault>, PhyRecord) {
@@ -908,7 +909,7 @@ fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
         assert_eq!(
             searched(
                 estimating(accumulator, Signal::Constant(A)),
-                [0x21, 0x1e],
+                Some(DcodePair::read(0x21, 0x1e)),
                 LOOPBACK,
                 Search {
                     passes,
@@ -925,7 +926,7 @@ fn the_gain_search_takes_one_pass_inside_its_window_and_two_outside() {
     assert_eq!(
         searched(
             estimating(0x0008_0000, Signal::Constant(A)),
-            [0x21, 0],
+            Some(DcodePair::read(0x21, 0)),
             LOOPBACK,
             Search {
                 dcodes: None,
@@ -944,7 +945,7 @@ fn the_gain_search_writes_the_loopback_s_correction_and_reads_no_d_code() {
     for loopback in [(20, 53), (-5, -59)] {
         let (result, record) = searched(
             estimating(0x0008_0000, Signal::Constant(A)),
-            [0x21, 0x1e],
+            Some(DcodePair::read(0x21, 0x1e)),
             IqCorrection::new(loopback.0, loopback.1),
             Search {
                 loopback,
@@ -992,7 +993,7 @@ fn the_gain_search_carries_its_dc_offset_into_its_second_pass() {
     };
     let (result, record) = searched(
         script,
-        [0x21, 0x1e],
+        Some(DcodePair::read(0x21, 0x1e)),
         LOOPBACK,
         Search {
             passes: [first, second].to_vec().leak(),
@@ -1019,29 +1020,13 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
     let (result, record) = rooted(
         || models(estimating(0x0080_0000, Signal::Constant(A))),
         root_parameters(),
-        0xd3,
+        0xc3,
         ONE_PASS,
         crate::wait::Seen::Ready,
     );
     // The vendor's 0x06fc converted.
     assert_eq!(result.map(IqCorrection::word), Ok(0x037c));
     assert_eq!(record, PhyRecord::CLEAN);
-}
-
-/// The RX root's TX capacitance byte carries its two top bits set,
-/// whatever the parameter's third byte holds there.
-#[test]
-fn the_root_s_capacitance_byte_sets_its_two_top_bits() {
-    let mut parameters = root_parameters();
-    parameters.capacitance[2] = 0x93;
-    let (result, _) = rooted(
-        || models(estimating(0x0080_0000, Signal::Constant(A))),
-        parameters,
-        0xd3,
-        ONE_PASS,
-        crate::wait::Seen::Ready,
-    );
-    assert!(result.is_ok());
 }
 
 /// A fault ends the root where it happened and takes every level down in
@@ -1091,7 +1076,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 devices
             },
             root_parameters(),
-            0xd3,
+            0xc3,
             ONE_PASS,
             crate::wait::Seen::Ready,
         );
@@ -1113,7 +1098,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 devices
             },
             root_parameters(),
-            0xd3,
+            0xc3,
             ONE_PASS,
             crate::wait::Seen::Ready,
         );
@@ -1135,7 +1120,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             })
         },
         root_parameters(),
-        0xd3,
+        0xc3,
         ONE_PASS,
         crate::wait::Seen::NotReady,
     );
@@ -1161,7 +1146,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
             devices
         },
         root_parameters(),
-        0xd3,
+        0xc3,
         ONE_PASS,
         crate::wait::Seen::Ready,
     );
@@ -1186,7 +1171,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
                 devices
             },
             root_parameters(),
-            0xd3,
+            0xc3,
             ONE_PASS,
             crate::wait::Seen::Ready,
         );
@@ -1232,7 +1217,7 @@ fn every_force_fault_of_the_search_keeps_its_site() {
                     counter,
                     hardware,
                     PhyRxIqGainParameters {
-                        channel_6_dcode: [0x21, 0x1e],
+                        channel_6_dcode: Some(DcodePair::read(0x21, 0x1e)),
                         loopback_tx_iq: LOOPBACK,
                     },
                     record,
