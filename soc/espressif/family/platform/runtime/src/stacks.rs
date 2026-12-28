@@ -118,7 +118,7 @@ use oer_soc_espressif_family_contracts_platform::Hart;
 #[cfg(target_arch = "riscv32")]
 #[inline(always)]
 fn interrupt_stack(hart: Hart) -> Option<Stretch> {
-    Stretch::linked(&hart.at(&crate::layout::stack_symbols()).irq)
+    Stretch::linked(hart.at(&crate::layout::isr_stacks()))
 }
 
 /// The octets of `hart`'s interrupt stack; zero where the image gives it none.
@@ -228,9 +228,11 @@ pub(crate) fn on_interrupt_stack(hart: Hart, sp: Address<Image>) -> bool {
 /// unwritten. An entry that goes deeper meanwhile is seen by the next call.
 #[cfg(all(target_arch = "riscv32", stack_paint))]
 pub fn depths() -> [HartDepths; HARTS] {
-    crate::layout::stack_symbols().map(|stack| HartDepths {
-        task: written(stack.task),
-        interrupt: written(stack.irq),
+    let interrupt = crate::layout::isr_stacks();
+    let task = crate::layout::stack_symbols();
+    Hart::ALL.map(|hart| HartDepths {
+        task: written(hart.at(&task).task.clone()),
+        interrupt: written(hart.at(&interrupt).clone()),
     })
 }
 

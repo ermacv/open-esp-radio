@@ -76,7 +76,6 @@ pub fn sections() -> Sections {
 
 /// Linker markers indexed by the chip's complete hart geometry.
 pub(crate) struct HartStacks {
-    pub irq: Range<usize>,
     pub task: Range<usize>,
     /// The interrupt stack's guard bytes, in an image that places them.
     #[cfg(isr_stack_guard)]
@@ -84,6 +83,12 @@ pub(crate) struct HartStacks {
     /// The guard below the task stack, in an image that places it.
     #[cfg(stack_guard)]
     pub task_guard: Range<usize>,
+}
+
+/// Each hart's interrupt stack, empty where the image gives it none.
+#[inline(always)]
+pub(crate) fn isr_stacks() -> [Range<usize>; oer_soc_espressif_family_contracts_platform::HARTS] {
+    isr_stack_addresses!()
 }
 
 pub(crate) fn stack_symbols() -> [HartStacks; oer_soc_espressif_family_contracts_platform::HARTS] {
