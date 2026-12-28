@@ -10,11 +10,14 @@
 mod quality;
 pub use quality::PhyRxGainDcQuality;
 
-use crate::analog::pbus::ForceTest;
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
 use crate::{
     calibration::estimator::{DcOffset, WholeDb},
     rx::dc_offset::{CodeStep, LeastPower, ReceiveDcPair},
+};
+use oer_ip_espressif_fe_block::pbus::ForceTest;
+use oer_ip_espressif_fe_block::{
+    pbus::PbusPoint,
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

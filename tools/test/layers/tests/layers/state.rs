@@ -121,7 +121,6 @@ const BOOL_TRAIT_METHODS: &[(&str, &str)] = &[
         "ExecutionContext::running",
         "predicate: the context runs now; `Entered::enter` answers with the proof",
     ),
-    ("PbusContext::wifi_baseband_enabled", SAMPLED_BIT),
     ("Registers::rtc_wake_pending", SAMPLED_BIT),
     ("RuntimeRegisters::held", SAMPLED_BIT),
     ("RuntimeRegisters::is_stalled", SAMPLED_BIT),
@@ -1057,6 +1056,10 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
     ),
     (
         "ip/espressif/aes/driver/src/lib.rs::AesBlocks.last_stop",
+        RECORD,
+    ),
+    (
+        "ip/espressif/sha/driver/src/lib.rs::ShaBlocks.last_stop",
         RECORD,
     ),
     (

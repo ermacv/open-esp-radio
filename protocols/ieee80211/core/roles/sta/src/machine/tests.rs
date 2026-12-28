@@ -151,6 +151,7 @@ fn permits<'id>() -> StationPermits<Types<'id>, Caps> {
         link: leaked(),
         pairwise: leaked(),
         group: leaked(),
+        curve: MayAsk,
     }
 }
 
@@ -186,7 +187,11 @@ impl<'id> StaTypes for Types<'id> {
     type Ticket = ();
     type Block = Block;
     type RxMeta = Measured;
+    type Curve = MayAsk;
 }
+
+/// The right to ask the curve engine.
+struct MayAsk;
 
 const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
     oer_protocols_ieee80211_wire::eapol::Nonce::new([
@@ -651,12 +656,15 @@ fn sae_alone() -> StaSecurity {
     }
 }
 
+/// What an engine answers, with the right again.
+type Computed = (Completion<StationAsker>, MayAsk);
+
 /// The curve engine beside the station.
 enum CurveEngine {
     /// Each operation ends at once.
     Runs(crate::join::sae::peer::Curve),
-    /// Each ends when the test hands its completion in.
-    Holds(Vec<Completion<StationAsker>>),
+    /// Each ends when the test hands its completion in, with the right that it was asked with.
+    Holds(Vec<Computed>),
 }
 
 /// The test network, protected by `security`.
@@ -1380,19 +1388,20 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 &mut self.losses,
             ) {
                 acted = true;
-                if let StaAction::Compute(operation) = action {
+                if let StaAction::Compute(operation, right) = action {
                     match &mut self.curve {
                         CurveEngine::Runs(curve) => {
                             let completion = curve.run(operation);
                             self.station.computed(
                                 now,
-                                completion,
+                                (completion, right),
                                 &mut self.random,
                                 &mut self.losses,
                             );
                         }
                         CurveEngine::Holds(held) => {
-                            held.push(oer_portable_crypto_software_curve::run(operation));
+                            let completion = oer_portable_crypto_software_curve::run(operation);
+                            held.push((completion, right));
                         }
                     }
                     continue;
@@ -1400,7 +1409,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 actions += 1;
                 assert!(actions <= ACTIONS, "the station settles");
                 match action {
-                    StaAction::Compute(_) => unreachable!("computed above"),
+                    StaAction::Compute(..) => unreachable!("computed above"),
                     StaAction::Command(command) => match &mut engine {
                         Some(engine) => match command {
                             StationCommand::Frame(ticket, mut frame) => {
@@ -1590,7 +1599,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     }
 
     /// The operation that was out ended.
-    fn computed(&mut self, now: Instant, completion: Completion<StationAsker>) {
+    fn computed(&mut self, now: Instant, completion: Computed) {
         self.station
             .computed(now, completion, &mut self.random, &mut self.losses);
     }
@@ -4565,10 +4574,9 @@ fn a_repeated_m3_can_replace_group_material_without_reinstalling_the_ptk() {
     exercise::<2>();
 }
 
-/// The service's stop and the next run: the link back, the arbiter and the
-/// station finished, the places through the stopped arbiter, and the
-/// station restarted in place with its outputs taken.
-fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
+/// The service's stop: the link back, the arbiter and the station finished, the places through the stopped
+/// arbiter.
+fn port_stops<const G: usize>(world: &mut World<'_, G>) {
     use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
     world.port_stopped();
     // What the engine has yet ends with the port, and the permits are whole.
@@ -4584,6 +4592,17 @@ fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
             world.input(at(50), StaInput::Arbiter(notice));
         }
     }
+}
+
+/// The service's stop and the next run ([`port_stops`]), the station restarted in place with its outputs
+/// taken.
+fn restarted<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
+    port_stops(&mut world);
+    restarts(world)
+}
+
+/// The next run of a finished station.
+fn restarts<'id, const G: usize>(mut world: World<'id, G>) -> World<'id, G> {
     let mut permits = None;
     while let Some(output) = world.station.poll_output() {
         match output {

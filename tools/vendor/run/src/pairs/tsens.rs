@@ -10,6 +10,8 @@
 //! `lbu a1, 22(a5)`). SOURCE: Blobray `function-records` of the five
 //! functions on `pin:esp32s31/rom`.
 
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     PhyConfig, PhyState, observe_temperature_with_hal,
@@ -21,10 +23,8 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::Command;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::ReadWrite;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::SensorOutput;
 use oer_soc_espressif_esp32s31_testing_models::phy::temperature::TemperatureSensor;
 

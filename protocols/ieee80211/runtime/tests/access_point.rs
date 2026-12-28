@@ -598,6 +598,8 @@ struct Shares<'bss, 'client, 'query, 'watch>(
 impl<'bss, 'client, 'query, 'watch> AccessPointTypes for Shares<'bss, 'client, 'query, 'watch> {
     type Tickets = LaneTickets<Scope<'bss>, Scope<'client>, Scope<'query>, Scope<'watch>, CLIENTS>;
     type Block = ModelBlock;
+    // No network of SAE is here.
+    type Curve = ();
 }
 
 /// Random octets of a test.
@@ -632,7 +634,7 @@ macro_rules! serve {
                     ApAction::Query(command) => $end.send_query(command),
                     ApAction::Watch(command) => $end.send_watch(command),
                     ApAction::Associated { .. } => {}
-                    ApAction::Compute(_) => panic!("no network of SAE"),
+                    ApAction::Compute(..) => panic!("no network of SAE"),
                     ApAction::Notify(notice) => told.push(notice),
                 }
             }
@@ -783,6 +785,7 @@ macro_rules! permits {
                 of_client(of_first, asks_first, first),
                 of_client(of_second, asks_second, second),
             ],
+            curve: (),
         }
     }};
 }

@@ -11,9 +11,13 @@
 //! evidenced, so the readiness poll is retained as one owned sample per
 //! issued binding under an outer finite async deadline.
 
-use crate::analog::pbus::ForceTest;
-use crate::analog::pbus::{PbusPath, PbusPoint, RX_ON, Selector, TransmitPath, tx_on};
-use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
+use crate::analog::pbus::{RX_ON, TransmitPath, tx_on};
+use oer_ip_espressif_fe_block::pbus::ForceTest;
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::{
+    pbus::PbusPoint,
+    registers::pbus_command::{Path as PbusPath, Selector},
+};
 
 pub const PHY_TX_DC_GAIN_COUNT: u8 = 5;
 pub const PHY_TX_DC_ITERATION_COUNT: u8 = 12;
@@ -387,9 +391,7 @@ impl<
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
-        );
+        crate::analog::pbus::debug_mode(self.registers);
         for command in tx_on(TransmitPath::DcCalibration) {
             crate::analog::pbus::force(
                 self.counter,
@@ -400,10 +402,8 @@ impl<
             )?;
         }
         if let PhyTxDcMode::Bluetooth = self.mode {
-            let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(
-                self.registers,
-                crate::analog::pbus::BB_FIRST,
-            );
+            let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+                .read_result(crate::analog::pbus::BB_FIRST);
             for command in [
                 ForceTest::new(crate::analog::pbus::BB_FIRST, value | 2),
                 bluetooth_tx_path_transaction(),
@@ -630,10 +630,8 @@ pub fn tx_dc<
                         ] {
                             force(counter, registers, command, record, site)?;
                         }
-                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_tx_clock(
-                            registers,
-                            PhyClockPair::Enabled,
-                        );
+                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+                            .set_tx_clock_pair(PhyClockPair::Enabled);
                         *this.slot(&mut place.dco) = crate::scope::within(
                             Tone::<K, _> {
                                 counter,

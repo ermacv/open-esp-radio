@@ -11,11 +11,12 @@
 //! Every level is taken down on every way out, in the reverse of its
 //! set-up.
 
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     radio::phy::baseband::TxIqToneControlFields,
     system::owner::{SharedPhyAccess, SharedPhyContext},
-    types::{PhyClockPair, TxIqMismatchPolarity},
+    types::TxIqMismatchPolarity,
 };
 
 use super::{
@@ -307,8 +308,8 @@ pub(crate) fn tx_iq_loopback<K: SettleCounter + WaitTally + ?Sized>(
         PhyClockPair::Disabled => routed!(ENABLE, 0),
     };
     let written = crate::analog::i2c::write_field(counter, registers, enable, record, site);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_tx_clock(registers, state);
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_rx_clock(registers, state);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).set_tx_clock_pair(state);
+    oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).set_rx_clock_pair(state);
     written
 }
 
@@ -446,9 +447,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Loopb
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
-            &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
-        );
+        crate::analog::pbus::debug_mode(self.registers);
         tx_iq_loopback(
             self.counter,
             self.registers,

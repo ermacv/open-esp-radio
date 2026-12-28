@@ -167,7 +167,9 @@ fn the_work_s_state_and_the_hash_s_are_read_where_they_lie() {
             Block::hooked(&log, memory).expect("the memory holds the block"),
         ));
         assert_eq!(accelerator.state(), expected);
-        assert_eq!(accelerator.read_state(), STATE);
+        let mut state = StateWords::default();
+        accelerator.read_state(&mut state);
+        assert_eq!(state, STATE);
         assert_eq!(accelerator.read_block(), BLOCK);
         assert_eq!(log.accesses().len(), 1 + 8 + 16);
     }

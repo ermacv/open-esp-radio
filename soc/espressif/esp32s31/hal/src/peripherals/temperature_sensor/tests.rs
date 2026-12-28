@@ -8,15 +8,16 @@ use crate::radio::phy::registers::journal::{
     JournalPlacement, RadioMemories, with_hardware_and_sensor, words,
 };
 use crate::system::owner::{SensedHardware, SensorAccess};
+use oer_ip_espressif_fe_model::pbus::PbusScript;
 use oer_ip_espressif_tsens_block::RangeSince;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, Direction, JournalLog, Unmarked};
 use oer_portable_time_contracts_settle::{Settle, SettleLimit};
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::{
     analog_bus::{AnalogAsWritten, AnalogMaster, HostScript},
-    host_idle::HostIdle,
     phy::{
         devices::PhyDevices,
-        pbus::{PbusScript, WifiBaseband},
         temperature::{SensorOutput, TemperatureSensor},
     },
 };

@@ -16,7 +16,6 @@ use crate::rx::iq::{
     rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
 };
 use crate::{
-    analog::pbus::{PbusPath, PbusPoint, Selector},
     calibration::iq::{IqCorrection, IqStep},
     fault::PhyFault,
     record::{PhyRecord, Transaction, WaitSite},
@@ -24,23 +23,24 @@ use crate::{
 };
 use PbusPath::{First, Second};
 use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
+use oer_ip_espressif_fe_block::{
+    pbus::PbusPoint,
+    registers::pbus_command::{Path as PbusPath, Selector},
+};
+use oer_ip_espressif_fe_model::estimator::Accumulators;
+use oer_ip_espressif_fe_model::estimator::Activity;
+use oer_ip_espressif_fe_model::estimator::Estimator;
+use oer_ip_espressif_fe_model::estimator::EstimatorScript;
+use oer_ip_espressif_fe_model::estimator::Readiness;
+use oer_ip_espressif_fe_model::estimator::Signal;
 use oer_portable_machine_model::{Answers, AsWritten};
 use oer_soc_espressif_esp32s31_hal::radio::phy::baseband;
 use oer_soc_espressif_esp32s31_hal::radio::phy::i2c::Address;
-use oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator;
-use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
-use oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco;
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
-use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencyReadiness;
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::FrequencySynthesizer;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Accumulators;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Activity;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Estimator;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::EstimatorScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Readiness;
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::Signal;
 use std::vec::Vec;
 
 /// The chip's blocks over the models.
@@ -132,7 +132,8 @@ fn vendor_mismatch<A: Answers>(
     ready: crate::wait::Seen,
 ) -> bool {
     vendor_estimate(counter, hardware, control, ready, |hardware| {
-        let _words = iq_estimator::read_rxiq_mismatch(hardware);
+        let _words =
+            oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).read_rxiq_mismatch();
     })
 }
 
@@ -146,7 +147,8 @@ fn vendor_total_power<A: Answers>(
     ready: crate::wait::Seen,
 ) -> bool {
     vendor_estimate(counter, hardware, 0x3ff, ready, |hardware| {
-        let _power = iq_estimator::read_total_power(hardware);
+        let _power =
+            oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware).read_total_power();
     })
 }
 
@@ -229,8 +231,9 @@ fn vendor_dc_offset<A: Answers>(
     rounds: &[[u16; 2]],
     ready: crate::wait::Seen,
 ) -> bool {
-    rx_dco::clear_control(hardware);
-    let _result = pbus::read_result(hardware, PbusPoint::new(Bb, Second));
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).clear_control();
+    let _result = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+        .read_result(PbusPoint::new(Bb, Second));
     let ended = 'run: {
         for (selector, path, value) in [
             (DcoA, First, i),
@@ -250,14 +253,15 @@ fn vendor_dc_offset<A: Answers>(
             }
             settle(counter, 10);
             if !vendor_estimate(counter, hardware, 0x0fa0, ready, |hardware| {
-                let _accumulators = iq_estimator::read_dc_iq_accumulators(hardware);
+                let _accumulators = oer_soc_espressif_esp32s31_hal::radio::phy::estimator(hardware)
+                    .read_dc_iq_accumulators();
             }) {
                 break 'run false;
             }
         }
         true
     };
-    rx_dco::leave_control(hardware);
+    oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(hardware).leave_control();
     ended
 }
 
@@ -450,7 +454,7 @@ fn vendor_root<A: Answers>(
         return;
     }
     baseband::configure_rxiq_root_status(hardware);
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(hardware));
+    crate::analog::pbus::debug_mode(hardware);
     let set_up = RX_ON.iter().all(|&(selector, path, value)| {
         vendor_force(counter, hardware, selector, path, value).is_ok()
     }) && vendor_loopback(counter, hardware, PhyClockPair::Enabled);
@@ -1053,10 +1057,10 @@ fn the_root_nests_its_levels_and_converts_its_coefficient() {
 /// analog bus, the DC offset's estimate for the estimator.
 #[test]
 fn every_fault_of_the_root_takes_its_levels_down() {
+    use oer_ip_espressif_fe_model::pbus::Pbus;
+    use oer_ip_espressif_fe_model::pbus::PbusScript;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
     let script = estimating(0x0080_0000, Signal::Constant(A));
     let clean = || models(script);
     // The clean run's commands; the frequency's analog commands alone.
@@ -1193,7 +1197,7 @@ fn every_fault_of_the_root_takes_its_levels_down() {
         (result.map(|_| ()), record)
     };
     let (alone, record) = loopback(PbusScript::Idle(
-        oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle::AtFirstRead,
+        oer_portable_machine_model::host_idle::HostIdle::AtFirstRead,
     ));
     assert_eq!(alone, Err(PhyFault));
     assert_eq!(record.count(), 1);
@@ -1216,8 +1220,8 @@ fn every_fault_of_the_root_takes_its_levels_down() {
 /// offset's at the offset's.
 #[test]
 fn every_force_fault_of_the_search_keeps_its_site() {
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::Pbus;
-    use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
+    use oer_ip_espressif_fe_model::pbus::Pbus;
+    use oer_ip_espressif_fe_model::pbus::PbusScript;
     // The loopback's gain seven, the DC offset's four and its round's two,
     // the tone's two.
     for stuck in 0..15 {

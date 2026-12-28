@@ -10,6 +10,7 @@ description = "ESP32-S31 device models for the register journal that more than o
 
 [dependencies]
 oer-ip-espressif-fe-block = { path = "../../../../../ip/espressif/fe/block" }
+oer-ip-espressif-fe-model = { path = "../../../../../ip/espressif/fe/model" }
 oer-ip-espressif-tsens-block = { path = "../../../../../ip/espressif/tsens/block" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-ip-memspi3-model = { path = "../../ip/memspi3/model" }

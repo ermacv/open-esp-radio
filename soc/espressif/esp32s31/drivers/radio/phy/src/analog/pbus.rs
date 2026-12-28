@@ -4,8 +4,24 @@
 //! to its last; one that waits for its hardware is lent the PHY's record
 //! too and writes there the wait that ran out.
 
-pub(crate) use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::{
-    ForceTest, PbusPath, PbusPoint, Selector,
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::{
+        mode::WorkModeEnable,
+        pbus_command::{DebugModeEnable, Path as PbusPath, Selector},
+        status_clock_force::Bits8_11Opaque as PhyForceTxRxPhase,
+    },
+};
+use oer_portable_time_contracts_settle::{SettleCounter, Wait};
+use oer_soc_espressif_esp32s31_hal::{
+    system::owner::{SharedPhyAccess, SharedPhyContext},
+    types::PhyWifiEnable,
+};
+
+use crate::{
+    fault::PhyFault,
+    record::{PhyRecord, Transaction, WaitSite},
+    wait::{Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
 };
 
 /// The baseband group's first path, which the Bluetooth parents read and
@@ -33,18 +49,6 @@ pub(crate) const BLUETOOTH_POWER_PATH: u8 = 0x16;
 /// `phy_bt_tx_pwctrl_init`, `phy_bt_txdc_cal_new` and
 /// `phy_txdc_cal_pwdet_init`.
 pub(crate) const BLUETOOTH_TX_PATH: u8 = 1;
-use oer_portable_time_contracts_settle::SettleCounter;
-use oer_soc_espressif_esp32s31_hal::{
-    system::owner::{SharedPhyAccess, SharedPhyContext},
-    types::PhyForceTxRxPhase,
-};
-
-use crate::{
-    fault::PhyFault,
-    record::{PhyRecord, Transaction, WaitSite},
-    wait::{Polled, SETTLE_ONE_MICRO, SETTLE_TWO_MICROS, WaitTally, poll::observed},
-};
-
 /// The twelve force tests of `phy_pbus_clear_reg`, in its order: every
 /// point the debug printer names, and selector 5 on path 2.
 ///
@@ -143,6 +147,57 @@ pub(crate) const TX_OFF: [ForceTest; 5] = [
     at(Selector::Rfrx, PbusPath::First, 0),
 ];
 
+/// `phy_pbus_force_test`: one command and one wait, `wait`, begun after the
+/// publication. The command is published without a busy sample before it,
+/// as ROM publishes it, so the start has no wait of its own: the command's
+/// first observation is the wait's first attempt. The transaction bit is
+/// cleared whichever way the wait ended: PBUS takes a command on the bit's
+/// rise, and one written over a set bit is lost.
+///
+/// SOURCE(esp32s31): complete rev0 ROM `phy_pbus_force_test` at `0x2f824228`, size
+/// `0x42`: publication, the busy poll on `STATUS_CLOCK_FORCE.BUSY`, the
+/// clear of the transaction bit. ROM polls without a bound, so it has no
+/// clear after a wait that ran out: that one is ours.
+/// HW_S31_PBUS_STARTS_ON_THE_RISE_20261223.
+///
+/// # Errors
+///
+/// The wait ran out: a sample taken its limit after its start found the
+/// command busy. The command is withdrawn, its transaction bit clear; whether
+/// its point took the value is not known.
+pub(crate) fn force_test<W: Wait>(
+    registers: &mut impl SharedPhyAccess,
+    command: ForceTest,
+    wait: W,
+) -> Result<(), W::Exhausted> {
+    let pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    pbus.publish_command(command);
+    let ended = wait.until_idle(|| !pbus.is_busy());
+    pbus.clear_transaction();
+    ended
+}
+
+/// PBUS in its debug mode, in which it takes force tests: the work mode left,
+/// then the debug mode entered.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_PBUS (`phy_pbus_force_mode`).
+pub(crate) fn debug_mode(registers: &mut impl SharedPhyAccess) {
+    let pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    pbus.set_work_mode(WorkModeEnable::Disabled);
+    pbus.set_debug_mode(DebugModeEnable::Enabled);
+}
+
+/// PBUS back out of its debug mode: both modes written, then the Wi-Fi
+/// baseband's enable read, by which the work mode's pulse follows or not.
+///
+/// SOURCE(esp32s31): ROM_REV0_PHY_PBUS (`phy_pbus_force_mode`).
+pub(crate) fn leave_debug_mode(registers: &mut impl SharedPhyContext) -> PhyWifiEnable {
+    let pbus = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers);
+    pbus.set_debug_mode(DebugModeEnable::Disabled);
+    pbus.set_work_mode(WorkModeEnable::Enabled);
+    oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(registers)
+}
+
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
 /// one poll, so its longest stretch is 20 µs of polls and its accesses; a
 /// wait that runs out is written to `record` at `site`.
@@ -157,13 +212,8 @@ pub(crate) fn force<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    oer_soc_espressif_esp32s31_hal::radio::phy::pbus::force_test(
-        registers,
-        command,
-        observed(counter, Polled::PbusForceTest),
-    )
-    .map_err(|fault| {
-        record.exhausted(site, Transaction::Pbus(fault.command));
+    force_test(registers, command, observed(counter, Polled::PbusForceTest)).map_err(|_| {
+        record.exhausted(site, Transaction::Pbus(command));
         PhyFault
     })
 }
@@ -182,8 +232,7 @@ pub fn pbus_clear<K: SettleCounter + WaitTally + ?Sized>(
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port;
-    oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut port(registers));
+    debug_mode(registers);
     for command in CLEAR {
         force(counter, registers, command, record, site)?;
     }
@@ -199,8 +248,8 @@ pub(crate) fn work_mode<K: SettleCounter + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyContext,
 ) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{agc, pbus::port};
-    if oer_soc_espressif_family_radio_phy::pbus::configure_work_mode(&mut port(registers)) {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
+    if leave_debug_mode(registers) == PhyWifiEnable::Enabled {
         crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
         agc::configure_pbus_work_mode_pulse(registers);
         crate::wait::short_settle(counter, SETTLE_TWO_MICROS);
@@ -239,7 +288,7 @@ pub(crate) fn force_txrx<K: SettleCounter + WaitTally + ?Sized>(
         ],
     };
     for phase in phases {
-        oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_force_txrx(registers, phase);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers).set_force_txrx_mode(phase);
         crate::wait::short_settle(counter, SETTLE_ONE_MICRO);
     }
 }
@@ -323,5 +372,7 @@ where
 
 pub mod memory;
 
+#[cfg(test)]
+mod force_tests;
 #[cfg(test)]
 mod journal_tests;

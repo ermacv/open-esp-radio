@@ -29,7 +29,9 @@ execute its typed transmit and key-install requests.
 `oer-protocols-ieee80211-core-security-cipher` owns CCMP and BIP-CMAC-128 over the
 caller's AES-128 engine and the WPA2 key data's place (`key_data::RsnKeyData`);
 the software AES-128 engine is `oer-portable-crypto-software-aes`'s, and the CCM,
-AES-CMAC and RFC 3394 algorithms are `oer-portable-crypto-modes`'. `bip` and the EAPOL-Key MIC of PSK-SHA256
+AES-CMAC, RFC 3394, HMAC, HKDF and PBKDF2 algorithms are `oer-portable-crypto-modes`'. This core
+hashes by the software engine of `oer-portable-crypto-software-hash` inside its own steps; the KDF
+and the PRF of IEEE 802.11 (`kdf`, `akm`) are here, over that HMAC. `bip` and the EAPOL-Key MIC of PSK-SHA256
 and SAE take the same `Aes128Engine` as the unwrap; its refusal is each
 call's typed `Engine` error, never a software fallback. The AAD, nonce and Management MIC element it authenticates
 are `oer-protocols-ieee80211-wire`'s (`ccmp::protected`, `bip`). Key data is bounded by
@@ -63,9 +65,9 @@ role composes it.
 - **A Confirm that verifies is its owner's to answer** (`SaeProven`): the
   station is admitted, and our Confirm goes, or it has no place, and it is
   told so.
-- **An exchange given up while its operation runs** keeps its place as
-  `Abandoned` until the completion comes, which says nothing. The owner that
-  stops the network waits while `computing` answers yes.
+- **An exchange given up while its operation runs** is gone, and its place is
+  free. Its owner asks the engine for no other operation before the completion came
+  (`owes_operation` says that one is owed), so that finds no exchange with one out and says nothing.
 - **A flood costs a bounded amount**: from the policy's number of open
   exchanges on, or without a free place, a Commit needs an anti-clogging
   token; a point is checked before any multiplication; one operation is out at
@@ -106,9 +108,9 @@ into a zeroizing GTK. Pending actions and retained station
 records use the common owner; adapters and comparisons borrow its bytes.
 This covers those owners, not arbitrary compiler temporaries. The software
 engine's (`oer-portable-crypto-software-aes`) AES-128 key schedule enables RustCrypto's `zeroize` feature and wipes
-on drop; the CCM and AES-CMAC states erase their chaining values on drop. HMAC and SHA-1/SHA-2
-internal state derived from KCK/PMK material does not wipe on drop; zeroizing
-the input owners does not erase that state. SAE passwords, password elements,
+on drop; the CCM and AES-CMAC states erase their chaining values on drop. HMAC's keys,
+its blocks and the digests on the way are erased by `oer-portable-crypto-modes` and the software
+hash engine; what the compressions of the `sha1` and `sha2` crates leave on the stack is not. SAE passwords, password elements,
 password tokens and derived keys zeroize on drop. Their
 owners do not implement `Copy` or `Clone`, and Debug reveals only a redaction.
 Derived keys expose borrowed bytes through accessors.

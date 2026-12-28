@@ -286,6 +286,14 @@ macro_rules! pass {
     }};
 }
 
+/// The next round, whatever brings it: it takes the loans that came home, for which none is made.
+macro_rules! next_round {
+    ($engine:expr, $radio:expr, $port:expr) => {{
+        let mut turn = turn!($radio, $port);
+        let _ = $engine.received(&mut turn);
+    }};
+}
+
 /// The link of a station to its access point, open.
 fn link(qos: PeerQos) -> StationLink<ModelCaps> {
     StationLink {
@@ -703,6 +711,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                 assert_eq!(service.pool().held(copies), 0);
             }
             assert_eq!(model.buffers_free().get(), free);
+            next_round!(engine, radio, model);
             assert_eq!(model.places_held(), 0);
         });
     });
@@ -852,29 +861,37 @@ fn a_buffer_for_a_link_that_the_network_has_not_read_comes_back() {
     });
 }
 
-/// Three units come where two have a cell. The network keeps what it reads, so none comes home,
-/// and the radio hears of the cell all the same.
+/// Four units come where two have a cell. The network keeps what it reads, so none comes home. The
+/// radio hears of the cells once, as the network has read all there was, and one round brings both
+/// that waited.
 #[test]
-fn a_freed_cell_wakes_a_radio_whose_unit_waits() {
+fn a_lane_that_was_read_wakes_a_radio_whose_units_wait() {
     on_radio!(|engine, radio, port, model| {
         let (woken, waker) = Woken::new();
         let mut cx = Context::from_waker(&waker);
         links!(engine, radio, model);
-        for number in 1..=3_u8 {
+        // It reads of the link, and says so.
+        assert!(take(port).is_none());
+        for number in 1..=4_u8 {
             let unit = from_the_air(number.into(), 0x0806, &[vec![number; 40]]);
             model.land(&unit, RxMeta::unavailable(channel()));
         }
         pass!(engine, radio, model, &mut cx);
+        woken.take();
         let first = take(port).unwrap();
         assert!(matches!(first, (1, Holding::Lendable, Taken::Kept(_))));
-        assert!(woken.take());
+        let second = take(port).unwrap();
+        assert!(!woken.take(), "the network reads on");
+        assert!(take(port).is_none());
+        assert!(woken.take(), "it has read all there was");
         pass!(engine, radio, model, &mut cx);
         let rest = [take(port).unwrap(), take(port).unwrap()];
-        assert_eq!([rest[0].0, rest[1].0], [2, 3]);
-        assert!(take(port).is_none());
-        // Nothing waits any more: a cell that is freed wakes nobody.
+        assert_eq!([second.0, rest[0].0, rest[1].0], [2, 3, 4]);
+        // Nothing waits any more: the cells that are freed wake nobody.
         woken.take();
-        assert_eq!(model.places_held(), 3);
+        assert!(take(port).is_none());
+        assert!(!woken.take());
+        assert_eq!(model.places_held(), 4);
     });
 }
 
@@ -931,6 +948,7 @@ fn a_unit_of_several_goes_home_behind_its_last() {
             assert_eq!(shown.0, number);
             pass!(engine, radio, model, &mut cx);
         }
+        next_round!(engine, radio, model);
         assert_eq!(model.places_held(), 0);
         assert!(take(port).is_none());
     });

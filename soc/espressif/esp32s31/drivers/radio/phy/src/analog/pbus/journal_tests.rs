@@ -4,31 +4,32 @@
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
+use crate::analog::pbus::force_test;
+use oer_ip_espressif_fe_block::pbus_memory::PbusMemoryGroupBoundary;
+use oer_ip_espressif_fe_block::registers::status_clock_force::Bits8_11Opaque as PhyForceTxRxPhase;
+use oer_ip_espressif_fe_block::registers::{mode::WorkModeEnable, pbus_command::DebugModeEnable};
+use oer_ip_espressif_fe_model::pbus::PbusScript;
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 use oer_soc_espressif_esp32s31_hal::radio::phy::agc;
-use oer_soc_espressif_esp32s31_hal::radio::phy::memory::PbusMemoryGroupBoundary;
-use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::configure_force_txrx;
-use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::force_test;
-use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port;
+use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::with_sensed_hardware;
 use oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware;
-use oer_soc_espressif_esp32s31_hal::types::PhyForceTxRxPhase;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
-use oer_soc_espressif_family_radio_phy::pbus::{PbusAccess, PbusContext};
+use oer_soc_espressif_esp32s31_testing_models::phy::modem::WifiBaseband;
 use std::vec::Vec;
 
-use super::{
-    CLEAR, ForceTest, ForceTxRx, PbusPath, PbusPoint, Selector, force, force_txrx, pbus_clear,
-};
+use super::{CLEAR, ForceTxRx, force, force_txrx, pbus_clear};
 use crate::{
     fault::PhyFault,
     journal_runs::{RunCounter, poll, settle},
     record::{PhyRecord, Transaction, WaitSite},
+};
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 /// The observation settle's bound, on a counter a microsecond a sample.
@@ -166,9 +167,9 @@ fn the_rom_s_clear(
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
     log.label("phy_pbus_clear_reg: debug mode");
-    let mut bus = port(hardware);
-    bus.disable_work_mode();
-    bus.enable_debug_mode();
+    let bus = pbus(hardware);
+    bus.set_work_mode(WorkModeEnable::Disabled);
+    bus.set_debug_mode(DebugModeEnable::Enabled);
     for (label, selector, path, value) in [
         ("force test 1 of 12: RFTX A, first path, 0", RftxA, First, 0),
         (
@@ -222,10 +223,10 @@ fn the_rom_s_clear(
         .expect("the force test ends idle");
     }
     log.label("phy_pbus_clear_reg: work mode");
-    let mut bus = port(hardware);
-    bus.disable_debug_mode();
-    bus.enable_work_mode();
-    let _ = bus.wifi_baseband_enabled();
+    let bus = pbus(hardware);
+    bus.set_debug_mode(DebugModeEnable::Disabled);
+    bus.set_work_mode(WorkModeEnable::Enabled);
+    let _ = oer_soc_espressif_esp32s31_hal::radio::phy::wifi_baseband(hardware);
     if baseband == WifiBaseband::Enabled {
         log.label("phy_pbus_clear_reg: the work mode's pulse");
         settle(counter, 1);
@@ -352,7 +353,8 @@ fn a_force_and_its_release_write_two_phases_each_with_its_settle() {
             |log| {
                 journalled(log, |counter, _, hardware| {
                     for phase in phases {
-                        configure_force_txrx(hardware, phase);
+                        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(hardware)
+                            .set_force_txrx_mode(phase);
                         settle(counter, 1);
                     }
                 });
@@ -477,9 +479,8 @@ fn the_table_stores_sixty_entries_in_the_rom_s_twelve_groups() {
 
 #[test]
 fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_first() {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::memory::{
-        PbusMemoryCommand, program_pbus_memory_entry,
-    };
+    use oer_ip_espressif_fe_block::pbus_memory::PbusMemoryCommand;
+    use oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory;
     let words = WORDS.concat();
     assert_eq!(words.len(), 60);
     let difference = compare_runs(
@@ -510,7 +511,11 @@ fn the_table_programs_its_sixty_entries_by_index_each_group_s_boundary_at_its_fi
                     let data = words[usize::from(index)];
                     let command =
                         PbusMemoryCommand::new(0x200 | u16::from(index)).expect("ten bits");
-                    program_pbus_memory_entry(hardware, boundary, data, command);
+                    let memory = pbus_memory(hardware);
+                    if let Some(boundary) = boundary {
+                        memory.set_group_boundary(boundary);
+                    }
+                    memory.write_entry(data, command);
                 }
             });
         },
@@ -602,17 +607,15 @@ fn the_restore_stores_whole_the_words_the_table_s_twelve_groups_pack() {
     // Current libphy `phy_wakeup_init` calls ROM `phy_set_pbus_reg`, which
     // stores whole, without a read, the six words cold `phy_set_pbus_mem`
     // packed: group 2k in word k's low half, 2k + 1 in its high half, each
-    // its first then its last entry. The policy's images are those words.
+    // its first then its last entry. The restore's table is those words.
     let mut log = JournalLog::new(devices(
         PbusScript::Idle(HostIdle::AtFirstRead),
         WifiBaseband::Enabled,
     ));
     journalled(&mut log, |_, _, hardware| {
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::restore_pbus_memory_group_boundaries(
-            hardware,
-        );
+        super::memory::restore_group_boundaries(hardware);
     });
-    // Where the first of them lies the HAL's own test says; here, that they follow one another.
+    // Where the first of them lies `force_tests` says; here, that they follow one another.
     let accesses = log.accesses();
     assert!(
         accesses

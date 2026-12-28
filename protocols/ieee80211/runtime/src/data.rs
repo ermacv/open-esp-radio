@@ -53,8 +53,8 @@ pub struct NetworkReady {
     /// It raised that something waits to be sent, or it answered a grant.
     pub sends: Signal,
     /// It takes received frames again: its room grew since an answer behind which it was given
-    /// nothing ([`Receives::round_begins`]). That a lent unit came home is not said here: it
-    /// is the port's receive fact.
+    /// nothing ([`Receives::round_begins`]). That a lent unit came home is not said here: where
+    /// somebody waits for it, it is the port's receive fact.
     ///
     /// [`Receives::round_begins`]: oer_protocols_ieee80211_core_datapath::network::Receives::round_begins
     pub receives: Signal,

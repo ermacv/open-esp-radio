@@ -17,12 +17,16 @@ use oer_portable_machine_model::{Answers, Read, Region, Write, offset};
 use crate::analog_bus::{AnalogAsWritten, AnalogMaster, AnalogSpace};
 use crate::regions;
 
+use oer_ip_espressif_fe_model::{
+    estimator::{Estimator, EstimatorScript},
+    pbus::{Pbus, PbusScript},
+    pbus_memory::PbusTable,
+};
+
 use super::{
     baseband::{TxDcMeasurement, TxDcScript},
     frequency::FrequencySynthesizer,
-    iq_estimator::{Estimator, EstimatorScript},
-    memory::PbusTable,
-    pbus::{ModemEnables, Pbus, PbusScript, WifiBaseband},
+    modem::{ModemEnables, WifiBaseband},
     power_detector::{Sar, SarScript},
     temperature::{SensorOutput, TemperatureSensor},
 };
@@ -237,8 +241,8 @@ mod tests {
     };
 
     use super::{PbusScript, PhyDevices, WifiBaseband};
-    use crate::host_idle::HostIdle;
     use crate::regions;
+    use oer_portable_machine_model::host_idle::HostIdle;
 
     /// The rest, counting the writes it is told of.
     #[derive(Default)]

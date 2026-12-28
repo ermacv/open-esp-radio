@@ -1,0 +1,20 @@
+[package]
+name = "oer-portable-crypto-software-hash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The RustCrypto compressions of SHA-1 and SHA-256 as an engine that cannot stop"
+
+[dependencies]
+oer-portable-crypto-contracts-engine = { path = "../../contracts/engine" }
+sha1 = { version = "0.10.7", default-features = false, features = ["compress"] }
+sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }
+zeroize = { version = "1.9.0", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

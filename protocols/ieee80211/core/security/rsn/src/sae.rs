@@ -17,7 +17,6 @@
 //! `libnet80211.a[ieee80211_ioctl.o]::map_wifi_config_sae_pwe_to_supp`;
 //! IEEE Std 802.11-2024 12.4 and Annex J.10.
 
-use hmac::Mac;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::sae::{
     SAE_CONFIRM_LEN, SAE_ELEMENT_LEN, SAE_PRIME_LEN, SaeBodyError, SaeCommitValues, SaeConfirm,
@@ -29,6 +28,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Pmk;
 use crate::kdf::kdf_sha256;
+use crate::mac::sha256 as hmac_sha256;
 
 pub mod anti_clogging;
 pub mod computation;
@@ -142,14 +142,6 @@ impl core::fmt::Debug for SaePassword {
     }
 }
 
-fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-    let mut mac = crate::mac::sha256(key);
-    for part in parts {
-        mac.update(part);
-    }
-    mac.finalize().into_bytes().into()
-}
-
 /// The larger address first, then the smaller.
 fn max_min(first: Eui48, second: Eui48) -> [u8; 12] {
     const {
@@ -170,36 +162,6 @@ fn max_min(first: Eui48, second: Eui48) -> [u8; 12] {
         *target = *source;
     }
     addresses
-}
-
-/// HKDF-Expand with SHA-256.
-fn hkdf_expand<const N: usize>(prk: &[u8; 32], info: &[u8], output: &mut [u8; N]) {
-    const {
-        if N > 255 * 32 {
-            panic!("HKDF output must fit 255 blocks");
-        }
-    }
-    let mut previous = [0_u8; 32];
-
-    let mut remaining = output.iter_mut().peekable();
-    for counter in 1_u8..=u8::MAX {
-        if remaining.peek().is_none() {
-            break;
-        }
-        let previous_input: &[u8] = if counter == 1 {
-            &[]
-        } else {
-            previous.as_slice()
-        };
-        let block = hmac_sha256(prk, &[previous_input, info, &[counter]]);
-        for source in &block {
-            if let Some(target) = remaining.next() {
-                *target = *source;
-            }
-        }
-        previous = block;
-    }
-    previous.zeroize();
 }
 
 /// The key confirmation key of SAE (IEEE Std 802.11-2024, 12.4.5.4): the

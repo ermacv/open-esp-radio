@@ -88,6 +88,7 @@ impl<'id> StaTypes for Types<'id> {
     type Ticket = ();
     type Block = Block;
     type RxMeta = Measured;
+    type Curve = ();
 }
 fn construct<'p, 'id, const G: usize>(
     room: &'p mut core::mem::MaybeUninit<StationRoom<'p, 'id, Types<'id>, On>>,
@@ -112,6 +113,7 @@ fn construct<'p, 'id, const G: usize>(
                 group: std::boxed::Box::leak(
                     std::boxed::Box::new(core::mem::MaybeUninit::uninit()),
                 ),
+                curve: (),
             },
         },
         oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity::new(),

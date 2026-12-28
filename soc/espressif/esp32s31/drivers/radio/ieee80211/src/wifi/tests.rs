@@ -1228,6 +1228,15 @@ cases! {
         |stand, rights| suite::a_run_hands_nothing_of_the_last_ones(&mut stand, rights);
     the_receive_fact_stands_while_a_round_has_work: StationModel, "wifi_test_fact",
         |stand, rights| suite::the_receive_fact_stands_while_a_round_has_work(&mut stand, rights);
+    a_loan_that_frees_the_only_place_is_told: StationModel, "wifi_test_only_place",
+        |stand, rights| suite::a_loan_that_frees_the_only_place_is_told(&mut stand, rights);
+    a_loan_that_a_stop_waits_for_is_told: StationModel, "wifi_test_stop_waits",
+        |stand, rights| suite::a_loan_that_a_stop_waits_for_is_told(&mut stand, rights);
+    // The ring's units take every spare while the network holds what it was lent.
+    a_ring_without_a_spare_goes_on_as_a_loan_comes_home: StationModel, "wifi_test_no_spare",
+        |stand, rights| {
+            suite::a_ring_that_stands_goes_on_as_a_loan_comes_home(&mut stand, rights, RING - 2);
+        };
     a_unit_that_found_no_free_place_is_told_behind_the_round: StationModel, "wifi_test_no_place",
         |stand, rights| {
             suite::a_unit_that_found_no_free_place_is_told_behind_the_round(&mut stand, rights);

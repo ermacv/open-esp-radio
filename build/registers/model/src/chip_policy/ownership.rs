@@ -56,13 +56,6 @@ impl Coverage {
                 .any(|words| words.id == part && words.observed.contains(&word))
     }
 
-    /// The parts of partition `partition`.
-    pub(super) fn partition(&self, partition: usize) -> impl Iterator<Item = &PartWords> {
-        self.parts
-            .iter()
-            .filter(move |words| words.id.partition == partition)
-    }
-
     pub(super) fn claims(&self, index: &Index<'_>) -> BTreeMap<String, Claim> {
         let mut claims = BTreeMap::new();
         for (word, state) in index.words.iter().zip(&self.states) {

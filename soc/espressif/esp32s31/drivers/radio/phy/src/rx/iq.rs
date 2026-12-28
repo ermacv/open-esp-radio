@@ -13,9 +13,12 @@
 
 use crate::calibration::estimator::BinaryWindow;
 use crate::{
-    analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     calibration::iq::{IqCorrection, IqStep},
     rx::dc_offset::SearchedReceiveDcPair,
+};
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 mod procedure;

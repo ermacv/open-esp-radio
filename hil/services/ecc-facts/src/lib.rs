@@ -49,6 +49,8 @@ oer_protocols_host_link_wire::messages! {
     topic Compressed = "ecc-facts/compressed";
     endpoint Step = "ecc-facts/step" => Stepped;
     topic Stepped = "ecc-facts/stepped";
+    endpoint Derive = "ecc-facts/derive" => Derived;
+    topic Derived = "ecc-facts/derived";
 }
 
 /// The words around the accelerator as they lay before the image's first
@@ -421,6 +423,34 @@ pub enum Stepped {
     Late,
 }
 
+/// The whole key of a password by the product's SHA driver, as WPA2 maps it: two blocks of PBKDF2
+/// with HMAC-SHA-1, 4096 rounds each, `turn` rounds in one loan of the engine. The task yields between
+/// two turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Derive {
+    pub source: Source,
+    pub password: [u8; 16],
+    pub ssid: [u8; 32],
+    pub turn: u16,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Derived {
+    Ended {
+        /// From before the first loan to behind the last, the yields included.
+        cycles: u32,
+        /// Of the longest loan, a turn or a block's first round.
+        longest: u32,
+        /// The key's words, the first octet of each the least significant.
+        key: [u32; 8],
+        /// The code of the SSID under the password by HMAC-SHA-256 of the same driver, in the
+        /// same order.
+        code: [u32; 8],
+    },
+    /// The engine stopped.
+    Stopped,
+}
+
 oer_protocols_host_link_device::service! {
     /// The ECC facts' requests: each is a command the image's owner of the
     /// accelerators runs.
@@ -435,6 +465,7 @@ oer_protocols_host_link_device::service! {
         Hash(Hash) => command hash,
         Compress(Compress) => command compress,
         Step(Step) => command step,
+        Derive(Derive) => command derive,
     }
 }
 

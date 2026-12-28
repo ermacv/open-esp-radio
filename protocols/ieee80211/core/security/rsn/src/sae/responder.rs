@@ -42,10 +42,10 @@
 //! not an exchange's.
 //!
 //! An exchange that is given up while its operation is on its way
-//! ([`SaeResponder::stop`]) leaves its place to that operation
-//! (`Abandoned`): the completion still comes, says nothing, and frees it. A
-//! network that stops waits for it ([`SaeResponder::computing`]) as for a
-//! frame on its way.
+//! ([`SaeResponder::stop`]) is gone, and its place is free. The completion
+//! still comes. It finds no exchange with an operation out and says nothing:
+//! whoever asks the engine has the right to until then, so no exchange that
+//! began since has one out.
 //!
 //! SOURCE: ESP-IDF `7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe`
 //! `components/wpa_supplicant/src/ap/ieee802_11.c` (`handle_auth_sae`,
@@ -200,9 +200,6 @@ enum Exchange {
     Checking(Admitted, Turn),
     /// One of the later operations is owed or out.
     Computing(Computing, Asking),
-    /// It was given up while its operation was out: the completion frees the
-    /// place.
-    Abandoned,
     /// Both Commits and the keys are there: the Confirm is awaited.
     Committed {
         peer: IndividualAddress,
@@ -239,7 +236,7 @@ enum Refused {
 impl Exchange {
     const fn peer(&self) -> Option<IndividualAddress> {
         match self {
-            Self::Free | Self::Abandoned => None,
+            Self::Free => None,
             Self::Checking(Admitted { peer, .. }, _)
             | Self::Committed { peer, .. }
             | Self::Accepted { peer, .. }
@@ -255,7 +252,6 @@ impl Exchange {
         match self {
             Self::Checking(..)
             | Self::Computing(..)
-            | Self::Abandoned
             | Self::Committed {
                 confirms: Confirms::Awaited | Confirms::Early(_),
                 ..
@@ -270,19 +266,9 @@ impl Exchange {
         }
     }
 
-    /// Give the exchange up. An operation on its way keeps the place.
+    /// Give the exchange up.
     fn give_up(&mut self) {
-        *self = match self {
-            Self::Checking(_, Turn::Out) | Self::Computing(_, Asking::Out) | Self::Abandoned => {
-                Self::Abandoned
-            }
-            Self::Checking(_, Turn::Since(_))
-            | Self::Computing(_, Asking::Owed)
-            | Self::Free
-            | Self::Committed { .. }
-            | Self::Accepted { .. }
-            | Self::Refused(..) => Self::Free,
-        };
+        *self = Self::Free;
     }
 }
 
@@ -611,13 +597,9 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 return SaeReceived::Dropped(SaeDrop::State);
             }
             Some(Exchange::Checking(_, Turn::Since(_)) | Exchange::Committed { .. }) => true,
-            Some(
-                Exchange::Accepted { .. }
-                | Exchange::Refused(..)
-                | Exchange::Free
-                | Exchange::Abandoned,
-            )
-            | None => false,
+            Some(Exchange::Accepted { .. } | Exchange::Refused(..) | Exchange::Free) | None => {
+                false
+            }
         };
         let period = self.policy.token_period;
         let proven = match received.token {
@@ -665,7 +647,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             Exchange::Free
             | Exchange::Checking(..)
             | Exchange::Computing(..)
-            | Exchange::Abandoned
             | Exchange::Committed { .. }
             | Exchange::Accepted { .. }
             | Exchange::Refused(..) => None,
@@ -700,7 +681,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 Exchange::Free
                 | Exchange::Checking(..)
                 | Exchange::Computing(..)
-                | Exchange::Abandoned
                 | Exchange::Accepted { .. }
                 | Exchange::Refused(..) => None,
             })
@@ -806,7 +786,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 },
                 _,
             )
-            | Exchange::Abandoned
             | Exchange::Refused(..) => SaeReceived::Dropped(SaeDrop::State),
         }
     }
@@ -874,7 +853,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 Exchange::Free
                 | Exchange::Checking(..)
                 | Exchange::Computing(..)
-                | Exchange::Abandoned
                 | Exchange::Refused(..) => None,
             })
             .min()
@@ -938,7 +916,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 Exchange::Free
                 | Exchange::Checking(..)
                 | Exchange::Computing(..)
-                | Exchange::Abandoned
                 | Exchange::Committed { .. }
                 | Exchange::Accepted { .. } => {}
             }
@@ -949,15 +926,12 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         }
     }
 
-    /// Whether an operation is on its way: its completion comes, also for an
-    /// exchange that was given up.
+    /// Whether an operation of an exchange is on its way.
     pub fn computing(&self) -> bool {
         self.exchanges.iter().any(|exchange| {
             matches!(
                 exchange,
-                Exchange::Checking(_, Turn::Out)
-                    | Exchange::Computing(_, Asking::Out)
-                    | Exchange::Abandoned
+                Exchange::Checking(_, Turn::Out) | Exchange::Computing(_, Asking::Out)
             )
         })
     }
@@ -979,7 +953,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 Exchange::Free
                 | Exchange::Checking(_, Turn::Out)
                 | Exchange::Computing(..)
-                | Exchange::Abandoned
                 | Exchange::Committed { .. }
                 | Exchange::Accepted { .. }
                 | Exchange::Refused(..) => None,
@@ -987,9 +960,21 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             .min()
     }
 
+    /// Whether [`Self::operation`] hands one out.
+    pub fn owes_operation(&self) -> bool {
+        !self.computing()
+            && self.exchanges.iter().any(|exchange| {
+                matches!(
+                    exchange,
+                    Exchange::Checking(_, Turn::Since(_)) | Exchange::Computing(_, Asking::Owed)
+                )
+            })
+    }
+
     /// The next operation, `None` while one is on its way and while nobody
     /// waits. The exchange that computes goes on; without one, the Commit that
-    /// waits longest begins.
+    /// waits longest begins. Whoever calls this has the right to ask the engine: the completion of an exchange
+    /// that was given up has come.
     pub fn operation<'a>(
         &'a mut self,
         credential: &'a SaeCredential,
@@ -1019,15 +1004,14 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
             Exchange::Free
             | Exchange::Checking(..)
             | Exchange::Computing(..)
-            | Exchange::Abandoned
             | Exchange::Committed { .. }
             | Exchange::Accepted { .. }
             | Exchange::Refused(..) => None,
         })
     }
 
-    /// The operation on its way ended. Behind it a Confirm that waited for the keys is read
-    /// ([`Self::read_early`]).
+    /// The operation on its way ended: that of an exchange which was given up says nothing. Behind it a
+    /// Confirm that waited for the keys is read ([`Self::read_early`]).
     pub fn completed<R: RandomSource>(
         &mut self,
         completion: Completion<ResponderAsker>,
@@ -1045,8 +1029,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                 Exchange::Computing(computing, Asking::Out) => {
                     computing.completed(completion, local, until, lent)
                 }
-                // Its answer says nothing and is erased with the completion.
-                Exchange::Abandoned => return,
                 other => {
                     *exchange = other;
                     continue;
@@ -1065,17 +1047,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
         }
     }
 
-    /// The operation on its way ended, and no network is there that lends a
-    /// credential: it was of an exchange that was given up, whose place is
-    /// free now.
-    pub fn discarded(&mut self, _completion: Completion<ResponderAsker>) {
-        for exchange in self.exchanges.iter_mut() {
-            if matches!(exchange, Exchange::Abandoned) {
-                *exchange = Exchange::Free;
-            }
-        }
-    }
-
     /// The client `peer` is associated: it heard our Confirm, and its accepted
     /// exchange is over. Another one that it began since goes on.
     pub fn associated(&mut self, peer: IndividualAddress) {
@@ -1088,8 +1059,6 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
     }
 
     /// Give every exchange up, with the replies that are owed.
-    /// An operation on its way keeps its place until its completion
-    /// ([`Self::computing`]).
     pub fn stop(&mut self) {
         for exchange in self.exchanges.iter_mut() {
             exchange.give_up();

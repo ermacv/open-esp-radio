@@ -941,7 +941,6 @@ record of it. The kinds:
 | Kind | What it renders |
 | --- | --- |
 | `interrupt-snapshots` (`status`, optional `events`) | a sample of the status word into an affine token and its acknowledgement |
-| `partition-image-reads` | each part's readable, side-effect-free words, raw; a part that is a unit's division has none, its words being described in the unit |
 | `zero-based-field-writes` (`fields`, `whole-word-bits`) | a write from zero of the fields beside the vendor's fixed ones |
 | `fixed-register-images` | a `whole-word` image, an acknowledgement with its proof (`masks` or `consumed-event`), or a configuration of a readable hardware-updated word without a modify accessor |
 | `fixed-register-sequences` | each step's whole-word image, one method a step; the HAL orders them |
@@ -1089,12 +1088,10 @@ the same part, holding a field for every bit the image acknowledges,
 cleared first) or `consumed-event`. A sequence step never writes a clear
 word.
 
-Every transaction except a partition image reaches the words of one part:
+Every transaction reaches the words of one part:
 a template reference needs every element held by that part, and a write to
 a split trigger word reaches the part holding the fields its value sets,
-with no bit outside them, `whole-word` or not. A partition image reads
-every readable word the partition's parts hold, each without a side
-effect, and belongs to the partition, not a part. A transaction on an
+with no bit outside them, `whole-word` or not. A transaction on an
 unclaimed word or field, or on words of two parts, fails. Clock, reset and
 mux links and shared controls of the root grant no ownership: the part
 holding a control field's word writes it, whichever instances use it.
@@ -1284,11 +1281,9 @@ What a write does with the lanes it does not set:
   an `Option` argument; the token reads back its sampled `bits()` and has
   no constructor), configurations of a readable hardware-updated word
   without a modify accessor,
-  zero-based writes with `whole-word-bits`, field-or-modifies of a
+  zero-based writes with `whole-word-bits` and field-or-modifies of a
   pointer field (a typed reference's image ORed
-  into a fresh read) and partition image reads (on each part of the
-  partition, `<name>(index)` reads the part's readable side-effect-free
-  words whole, at `<NAME>_OFFSETS`, a diagnostic without field decoding).
+  into a fresh read).
   Each becomes a method of the part that owns it; every
   other write is HAL code over the accessors, with no policy record.
 

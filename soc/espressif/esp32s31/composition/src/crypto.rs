@@ -1,4 +1,4 @@
-//! The product's crypto engines, AES and the curve P-256.
+//! The product's crypto engines, AES, the hashes SHA-1 and SHA-256 and the curve P-256.
 //!
 //! AES: the one hardware AES owner, which the Wi-Fi
 //! station or the library's user makes in its own place
@@ -9,8 +9,9 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Instant;
 use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesSupply};
-use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::AesClock;
+use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{AesClock, ShaClock};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement, EccSupply, Right};
+use oer_soc_espressif_esp32s31_hal::peripherals::sha::{ShaPolled, ShaSupply};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::signal::{ForeignContext, IrqSignal, SignalExecutor};
 use oer_soc_espressif_family_interrupt_table::{Entry, Holds, Line, LineByte, Open};
@@ -33,6 +34,28 @@ pub const fn aes_engine<'a>(
     oer_ip_espressif_aes_driver::AesBlocks::new(
         accelerator.accelerator(),
         AesSupply::new(clock),
+        counter,
+    )
+}
+
+/// The accelerator as an engine of SHA-1 and SHA-256, its block settles counted on the adopted
+/// CPU rate's counter.
+pub type ShaEngine<'a> = oer_ip_espressif_sha_driver::ShaBlocks<'a, ShaSupply<'a>, CycleCounter>;
+
+/// What the engine's last stop observed, its driver's record
+/// ([`ShaEngine`]'s `last_stop`).
+pub use oer_ip_espressif_sha_driver::ShaStop;
+
+/// SHA as its one engine, on the clock that the owner of the crypto clocks
+/// lends. The engine is made and lives in that owner's task.
+pub const fn sha_engine<'a>(
+    accelerator: &'a mut ShaPolled,
+    clock: ShaClock<'a>,
+    counter: CycleCounter,
+) -> ShaEngine<'a> {
+    oer_ip_espressif_sha_driver::ShaBlocks::new(
+        accelerator.accelerator(),
+        ShaSupply::new(clock),
         counter,
     )
 }

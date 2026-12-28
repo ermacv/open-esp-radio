@@ -72,7 +72,7 @@ impl Restore for Book {
 /// The fields at rest, no registration alive: the modem's domain read
 /// first, its bus clock opened for the read alone when closed.
 fn at_rest(
-    registers: oer_soc_espressif_esp32s31_hal::radio::domain::PhyHardware<'_>,
+    mut registers: oer_soc_espressif_esp32s31_hal::radio::domain::PhyHardware<'_>,
 ) -> FieldsRead {
     let mut clock = crate::phy::modem_bus_clock();
     let conf = clock.read_modem_conf();
@@ -88,7 +88,7 @@ fn at_rest(
             w.set_reg_modem_clk_en(RegModemClkEn::Enabled);
         });
     }
-    let fields = values(&registers);
+    let fields = values(&mut registers);
     if let BusForRead::Opened = bus {
         clock.modify_modem_ctrl0(|w| {
             w.set_reg_modem_clk_en(RegModemClkEn::Disabled);
@@ -107,19 +107,23 @@ fn with_rf_open(phy: &mut Phy<'_, '_, '_>) -> FieldsRead {
     match phy.rf() {
         Rf::Open(mut open) => FieldsRead::Read {
             bus: BusForRead::Open,
-            fields: values(&open.hardware()),
+            fields: values(&mut open.hardware()),
         },
         Rf::Closed(_) | Rf::Out => FieldsRead::BusClosed,
     }
 }
 
 /// The three observers' fields.
-fn values(registers: &impl SharedPhyAccess) -> RestoreFieldValues {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::{baseband, rx_dco};
+fn values(registers: &mut impl SharedPhyAccess) -> RestoreFieldValues {
+    use oer_soc_espressif_esp32s31_hal::radio::phy::baseband;
     let (pwdet_table_low, pwdet_calibration) = baseband::observe_tx_dc_pwdet(registers);
     let tone = baseband::observe_tone_path_0_control(registers);
     RestoreFieldValues {
-        rx_dco_control: narrow(rx_dco::observe_control(registers).get()),
+        rx_dco_control: narrow(
+            oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(registers)
+                .observe_control()
+                .get(),
+        ),
         pwdet_table_low,
         pwdet_calibration,
         tone: ToneControl {

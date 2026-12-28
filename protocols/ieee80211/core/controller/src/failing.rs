@@ -87,16 +87,24 @@ enum Row {
     Runs(NonZeroU8, Instant),
 }
 
-/// What holds the next run back.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Held {
-    Nothing,
+/// What holds the next run back, and with it where the right `D` to have all under the port taken down is.
+enum Held<D> {
+    Nothing(D),
     /// The pause, until then.
-    Pauses(Instant),
+    Pauses(Instant, D),
     /// The same, and all under the port is to be taken down.
-    GoesDown(Instant),
-    /// That was asked, and its end follows.
+    GoesDown(Instant, D),
+    /// That was asked, and its end brings the right back.
     AwaitsDown(Instant),
+    /// The controller is over and gave the right back; and what lies here while a step has the right.
+    Given,
+}
+
+/// What comes before the next run, beside its pause.
+enum First {
+    Nothing,
+    /// All under the port is taken down.
+    TakesDown,
 }
 
 /// What a failure of the radio comes to.
@@ -113,19 +121,33 @@ pub(crate) enum Verdict {
 ///
 /// **A radio that is off is no state**: everything under it is taken down, the row is over and nobody wants it.
 /// The next command that does makes the whole start.
-pub(crate) struct Failing {
+pub(crate) struct Failing<D> {
     policy: &'static RadioPolicy,
     row: Row,
-    held: Held,
+    held: Held<D>,
 }
 
-impl Failing {
-    pub(crate) const fn new(policy: &'static RadioPolicy) -> Self {
+impl<D> Failing<D> {
+    pub(crate) const fn new(policy: &'static RadioPolicy, right: D) -> Self {
         Self {
             policy,
             row: Row::Nothing,
-            held: Held::Nothing,
+            held: Held::Nothing(right),
         }
+    }
+
+    /// The next run is held back until `again`, behind what comes `first`. A taking down that is asked already
+    /// is that of this failure too.
+    fn holds_back(&mut self, again: Instant, first: First) {
+        self.held = match core::mem::replace(&mut self.held, Held::Given) {
+            Held::Nothing(right) | Held::Pauses(_, right) | Held::GoesDown(_, right) => match first
+            {
+                First::TakesDown => Held::GoesDown(again, right),
+                First::Nothing => Held::Pauses(again, right),
+            },
+            Held::AwaitsDown(_) => Held::AwaitsDown(again),
+            Held::Given => Held::Given,
+        };
     }
 
     /// The radio failed at `now`.
@@ -143,16 +165,17 @@ impl Failing {
         };
         if failures >= most {
             self.row = Row::Nothing;
-            self.held = Held::GoesDown(now);
+            self.holds_back(now, First::TakesDown);
             return Verdict::Off;
         }
         self.row = Row::Of(failures);
         let again = now.saturating_add(pause);
-        self.held = if failures >= down_from {
-            Held::GoesDown(again)
+        let first = if failures >= down_from {
+            First::TakesDown
         } else {
-            Held::Pauses(again)
+            First::Nothing
         };
+        self.holds_back(again, first);
         Verdict::Again(again)
     }
 
@@ -169,50 +192,71 @@ impl Failing {
         self.row = Row::Nothing;
     }
 
-    /// Whether all under the port is to be taken down now: it says so once.
-    pub(crate) const fn goes_down(&mut self) -> bool {
-        if let Held::GoesDown(again) = self.held {
-            self.held = Held::AwaitsDown(again);
-            true
-        } else {
-            false
+    /// The right by which all under the port is to be taken down now: it is given once.
+    pub(crate) fn goes_down(&mut self) -> Option<D> {
+        match core::mem::replace(&mut self.held, Held::Given) {
+            Held::GoesDown(again, right) => {
+                self.held = Held::AwaitsDown(again);
+                Some(right)
+            }
+            other => {
+                self.held = other;
+                None
+            }
         }
     }
 
-    /// It is down.
-    pub(crate) const fn is_down(&mut self, IsDown: IsDown) {
-        if let Held::AwaitsDown(again) = self.held {
-            self.held = Held::Pauses(again);
-        }
+    /// The `right` is back, which it is with the end alone: all of it is down.
+    pub(crate) fn is_down(&mut self, right: D) {
+        self.held = match self.held {
+            Held::AwaitsDown(again) => Held::Pauses(again, right),
+            Held::Nothing(_) | Held::Pauses(..) | Held::GoesDown(..) | Held::Given => {
+                Held::Nothing(right)
+            }
+        };
     }
 
     pub(crate) const fn awaits_down(&self) -> bool {
         matches!(self.held, Held::AwaitsDown(_))
     }
 
+    /// The right, of a controller that is over.
+    pub(crate) fn gives(&mut self) -> Option<D> {
+        match core::mem::replace(&mut self.held, Held::Given) {
+            Held::Nothing(right) | Held::Pauses(_, right) | Held::GoesDown(_, right) => Some(right),
+            other @ (Held::AwaitsDown(_) | Held::Given) => {
+                self.held = other;
+                None
+            }
+        }
+    }
+
     /// Act on a pause that is over at `now`.
     pub(crate) fn due(&mut self, now: Instant) {
-        if let Held::Pauses(again) = self.held
-            && again <= now
-        {
-            self.held = Held::Nothing;
+        if matches!(self.held, Held::Pauses(again, _) if again <= now) {
+            self.held = match core::mem::replace(&mut self.held, Held::Given) {
+                Held::Pauses(_, right) => Held::Nothing(right),
+                other => other,
+            };
         }
     }
 
     /// When a pause ends.
     pub(crate) const fn deadline(&self) -> Option<Instant> {
-        match self.held {
-            Held::Pauses(again) => Some(again),
+        match &self.held {
+            Held::Pauses(again, _) => Some(*again),
             // The end of the taking down is an input.
-            Held::Nothing | Held::GoesDown(_) | Held::AwaitsDown(_) => None,
+            Held::Nothing(_) | Held::GoesDown(..) | Held::AwaitsDown(_) | Held::Given => None,
         }
     }
 
     /// Until when the next run is held back; `None` when nothing holds it.
     pub(crate) const fn holds(&self) -> Option<Instant> {
-        match self.held {
-            Held::Nothing => None,
-            Held::Pauses(again) | Held::GoesDown(again) | Held::AwaitsDown(again) => Some(again),
+        match &self.held {
+            Held::Nothing(_) | Held::Given => None,
+            Held::Pauses(again, _) | Held::GoesDown(again, _) | Held::AwaitsDown(again) => {
+                Some(*again)
+            }
         }
     }
 }

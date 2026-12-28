@@ -867,7 +867,7 @@ fn a_proven_station_without_a_place_is_refused_by_its_confirm_and_leaves_no_pmks
 }
 
 /// Bring a WPA3 network to an operation that is on its way.
-fn computing(bench: &mut Bench<'_>) -> Completion<ResponderAsker> {
+fn computing(bench: &mut Bench<'_>) -> Computed {
     bench.curve = CurveEngine::Holds(Vec::new());
     let (_, frame) = Client::wpa3(1).commit();
     assert_eq!(bench.hear(&frame), "compute");
@@ -877,21 +877,30 @@ fn computing(bench: &mut Bench<'_>) -> Completion<ResponderAsker> {
     held.pop().unwrap()
 }
 
+/// Neither a stop nor the port's end waits for the operation: the network is down, and may be another. The
+/// permits wait for the right that its answer brings.
 #[test]
-fn a_stop_waits_for_the_operation_that_is_on_its_way() {
-    let mut slot = MaybeUninit::uninit();
-    let mut bench = serving(&mut slot);
-    let completion = computing(&mut bench);
-    bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "", "neither the key nor the end");
-    bench.ap.computed(completion, at(1), &mut bench.random);
-    assert_eq!(bench.steps(), "bss stops");
-    assert_eq!(bench.stopped(), "stopped");
-    assert_eq!(bench.ap.sae_counts(), SaeCounts::default());
+fn the_permits_wait_for_the_operation_that_is_on_its_way_and_a_stop_does_not() {
+    for stops in [true, false] {
+        let mut slot = MaybeUninit::uninit();
+        let mut bench = serving(&mut slot);
+        let completion = computing(&mut bench);
+        if stops {
+            bench.ap.stop().unwrap();
+        } else {
+            bench.ap.finish();
+        }
+        assert_eq!(bench.steps(), "bss stops");
+        assert_eq!(bench.stopped(), "stopped");
+        assert!(bench.ap.give().is_none(), "the right is out");
+        bench.ap.computed(completion, at(1), &mut bench.random);
+        assert_eq!(bench.steps(), "");
+        assert_eq!(bench.ap.sae_counts(), SaeCounts::default());
+        assert!(bench.ap.give().is_some());
+    }
 }
 
-/// `finish` does not wait: the operation is the curve engine's. Its answer
-/// may meet another network, and says nothing to it.
+/// An answer that outlives its run may meet another network, and says nothing to it.
 #[test]
 fn a_finished_run_leaves_its_operation_to_the_engine() {
     for security in [wpa3, || ApSecurity::Open] {

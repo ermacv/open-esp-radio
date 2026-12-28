@@ -394,8 +394,8 @@ back at its own end (`power_detector::restore_txdc_calibration` writes
 `baseband::POWER_DETECTOR_REGISTRATION_TABLE` and `_CALIBRATION`; the
 Bluetooth TX-power control's `Restore` writes the byte the registration's
 analog configuration wrote), and the RX-DCO control field is cleared and
-left at the value a stand run found it to hold (`rx_dco::clear_control`,
-`rx_dco::leave_control`).
+left at the value a stand run found it to hold (`ReceiveDcOffset::clear_control`,
+`ReceiveDcOffset::leave_control`).
 The right comes back for the reunion only through that take-down. A channel operation takes the
 domain's loan and the sensor alone: the MAC is quiet around it, which is its
 own owner's to see to (the MAC's unit's `Open::quiet`). Letting a loan go gives nothing
@@ -424,4 +424,5 @@ The atoms' sources are in `ip/espressif/aes/facts/sources.toml`.
 
 `Hardware::sha` owns the unit's `Accelerator` (`ip/espressif/sha`) and its interrupt's part, which
 `into_polled` keeps unbound as AES's. Its gate and its reset are `ShaClock`, a view that the
-crypto clocks lend. No driver takes it yet: the probe `esp32s31-ecc-facts` measures by it.
+crypto clocks lend, and `ShaSupply` is that clock as the unit's `Supply`. The unit's driver,
+`oer-ip-espressif-sha-driver`, owns the sequence and waits.

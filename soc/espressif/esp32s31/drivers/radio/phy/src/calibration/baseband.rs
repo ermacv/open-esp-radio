@@ -17,8 +17,8 @@ use crate::{
         gain_calibration::{EncodedReceiveGain, ReceiveGainWord},
     },
 };
+pub use oer_ip_espressif_fe_block::pbus_memory::PhyGainMemoryEntry;
 use oer_portable_values_bounded::Index;
-pub use oer_soc_espressif_esp32s31_hal::types::PhyGainMemoryEntry;
 
 /// The TX CFR table's length: `phy_bb_init` calls
 /// `phy_set_tx_cfr_mem(32)`.
@@ -56,10 +56,11 @@ pub const fn tx_cfr_data(place: Index<TX_CFR_ENTRIES>) -> u32 {
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_SET_TX_CFR_MEM.
 pub fn tx_cfr(registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess) {
-    use oer_soc_espressif_esp32s31_hal::radio::phy::memory;
-    let base = memory::read_table_memory_base_index(registers);
+    let base =
+        oer_soc_espressif_esp32s31_hal::radio::phy::front_end_clocks(registers).table_base_index();
     for place in Index::<TX_CFR_ENTRIES>::every() {
-        memory::program_tx_cfr_entry(registers, tx_cfr_data(place), base.after(place.to_u8()));
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus_memory(registers)
+            .write_tx_cfr_entry(tx_cfr_data(place), base.after(place.to_u8()));
     }
 }
 /// Hardware initialization count/limit used by `phy_reg_init`: not either
@@ -228,7 +229,7 @@ pub fn phy_generated_rx_gain_memory_entry(
         PhyRxGainBank::Shared => index.to_u8().wrapping_add(0x50),
     };
     PhyGainMemoryEntry::generated_receive(
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(memory_index),
+        oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(memory_index),
         dc.codes(),
         index_dc.codes(),
         auxiliary.word(),
@@ -385,7 +386,7 @@ pub(crate) type PhyRxTableEntry = Index<{ PHY_RX_TABLE_ENTRY_COUNT as usize }>;
 /// Reproduce one of the 79 fixed-form `phy_rx_table_init` entries.
 pub const fn phy_rx_table_gain_entry(index: PhyRxTableEntry) -> PhyGainMemoryEntry {
     PhyGainMemoryEntry::receive_table(
-        oer_soc_espressif_esp32s31_hal::radio::phy::memory::TableMemoryIndex::new(index.to_u8()),
+        oer_ip_espressif_fe_block::pbus_memory::TableMemoryIndex::new(index.to_u8()),
         crate::analog::pbus::RX_PATH,
     )
 }

@@ -380,6 +380,31 @@ fn room_freed_after_the_wait_is_armed_wakes_it_once() {
 }
 
 #[test]
+fn a_burst_of_takes_tells_of_its_room_once() {
+    let mut queue = WakingSpscQueue::<u8, 2>::new();
+    let (mut sender, receiver) = queue.split();
+    let wakes = Arc::new(Wakes(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&wakes));
+    let mut cx = Context::from_waker(&waker);
+    let told = || wakes.0.load(Ordering::Relaxed);
+    // Nobody waits: a burst's end tells nobody.
+    receiver.tell_room();
+    for value in [1, 2] {
+        sender.try_send(value).unwrap();
+    }
+    assert!(sender.poll_room(&mut cx).is_pending());
+    assert_eq!(receiver.try_receive_held(), Some(1));
+    assert_eq!(receiver.try_receive_held(), Some(2));
+    assert_eq!(told(), 0, "the burst goes on");
+    receiver.tell_room();
+    receiver.tell_room();
+    assert_eq!(told(), 1);
+    // One that asks within a burst finds what is free by itself.
+    assert!(sender.poll_room(&mut cx).is_ready());
+    assert_eq!([sender.free_capacity(), receiver.len()], [2, 0]);
+}
+
+#[test]
 fn room_freed_while_the_wait_is_armed_is_found_by_its_check() {
     let barrier = std::sync::Barrier::new(2);
     let mut queue = WakingSpscQueue::<u8, 1, AtomicWaker, ArmingNotify<'_>>::with_notifies(

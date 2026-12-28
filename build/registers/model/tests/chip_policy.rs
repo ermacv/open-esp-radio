@@ -508,11 +508,6 @@ name = "timer0_interrupt"
 status = "TIMER0.INT_RAW"
 sources = ["SRC_DRIVER"]
 
-[[partition-image-reads]]
-name = "radio_image"
-partition = "RadioPeripherals"
-sources = ["SRC_DRIVER"]
-
 [[zero-based-field-writes]]
 name = "write_timer0_key"
 fields = ["TIMER0.WO.KEY"]
@@ -1127,14 +1122,6 @@ rejects!(
     ErrorKind::UnknownRegister(_)
 );
 rejects!(
-    partition_image_of_unknown_partition,
-    [(
-        "partition = \"RadioPeripherals\"",
-        "partition = \"ClockPeripherals\""
-    )],
-    ErrorKind::Transaction(_)
-);
-rejects!(
     pointer_without_hardware_fact,
     [(
         "field = \"TIMER0.ADDR.ADDR\"",
@@ -1511,18 +1498,6 @@ fn masking_proof_masks_every_acknowledged_event() -> TestResult {
         "name = \"T1\"\nbits = \"2\"\nclass = \"plain\"",
     )?;
     assert!(matches!(kind_of(&fixture)?, ErrorKind::WriteOneToClear(_)));
-    Ok(())
-}
-
-#[test]
-fn partition_image_reads_without_side_effects() -> TestResult {
-    let fixture = Fixture::new()?;
-    fixture.edit(
-        "policy.toml",
-        "partition = \"RadioPeripherals\"",
-        "partition = \"TimerPeripherals\"",
-    )?;
-    assert!(matches!(kind_of(&fixture)?, ErrorKind::Register(_)));
     Ok(())
 }
 

@@ -1602,8 +1602,8 @@ pub fn a_failed_start_answers_its_indication<'id, H, const G: usize, const A: us
 }
 
 /// **What rises asks whoever polled last to run**: the caller that polled the quiet facts and waits is
-/// asked as a unit lands, as a chain ends, as a lent unit comes home and as each anomaly is
-/// seen, and the fact stands when it asks. A caller that polled before it is owed nothing.
+/// asked as a unit lands, as a chain ends, as a lent unit comes home whose place is waited for and as
+/// each anomaly is seen, and the fact stands when it asks. A caller that polled before it is owed nothing.
 pub fn what_rises_asks_whoever_polled_last_to_run<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -1636,8 +1636,17 @@ pub fn what_rises_asks_whoever_polled_last_to_run<'id, H, const G: usize, const 
         assert!(facts.rx.is_raised(), "the unit waits");
         let mut round = Round::open(harness.port(), NOW);
         let unit = round.staged().expect("the ring held a unit");
-        let lent = round.lend(lendable(unit));
+        let mut lent = std::vec![round.lend(lendable(unit))];
         let _ = round.close();
+        while lent.len() < <H::Port as ReceivePort<'id>>::STAGING {
+            harness.land(&data_mpdu(20));
+            let mut round = Round::open(harness.port(), NOW);
+            let unit = round.staged().expect("a place is free");
+            lent.push(round.lend(lendable(unit)));
+            let _ = round.close();
+        }
+        // What the landings asked is taken.
+        let _ = harness.asked();
         let facts = told(harness, "a lent unit that comes home", |_| drop(lent));
         assert!(facts.rx.is_raised(), "a round takes it");
         let _ = Round::open(harness.port(), NOW).close();
@@ -2229,7 +2238,7 @@ where
 
 /// **The receive fact is a level**: it stands while a unit lies before the rounds and a place is
 /// free for it, after a round that asked for another one too, and is quiet without a free place.
-/// A lent unit that comes home raises it until a round took it.
+/// A lent unit that comes home and that nobody waits for raises nothing: the next round takes it.
 pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
     mut rights: Rights<'id, StationLayout<G, A>>,
@@ -2289,13 +2298,11 @@ pub fn the_receive_fact_stands_while_a_round_has_work<'id, H, const G: usize, co
     assert_eq!(round.close(), Rest::Signal, "nothing waits");
     assert_eq!(receive_fact(harness), Signal::Quiet, "it is the network's");
     drop(lent);
-    for _ in 0..2 {
-        assert_eq!(receive_fact(harness), Signal::Raised, "it came home");
-    }
+    assert_eq!(receive_fact(harness), Signal::Quiet, "nobody waits for it");
     let round = Round::open(harness.port(), NOW);
-    assert_eq!(round.reclaimed(), 1);
+    assert_eq!(round.reclaimed(), 1, "the next round takes it");
     let _ = round.close();
-    assert_eq!(receive_fact(harness), Signal::Quiet, "a round took it");
+    assert_eq!(receive_fact(harness), Signal::Quiet, "nothing waits");
     stop(harness, &mut rights, running);
     listening.rest(&mut rights);
 }
@@ -2761,6 +2768,117 @@ pub fn a_unit_says_whether_its_key_is_still_there<'id, H, const G: usize, const 
     data.groups = home(groups, "every group slot is back");
     stop(harness, &mut rights, running);
     data.rest(&mut rights);
+}
+
+/// **A loan that comes home is told where a place is waited for**: with no staging place free it
+/// raises the receive fact until a round took it.
+pub fn a_loan_that_frees_the_only_place_is_told<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let mut lent = Vec::new();
+    while lent.len() < staging {
+        harness.land(&data_mpdu(20));
+        let mut round = Round::open(harness.port(), NOW);
+        let unit = round.staged().expect("a place is free");
+        lent.push(round.lend(lendable(unit)));
+        let _ = round.close();
+    }
+    assert_eq!(
+        receive_fact(harness),
+        Signal::Quiet,
+        "all are the network's"
+    );
+    drop(lent.pop());
+    for _ in 0..2 {
+        assert_eq!(
+            receive_fact(harness),
+            Signal::Raised,
+            "a place is free by it"
+        );
+    }
+    let round = Round::open(harness.port(), NOW);
+    assert_eq!(round.reclaimed(), 1);
+    let _ = round.close();
+    assert_eq!(receive_fact(harness), Signal::Quiet, "a round took it");
+    drop(lent);
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+}
+
+/// **A ring that stands goes on as a loan comes home**: with every place lent and `units` landed
+/// behind them, each loan that comes home has a round, which is handed the next unit.
+pub fn a_ring_that_stands_goes_on_as_a_loan_comes_home<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+    units: usize,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let staging = <H::Port as ReceivePort<'id>>::STAGING;
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let mut lent = Vec::new();
+    while lent.len() < staging {
+        harness.land(&data_mpdu(20));
+        let mut round = Round::open(harness.port(), NOW);
+        let unit = round.staged().expect("a place is free");
+        lent.push(round.lend(lendable(unit)));
+        let _ = round.close();
+    }
+    for _ in 0..units {
+        harness.land(&data_mpdu(20));
+    }
+    for _ in 0..units {
+        assert_eq!(receive_fact(harness), Signal::Quiet, "no place is free");
+        drop(lent.remove(0));
+        assert_eq!(receive_fact(harness), Signal::Raised, "one came home");
+        let mut round = Round::open(harness.port(), NOW);
+        let unit = round.staged().expect("the next of the ring");
+        lent.push(round.lend(lendable(unit)));
+        let _ = round.close();
+    }
+    drop(lent);
+    stop(harness, &mut rights, running);
+    listening.rest(&mut rights);
+}
+
+/// **A stop waits for every loan, and each that comes home is told**: of a radio that does not run
+/// the receive fact is the one word of it.
+pub fn a_loan_that_a_stop_waits_for_is_told<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    let running = run(harness, &mut rights);
+    let listening = listen(harness, &mut rights);
+    let mut lent = Vec::new();
+    for _ in 0..2 {
+        harness.land(&data_mpdu(20));
+        let mut round = Round::open(harness.port(), NOW);
+        let unit = round.staged().expect("a place is free");
+        lent.push(round.lend(lendable(unit)));
+        let _ = round.close();
+    }
+    stop(harness, &mut rights, running);
+    assert!(harness.port().poll_units_home(&mut cx()).is_pending());
+    while let Some(one) = lent.pop() {
+        assert_eq!(receive_fact(harness), Signal::Quiet, "nothing came");
+        drop(one);
+        assert_eq!(receive_fact(harness), Signal::Raised, "one came home");
+        assert_eq!(
+            harness.port().poll_units_home(&mut cx()).is_ready(),
+            lent.is_empty(),
+            "the memory is home with the last"
+        );
+    }
+    listening.rest(&mut rights);
 }
 
 /// **What lands without a free place is not forgotten**: the receive fact is quiet as it lands,

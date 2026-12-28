@@ -2007,6 +2007,7 @@ dependencies = [
  "oer-hil-services-ecc-facts",
  "oer-hil-services-profile",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
  "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -2294,12 +2295,14 @@ name = "oer-hil-scenarios-ecc-facts"
 version = "0.1.0"
 dependencies = [
  "aes",
+ "hmac",
  "oer-hil-host-harness",
  "oer-hil-services-ecc-facts",
  "oer-portable-machine-riscv",
  "oer-portable-values-counter",
  "oer-protocols-host-link-wire",
  "p256",
+ "pbkdf2",
  "serde_json",
  "sha1",
  "sha2 0.10.9",
@@ -2665,7 +2668,22 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-build-registers-shape",
+ "oer-ip-espressif-fe-model",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-fe-model"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-fe-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]
 
@@ -2691,6 +2709,22 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-sha-driver"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-sha-block",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-modes",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-values-address-space",
+ "oer-portable-values-counter",
+ "sha1",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3103,7 +3137,12 @@ dependencies = [
  "aes",
  "ccm",
  "cmac",
+ "hmac",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-software-hash",
+ "pbkdf2",
+ "sha1",
+ "sha2 0.10.9",
  "zeroize",
 ]
 
@@ -3123,6 +3162,16 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-crypto-contracts-engine",
  "p256",
+]
+
+[[package]]
+name = "oer-portable-crypto-software-hash"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-crypto-contracts-engine",
+ "sha1",
+ "sha2 0.10.9",
+ "zeroize",
 ]
 
 [[package]]
@@ -3574,6 +3623,7 @@ dependencies = [
  "oer-portable-crypto-modes",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",
+ "oer-portable-crypto-software-hash",
  "oer-portable-memory-placement",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -3856,6 +3906,7 @@ dependencies = [
  "embassy-futures",
  "oer-ip-espressif-aes-driver",
  "oer-ip-espressif-ecc-driver",
+ "oer-ip-espressif-sha-driver",
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
@@ -4088,6 +4139,7 @@ name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
 version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
@@ -4097,6 +4149,7 @@ dependencies = [
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-radio-regulatory",
@@ -4111,6 +4164,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-session"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-model",
@@ -4157,6 +4211,7 @@ dependencies = [
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
@@ -4549,6 +4604,7 @@ version = "0.1.0"
 dependencies = [
  "oer-ip-ap-memory-octal-psram-model",
  "oer-ip-espressif-fe-block",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -4962,6 +5018,7 @@ dependencies = [
  "oer-build-chip-profile",
  "oer-build-pins-artifacts",
  "oer-build-repository-checkout",
+ "oer-ip-espressif-fe-model",
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-tsens-driver",

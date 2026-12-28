@@ -740,7 +740,7 @@ fn anti_clogging_response_waits_for_the_commit_out_without_extending_the_deadlin
 }
 
 /// The one completion the engine holds.
-fn held(world: &mut World<'_>) -> Completion<StationAsker> {
+fn held(world: &mut World<'_>) -> Computed {
     let CurveEngine::Holds(held) = &mut world.curve else {
         panic!("the engine holds");
     };
@@ -777,7 +777,6 @@ fn a_stopped_curve_engine_ends_one_attempt_and_nothing_else() {
                 "{stop}"
             );
             assert!(matches!(world.station.state, State::Idle));
-            assert_eq!(world.station.curve, CurveUse::None);
             begin(&mut world, &beacon, 100, 92);
             let keys = authenticate(&mut world, SaePwe::HashToElement, 130);
             finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 132);
@@ -819,7 +818,8 @@ fn a_slow_engine_is_not_told_as_a_silent_access_point() {
 
 /// An operation that outlives its join says nothing to the next one, which
 /// sends nothing and asks for nothing until it came, and then computes its
-/// own.
+/// own. A run's end does not wait for it either, and the station gives its permits
+/// with the right that it brings.
 #[test]
 fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
     /// How the first attempt ends.
@@ -849,9 +849,19 @@ fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
                 begin(&mut world, &beacon, 0, 91);
             }
             let late = held(&mut world);
-            assert_eq!(world.station.curve, CurveUse::None, "it is the exchange's");
             match given_up {
-                GivenUp::PortStop => world = restarted(world),
+                GivenUp::PortStop => {
+                    port_stops(&mut world);
+                    assert_eq!(world.station.permits_at(), PermitsAt::Out);
+                    world.computed(at(51), late);
+                    assert_eq!(world.station.permits_at(), PermitsAt::Owed);
+                    let mut world = restarts(world);
+                    world.curve = CurveEngine::Runs(Curve::default());
+                    begin(&mut world, &beacon, 100, 93);
+                    let keys = authenticate(&mut world, SaePwe::HashToElement, 130);
+                    finish_handshake(&mut world, &beacon, Akm::Sae, &keys.pmk, 132);
+                    return;
+                }
                 GivenUp::Command => {
                     world.command(at(40), 92, StaCommand::Disconnect).unwrap();
                     world.run(at(40));
@@ -863,7 +873,7 @@ fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
                 }
             }
             assert!(matches!(world.station.state, State::Idle));
-            assert_eq!(world.station.curve, CurveUse::Abandoned, "{given_up:?}");
+            assert_eq!(world.station.permits_at(), PermitsAt::Out, "{given_up:?}");
             let frames = world.frames.len();
             begin(&mut world, &beacon, 100, 93);
             assert!(matches!(
@@ -889,7 +899,6 @@ fn a_new_attempt_waits_for_the_operation_of_the_one_given_up() {
             world.curve = CurveEngine::Runs(Curve::default());
             world.computed(at(9_001), late);
             world.run(at(9_001));
-            assert_eq!(world.station.curve, CurveUse::None);
             let CurveEngine::Runs(curve) = &world.curve else {
                 panic!("the engine runs");
             };

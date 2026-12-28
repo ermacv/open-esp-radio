@@ -128,7 +128,7 @@ pub use courier::{
     ClientPermits,
 };
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
-use run::{Air, Cleared, Curve, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
+use run::{Air, Cleared, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -277,6 +277,7 @@ enum Say {
 /// # impl AccessPointTypes for Types {
 /// #     type Tickets = ();
 /// #     type Block = ModelBlock;
+/// #     type Curve = ();
 /// # }
 /// # let _built: fn(&'static mut MaybeUninit<AccessPointRoom<'static, Types, ModelCaps, 0, 1>>, ApConfig<ModelCaps>, AccessPointPermits<Types, ModelCaps, 0>) = none;
 /// ```
@@ -301,8 +302,7 @@ pub struct AccessPoint<
     places: [Occupied<'r, Place>; CLIENTS],
     reply: Reply<Say>,
     /// The SAE exchanges of a WPA3 network, none for another. They lie beside
-    /// the network and not in it: an operation of the curve engine that is on
-    /// its way outlives the end of its run, and its completion still comes.
+    /// the network and not in it: a run's end gives them up.
     exchanges: SaeResponder<'r, EXCHANGES>,
     /// The PMKs of a WPA3 run's clients, each by its SAE exchange and with
     /// the method of it. The table is emptied when a run ends, and stays in
@@ -386,9 +386,9 @@ pub enum ApAction<'a, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
         facts: ClientFacts,
     },
     /// Start an operation of an SAE exchange on the curve engine:
-    /// [`AccessPoint::computed`] follows. It is the last thing the machine
-    /// asks for, so that what goes out does not wait for it.
-    Compute(Operation<'a, ResponderAsker>),
+    /// [`AccessPoint::computed`] follows. The right to ask goes with it: one is out at a time. It is the
+    /// last thing the machine asks for, so that what goes out does not wait for it.
+    Compute(Operation<'a, ResponderAsker>, T::Curve),
     /// Tell the application.
     Notify(ApNotice<CLIENTS>),
 }
@@ -949,8 +949,8 @@ impl<
 
     /// Stop the network: nobody is admitted from now, every client leaves by
     /// its frames, then the interface is left empty. An operation of the curve engine
-    /// that is on its way is waited for, as a frame is; its answer says
-    /// nothing any more. [`ApNotice::Stopped`] is the end.
+    /// that is on its way is not waited for: its answer says nothing any more, and [`Self::give`] waits for
+    /// the right that it brings. [`ApNotice::Stopped`] is the end.
     ///
     /// # Errors
     ///
@@ -1014,8 +1014,8 @@ impl<
     /// and links: no client is told, and every secret of the run is erased; the network stays for
     /// the next [`Self::start`]. The engine still has the facts of its BSS: once the frames and the
     /// words that are on their way ended it is told to stop it, and that end brings their place back
-    /// and [`ApNotice::Stopped`]. An operation on its way is the curve engine's, not the port's: it
-    /// is not waited for, and keeps its exchange's place until [`Self::computed`].
+    /// and [`ApNotice::Stopped`]. An operation on its way is waited for as in [`Self::stop`]: by the
+    /// permits alone.
     pub fn finish(&mut self) {
         let Life::Given(_, security) = &mut self.life else {
             return;
@@ -1131,29 +1131,26 @@ impl<
         }
     }
 
-    /// The operation of [`ApAction::Compute`] ended. Our Commit draws its
-    /// numbers from `random`.
+    /// The operation of [`ApAction::Compute`] ended, and the right that it was asked with is back. One that
+    /// finds no exchange with an operation out says nothing. Our Commit draws its numbers from `random`.
     pub fn computed<R: RandomSource>(
         &mut self,
-        completion: Completion<ResponderAsker>,
+        (completion, right): (Completion<ResponderAsker>, T::Curve),
         now: Instant,
         random: &mut R,
     ) {
-        match &self.life {
-            Life::Given(
-                _,
-                Security::Wpa2AndWpa3 { credential, .. } | Security::Wpa3 { credential, .. },
-            ) => {
-                self.exchanges
-                    .completed(completion, now, SaeLent { credential, random });
-                if let Some(mut door) = self.door() {
-                    door.read_early_sae(now);
-                }
-            }
-            // It outlived its run, and another network took the place of its
-            // own.
-            Life::Bare | Life::Given(_, Security::Open(_) | Security::Wpa2 { .. }) => {
-                self.exchanges.discarded(completion);
+        self.courier.curve_ended(right);
+        // Without a credential there is no exchange: it outlived its run, and another network took the
+        // place of its own.
+        if let Life::Given(
+            _,
+            Security::Wpa2AndWpa3 { credential, .. } | Security::Wpa3 { credential, .. },
+        ) = &self.life
+        {
+            self.exchanges
+                .completed(completion, now, SaeLent { credential, random });
+            if let Some(mut door) = self.door() {
+                door.read_early_sae(now);
             }
         }
     }
@@ -1369,14 +1366,19 @@ impl<
         };
         if security.phase() == Phase::Serving {
             let (credential, _) = security.serves()?.sae?;
-            return self.exchanges.operation(credential).map(ApAction::Compute);
+            if !self.exchanges.owes_operation() {
+                return None;
+            }
+            let right = self.courier.curve()?;
+            // One is owed, so the right goes with it.
+            let operation = self.exchanges.operation(credential)?;
+            return Some(ApAction::Compute(operation, right));
         }
         let vacant = Index::every().all(|client: Index<CLIENTS>| {
             let ready = self.courier.ready(client);
             client.entry(&self.places).vacant(ready)
         });
-        let computes = security.curve() == Curve::Awaited && self.exchanges.computing();
-        let rests = vacant && self.courier.quiet() && !computes;
+        let rests = vacant && self.courier.quiet();
         if !rests {
             return None;
         }

@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
 
 /// A force test the record keeps at `site`.
 fn ran_out(site: WaitSite, (selector, path, value): (Selector, PbusPath, u16)) -> ExhaustedWait {
-    use crate::analog::pbus::{ForceTest, PbusPoint};
+    use oer_ip_espressif_fe_block::pbus::{ForceTest, PbusPoint};
     ExhaustedWait {
         site,
         transaction: Transaction::Pbus(ForceTest::new(PbusPoint::new(selector, path), value)),

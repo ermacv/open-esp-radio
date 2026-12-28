@@ -1,5 +1,7 @@
 //! IEEE Std 802.11-2024 12.7.1.6.2 SHA-256 KDF.
-use hmac::Mac;
+use oer_portable_crypto_contracts_engine::hash::{HashEngine, Sha256};
+use oer_portable_crypto_modes::{hash, hmac};
+use oer_portable_crypto_software_hash::SoftwareHash;
 use zeroize::Zeroize;
 
 /// The KDF of `key` over `label` and `context` into `output`, written in
@@ -28,24 +30,29 @@ pub(crate) fn kdf_sha256<const B: usize, const M: usize>(
         }
         bits
     };
-    let mut remaining = output.as_flattened_mut().iter_mut().peekable();
-    for counter in 1_u16..=u16::MAX {
-        if remaining.peek().is_none() {
-            break;
-        }
-        let mut mac = crate::mac::sha256(key);
-        mac.update(&KdfField::of(counter).to_bytes());
-        mac.update(label);
-        mac.update(context);
-        mac.update(&KdfField::of(bits).to_bytes());
-        let mut block = mac.finalize().into_bytes();
-        for source in &block {
-            if let Some(target) = remaining.next() {
-                *target = *source;
+    let Ok(()) = HashEngine::<Sha256>::with_run(&mut SoftwareHash, |run| {
+        let mut keyed = hmac::Key::<Sha256>::default();
+        let Ok(()) = keyed.set(run, key);
+        let mut code = [0; 8];
+        let mut remaining = output.as_flattened_mut().iter_mut();
+        for counter in 1_u16..=u16::MAX {
+            if remaining.len() == 0 {
+                break;
             }
+            let Ok(()) = keyed.tag(
+                run,
+                [
+                    &KdfField::of(counter).to_bytes()[..],
+                    label,
+                    context,
+                    &KdfField::of(bits).to_bytes(),
+                ],
+                &mut code,
+            );
+            hash::octets(&code, &mut remaining);
         }
-        block.zeroize();
-    }
+        code.zeroize();
+    });
 }
 
 oer_portable_values_wire::bitfield! {

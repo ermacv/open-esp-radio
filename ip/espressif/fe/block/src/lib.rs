@@ -6,9 +6,19 @@
 //! circuits. The unit names no chip: a chip's register model makes the instance a type, binds what
 //! the block asks for, and says which divisions have an owner.
 //!
+//! An operation is a method of the division whose words it reaches: [`registers::Pbus`],
+//! [`registers::PbusMemory`], [`registers::Estimator`], [`registers::ReceiveDcOffset`],
+//! [`registers::Clocks`]. A table, a decision and a wait between two operations are the caller's.
+//!
 //! [`registers`] is rendered from the unit's facts (`../facts/`): each register's fields, each
 //! division's type with its accessors, and in `registers::layouts` the records of the frequency's
 //! memory.
+
+mod clocks;
+pub mod estimator;
+pub mod pbus;
+pub mod pbus_memory;
+mod receive_dc_offset;
 
 /// The registers, the divisions and the layouts, rendered from the unit's facts.
 #[expect(

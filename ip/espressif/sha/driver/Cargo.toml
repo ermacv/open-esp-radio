@@ -1,0 +1,28 @@
+[package]
+name = "oer-ip-espressif-sha-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's SHA accelerator as an engine of SHA-1 and SHA-256: each block started and waited for in place, both memories erased behind each run"
+readme = "README.md"
+
+[dependencies]
+oer-ip-espressif-sha-block = { path = "../block" }
+oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-time-contracts-settle = { path = "../../../../portable/time/contracts/settle" }
+
+[dev-dependencies]
+oer-portable-crypto-modes = { path = "../../../../portable/crypto/modes", features = ["test-support"] }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
+sha1 = { version = "0.10.7", default-features = false, features = ["compress"] }
+sha2 = { version = "0.10.9", default-features = false, features = ["compress"] }
+
+[lints]
+workspace = true

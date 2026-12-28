@@ -610,12 +610,16 @@ fn a_station_lives_from_its_start_until_its_keys_are_erased() {
         // Messages 1 to 4 of each link, whose data is sealed.
         let messages: &[usize] = match network {
             Network::Open => &[],
-            Network::Wpa2 | Network::Wpa3 => &[1, 0, 1, 0, 1, 0, 1, 0],
+            Network::Wpa2
+            | Network::Wpa2AndWpa3
+            | Network::Overridden
+            | Network::TransitionOver
+            | Network::Wpa3 => &[1, 0, 1, 0, 1, 0, 1, 0],
         };
         let mut said = handshakes(went);
-        if network == Network::Wpa3 {
-            // The access point says that the old link is gone, takes the station and begins the handshake, all at
-            // once. The desk has two tickets for frames of strangers, so its Message 1 is said twice.
+        if network != Network::Open {
+            // Both protect their management frames, by WPA2 too. The access point says that the old link is gone,
+            // takes the station and begins the handshake, all at once. The desk has two tickets for frames of strangers, so its Message 1 is said twice.
             assert_eq!(station.unheard, 1);
             said.dedup();
         }

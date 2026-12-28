@@ -7,11 +7,12 @@
 //! child is another Rust procedure, so the ROM hardware-ready spin and
 //! synchronous delays are absent from the complete reachable graph.
 
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::calibration::estimator::{DcOffset, PhyDcIqEstimateOutcome, WholeDb};
 use crate::rx::gain_calibration::Convergence;
-use crate::{
-    analog::pbus::ForceTest,
-    calibration::estimator::{DcOffset, PhyDcIqEstimateOutcome, WholeDb},
+use oer_ip_espressif_fe_block::pbus::ForceTest;
+use oer_ip_espressif_fe_block::{
+    pbus::PbusPoint,
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest, Window};
@@ -395,12 +396,14 @@ impl<R: oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess> crate::s
     type TakeDownFault = core::convert::Infallible;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco::clear_control(self.registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(self.registers)
+            .clear_control();
         Ok(())
     }
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        oer_soc_espressif_esp32s31_hal::radio::phy::rx_dco::leave_control(self.registers);
+        oer_soc_espressif_esp32s31_hal::radio::phy::receive_dc_offset(self.registers)
+            .leave_control();
         Ok(())
     }
 }
@@ -442,10 +445,8 @@ fn rx_dco_rounds<
     site: crate::record::WaitSite,
 ) -> Result<PhyRxDcoOutcome, crate::fault::PhyFault> {
     use crate::analog::pbus::force;
-    let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(
-        registers,
-        crate::analog::pbus::BB_SECOND,
-    );
+    let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(registers)
+        .read_result(crate::analog::pbus::BB_SECOND);
     let population = ControlPopulation::of(value);
     let upper = oer_portable_values_bounded::bits::U8::<8>::field_u16::<6>(value).get();
     let threshold = threshold(population);

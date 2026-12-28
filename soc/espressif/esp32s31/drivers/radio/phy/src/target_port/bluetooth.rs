@@ -20,10 +20,7 @@ use oer_soc_espressif_esp32s31_hal::{
 
 use super::Timer;
 use crate::{
-    analog::pbus::{
-        BLUETOOTH_POWER_PATH, BLUETOOTH_TX_PATH, ForceTest, ForceTxRxDepth, PbusPath, PbusPoint,
-        Selector, force,
-    },
+    analog::pbus::{BLUETOOTH_POWER_PATH, BLUETOOTH_TX_PATH, ForceTxRxDepth, force},
     calibration::bluetooth::{
         BLUETOOTH_TX_GAINS, BluetoothTxGainRequest, PhyBluetoothTxPowerOutcome,
         calculate_bluetooth_tx_gain,
@@ -42,6 +39,10 @@ use crate::{
         sar::Unwatched,
     },
     wait::{Polled, poll::observed},
+};
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 /// The path the TX power calibration reads and forces again.
@@ -250,10 +251,8 @@ where
             PbusPoint::new(Selector::Bb, PbusPath::Second),
             0,
         ))?;
-        let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus::read_result(
-            self.registers,
-            FORCED_PATH,
-        );
+        let value = oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .read_result(FORCED_PATH);
         self.force(ForceTest::new(FORCED_PATH, value | 2))?;
         self.force(ForceTest::new(
             PbusPoint::new(Selector::RftxA, PbusPath::Second),

@@ -6,13 +6,12 @@
 //! passes `debug = 0`, so both vendor `phy_printf` branches are dead and are
 //! absent here.
 
-use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
+use oer_ip_espressif_fe_block::pbus::PhyClockPair;
 
-use crate::{
-    analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
-    analog::rfpll::RfpllFrequencyRequest,
-    fault::PhyFault,
-    rx::signal_power::SignalPower,
+use crate::{analog::rfpll::RfpllFrequencyRequest, fault::PhyFault, rx::signal_power::SignalPower};
+use oer_ip_espressif_fe_block::{
+    pbus::{ForceTest, PbusPoint},
+    registers::pbus_command::{Path as PbusPath, Selector},
 };
 
 /// A crystal duty: the byte the analog bus takes.
@@ -428,17 +427,16 @@ impl<
     type TakeDownFault = crate::fault::PhyFault;
 
     fn set_up(&mut self) -> Result<(), Self::SetUpFault> {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
         crate::hardware::start_phy_calibration_tone(
             self.registers,
             crate::hardware::ToneSelector::Calibration,
             crate::tx::calibration::ToneAttenuation::ZERO,
         );
-        pbus::configure_rx_clock(self.registers, PhyClockPair::Enabled);
-        pbus::configure_tx_clock(self.registers, PhyClockPair::Enabled);
-        oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
-            self.registers,
-        ));
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_rx_clock_pair(PhyClockPair::Enabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_tx_clock_pair(PhyClockPair::Enabled);
+        crate::analog::pbus::debug_mode(self.registers);
         for command in PREPARE_FORCES {
             crate::analog::pbus::force(
                 self.counter,
@@ -454,14 +452,15 @@ impl<
     /// Every write runs; the fault of the first force test that ran out,
     /// none when every one ended, each one that ran out in the record.
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
-        use oer_soc_espressif_esp32s31_hal::radio::phy::pbus;
         crate::hardware::stop_phy_calibration_tone(
             self.registers,
             crate::hardware::ToneSelector::Calibration,
             crate::tx::calibration::ToneAttenuation::from_quarters(0x28),
         );
-        pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
-        pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_rx_clock_pair(PhyClockPair::Disabled);
+        oer_soc_espressif_esp32s31_hal::radio::phy::pbus(self.registers)
+            .set_tx_clock_pair(PhyClockPair::Disabled);
         let mut first = Ok(());
         for command in crate::analog::pbus::RX_OFF {
             if let Err(fault) = crate::analog::pbus::force(

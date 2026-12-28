@@ -4,18 +4,16 @@
 
 use std::vec::Vec;
 
+use oer_ip_espressif_fe_model::estimator::{Estimator, EstimatorScript, Readiness};
+use oer_ip_espressif_fe_model::pbus::{Pbus, PbusScript};
+use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::analog_bus::HostScript;
-use oer_soc_espressif_esp32s31_testing_models::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_testing_models::phy::baseband::{
     Measurement, TxDcMeasurement, TxDcScript,
 };
 use oer_soc_espressif_esp32s31_testing_models::phy::frequency::{
     FrequencyReadiness, FrequencySynthesizer,
 };
-use oer_soc_espressif_esp32s31_testing_models::phy::iq_estimator::{
-    Estimator, EstimatorScript, Readiness,
-};
-use oer_soc_espressif_esp32s31_testing_models::phy::pbus::{Pbus, PbusScript};
 use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::{Conversion, Sar, SarScript};
 
 use super::Devices;

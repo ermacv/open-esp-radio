@@ -6,7 +6,7 @@ use core::cell::Cell;
 use oer_portable_machine_model::{Answers, Direction, JournalLog, Read, Write};
 
 use crate::radio::phy::registers::journal::{RadioMemories, with_hardware};
-use crate::radio::phy::{baseband, rx_dco};
+use crate::radio::phy::{baseband, receive_dc_offset};
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 /// What the three observers read over a journal that answers every bit set
@@ -27,7 +27,7 @@ fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
     let observed = with_hardware(&log, memories, |hardware| {
         let tone = baseband::observe_tone_path_0_control(&*hardware);
         (
-            rx_dco::observe_control(&*hardware).get(),
+            receive_dc_offset(hardware).observe_control().get(),
             baseband::observe_tx_dc_pwdet(&*hardware),
             u32::from(tone.bits_28_31_opaque()) + u32::from(tone.selector_high()),
         )
@@ -106,13 +106,13 @@ fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
         });
         let memories = RadioMemories::new(&mut log, 0);
         let read = with_hardware(&log, memories, |hardware| {
-            let before = rx_dco::observe_control(&*hardware).get();
+            let before = receive_dc_offset(hardware).observe_control().get();
             if take_down {
-                rx_dco::leave_control(hardware);
+                receive_dc_offset(hardware).leave_control();
             } else {
-                rx_dco::clear_control(hardware);
+                receive_dc_offset(hardware).clear_control();
             }
-            (before, rx_dco::observe_control(&*hardware).get())
+            (before, receive_dc_offset(hardware).observe_control().get())
         })
         .expect("each memory holds its block's window");
         assert_eq!(read, (3, 0), "take-down: {take_down}");
