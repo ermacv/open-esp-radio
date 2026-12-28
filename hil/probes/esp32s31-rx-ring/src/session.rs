@@ -300,6 +300,7 @@ async fn either<A, B>(
 ) -> Came<A, B> {
     pinned!(mut first = first);
     pinned!(mut other = other);
+    // The first `Ready` ends the wait: neither is polled after its end.
     core::future::poll_fn(|cx| match first.as_mut().poll(cx) {
         Poll::Ready(first) => Poll::Ready(Came::First(first)),
         Poll::Pending => other.as_mut().poll(cx).map(Came::Other),

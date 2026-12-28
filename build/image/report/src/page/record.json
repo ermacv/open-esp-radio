@@ -3558,7 +3558,6 @@
       "sites": 0,
       "budget": 1
      },
-     "resumed": 87,
      "warnings": [
       "runtime reaches 0 panic sites in the hal layer, under its budget of 15: lower `panic-budget.runtime.hal` to 0",
       "runtime reaches 0 panic sites in the soc layer, under its budget of 310: lower `panic-budget.runtime.soc` to 0",
@@ -3569,70 +3568,25 @@
       {
        "label": "CPU0",
        "hardware": false,
-       "by_layer": [],
-       "resumed": 27
+       "by_layer": []
       },
       {
        "label": "T0",
        "hardware": false,
-       "by_layer": [],
-       "resumed": 26
+       "by_layer": []
       },
       {
        "label": "T1",
        "hardware": false,
-       "by_layer": [],
-       "resumed": 1
+       "by_layer": []
       },
       {
        "label": "T2",
        "hardware": false,
-       "by_layer": [],
-       "resumed": 58
+       "by_layer": []
       }
      ],
-     "sites": [
-      {
-       "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
-       "site": 1342266610,
-       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
-       "roots": [
-        "T2",
-        "hart0-P2"
-       ]
-      },
-      {
-       "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
-       "site": 1342266648,
-       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
-       "roots": [
-        "T2",
-        "hart0-P2"
-       ]
-      },
-      {
-       "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
-       "site": 1342276754,
-       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
-       "roots": [
-        "T2",
-        "hart0-P2"
-       ]
-      },
-      {
-       "class": "compiler-async-fn-resumed",
-       "caller": "oer_soc_espressif_esp32s31_drivers_radio_phy::target_port::registration::registration::<oer_soc_espressif_esp32s31_drivers_radio_phy::target_executor::RomShortDelay, oer_soc_espressif_esp32s31_drivers_radio_phy::executor::wait::PhyTimer<oer_soc_espressif_family_platform_executor::level::LevelTimer<oer_portable_embassy_time::EmbassyClock>, oer_soc_espressif_esp32",
-       "site": 1342276770,
-       "entry": "core::panicking::panic_const::panic_const_async_fn_resumed",
-       "roots": [
-        "T2",
-        "hart0-P2"
-       ]
-      }
-     ]
+     "sites": []
     }
    },
    {
@@ -4074,7 +4028,6 @@
       "sites": 0,
       "budget": 0
      },
-     "resumed": 0,
      "warnings": [
       "bootstrap reaches 0 panic sites in the unnamed layer, under its budget of 2: lower `panic-budget.bootstrap.unnamed` to 0"
      ],
@@ -4082,8 +4035,7 @@
       {
        "label": "bootstrap",
        "hardware": false,
-       "by_layer": [],
-       "resumed": 0
+       "by_layer": []
       }
      ],
      "sites": []

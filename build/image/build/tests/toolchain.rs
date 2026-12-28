@@ -159,6 +159,58 @@ fn image_moves_above_the_policy_limit_warn_and_compile() {
     }
 }
 
+/// An image's flags leave no panic in an async function for a poll after its end; without the
+/// one flag the same object has it.
+#[test]
+fn an_async_function_of_an_image_has_no_panic_for_a_poll_after_its_end() {
+    let build = Build::new("toolchain-async-panic", OnFailure::Remove);
+    let directory = build.case("out");
+    let source = r#"
+        #![no_std]
+        use core::{future::Future, pin::Pin, task::{Context, Poll}};
+        async fn twice(first: impl Future<Output = u32>) -> u32 { first.await.wrapping_mul(2) }
+        pub fn made() -> impl Future<Output = u32> { twice(core::future::ready(4)) }
+        #[inline(never)]
+        pub fn poll(future: Pin<&mut dyn Future<Output = u32>>, cx: &mut Context<'_>) -> Poll<u32> {
+            future.poll(cx)
+        }
+        pub fn both(cx: &mut Context<'_>) -> Poll<u32> {
+            let mut future = core::pin::pin!(made());
+            let _ = poll(future.as_mut(), cx);
+            poll(future, cx)
+        }
+    "#;
+    for panics in [false, true] {
+        let mut flags = rustflags(
+            Vec::new(),
+            4096,
+            Path::new("/unused-linker"),
+            &Instrumentation::default(),
+            TargetFeatures::NONE,
+        )
+        .unwrap();
+        if panics {
+            flags.retain(|flag| flag != "-Zasync-panic=no");
+        }
+        let object = directory.join(format!("resumed-{panics}.o"));
+        flags.extend(["-C".into(), "opt-level=3".into(), "-o".into()]);
+        flags.push(object.display().to_string());
+        let output = rustc("resumed", source, &flags);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let object = std::fs::read(&object).unwrap();
+        let name = b"async_fn_resumed";
+        assert_eq!(
+            object.windows(name.len()).any(|bytes| bytes == name),
+            panics,
+            "a call of the panic, by the object's symbols"
+        );
+    }
+}
+
 /// Two instances whose indirect calls have different classes (`A::m`,
 /// `B::n`) and identical code keep a body each: the compiler's classes read
 /// a site by the instance whose body holds it.

@@ -105,9 +105,9 @@ Where a block lies says [the boundary](#the-boundary). A move does not raise the
 total of the packages it touches. Runtime panic counts never increase. Image
 panic budgets report counts and sites without gating builds; zero reachable
 panics remains the code goal.
-Compiler `panic_const_async_fn_resumed` sites have a separate row outside
-the budgets and target of 0, based on the executor's runtime `DONE` check
-(not a type guarantee) and `.await` never polling a completed child again.
+An image has no `panic_const_async_fn_resumed`: a finished async function that is
+polled again answers `Pending` there and panics on the host
+([a finished future](../build/image/build/README.md#a-finished-future)).
 
 An extern declaration without a memory-safety precondition is declared
 `safe fn` or `safe static`. A `safe static` requires the bytes at its address

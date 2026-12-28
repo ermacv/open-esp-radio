@@ -9,9 +9,8 @@
 //! hart's exception), each hart's task entry and each task root in the
 //! runtime; the bootstrap root in the bootstrap. A site counts once per ELF
 //! however many roots reach it.
-//! Compiler `panic_const_async_fn_resumed` calls have a separate row outside
-//! the budgets and target of 0: the executor's runtime `DONE` check skips
-//! completed tasks, and `.await` does not poll a completed child again.
+//! The compiler's own calls count as any other: an image is compiled without the
+//! panic of an async function that is polled after its end (`-Zasync-panic=no`).
 //!
 //! Each layer takes its budget from the image's
 //! `[package.metadata.open-radio.panic-budget]`, and so do the sites the
@@ -26,9 +25,6 @@ use oer_build_image_stack::Analysis;
 
 use crate::Result;
 use oer_build_image_bundle::CheckedElf;
-
-const ASYNC_FN_RESUMED: &str = "core::panicking::panic_const::panic_const_async_fn_resumed";
-use oer_build_image_report::panics::COMPILER_RESUMED;
 
 /// The crate layer a function belongs to.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -460,11 +456,6 @@ impl Report<'_> {
         contract.layers.of(&self.name(site.caller))
     }
 
-    /// Classify the resolved callee symbol, never the caller or panic text.
-    fn async_fn_resumed(&self, site: &Site) -> bool {
-        self.names.any(site.entry, |name| name == ASYNC_FN_RESUMED)
-    }
-
     /// Every distinct site any root reaches.
     fn all_sites(&self) -> BTreeSet<Site> {
         self.roots
@@ -473,24 +464,19 @@ impl Report<'_> {
             .collect()
     }
 
-    /// Every distinct budgeted site a `Hardware` context reaches.
+    /// Every distinct site a `Hardware` context reaches.
     fn hardware_sites(&self) -> BTreeSet<Site> {
         self.roots
             .iter()
             .filter(|root| root.hardware)
             .flat_map(|root| root.sites.iter().copied())
-            .filter(|site| !self.async_fn_resumed(site))
             .collect()
     }
 
-    /// The distinct sites of each layer over all roots, excluding compiler
-    /// resumed-future checks from the budgets and target of 0.
+    /// The distinct sites of each layer over all roots.
     pub fn counts(&self, contract: &Contract) -> BTreeMap<Layer, usize> {
         let mut counts = BTreeMap::new();
         for site in self.all_sites() {
-            if self.async_fn_resumed(&site) {
-                continue;
-            }
             *counts.entry(self.layer(contract, &site)).or_insert(0) += 1;
         }
         counts
@@ -534,23 +520,16 @@ impl Report<'_> {
     }
 
     /// The record's part: the counts and budget by layer, each root's sites
-    /// by layer, compiler resumed-future checks separately, and every site
-    /// with the roots that reach it.
+    /// by layer, and every site with the roots that reach it.
     pub fn part(&self, contract: &Contract) -> oer_build_image_report::panics::Panics {
         use oer_build_image_report::panics::{Budgeted, PanicRoot, PanicSite};
         let counts = self.counts(contract);
-        let resumed_of = |sites: &mut dyn Iterator<Item = &Site>| {
-            sites.filter(|site| self.async_fn_resumed(site)).count()
-        };
         let roots = self
             .roots
             .iter()
             .map(|root| {
                 let mut by_layer: BTreeMap<Layer, usize> = BTreeMap::new();
                 for site in &root.sites {
-                    if self.async_fn_resumed(site) {
-                        continue;
-                    }
                     let count = by_layer.entry(self.layer(contract, site)).or_insert(0);
                     *count = count.saturating_add(1);
                 }
@@ -561,7 +540,6 @@ impl Report<'_> {
                         .into_iter()
                         .map(|(layer, count)| (layer.key().to_owned(), count))
                         .collect(),
-                    resumed: resumed_of(&mut root.sites.iter()),
                 }
             })
             .collect();
@@ -569,11 +547,7 @@ impl Report<'_> {
         let sites = all
             .iter()
             .map(|site| PanicSite {
-                class: if self.async_fn_resumed(site) {
-                    COMPILER_RESUMED.to_owned()
-                } else {
-                    self.layer(contract, site).key().to_owned()
-                },
+                class: self.layer(contract, site).key().to_owned(),
                 caller: self.name(site.caller),
                 site: site.site.get(),
                 entry: self.name(site.entry),
@@ -599,7 +573,6 @@ impl Report<'_> {
                 sites: self.hardware_sites().len(),
                 budget: contract.budget.hardware(self.elf),
             },
-            resumed: resumed_of(&mut all.iter()),
             warnings: self.warnings(contract),
             roots,
             sites,

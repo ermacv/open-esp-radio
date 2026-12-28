@@ -706,6 +706,7 @@ fn session_future(
                 &mut on,
                 body,
             ));
+            // `Ready` is handed on, so `driven` is not polled after its end.
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
@@ -1016,6 +1017,7 @@ async fn serving<'e, 'id>(
         let came = {
             pinned!(mut asked = inbox.arrived());
             pinned!(mut needed = questions.stop_needed());
+            // The first `Ready` ends the wait: neither is polled after its end.
             core::future::poll_fn(|cx| {
                 if needed.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(Came::StopNeeded);

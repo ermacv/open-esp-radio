@@ -198,10 +198,9 @@ of `soc/` is `soc`; `portable`, `protocols`, `firmware`), then `core`
 (core, alloc, compiler_builtins), `embassy` (`embassy_*`), `third-party` (every other crate) and `unnamed` (names
 without a crate: `#[no_mangle]` and assembly symbols). An inlined call counts in the function it is inlined into.
 
-Compiler `panic_const_async_fn_resumed` sites have a separate
-`compiler-async-fn-resumed` row outside the budgets and target of 0, based on
-the executor's runtime `DONE` check (not a type guarantee) and `.await` never
-polling a completed child again.
+The compiler's own panic for an async function that is polled after its end is in no
+image: the pipeline compiles without it (`-Zasync-panic=no`,
+[the build](../build/README.md#a-finished-future)). A call of it would count as any other.
 
 The image's `[package.metadata.open-radio.panic-budget]` gives each ELF's
 budget by layer, sites counted once over all its roots:

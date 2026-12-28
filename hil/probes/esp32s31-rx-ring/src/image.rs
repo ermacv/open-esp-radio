@@ -1278,6 +1278,7 @@ fn came(units: &mut service::StreamUnits, header: &[u8; FRAME_AT]) {
 async fn entry_or(timer: &RadioTimer<'_>, end: Instant) {
     pinned!(mut due = timer.wait_until(end));
     let mut asked = false;
+    // The first `Ready` ends the wait: `due` is not polled after its end.
     core::future::poll_fn(|cx| {
         if due.as_mut().poll(cx).is_ready() || asked {
             return core::task::Poll::Ready(());
@@ -1371,21 +1372,21 @@ async fn level_wait(
             service::Withdraw::Kept => {
                 pinned!(mut first = timer.wait_until(half));
                 pinned!(mut last = timer.wait_until(full));
+                // The first is asked until its end, and the last's, which is the later, ends the
+                // wait: neither is polled after its end.
+                let mut waits = true;
                 core::future::poll_fn(|cx| {
-                    let first = first.as_mut().poll(cx);
-                    match (first, last.as_mut().poll(cx)) {
-                        (core::task::Poll::Ready(()), core::task::Poll::Ready(())) => {
-                            core::task::Poll::Ready(())
-                        }
-                        _ => core::task::Poll::Pending,
+                    if waits {
+                        waits = first.as_mut().poll(cx).is_pending();
                     }
+                    last.as_mut().poll(cx)
                 })
                 .await;
             }
             service::Withdraw::Dropped => {
                 {
                     pinned!(mut first = timer.wait_until(half));
-                    // Asked in this entry; the next entry lets it go.
+                    // Asked in this entry, once; the next entry lets it go.
                     let mut asked = false;
                     core::future::poll_fn(|cx| {
                         if asked {
@@ -1975,6 +1976,7 @@ fn session_future(
                 &mut on,
                 body,
             ));
+            // `Ready` is handed on, so `driven` is not polled after its end.
             core::future::poll_fn(|cx| {
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
@@ -2552,6 +2554,7 @@ async fn running<'x>(
         let came = {
             pinned!(mut asked = commands.arrived());
             pinned!(mut needed = kept.questions.stop_needed());
+            // The first `Ready` ends the wait: neither is polled after its end.
             core::future::poll_fn(|cx| {
                 if needed.as_mut().poll(cx).is_ready() {
                     return core::task::Poll::Ready(Came::StopNeeded);

@@ -142,6 +142,7 @@ where
         }
     });
     let mut woken = false;
+    // The first `Ready` of `time` ends the wait: it is not polled after its end.
     poll_fn(|cx| {
         let came = Came::poll(port, network, cx, timer.now());
         let ends =
