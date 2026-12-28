@@ -151,15 +151,15 @@ pub struct RxBlockAckNegotiation<const WINDOW: usize> {
 }
 
 /// The agreement's inactivity deadline (Block Ack Timeout): off when the
-/// agreement names no timeout, or at a nonzero microsecond instant.
+/// agreement names no timeout, or at an instant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Inactivity {
     Off,
     At(Instant),
 }
 
-/// The reorder gap's wait: idle while no hole is open, or until a nonzero
-/// microsecond instant.
+/// The reorder gap's wait: idle while no hole is open, or until an
+/// instant.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum GapWait {
     Idle,
@@ -403,7 +403,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     }
 
     pub fn deadline(&self) -> Option<Instant> {
-        // Both deadlines are nonzero microsecond instants; the sooner wins.
+        // The sooner wins.
         match (self.inactivity, self.gap) {
             (Inactivity::At(inactivity), GapWait::Until(gap)) => Some(inactivity.min(gap)),
             (Inactivity::At(deadline), GapWait::Idle)

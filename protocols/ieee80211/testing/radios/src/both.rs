@@ -568,8 +568,7 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                                 4,
                                                 ReceivePolicy {
                                                     late: Duration::from_millis(10),
-                                                    first: NonZeroDuration::constant::<60_000>()
-                                                        .get(),
+                                                    first: Duration::from_millis(60),
                                                     gap: NonZeroDuration::constant::<100_000>(),
                                                     reassembly: Duration::from_millis(500),
                                                 },
