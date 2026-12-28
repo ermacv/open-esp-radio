@@ -332,7 +332,10 @@ async fn live<'id, 'w>(
                     Command::Listen(asked) => {
                         let now = timer.now();
                         Answer::Listening(match role::listens(radio.on(now), asked.to) {
-                            Ok(()) => Listening::Listens,
+                            Ok(()) => Listening::Listens(
+                                oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::WILDCARDS
+                                    .swap(0, core::sync::atomic::Ordering::Relaxed),
+                            ),
                             Err(refusal) => Listening::Refused(refusal),
                         })
                     }

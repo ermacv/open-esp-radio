@@ -1196,9 +1196,9 @@ fn probe_requests(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// `role` receives by the rule `to` from now on.
-fn listen(cx: &mut Cx<'_>, role: &str, to: Hears) -> Result<(), Failure> {
+fn listen(cx: &mut Cx<'_>, role: &str, to: Hears) -> Result<u32, Failure> {
     match cx.device(role)?.call(Listen { to }, STEP)? {
-        Listening::Listens => Ok(()),
+        Listening::Listens(count) => Ok(count),
         other @ Listening::Refused(_) => Err(Failure::Fail(format!("{role}: {to:?}: {other:?}"))),
     }
 }
@@ -1212,7 +1212,7 @@ fn scans(cx: &mut Cx<'_>) -> Result<(), Failure> {
     start(cx, both)?;
     let own = start(cx, station)?;
     start_bss(cx, both, Protection::Open)?;
-    listen(cx, station, Hears::Others)?;
+    wild(cx, "alone", Hears::Others)?;
     scan(cx, "alone", None)?;
     link(
         cx,
@@ -1221,13 +1221,31 @@ fn scans(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Protection::Open,
     )?;
     for (name, hears) in [("away", Hears::Others), ("beside", Hears::Both)] {
-        listen(cx, station, hears)?;
+        wild(cx, name, hears)?;
         scan(cx, name, (hears == Hears::Both).then_some(AP))?;
         listen(cx, station, Hears::Network)?;
         for way in [((AP, 0), (station, 0)), ((station, 0), (AP, 0))] {
             one_way(cx, way, 0, &format!("scans/behind-{name}"))?;
         }
     }
+    Ok(())
+}
+
+fn wild(cx: &mut Cx<'_>, name: &str, hears: Hears) -> Result<(), Failure> {
+    let [both, station] = STATIONS;
+    listen(cx, station, hears)?;
+    listen(cx, station, hears)?;
+    let probe = Probe {
+        frames: GROUP_FRAMES,
+    };
+    let sent = cx.device(both)?.call(probe, STEP)?;
+    let given = listen(cx, station, hears)?;
+    keep(
+        cx,
+        station,
+        &format!("scans/{name}/wildcards"),
+        &(sent, given),
+    );
     Ok(())
 }
 
