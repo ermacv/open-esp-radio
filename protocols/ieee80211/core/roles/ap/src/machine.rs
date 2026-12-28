@@ -96,6 +96,10 @@ use oer_protocols_ieee80211_wire::protection::{
     ApBssProtection, ErpInformation, ErpProtection, HtOperationProtection, HtProtectionMode,
 };
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_ieee80211_wire::security::rsn::Akm;
+use oer_protocols_ieee80211_wire::security::transition::{
+    PersonalTransition, TRANSITION_DISABLE_KDE_LEN,
+};
 use oer_protocols_ieee80211_wire::security::{
     BssSecurityElements, LinkProtection, LinkSecurity, RSNE_CAPACITY, RSNXE_CAPACITY, SaePwe,
 };
@@ -140,7 +144,12 @@ pub const AP_FRAME_CAPACITY: usize = {
     const WRAP_LEN: usize = 8;
     /// What the key data is padded to (IEEE Std 802.11-2024, 12.7.2).
     const PADDING: usize = 8;
-    if RSNE_CAPACITY + RSNXE_CAPACITY + GTK_KDE_LEN + IGTK_KDE_LEN + PADDING
+    if RSNE_CAPACITY
+        + RSNXE_CAPACITY
+        + GTK_KDE_LEN
+        + IGTK_KDE_LEN
+        + TRANSITION_DISABLE_KDE_LEN
+        + PADDING
         > RSN_PLAIN_KEY_DATA_CAPACITY
     {
         panic!("the longest key data fits its place");
@@ -853,12 +862,21 @@ impl<
                     pmk: pmk.duplicate(),
                     run: Run::Idle,
                 },
-                ApSecurity::Wpa2AndWpa3 { pmk, credential } => Security::Wpa2AndWpa3 {
+                ApSecurity::Wpa2AndWpa3 {
+                    pmk,
+                    credential,
+                    transition,
+                } => Security::Wpa2AndWpa3 {
+                    transition: *transition,
                     pmk: pmk.duplicate(),
                     credential: credential.duplicate(),
                     run: Run::Idle,
                 },
-                ApSecurity::Wpa3 { credential } => Security::Wpa3 {
+                ApSecurity::Wpa3 {
+                    credential,
+                    transition,
+                } => Security::Wpa3 {
+                    transition: *transition,
                     credential: credential.duplicate(),
                     run: Run::Idle,
                 },
@@ -1352,7 +1370,7 @@ impl<
             return None;
         };
         if security.phase() == Phase::Serving {
-            let credential = security.serves()?.credential?;
+            let (credential, _) = security.serves()?.sae?;
             return self.exchanges.operation(credential).map(ApAction::Compute);
         }
         let vacant = Index::every().all(|client: Index<CLIENTS>| {
@@ -1459,6 +1477,9 @@ impl<
                     address,
                     facts,
                     group: serves.and_then(|serves| serves.group),
+                    transition: serves
+                        .and_then(|serves| serves.sae)
+                        .map_or(PersonalTransition::Unsaid, |(_, transition)| transition),
                     owes,
                 };
                 let owed = step.carry_out(&mut desk, aes);
@@ -1608,6 +1629,8 @@ struct ClientStep<'a, const CLIENTS: usize> {
     facts: ResponseFacts,
     /// The run's group keys; a network without them builds no Message 3.
     group: Option<&'a NetworkKeys>,
+    /// What a client that came by SAE is told of the whole network.
+    transition: PersonalTransition,
     owes: Owes<'a>,
 }
 
@@ -1623,6 +1646,7 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
             address,
             facts,
             group,
+            transition,
             owes,
         } = self;
         match owes {
@@ -1695,11 +1719,17 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                     Pairwise::Given => None,
                 };
                 let made = group.ok_or(NotMade).and_then(|keys| {
-                    let told = GroupKeys {
+                    let told = Told {
                         gtk: &keys.gtk,
                         igtk: match sending.management {
                             FrameProtection::Protected => Some(&keys.igtk),
                             FrameProtection::Unprotected => None,
+                        },
+                        // Never to one that came by a pre-shared key (Wi-Fi Alliance, WPA3
+                        // Specification 4.0, 9.3.1).
+                        transition: match message.akm() {
+                            Akm::Sae => transition,
+                            Akm::Psk | Akm::PskSha256 => PersonalTransition::Unsaid,
                         },
                     };
                     desk.eapol(client, (address, sending.qos), |place| {
@@ -2135,11 +2165,12 @@ fn eapol<'f>(header: &DecodedHeader<'f>) -> Option<&'f [u8]> {
         .map(|msdu| msdu.payload)
 }
 
-/// The group keys a client is told of in its Message 3.
-struct GroupKeys<'m> {
+/// What a client is told in its Message 3.
+struct Told<'m> {
     gtk: &'m RsnGtk,
     /// Of one that protects its management frames.
     igtk: Option<&'m RsnIgtk>,
+    transition: PersonalTransition,
 }
 
 /// Write `message` with the network's `elements` and its group keys into the front of `place`: the
@@ -2147,7 +2178,7 @@ struct GroupKeys<'m> {
 fn write_message3<'p, E: Aes128Engine>(
     message: Message3<'_>,
     elements: BssSecurityElements,
-    keys: GroupKeys<'_>,
+    told: Told<'_>,
     last: CcmpPacketNumber,
     place: &'p mut [u8],
     aes: &mut E,
@@ -2155,8 +2186,9 @@ fn write_message3<'p, E: Aes128Engine>(
     let key_data = RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::build(
         elements.rsne(),
         elements.rsnxe(),
-        keys.gtk,
-        keys.igtk,
+        told.gtk,
+        told.igtk,
+        told.transition,
     )
     .ok()?;
     message

@@ -38,6 +38,8 @@ pub enum Network {
     Wpa2,
     /// Both, of a radio of ours alone.
     Wpa2AndWpa3,
+    /// Both, whose access point says that the network's transition is over.
+    TransitionOver,
     /// WPA3, of a radio of ours alone: this network has none.
     Wpa3,
 }

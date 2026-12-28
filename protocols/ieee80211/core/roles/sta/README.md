@@ -85,6 +85,11 @@ room for. The request and Message 2 name the element (RSN Selection), each SNonc
 access point to say all of them in its Message 3, and that Message 3 is compared with the digest. So whoever takes the
 stronger element out of a beacon, or changes one, ends the handshake with reason 17, and so does one that puts it in.
 
+**A network may say that its transition to WPA3 is over** (the same document, 9): the KDE comes in a Message 3, and it is
+heard of a link by SAE alone. As that link stands the station's profile of both modes becomes `StaSecurity::Wpa3`, the
+pre-shared key erased, and `StaNotice::TransitionOver` says so, once. The station stores nothing: the next
+`Station::set_profile` is the application's word again.
+
 SPP A-MSDUs are agreed where the access point shows them in its RSNXE (IEEE Std 802.11-2024, 9.4.2.240,
 10.11) or in its RSN Capabilities, as the edition of 2020 has it. The station shows them in the old place to
 everybody, and in its RSNXE to an access point that does so itself (`SppOffer`).

@@ -256,6 +256,8 @@ pub enum Told {
         whole: bool,
     },
     LinkedAgain,
+    /// The network's transition to WPA3 is over.
+    TransitionOver,
     Interrupted {
         after: Duration,
     },
@@ -669,6 +671,7 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
                     whole: why.is_none(),
                 }
             }
+            StationTold::TransitionOver => Told::TransitionOver,
             StationTold::Linked(_) => Told::LinkedAgain,
             StationTold::Interrupted { again, .. } => Told::Interrupted {
                 after: again.saturating_duration_since(self.log.now),
@@ -1174,7 +1177,7 @@ pub fn profile(ours: bool, network: Network, talks: u8) -> StaProfile<ModelCaps>
             Network::Wpa2 => StaSecurity::Wpa2 {
                 pmk: Pmk::from_bytes(PMK),
             },
-            Network::Wpa2AndWpa3 => StaSecurity::Wpa2AndWpa3 {
+            Network::Wpa2AndWpa3 | Network::TransitionOver => StaSecurity::Wpa2AndWpa3 {
                 pmk: Pmk::from_bytes(PMK),
                 credential: credential(),
             },

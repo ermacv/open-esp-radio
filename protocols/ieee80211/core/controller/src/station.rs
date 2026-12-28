@@ -147,6 +147,10 @@ pub enum StationTold<'id> {
     Linked(Link),
     /// The link is over, and the policy makes another from then on.
     Interrupted { why: StationFailure, again: Instant },
+    /// The network of the link says that each of its access points has WPA3: the station takes its
+    /// pre-shared key there no more, for as long as it has this profile. Who keeps the profile keeps
+    /// `StaSecurity::Wpa3` from now on, or gives the pre-shared key again with the next `set_profile`.
+    TransitionOver,
     /// The station is given up, and no command waited for it.
     Down { why: StationFailure },
 }
@@ -209,6 +213,12 @@ enum Owes {
     Tells(News),
 }
 
+/// Whether the end of the network's transition is yet to be told.
+enum Transition {
+    Owed,
+    Told,
+}
+
 enum News {
     Linked(Link),
     Interrupted { why: StationFailure, again: Instant },
@@ -266,6 +276,7 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
     disconnect: Asked<'id, kind::Disconnect, ()>,
     scan: Asked<'id, kind::Scan, Option<BackgroundScanEnd>>,
     owes: Owes,
+    transition: Transition,
 }
 
 impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
@@ -278,7 +289,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
         &mut self,
         profile: StaProfile<C::Caps>,
     ) -> Result<(), StaProfileRefused<C::Caps>> {
-        self.machine.set_profile(profile)
+        self.machine.set_profile(profile)?;
+        // It was of the profile before.
+        self.side.transition = Transition::Told;
+        Ok(())
     }
 
     /// Whether it is at an attempt, for an access point beside it.
@@ -488,9 +502,14 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
 
     /// The machine said what became of its network.
     fn noticed(&mut self, now: Instant, on: On, notice: StaNotice) {
-        // The end of the Connect says it, behind this.
-        let StaNotice::Disconnected(why) = notice else {
-            return;
+        let why = match notice {
+            StaNotice::Disconnected(why) => why,
+            // The end of the Connect says it, behind this.
+            StaNotice::Connected { .. } => return,
+            StaNotice::TransitionOver => {
+                self.transition = Transition::Owed;
+                return;
+            }
         };
         let was = match core::mem::replace(&mut self.stands, Stands::Out) {
             Stands::Linked(credit) | Stands::Leaves(credit) => {
@@ -524,7 +543,11 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             return Some(StationTold::Disconnected(permission));
         }
         match core::mem::replace(&mut self.owes, Owes::Nothing) {
-            Owes::Nothing => None,
+            // Behind the link that it came by.
+            Owes::Nothing => match core::mem::replace(&mut self.transition, Transition::Told) {
+                Transition::Owed => Some(StationTold::TransitionOver),
+                Transition::Told => None,
+            },
             Owes::Tells(News::Linked(link)) => Some(StationTold::Linked(link)),
             Owes::Tells(News::Interrupted { why, again }) => {
                 Some(StationTold::Interrupted { why, again })
@@ -575,6 +598,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 disconnect: Asked::Nothing,
                 scan: Asked::Nothing,
                 owes: Owes::Nothing,
+                transition: Transition::Told,
             },
         }
     }

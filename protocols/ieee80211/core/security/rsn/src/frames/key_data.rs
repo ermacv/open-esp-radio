@@ -19,6 +19,7 @@ use oer_protocols_ieee80211_wire::eapol::{
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
 use oer_protocols_ieee80211_wire::security::overriding::RsnParameters;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
@@ -150,10 +151,12 @@ impl RsnIgtk {
 }
 
 /// The group keys one key-data body delivers: the GTK, and the IGTK when
-/// the association protects its management frames.
+/// the association protects its management frames. With them what a Message 3 says of its network.
 pub struct RsnGroupKeys {
     pub gtk: RsnGtk,
     pub igtk: Option<RsnIgtk>,
+    /// Nothing in a Group Message 1, which does not say it.
+    pub transition: PersonalTransition,
 }
 
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -164,13 +167,14 @@ pub struct RsnPlainKeyData<const N: usize = RSN_PLAIN_KEY_DATA_CAPACITY> {
 impl<const N: usize> RsnPlainKeyData<N> {
     /// Message 3's key data: the authenticator's RSN element and RSNXE
     /// exactly as it advertises them, the GTK KDE and, when management
-    /// frames are protected, the IGTK KDE, padded as IEEE 802.11 12.7.2
+    /// frames are protected, the IGTK KDE, and what `transition` says, padded as IEEE 802.11 12.7.2
     /// requires.
     pub fn build(
         rsne: &[u8],
         rsnxe: &[u8],
         gtk: &RsnGtk,
         igtk: Option<&RsnIgtk>,
+        transition: PersonalTransition,
     ) -> Result<Self, RsnFrameError> {
         // Filled in its place: what a refusal leaves of a key is erased with it.
         let mut data = Self {
@@ -194,6 +198,10 @@ impl<const N: usize> RsnPlainKeyData<N> {
                 }
                 .encode(),
             )?;
+        }
+        match transition {
+            PersonalTransition::Over => data.push(&PersonalTransition::over())?,
+            PersonalTransition::Unsaid => {}
         }
         let padding = key_data_padding(&data.bytes);
         data.push(padding)?;
@@ -254,6 +262,7 @@ fn parse_key_data(
     let mut saw_rsnxe = false;
     let mut gtk = None;
     let mut igtk = None;
+    let mut transition = PersonalTransition::Unsaid;
 
     if let KeyDataContext::Message3(AnnouncedParameters::Overridden { digest, .. }) = &context {
         let said = KeyDataElements::new(bytes).filter_map(Result::ok);
@@ -307,6 +316,11 @@ fn parse_key_data(
                 return Err(RsnFrameError::UnexpectedOverride);
             }
             (ElementId::VENDOR_SPECIFIC, _) => {
+                if let (KeyDataContext::Message3(_), Some(PersonalTransition::Over)) =
+                    (&context, PersonalTransition::read(element))
+                {
+                    transition = PersonalTransition::Over;
+                }
                 // Another vendor's element is no KDE.
                 let Some(Kde {
                     data_type,
@@ -367,5 +381,9 @@ fn parse_key_data(
     if group_management.is_some() && igtk.is_none() {
         return Err(RsnFrameError::MissingIgtk);
     }
-    Ok(RsnGroupKeys { gtk, igtk })
+    Ok(RsnGroupKeys {
+        gtk,
+        igtk,
+        transition,
+    })
 }

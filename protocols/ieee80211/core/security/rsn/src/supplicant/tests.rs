@@ -1,5 +1,6 @@
 use core::convert::Infallible;
 use hmac::Mac;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
 use super::*;
 use crate::frames::RsnTxFrame;
@@ -89,7 +90,7 @@ fn message3_plain() -> RsnPlainKeyData<64> {
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
         &[0x5a; 16],
     );
-    RsnPlainKeyData::<64>::build(&RSN, &[], &gtk, None).unwrap()
+    RsnPlainKeyData::<64>::build(&RSN, &[], &gtk, None, PersonalTransition::Unsaid).unwrap()
 }
 
 const REFUSED: oer_portable_crypto_modes::rfc3394::KeyUnwrapError<
@@ -956,7 +957,8 @@ fn a_refused_message4_mic_ends_the_handshake() {
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
         &[0x5a; 16],
     );
-    let plain = RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None).unwrap();
+    let plain =
+        RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None, PersonalTransition::Unsaid).unwrap();
     let wrapped = software_wrap(ptk.kek().as_bytes(), plain.as_bytes()).unwrap();
     let message3 = RsnTxFrame::<512>::message3(
         crate::Akm::PskSha256,
