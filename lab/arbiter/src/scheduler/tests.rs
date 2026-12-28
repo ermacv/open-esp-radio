@@ -1,6 +1,6 @@
 use super::*;
 use oer_lab_records::claims::{AIR, Claim};
-use oer_lab_records::readiness::{Emission, ROUTER};
+use oer_lab_records::readiness::{Emission, PHONE, ROUTER};
 
 const A: &str = "board:02:00:00:00:00:0a";
 const B: &str = "board:02:00:00:00:00:0b";
@@ -453,6 +453,52 @@ fn a_restart_confirms_ready_resources_again_and_leaves_unavailable_ones() {
         scheduler.readiness(B),
         Some(Readiness::Unavailable { .. })
     ));
+}
+
+/// Two trees share the state, and one of them knows no phone: it neither recovers the phone nor
+/// keeps a word of it, and the other one meets it anew.
+#[test]
+fn a_service_that_knows_no_phone_leaves_no_word_of_it() {
+    let with_a_phone = || [stand(), vec![PHONE.to_owned()]].concat();
+    let (scheduler, _) = Scheduler::resume(State::default(), with_a_phone(), now());
+    let (without, resumed) = Scheduler::resume(scheduler.state, stand(), now());
+    let of_the_phone = |resumed: &Resumed| {
+        let mut recoveries = resumed.recoveries.iter();
+        recoveries.any(|recovery| recovery.resource == PHONE)
+    };
+    assert!(!of_the_phone(&resumed));
+    assert_eq!(without.readiness(PHONE), None);
+    assert!(!resumed.recoveries.is_empty(), "the others are recovered");
+    let (_, resumed) = Scheduler::resume(without.state, with_a_phone(), now());
+    assert!(of_the_phone(&resumed));
+}
+
+/// An older tree left it unavailable, for it had no driver, or its owner took it along: a new start
+/// asks it again, and until a person looks at the stand nobody waits for the air.
+#[test]
+fn an_unavailable_phone_is_asked_again_at_a_start() {
+    let stand = || [stand(), vec![PHONE.to_owned()]].concat();
+    let (mut scheduler, resumed) = Scheduler::resume(State::default(), stand(), now());
+    for recovery in &resumed.recoveries {
+        let confirmation = if recovery.resource == PHONE {
+            Confirmation::Unavailable {
+                reason: "no driver recovers `phone`".to_owned(),
+                emission: Emission::Unknown,
+            }
+        } else {
+            Confirmation::Ready
+        };
+        scheduler.confirm(recovery, confirmation);
+    }
+    let on_the_air = || queued("ann", vec![Claim::board(&A[6..]), Claim::shared(AIR)]);
+    scheduler.enqueue(on_the_air(), now().wall);
+    assert!(grant(&mut scheduler).is_empty(), "the air is closed");
+    let (mut scheduler, resumed) = Scheduler::resume(scheduler.state, stand(), now());
+    for recovery in &resumed.recoveries {
+        scheduler.confirm(recovery, Confirmation::Ready);
+    }
+    let asks = scheduler.enqueue(on_the_air(), now().wall);
+    assert_eq!(grant(&mut scheduler), vec![asks]);
 }
 
 #[test]

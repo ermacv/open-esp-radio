@@ -63,7 +63,9 @@ it.
 
 On a restart the service ends every lease still held as abandoned
 and recovers its resources, the ready ones and any unfinished recovery too,
-before it grants them again. A request a resource keeps waiting names it and
+before it grants them again. It keeps no word of a resource that its stand
+file's reading does not name: another tree, which knows it, meets it anew. An
+unavailable phone is recovered too, since it comes and goes with its owner. A request a resource keeps waiting names it and
 why, in its answer and in `cargo stand queue`, instead of a start time. Once
 its cause is gone an unavailable board returns with `cargo stand devices
 release <board>`, the router with `cargo stand devices release router`, whose
