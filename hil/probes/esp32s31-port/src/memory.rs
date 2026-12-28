@@ -231,6 +231,10 @@ static FRAGMENTS: Place<OfFragments, Fragments> =
 pub(crate) type Fragments = [FragmentContext; LEAST_CONTEXTS];
 /// The network that the engine serves, and what its links' rates go by.
 static NET: Place<OfNet, MaybeUninit<(Net, Steady)>> = Place::new(MaybeUninit::uninit());
+type OfBeside = Next<OfFragments>;
+/// Where everybody beside the port and the engine lies: made on the port's task, whose alone they are.
+static ENDS: Place<OfBeside, Ground<ENDS_OCTETS>> = Place::new(zeroed());
+pub(crate) const ENDS_OCTETS: usize = size_of::<crate::ends::Ends>();
 /// The place in which a pairwise key crosses to the engine.
 static KEY: Place<OfKey, MaybeUninit<NewKey>> = Place::new(MaybeUninit::uninit());
 
@@ -279,6 +283,7 @@ pub(crate) struct Memory {
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
     pub(crate) fragments: &'static mut Fragments,
     pub(crate) net: &'static mut MaybeUninit<(Net, Steady)>,
+    pub(crate) ends: &'static mut Ground<ENDS_OCTETS>,
     pub(crate) key: EmptyKeyRoom,
     pub(crate) words: Words,
 }
@@ -314,7 +319,8 @@ impl Memory {
         let (net, rights) = rights.next();
         let (port, rights) = rights.next();
         let (air, rights) = rights.next();
-        let (fragments, _left) = rights.next();
+        let (fragments, rights) = rights.next();
+        let (ends, _left) = rights.next();
         let words = Words {
             #[cfg(any(feature = "access-point", feature = "both"))]
             bss: BSS.take(_bss),
@@ -375,6 +381,7 @@ impl Memory {
             air: AIR.take(air),
             fragments: FRAGMENTS.take(fragments),
             net: NET.take(net),
+            ends: ENDS.take(ends),
             key: KEY.take(key),
             words,
         })

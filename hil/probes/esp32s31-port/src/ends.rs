@@ -77,61 +77,29 @@ const ETHERNET: usize = 14;
 pub(crate) type Lent<'t, 'e, 'p, 'id> =
     Turn<'t, ProbePort<'e, 'p, 'id>, (Net, Losses, Controller, Draws)>;
 
-/// Everybody beside the port and the engine.
+/// Everybody beside the port and the engine, in one place for the program's life: each installation finds
+/// them as the first did ([`Self::anew`]).
 pub(crate) struct Ends {
-    /// In a place of its own: the task's future would keep it across every wait.
     pub(crate) net: &'static mut Net,
+    /// What every link's controller goes by.
     pub(crate) rates: &'static Steady,
     pub(crate) losses: Losses,
     pub(crate) told: Controller,
+    /// The places in which words cross to an engine.
     pub(crate) words: Crossings,
     draws: Draws,
 }
 
-/// What of [`Ends`] outlives an installation: the network, and the places in which words cross to an
-/// engine.
-pub(crate) struct Beside {
-    net: &'static mut Net,
-    /// What every link's controller goes by.
-    pub(crate) rates: &'static Steady,
-    key: Crossing<EmptyKeyRoom>,
-    words: Crossings,
-}
-
-impl Beside {
-    pub(crate) fn new(
+impl Ends {
+    /// They, made in their place, where they stay.
+    pub(crate) fn place<'p>(
+        into: &'p mut MaybeUninit<Self>,
         own: Identity,
         (room, key): (&'static mut MaybeUninit<(Net, Steady)>, EmptyKeyRoom),
         words: Words,
-    ) -> Self {
+    ) -> &'p mut Self {
         let (net, rates) = room.write((Net::new(own), Steady::new()));
-        Self {
-            net,
-            rates,
-            key: Crossing::Home(key),
-            words: Crossings {
-                #[cfg(any(feature = "access-point", feature = "both"))]
-                bss: Crossing::Home(words.bss),
-                #[cfg(any(feature = "access-point", feature = "both"))]
-                bss_key: Crossing::Home(words.bss_key),
-                #[cfg(not(feature = "access-point"))]
-                group: Crossing::Home(words.group),
-            },
-        }
-    }
-}
-
-impl Ends {
-    pub(crate) fn new(own: Identity, beside: Beside) -> Self {
-        let Beside {
-            net,
-            rates,
-            key,
-            words,
-        } = beside;
-        // Its installation begins with no count of the last one's.
-        rates.anew();
-        Self {
+        into.write(Self {
             net,
             rates,
             losses: Losses {
@@ -140,35 +108,32 @@ impl Ends {
             },
             told: Controller {
                 desk: desk(),
-                key,
+                key: Crossing::Home(key),
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
                 granted: Granted::Waits,
             },
-            words,
-            // Two stations of one image draw apart.
-            draws: Draws({
-                let [_, _, c, d, e, f] = own.station.get().octets();
-                u32::from_le_bytes([c, d, e, f]) | 1
-            }),
-        }
+            words: Crossings {
+                #[cfg(any(feature = "access-point", feature = "both"))]
+                bss: Crossing::Home(words.bss),
+                #[cfg(any(feature = "access-point", feature = "both"))]
+                bss_key: Crossing::Home(words.bss_key),
+                #[cfg(not(feature = "access-point"))]
+                group: Crossing::Home(words.group),
+            },
+            draws: Draws::of(own),
+        })
     }
 
-    /// The installation is over: what outlives it.
-    pub(crate) fn left(self) -> Beside {
-        let Self {
-            net,
-            rates,
-            told,
-            words,
-            ..
-        } = self;
-        Beside {
-            net,
-            rates,
-            key: told.key,
-            words,
-        }
+    /// An installation of the board `own` begins, with no count of the last one's. The places of the words
+    /// and the tickets of what was lent came home as that one ended.
+    pub(crate) fn anew(&mut self, own: Identity) {
+        self.rates.anew();
+        self.losses.lost = 0;
+        self.told.probe_responses = 0;
+        self.told.beacons = service::Beacons::NONE;
+        self.told.granted = Granted::Waits;
+        self.draws = Draws::of(own);
     }
 
     /// A section's turn over `port`.
@@ -757,6 +722,14 @@ const SLOW_HT: HtRate = match HtMcs::new(0) {
 /// The backoff of a station is drawn, so that two that send at once do not meet at each frame. An
 /// access point's is none: it sends as often as all its stations together where it forwards.
 pub(crate) struct Draws(u32);
+
+impl Draws {
+    /// Those of the board `own`: two stations of one image draw apart.
+    fn of(own: Identity) -> Self {
+        let [_, _, c, d, e, f] = own.station.get().octets();
+        Self(u32::from_le_bytes([c, d, e, f]) | 1)
+    }
+}
 
 impl BackoffSource for Draws {
     fn draw(&mut self) -> BackoffDraw {
