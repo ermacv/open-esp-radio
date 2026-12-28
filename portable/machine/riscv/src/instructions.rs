@@ -113,6 +113,12 @@ pub fn cycle64() -> Reading<HartCycles, u64> {
     }
 }
 
+/// A measure: the low word of the retired-instruction counter.
+#[inline(always)]
+pub fn instret32() -> u32 {
+    read::<{ number::MINSTRET }>() as u32
+}
+
 /// The machine retired-instruction counter, read high/low/high like
 /// [`cycle64`].
 pub fn instret64() -> u64 {

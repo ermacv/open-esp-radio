@@ -1419,8 +1419,8 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        self.settled(turn);
-        let places = self.advance_places(turn);
+        part(12, || self.settled(turn));
+        let places = part(10, || self.advance_places(turn));
         places.and(self.intake(turn))
     }
 
@@ -1429,9 +1429,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        let rest = self.receive_round(turn).rest;
+        let rest = part(11, || self.receive_round(turn)).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        rest.and(self.advance_places(turn))
+        rest.and(part(10, || self.advance_places(turn)))
     }
 
     /// The network has room again: one receive round, which offers it what waits first.
@@ -1439,9 +1439,9 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
-        let rest = self.receive_round(turn).rest;
+        let rest = part(11, || self.receive_round(turn)).rest;
         // A wait the round ended (the air quiet for a key) advances.
-        rest.and(self.advance_places(turn))
+        rest.and(part(10, || self.advance_places(turn)))
     }
 
     /// [`Self::deadline`] came: a receive round, and the intake, which ends the frames whose time is
@@ -1481,6 +1481,7 @@ where
     ) -> Answered {
         let mut answered = Answered::Nothing;
         while let Some(answer) = turn.network.answer() {
+            did();
             let (peer, priorities, room, said) = answer.into_parts();
             let Said::Written { payload, more } = said else {
                 turn.port.unused(room);
@@ -1513,6 +1514,7 @@ where
     /// without a link is dropped, as every bit is while the data is stopped.
     fn raises<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         for raised in turn.network.raised().each() {
+            met(0);
             let (peer, asked) = (raised.peer(), raised.tid());
             if self.parts.link_of(peer).is_none() {
                 continue;
@@ -1824,34 +1826,42 @@ where
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
     /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
+        part(23, || ());
+        part(19, || self.intake_whole(turn))
+    }
+
+    fn intake_whole<X: Surrounds<'id, P, PEERS, MSDU>>(
+        &mut self,
+        turn: &mut Turn<'_, P, X>,
+    ) -> Rest {
         let mut budget = self.budget;
         let mut again = Again::Anyway;
         let mut goers = self.goers(turn.port);
         let rest = loop {
             let mut answered = Answered::Nothing;
             if self.data == Data::Flowing {
-                let beaten = self.parts.beat(turn.port, &self.queues, turn.now);
+                let beaten = part(0, || self.parts.beat(turn.port, &self.queues, turn.now));
                 if beaten == Beaten::Changed {
                     goers = self.goers(turn.port);
                 }
             }
             let granted = loop {
-                if self.answers(turn) == Answered::Laid {
+                if part(1, || self.answers(turn)) == Answered::Laid {
                     answered = Answered::Laid;
                 }
-                self.raises(turn);
+                part(2, || self.raises(turn));
                 self.goers_behind(&mut goers, turn.port);
-                let (asking, granted) = self.asking(turn.port, &goers);
+                let (asking, granted) = part(3, || self.asking(turn.port, &goers));
                 self.queues.level(&asking);
-                match self.grants(turn, (&goers, granted), &mut budget) {
+                match part(5, || self.grants(turn, (&goers, granted), &mut budget)) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
             };
             // A poll that finds nothing is known once the network has answered.
-            self.end_polls(turn.port);
+            part(99, || self.end_polls(turn.port));
             // Behind the grants: what the data left the port is the engine's own.
-            self.parts.write_own(turn.port, turn.now);
+            part(7, || self.parts.write_own(turn.port, turn.now));
             let did = if again == Again::ByAFrame
                 && answered == Answered::Nothing
                 && self.parts.own_frames(turn.port) == OwnFrames::None
@@ -1861,7 +1871,7 @@ where
                 assert_eq!(self.publish(turn, &mut goers).0, Publishing::Nothing);
                 Publishing::Nothing
             } else {
-                let (did, next) = self.publish(turn, &mut goers);
+                let (did, next) = part(8, || self.publish(turn, &mut goers));
                 again = next;
                 did
             };
@@ -1874,7 +1884,7 @@ where
         };
         // Behind the loop: in it the last buffer of a named TID may come back unused, or its
         // last frame go, and no other call would find its number.
-        self.parts.drained(turn.port);
+        part(9, || self.parts.drained(turn.port));
         rest
     }
 
@@ -1929,6 +1939,12 @@ where
         }
         // Nobody asks, or nothing more may be lent: known before anything is worked out of either.
         let lent = *budget != 0 && turn.port.rooms_out().get() >= LENT;
+        if lent {
+            met(1);
+        }
+        if *self.queues.waits() != QueueSet::EMPTY {
+            met(2);
+        }
         if lent || *self.queues.waits() == QueueSet::EMPTY {
             #[cfg(test)]
             assert_eq!(self.grants_among(turn, of, budget), Granting::Nothing);
@@ -1945,6 +1961,9 @@ where
         budget: &mut u8,
     ) -> Granting {
         let (goers, mut among) = of;
+        if among != QueueSet::EMPTY {
+            met(3);
+        }
         let mut done = Granting::Nothing;
         let first = goers.first();
         while let Some(queue) = first_of(first, &among, &self.queues) {
@@ -1973,6 +1992,7 @@ where
                     Err(NoBuffer)
                 };
                 let Ok(room) = room else {
+                    met(4);
                     // Whose frames stay when a buffer is short: also a poll's answer behind the window.
                     let stay = &goers.standing;
                     if certain && give_up_held(turn.port, &mut self.parts, stay, turn.events) {
@@ -1986,6 +2006,7 @@ where
                 turn.network
                     .grant(Grant::new(queue.peer(), priorities, room));
                 done = Granting::Granted;
+                did();
             }
         }
         done
@@ -1999,10 +2020,10 @@ where
         goers: &mut Goers<PEERS>,
     ) -> (Publishing, Again) {
         self.parts.end_window(turn.port, &self.queues);
-        self.goers_behind(goers, turn.port);
+        part(13, || self.goers_behind(goers, turn.port));
         let mut going = goers.now.clone();
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
-        let given = self.parts.gives();
+        let given = part(4, || self.parts.gives());
         for queue in given.each() {
             going.insert(queue);
         }
@@ -2023,7 +2044,7 @@ where
         // A beacon goes before everybody, the station of the same radio too, for the two may have
         // one hardware queue.
         // One look at them for the three turns: a publication writes none.
-        let lie = parts.own_frames(turn.port);
+        let lie = part(6, || parts.own_frames(turn.port));
         let publish_own = |parts: &mut S, port: &mut P, starting: &mut Turns<'_, _>, turn| {
             if lie == OwnFrames::None {
                 #[cfg(test)]
@@ -2035,29 +2056,37 @@ where
             }
             parts.publish_own(port, &gate, starting, turn, &more)
         };
-        let beacon = publish_own(parts, turn.port, &mut starting, OwnTurn::Beacon);
+        let beacon = part(14, || {
+            publish_own(parts, turn.port, &mut starting, OwnTurn::Beacon)
+        });
         parts.rest_behind(&mut going, turn.now);
-        let own = publish_own(parts, turn.port, &mut starting, OwnTurn::First);
+        let own = part(15, || {
+            publish_own(parts, turn.port, &mut starting, OwnTurn::First)
+        });
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
-        let data = publish_chosen(
-            turn.port,
-            &going,
-            |among| first_of(first, among, queues),
-            |port, queue| {
-                let form = match parts.goes(queue.peer()) {
-                    Goes::Nothing if given.has(queue) => Form::Given,
-                    // The poll ended in this pass, with the frame given up.
-                    Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
-                    Goes::All => Form::Fits,
-                    Goes::Next | Goes::Again(_) | Goes::First => {
-                        let replies = parts.reply_waits(queue.peer());
-                        Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
-                    }
-                };
-                parts.attempt(port, &gate, queue, form, &mut starting, events)
-            },
-        );
+        let data = part(17, || {
+            publish_chosen(
+                turn.port,
+                &going,
+                |among| first_of(first, among, queues),
+                |port, queue| {
+                    let form = match parts.goes(queue.peer()) {
+                        Goes::Nothing if given.has(queue) => Form::Given,
+                        // The poll ended in this pass, with the frame given up.
+                        Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
+                        Goes::All => Form::Fits,
+                        Goes::Next | Goes::Again(_) | Goes::First => {
+                            let replies = parts.reply_waits(queue.peer());
+                            Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
+                        }
+                    };
+                    part(18, || {
+                        parts.attempt(port, &gate, queue, form, &mut starting, events)
+                    })
+                },
+            )
+        });
         if data == Publishing::Went {
             for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
                 if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
@@ -2065,7 +2094,9 @@ where
                 }
             }
         }
-        let missed = publish_own(parts, turn.port, &mut starting, OwnTurn::Missed);
+        let missed = part(16, || {
+            publish_own(parts, turn.port, &mut starting, OwnTurn::Missed)
+        });
         let did = beacon.and(own).and(data).and(missed);
         // The clients go behind the last of the group's window, a client that sleeps is brought the next
         // when what its poll chose was dropped, and an own frame goes one at a time.
@@ -2086,6 +2117,7 @@ where
             match ended {
                 None => break,
                 Some(Settled::Data(ended)) => {
+                    did();
                     self.queues.charge(ended.queue, ended.cost);
                 }
                 // It goes at a rate that nothing teaches, and is no data of the peer's: no account
@@ -3844,6 +3876,52 @@ where
     pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
     }
+}
+
+/// A measure: what the last section met: a bit each.
+pub static MET: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) fn met(bit: u32) {
+    MET.fetch_or(1 << bit, core::sync::atomic::Ordering::Relaxed);
+}
+/// A measure: the idle sections that the network alone woke, by what they met.
+pub static WHY: [core::sync::atomic::AtomicU32; 32] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 32];
+/// A measure: the things that the engine did: a chain settled, an answer taken, a grant, a chain out, a unit.
+pub static DID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+pub(crate) fn did() {
+    DID.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+/// A measure: the passes by what woke them, and those of them that did nothing. By bits: a chain ended, the
+/// ring has work, the network sends, the network receives, a round was owed.
+pub static WAKES: [[core::sync::atomic::AtomicU32; 2]; 32] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 32];
+
+/// A measure: of each step the cycles, the instructions, and how often it ran.
+pub static STEPS: [[core::sync::atomic::AtomicU32; 3]; 32] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 3] }; 32];
+
+#[inline(always)]
+pub fn part<T>(at: usize, does: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "riscv32")]
+    let began = (
+        oer_portable_machine_riscv::instret32(),
+        oer_portable_machine_riscv::cycle32().count(),
+    );
+    let done = does();
+    #[cfg(target_arch = "riscv32")]
+    {
+        use core::sync::atomic::Ordering::Relaxed;
+        let cycles = oer_portable_machine_riscv::cycle32().count();
+        let instructions = oer_portable_machine_riscv::instret32();
+        if let Some([sum, count, ran]) = STEPS.get(at) {
+            sum.fetch_add(cycles.wrapping_sub(began.1), Relaxed);
+            count.fetch_add(instructions.wrapping_sub(began.0), Relaxed);
+            ran.fetch_add(1, Relaxed);
+        }
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    let _ = at;
+    done
 }
 
 /// The queue of `among` whose turn it is: the group's behind a DTIM beacon, before the station's

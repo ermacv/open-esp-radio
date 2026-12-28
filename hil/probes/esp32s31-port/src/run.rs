@@ -26,6 +26,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Running, StartFailed, StartFailure, StartPoll, StopFrom, StopPoll, StopRight,
     Stopped as RadioStopped, SupportedChannel, TransmitGate,
 };
+use oer_protocols_ieee80211_core_datapath::engine::part;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Arrival, EngineGate, FrameEnd, Leaves, Rest as Owed, RxRefusals,
 };
@@ -568,17 +569,19 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             pinned!(mut asked = asked);
             // The first `Ready` ends the wait: neither is polled after its end.
             poll_fn(|cx| {
-                if asked.as_mut().poll(cx).is_ready() {
-                    return Poll::Ready(None);
-                }
-                came.as_mut().poll(cx).map(Some)
+                part(20, || {
+                    if asked.as_mut().poll(cx).is_ready() {
+                        return Poll::Ready(None);
+                    }
+                    came.as_mut().poll(cx).map(Some)
+                })
             })
             .await
         };
         match came {
             None => Passed::Command,
             Some(came) => {
-                self.turn(came, timer);
+                part(21, || self.turn(came, timer));
                 Passed::Turned
             }
         }
@@ -589,7 +592,49 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
-        self.owed = data::turn(self.engine, self.owed, came, &mut turn);
+        use core::sync::atomic::Ordering::Relaxed;
+        use oer_protocols_ieee80211_core_datapath::engine::{DID, WAKES};
+        let woke = usize::from(came.port.tx.is_raised())
+            | usize::from(came.port.rx.is_raised()) << 1
+            | usize::from(came.network.sends.is_raised()) << 2
+            | usize::from(came.network.receives.is_raised()) << 3
+            | usize::from(self.owed == oer_protocols_ieee80211_core_datapath::engine::Rest::Round)
+                << 4;
+        let before = DID.load(Relaxed);
+        oer_protocols_ieee80211_core_datapath::engine::MET.store(0, Relaxed);
+        let began = (
+            oer_portable_machine_riscv::instret32(),
+            oer_portable_machine_riscv::cycle32().count(),
+        );
+        self.owed = part(22, || data::turn(self.engine, self.owed, came, &mut turn));
+        if let Some([ran, idle]) = WAKES.get(woke) {
+            ran.fetch_add(1, Relaxed);
+            if DID.load(Relaxed) == before {
+                idle.fetch_add(1, Relaxed);
+                let met = oer_protocols_ieee80211_core_datapath::engine::MET.load(Relaxed) as usize;
+                if let (4, Some(why)) = (
+                    woke,
+                    oer_protocols_ieee80211_core_datapath::engine::WHY.get(met),
+                ) {
+                    why.fetch_add(1, Relaxed);
+                }
+                if let Some([cycles, count, ran]) =
+                    oer_protocols_ieee80211_core_datapath::engine::STEPS.last()
+                {
+                    cycles.fetch_add(
+                        oer_portable_machine_riscv::cycle32()
+                            .count()
+                            .wrapping_sub(began.1),
+                        Relaxed,
+                    );
+                    count.fetch_add(
+                        oer_portable_machine_riscv::instret32().wrapping_sub(began.0),
+                        Relaxed,
+                    );
+                    ran.fetch_add(1, Relaxed);
+                }
+            }
+        }
         self.lines.pass(ends());
     }
 
@@ -1011,7 +1056,39 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         self.refusals = now;
         let probe_responses = core::mem::take(&mut self.ends.told.probe_responses);
         let beacons = core::mem::take(&mut self.ends.told.beacons);
+        let steps = oer_protocols_ieee80211_core_datapath::engine::STEPS
+            .each_ref()
+            .map(|[cycles, instructions, ran]| {
+                let take = |of: &core::sync::atomic::AtomicU32| {
+                    of.swap(0, core::sync::atomic::Ordering::Relaxed)
+                };
+                [take(cycles) / 1_000, take(instructions) / 1_000, take(ran)]
+            });
         Received {
+            steps,
+            why: {
+                use core::sync::atomic::Ordering::Relaxed;
+                let mut why = oer_protocols_ieee80211_core_datapath::engine::WHY
+                    .each_ref()
+                    .map(|of| of.swap(0, Relaxed));
+                let serves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SERVES
+                    .iter()
+                    .flatten();
+                let _ = serves;
+                let steps = oer_portable_machine_riscv::steps::STEPS_OF_RING
+                    .iter()
+                    .flatten();
+                for (place, of) in why.iter_mut().zip(steps) {
+                    *place = of.swap(0, Relaxed);
+                }
+                why
+            },
+            wakes: oer_protocols_ieee80211_core_datapath::engine::WAKES
+                .each_ref()
+                .map(|of| {
+                    of.each_ref()
+                        .map(|of| of.swap(0, core::sync::atomic::Ordering::Relaxed))
+                }),
             probe_responses,
             beacons,
             taken_back: self.taken_back(),

@@ -449,6 +449,7 @@ impl<
     }
 
     fn came(&self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) {
+        said();
         match serving.last {
             Last::Stopped(_) | Last::Owed => serving.last = Last::Owed,
             Last::Anomaly(_) => {}
@@ -457,9 +458,22 @@ impl<
 
     fn look(&self, serving: &mut TaskServes<R, L, LONGEST, DOWN, PLACES>) {
         match serving.last {
-            Last::Stopped(Stop::Walked) | Last::Anomaly(_) => {}
+            Last::Stopped(Stop::Walked) if SHADOW => {
+                serving.last =
+                    match service(&mut serving.ring, &mut serving.ends, &mut serving.record) {
+                        Ok((stop, sent)) => {
+                            if sent == Sent::Units {
+                                unsaid();
+                            }
+                            Last::Stopped(stop)
+                        }
+                        Err(anomaly) => Last::Anomaly(anomaly),
+                    };
+            }
+            Last::Stopped(Stop::Walked) | Last::Anomaly(_) => count(5, 1),
             Last::Owed
             | Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
+                count(5, 0);
                 RingServer::serve(self, serving);
             }
         }
@@ -526,5 +540,51 @@ impl<
         _: &mut Context<'_>,
     ) -> Result<Ended<Self::Resting, R>, Infallible> {
         match stops {}
+    }
+}
+
+/// A measure: a look without a reason walks too, and says what it found.
+const SHADOW: bool = false;
+/// When a look without a reason found a unit; zero: nothing waits for its word.
+static UNSAID: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+fn count(row: usize, at: usize) {
+    if let Some(of) = crate::wifi::SERVES.get(row).and_then(|row| row.get(at)) {
+        of.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn now() -> u32 {
+    #[cfg(target_arch = "riscv32")]
+    return oer_portable_machine_riscv::cycle32().count() | 1;
+    #[cfg(not(target_arch = "riscv32"))]
+    1
+}
+
+/// What waits for its word waited for this long; behind 500 us it had none.
+fn ends(at: u32) {
+    let waited = now().wrapping_sub(at);
+    if waited > 160_000 {
+        count(4, 0);
+    } else {
+        count(3, 1);
+        if let Some([_, longest]) = crate::wifi::SERVES.get(4) {
+            longest.fetch_max(waited, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+fn said() {
+    match UNSAID.swap(0, core::sync::atomic::Ordering::Relaxed) {
+        0 => {}
+        at => ends(at),
+    }
+}
+
+fn unsaid() {
+    count(3, 0);
+    match UNSAID.swap(now(), core::sync::atomic::Ordering::Relaxed) {
+        0 => {}
+        at => ends(at),
     }
 }

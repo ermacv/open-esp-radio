@@ -344,6 +344,29 @@ pub trait ReceiveSide {
     fn close(&mut self, served: Option<&Self::Serving>, back: PlaceSet, hart: &Self::Hart) -> Rest;
 }
 
+/// A measure: the cycles and the runs of the ring's service at a look, in a round, and of the staging.
+pub static SERVES: [[core::sync::atomic::AtomicU32; 2]; 8] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 8];
+fn timed<T>(at: usize, does: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "riscv32")]
+    let began = oer_portable_machine_riscv::cycle32().count();
+    let done = does();
+    #[cfg(target_arch = "riscv32")]
+    if let Some([cycles, runs]) = SERVES.get(at) {
+        use core::sync::atomic::Ordering::Relaxed;
+        cycles.fetch_add(
+            oer_portable_machine_riscv::cycle32()
+                .count()
+                .wrapping_sub(began),
+            Relaxed,
+        );
+        runs.fetch_add(1, Relaxed);
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    let _ = at;
+    done
+}
+
 /// Whether the queue down is empty behind a service.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Emptied {
@@ -438,7 +461,7 @@ impl<
             return Signal::Quiet;
         }
         if let Some(served) = served {
-            self.receive.look(served);
+            timed(0, || self.receive.look(served));
         }
         match self.receive.ends.down.is_empty() {
             true => Signal::Quiet,
@@ -469,8 +492,12 @@ impl<
             staging,
             receive,
         } = self;
-        receive.serve(served);
-        let up = staging.stage(arena, &receive.ends, reception, staged);
+        let began = oer_portable_machine_riscv::steps::begin();
+        timed(1, || receive.serve(served));
+        oer_portable_machine_riscv::steps::end(0, began);
+        let began = oer_portable_machine_riscv::steps::begin();
+        let up = timed(2, || staging.stage(arena, &receive.ends, reception, staged));
+        oer_portable_machine_riscv::steps::end(5, began);
         if up == Up::Something {
             // A server in the port's own task answers that it left units for want of what went up
             // now: the port's next look at its facts serves them.
@@ -874,6 +901,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let Some(runs) = self.parts.radio.runs() else {
             return;
         };
+        let first = oer_portable_machine_riscv::steps::begin();
         let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
@@ -885,6 +913,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         };
         let served = &mut runs.served;
         let hart = &self.parts.hart;
+        oer_portable_machine_riscv::steps::end(14, first);
         let emptied = self.parts.rx.service(served, &heard, hart, staged);
         if let (Emptied::Yes, Some(began)) = (emptied, began) {
             self.parts.writes.round_emptied(began);

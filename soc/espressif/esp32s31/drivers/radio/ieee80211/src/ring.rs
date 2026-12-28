@@ -101,12 +101,19 @@ where
         ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
     ) -> Service<WifiRxDmaDescriptorControl> {
         let cycles = self.cycles;
+        let at = oer_portable_machine_riscv::steps::begin();
         let mut service = self.ring.service(&cycles);
         let mut walk = service.walk();
+        oer_portable_machine_riscv::steps::end(1, at);
         let served = ends.serve(&mut walk);
         Service {
             served,
-            end: walk.end(),
+            end: {
+                let at = oer_portable_machine_riscv::steps::begin();
+                let end = walk.end();
+                oer_portable_machine_riscv::steps::end(4, at);
+                end
+            },
         }
     }
 }

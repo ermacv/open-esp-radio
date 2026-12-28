@@ -208,11 +208,15 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
         let Ok(permit) = self.down.try_reserve() else {
             return Entry::Stopped(Stop::DownFull);
         };
-        let Some(unit) = walk.next_unit() else {
+        let at = oer_portable_machine_riscv::steps::begin();
+        let unit = walk.next_unit();
+        oer_portable_machine_riscv::steps::end(if unit.is_some() { 2 } else { 13 }, at);
+        let Some(unit) = unit else {
             return Entry::Stopped(Stop::Walked);
         };
         match unit {
             Offered::Single(single) => {
+                let at = oer_portable_machine_riscv::steps::begin();
                 let len = single.len();
                 let exchange = match single.exchange() {
                     Ok(exchange) => exchange,
@@ -223,6 +227,7 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
                 };
                 let buffer = exchange.rebind(spare);
                 permit.send(Down::Rebound { buffer, len });
+                oer_portable_machine_riscv::steps::end(3, at);
                 Entry::Rebound
             }
             Offered::Chain(chain) => match chain.fit::<L>() {

@@ -57,7 +57,7 @@ use crate::{
 /// The most buffers an arena has. With a buffer's at most 65 535 bytes, the
 /// place stays below 2^23 bytes ([`geometry_refusal`]) and a buffer's index
 /// fits `u16`.
-pub const MAX_BUFFERS: usize = 128;
+pub const MAX_BUFFERS: usize = 256;
 
 /// The brand of one arena: a type with one place, declared with it by
 /// [`arena!`](crate::arena!). A handle of one brand fits no other arena.
