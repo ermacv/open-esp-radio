@@ -2658,6 +2658,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-modem-pwr-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-sha-block"
 version = "0.1.0"
 dependencies = [
@@ -4126,6 +4135,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",
@@ -4477,6 +4487,7 @@ dependencies = [
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-espressif-timg-block",

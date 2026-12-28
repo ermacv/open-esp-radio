@@ -3,32 +3,8 @@
 # SOURCE(esp32s31): libpp[hal_mac.o]::hal_get_tsf_time,
 # libpp[hal_tsf.o]::tsf_hal_get_counter_value.
 [[sources]]
-id = "BLOB_LIBPP_AP_TSF_SNAPSHOT_20261015"
-description = """
-espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9,
-esp32s31/libpp.a, sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391.
-Complete libpp[hal_mac.o]::hal_get_tsf_time (0x3e) selects bit zero of
-0x2010d814 for argument zero and bit one for a nonzero argument. Its latter
-branch sets bit one at +0x26..+0x2a, reads high at 0x2010d824 then low at
-0x2010d820 (+0x34..+0x36), and clears bit one from a fresh CONTROL read
-(+0x38..+0x3c, shared store +0x22). Complete
-libpp[hal_tsf.o]::tsf_hal_get_counter_value (0x4c) accepts indices 0..3,
-selects 1 << index in the same word, reads the low/high words when their
-output pointers are present, then clears its selector through a fresh RMW.
-The SoftAP caller identity is recorded in BLOB_LIBNET80211_AP_TSF_TIMESTAMP_TIM_20261015;
-it establishes index one as AP TSF. The readback pair is shared, requiring
-serialization of the entire select/read/release transaction across domains.
-This proves snapshot geometry and the vendor sequence, not a hardware TX
-timestamp-insertion control or the timer used by such an insertion.
-"""
-
-[[sources]]
 id = "BLOB_LIBPP_ORDINARY_TX_OWNERSHIP_EDGES"
 description = "libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; libpp[hal_mac_tx.o]::hal_mac_txq_enable size 0xbc, libpp[hal_mac_tx.o]::hal_mac_clr_txq_state size 0x42 and hal_mac_txq_disable size 0x18; libpp[lmac.o]::lmacProcessTxComplete size 0x25c. The enable prefix reads the selected CONTROL and ORs ENABLE|VALID at offsets 0x0c..0x1e before libpp[lmac.o]::GetAccess at 0x22; the remaining access/HE bookkeeping and statistics are outside the publication comparison. Selector two of clr_txq_state reads COMPLETE_CLEAR and writes its old value OR the queue bit. txq_disable clears ENABLE|VALID while preserving the remaining CONTROL bits. The completion dispatcher calls libpp[hal_mac_tx.o]::hal_mac_get_txq_complete at 0xde, hal_mac_get_txq_in_trig_flow_state at 0xe6 and libpp[hal_mac_tx.o]::hal_mac_clr_txq_state with selector two at 0x14a, before status dispatch. The ordinary-tx-ownership suite compares the three register edges against compiled production for ordinary queues zero through three; full descriptor/result/lifecycle roots and physical DMA quiescence are not established by these leaf comparisons."
-
-[[sources]]
-id = "BLOB_LIBPP_ISR_REGISTER_DUMP"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_debug.o print_isr_regs body, size 0x5a, and pinned register-name strings. It reads WDEV ENABLE/RAW/STATUS at 0x20104c40/44/48, WDEV_INT1 ENABLE/RAW/STATUS at 0x20104c2c/30/34 and WDEVPWR ENABLE/RAW/STATUS at 0x2010d8b4/b8/bc."
 
 [[sources]]
 id = "BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"
@@ -39,46 +15,6 @@ id = "BLOB_LIBPP_HAL_PWR_INTERRUPT"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_pwr.o hal_pwr_interrupt_get_event body, size 0x0a, reads 0x2010d8bc; complete hal_pwr_interrupt_clr_event body, size 0x0a, stores its full event argument to 0x2010d8c0."
 
 [[sources]]
-id = "BLOB_LIBPP_HAL_TSF"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_tsf.o hal_set_sta_tsf size 0x1e, hal_enable_sta_tsf size 0x26, hal_disable_sta_tsf size 0x22 and hal_set_sta_tsf_wakeup size 0x32."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_TSF_TIMER"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete libpp[hal_tsf.o]::hal_tsf_timer_set_target size 0x22, hal_tsf_timer_get_target size 0x20, hal_enable_tsf_timer_wakeup size 0x18, hal_disable_tsf_timer_wakeup size 0x1a, libpp[hal_tsf.o]::hal_enable_tsf_timer size 0x3a and hal_disable_tsf_timer size 0x30."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_PWR_LPCLK_SYNC"
-description = "libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; complete hal_pwr.o pwr_hal_set_lpclk_sync_enable size 0x14 ORs 0x08000000 into 0x2010d830 and pwr_hal_set_lpclk_sync_disable size 0x16 ANDs it with 0xf7ffffff, each touching only bit 27; complete hal_tsf.o hal_timer_update_by_rtc size 0x38 sets the same bit and replaces bits 17:0 of 0x2010d878 from its second argument when its first argument is nonzero, and clears the bit otherwise."
-
-[[sources]]
-id = "BLOB_LIBPP_PM_TWT_TSF_TARGET"
-description = "libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; complete libpp[pm_twt.o]::pm_on_isr_twt_wake size 0x74 loads the low and high words of an eight-byte wake TSF slot and passes them as the second and third arguments of libpp[hal_tsf.o]::hal_tsf_timer_set_target, whose size-0x22 body stores the second argument as the 32-bit target and the low three bits of the third into the control word; complete libpp[pm_twt.o]::pm_twt_set_target_tsf size 0x17c parks a timer with the arguments all ones and seven. The ESP32-S31 rev0 ROM copies rom[]::pm_on_isr_twt_wake size 0x90 and rom[]::pm_twt_set_target_tsf size 0x254 pass the same (index, low, high) and (index, all ones, seven) arguments to the timer-target entry at offset 0x4e0 of their function table."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_TSF_RUNTIME"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_tsf.o hal_enable_nan_tsf size 0x26, hal_disable_nan_tsf size 0x22, hal_disable_softap_tsf size 0x12, hal_set_sta_tbtt size 0x6e, hal_set_sta_tbtt_interval size 0x18, hal_set_sta_light_sleep_wake_ahead_time size 0x16, hal_is_sta_tsf_active size 0x0c and libpp[hal_tsf.o]::hal_tsf_clear_soc_wakeup_request size 0x14; complete hal_mac.o hal_enable_sta_btwt_tsf size 0x3e."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_TWT_PTI_20261028"
-description = "SOURCE: esp32-wifi-lib 5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a sha256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, hal_coex.o::hal_set_twt_pti and hal_clr_twt_pti, complete. For a timer index n of 0 to 3 (another returns before the first access) the first ORs 0xff into octet n of 0x2010d8a4, then replaces bits 19+4n:16+4n of 0x2010d8a8 with the low four bits of its third argument; the second sets bit 4+n of 0x2010d89c. The first warns when its second argument, the service period, is above 0xff00, with the text 'sp %u us exceeds max protect time %u us' (+0x0e..+0x36): 255 units of the octet are 65 280 us, a unit 256 us. They came with commit 15718ea4f of 2026-10-28, 'correct twt pti maintain counter and target register fields', in place of hal_set_itwt_pti and hal_clr_itwt_pti (BLOB_LIBPP_HAL_COEX_RUNTIME), which wrote bits 3:0 of 0x2010d8a8, the station beacon's, and set bit n of 0x2010d89c, whose bit 0 takes the beacon's priority back. hal_set_rx_beacon_pti and hal_clear_rx_beacon_pti are the same in both."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_COEX_RUNTIME"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_coex.o hal_set_rx_beacon_time size 0x2c, hal_set_rx_beacon_pti size 0x2a and hal_clear_rx_beacon_pti size 0x12. The priorities of a target wake time are BLOB_LIBPP_HAL_TWT_PTI_20261028's."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_PWR"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_pwr.o modem-power leaves from libpp[hal_pwr.o]::pwr_hal_set_mac_modem_beacon_miss_timeout size 0x18 through libpp[hal_pwr.o]::pwr_hal_set_mac_modem_tbtt_auto_period_interval size 0x20. The promoted fields are limited to complete no-call RMW bodies at 0x2010d834, 0x2010d838, 0x2010d83c, 0x2010d854 and 0x2010d858."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_INIT_TAIL"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_init offsets 0xcc..0x12a, complete hal_mac_rx.o hal_mac_set_rxbuf_reload_use_hw_beacon_enable size 0x14, and complete hal_tsf.o hal_timer_update_by_rtc size 0x38. This bounded tail stores interrupt mask 0x19a879e0, repeats the bit-28 set at 0x20104c8c, performs two separate byte RMWs at 0x20104098, sets RX_CONTROL bit 27, then enables RTC timer update and publishes an 18-bit slow-clock calibration. g_wifi_osi_funcs offset 0x148 is _slowclk_cal_get in ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_wifi/include/esp_private/wifi_os_adapter.h. esp-hal branch esp32s31-async-platform commit 07de55443721de6fa32e7fb721f0fa7996e604d3, esp-radio/src/wifi/internal.rs sha256 252cfe7cfdcdb104a91596fcbc173af6e07432b907480df746d0599463c6cdc7 and esp-radio/src/wifi/os_adapter/mod.rs sha256 cf8439e907161228875d852eb1e4cfa45628b62532bfbe4bc8adcebd8c6112ed prove that S31 installs this callback and currently returns zero with an explicit TODO rather than reading extra peripheral MMIO."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_INIT_COEX"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_init offsets 0x12e..0x190; complete hal_coex.o hal_coex_pti_init size 0x12, hal_set_rx_active_pti size 0x14, hal_set_rx_ack_pti size 0x1a, hal_set_wifi_default_pti size 0x14, hal_set_ofdma_sequence_pti size 0x13a, hal_set_tb_pti size 0xb4, hal_set_beamf_pti size 0x34 and hal_set_beamf_mt_pti size 0x32; complete hal_mac_ctl.o hal_coex_enable_default_pti size 0x18. These bodies prove seventeen separate cold RMW edges. The OSI callback at offset 0x1a8 is _coex_pti_get in ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_wifi/include/esp_private/wifi_os_adapter.h:142. At that pin components/esp_wifi/esp32s31/esp_adapter.c:512-519 returns zero without initializing the output pointer when both software and external coexistence are disabled. hal_init preinitializes its ordinary RX outputs, but hal_set_ofdma_sequence_pti does not initialize twelve stack outputs before reading them; reproducing that disabled-feature path would therefore publish indeterminate data and is deliberately rejected in favor of an explicit platform PTI source."
-
-[[sources]]
 id = "BLOB_LIBPP_HAL_HE_INIT_PREFIX"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac_ctl.o hal_he_init offsets 0x00..0x66, complete hal_init_bf size 0xd4, complete libpp[hal_mac_ctl.o]::hal_he_set_bf_report_rate size 0x7c reached with arguments (1,0x10,0,0), and complete hal_init_tb_tx size 0x1e. This bounded graph stops immediately before the hal_init_tx_pwr call at parent offset 0x6a. It proves twenty-two separate fresh-read RMW edges and a final volatile read at 0x20107128. In particular, parent clears bit 31 and then bits 31:30 at 0x20104c80 separately; hal_init_bf replaces the entire low byte at 0x20104c78 rather than preserving bit zero; and hal_init_tb_tx clears bits 15 and 14 at 0x20104e04 through separate RMWs."
 
@@ -87,28 +23,8 @@ id = "BLOB_LIBPP_DBG_READ_TX_POWER"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_debug.o dbg_read_tx_power size 0xcc. The unconditional hal_he_init child queries PHY rates 0 through 25 while skipping rate 4, for 25 discarded two-byte results, then only reads the MAC table and logs. Through ROM_REV0_PHY_GET_MAX_PWR those otherwise diagnostic queries still cause fifty ordered RMWs at 0x20107428."
 
 [[sources]]
-id = "BLOB_LIBPP_MAC_CHANNEL_SWITCH"
-description = "esp32s31/libnet80211.a sha256 3bbc253d1127ec579ebdc6c44cab906959097bed245a5664ea0e10d2c642a2da, complete wl_chm.o chm_phy_change_channel.constprop.0; _oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e, complete libpp[if_hwctrl.o]::ic_mac_deinit/libpp[if_hwctrl.o]::ic_mac_init, libpp[hal_mac.o]::hal_mac_deinit/hal_mac_init, hal_pwr.o pwr_hal_select_wifimac_regdma_link and ret-only hal_mac_ctl.o hal_mac_set_csi_cbw. The exact vendor chain is pm_wake_up, libpp[if_hwctrl.o]::ic_mac_deinit, phy_change_channel, hal_mac_set_csi_cbw, libpp[if_hwctrl.o]::ic_mac_init, pm_wake_done. For WIFI_PS_NONE its bounded MMIO tail sets then clears 0x00ff1000 at 0x20104cac and selects REGDMA link four in bits 20:17 of 0x2010d83c."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_MAC_TX"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete libpp[hal_mac_tx.o]::mac_tx_set_plcp0, hal_mac_tx_config_timeout, libpp[hal_mac_tx.o]::hal_mac_tx_set_ppdu, hal_mac_tx_config_edca, libpp[hal_mac_tx.o]::hal_mac_txq_enable, hal_mac_txq_disable, libpp[hal_mac_tx.o]::hal_mac_get_txq_state, libpp[hal_mac_tx.o]::hal_mac_clr_txq_state and libpp[hal_mac_tx.o]::hal_mac_get_txq_complete bodies; complete libpp[lmac.o]::lmacProcessTxSuccess; complete libpp[trc.o]::rcUpdateTxDone and libpp[trc.o]::rcUpdateAckSnr; complete libpp[pp.o]::ppTxProtoProc and libpp[hal_mac.o]::mac_tx_set_pti bodies."
-
-[[sources]]
 id = "BLOB_LIBPP_HE_AMPDU_LIMIT"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete libpp[pp_he.o]::ppCheckTxHEAMPDUlength size 0x258, libpp[pp_he.o]::get_estimated_batime size 0x1a, and libpp[trc.o]::rx11AXRate2AMPDULimit plus rx11AXRate2AMPDULimit_update size 0x136. The checker calls libpp[pp_he.o]::ppCalSubFrameLength for the candidate and rejects or stops accumulation when it exceeds the u16 limit selected by AC profile, GI/LTF and MCS. It halves that limit when descriptor-state word offset 0x30 bit 15 selects DCM. A zero EDCA TXOP copies ROM_REV0_HE_MAX_APEP into the selected profile. For a nonzero TXOP in 32-us units the producer generates three by ten values using duration_us=txop*32-36, estimated BlockAck times [68,44,44,32,32,32,32,32,32,32] us, preambles [31.2,32,40] us, symbol times [13.6,14.4,16] us, RU242 data bits per symbol [117,234,351,468,702,936,1053,1170,1404,1560], a minus-22 service/tail-bit term and final division by eight. The four AC profiles together occupy 120 u32 entries."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_TSF_TBTT_20260927"
-description = "espressif/esp32-wifi-lib commit f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a, sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391; complete hal_tsf.o hal_enable_sta_tbtt (0x2c), hal_disable_sta_tbtt (0x20), hal_set_sta_tbtt_ahead_time (0x18), tsf_hal_set_tbtt_enable (0x4e), tsf_hal_set_tbtt_disable (0x50), tsf_hal_set_tbtt_early_time (0x4e), libpp[hal_tsf.o]::tsf_hal_set_tbtt_intr_enable (0x2e) and libpp[hal_tsf.o]::tsf_hal_set_tbtt_intr_disable (0x2e); complete libpp[wdev.o]::wDev_ProcessFiq (0x1c6) and libpp[wdev.o]::wdev_process_tbtt (0x0c); complete libpp[pm.o]::pm_on_tbtt (0x2c). The TBTT interrupt leaves of TSF index n set or clear bit 3-n (8 >> n) in both 0x2010d8b4 and 0x2010d8c0; the station leaves use index 0 and bit 3. libpp[wdev.o]::wDev_ProcessFiq passes the masked power-interrupt event bits 3:0 to libpp[wdev.o]::wdev_process_tbtt, and libpp[pm.o]::pm_on_tbtt runs the station TBTT process for bit 3. hal_enable_sta_tbtt sets bit 26 of 0x2010d858 and hal_disable_sta_tbtt clears only that bit; the per-index enable and disable leaves do the same at 0x2010d858, 0x2010d860, 0x2010d868 and 0x2010d870. hal_set_sta_tbtt_ahead_time and the index-0 early-time leaf replace bits 15:0 of 0x2010d858. Complete hal_set_sta_tbtt (0x6e) and tsf_hal_set_tbtt_start_time (0x48) write the TBTT start target to 0x2010d82c and then set bit 8 + n of 0x2010d814 for TSF index n; the station uses bit 8. Complete hal_set_sta_tbtt_interval (0x18) replaces bits 25:0 of 0x2010d85c with its argument shifted right by ten and preserves bits 31:26; complete tsf_hal_get_tbtt_interval (0x52) returns that field shifted left by ten."
-
-[[sources]]
-id = "BLOB_LIBPP_MAC_LOCAL_TIME"
-description = "libpp.a sha256 4b9cd74b26de88e3964ae02f75446a28be827c166eda120dab11b3f045b77391 (soc/espressif/esp32s31/vendor/artifacts.toml libpp); complete libpp[lmac.o]::lmacAdjustTimestamp, analyzed in process as function records with complete coverage and value semantics. With p the word at argument+0x34, it reads *p, and when bit 5 is set it loads 0x2010d800 at offset 0x18; when bit 22 of *p is clear it computes 0x2010d800 minus the word at p+0x18 as the frame's age, compares it unsigned, and stores 0x2010d800 minus ((g[0]-g[4]) << 10) back to p+0x18, a TU-scaled sleep interval from a module-local block g. A register-access analysis of range 0x2010d800:0x200 over the same archive shows the 0x2010d800 loads of libpp[pm_twt.o]::pm_twt_set_target_wdev_time, ic_update_sta_tsf, libpp[pm_coex.o]::pm_get_null_max_tx_time and libpp[pm_coex.o]::pm_coex_recalculate_wifi_time_slice. The word is therefore the MAC's local time and the receive timestamp counts in it; its unit, rate and relation to the system timer are not established by these functions."
-
-[[sources]]
-id = "BLOB_LIBPP_WIFI_IRQ_FACTS_20261026"
-description = "SOURCE: Blobray, esp32-wifi-lib f856b5db55cb18e2d1826044430f3f4089e47cf9, esp32s31/libpp.a. wdev.o::wDev_ProcessFiq+0x138..0x148 posts message14 for MAC21; pp.o::ppTask+0xa2..0xb4/+0x1cc..0x1e8 selects the Wi-Fi assertion diagnostic and terminal loop (relocation .rodata+0x38 to .L1035). Its physical trigger is unknown. wdev.o::wDev_ProcessFiq+0x78/+0x8c..0xa2 and pm_twt.o::pm_on_isr_sleep+0x0..0x44 select MAC27/28 as logical WDEV timers0/1 used by TWT; pm_twt_set_target_wdev_time+0xb8/+0xc4/+0xe8 and hal_tsf.o::hal_wdev_timer_target_enable+0xa/+0x12/+0x20 identify their separate controls. hal_pwr.o::pwr_hal_set_beacon_filter_soc_wakeup_and_intr_enable+0x8/+0x14/+0x16/+0x1a selects power17, and pwr_hal_set_mac_modem_beacon_miss_intr_enable at the same offsets selects power19; wdev.o::wDev_ProcessFiq+0x108..0x114 services beacon miss. These software roles do not identify other opaque producers or establish all-lane mask equations."
 
 [[sources]]
 id = "BLOB_LIBPP_BB_INTR_HANDL"

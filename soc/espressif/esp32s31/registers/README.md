@@ -35,7 +35,7 @@ gives them the same region. IEEE 802.15.4 frame pointers target raw
 buffer storage rather than an invented descriptor layout.
 
 Interrupt status words name their clear words in their type
-(`[[interrupt-pairs]]`): the modem power block's, the USB Serial/JTAG console's, the system timer's, and the Bluetooth
+(`[[interrupt-pairs]]`): the USB Serial/JTAG console's, the system timer's, and the Bluetooth
 interrupt status and NRT snapshot views that share their W1C clear banks.
 The policy's snapshots name only their status; the console's samples its
 three console events (`SERIAL_OUT_RECV_PKT`, `SERIAL_IN_EMPTY`, `USB_BUS_RESET`).
@@ -68,18 +68,3 @@ position alone (`WORD_<offset>_OPAQUE`,
 similarity is not sufficient evidence for an ESP32-S31 address or bit. Reviewed
 source assertions, vendor comparison and dated hardware observations retain
 their distinct strength.
-
-## Shared TSF snapshot words
-
-`MODEM_PWR.TSF_LOAD_CONTROL` publishes separate station and SoftAP snapshot
-selectors, but both domains read the same `SNAPSHOT_LOW/HIGH` pair: one
-owner serializes selector assertion, both reads and selector release.
-Separate owners for those selectors would not provide independent
-snapshots. The SoftAP selector is TSF-1; its reviewed sources are in
-[`vendor-libpp.toml`](evidence/vendor-libpp.toml) and
-[`vendor-net80211.toml`](evidence/vendor-net80211.toml).
-
-The vendor's pre-transmit beacon buffer contains MAC local time, while a
-probe-response buffer initially contains zero. Snapshot publication does
-not prove that hardware replaces either timestamp in flight, nor which
-timer such a replacement uses. That property requires an on-air check.

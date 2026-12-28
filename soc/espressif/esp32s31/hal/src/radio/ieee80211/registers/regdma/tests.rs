@@ -10,7 +10,7 @@ fn regdma_link_selects_the_no_power_save_link() {
     assert_eq!(
         registers
             .power
-            .regdma_control
+            .words
             .read_regdma_control()
             .active_link()
             .to_u8(),

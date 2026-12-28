@@ -5,20 +5,12 @@ id = "ROM_REV0_PHY_CCA_COUNTER"
 description = "SOURCE: complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; phy_set_cca_cnt at 0x2f8256cc size 0x2e and phy_get_cca_cnt at 0x2f8256fa size 0x24. The setter replaces +0x58 bits 26:0 from arg0 and, for nonzero arg1, sets bits 28:27 in a fresh RMW. The getter copies +0x5c bits 26:0 to out[0], +0x60 bits 26:0 to out[1], and returns +0x5c bit 27 as 0/1. These are descriptive names for window, control, results and flag; individual control-bit roles, flag meaning and physical window units are unknown."
 
 [[sources]]
-id = "ROM_REV0_HAL_GET_STA_TSF"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete rom[]::hal_get_sta_tsf at 0x2f82c15c, size 0x36. The function snapshots the station TSF through CONTROL bit zero, conditionally reads the low and high words, then clears the snapshot request."
-
-[[sources]]
 id = "ROM_REV0_PHY_BLOBRAY_GAPS"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_ant_btrx_cfg, phy_ant_bttx_cfg, phy_ant_wifirx_cfg, phy_ant_wifitx_cfg, phy_bt_gain_offset, phy_chan_filt_set, phy_dig_reg_backup, phy_fe_txrx_reset, phy_fft_scale_force, phy_freq_correct, phy_get_cca, phy_get_cca_cnt, phy_get_noise_floor, phy_get_rssi, phy_read_rf_freq_mem, phy_rx_filter_mode, phy_rx_gain_force, phy_rx_sense_set, phy_set_cca, phy_set_cca_cnt, phy_tx_state_set and phy_wifi_rifs_mode_en bodies. These bodies prove concrete word accesses and observed read/write behavior, but not undocumented hardware field names or reset values."
 
 [[sources]]
 id = "ROM_REV0_PHY_CFO_SPUR_CONTROLS"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete phy_bb_cfo_cfg at 0x2f828322 size 0x164, phy_spur_reg_write_one_tone at 0x2f829a5e size 0x25e and phy_spur_coef_cfg at 0x2f829d0c size 0xee. The bodies prove the listed word accesses and partial-write masks; opaque names retain the boundary where undocumented field semantics remain unknown."
-
-[[sources]]
-id = "ROM_REV0_WIFI_RUNTIME_MMIO_GAPS"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 d01bde81d9b3806e37ef1d9ac3b58af4f5b3d91eeef4f44d20e79d6a9f227542; complete rom[]::hal_he_get_bss_color at 0x2f834f58 size 0x2a, rom[]::hal_wdev_timer_set_target at 0x2f82b990 size 0x1c, rom[]::hal_wdev_timer_target_enable at 0x2f82b9ac size 0x2a, rom[]::pm_clear_wakeup_signal at 0x2f82c974 size 0x36, rom[]::tsf_hal_set_tbtt_rf_ctrl_wait_cycles at 0x2f82bc7e size 0x1a, rom[]::tsf_hal_set_tsf_time_deviation at 0x2f82bcfc size 0x18, rom[]::tsf_hal_set_tsf_time_deviation_sync_enable at 0x2f82bd14 size 0x14 and rom[]::tsf_hal_set_rx_beacon_abort_tsf_time_deviation_sync_enable at 0x2f82bd28 size 0x12. These bodies prove exact address selection and masks; hardware transition semantics remain unknown."
 
 [[sources]]
 id = "ROM_REV0_PHY_DAC_SCALE_SET"
@@ -179,10 +171,6 @@ description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125
 [[sources]]
 id = "ROM_REV0_PHY_IQ_ESTIMATOR"
 description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_iq_est_enable at 0x2f8289d4 size 0xb4, phy_iq_est_disable at 0x2f828a88 size 0x2c, phy_dc_iq_est at 0x2f828ab4 size 0x84, phy_rxiq_get_mis at 0x2f828b84 size 0x13e, phy_set_rx_gain_cal_iq at 0x2f82964c size 0x20c and phy_get_rx_sig_pwr at 0x2f829ea2 size 0x76"
-
-[[sources]]
-id = "ROM_REV0_PHY_WAIT_I2C_SDM_STABLE"
-description = "_oracles/esp32s31_rev0_rom.elf sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87; complete phy_wait_i2c_sdm_stable at 0x2f823e76 size 0x4a"
 
 [[sources]]
 id = "ROM_REV0_HE_MAX_APEP"

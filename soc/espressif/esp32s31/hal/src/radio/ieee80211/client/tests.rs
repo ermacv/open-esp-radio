@@ -170,7 +170,7 @@ fn a_life_let_go_takes_the_level_down() {
 #[test]
 fn each_coming_up_closes_the_power_bank() {
     let enable = |log: &Log| {
-        let offset = offset!(oer_soc_espressif_esp32s31_pac::modem_pwr::enable::OFFSET);
+        let offset = offset!(oer_ip_espressif_modem_pwr_block::registers::enable::OFFSET);
         log.word(regions::modem_pwr::REGION, offset)
             .expect("the block's word")
     };

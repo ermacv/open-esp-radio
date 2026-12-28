@@ -366,7 +366,6 @@ impl Root {
             // bootstrap nor this stage writes the four partitions' words, nor the
             // event matrix's.
             bluetooth: _,
-            bluetooth_modem_lp_timer: _,
             bluetooth_interrupts: _,
             shared_radio,
             modem_etm: _,

@@ -1,10 +1,6 @@
 # Reviewed scalar and access facts; symbol offsets are bytes from entry.
 
 [[sources]]
-id = "BLOB_BX16_LIBBTDM_LP_IMAGE_LANES_20261027"
-description = "esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, esp32s31/libbtdm_common.a, SHA-256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0. libbtdm_common[9.o]::r_sym_bt_atiitVoBKMplOJVvjTHP+0x10 stores a four-byte zero to0x2010d024 and +0x20/+0x52 to0x2010d02c. r_sym_bt_86dRVPWrmTMQpChjYeWi+0x38 stores complete one to0x2010d024. r_sym_bt_xPWv1Z87N9d40AR9yCcT+0x32/+0x36 stores complete zero to0x2010d02c and one to0x2010d024. All write31:8 zero; no upper-lane meaning, reset or per-bit acknowledgement contract follows."
-
-[[sources]]
 id = "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"
 description = "esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Complete rom[]::phy_freq_reg_init@0x2f824c46 (size0x60)+0x52 stores0x19800249 to0x20100024; +0x5c stores0x25824e58 to0x20100028. The first image has positioned ones0x19800248 within31:3; the second writes7:2=0x16 and22:21=0. Complete phy_get_freq_mem_param@0x2f824b2a (size0x3e)+0x06/+0x16 consumes only masks0x7/0xff9ffe00. These literal images supply no extra field, reset or side-effect contract."
 

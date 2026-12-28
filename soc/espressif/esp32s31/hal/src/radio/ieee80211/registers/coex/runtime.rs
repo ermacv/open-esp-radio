@@ -28,7 +28,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// SOURCE: complete pinned
     /// `libpp.a[hal_coex.o]::hal_set_rx_beacon_pti`.
     pub fn set_rx_beacon_pti(&mut self, first: Pti, second: Pti) {
-        let runtime = &mut self.coex_runtime;
+        let runtime = &mut self.words;
         runtime.modify_rx_beacon_pti(|w| {
             w.set_pti(first.field());
         });
@@ -43,11 +43,11 @@ impl<P: Placement> WifiPowerWords<P> {
     /// replaces bits 15:0 at `0x2010_d854` with the window, then bits 7:0 at
     /// `0x2010_d8a0` with bits 15:8 of the time.
     pub fn set_rx_beacon_time(&mut self, window: RxBeaconSpan, time: RxBeaconSpan) {
-        self.rtc_timer_update.modify_rx_beacon_time_low(|w| {
+        self.words.modify_rx_beacon_time_low(|w| {
             w.set_value(window.0);
         });
         let [_, time_high] = time.0.to_le_bytes();
-        self.coex_runtime.modify_rx_beacon_time_high(|w| {
+        self.words.modify_rx_beacon_time_high(|w| {
             w.set_value(time_high);
         });
     }
@@ -57,7 +57,7 @@ impl<P: Placement> WifiPowerWords<P> {
     /// SOURCE: complete pinned
     /// `libpp.a[hal_coex.o]::hal_clear_rx_beacon_pti`.
     pub fn clear_rx_beacon_pti(&mut self) {
-        self.coex_runtime.modify_clear_request(|w| {
+        self.words.modify_clear_request(|w| {
             w.set_rx_beacon();
         });
     }

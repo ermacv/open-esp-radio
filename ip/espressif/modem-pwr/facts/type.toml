@@ -1,5 +1,6 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The registers of the modem's power block: no vendor header or SVD describes it,
+# and every word is known from the vendor's binaries and from a stand. This file is
+# the source of truth; what it cites is in sources.toml.
 
 [type]
 name = "MODEM_PWR"

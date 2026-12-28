@@ -40,7 +40,7 @@ impl<P: Placement> WifiPowerWords<P> {
     ///
     /// SOURCE: complete pinned `libpp.a[hal_tsf.o]::hal_timer_update_by_rtc`.
     pub(crate) fn start_timer_update_by_slow_clock(&mut self, period: SlowClockPeriod) {
-        let rtc = &mut self.rtc_timer_update;
+        let rtc = &mut self.words;
         rtc.modify_rtc_timer_update_control(|w| {
             w.set_lp_clock_sync_enable();
         });
@@ -95,7 +95,7 @@ mod tests {
             let mut registers = memory.owners();
             let period = SlowClockPeriod::of(Hertz::constant::<150_380>()).expect("a period");
             registers.power.start_timer_update_by_slow_clock(period);
-            let rtc = &registers.power.rtc_timer_update;
+            let rtc = &registers.power.words;
             assert!(rtc.read_rtc_timer_update_control().lp_clock_sync_enable());
             let word = rtc.read_slow_clock_calibration();
             assert_eq!(word.value(), period.0);

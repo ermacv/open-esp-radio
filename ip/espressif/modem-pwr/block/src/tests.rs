@@ -1,20 +1,22 @@
 //! Bus-image contracts of the silicon-qualified mixed mode word. The host
 //! memory models a bus write, not the silicon's subsequent latch transition.
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    modem_pwr::{BtdmRuntimeControl, word_0058_opaque as mode},
-};
+use std::vec;
+
+use crate::registers::{LowPowerTimer, word_0058_opaque as mode};
+
+/// The words up to the block's last.
+const WORDS: usize = 0x8d4 / 4;
 
 #[test]
 fn mode_trigger_preserves_every_other_bit_of_the_fresh_read() {
-    let mut memory = vec![0; instances::modem_pwr::SIZE / size_of::<u32>()];
+    let mut memory = vec![0; WORDS];
     let slot = mode::OFFSET / size_of::<u32>();
     // Include an asserted read-only CONTROL_2, as observed on silicon, and
     // opaque lanes. Start with the trigger lane clear; preserve all others.
     let inherited = (0xa5a5_5a5a | mode::CONTROL_2_MASK) & !mode::CONTROL_1_MASK;
     memory[slot] = inherited;
     {
-        let mut owner = BtdmRuntimeControl::host(&mut memory).expect("owned host aperture");
+        let mut owner = LowPowerTimer::host(&mut memory).expect("owned host aperture");
         assert!(owner.read_word_0058_opaque().control_2());
         owner.trigger_word_0058_opaque_control_1();
     }
@@ -23,13 +25,13 @@ fn mode_trigger_preserves_every_other_bit_of_the_fresh_read() {
 
 #[test]
 fn ordinary_mode_update_never_replays_a_read_trigger_lane() {
-    let mut memory = vec![0; instances::modem_pwr::SIZE / size_of::<u32>()];
+    let mut memory = vec![0; WORDS];
     let slot = mode::OFFSET / size_of::<u32>();
     // A plain-RW regression would replay this one while changing control0/4.
     let inherited = 0xa5a5_5a5a | mode::CONTROL_1_MASK;
     memory[slot] = inherited;
     {
-        let mut owner = BtdmRuntimeControl::host(&mut memory).expect("owned host aperture");
+        let mut owner = LowPowerTimer::host(&mut memory).expect("owned host aperture");
         owner.modify_word_0058_opaque(|w| {
             w.clear_control_0().set_control_4();
         });

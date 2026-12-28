@@ -346,19 +346,6 @@ fn the_esp32s31_policy_loads_over_the_root() {
     let model = model();
     let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
-    let owner = |transaction: &str| {
-        let id = policy
-            .owner(transaction)
-            .unwrap_or_else(|| panic!("{transaction} has an owner"));
-        let partition = &policy.partitions()[id.partition];
-        let part = policy.part(id).expect("the owner is a part");
-        (partition.name.as_str(), part.name.as_str())
-    };
-    // A status-to-clear snapshot belongs to the part holding its words.
-    assert_eq!(
-        owner("mac_power_interrupt"),
-        ("WifiInterruptPeripherals", "WifiMacPowerInterruptEvents")
-    );
     // The interrupt handler's side holds the event word.
     let Some(Claim::Whole(Holder::Part(irq))) = policy.claim("IEEE802154.EVENT_STATUS") else {
         panic!("a part holds the IEEE 802.15.4 event word");
@@ -635,8 +622,8 @@ fn bluetooth_and_ieee802154_share_the_bt_baseband_gate() {
 fn modem_power_and_coexistence_keep_pulse_resets_and_the_common_32k_mux() {
     let model = model();
     for (instance, role, field) in [
-        ("MODEM_PWR", "wifi-power", "RST_WIFIPWR"),
-        ("MODEM_PWR", "lp-timer", "RST_LP_TIMER"),
+        ("MODEM_PWR", "wifi", "RST_WIFIPWR"),
+        ("MODEM_PWR", "timer", "RST_LP_TIMER"),
         ("COEX", "block", "RST_COEX"),
         ("I2C_ANA_MST", "master", "RST_I2C_MST"),
     ] {
@@ -688,12 +675,11 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
     let rendered = oer_build_registers_model::chip_render::render(&model, &policy)
         .unwrap_or_else(|error| panic!("the thin PAC renders: {error}"));
     // Each part the policy gives an interrupt serves its source: the
-    // handlers', the software lines' and the modem low-power timer's.
+    // handlers' and the software lines'.
     for (part, source) in [
         ("Ieee802154MacIrq", 132),
         ("FromCpu0", 65),
         ("FromCpu3", 68),
-        ("BtdmRuntimeControl", 127),
     ] {
         let item = format!(
             "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for {part}<P> {{\nconst SOURCE: oer_portable_machine_mmio::SourceNumber = oer_portable_machine_mmio::SourceNumber::new({source});"
@@ -708,12 +694,7 @@ fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
         "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for BluetoothInterruptBank<P>"
     ));
     // The irreducible acknowledgements render; ordinary transactions do not.
-    for item in [
-        "pub fn acknowledge_mac_power_interrupt_raw(&self",
-        "pub fn frequency_parameter_0(&mut self)",
-    ] {
-        assert!(rendered.contains(item), "{item}");
-    }
+    assert!(rendered.contains("pub fn frequency_parameter_0(&mut self)"));
     assert!(!rendered.contains("fn configure_bluetooth_cte_six_buffer_limit"));
     // The hardware facts the types state: the analog-I2C host words written
     // from zero.
@@ -756,6 +737,29 @@ fn storage_the_dma_reaches_begins_past_an_origin_that_would_read_as_none() {
         .off_origin;
     assert!(asked);
     assert_eq!(required, asked);
+}
+
+/// The modem's power block divides its interrupt bank from the rest: its status and its raw word are
+/// acknowledged by the division that holds them, and each half's division has its own line.
+#[test]
+fn the_modem_power_s_facts_render_its_interrupt_bank() {
+    let unit =
+        oer_build_registers_shape::unit::Unit::load(&Host, &root().join("ip/espressif/modem-pwr"))
+            .expect("the unit loads");
+    let holder = |form: &str| unit.holder(form).map(|division| division.name.as_str());
+    assert_eq!(holder("mac_power_interrupt"), Some("InterruptEvents"));
+    assert_eq!(holder("mac_power_interrupt_raw"), Some("InterruptEvents"));
+    let line = |name: &str| {
+        unit.divisions()
+            .iter()
+            .find(|division| division.name == name)
+            .map(|division| division.interrupt.as_slice())
+    };
+    assert_eq!(line("InterruptEvents").expect("a division"), ["WIFI_PWR"]);
+    assert_eq!(line("LowPowerTimer").expect("a division"), ["LP_TIMER"]);
+    let rust = unit.render().expect("the unit renders");
+    let item = "pub fn acknowledge_mac_power_interrupt_raw(&self";
+    assert!(rust.contains(item), "{item}");
 }
 
 /// The Wi-Fi MAC's unit renders the accesses its code stands on: a completion

@@ -6,6 +6,7 @@
 //! owners are generic over where the parts live ([`MacPlacement`]): the chip
 //! by default, or a journal's memories in a test, which runs the same operations.
 
+use oer_ip_espressif_modem_pwr_block::registers::{LocalTime, WifiWords};
 use oer_ip_espressif_wifi_mac_block::{
     ClockedBy, Mac, Off, Open, Unreset, clocks,
     receive::{Limits, ReceiveWalker},
@@ -16,11 +17,6 @@ use oer_portable_time_values::CounterRate;
 use oer_portable_values_counter::{Hertz, Reading};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    modem_pwr::{
-        WifiMacAuxTsfControl, WifiMacCoexRuntime, WifiMacLocalTime, WifiMacRegdmaControl,
-        WifiMacRtcTimerUpdate, WifiMacStaTbttTarget, WifiMacTsfLoad, WifiMacTsfStatus,
-        WifiMacTsfTimer,
-    },
     ownership::{
         MacLocalTimePeripherals, WifiInterruptPeripherals, WifiMacPeripherals, WifiRxDmaPeripherals,
     },
@@ -85,93 +81,75 @@ impl ClockedBy<clocks::Bus, WifiPowered<'_, <Chip as MacPlacement>::Radio>>
 {
 }
 
-macro_rules! power_words {
-    ($($(#[$held:meta])* $power:ident = $power_part:ident: $power_block:ident,)*) => {
-        /// Wi-Fi's words of `MODEM_PWR` but its interrupt bank's. The MAC's three timers lie in
-        /// them, outside the reset of the MAC's block: they are stopped as the MAC halts, and as the
-        /// words of a MAC that may run them are let go.
-        #[must_use = "dropping a radio partition permanently loses its register authority"]
-        pub struct WifiPowerWords<P: Placement> {
-            $($(#[$held])* pub(crate) $power: $power_block<P>,)*
-            /// Whether they may run.
-            timers: Timers,
-        }
-
-        impl RadioAccess<Chip, Off<At<instances::WifiMac>>> {
-            /// Assemble the Wi-Fi register set from the partitions of the PAC root. This performs no
-            /// MMIO.
-            pub(crate) fn new(
-                WifiMacPeripherals {
-                    wifi_mac_words,
-                    wifi_mac_interrupt_events,
-                    wifi_mac_second_interrupt_events,
-                    $($power_part,)*
-                    wifi_phy_rate_oracle_wifi_bb,
-                    wifi_phy_rate_oracle_wifi_bb_brx,
-                }: WifiMacPeripherals,
-                interrupts: WifiInterruptPeripherals,
-                local_time: MacLocalTimePeripherals,
-            ) -> Self {
-                Self {
-                    mac: Off::of(Mac::of(
-                        wifi_mac_words,
-                        wifi_mac_interrupt_events,
-                        wifi_mac_second_interrupt_events,
-                    )),
-                    power: WifiPowerWords { $($power: $power_part,)* timers: Timers::Stopped },
-                    baseband: wifi_phy_rate_oracle_wifi_bb,
-                    baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
-                    power_interrupts: power_interrupt_bank(interrupts),
-                    local_time: MacLocalTime::new(local_time),
-                }
-            }
-        }
-
-        #[cfg(any(test, feature = "test-support"))]
-        impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
-            RadioAccess<crate::radio::phy::registers::journal::JournalPlacement<'a, A, J>>
-        {
-            /// Every part over its instance's memory of `log`.
-            fn hooked(
-                log: &'a oer_portable_machine_model::JournalLog<A, J>,
-                memories: crate::radio::phy::registers::journal::RadioMemories,
-            ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-                use oer_portable_machine_mmio::Block;
-                Ok(Self {
-                    mac: Open::of_modelled(Mac::hooked(log, memories.wifi_mac)?),
-                    power: WifiPowerWords {
-                        $($power: $power_block::new(Block::hooked(log, memories.modem_pwr)?),)*
-                        timers: Timers::Stopped,
-                    },
-                    baseband: WifiPhyRateOracleWifiBb::new(Block::hooked(log, memories.wifi_bb)?),
-                    baseband_rx: WifiPhyRateOracleWifiBbBrx::new(
-                        Block::hooked(log, memories.wifi_bb_brx)?,
-                    ),
-                    power_interrupts: MacPowerInterruptRegisters::new(
-                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEnable::new(
-                            Block::hooked(log, memories.modem_pwr)?,
-                        ),
-                        oer_soc_espressif_esp32s31_pac::modem_pwr::WifiMacPowerInterruptEvents::new(
-                            Block::hooked(log, memories.modem_pwr)?,
-                        ),
-                    ),
-                    local_time: MacLocalTime::hooked(log, memories.modem_pwr)?,
-                })
-            }
-        }
-    };
+/// Wi-Fi's words of `MODEM_PWR` but its interrupt bank's. The MAC's three timers lie in
+/// them, outside the reset of the MAC's block: they are stopped as the MAC halts, and as the
+/// words of a MAC that may run them are let go.
+#[must_use = "dropping a radio partition permanently loses its register authority"]
+pub struct WifiPowerWords<P: Placement> {
+    pub(crate) words: WifiWords<P>,
+    /// Whether they may run.
+    timers: Timers,
 }
 
-power_words! {
-        aux_tsf_control = wifi_mac_aux_tsf_control: WifiMacAuxTsfControl,
-        coex_runtime = wifi_mac_coex_runtime: WifiMacCoexRuntime,
-        regdma_control = wifi_mac_regdma_control: WifiMacRegdmaControl,
-        rtc_timer_update = wifi_mac_rtc_timer_update: WifiMacRtcTimerUpdate,
-        sta_tbtt_target = wifi_mac_sta_tbtt_target: WifiMacStaTbttTarget,
-        tsf_load = wifi_mac_tsf_load: WifiMacTsfLoad,
-        tsf_status = wifi_mac_tsf_status: WifiMacTsfStatus,
-        #[expect(dead_code, reason = "no operation reaches its words; they lie with the MAC's others")]
-        tsf_timer = wifi_mac_tsf_timer: WifiMacTsfTimer,
+impl RadioAccess<Chip, Off<At<instances::WifiMac>>> {
+    /// Assemble the Wi-Fi register set from the partitions of the PAC root. This performs no
+    /// MMIO.
+    pub(crate) fn new(
+        WifiMacPeripherals {
+            wifi_mac_words,
+            wifi_mac_interrupt_events,
+            wifi_mac_second_interrupt_events,
+            wifi_power_words,
+            wifi_phy_rate_oracle_wifi_bb,
+            wifi_phy_rate_oracle_wifi_bb_brx,
+        }: WifiMacPeripherals,
+        interrupts: WifiInterruptPeripherals,
+        local_time: MacLocalTimePeripherals,
+    ) -> Self {
+        Self {
+            mac: Off::of(Mac::of(
+                wifi_mac_words,
+                wifi_mac_interrupt_events,
+                wifi_mac_second_interrupt_events,
+            )),
+            power: WifiPowerWords {
+                words: wifi_power_words,
+                timers: Timers::Stopped,
+            },
+            baseband: wifi_phy_rate_oracle_wifi_bb,
+            baseband_rx: wifi_phy_rate_oracle_wifi_bb_brx,
+            power_interrupts: power_interrupt_bank(interrupts),
+            local_time: MacLocalTime::new(local_time),
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a, A: oer_portable_machine_model::Answers, J: Copy>
+    RadioAccess<crate::radio::phy::registers::journal::JournalPlacement<'a, A, J>>
+{
+    /// Every part over its instance's memory of `log`.
+    fn hooked(
+        log: &'a oer_portable_machine_model::JournalLog<A, J>,
+        memories: crate::radio::phy::registers::journal::RadioMemories,
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        use oer_ip_espressif_modem_pwr_block::registers::{InterruptEnable, InterruptEvents};
+        use oer_portable_machine_mmio::Block;
+        Ok(Self {
+            mac: Open::of_modelled(Mac::hooked(log, memories.wifi_mac)?),
+            power: WifiPowerWords {
+                words: WifiWords::new(Block::hooked(log, memories.modem_pwr)?),
+                timers: Timers::Stopped,
+            },
+            baseband: WifiPhyRateOracleWifiBb::new(Block::hooked(log, memories.wifi_bb)?),
+            baseband_rx: WifiPhyRateOracleWifiBbBrx::new(Block::hooked(log, memories.wifi_bb_brx)?),
+            power_interrupts: MacPowerInterruptRegisters::new(
+                InterruptEnable::new(Block::hooked(log, memories.modem_pwr)?),
+                InterruptEvents::new(Block::hooked(log, memories.modem_pwr)?),
+            ),
+            local_time: MacLocalTime::hooked(log, memories.modem_pwr)?,
+        })
+    }
 }
 
 /// The Wi-Fi MAC's free-running counter, which wraps at 32 bits, some 71 minutes: what
@@ -184,15 +162,13 @@ pub const MAC_TIME_RATE: CounterRate<MacTime> = CounterRate::new(Hertz::constant
 
 /// The read of the free-running Wi-Fi MAC local-time counter: its owner's, which an open MAC asks for
 /// it ([`RadioAccess::mac_local_time`]). Behind a closed clock the word is no time.
-pub(crate) struct MacLocalTime<P: Placement = At<instances::ModemPwr>>(WifiMacLocalTime<P>);
+pub(crate) struct MacLocalTime<P: Placement = At<instances::ModemPwr>>(LocalTime<P>);
 
 impl MacLocalTime {
     /// Take the counter's read from its partition. This performs no MMIO.
     pub(crate) fn new(partition: MacLocalTimePeripherals) -> Self {
-        let MacLocalTimePeripherals {
-            wifi_mac_local_time,
-        } = partition;
-        Self(wifi_mac_local_time)
+        let MacLocalTimePeripherals { mac_local_time } = partition;
+        Self(mac_local_time)
     }
 }
 
@@ -206,7 +182,7 @@ impl<'a, H: oer_portable_machine_mmio::hook::Hook>
         memory: H::Memory,
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         oer_portable_machine_mmio::Block::hooked(hook, memory)
-            .map(|block| Self(WifiMacLocalTime::new(block)))
+            .map(|block| Self(LocalTime::new(block)))
     }
 }
 
@@ -359,13 +335,10 @@ pub(crate) type MacResetLine<'l, P> =
 /// The Wi-Fi power interrupt's bank, as the root hands it out.
 const fn power_interrupt_bank(partition: WifiInterruptPeripherals) -> MacPowerInterruptRegisters {
     let WifiInterruptPeripherals {
-        wifi_mac_power_interrupt_enable,
-        wifi_mac_power_interrupt_events,
+        wifi_power_interrupt_enable,
+        wifi_power_interrupt_events,
     } = partition;
-    MacPowerInterruptRegisters::new(
-        wifi_mac_power_interrupt_enable,
-        wifi_mac_power_interrupt_events,
-    )
+    MacPowerInterruptRegisters::new(wifi_power_interrupt_enable, wifi_power_interrupt_events)
 }
 
 /// The words of the MAC's first interrupt bank that its handler has, of this chip.
