@@ -10,7 +10,7 @@
 
 use oer_portable_time_values::Duration;
 
-use super::temperature::{Temperature, TemperatureShift};
+use super::{Temperature, TemperatureShift};
 
 /// What a branch of the pass does.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

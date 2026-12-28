@@ -16,6 +16,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 use super::*;
+use crate::tracking::Temperature;
 use crate::{
     analog::i2c::analog_i2c,
     fault::PhyFault,
@@ -27,27 +28,27 @@ use crate::{
 #[test]
 fn temperature_partition_matches_all_reviewed_boundaries() {
     assert_eq!(
-        PhyWifiI2cTrackingBand::for_temperature(-20),
+        PhyWifiI2cTrackingBand::for_temperature(Temperature::from_celsius(-20)),
         PhyWifiI2cTrackingBand::Cold
     );
     assert_eq!(
-        PhyWifiI2cTrackingBand::for_temperature(-19),
+        PhyWifiI2cTrackingBand::for_temperature(Temperature::from_celsius(-19)),
         PhyWifiI2cTrackingBand::Nominal
     );
     assert_eq!(
-        PhyWifiI2cTrackingBand::for_temperature(54),
+        PhyWifiI2cTrackingBand::for_temperature(Temperature::from_celsius(54)),
         PhyWifiI2cTrackingBand::Nominal
     );
     assert_eq!(
-        PhyWifiI2cTrackingBand::for_temperature(55),
+        PhyWifiI2cTrackingBand::for_temperature(Temperature::from_celsius(55)),
         PhyWifiI2cTrackingBand::Elevated
     );
     assert_eq!(
-        PhyWifiI2cTrackingBand::for_temperature(94),
+        PhyWifiI2cTrackingBand::for_temperature(Temperature::from_celsius(94)),
         PhyWifiI2cTrackingBand::Elevated
     );
     assert_eq!(
-        PhyWifiI2cTrackingBand::for_temperature(95),
+        PhyWifiI2cTrackingBand::for_temperature(Temperature::from_celsius(95)),
         PhyWifiI2cTrackingBand::Hot
     );
 }
@@ -73,9 +74,9 @@ fn moved(before: i16, temperature: i16) -> PhyState {
 
 fn measured(state: &mut PhyState, temperature: i16) {
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
-        temperature,
+        temperature: Temperature::from_celsius(temperature),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        next_dac: 4,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
     });
 }
 

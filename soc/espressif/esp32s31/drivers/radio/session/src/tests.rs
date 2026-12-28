@@ -1213,7 +1213,7 @@ fn a_branch_runs_from_its_threshold_on() {
                 .expect("the sensor answers");
             made = Some(open.state().tracking_inputs(&measured, rig.time.now()));
         });
-        let shift = TemperatureShift::from_sensor_units;
+        let shift = TemperatureShift::from_degrees;
         TrackingInputs {
             rfpll: shift(rfpll),
             tx_power: shift(tx_power),

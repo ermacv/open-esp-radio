@@ -451,7 +451,7 @@ fn a_failed_wake_leaves_the_phy_up_and_offers_nothing() {
 fn a_failed_pass_leaves_the_phy_up_and_offers_nothing() {
     fails_and_stays_up(|phy, sensor| {
         let measured = crate::tracking::decision::Measured::new(
-            crate::tracking::temperature::Temperature::from_sensor_units(60),
+            crate::tracking::Temperature::from_celsius(60),
         );
         open(phy)
             .track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY))

@@ -21,7 +21,9 @@ use oer_soc_espressif_esp32s31_pac::analog_i2c;
 
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
-pub use oer_ip_espressif_tsens_block::{Code, Range, Reader, Sensor, Supply};
+pub use oer_ip_espressif_tsens_block::{
+    Code, Range, Reader, Sensor, Supply, Temperature, TemperatureShift,
+};
 pub use oer_soc_espressif_esp32s31_ip_pmu_block::SAR_I2C_RESET_SETTLE;
 
 #[cfg(test)]

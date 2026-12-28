@@ -278,8 +278,8 @@ the tree forgets a guard, and the rule says none does.
 ## Conditions and cadence
 
 The tracking pass reports what it committed (`PhyParamTrackingOutcome`).
-Runtime sensor acquisitions have monotonic start/end provenance; undated
-replacements invalidate that provenance. A due pass is not an instruction to
+The state keeps the last reading of the sensor without its moment: a pass is decided on a
+reading made for it (`Measured`, used once). A due pass is not an instruction to
 perform all heavy calibration: each child decides from its own references.
 No hourly/daily calibration schedule or qualified maximum thermal deferral
 is implemented.

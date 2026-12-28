@@ -12,7 +12,7 @@
 
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::{Code, Range},
+    peripherals::temperature_sensor::{Code, Range, Temperature},
     system::owner::SensorAccess,
 };
 
@@ -25,16 +25,17 @@ use crate::{
 
 /// `phy_tsens_dac_cal`'s selection: `found` while it holds `temperature`, else the range the
 /// temperature names.
-const fn selected(found: Range, temperature: i16) -> Range {
+const fn selected(found: Range, temperature: Temperature) -> Range {
+    let celsius = temperature.celsius();
     if found.holds(temperature) {
         found
-    } else if temperature > 99 {
+    } else if celsius > 99 {
         Range::To125
-    } else if temperature > 79 {
+    } else if celsius > 79 {
         Range::To100
-    } else if temperature >= -9 {
+    } else if celsius >= -9 {
         Range::To80
-    } else if temperature < -29 {
+    } else if celsius < -29 {
         Range::To20
     } else {
         Range::To50
@@ -89,7 +90,7 @@ pub(crate) fn temperature<K: SettleCounter + WaitTally + ?Sized>(
     Ok(PhyTemperatureOutcome {
         temperature,
         sensor_range: current,
-        next_dac: next.dac(),
+        next_range: next,
     })
 }
 
@@ -124,9 +125,10 @@ mod tests {
             (Range::To125, -29, Range::To50),
             (Range::To125, -30, Range::To20),
         ] {
-            assert!(!from.holds(temperature), "{from:?} {temperature}");
+            let read = Temperature::from_celsius(temperature);
+            assert!(!from.holds(read), "{from:?} {temperature}");
             assert_eq!(
-                super::selected(from, temperature),
+                super::selected(from, read),
                 wanted,
                 "{from:?} {temperature}"
             );

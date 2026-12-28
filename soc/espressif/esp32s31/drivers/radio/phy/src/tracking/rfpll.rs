@@ -12,7 +12,7 @@
 /// it runs is the policy's ([`crate::tracking::decision::TrackingDecision`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Request {
-    pub current_temperature: i16,
-    pub reference_temperature: i16,
+    pub current_temperature: crate::tracking::Temperature,
+    pub reference_temperature: crate::tracking::Temperature,
     pub current: crate::analog::rfpll::TableFrequency,
 }

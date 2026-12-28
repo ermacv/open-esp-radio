@@ -52,6 +52,7 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{link::Link, server::Ended};
 use oer_soc_espressif_esp32s31_hal::{
     layouts::DmaWindow,
+    peripherals::temperature_sensor::Range,
     peripherals::usb_serial_jtag::ConsoleInterrupt,
     peripherals::{
         system_timer::SystimerAlarm1,
@@ -1748,7 +1749,7 @@ impl oer_hil_agent::serve::Answer for Given<'_> {
                 rf: read.rf,
                 start_micros: turn.start_micros,
                 channel_micros: turn.channel_micros,
-                temperature_dac: read.temperature_dac,
+                temperature_dac: read.first_range.map(Range::dac),
                 record: read.record,
             }),
             Self::Stopped(answer) => frame.write(*answer),

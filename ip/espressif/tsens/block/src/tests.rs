@@ -20,10 +20,16 @@ fn each_range_is_the_vendor_s_row_and_holds_its_ends() {
         );
         assert_eq!(Range::of_dac(dac), Some(range));
         for inside in [low, low + 1, high - 1, high] {
-            assert!(range.holds(inside), "{range:?} {inside}");
+            assert!(
+                range.holds(Temperature::from_celsius(inside)),
+                "{range:?} {inside}"
+            );
         }
         for outside in [low - 1, high + 1] {
-            assert!(!range.holds(outside), "{range:?} {outside}");
+            assert!(
+                !range.holds(Temperature::from_celsius(outside)),
+                "{range:?} {outside}"
+            );
         }
     }
 }
@@ -64,4 +70,19 @@ fn each_step_of_the_readout_path_sets_its_own_bit() {
     assert_eq!(seen(&sensor), (true, true, false));
     sensor.enable_conversion();
     assert_eq!(seen(&sensor), (true, true, true));
+}
+
+#[test]
+fn a_shift_is_the_distance_either_way() {
+    let shift =
+        |from, to| Temperature::from_celsius(from).shift_from(Temperature::from_celsius(to));
+    for (from, to, degrees) in [
+        (40, -30, 70),
+        (-30, 40, 70),
+        (40, 40, 0),
+        // Past what a signed word of sixteen bits holds.
+        (i16::MIN, i16::MAX, u16::MAX),
+    ] {
+        assert_eq!(shift(from, to), TemperatureShift::from_degrees(degrees));
+    }
 }

@@ -33,6 +33,7 @@ use crate::{
     journal_runs::{RunCounter, poll},
     record::{PhyRecord, Transaction, WaitSite},
 };
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Range, Temperature};
 
 const SITE: WaitSite = WaitSite::ChannelTemperature;
 
@@ -196,15 +197,11 @@ fn same_order(make: impl Fn() -> Devices, steps: &[Step]) {
 }
 
 /// The outcome of a read that found the DAC its range names.
-const fn outcome(
-    temperature: i16,
-    sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
-    next_dac: u8,
-) -> PhyTemperatureOutcome {
+const fn outcome(celsius: i16, sensor_range: Range, next_range: Range) -> PhyTemperatureOutcome {
     PhyTemperatureOutcome {
-        temperature,
+        temperature: Temperature::from_celsius(celsius),
         sensor_range,
-        next_dac,
+        next_range,
     }
 }
 
@@ -214,35 +211,15 @@ const fn outcome(
 /// offset changed by one changes the outcome.
 #[test]
 fn a_read_in_each_range_applies_that_range_s_offset() {
-    for (dac, temperature, index) in [
-        (
-            5,
-            79,
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
-        ),
-        (
-            7,
-            51,
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To100,
-        ),
-        (
-            15,
-            23,
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        ),
-        (
-            11,
-            -4,
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        ),
-        (
-            10,
-            -32,
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To20,
-        ),
+    for (dac, temperature, range) in [
+        (5, 79, Range::To125),
+        (7, 51, Range::To100),
+        (15, 23, Range::To80),
+        (11, -4, Range::To50),
+        (10, -32, Range::To20),
     ] {
         let run = read(idle(dac, 100));
-        assert_eq!(run.result, Ok(outcome(temperature, index, dac)), "{dac}");
+        assert_eq!(run.result, Ok(outcome(temperature, range, range)), "{dac}");
         assert_eq!(run.dac_written(), None, "{dac}");
         assert_eq!(run.record, PhyRecord::CLEAN);
         same_order(|| idle(dac, 100), &[Step::ReadDac, Step::ReadCode]);
@@ -253,59 +230,14 @@ fn a_read_in_each_range_applies_that_range_s_offset() {
 fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_one() {
     for (dac, code, expected, after) in [
         // In its range: the DAC's read alone.
-        (
-            15,
-            100,
-            outcome(
-                23,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-                15,
-            ),
-            None,
-        ),
-        (
-            7,
-            200,
-            outcome(
-                95,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To100,
-                7,
-            ),
-            None,
-        ),
+        (15, 100, outcome(23, Range::To80, Range::To80), None),
+        (7, 200, outcome(95, Range::To100, Range::To100), None),
         // Out of its range above and below.
-        (
-            15,
-            255,
-            outcome(
-                91,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-                7,
-            ),
-            Some(7),
-        ),
-        (
-            15,
-            0,
-            outcome(
-                -20,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-                11,
-            ),
-            Some(11),
-        ),
+        (15, 255, outcome(91, Range::To80, Range::To100), Some(7)),
+        (15, 0, outcome(-20, Range::To80, Range::To50), Some(11)),
         // Out of the first range above its top: the same DAC written again,
         // as the vendor's does.
-        (
-            5,
-            255,
-            outcome(
-                147,
-                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To125,
-                5,
-            ),
-            Some(5),
-        ),
+        (5, 255, outcome(147, Range::To125, Range::To125), Some(5)),
     ] {
         let run = read(idle(dac, code));
         assert_eq!(run.result, Ok(expected), "{dac} {code}");
@@ -326,7 +258,10 @@ fn a_table_dac_selects_its_range_and_a_temperature_outside_it_writes_the_named_o
 #[test]
 fn a_dac_outside_the_table_is_the_hardware_s_fault_and_nothing_is_sampled_or_written() {
     // Zero is what the byte reads while the analog side has no power.
-    for dac in [0, 1, 4, 6, 9, 12, 14] {
+    // The field has four bits, and five of its sixteen codes name a range.
+    let mut outside = 0;
+    for dac in (0..16).filter(|&dac| Range::of_dac(dac).is_none()) {
+        outside += 1;
         let run = read(idle(dac, 100));
         assert_eq!(run.result, Err(PhyFault), "{dac}");
         assert_eq!(run.analog().commands(), 1);
@@ -337,6 +272,7 @@ fn a_dac_outside_the_table_is_the_hardware_s_fault_and_nothing_is_sampled_or_wri
         );
         same_order(|| idle(dac, 100), &[Step::ReadDac]);
     }
+    assert_eq!(outside, 11);
 }
 
 #[test]

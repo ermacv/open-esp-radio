@@ -25,12 +25,13 @@ pub enum PhyWifiI2cTrackingBand {
 
 impl PhyWifiI2cTrackingBand {
     /// Exact signed-temperature partition recovered from the complete body.
-    pub const fn for_temperature(temperature: i16) -> Self {
-        if temperature < -19 {
+    pub const fn for_temperature(temperature: crate::tracking::Temperature) -> Self {
+        let celsius = temperature.celsius();
+        if celsius < -19 {
             Self::Cold
-        } else if temperature <= 54 {
+        } else if celsius <= 54 {
             Self::Nominal
-        } else if temperature <= 94 {
+        } else if celsius <= 94 {
             Self::Elevated
         } else {
             Self::Hot

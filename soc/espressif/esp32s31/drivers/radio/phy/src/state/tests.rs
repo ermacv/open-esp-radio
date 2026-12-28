@@ -1,96 +1,105 @@
 use super::*;
 use crate::PhyTemperatureOutcome;
+use crate::tracking::Temperature;
 
 #[test]
 fn rfpll_tracking_reference_is_initialized_and_committed_only_on_update() {
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 20,
+        temperature: Temperature::from_celsius(20),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        next_dac: 4,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
     });
     assert_eq!(
         state.rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL),
         crate::tracking::rfpll::Request {
-            current_temperature: 20,
-            reference_temperature: 20,
+            current_temperature: Temperature::from_celsius(20),
+            reference_temperature: Temperature::from_celsius(20),
             current: crate::analog::rfpll::table_frequency!(11),
         }
     );
 
     state.apply_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 25,
+        temperature: Temperature::from_celsius(25),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        next_dac: 4,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
     });
     assert_eq!(
         state
             .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL)
             .reference_temperature,
-        20
+        Temperature::from_celsius(20)
     );
-    state.commit_rfpll_tracking(25);
+    state.commit_rfpll_tracking(Temperature::from_celsius(25));
     assert_eq!(
         state
             .rfpll_tracking_request(crate::channel::REGISTRATION_CHANNEL)
             .reference_temperature,
-        25
+        Temperature::from_celsius(25)
     );
 }
 
 #[test]
 fn calibration_tracking_references_are_semantic_and_commit_per_branch() {
-    use crate::tracking::temperature::Temperature;
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 20,
+        temperature: Temperature::from_celsius(20),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        next_dac: 15,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
     });
     // A cold registration commits the common reference with its RX-gain
     // tables, not at its temperature step.
-    assert_eq!(state.calibration_references(), (20, 0, 20));
+    assert_eq!(
+        state.calibration_references(),
+        [20, 0, 20].map(Temperature::from_celsius)
+    );
     state.commit_rx_gain_tables();
-    assert_eq!(state.calibration_references(), (20, 20, 20));
+    assert_eq!(
+        state.calibration_references(),
+        [20, 20, 20].map(Temperature::from_celsius)
+    );
 
     // Each branch commits its own reference at the temperature that
     // decided it, whatever the state's temperature is after it; the
     // other's stays.
     state.apply_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 55,
+        temperature: Temperature::from_celsius(55),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        next_dac: 15,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
     });
-    state.commit_common_reference(Temperature::from_sensor_units(50));
-    assert_eq!(state.calibration_references(), (55, 50, 20));
-    state.commit_transmit_reference(Temperature::from_sensor_units(60));
-    assert_eq!(state.calibration_references(), (55, 50, 60));
+    state.commit_common_reference(Temperature::from_celsius(50));
+    assert_eq!(
+        state.calibration_references(),
+        [55, 50, 20].map(Temperature::from_celsius)
+    );
+    state.commit_transmit_reference(Temperature::from_celsius(60));
+    assert_eq!(
+        state.calibration_references(),
+        [55, 50, 60].map(Temperature::from_celsius)
+    );
 }
 
 #[test]
 fn the_inputs_are_each_branch_s_shift_from_the_measurement_and_the_time_since() {
-    use crate::tracking::{
-        decision::Measured,
-        temperature::{Temperature, TemperatureShift},
-    };
+    use crate::tracking::{TemperatureShift, decision::Measured};
     use oer_portable_time_values::{Duration, Instant};
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 20,
+        temperature: Temperature::from_celsius(20),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        next_dac: 15,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
     });
     state.commit_rx_gain_tables();
-    state.commit_rfpll_tracking(10);
-    let measured = Measured::new(Temperature::from_sensor_units(95));
+    state.commit_rfpll_tracking(Temperature::from_celsius(10));
+    let measured = Measured::new(Temperature::from_celsius(95));
     let never = state.tracking_inputs(&measured, Instant::from_micros(7));
-    assert_eq!(never.temperature, Temperature::from_sensor_units(95));
-    assert_eq!(never.rfpll, TemperatureShift::from_sensor_units(85));
-    assert_eq!(never.common, TemperatureShift::from_sensor_units(75));
-    assert_eq!(never.transmit, TemperatureShift::from_sensor_units(75));
+    assert_eq!(never.temperature, Temperature::from_celsius(95));
+    assert_eq!(never.rfpll, TemperatureShift::from_degrees(85));
+    assert_eq!(never.common, TemperatureShift::from_degrees(75));
+    assert_eq!(never.transmit, TemperatureShift::from_degrees(75));
     // The TX power's from the bounded 80, from its last tracking's 20 (the
     // registration's).
-    assert_eq!(never.tx_power, TemperatureShift::from_sensor_units(60));
+    assert_eq!(never.tx_power, TemperatureShift::from_degrees(60));
     assert_eq!(never.since, None, "no pass yet");
     state.mark_tracked(Instant::from_micros(1_000));
     let after = state.tracking_inputs(&measured, Instant::from_micros(4_000));
@@ -102,16 +111,16 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
     let mut state = PhyState::new(PhyConfig::production());
     let immutable_config = state.config;
     state.apply_temperature_outcome(PhyTemperatureOutcome {
-        temperature: 25,
+        temperature: Temperature::from_celsius(25),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        next_dac: 4,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
     });
     assert_eq!(
         state.tx_power_tracking_parameters(),
         PhyTxPowerTrackingParameters {
-            current_temperature: 25,
-            reference_temperature: 0,
-            previous_tracking_temperature: 0,
+            current_temperature: Temperature::from_celsius(25),
+            reference_temperature: Temperature::from_celsius(0),
+            previous_tracking_temperature: Temperature::from_celsius(0),
             previous_tracking_gain_base: 0,
             wifi_gain_base: 0,
         }
@@ -123,9 +132,9 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
     assert_eq!(
         state.tx_power_tracking_parameters(),
         PhyTxPowerTrackingParameters {
-            current_temperature: 25,
-            reference_temperature: 0,
-            previous_tracking_temperature: 25,
+            current_temperature: Temperature::from_celsius(25),
+            reference_temperature: Temperature::from_celsius(0),
+            previous_tracking_temperature: Temperature::from_celsius(25),
             previous_tracking_gain_base: 5,
             wifi_gain_base: 5,
         }
@@ -172,24 +181,30 @@ fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
 #[test]
 fn generated_rx_gain_tables_commit_the_latest_temperature_as_common_reference() {
     let mut state = PhyState::default();
-    state.common.temperature = 27;
-    state.common.references.common = 20;
+    state.common.temperature = Temperature::from_celsius(27);
+    state.common.references.common = Temperature::from_celsius(20);
     state.commit_rx_gain_tables();
-    assert_eq!(state.common.references.common, 27);
+    assert_eq!(
+        state.common.references.common,
+        Temperature::from_celsius(27)
+    );
 }
 
 #[test]
 fn registration_restarts_power_tracking_from_the_power_reference() {
-    let temperature = |temperature| PhyTemperatureOutcome {
-        temperature,
+    let temperature = |celsius| PhyTemperatureOutcome {
+        temperature: Temperature::from_celsius(celsius),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        next_dac: 15,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
     };
     let mut state = PhyState::new(PhyConfig::production());
     state.apply_register_temperature_outcome(temperature(23));
     let power = state.tx_power_tracking_parameters();
-    assert_eq!(power.reference_temperature, 23);
-    assert_eq!(power.previous_tracking_temperature, 23);
+    assert_eq!(power.reference_temperature, Temperature::from_celsius(23));
+    assert_eq!(
+        power.previous_tracking_temperature,
+        Temperature::from_celsius(23)
+    );
 }
 
 /// The RX-IQ root's gain search writes the loopback TX-IQ word (the
@@ -202,10 +217,11 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
         coefficient: [0x0123, 0x0a35],
         external_dcode: [0, 0],
         temperature: crate::PhyTemperatureOutcome {
-            temperature: 25,
+            temperature: Temperature::from_celsius(25),
             sensor_range:
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-            next_dac: 15,
+            next_range:
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         },
     };
     state.apply_tx_chain_temperature();
@@ -216,7 +232,7 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .common
             .temperature,
-        25
+        Temperature::from_celsius(25)
     );
     // The calibration's temperature is the outcome's.
     assert_eq!(
@@ -224,7 +240,7 @@ fn the_rx_iq_root_carries_tx_iq_s_loopback_coefficient() {
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .wifi
             .calibration_temperature,
-        25
+        Temperature::from_celsius(25)
     );
 }
 
@@ -272,16 +288,16 @@ fn the_saturation_verdict_is_the_last_check_s() {
 fn calibration_outputs_have_named_cache_fields() {
     let mut state = PhyState::default();
     state.apply_temperature_outcome(PhyTemperatureOutcome {
-        temperature: -37,
+        temperature: Temperature::from_celsius(-37),
         sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
-        next_dac: 11,
+        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50,
     });
     state.apply_dcode_outcome(PhyDcodeOutcome {
         codes: [1, 2, 3, 4, 5, 6, 7, 8],
     });
 
     let snapshot = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
-    assert_eq!(snapshot.common.temperature, -37);
+    assert_eq!(snapshot.common.temperature, Temperature::from_celsius(-37));
     assert_eq!(
         snapshot.common.sensor_range,
         oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50

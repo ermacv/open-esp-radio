@@ -8,21 +8,6 @@
 //! incomplete hardware execution ends the pass with its error, and the
 //! PHY's core, dropped with it, takes the PHY down.
 
-/// Non-I/O arithmetic of `phy_temp_to_power_new` in the current PHY archive.
-///
-/// The function first truncates the temperature subtraction to a signed 16-bit
-/// delta. Wi-Fi's positive deltas use divisor eight, its zero and negative
-/// deltas divisor three. The quotient becomes the gain-base byte and is
-/// finally truncated and sign-extended from eight bits.
-pub const fn temperature_to_tracking_power(
-    current_temperature: i16,
-    reference_temperature: i16,
-) -> i8 {
-    let delta = current_temperature.wrapping_sub(reference_temperature);
-    let power = if delta > 0 { delta / 8 } else { delta / 3 };
-    crate::calibration::math::low_i8(power as i32)
-}
-
 /// Whether a calibration branch ran and committed its references.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Commit {
@@ -65,6 +50,3 @@ pub struct PhyParamTrackingOutcome {
     pub tx_power: TxPowerProgress,
     pub calibration: CalibrationProgress,
 }
-
-#[cfg(test)]
-mod tests;

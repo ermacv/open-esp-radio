@@ -567,7 +567,7 @@ fn the_program_writes_the_temperature_it_read() {
         )
     });
     assert_eq!(answer, Ok(()));
-    let read = state.temperature_observation().value;
+    let read = state.temperature();
 
     let mut log = JournalLog::new(models(
         HostScript::Idle(HostIdle::AtFirstRead),
@@ -575,10 +575,11 @@ fn the_program_writes_the_temperature_it_read() {
     ));
     let (answer, state) = over(&mut log, async |timer, hardware, state| {
         state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
-            temperature: read.wrapping_add(7),
+            temperature: crate::tracking::Temperature::from_celsius(read.celsius().wrapping_add(7)),
             sensor_range:
                 oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-            next_dac: 15,
+            next_range:
+                oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
         });
         channel::<_, _, _>(
             timer,
@@ -590,7 +591,7 @@ fn the_program_writes_the_temperature_it_read() {
         )
     });
     assert!(answer.is_err());
-    assert_eq!(state.temperature_observation().value, read);
+    assert_eq!(state.temperature(), read);
 }
 
 /// Each fault's site in the record is the channel's own: the temperature's,
