@@ -217,7 +217,7 @@ fn results(
     state: &PhyState,
 ) -> (
     [crate::tracking::Temperature; 3],
-    Option<crate::analog::dcode::ChannelDcodes>,
+    crate::analog::dcode::Dcodes,
     [crate::TransmitDcPoints; 3],
     crate::rx::gain_calibration::PhyRxGainTables,
 ) {

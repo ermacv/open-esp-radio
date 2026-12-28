@@ -201,7 +201,7 @@ where
     })?;
     let codes =
         crate::analog::dcode::dcode::<K>(counter, registers, record, WaitSite::BasebandDcode)?;
-    *dcode = Some(codes);
+    *dcode = crate::analog::dcode::Dcodes::Read(codes);
     let iq = crate::tx::iq::tx_iq_init::<K, _>(
         counter,
         registers,

@@ -9,7 +9,7 @@ use crate::rx::gain_calibration::FINE_CODES;
 use oer_protocols_radio_regulatory::QuarterDbm;
 
 use crate::{
-    analog::dcode::{ChannelDcodes, DcodePair},
+    analog::dcode::{ChannelDcodes, DcodePair, Dcodes},
     analog::i2c::PhyRfInitParameterSnapshot,
     calibration::baseband::PhyRxGainMemoryParameters,
     calibration::iq::IqCorrection,
@@ -239,8 +239,7 @@ pub struct PhyCommonCalibration {
     pub sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
     pub rc_result: crate::analog::i2c::RcResult,
     pub filter_dcap: crate::analog::i2c::FilterCodes,
-    /// None until the D-codes were read.
-    pub dcode: Option<ChannelDcodes>,
+    pub dcode: Dcodes,
     pub charge_pump: crate::analog::i2c::ChargePumpByte,
     pub xtal_duty: crate::analog::crystal_duty::CrystalDuties,
 }
@@ -530,7 +529,7 @@ impl PhyState {
 
     /// The D-codes read.
     pub fn set_dcodes(&mut self, codes: ChannelDcodes) {
-        self.wifi.tx.dcode = Some(codes);
+        self.wifi.tx.dcode = Dcodes::Read(codes);
     }
 
     /// The TX DC's place, lent to the tracking's search through the power

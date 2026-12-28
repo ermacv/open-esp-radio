@@ -91,5 +91,22 @@ impl ChannelDcodes {
     }
 }
 
+/// The D-codes' place: nothing was read, or what was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Dcodes {
+    Unread,
+    Read(ChannelDcodes),
+}
+
+impl Dcodes {
+    /// The eight codes as the vendor's parameters hold them: zeros until they are read.
+    pub const fn codes(self) -> [u8; 8] {
+        match self {
+            Self::Unread => [0; 8],
+            Self::Read(codes) => codes.codes(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod journal_tests;

@@ -287,10 +287,7 @@ fn calibration_outputs_have_named_cache_fields() {
         snapshot.common.sensor_range,
         oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To50
     );
-    assert_eq!(
-        snapshot.common.dcode.map(ChannelDcodes::codes),
-        Some([1, 2, 3, 4, 5, 6, 7, 8])
-    );
+    assert_eq!(snapshot.common.dcode.codes(), [1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
 /// The tracking's revision of the TX DC writes the place's first three
@@ -344,7 +341,7 @@ fn a_pair_read_with_a_zero_code_is_kept_and_not_written() {
             .calibration_snapshot(crate::channel::REGISTRATION_CHANNEL)
             .common
             .dcode
-            .map(ChannelDcodes::codes)
+            .codes()
     };
     let written = |state: &PhyState| {
         state
@@ -352,7 +349,7 @@ fn a_pair_read_with_a_zero_code_is_kept_and_not_written() {
             .channel_6_dcode
             .map(|pair| pair.external().is_some())
     };
-    assert_eq!((kept(&state), written(&state)), (None, None));
+    assert_eq!((kept(&state), written(&state)), ([0; 8], None));
     for (pair, external) in [
         ([5, 0], false),
         ([0, 5], false),
@@ -361,10 +358,7 @@ fn a_pair_read_with_a_zero_code_is_kept_and_not_written() {
     ] {
         let codes = [1, 2, pair[0], pair[1], 3, 4, 7, 8];
         state.set_dcodes(ChannelDcodes::of(codes));
-        assert_eq!(
-            (kept(&state), written(&state)),
-            (Some(codes), Some(external))
-        );
+        assert_eq!((kept(&state), written(&state)), (codes, Some(external)));
     }
 }
 
@@ -415,7 +409,7 @@ fn the_calibration_snapshot_reads_committed_state() {
     let codes = [1, 2, 3, 4, 5, 6, 7, 8];
     state.set_dcodes(ChannelDcodes::of(codes));
     let snapshot = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
-    assert_eq!(snapshot.common.dcode.map(ChannelDcodes::codes), Some(codes));
+    assert_eq!(snapshot.common.dcode.codes(), codes);
     state.write_cold_results_for_tests(crate::calibration::cold::ColdResults::new(
         crate::analog::i2c::PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::of(41),

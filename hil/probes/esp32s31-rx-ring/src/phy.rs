@@ -17,7 +17,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     PollSpan, Polled, Seen, WaitTally, Waited,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    ChannelDcodes, DcodePair, PhyCalibrationSnapshot, PhyObserver, Rf,
+    DcodePair, PhyCalibrationSnapshot, PhyObserver, Rf,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, Range, SensorSupply};
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
@@ -371,11 +371,7 @@ fn calibration_readings(readings: &mut Readings, snapshot: &PhyCalibrationSnapsh
     words(
         readings,
         Item::CalibrationDcode,
-        common
-            .dcode
-            // Zeros until the codes were read, as the vendor's parameters.
-            .map_or([0; 8], ChannelDcodes::codes)
-            .map(u32::from),
+        common.dcode.codes().map(u32::from),
     );
     words(
         readings,

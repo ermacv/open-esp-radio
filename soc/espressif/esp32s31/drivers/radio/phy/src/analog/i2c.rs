@@ -298,8 +298,8 @@ impl FilterCodes {
 
 /// The RFPLL's charge-pump byte as read: its value in bits 4 to 0 with the byte's other bits.
 ///
-/// SOURCE(esp32s31): `phy_param` offset 0x18e, which `phy_i2cmst_reg_init` puts into the command
-/// memory.
+/// SOURCE(esp32s31): `phy_param` offset 0x18e, stored by libphy `phy_rf_init` and again, once
+/// calibrated, by rev0 ROM `phy_rfpll_chgp_cal`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ChargePumpByte(u8);
 

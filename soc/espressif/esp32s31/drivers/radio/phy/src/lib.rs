@@ -172,7 +172,7 @@ pub use tx::sar::Unwatched;
 pub use {
     analog::{
         crystal_duty::{CrystalDuties, CrystalDuty},
-        dcode::{ChannelDcodes, DcodePair},
+        dcode::{ChannelDcodes, DcodePair, Dcodes},
         i2c::{ChargePumpByte, FilterCode, FilterCodes, RcResult},
         rfpll::TableFrequency,
         temperature::{PhyTemperatureOutcome, selected_from},
