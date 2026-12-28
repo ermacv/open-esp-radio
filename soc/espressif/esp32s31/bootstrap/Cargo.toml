@@ -37,7 +37,7 @@ oer-soc-espressif-family-drivers-usb-serial-jtag = { path = "../../family/driver
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-oer-soc-espressif-esp32s31-drivers-temperature-sensor = { path = "../drivers/temperature-sensor" }
+oer-ip-espressif-tsens-driver = { path = "../../../../ip/espressif/tsens/driver" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../drivers/watchdog" }
 
 [build-dependencies]

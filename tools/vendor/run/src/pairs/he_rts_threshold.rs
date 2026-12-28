@@ -303,6 +303,7 @@ fn run_ours<'c>(
     let threshold = Duration::from_micros(u64::from(case.units).saturating_mul(32));
     let longest = longest_below(rate, answer, threshold);
     Ok(Made {
+        begins: 0,
         entries: log.entries().len(),
         left: vec![Step::Answer(longest.map_or(0, |psdu| psdu.get()))],
     })

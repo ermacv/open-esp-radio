@@ -40,8 +40,9 @@
 
 use core::mem::MaybeUninit;
 
+use oer_ip_espressif_tsens_driver::Settled;
 use oer_protocols_radio_regulatory::QuarterDbm;
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Settled;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::domain::{
     PhyHardware, PhyModule, PhyTakeDown, RadioDomain, Written,
 };
@@ -325,7 +326,7 @@ registered_view!(RfClosed);
 #[must_use = "PHY registration must be driven to a terminal result"]
 pub async fn register<'p, 'a, T, P, O>(
     place: &'p mut PhyPlace<'a, T, P>,
-    mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
+    mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
     observer: O,
 ) -> Result<Phy<'p, 'a, T, P>, PhyFault>
 where
@@ -395,7 +396,7 @@ where
     /// not hold.
     pub fn select_channel<O: PhyObserver>(
         self,
-        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
+        mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         request: ChannelRequest,
         observer: &mut O,
     ) -> Result<Self, PhyFault> {
@@ -432,7 +433,7 @@ where
     /// stays open; nothing of the pass ran.
     pub fn measure_temperature<O: PhyObserver>(
         &mut self,
-        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
+        mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         observer: &mut O,
     ) -> Result<Measured, PhyFault> {
         let PhyPlace {
@@ -466,7 +467,7 @@ where
     /// A child's. RF is out.
     pub fn track<O: PhyObserver>(
         self,
-        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
+        mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
         mut observer: O,
         decided: Decided,
     ) -> Result<(Self, PhyParamTrackingOutcome), PhyFault> {
@@ -522,7 +523,7 @@ where
     /// module's clocks stay held for the take-down.
     pub fn close(
         self,
-        mut sensor: Settled<'_, '_, P, impl oer_portable_time_contracts_clock::Clock>,
+        mut sensor: Settled<'_, '_, SensorSupply<P>, impl oer_portable_time_contracts_clock::Clock>,
     ) -> Result<RfClosed<'g, 'a, T, P>, PhyFault> {
         let Self { place, channel } = self;
         place.rf = RfState::Out;

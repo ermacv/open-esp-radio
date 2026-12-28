@@ -1,5 +1,6 @@
 //! The S31 binding: owned parts, unchanged profiles and narrow HAL adapters.
 use oer_ip_espressif_systimer_access_order::LatchStuck;
+use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_portable_memory_placement::{Program, Rights};
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
@@ -10,7 +11,6 @@ use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
 use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast;
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer, usb_serial_jtag},
@@ -101,7 +101,7 @@ impl BootProfile for S31 {
             active_power,
             psram,
             sensor,
-            sar,
+            sensor_supply,
             supply_fuses,
             core_voltage,
             cache,
@@ -127,7 +127,7 @@ impl BootProfile for S31 {
                 parts: psram,
                 supply_fuses,
                 sensor,
-                sar,
+                sensor_supply,
             },
             caches: super::Caches {
                 device: cache,
@@ -452,12 +452,12 @@ impl BootProfile for S31 {
         let super::PsramOwners {
             parts,
             mut sensor,
-            mut sar,
+            mut sensor_supply,
             ..
         } = owners;
         // On before the search and read behind it, so that its time is over by then. Its
         // guard switches it off as this function ends, on every way out.
-        let mut sensor = TemperatureSensor::take(&mut sensor, &mut sar);
+        let mut sensor = TemperatureSensor::take(&mut sensor, &mut sensor_supply);
         let mut settled = Ok(());
         let mut sensor = sensor.power_on(
             || settled = deadline.hold(super::SENSOR_SETTLE),

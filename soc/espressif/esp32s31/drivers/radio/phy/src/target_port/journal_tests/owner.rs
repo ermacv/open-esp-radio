@@ -4,9 +4,10 @@
 
 use core::cell::Cell;
 
+use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_portable_machine_model::{Direction, JournalLog, Region, Unmarked};
 use oer_portable_time_values::Instant;
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{Powered, Settled, TemperatureSensor};
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
 use oer_soc_espressif_esp32s31_hal::radio::phy::pbus::{ForceTest, PbusPath, PbusPoint, Selector};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::JournalPlacement;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -95,12 +96,12 @@ impl crate::wait::WaitTally for Timer<'_> {
 
 /// The powered sensor beside the timer its readings wait by.
 struct Sensor<'s, 'l> {
-    powered: Powered<'s, Placement<'l>>,
+    powered: Powered<'s, SensorSupply<Placement<'l>>>,
     timer: &'s Timer<'l>,
 }
 
 impl<'s, 'l> Sensor<'s, 'l> {
-    fn settled(&mut self) -> Settled<'_, 's, Placement<'l>, Timer<'l>> {
+    fn settled(&mut self) -> Settled<'_, 's, SensorSupply<Placement<'l>>, Timer<'l>> {
         run(self.powered.settled(self.timer))
     }
 }
@@ -118,8 +119,8 @@ fn over<R>(
         log,
         stalled: Cell::new(false),
     };
-    with_phy_module(log, memories, |module, (mut device, mut side)| {
-        let mut sensor = TemperatureSensor::take(&mut device, &mut side);
+    with_phy_module(log, memories, |module, (mut sensor, mut supply)| {
+        let mut sensor = TemperatureSensor::take(&mut sensor, &mut supply);
         let mut powered = Sensor {
             powered: sensor.power_on_for_registration(|| (), &timer),
             timer: &timer,

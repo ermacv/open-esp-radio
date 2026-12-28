@@ -10,6 +10,7 @@
 //!   radio's ([`Radio`]);
 //! - [`CoreSupply`] (`PmuCoreSupply`): the regulators of the harts' domain and of the
 //!   LP system in the active state;
+//! - [`SarSide`] (`PmuSarI2c`): the analog side that the temperature sensor stands on;
 //! - [`LpCore`] (`PmuLpCore`): the third core's sleep, by which the bootstrap
 //!   holds it.
 //!
@@ -21,10 +22,12 @@ extern crate std;
 
 mod active;
 mod lp_core;
+mod sar;
 mod supply;
 
 pub use active::{ActivePower, Plls, Radio};
 pub use lp_core::LpCore;
+pub use sar::{SAR_I2C_RESET_SETTLE, SarSide};
 pub use supply::{ACTIVE_OUTPUT, CoreSupply, LoopCodes};
 
 use oer_portable_machine_mmio::{At, Placement};

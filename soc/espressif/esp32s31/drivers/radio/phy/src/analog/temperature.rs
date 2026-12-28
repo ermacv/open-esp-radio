@@ -11,7 +11,7 @@
 //! enters (BLOB_LIBPHY_PHY_PARAM_READERS_20261213). Nothing here reads that
 //! cell.
 //!
-//! The sensor is a device above the PHY (`hal::peripherals::temperature_sensor`):
+//! The sensor is a device above the PHY (`ip/espressif/tsens`):
 //! its owner powers it, waits until it can be read and lends it to each
 //! operation that reads it. This procedure runs over that loan's atoms (the code, the DAC
 //! field's read and write over the bus) and needs no RF open: any

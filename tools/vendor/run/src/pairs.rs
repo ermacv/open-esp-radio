@@ -572,6 +572,9 @@ pub type RunOurs<C> = for<'c> fn(
 
 /// What our side made of a case.
 pub struct Made {
+    /// The count of the journal's entries when it began: what our side did before it is no part
+    /// of the comparison.
+    pub begins: usize,
     /// The count of the journal's entries when the procedure returned.
     pub entries: usize,
     /// What it left in the memory the pair compares, as steps; none for a
@@ -582,7 +585,13 @@ pub struct Made {
 impl Made {
     /// The entries of `log` and nothing left in memory.
     pub fn accesses(log: &JournalLog<Devices, Mark>) -> Self {
+        Self::accesses_from(log, 0)
+    }
+
+    /// The entries of `log` from its `begins`th on and nothing left in memory.
+    pub fn accesses_from(log: &JournalLog<Devices, Mark>, begins: usize) -> Self {
         Self {
+            begins,
             entries: log.entries().len(),
             left: Vec::new(),
         }
@@ -859,10 +868,11 @@ impl<C: Copy> Pair<C> {
         let entries = ours_log.entries();
         let ours = match &ended {
             Ok(Made {
+                begins,
                 entries: made,
                 left,
             }) => {
-                let mut ours = steps(entries.get(..*made).unwrap_or(&entries));
+                let mut ours = steps(entries.get(*begins..*made).unwrap_or(&entries));
                 ours.extend_from_slice(left);
                 ours
             }

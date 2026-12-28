@@ -9,7 +9,6 @@ use crate::tree::{
     workspace_members, workspace_package_paths,
 };
 use crate::waits::waits_by_its_dependencies;
-use oer_tools_test_layers::is_a_request;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -62,7 +61,7 @@ fn protocol_role(path: &str) -> Option<ProtocolRole> {
 }
 
 /// The layer of a workspace package (`docs/architecture.md`, Layers), which
-/// its path says ([`role_of_path`]).
+/// its path says ([`role`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Role {
     /// Values, tables and pure functions about the hardware, without access
@@ -156,17 +155,6 @@ pub(crate) enum Role {
     Tool,
 }
 
-/// The packages whose path does not say their role yet, with what ends it.
-/// The list only shrinks.
-const ROLES_BESIDE_THE_PATH: &[(&str, Role, &str)] = &[
-    // It holds the sensor's time, which the HAL may not, over the HAL's device.
-    (
-        "soc/espressif/esp32s31/drivers/temperature-sensor",
-        Role::HardwareDriver,
-        "734/P9",
-    ),
-];
-
 /// The groups of `portable/`, a subject and its question each: what data is
 /// said in, what time it is and who waits, how the processor is spoken to,
 /// where memory lies and who may touch it, how a device beside the chip is
@@ -188,15 +176,6 @@ pub(crate) fn image_path(path: &str) -> bool {
             && path.ends_with("/bootstrap"))
 }
 
-/// The role of the package at `path`: what its path says, or its row of
-/// [`ROLES_BESIDE_THE_PATH`].
-pub(crate) fn role(path: &str) -> Option<Role> {
-    ROLES_BESIDE_THE_PATH
-        .iter()
-        .find_map(|(listed, role, _)| (*listed == path).then_some(*role))
-        .or_else(|| role_of_path(path))
-}
-
 /// Whether `path` is the code of a unit of hardware: its block, its driver, or the order that it keeps.
 pub(crate) fn unit_code(path: &str) -> bool {
     matches!(
@@ -205,9 +184,9 @@ pub(crate) fn unit_code(path: &str) -> bool {
     )
 }
 
-/// The role a path says: a folder is what its code knows, so its place is
-/// its role. A path no rule knows has none, whatever its last word is.
-fn role_of_path(path: &str) -> Option<Role> {
+/// The role of the package at `path`, which the path says: a folder is what its code knows, so its
+/// place is its role. A path no rule knows has none, whatever its last word is.
+pub(crate) fn role(path: &str) -> Option<Role> {
     let parts = path.split('/').collect::<Vec<_>>();
     Some(match parts.as_slice() {
         // A unit's or a block's directory holds its parts.
@@ -417,14 +396,21 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::HardwareAccess
                 | Role::TestSupport
         ),
-        // A driver of a block that is a unit has the unit as it is: it knows more than it.
+        // A driver of a block that is a unit has the unit as it is, its driver too: it knows more
+        // than either.
         // The console's makes the frames of its early writer.
         Role::HardwareDriver => {
-            below_a_driver || says_a_line || matches!(to, Role::Unit | Role::UnitOrder)
+            below_a_driver
+                || says_a_line
+                || matches!(to, Role::Unit | Role::UnitOrder | Role::UnitDriver)
         }
         // A radio's driver takes its unit's operations as they are.
         Role::ChipAdapter => {
-            below_a_driver || matches!(to, Role::ChipAdapter | Role::Unit | Role::UnitOrder)
+            below_a_driver
+                || matches!(
+                    to,
+                    Role::ChipAdapter | Role::Unit | Role::UnitOrder | Role::UnitDriver
+                )
         }
         Role::CoreSidePolicy => matches!(
             to,
@@ -597,11 +583,6 @@ fn every_package_has_the_role_its_path_says() {
         .filter(|path| role(path).is_none())
         .collect::<Vec<_>>();
     assert!(without.is_empty(), "paths without a role: {without:?}");
-    for (path, role, request) in ROLES_BESIDE_THE_PATH {
-        assert!(paths.contains(*path), "a role of no package: {path}");
-        assert_ne!(role_of_path(path), Some(*role), "its path says it: {path}");
-        assert!(is_a_request(request), "{path}: {request}");
-    }
 }
 
 #[test]

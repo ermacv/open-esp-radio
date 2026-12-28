@@ -325,7 +325,7 @@ pub struct SensedHardware<
     C = WithoutCalibration,
 > {
     pub(crate) hardware: PhyHardware<'a, P, C>,
-    pub(crate) sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
+    pub(crate) sensor: crate::peripherals::temperature_sensor::Reader<'a, P::Tsens>,
 }
 
 impl<'a, P: RadioPlacement, C> SensedHardware<'a, P, C> {
@@ -337,7 +337,7 @@ impl<'a, P: RadioPlacement, C> SensedHardware<'a, P, C> {
     /// `hardware` with the powered sensor's reader beside it.
     pub fn new(
         hardware: PhyHardware<'a, P, C>,
-        sensor: crate::peripherals::temperature_sensor::TemperatureReader<'a, P>,
+        sensor: crate::peripherals::temperature_sensor::Reader<'a, P::Tsens>,
     ) -> Self {
         Self { hardware, sensor }
     }
@@ -393,8 +393,8 @@ pub trait SensorAccess: SharedPhyAccess {
         wait: W,
     ) -> Result<u8, oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>>;
 
-    /// `range` written over the access's bus,
-    /// its wait `wait`.
+    /// `range` written over the access's bus, its field alone: one transaction,
+    /// its wait `wait`. The reader is told, whatever becomes of the transaction.
     ///
     /// # Errors
     ///
@@ -415,7 +415,11 @@ impl<P: RadioPlacement, C> SensorAccess for SensedHardware<'_, P, C> {
         &mut self,
         wait: W,
     ) -> Result<u8, oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
-        self.sensor.read_dac(self.hardware.bus.master(), wait)
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::read_field(
+            self.hardware.bus.master(),
+            crate::peripherals::temperature_sensor::DAC,
+            wait,
+        )
     }
 
     fn write_temperature_range<W: oer_portable_time_contracts_settle::Wait>(
@@ -423,8 +427,12 @@ impl<P: RadioPlacement, C> SensorAccess for SensedHardware<'_, P, C> {
         range: crate::peripherals::temperature_sensor::Range,
         wait: W,
     ) -> Result<(), oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::Fault<W::Exhausted>> {
-        self.sensor
-            .write_range(self.hardware.bus.master(), range, wait)
+        self.sensor.range_is_written();
+        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::write_field(
+            self.hardware.bus.master(),
+            crate::peripherals::temperature_sensor::placed(range),
+            wait,
+        )
     }
 }
 

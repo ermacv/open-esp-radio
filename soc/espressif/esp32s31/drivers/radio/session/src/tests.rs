@@ -12,6 +12,7 @@ use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use oer_ip_espressif_tsens_driver::{Powered, Settled, SwitchedOff, TemperatureSensor};
 use oer_ip_espressif_wifi_mac_block::receive::WalkerEdge;
 use oer_portable_machine_model::{
     Answers, AsWritten, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
@@ -30,10 +31,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PHY_I2C_SDM_STABLE_VALUE, Phy, PhyChannelWidth, PhyPlace, Rf, register,
 };
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{
-    Powered, Settled, SwitchedOff, TemperatureSensor,
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    SAR_I2C_RESET_SETTLE, SensorSupply,
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     HaltedMac, MacAtRest, OpenMac, ResetMac, UnresetMac, WifiOff, WifiOn,
 };
@@ -63,7 +63,7 @@ use oer_soc_espressif_esp32s31_testing_models::phy::power_detector::{
     Conversion, Samples, Sar, SarScript,
 };
 
-use super::{Policy, Radio, Release, Thresholds, phy_channel, session};
+use super::{After, Policy, Radio, Release, Run, Thresholds, Turned, With, phy_channel, session};
 
 /// The analog registers as written, but the SDM's sample, which reads stable.
 struct SdmStable(AnalogAsWritten);
@@ -168,20 +168,24 @@ type Placed = JournalPlacement<'static, Devices, Unmarked>;
 type Up<'p, 'a> = Phy<'p, 'a, Time, Placed>;
 
 /// The powered sensor, in a cell because the two halves of a run by hand both use it.
-struct Sensor<'s>(core::cell::RefCell<Powered<'s, Placed>>);
+struct Sensor<'s>(core::cell::RefCell<Powered<'s, SensorSupply<Placed>>>);
 
 impl<'s> Sensor<'s> {
-    fn of(powered: Powered<'s, Placed>) -> Self {
+    fn of(powered: Powered<'s, SensorSupply<Placed>>) -> Self {
         Self(core::cell::RefCell::new(powered))
     }
 
     /// `read` with the sensor once it can be read.
-    fn settled<R>(&self, rig: &Rig, read: impl FnOnce(Settled<'_, 's, Placed, Time>) -> R) -> R {
+    fn settled<R>(
+        &self,
+        rig: &Rig,
+        read: impl FnOnce(Settled<'_, 's, SensorSupply<Placed>, Time>) -> R,
+    ) -> R {
         let mut powered = self.0.borrow_mut();
         read(rig.alone(powered.settled(&rig.time)))
     }
 
-    fn switch_off(self) -> SwitchedOff<'s, Placed> {
+    fn switch_off(self) -> SwitchedOff<'s, SensorSupply<Placed>> {
         self.0.into_inner().switch_off()
     }
 }
@@ -354,15 +358,22 @@ impl Rig {
     /// `body` over the PHY's place and the sensor.
     fn over<R>(
         &self,
-        body: impl FnOnce(&mut PhyPlace<'_, Time, Placed>, TemperatureSensor<'_, Placed>) -> R,
+        body: impl FnOnce(
+            &mut PhyPlace<'_, Time, Placed>,
+            TemperatureSensor<'_, SensorSupply<Placed>>,
+        ) -> R,
     ) -> R {
-        with_phy_module(self.log, self.memories, |module, (mut device, mut side)| {
-            let mut slot = core::mem::MaybeUninit::uninit();
-            body(
-                PhyPlace::over(&mut slot, module, &self.time),
-                TemperatureSensor::take(&mut device, &mut side),
-            )
-        })
+        with_phy_module(
+            self.log,
+            self.memories,
+            |module, (mut sensor, mut supply)| {
+                let mut slot = core::mem::MaybeUninit::uninit();
+                body(
+                    PhyPlace::over(&mut slot, module, &self.time),
+                    TemperatureSensor::take(&mut sensor, &mut supply),
+                )
+            },
+        )
         .expect("each memory holds its block's window")
     }
 }
@@ -495,7 +506,7 @@ fn makes(
 struct Hand<'h, 'a> {
     rig: &'static Rig,
     place: &'h mut PhyPlace<'a, Time, Placed>,
-    sensor: TemperatureSensor<'h, Placed>,
+    sensor: TemperatureSensor<'h, SensorSupply<Placed>>,
     wifi: Option<WifiOff<Placed>>,
 }
 
@@ -739,6 +750,90 @@ fn the_sensor_is_off_while_rf_is_closed() {
             });
         },
     );
+}
+
+/// A turn that waits for the sensor and is let go took nothing: the port's question lies where it
+/// lay, no register was reached, and the next turn answers it.
+#[test]
+fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
+    let rig = Rig::new();
+    rig.over(|place, mut sensor| {
+        let link: &'static mut Link<AtomicWaker, Placed> =
+            Box::leak(Box::new(Link::new(AtomicWaker::new)));
+        let (ends, mut link) = link.split();
+        let (mut mac, mut channel) = (PortAsk(Some(ends.mac)), PortAsk(Some(ends.channel)));
+        let (mut reset, mut home) = (PortAsk(Some(ends.reset)), PortAsk(Some(ends.home)));
+        let (asks, let_go) = (Cell::new(false), Cell::new(false));
+        let life = pin!(async {
+            let (NeedsMac, asked) = link.mac.next().await;
+            let settle = || Hand::settle(rig);
+            let mut powered = sensor.power_on_for_registration(settle, &rig.time);
+            let settled = powered.settled(&rig.time).await;
+            let mut phy = register(place, settled, NoopPhyObserver)
+                .await
+                .expect("the devices are ready");
+            let served = rig.wifi().on(&mut phy, async |on, mac| {
+                let Ok(mut run) =
+                    Run::begin(on, mac, asked, &mut served_with(rig, &mut powered)).await
+                else {
+                    panic!("the devices are ready");
+                };
+                // The question lies there, and the sensor has a wait before it.
+                poll_fn(|cx| {
+                    cx.waker().wake_by_ref();
+                    if asks.get() {
+                        Poll::Ready(())
+                    } else {
+                        Poll::Pending
+                    }
+                })
+                .await;
+                let mut powered = powered.switch_off().power_on(settle, &rig.time);
+                let mut with = served_with(rig, &mut powered);
+                let before = rig.log.entries().len();
+                {
+                    let mut turn = pin!(run.turn(on, &mut link.run, &mut with));
+                    let first = poll_fn(|cx| Poll::Ready(turn.as_mut().poll(cx).is_pending()));
+                    assert!(first.await, "the sensor's wait is not over");
+                }
+                assert_eq!(rig.log.entries().len(), before);
+                let_go.set(true);
+                let turned = run.turn(on, &mut link.run, &mut with).await;
+                assert!(matches!(turned, Turned::Channel(Ok(None))));
+                loop {
+                    if let Turned::Home(mac, after) = run.turn(on, &mut link.run, &mut with).await {
+                        break (mac, after);
+                    }
+                }
+            });
+            let (_wifi, after) = served.await;
+            assert_eq!(after, After::Stays);
+            core::future::pending::<()>().await;
+        });
+        let port = pin!(async {
+            assert!(mac.call(NeedsMac).await.is_ok());
+            asks.set(true);
+            let home_channel = Ghz2_4Channel::new(HOME, ChannelWidth::Mhz20).expect("a channel");
+            assert_eq!(channel.call(home_channel).await, Ok(None));
+            assert!(let_go.get());
+            let halted = reset.call(rig.halted()).await;
+            home.call(Home::Ended(halted.into())).await;
+        });
+        rig.drive(First::Port, life, port);
+    });
+}
+
+/// What a run of the test is served with.
+fn served_with<'w, 's>(
+    rig: &'static Rig,
+    sensor: &'w mut Powered<'s, SensorSupply<Placed>>,
+) -> With<'w, 's, Time, Placed, NoopPhyObserver> {
+    With {
+        sensor,
+        timer: &rig.time,
+        policy: &POLICY,
+        observer: NoopPhyObserver,
+    }
 }
 
 /// A run asked again at once: Wi-Fi's power goes off and on with RF open, and

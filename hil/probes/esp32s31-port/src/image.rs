@@ -484,22 +484,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(
         radio = async {
             match session::session(
-            session::Radio {
-                place: phy,
-                sensor:
-                    oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor::take(
+                session::Radio {
+                    place: phy,
+                    sensor: oer_ip_espressif_tsens_driver::TemperatureSensor::take(
                         &mut session.sensor,
-                        &mut session.sar,
+                        &mut session.sensor_supply,
                     ),
-                timer: &phy_timer,
-            },
-            session.wifi,
-            &mut session_link,
-            &mut released,
-            &radio::POLICY,
-            NoopPhyObserver,
-        )
-        .await {}
+                    timer: &phy_timer,
+                },
+                session.wifi,
+                &mut session_link,
+                &mut released,
+                &radio::POLICY,
+                NoopPhyObserver,
+            )
+            .await {}
         }
     );
     let (ends, asked) = ENDINGS.take(endings).split();

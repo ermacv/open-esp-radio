@@ -7,6 +7,7 @@ use crate::apart::poll_apart;
 use crate::pair::{Readings, cause_and_power, power, push};
 use crate::radio::Radio;
 use oer_hil_services_radio_pair::{self as service, Item, Reading, Value};
+use oer_ip_espressif_tsens_driver::Powered;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer as AppTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::{
@@ -16,8 +17,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
     PollSpan, Polled, Seen, WaitTally, Waited,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyCalibrationSnapshot, PhyObserver, Rf};
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::Powered;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Code;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{Code, SensorSupply};
 use oer_soc_espressif_esp32s31_hal::power::ChipClockWords;
 use oer_soc_espressif_esp32s31_hal::radio::phy::power_words::{ModemBus, RadioPowerWords};
 
@@ -487,7 +487,7 @@ pub(crate) fn up(
     readings: &mut Readings,
     reset_cause: u32,
     phy: &mut Phy<'_, '_, '_>,
-    sensor: &Powered<'_>,
+    sensor: &Powered<'_, SensorSupply>,
     temperature: Code,
 ) {
     readings.clear();
@@ -499,7 +499,7 @@ pub(crate) fn up(
             readings,
             reset_cause,
             observed,
-            sensor.observe_power_word(),
+            sensor.supply().observe_power_word(),
             platform,
         );
     }

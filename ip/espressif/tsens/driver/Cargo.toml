@@ -1,0 +1,23 @@
+[package]
+name = "oer-ip-espressif-tsens-driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's temperature sensor: powered with the moment from which it can be read, and lent for a reading once that is reached"
+readme = "README.md"
+
+[dependencies]
+oer-ip-espressif-tsens-block = { path = "../block" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[lints]
+workspace = true

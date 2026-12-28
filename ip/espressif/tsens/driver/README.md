@@ -1,17 +1,18 @@
-# ESP32-S31 temperature sensor (driver)
+# Espressif's temperature sensor (driver)
 
-`oer-soc-espressif-esp32s31-drivers-temperature-sensor`: the sensor powered, with the moment from
-which it can be read. The HAL has the device, its writes and the guard of its power; the unit
-`ip/espressif/tsens` has the words, the ranges and the vendor's two waits.
+`oer-ip-espressif-tsens-driver`: the sensor off and on, with the moment from
+which it can be read. It names no chip. The unit's block (`../block`) has the words, the ranges and
+the vendor's two waits; a chip gives what the sensor stands on as the block's `Supply`: its clock,
+its reset and the analog side. On the ESP32-S31 it is the HAL's `SensorSupply`.
 
-- `TemperatureSensor` is the sensor off with the analog side it stands on. Taking it writes the
+- `TemperatureSensor` is the sensor off with what it stands on. Taking it writes the
   switch-off once: the words lie in the LP domain, which keeps them over a program's reset.
 - `Powered` is made by a power-on and knows when the sensor is ready: 200 us behind it. Its end
   switches the sensor off, as `SwitchedOff` does that keeps it for later.
 - `Powered::settled` waits for what is left, by the timer it is lent, and gives `Settled`. That
   is the one way to a reading, and it holds the sensor alone.
 - `Powered::settled_by` is the same for a start, which has no executor: the hold it is lent spends
-  what is left. The bootstrap reads the sensor so, beside the search of the PSRAM's read point.
+  what is left. The ESP32-S31's bootstrap reads the sensor so, beside the search of the PSRAM's read point.
 - An operation that reads takes `Settled`. If it wrote the range, the 300 us behind that begin when
   `Settled` is let go, not at the write: a little later than they could, so that a plain
   function needs no clock.

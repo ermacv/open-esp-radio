@@ -32,6 +32,7 @@ extern crate std;
 
 use core::future::{Future, poll_fn};
 use core::task::Poll;
+use oer_ip_espressif_tsens_driver::{Powered, Settled, TemperatureSensor};
 use oer_portable_memory_hand_over::exchange::Reply;
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_placement::pinned;
@@ -49,8 +50,9 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     Phy, PhyChannelWidth, PhyObserver, PhyPlace, REGISTRATION_CHANNEL, Rf, fault::PhyFault,
     register,
 };
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::{Powered, Settled, TemperatureSensor};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+    SAR_I2C_RESET_SETTLE, SensorSupply,
+};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{
     MacAtRest, UnresetMac, WifiOff, WifiOn,
 };
@@ -77,7 +79,7 @@ pub struct Release;
 /// policy and what the PHY's operations are observed by.
 pub struct With<'w, 's, T, P: RadioPlacement, O> {
     /// The sensor, powered: RF is open, or opened by the run.
-    pub sensor: &'w mut Powered<'s, P>,
+    pub sensor: &'w mut Powered<'s, SensorSupply<P>>,
     /// The application level's timer.
     pub timer: &'w T,
     /// When to track, and at which shifts.
@@ -385,7 +387,7 @@ where
 fn tune<T, P, O>(
     phy: &mut Phy<'_, '_, T, P>,
     channel: oer_soc_espressif_esp32s31_drivers_radio_phy::ChannelRequest,
-    sensor: Settled<'_, '_, P, T>,
+    sensor: Settled<'_, '_, SensorSupply<P>, T>,
     mut observer: O,
 ) -> Result<Option<QuarterDbm>, PhyFault>
 where
@@ -443,7 +445,7 @@ where
     /// The PHY's place, which holds the radio's domain.
     pub place: &'r mut PhyPlace<'a, T, P>,
     /// The temperature sensor, off.
-    pub sensor: TemperatureSensor<'r, P>,
+    pub sensor: TemperatureSensor<'r, SensorSupply<P>>,
     /// The application level's timer.
     pub timer: &'r T,
 }

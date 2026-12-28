@@ -12,7 +12,7 @@ use super::{
     AgcRegisters, BasebandRegisters, ClockRegisters, FrequencyRegisters, PhyPlacement,
     RadioPhyParts, RadioPhyRegisters, RadioPlacement,
 };
-use crate::peripherals::temperature_sensor::{SarSide, TemperatureDevice};
+use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply};
 use crate::radio::{
     domain::{PhyHardware, WithCalibration},
     phy::route::PhyRouteState,
@@ -112,37 +112,6 @@ pub fn with_hardware<A: Answers, M: Copy, R>(
     with_sensed_hardware(log, memories, |sensed| run(sensed.hardware_mut()))
 }
 
-/// How the sensor's owner powers it before a journal's run: as before a
-/// registration, or as before a wake.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SensorPower {
-    /// `power_on_for_registration`: the readout path, then the power-on.
-    ForRegistration,
-    /// `power_on`.
-    Plain,
-}
-
-/// [`with_hardware`], with the temperature sensor powered on the same
-/// journal first, as the sensor's owner powers it before the PHY's
-/// operation (its hold `settle`, on the run's clock), its reader beside the registers, and
-/// switched off after `run`. The caller marks the part of the journal it compares inside
-/// `run`: the power-on lies before it, the switch-off after.
-pub fn with_powered_sensed_hardware<'l, A: Answers, M: Copy, R>(
-    log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
-    power: SensorPower,
-    settle: impl FnOnce(),
-    run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
-) -> Result<R, HostTooSmall> {
-    lend(log, memories, |hardware, sensor, sar| {
-        let mut powered = match power {
-            SensorPower::ForRegistration => sensor.power_on_for_registration(sar, settle),
-            SensorPower::Plain => sensor.power_on(sar, settle),
-        };
-        run(&mut SensedHardware::new(hardware, powered.reader()))
-    })
-}
-
 /// [`with_hardware`], with the temperature sensor's reader beside the
 /// registers, over the same memories, the sensor taken as powered: its
 /// power is its owner's, not the procedure's under test.
@@ -151,43 +120,31 @@ pub fn with_sensed_hardware<'l, A: Answers, M: Copy, R>(
     memories: RadioMemories,
     run: impl FnOnce(&mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
 ) -> Result<R, HostTooSmall> {
-    lend(log, memories, |hardware, sensor, _sar| {
+    with_hardware_and_sensor(log, memories, |hardware, sensor, _supply| {
+        let mut range = oer_ip_espressif_tsens_block::RangeSince::Stands;
         run(&mut SensedHardware::new(
             hardware,
-            sensor.reader_taken_as_powered(),
+            Reader::new(sensor, &mut range),
         ))
     })
 }
 
-/// The temperature sensor's device over `memories` of `log`, lent to
-/// `run`: a comparison of its own procedures.
-pub fn with_temperature_device<'l, A: Answers, M: Copy, R>(
-    log: &'l JournalLog<A, M>,
-    memories: RadioMemories,
-    run: impl FnOnce(
-        &mut TemperatureDevice<JournalPlacement<'l, A, M>>,
-        &mut SarSide<JournalPlacement<'l, A, M>>,
-    ) -> R,
-) -> Result<R, HostTooSmall> {
-    lend(log, memories, |_hardware, sensor, sar| run(sensor, sar))
-}
-
-/// The PHY's registers and the temperature sensor's device over
-/// `memories` of `log`, lent to `run`.
-fn lend<'l, A: Answers, M: Copy, R>(
+/// The PHY's registers, the temperature sensor and what it stands on, over
+/// `memories` of `log`, lent to `run`: what a run over a sensor that its driver powers has.
+pub fn with_hardware_and_sensor<'l, A: Answers, M: Copy, R>(
     log: &'l JournalLog<A, M>,
     memories: RadioMemories,
     run: impl for<'h> FnOnce(
         PhyHardware<'h, JournalPlacement<'l, A, M>, WithCalibration>,
-        &'h mut TemperatureDevice<JournalPlacement<'l, A, M>>,
-        &'h mut SarSide<JournalPlacement<'l, A, M>>,
+        &'h mut Sensor<Journal<'l, A, M>>,
+        &'h mut SensorSupply<JournalPlacement<'l, A, M>>,
     ) -> R,
 ) -> Result<R, HostTooSmall> {
     let Parts {
         mut registers,
         mut bus,
         mut sensor,
-        mut sar,
+        mut sensor_supply,
     } = parts(log, memories)?;
     let mut restore = PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new());
     Ok(run(
@@ -198,11 +155,11 @@ fn lend<'l, A: Answers, M: Copy, R>(
             clocks: core::marker::PhantomData,
         },
         &mut sensor,
-        &mut sar,
+        &mut sensor_supply,
     ))
 }
 
-/// The PHY's module and the temperature sensor's device over `memories` of
+/// The PHY's module, the temperature sensor and what it stands on, over `memories` of
 /// `log`, given to `run`: a radio domain placed over the journal, with the
 /// PHY's right and the analog bus, its modem clocks free. What a test of the
 /// module's frames, and of the PHY's owner's operations over them, runs on.
@@ -212,8 +169,8 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
     run: impl FnOnce(
         crate::radio::domain::PhyModule<'_, JournalPlacement<'l, A, M>>,
         (
-            TemperatureDevice<JournalPlacement<'l, A, M>>,
-            SarSide<JournalPlacement<'l, A, M>>,
+            Sensor<Journal<'l, A, M>>,
+            SensorSupply<JournalPlacement<'l, A, M>>,
         ),
     ) -> R,
 ) -> Result<R, HostTooSmall> {
@@ -221,11 +178,14 @@ pub fn with_phy_module<'l, A: Answers, M: Copy, R>(
         registers,
         mut bus,
         sensor,
-        sar,
+        sensor_supply,
     } = parts(log, memories)?;
     let mut radio = domain(log, memories, registers)?;
     let mut right = crate::radio::domain::PhyStateRight::issued();
-    let answer = run(radio.phy_module(&mut right, &mut bus), (sensor, sar));
+    let answer = run(
+        radio.phy_module(&mut right, &mut bus),
+        (sensor, sensor_supply),
+    );
     right.returned();
     Ok(answer)
 }
@@ -298,15 +258,15 @@ mod modules {
 }
 
 /// The parts over a journal's memories: the PHY's registers, the analog
-/// bus and the temperature sensor's device.
+/// bus, the temperature sensor and what it stands on.
 struct Parts<'l, A: Answers, M: Copy> {
     registers: RadioPhyRegisters<JournalPlacement<'l, A, M>>,
     bus: oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<
         Journal<'l, A, M>,
         Journal<'l, A, M>,
     >,
-    sensor: TemperatureDevice<JournalPlacement<'l, A, M>>,
-    sar: SarSide<JournalPlacement<'l, A, M>>,
+    sensor: Sensor<Journal<'l, A, M>>,
+    sensor_supply: SensorSupply<JournalPlacement<'l, A, M>>,
 }
 
 /// The parts over `memories` of `log`.
@@ -424,15 +384,14 @@ fn parts<A: Answers, M: Copy>(
         i2c_ana_mst,
         phy_i2c_command_ram,
     );
-    let sensor = TemperatureDevice::of_parts(
-        lp_periclkrst,
-        oer_ip_espressif_tsens_block::Sensor::new(tsens_control),
-    );
     Ok(Parts {
         registers,
         bus,
-        sensor,
-        sar: SarSide::of_part(pmu_sar_i2c),
+        sensor: Sensor::new(tsens_control),
+        sensor_supply: SensorSupply::new(
+            oer_soc_espressif_esp32s31_ip_lp_periclkrst_block::SensorClock::new(lp_periclkrst),
+            oer_soc_espressif_esp32s31_ip_pmu_block::SarSide::new(pmu_sar_i2c),
+        ),
     })
 }
 

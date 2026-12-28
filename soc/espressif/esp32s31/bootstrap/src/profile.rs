@@ -289,9 +289,12 @@ pub struct PsramOwners {
     pub parts: boot::PsramParts,
     pub supply_fuses: SupplyFuseRegisters,
     /// What tells how warm the die is at the search of the read point.
-    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureDevice,
-    /// The analog side the sensor stands on.
-    pub sar: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SarSide,
+    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Sensor<
+        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlacement,
+    >,
+    /// What the sensor stands on.
+    pub sensor_supply:
+        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply,
 }
 
 /// The least width of the PSRAM's read window, in points of the walk, that a start goes on

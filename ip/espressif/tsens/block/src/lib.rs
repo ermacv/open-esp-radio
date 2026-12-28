@@ -9,6 +9,9 @@
 //! - [`Sensor`] has the atoms. Their order is the owner's of the device that a chip makes of
 //!   it, with the clock, the reset and the analog side.
 //! - [`Range`] is the vendor's table: each range's number, its offset and its ends.
+//! - [`Reader`] is the view of a powered sensor: its code, and the note of a range written.
+//! - [`Supply`] is what a chip gives for it: the clock, the reset and the analog side. The unit's
+//!   driver (`../driver/`) switches it on and off by that.
 //! - [`BEHIND_POWER_ON`] and [`BEHIND_A_RANGE`] are the vendor's waits.
 
 #[cfg(test)]
@@ -91,6 +94,59 @@ impl<P: Placement> Sensor<P> {
     /// The code: one read. It is a number of the range that stands.
     pub fn code(&self) -> Code {
         Code(self.words.read_ctrl().out())
+    }
+}
+
+/// What an instance stands on, which its chip gives: its clock and its reset lie in a word of
+/// another block, and so do the power and the reset of the analog side that holds its range.
+pub trait Supply {
+    /// Where the instance lies.
+    type Place: Placement;
+
+    /// The analog side on: its reset held, `settle`, its power, its reset released. The range is
+    /// [`Range::BEHIND_POWER_ON`] from then on. The length of `settle` is the chip's to say.
+    fn power_side_on(&mut self, settle: impl FnOnce());
+
+    /// The analog side's power off and its reset held: what its power-on begins from.
+    fn power_side_off(&mut self);
+
+    fn open_clock(&mut self);
+
+    fn close_clock(&mut self);
+
+    /// The sensor's reset, set and released.
+    fn pulse_reset(&mut self);
+}
+
+/// Whether the range was written since the sensor was last lent as settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RangeSince {
+    Stands,
+    Written,
+}
+
+/// The view of a powered sensor, lent to an operation that reads it. Who writes the range over
+/// the chip's analog bus says so here, and the sensor's driver counts its wait from that.
+pub struct Reader<'a, P: Placement> {
+    sensor: &'a Sensor<P>,
+    range: &'a mut RangeSince,
+}
+
+impl<'a, P: Placement> Reader<'a, P> {
+    /// The view of `sensor`, which is powered. `range` is told of a write.
+    pub const fn new(sensor: &'a Sensor<P>, range: &'a mut RangeSince) -> Self {
+        Self { sensor, range }
+    }
+
+    /// The sensor's code, its control word's output: one read.
+    pub fn code(&self) -> Code {
+        self.sensor.code()
+    }
+
+    /// The range is written now. It is said before the transaction: one whose wait ran out may
+    /// have written it.
+    pub const fn range_is_written(&mut self) {
+        *self.range = RangeSince::Written;
     }
 }
 

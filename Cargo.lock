@@ -1945,6 +1945,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
+ "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-crypto-software-aes",
@@ -1972,7 +1973,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
- "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
@@ -2128,6 +2128,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-wifi-port",
+ "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
@@ -2156,7 +2157,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
- "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-platform-board",
@@ -2199,6 +2199,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-radio-pair",
+ "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-receive-order",
  "oer-portable-machine-mmio",
@@ -2221,7 +2222,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
- "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-pac",
@@ -2682,6 +2682,18 @@ dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-tsens-driver"
+version = "0.1.0"
+dependencies = [
+ "oer-ip-espressif-tsens-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-address-space",
 ]
 
 [[package]]
@@ -3710,6 +3722,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-ip-espressif-systimer-access-order",
+ "oer-ip-espressif-tsens-driver",
  "oer-portable-machine-mmio",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -3726,7 +3739,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-flash",
  "oer-soc-espressif-esp32s31-drivers-lp-clocks",
  "oer-soc-espressif-esp32s31-drivers-psram",
- "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
@@ -3976,6 +3988,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
@@ -3987,7 +4000,6 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-protocols-radio-regulatory",
- "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -3999,6 +4011,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-session"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-model",
  "oer-portable-memory-hand-over",
@@ -4011,19 +4024,6 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
- "oer-soc-espressif-esp32s31-drivers-temperature-sensor",
- "oer-soc-espressif-esp32s31-hal",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-drivers-temperature-sensor"
-version = "0.1.0"
-dependencies = [
- "oer-portable-machine-model",
- "oer-portable-time-contracts-clock",
- "oer-portable-time-contracts-settle",
- "oer-portable-time-values",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -4085,6 +4085,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-ana-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
  "oer-soc-espressif-esp32s31-ip-memspi3-block",
@@ -4246,6 +4247,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-ip-lp-wdt-block"
 version = "0.1.0"
 dependencies = [
@@ -4302,6 +4311,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-time-contracts-settle",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-knowledge",
  "oer-soc-espressif-esp32s31-pac",
@@ -4782,6 +4792,7 @@ dependencies = [
  "oer-build-repository-checkout",
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-systimer-block",
+ "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-ip-espressif-wifi-mac-model",
  "oer-portable-machine-mmio",

@@ -2,7 +2,7 @@
 use core::mem::MaybeUninit;
 use oer_soc_espressif_esp32s31_hal::radio::domain::RadioDomain;
 use oer_soc_espressif_esp32s31_hal::system::root::{ProtocolPartitions, RadioHardware};
-use oer_soc_espressif_esp32s31_drivers_temperature_sensor::TemperatureSensor;
+use oer_ip_espressif_tsens_driver::TemperatureSensor;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     NoopPhyObserver, PhyPlace, wait::WaitTally,
 };
@@ -18,7 +18,7 @@ pub async fn reunite<T>(
         + oer_portable_time_contracts_clock::Clock
         + WaitTally,
 {
-    let mut sensor = TemperatureSensor::take(&mut partitions.sensor, &mut partitions.sar);
+    let mut sensor = TemperatureSensor::take(&mut partitions.sensor, &mut partitions.sensor_supply);
     let mut powered = sensor.power_on_for_registration(|| {}, timer);
     let settled = powered.settled(timer).await;
     let mut slot = MaybeUninit::uninit();
