@@ -18,8 +18,8 @@ use oer_protocols_ieee80211_wire::security::{
 
 /// The security an access point offers.
 ///
-/// WPA2-Personal keeps the reviewed PSK profile without management frame
-/// protection. WPA3-Personal follows the vendor's: SAE alone, with
+/// WPA2 keeps the reviewed PSK profile without management frame
+/// protection. WPA3 follows the vendor's: SAE alone, with
 /// management frame protection required, BIP-CMAC-128 as the group management
 /// cipher, and both methods of the password element, which it announces by
 /// the H2E bit of its RSNXE.
@@ -33,31 +33,30 @@ use oer_protocols_ieee80211_wire::security::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApSecurityPolicy {
     Open,
-    Wpa2Personal,
-    Wpa3Personal,
+    Wpa2,
+    Wpa3,
 }
 
-/// RSN element of the WPA2-Personal access point: CCMP group and pairwise
+/// RSN element of the WPA2 access point: CCMP group and pairwise
 /// ciphers, PSK, no capabilities. It advertises no SPP A-MSDU, neither here nor by an RSNXE, so
 /// a capable client takes ordinary CCMP. The hardware opens and seals every protected frame of an
 /// interface alike: an access point that advertised it would need one mode for all of its clients.
-pub const AP_WPA2_PERSONAL_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] =
-    rsn_single_suite_element(
-        CipherSuite::CCMP_128,
-        CipherSuite::CCMP_128,
-        AkmSuite::PSK,
-        RsnCapabilities::NONE,
-    );
+pub const AP_WPA2_RSN_ELEMENT: [u8; RSN_SINGLE_SUITE_ELEMENT_LEN] = rsn_single_suite_element(
+    CipherSuite::CCMP_128,
+    CipherSuite::CCMP_128,
+    AkmSuite::PSK,
+    RsnCapabilities::NONE,
+);
 
-const WPA2_PERSONAL_ELEMENTS: BssSecurityElements =
-    match BssSecurityElements::new(&AP_WPA2_PERSONAL_RSN_ELEMENT, &[]) {
-        Some(elements) => elements,
-        None => panic!("the RSN element is within a beacon's room for it"),
-    };
+const WPA2_ELEMENTS: BssSecurityElements = match BssSecurityElements::new(&AP_WPA2_RSN_ELEMENT, &[])
+{
+    Some(elements) => elements,
+    None => panic!("the RSN element is within a beacon's room for it"),
+};
 
-/// RSN element of the WPA3-Personal access point: CCMP group and pairwise
+/// RSN element of the WPA3 access point: CCMP group and pairwise
 /// ciphers, SAE, MFPC and MFPR, no PMKID and BIP-CMAC-128.
-pub const AP_WPA3_PERSONAL_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
+pub const AP_WPA3_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
     rsn_group_management_element(
         CipherSuite::CCMP_128,
         CipherSuite::CCMP_128,
@@ -70,13 +69,11 @@ pub const AP_WPA3_PERSONAL_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
 pub const AP_SAE_H2E_RSNX_ELEMENT: RsnxElement =
     rsnx_element(RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true));
 
-const WPA3_PERSONAL_ELEMENTS: BssSecurityElements = match BssSecurityElements::new(
-    &AP_WPA3_PERSONAL_RSN_ELEMENT,
-    AP_SAE_H2E_RSNX_ELEMENT.as_bytes(),
-) {
-    Some(elements) => elements,
-    None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
-};
+const WPA3_ELEMENTS: BssSecurityElements =
+    match BssSecurityElements::new(&AP_WPA3_RSN_ELEMENT, AP_SAE_H2E_RSNX_ELEMENT.as_bytes()) {
+        Some(elements) => elements,
+        None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
+    };
 
 /// The request asks for a security this access point does not offer, or
 /// says it in elements that are none.
@@ -88,7 +85,7 @@ impl ApSecurityPolicy {
     pub const fn link_protection(self) -> LinkProtection {
         match self {
             Self::Open => LinkProtection::Open,
-            Self::Wpa2Personal | Self::Wpa3Personal => LinkProtection::Ccmp,
+            Self::Wpa2 | Self::Wpa3 => LinkProtection::Ccmp,
         }
     }
 
@@ -97,8 +94,8 @@ impl ApSecurityPolicy {
     pub const fn advertisement(self) -> BssSecurityElements {
         match self {
             Self::Open => BssSecurityElements::OPEN,
-            Self::Wpa2Personal => WPA2_PERSONAL_ELEMENTS,
-            Self::Wpa3Personal => WPA3_PERSONAL_ELEMENTS,
+            Self::Wpa2 => WPA2_ELEMENTS,
+            Self::Wpa3 => WPA3_ELEMENTS,
         }
     }
 }
@@ -154,7 +151,7 @@ impl<'a> RsnRequest<'a> {
     }
 }
 
-/// Admit `request` to a WPA2-Personal BSS: PSK over CCMP without required
+/// Admit `request` to a WPA2 BSS: PSK over CCMP without required
 /// management frame protection and without a PMKID, as it caches none. The
 /// request's exact RSN elements.
 pub(crate) fn admit_psk(
@@ -170,7 +167,7 @@ pub(crate) fn admit_psk(
     request.elements()
 }
 
-/// What a request to a WPA3-Personal BSS says beside its admission.
+/// What a request to a WPA3 BSS says beside its admission.
 #[derive(Debug)]
 pub(crate) struct SaeRequest<'a> {
     pub ies: OwnedAssociationSecurityIes,
@@ -179,7 +176,7 @@ pub(crate) struct SaeRequest<'a> {
     pub sae_h2e: bool,
 }
 
-/// Admit `request` to a WPA3-Personal BSS: SAE over CCMP, able to protect its
+/// Admit `request` to a WPA3 BSS: SAE over CCMP, able to protect its
 /// management frames. Whether a PMKSA stands for it is the caller's.
 pub(crate) fn admit_sae<'a>(
     request: &ApAssociationSecurityObservation<'a>,

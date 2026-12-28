@@ -802,7 +802,7 @@ const BEACONS: BeaconInterval = BeaconInterval::new(TimeUnits::new(100)).unwrap(
 fn profile() -> ApProfile<CLIENTS> {
     ApProfile {
         ssid: Ssid::new(b"ap").unwrap(),
-        security: ApSecurity::Wpa2Personal {
+        security: ApSecurity::Wpa2 {
             pmk: Pmk::from_bytes(PMK),
         },
         dtim_period: DtimPeriod::new(1).unwrap(),

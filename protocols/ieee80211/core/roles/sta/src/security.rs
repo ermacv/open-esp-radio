@@ -12,18 +12,17 @@ use oer_protocols_ieee80211_wire::{
     station::{GroupManagementSuite, SelectedRsn},
 };
 
-/// What one station request admits.
-///
-/// A personal request never downgrades: WPA2-Personal admits PSK or, as the
-/// vendor's WPA3-enabled station does, upgrades to SAE whenever the access
-/// point offers it; WPA3-Personal admits SAE only.
+/// What one station request admits, by the modes of the Wi-Fi Alliance's WPA3 Specification 4.0.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaSecurityPolicy {
     Open,
-    Wpa2Personal,
-    /// PSK credentials only: never select SAE, including transition BSSes.
-    Wpa2Psk,
-    Wpa3Personal,
+    /// The pre-shared key alone: SAE is never taken, where a network has both too.
+    Wpa2,
+    /// The transition mode (2.3): SAE wherever the access point offers it with protected management
+    /// frames, as the vendor's WPA3-enabled station does, else the pre-shared key.
+    Wpa2AndWpa3,
+    /// SAE alone (2.2).
+    Wpa3,
 }
 
 impl StaSecurityPolicy {
@@ -31,18 +30,18 @@ impl StaSecurityPolicy {
     pub const fn link_protection(self) -> LinkProtection {
         match self {
             Self::Open => LinkProtection::Open,
-            Self::Wpa2Personal | Self::Wpa2Psk | Self::Wpa3Personal => LinkProtection::Ccmp,
+            Self::Wpa2 | Self::Wpa2AndWpa3 | Self::Wpa3 => LinkProtection::Ccmp,
         }
     }
 
     /// The station's management frame protection. A personal station is
     /// always capable, as the vendor supplicant's configuration sets MFPC,
-    /// and WPA3-Personal requires it.
+    /// and one that takes SAE alone requires it.
     pub const fn management_protection(self) -> ManagementProtection {
         match self {
             Self::Open => ManagementProtection::Disabled,
-            Self::Wpa2Personal | Self::Wpa2Psk => ManagementProtection::Capable,
-            Self::Wpa3Personal => ManagementProtection::Required,
+            Self::Wpa2 | Self::Wpa2AndWpa3 => ManagementProtection::Capable,
+            Self::Wpa3 => ManagementProtection::Required,
         }
     }
 }
@@ -88,7 +87,7 @@ pub fn matches_security(record: &ScanRecord, mode: LinkProtection) -> bool {
 ///
 /// As the vendor's `ieee80211_parse_rsn` does, the station uses SAE whenever
 /// the access point offers it with management frame protection, then prefers
-/// PSK-SHA256 over PSK; [`StaSecurityPolicy::Wpa3Personal`] admits SAE only.
+/// PSK-SHA256 over PSK; [`StaSecurityPolicy::Wpa3`] admits SAE only.
 /// The station protects management frames whenever the access point is
 /// capable of it: the vendor supplicant then sets MFPC in its own element
 /// (the configuration's `capable` is always set). MFPR is the policy's: a station that takes SAE
@@ -153,27 +152,27 @@ fn select_personal_rsn(
     }
     let sae = management.capable() && rsn.akm_suites().contains(AkmSuite::SAE);
     let akm = match policy {
-        _ if sae && policy != StaSecurityPolicy::Wpa2Psk => {
+        _ if sae && policy != StaSecurityPolicy::Wpa2 => {
             AssociationAkm::Sae(if extended.is_some_and(|extended| extended.sae_h2e()) {
                 SaePwe::HashToElement
             } else {
                 SaePwe::HuntingAndPecking
             })
         }
-        StaSecurityPolicy::Wpa3Personal | StaSecurityPolicy::Open => {
+        StaSecurityPolicy::Wpa3 | StaSecurityPolicy::Open => {
             return Err(StaSecurityError::UnsupportedAkm);
         }
-        StaSecurityPolicy::Wpa2Personal | StaSecurityPolicy::Wpa2Psk
+        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2
             if rsn.akm_suites().contains(AkmSuite::PSK_SHA256) =>
         {
             AssociationAkm::PskSha256
         }
-        StaSecurityPolicy::Wpa2Personal | StaSecurityPolicy::Wpa2Psk
+        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2
             if rsn.akm_suites().contains(AkmSuite::PSK) =>
         {
             AssociationAkm::Psk
         }
-        StaSecurityPolicy::Wpa2Personal | StaSecurityPolicy::Wpa2Psk => {
+        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2 => {
             return Err(StaSecurityError::UnsupportedAkm);
         }
     };
@@ -264,9 +263,9 @@ pub fn select_association_rsn(
             Ok(SelectedRsn::OPEN)
         }
         StaSecurityPolicy::Open => Err(StaSecurityError::SecurityModeMismatch),
-        StaSecurityPolicy::Wpa2Personal
-        | StaSecurityPolicy::Wpa2Psk
-        | StaSecurityPolicy::Wpa3Personal => select_personal_rsn(access_point, policy),
+        StaSecurityPolicy::Wpa2AndWpa3 | StaSecurityPolicy::Wpa2 | StaSecurityPolicy::Wpa3 => {
+            select_personal_rsn(access_point, policy)
+        }
     }
 }
 

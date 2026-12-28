@@ -44,8 +44,8 @@ fn spp_is_agreed_wherever_the_access_point_shows_it() {
     ] {
         // Under SAE the RSNXE is there for hash to element, and has SPP by the same rule.
         for (akm, policy, h2e) in [
-            (2, StaSecurityPolicy::Wpa2Personal, 0),
-            (8, StaSecurityPolicy::Wpa3Personal, 0x20),
+            (2, StaSecurityPolicy::Wpa2AndWpa3, 0),
+            (8, StaSecurityPolicy::Wpa3, 0x20),
         ] {
             let protection = if akm == 8 { MFPC } else { 0 };
             let of = [0, 0x0f, 0xac, akm];
@@ -70,7 +70,7 @@ fn spp_is_agreed_wherever_the_access_point_shows_it() {
 #[test]
 fn a_wpa2_request_upgrades_to_sae_on_a_capable_transition_access_point() {
     let record = access_point_with_rsn(&[[0, 0x0f, 0xac, 8], [0, 0x0f, 0xac, 2]], 0x80);
-    let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa2Personal).unwrap();
+    let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa2AndWpa3).unwrap();
     assert_eq!(
         selected.negotiated_akm(),
         AssociationAkm::Sae(SaePwe::HuntingAndPecking)
@@ -83,7 +83,7 @@ fn a_wpa2_request_upgrades_to_sae_on_a_capable_transition_access_point() {
     // The RSNXE announces hash to element.
     assert_eq!(&selected.as_bytes()[22..], &SAE_RSNXE);
     assert!(selected.security().protects_management());
-    let alone = select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal).unwrap();
+    let alone = select_association_rsn(&record, StaSecurityPolicy::Wpa3).unwrap();
     assert_eq!(
         alone.negotiated_akm(),
         AssociationAkm::Sae(SaePwe::HuntingAndPecking)
@@ -95,7 +95,7 @@ fn a_wpa2_request_upgrades_to_sae_on_a_capable_transition_access_point() {
 #[test]
 fn a_resumed_sae_association_lists_its_pmkid_before_the_rsnxe() {
     let record = access_point_with_rsn(&[[0, 0x0f, 0xac, 8]], 0xc0);
-    let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal).unwrap();
+    let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa3).unwrap();
     let resumed = selected.with_pmkid(Pmkid::from_octets([0x5a; 16])).unwrap();
     let bytes = resumed.as_bytes();
     assert_eq!(bytes.len(), SELECTED_SECURITY_IES_CAPACITY);
@@ -118,7 +118,7 @@ fn the_access_point_rsnxe_selects_hash_to_element() {
     let mut record = access_point_with_rsn(&[[0, 0x0f, 0xac, 8]], 0xc0);
     record.set_rsnxe(&[244, 1, 0x20]).unwrap();
     assert_eq!(
-        select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal)
+        select_association_rsn(&record, StaSecurityPolicy::Wpa3)
             .unwrap()
             .negotiated_akm(),
         AssociationAkm::Sae(SaePwe::HashToElement)
@@ -129,16 +129,16 @@ fn the_access_point_rsnxe_selects_hash_to_element() {
 fn sae_needs_management_frame_protection_and_wpa3_needs_sae() {
     // SAE without MFPC falls back to PSK for a WPA2 request only.
     let incapable = access_point_with_rsn(&[[0, 0x0f, 0xac, 8], [0, 0x0f, 0xac, 2]], 0);
-    let selected = select_association_rsn(&incapable, StaSecurityPolicy::Wpa2Personal).unwrap();
+    let selected = select_association_rsn(&incapable, StaSecurityPolicy::Wpa2AndWpa3).unwrap();
     assert_eq!(selected.negotiated_akm(), AssociationAkm::Psk);
     assert_eq!(selected.as_bytes().len(), SELECTED_RSN_IE_LEN);
     assert_eq!(
-        select_association_rsn(&incapable, StaSecurityPolicy::Wpa3Personal),
+        select_association_rsn(&incapable, StaSecurityPolicy::Wpa3),
         Err(StaSecurityError::UnsupportedAkm)
     );
     let psk_only = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], 0x80);
     assert_eq!(
-        select_association_rsn(&psk_only, StaSecurityPolicy::Wpa3Personal),
+        select_association_rsn(&psk_only, StaSecurityPolicy::Wpa3),
         Err(StaSecurityError::UnsupportedAkm)
     );
 }
@@ -147,7 +147,7 @@ fn sae_needs_management_frame_protection_and_wpa3_needs_sae() {
 fn an_access_point_without_mfpc_keeps_management_frames_unprotected() {
     let selected = select_association_rsn(
         &access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], 0),
-        StaSecurityPolicy::Wpa2Personal,
+        StaSecurityPolicy::Wpa2AndWpa3,
     )
     .unwrap();
     assert_eq!(&selected.as_bytes()[20..22], &[0, 4]);
@@ -158,7 +158,7 @@ fn an_access_point_without_mfpc_keeps_management_frames_unprotected() {
 fn psk_sha256_is_preferred_whenever_offered() {
     let record = access_point_with_rsn(&[[0, 0x0f, 0xac, 2], [0, 0x0f, 0xac, 6]], 0);
     assert_eq!(
-        &select_association_rsn(&record, StaSecurityPolicy::Wpa2Personal)
+        &select_association_rsn(&record, StaSecurityPolicy::Wpa2AndWpa3)
             .unwrap()
             .as_bytes()[14..20],
         &[1, 0, 0, 0x0f, 0xac, 6]
@@ -168,14 +168,14 @@ fn psk_sha256_is_preferred_whenever_offered() {
 #[test]
 fn required_management_frame_protection_needs_capability() {
     let required = access_point_with_rsn(&[[0, 0x0f, 0xac, 6]], MFPR | MFPC);
-    let selected = select_association_rsn(&required, StaSecurityPolicy::Wpa2Personal).unwrap();
+    let selected = select_association_rsn(&required, StaSecurityPolicy::Wpa2AndWpa3).unwrap();
     assert!(selected.security().protects_management());
     // The station stays capable only; it does not require protection.
     assert_eq!(&selected.as_bytes()[20..22], &[0x80, 4]);
     assert_eq!(
         select_association_rsn(
             &access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], MFPR),
-            StaSecurityPolicy::Wpa2Personal
+            StaSecurityPolicy::Wpa2AndWpa3
         ),
         Err(StaSecurityError::MalformedRsn)
     );
@@ -186,7 +186,7 @@ fn only_bip_cmac_128_protects_group_management_frames() {
     let mut gmac = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], MFPC);
     append_rsn_tail(&mut gmac, &[0, 0, 0x00, 0x0f, 0xac, 11]);
     assert_eq!(
-        select_association_rsn(&gmac, StaSecurityPolicy::Wpa2Personal),
+        select_association_rsn(&gmac, StaSecurityPolicy::Wpa2AndWpa3),
         Err(StaSecurityError::UnsupportedGroupManagementCipher)
     );
 }
@@ -197,13 +197,11 @@ fn complete_optional_rsn_tails_are_consumed_exactly() {
     let mut pmkid_tail = [0x5a; 18];
     pmkid_tail[..2].copy_from_slice(&1_u16.to_le_bytes());
     append_rsn_tail(&mut with_pmkid, &pmkid_tail);
-    assert!(select_association_rsn(&with_pmkid, StaSecurityPolicy::Wpa2Personal).is_ok());
+    assert!(select_association_rsn(&with_pmkid, StaSecurityPolicy::Wpa2AndWpa3).is_ok());
 
     let mut with_group_management = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], 1 << 7);
     append_rsn_tail(&mut with_group_management, &[0, 0, 0x00, 0x0f, 0xac, 6]);
-    assert!(
-        select_association_rsn(&with_group_management, StaSecurityPolicy::Wpa2Personal).is_ok()
-    );
+    assert!(select_association_rsn(&with_group_management, StaSecurityPolicy::Wpa2AndWpa3).is_ok());
 }
 
 #[test]
@@ -224,7 +222,7 @@ fn truncated_or_trailing_rsn_optional_fields_are_rejected() {
         let mut record = access_point_with_rsn(&[[0, 0x0f, 0xac, 2]], 0);
         append_rsn_tail(&mut record, tail);
         assert_eq!(
-            select_association_rsn(&record, StaSecurityPolicy::Wpa2Personal),
+            select_association_rsn(&record, StaSecurityPolicy::Wpa2AndWpa3),
             Err(StaSecurityError::MalformedRsn)
         );
     }
@@ -247,7 +245,7 @@ fn open_ap_needs_no_security_ie() {
             .is_empty()
     );
     assert_eq!(
-        select_association_rsn(&record, StaSecurityPolicy::Wpa2Psk),
+        select_association_rsn(&record, StaSecurityPolicy::Wpa2),
         Err(StaSecurityError::SecurityModeMismatch)
     );
 }
@@ -255,7 +253,7 @@ fn open_ap_needs_no_security_ie() {
 #[test]
 fn a_second_pmkid_is_rejected_without_growing_the_selected_elements() {
     let record = access_point_with_rsn(&[[0, 0x0f, 0xac, 8]], 0xc0);
-    let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa3Personal).unwrap();
+    let selected = select_association_rsn(&record, StaSecurityPolicy::Wpa3).unwrap();
     let resumed = selected.with_pmkid(Pmkid::from_octets([0x5a; 16])).unwrap();
     assert_eq!(resumed.with_pmkid(Pmkid::from_octets([0xa5; 16])), None);
     assert_eq!(resumed.as_bytes().len(), SELECTED_SECURITY_IES_CAPACITY);
@@ -350,10 +348,7 @@ fn a_wpa3_access_point_profile_selects_sae_with_hash_to_element() {
             rsnx_element(RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true)).as_bytes(),
         )
         .unwrap();
-    for policy in [
-        StaSecurityPolicy::Wpa3Personal,
-        StaSecurityPolicy::Wpa2Personal,
-    ] {
+    for policy in [StaSecurityPolicy::Wpa3, StaSecurityPolicy::Wpa2AndWpa3] {
         let selected = select_association_rsn(&record, policy).unwrap();
         assert_eq!(
             selected.negotiated_akm(),
@@ -380,14 +375,14 @@ fn security_matching_admits_one_exact_mode() {
 fn a_psk_only_owner_never_selects_sae_or_an_open_network() {
     let transition = access_point_with_rsn(&[[0, 0x0f, 0xac, 8], [0, 0x0f, 0xac, 2]], 0x80);
     assert_eq!(
-        select_association_rsn(&transition, StaSecurityPolicy::Wpa2Psk)
+        select_association_rsn(&transition, StaSecurityPolicy::Wpa2)
             .unwrap()
             .negotiated_akm(),
         AssociationAkm::Psk
     );
     let sae = access_point_with_rsn(&[[0, 0x0f, 0xac, 8]], 0xc0);
     assert_eq!(
-        select_association_rsn(&sae, StaSecurityPolicy::Wpa2Psk),
+        select_association_rsn(&sae, StaSecurityPolicy::Wpa2),
         Err(StaSecurityError::UnsupportedAkm)
     );
 }

@@ -87,7 +87,7 @@ fn a_start_tells_the_engine_of_the_network() {
         assert_eq!(facts.bss.own.rate(), LegacyRate::Dsss1M);
         let policy = match keys {
             BssKeys::Open => ApSecurityPolicy::Open,
-            BssKeys::Ccmp128 { .. } => ApSecurityPolicy::Wpa2Personal,
+            BssKeys::Ccmp128 { .. } => ApSecurityPolicy::Wpa2,
         };
         assert_eq!(facts.says.security, policy.advertisement());
         assert_eq!(

@@ -499,8 +499,8 @@ impl Security {
     pub(super) const fn policy(&self) -> ApSecurityPolicy {
         match self {
             Self::Open(_) => ApSecurityPolicy::Open,
-            Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2Personal,
-            Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3Personal,
+            Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2,
+            Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }
 }

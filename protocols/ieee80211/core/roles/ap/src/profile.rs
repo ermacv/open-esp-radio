@@ -11,11 +11,11 @@ use crate::security_policy::ApSecurityPolicy;
 /// How the network protects its links. Secrets erase themselves on drop.
 pub enum ApSecurity {
     Open,
-    Wpa2Personal {
+    Wpa2 {
         pmk: Pmk,
     },
     /// The password and its token for the network's name, derived with it.
-    Wpa3Personal {
+    Wpa3 {
         credential: SaeCredential,
     },
 }
@@ -25,8 +25,8 @@ impl ApSecurity {
     pub const fn policy(&self) -> ApSecurityPolicy {
         match self {
             Self::Open => ApSecurityPolicy::Open,
-            Self::Wpa2Personal { .. } => ApSecurityPolicy::Wpa2Personal,
-            Self::Wpa3Personal { .. } => ApSecurityPolicy::Wpa3Personal,
+            Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2,
+            Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }
 }

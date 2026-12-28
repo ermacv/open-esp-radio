@@ -633,11 +633,18 @@ fn build_station<'id, const G: usize, C: InstanceChannel<Caps = Caps>>(
 /// A personal profile's security: the password and its token, and an
 /// unrelated PMK.
 fn personal() -> StaSecurity {
-    StaSecurity::Personal {
+    StaSecurity::Wpa2AndWpa3 {
         credential: crate::join::sae::peer::credential(SSID, b"password"),
         // Deliberately unrelated to the SAE password: a SAE handshake must
         // prove the negotiated PMK, never this provisioned PSK.
         pmk: Pmk::from_bytes(PMK),
+    }
+}
+
+/// A profile's security by SAE alone, of the same password.
+fn sae_alone() -> StaSecurity {
+    StaSecurity::Wpa3 {
+        credential: crate::join::sae::peer::credential(SSID, b"password"),
     }
 }
 
@@ -2824,10 +2831,7 @@ fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
             station.set_profile(test_profile(personal())).unwrap();
             (station, credits)
         });
-        assert_eq!(
-            world.station.policy(),
-            Some(StaSecurityPolicy::Wpa2Personal)
-        );
+        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2AndWpa3));
     });
 }
 
@@ -2842,7 +2846,7 @@ fn a_station_joins_a_wpa2_network_through_the_four_way_handshake() {
                 mint,
                 3,
                 if psk_only {
-                    StaSecurity::Wpa2Personal {
+                    StaSecurity::Wpa2 {
                         pmk: Pmk::from_bytes(PMK),
                     }
                 } else {
