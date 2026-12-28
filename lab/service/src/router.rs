@@ -9,6 +9,10 @@
 use std::{sync::atomic::Ordering, time::Duration};
 
 use oer_lab_arbiter::journal::Journal;
+use oer_lab_capture::{
+    channel::{Ghz2_4Channel, describe},
+    monitor, quote,
+};
 use oer_lab_model::Stand;
 use oer_lab_records::{
     claims::spectrum::{Emits, Need, Spectrum},
@@ -17,9 +21,8 @@ use oer_lab_records::{
     spans,
 };
 use oer_lab_router::{
-    channel::{Ghz2_4Channel, StationChannel, describe},
+    channel::StationChannel,
     mac::Mac,
-    monitor,
     router::{self, Profile},
     ssh::{Remote, Ssh},
     station::{
@@ -37,6 +40,10 @@ type Result<T> = std::result::Result<T, String>;
 
 /// How long an observer looks at its stop flag between checks.
 const POLL: Duration = Duration::from_millis(100);
+
+/// Print the router's time since the epoch, seconds and nanoseconds: its `date` knows whole
+/// seconds alone.
+const TIME: &str = "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
 
 /// The router the stand file names, and its AP.
 struct Fixture {
@@ -238,7 +245,13 @@ pub(crate) fn run(
             let kept = monitor::Kept::new(*octets).ok_or_else(|| {
                 format!("{octets} octets of a frame do not hold its headers, {CAPTURE_OCTETS} do")
             })?;
-            let mut host = monitor::ssh::SshHost::new(router.ssh.parallel(), &router.radio);
+            let mut host = monitor::shell::ShellHost::new(
+                router.ssh.parallel(),
+                monitor::shell::Radio {
+                    phy: format!("phy=$(iwinfo nl80211 phyname {})", quote(&router.radio)?),
+                    time: TIME,
+                },
+            );
             let mut sink = Capture { io };
             json(monitor::capture(
                 &mut host,
@@ -259,13 +272,13 @@ pub(crate) fn run(
     }
 }
 
-/// The router listens where a run is, and nowhere else: `channel` lies in one of the ranges of
-/// the `air` that leases claim. Its own channels, which the stand file names, are its access
-/// point's.
+/// A capture listens where a run is, and nowhere else: `channel` lies in one of the ranges of
+/// the `air` that leases claim. The router's own channels, which the stand file names, are its
+/// access point's.
 ///
 /// # Errors
 /// No run holds that channel.
-fn beside_a_run(channel: Ghz2_4Channel, air: &[Spectrum]) -> Result<()> {
+pub(crate) fn beside_a_run(channel: Ghz2_4Channel, air: &[Spectrum]) -> Result<()> {
     let listens = Spectrum::wifi(channel, Need::None, Emits::None);
     if air.iter().any(|range| range.holds(&listens)) {
         Ok(())
@@ -280,8 +293,8 @@ fn beside_a_run(channel: Ghz2_4Channel, air: &[Spectrum]) -> Result<()> {
 /// The capture's stream: the operation's output, which refuses what its
 /// client does not take, and its readiness (`Reply::Ready`); the
 /// operation's stop is the cancellation.
-struct Capture<'a> {
-    io: &'a OperationIo,
+pub(crate) struct Capture<'a> {
+    pub(crate) io: &'a OperationIo,
 }
 
 impl monitor::Sink for Capture<'_> {
@@ -401,7 +414,7 @@ fn quiet(router: &mut Fixture) -> Result<()> {
     router
         .ssh
         .run(&router::park_script(&router.radio, &router.ap_section)?)?;
-    let radio = router::quote(&router.radio)?;
+    let radio = quote(&router.radio)?;
     // The radio's PHY index, then every interface: `iw dev` lists nothing
     // for a PHY without interfaces, so only the script's exit, which `run`
     // checks, tells that from a failure.
@@ -435,7 +448,7 @@ fn quiet(router: &mut Fixture) -> Result<()> {
 /// tells what stayed.
 fn removal(names: &[String]) -> Result<String> {
     names.iter().try_fold(String::new(), |script, name| {
-        let name = router::quote(name)?;
+        let name = quote(name)?;
         Ok(format!("{script}iw dev {name} del 2>/dev/null || true\n"))
     })
 }
@@ -510,7 +523,7 @@ fn phy_interfaces(listing: &str, index: u32) -> Result<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_lab_router::channel::ChannelWidth;
+    use oer_lab_capture::channel::ChannelWidth;
 
     #[test]
     fn the_router_listens_on_a_run_s_channel_and_on_no_other() {

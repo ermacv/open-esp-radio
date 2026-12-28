@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 
+use oer_lab_capture::quote;
+
 use crate::{
     mac::Mac,
-    router::quote,
     ssh::{Remote, Result, token},
 };
 use zeroize::Zeroizing;

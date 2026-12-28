@@ -548,6 +548,14 @@ pub(crate) fn devices(
         }
         Some(DevicesCommand::Release {
             board: Some(board), ..
+        }) if board == oer_lab_records::readiness::LAPTOP => {
+            // Its recovery gives the radio back anew: nothing to confirm.
+            client.return_resource(oer_lab_records::readiness::LAPTOP)?;
+            println!("the laptop's radio is being recovered");
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        Some(DevicesCommand::Release {
+            board: Some(board), ..
         }) if board == oer_lab_records::readiness::PHONE => {
             // Its recovery asks the phone again: nothing to confirm.
             client.return_resource(oer_lab_records::readiness::PHONE)?;
@@ -555,7 +563,7 @@ pub(crate) fn devices(
             return Ok(std::process::ExitCode::SUCCESS);
         }
         Some(DevicesCommand::Release { board, confirm, .. }) => {
-            let board = board.ok_or("name a board, `router`, `phone` or pass --stand")?;
+            let board = board.ok_or("name a board, `router`, `phone`, `laptop` or pass --stand")?;
             let mac = stand()?.resolve(&board)?.device_id()?.to_string();
             let resource = format!("board:{mac}");
             let unavailable = client
@@ -681,7 +689,7 @@ enum DevicesCommand {
         #[arg(long)]
         reason: String,
     },
-    /// Return a board, the router, the phone, or the whole stand to service.
+    /// Return a board, the router, the phone, the laptop's radio, or the whole stand to service.
     #[command(group(clap::ArgGroup::new("what").required(true).args(["board", "stand"])))]
     Release {
         #[arg(value_name = "NAME|MAC")]

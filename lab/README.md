@@ -19,6 +19,8 @@ client's release answers with what was left unavailable.
 | --- | --- |
 | `board/` | what the stand adds to an attached board: its hub port, power and ladder of resets |
 | `router/` | the lab router and its SSH |
+| `laptop/` | the Wi-Fi radio of the service's host |
+| `capture/` | a capture of the air, on the router's radio or the laptop's |
 | `phone/` | a person's phone on USB, worked in its Wi-Fi settings |
 | `arbiter/`, `model/`, `records/` | the leases, the stand file's model, and the records the stand's programs exchange and store |
 | `service/`, `client/`, `cli/`, `stand/` | the LAB service, its client, the client commands, and `cargo stand` over both |

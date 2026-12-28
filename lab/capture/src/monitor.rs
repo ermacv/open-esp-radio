@@ -37,8 +37,10 @@ pub use stream::{Clock, HostClock, Next, Observer, ReaderEvent, STREAM_DEPTH, St
 use oer_lab_records::router::{CaptureCounts, CaptureListened, CaptureReport, CaptureWidth};
 
 use crate::{
+    Result,
     channel::{ChannelWidth, Ghz2_4Channel, Tuned, describe, iw_width},
-    ssh::{Result, Stderr, read_stderr},
+    quote,
+    stderr::{Stderr, read_stderr},
 };
 use std::{
     io::Read,
@@ -579,8 +581,8 @@ pub fn capture<H: Host, S: Sink, C: Clock>(
 fn create_script(phy: &str, name: &str) -> Result<String> {
     Ok(format!(
         "set -e\niw phy {} interface add {} type monitor\n",
-        crate::router::quote(phy)?,
-        crate::router::quote(name)?
+        quote(phy)?,
+        quote(name)?
     ))
 }
 
@@ -588,7 +590,7 @@ fn create_script(phy: &str, name: &str) -> Result<String> {
 /// read it back: no global setting and no other interface changes. A
 /// kernel without that file refuses the capture.
 fn isolate_script(name: &str) -> Result<String> {
-    let file = crate::router::quote(&format!("/proc/sys/net/ipv6/conf/{name}/disable_ipv6"))?;
+    let file = quote(&format!("/proc/sys/net/ipv6/conf/{name}/disable_ipv6"))?;
     Ok(format!(
         "set -e\necho 1 > {file}\n[ \"$(cat {file})\" = 1 ]\n"
     ))
@@ -597,7 +599,7 @@ fn isolate_script(name: &str) -> Result<String> {
 /// Bring the monitor `name` up, tune it to `channel` at its width, and print the line of what
 /// the radio is on.
 fn up_script(name: &str, channel: Ghz2_4Channel) -> Result<String> {
-    let name = crate::router::quote(name)?;
+    let name = quote(name)?;
     Ok(format!(
         "set -e\nip link set {name} up\niw dev {name} set channel {} {}\n\
          iw dev {name} info | grep '^[[:space:]]*channel '\n",
@@ -633,15 +635,11 @@ fn capture_script(name: &str, Kept(octets): Kept) -> Result<String> {
     Ok(format!(
         "echo \"oer-capture-pid $$\" >&2\n\
          exec tcpdump -i {} -Q in -y IEEE802_11_RADIO -s {octets} -U -w -\n",
-        crate::router::quote(name)?
+        quote(name)?
     ))
 }
 
-/// Print the router's time since the epoch, seconds and nanoseconds: its `date` knows whole
-/// seconds alone.
-const TIME_SCRIPT: &str = "ucode -e 'let now = clock(); print(now[0], \" \", now[1], \"\\n\")'\n";
-
-/// The time that [`TIME_SCRIPT`] prints.
+/// The time that [`Radio::time`]'s script prints.
 fn time(line: &str) -> Result<Duration> {
     line.trim()
         .split_once(' ')
@@ -699,83 +697,88 @@ pub fn parse_listing(text: &str) -> Result<Listing> {
             all.push(name);
         } else if current.is_none() {
             return Err(format!("`iw dev` printed `{line}` before any PHY"));
+        } else {
+            // A line of an interface: its channel, its type.
         }
     }
     Ok(Listing { phy, on_radio, all })
 }
 
-/// The router over SSH.
-pub mod ssh {
+/// A radio of a machine whose shell this reaches.
+pub mod shell {
     use super::{
         Clock, Diagnostics, Ghz2_4Channel, Host, Kept, Listing, Next, Process, StderrReader,
         Stream, Tuned, Wait, parse_listing,
     };
-    use crate::{
-        router::quote,
-        ssh::{Remote, Result, Ssh},
-    };
+    use crate::{Machine, Result, quote};
     use std::{
         sync::{Arc, Mutex, PoisonError, mpsc},
         time::Duration,
     };
 
-    /// The router's `radio` (its UCI `wifi-device` section) over `ssh`.
-    pub struct SshHost {
-        ssh: Ssh,
-        radio: String,
+    /// What the shells of two machines do in two ways.
+    pub struct Radio {
+        /// Shell that sets `phy` to the radio's PHY (`phyN`).
+        pub phy: String,
+        /// The script that prints the machine's time since the epoch, seconds and nanoseconds.
+        pub time: &'static str,
     }
 
-    impl SshHost {
-        pub fn new(ssh: Ssh, radio: &str) -> Self {
-            Self {
-                ssh,
-                radio: radio.to_owned(),
-            }
+    /// `radio` of `machine`.
+    pub struct ShellHost<M> {
+        machine: M,
+        radio: Radio,
+    }
+
+    impl<M: Machine> ShellHost<M> {
+        pub const fn new(machine: M, radio: Radio) -> Self {
+            Self { machine, radio }
         }
     }
 
-    impl Host for SshHost {
-        type Process = SshProcess;
+    impl<M: Machine> Host for ShellHost<M> {
+        type Process = ShellProcess<M>;
 
         fn listing(&mut self) -> Result<Listing> {
-            let radio = quote(&self.radio)?;
-            parse_listing(&self.ssh.run(&format!(
-                "set -e\nphy=$(iwinfo nl80211 phyname {radio})\necho \"$phy\"\n\
-                 cat \"/sys/class/ieee80211/$phy/index\"\niw dev\n"
+            parse_listing(&self.machine.run(&format!(
+                "set -e\n{}\necho \"$phy\"\n\
+                 cat \"/sys/class/ieee80211/$phy/index\"\niw dev\n",
+                self.radio.phy
             ))?)
         }
 
         fn create(&mut self, phy: &str, name: &str) -> Result<()> {
-            self.ssh.run(&super::create_script(phy, name)?)?;
+            self.machine.run(&super::create_script(phy, name)?)?;
             Ok(())
         }
 
         fn isolate(&mut self, name: &str) -> Result<()> {
-            self.ssh.run(&super::isolate_script(name)?)?;
+            self.machine.run(&super::isolate_script(name)?)?;
             Ok(())
         }
 
         fn up(&mut self, name: &str, channel: Ghz2_4Channel) -> Result<Tuned> {
-            super::tuned(&self.ssh.run(&super::up_script(name, channel)?)?)
+            super::tuned(&self.machine.run(&super::up_script(name, channel)?)?)
         }
 
-        fn start(&mut self, name: &str, kept: Kept) -> Result<SshProcess> {
-            SshProcess::start(self.ssh.parallel(), &super::capture_script(name, kept)?)
+        fn start(&mut self, name: &str, kept: Kept) -> Result<ShellProcess<M>> {
+            ShellProcess::start(self.machine.another(), &super::capture_script(name, kept)?)
         }
 
         fn time(&mut self) -> Result<Duration> {
-            super::time(&self.ssh.run(super::TIME_SCRIPT)?)
+            super::time(&self.machine.run(self.radio.time)?)
         }
 
         fn remove(&mut self, name: &str) -> Result<()> {
-            self.ssh.run(&format!("iw dev {} del\n", quote(name)?))?;
+            self.machine
+                .run(&format!("iw dev {} del\n", quote(name)?))?;
             Ok(())
         }
     }
 
-    /// `tcpdump` on the router, its stream read by a [`Stream`].
-    pub struct SshProcess {
-        ssh: Ssh,
+    /// `tcpdump` on the machine, its stream read by a [`Stream`].
+    pub struct ShellProcess<M> {
+        machine: M,
         child: oer_os_process::owned::Child,
         stream: Stream,
         ready: mpsc::Receiver<()>,
@@ -792,12 +795,14 @@ pub mod ssh {
             *pid.lock().unwrap_or_else(PoisonError::into_inner) = number.trim().parse().ok();
         } else if super::announces_listening(line) {
             let _ = announce.try_send(());
+        } else {
+            // Of what else it says the diagnostics keep the text.
         }
     }
 
-    impl SshProcess {
-        fn start(ssh: Ssh, script: &str) -> Result<Self> {
-            let mut child = ssh.start(script)?;
+    impl<M: Machine> ShellProcess<M> {
+        fn start(machine: M, script: &str) -> Result<Self> {
+            let mut child = machine.start(script)?;
             let stdout = child.take_stdout().ok_or("the capture has no stdout")?;
             let stderr = child.take_stderr().ok_or("the capture has no stderr")?;
             let stream = Stream::spawn(stdout, ())?;
@@ -806,7 +811,7 @@ pub mod ssh {
             let seen = pid.clone();
             let stderr = StderrReader::spawn(stderr, move |line| observe(line, &seen, &announce));
             Ok(Self {
-                ssh,
+                machine,
                 child,
                 stream,
                 ready,
@@ -821,7 +826,7 @@ pub mod ssh {
         }
     }
 
-    impl Process for SshProcess {
+    impl<M: Machine> Process for ShellProcess<M> {
         fn ready<C: Clock>(&mut self, clock: &C, until: C::Instant) -> Result<()> {
             match clock.recv(&self.ready, until) {
                 Wait::Message(()) => Ok(()),
@@ -837,7 +842,7 @@ pub mod ssh {
 
         fn stop(&mut self) -> Result<()> {
             let pid = self.pid().ok_or("the capture never named its process")?;
-            self.ssh
+            self.machine
                 .run(&format!("kill -TERM {pid} 2>/dev/null || true\n"))?;
             Ok(())
         }
@@ -859,11 +864,11 @@ pub mod ssh {
             if let Some(stderr) = self.stderr.take() {
                 self.diagnostics = stderr.join();
             }
-            // Gone on the router too, whatever the local side saw.
+            // Gone on the machine too, whatever the local side saw.
             let gone = match self.pid() {
                 None => Err("the capture never named its process".to_owned()),
                 Some(pid) => self
-                    .ssh
+                    .machine
                     .run(&format!(
                         "if kill -0 {pid} 2>/dev/null; then kill -KILL {pid}; sleep 1; \
                          ! kill -0 {pid} 2>/dev/null; fi\n"
@@ -881,7 +886,7 @@ pub mod ssh {
             match (exit, read, gone) {
                 (Ok(exit), Ok(bytes), Ok(())) => Ok(format!("{exit}, {bytes} bytes read")),
                 (exit, read, gone) => Err(format!(
-                    "exit: {}; reader: {}; on the router: {}",
+                    "exit: {}; reader: {}; on the machine: {}",
                     exit.unwrap_or_else(|e| e),
                     read.map_or_else(|e| e, |bytes| format!("{bytes} bytes read")),
                     gone.map_or_else(|e| format!("may still run: {e}"), |()| "gone".to_owned())

@@ -5,7 +5,10 @@ use std::{io::Read as _, net::Ipv4Addr, process::ExitCode};
 
 use oer_lab_client::{client::Client, protocol::Operation};
 use oer_lab_records::{
-    claims::{AIR, Claim},
+    claims::{
+        Claim,
+        spectrum::{Emits, Need, Spectrum},
+    },
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{PHONE, ROUTER},
     router::{
@@ -13,6 +16,8 @@ use oer_lab_records::{
         RouterOperation, RouterSecurity, RsnOverriding,
     },
 };
+
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 use crate::Result;
 
@@ -87,6 +92,16 @@ enum FormatArg {
 }
 
 impl FormatArg {
+    /// The part of the air that it takes on `channel`.
+    fn over(self, channel: u8) -> Result<Ghz2_4Channel> {
+        let width = match self {
+            Self::NonHt | Self::Ht20 | Self::He20 => ChannelWidth::Mhz20,
+            Self::Ht40 | Self::He40 if channel < 7 => ChannelWidth::Mhz40Above,
+            Self::Ht40 | Self::He40 => ChannelWidth::Mhz40Below,
+        };
+        Ok(Ghz2_4Channel::new(channel, width).map_err(|error| error.to_string())?)
+    }
+
     /// On `channel`, the secondary where the router has an HE network's too.
     const fn on(self, channel: u8) -> RouterFormat {
         let wide = if channel < 7 {
@@ -134,11 +149,14 @@ pub(crate) fn phone(owner: String, cli: PhoneCli) -> Result<ExitCode> {
             let mut client = crate::service::lease(
                 owner,
                 String::from("stand phone check"),
-                vec![
-                    Claim::exclusive(PHONE),
-                    Claim::exclusive(ROUTER),
-                    Claim::exclusive(AIR),
-                ],
+                [Claim::exclusive(PHONE), Claim::exclusive(ROUTER)]
+                    .into_iter()
+                    // Its channel alone, so that an ear may stand beside it there.
+                    .chain(
+                        Spectrum::wifi(args.format.over(channel)?, Need::Strict, Emits::Normal)
+                            .claims(),
+                    )
+                    .collect(),
             )?;
             let whole = check(&mut client, channel, &args)?;
             let code = if whole {

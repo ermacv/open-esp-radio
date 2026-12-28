@@ -24,10 +24,10 @@ use oer_lab_records::station_link::{
 };
 
 use super::mac_text;
+use oer_lab_capture::{channel::Tuned, quote};
+
 use crate::{
-    channel::Tuned,
     mac::Mac,
-    router::quote,
     ssh::{Remote, Result},
 };
 

@@ -11,10 +11,14 @@ use std::{
 use oer_lab_records::router::EchoCount;
 use oer_os_process::owned::Child;
 
+use oer_lab_capture::{
+    quote,
+    stderr::{Stderr, read_stderr},
+};
+
 use crate::{
     mac::Mac,
-    router::quote,
-    ssh::{CommandObservation, Result, Ssh, Stderr, read_stderr},
+    ssh::{CommandObservation, Result, Ssh},
 };
 
 /// What the capture may last beyond the series it sees: a peer's own, which

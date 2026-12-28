@@ -272,6 +272,18 @@ fn the_stand_s_report_names_every_part() {
 }
 
 #[test]
+fn a_laptop_operation_keeps_its_form() {
+    form(
+        &oer_lab_records::laptop::LaptopOperation::Listen {
+            channel: 13,
+            width: CaptureWidth::Ht40Below,
+            octets: 128,
+        },
+        r#"{"laptop":"listen","channel":13,"width":"ht40-below","octets":128}"#,
+    );
+}
+
+#[test]
 fn a_phone_operation_and_its_results_keep_their_forms() {
     use oer_lab_records::phone::{
         PhoneEchoes, PhoneJoined, PhoneLink, PhoneOperation, PhoneSecurity, PhoneWifi,

@@ -1,0 +1,17 @@
+[package]
+name = "oer-lab-laptop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The Wi-Fi radio of the laboratory's laptop: taken, given back, and listening"
+
+[dependencies]
+oer-lab-capture = { path = "../capture" }
+oer-lab-fixture = { path = "../fixture" }
+oer-os-process = { path = "../../os/process" }
+
+[lints]
+workspace = true

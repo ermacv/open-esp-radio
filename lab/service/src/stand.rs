@@ -29,7 +29,7 @@ use oer_lab_records::{
     claims::{AIR, Claim, covers},
     journal::ImageIdentity,
     phone::PhoneOperation,
-    readiness::{Emission, PHONE, ROUTER, resources},
+    readiness::{Emission, LAPTOP, PHONE, ROUTER, resources},
 };
 
 use crate::service::{Drivers, OperationIo};
@@ -388,6 +388,20 @@ impl Drivers for StandDrivers {
                 },
             };
         }
+        if recovery.resource == LAPTOP {
+            // Its end state: the host's interface as it was, managed, and the radio switched off.
+            let settled = self
+                .stand()
+                .and_then(|stand| crate::laptop::settle(self.parent, &stand));
+            return match settled {
+                Ok(()) => Confirmation::Ready,
+                Err(reason) => Confirmation::Unavailable {
+                    reason: format!("the laptop's radio is not given back: {reason}"),
+                    // It listens, and sends nothing.
+                    emission: Emission::Quiet,
+                },
+            };
+        }
         if recovery.resource == PHONE {
             // Its end state: nothing of ours on it. Whatever it sends then is
             // its owner's, as any phone's near the stand.
@@ -441,11 +455,14 @@ impl Drivers for StandDrivers {
         }
     }
 
-    /// The phone alone has something to prepare, for a lease that names it: a lease of the
-    /// whole stand is granted whether the phone is there or not.
+    /// The phone and the laptop's radio have something to prepare, for a lease that names them: a
+    /// lease of the whole stand is granted whether they can be had or not.
     fn prepare(&self, resource: &str, claims: &[Claim]) -> std::result::Result<(), String> {
         if resource == PHONE && claims.iter().any(|claim| claim.resource == PHONE) {
             crate::phone::is_ready(self.parent, &self.stand()?, &self.phone)?;
+        }
+        if resource == LAPTOP && claims.iter().any(|claim| claim.resource == LAPTOP) {
+            crate::laptop::hold(self.parent, &self.stand()?)?;
         }
         Ok(())
     }
@@ -588,6 +605,15 @@ impl Drivers for StandDrivers {
                     );
                 }
                 crate::router::run(self.parent, request, &self.stand()?, &io, &self.journal)
+            }
+            Operation::Laptop { request } => {
+                if !covers(claims, &[Claim::exclusive(LAPTOP)]) {
+                    return Err(
+                        "an operation of the laptop's radio needs a lease that holds it exclusively"
+                            .to_owned(),
+                    );
+                }
+                crate::laptop::run(self.parent, request, &self.stand()?, &io)
             }
             Operation::Phone { request } => {
                 if !covers(claims, &[Claim::exclusive(PHONE)]) {
@@ -764,7 +790,7 @@ impl<'a> IntoConsole for BoardIntoConsole<'a> {
 /// claims the air for; a router operation turns the router's own radio on,
 /// so its lease must hold the air. A monitor capture alone sends nothing: its
 /// access point is down, and its one interface is a monitor with IPv6 off
-/// (`oer-lab-router`, `monitor`), so it may stand beside who holds the air.
+/// (`oer-lab-capture`, `monitor`), so it may stand beside who holds the air.
 fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
     let request = match operation {
         Operation::Router { request } => request,

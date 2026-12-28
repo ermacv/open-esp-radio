@@ -7,7 +7,7 @@ scenarios and their own commands, judge results, and ask the service for
 every lease and every operation on a board, a hub port or the router. They
 build against its protocol and client ([`oer-lab-client`](../client/README.md))
 and the records they exchange ([`oer-lab-records`](../records/README.md))
-only: the service, the board drivers, the phone's ADB and the router's SSH stay out of their
+only: the service, the board drivers, the laptop's radio, the phone's ADB and the router's SSH stay out of their
 builds (`oer-tools-test-layers` checks the lock). The tools are trusted: nothing
 keeps a process from opening a port or the router's SSH itself, and nothing
 needs to.
@@ -91,7 +91,7 @@ client's protocol version and its run (above).
 ## Life cycle
 
 A lease is granted once the scheduler serves it; then the drivers prepare
-its resources (of the real stand the phone alone has something to prepare), and only
+its resources (of the real stand the phone and the laptop's radio alone have something to prepare), and only
 once the preparation left the lease does its client hear the grant. A
 resource that cannot be prepared ends the lease, which recovers it, and
 the client hears why.
@@ -155,6 +155,10 @@ the air, shared at least.
   power loss need the profile.
 - **Hub ports.** A port is switched off and on only under a lease of
   `hub-port:LOCATION:PORT`. The service runs `uhubctl` for every report.
+- **The laptop's radio.** It is a resource when the stand file's
+  `[local_station]` names an interface ([`oer-lab-laptop`](../laptop/README.md)).
+  Its end state: the host's interface alone on it, managed and down, and the
+  radio switched off. A capture on it follows the rules of the router's below.
 - **The phone.** It is a resource when the stand file names a `[phone]`
   ([`oer-lab-phone`](../phone/README.md)): a person's, which may be away. The
   grant of a lease that names it wakes it and refuses one that is away or
@@ -195,7 +199,7 @@ the air, shared at least.
   channels of the stand file are the access point's. It needs the router held
   exclusively: it streams one channel's pcap, at the width asked for, as the operation's output
   alone, until the operation stops, and tells its client `Ready` (a reply
-  apart from the bytes) once `tcpdump` listens (`oer-lab-router::monitor`), and
+  apart from the bytes) once `tcpdump` listens (`oer-lab-capture::monitor`), and
   its result names, by the router's clock that stamps the frames, from when
   until when it surely listened; an
   output its client does not take ends it, and the bytes refused are

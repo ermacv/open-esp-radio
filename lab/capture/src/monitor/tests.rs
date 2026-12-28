@@ -611,7 +611,7 @@ fn a_tcpdump_that_cannot_set_its_direction_never_announces_readiness() {
     let (announce, ready) = std::sync::mpsc::sync_channel(1);
     let seen = pid.clone();
     let reader = StderrReader::spawn(STDERR.as_bytes(), move |line| {
-        ssh::observe(line, &seen, &announce);
+        shell::observe(line, &seen, &announce);
     });
     let diagnostics = reader.join();
     assert_eq!(
@@ -789,7 +789,7 @@ fn tcpdumps_recorded_stderr_names_its_process_and_its_readiness_unchanged() {
     let (announce, ready) = std::sync::mpsc::sync_channel(1);
     let seen = pid.clone();
     let reader = StderrReader::spawn(STDERR.as_bytes(), move |line| {
-        ssh::observe(line, &seen, &announce);
+        shell::observe(line, &seen, &announce);
     });
     let diagnostics = reader.join();
     assert_eq!(ready.try_recv(), Ok(()));

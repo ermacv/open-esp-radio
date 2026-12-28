@@ -7,9 +7,10 @@ use std::{net::Ipv4Addr, time::Duration};
 use oer_lab_records::{router::EchoCount, spans};
 use serde::{Deserialize, Serialize};
 
+use oer_lab_capture::quote;
+
 use crate::{
     mac::Mac,
-    router::quote,
     ssh::{Remote, Result, Ssh},
 };
 
