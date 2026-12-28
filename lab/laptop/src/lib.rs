@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod radio;
+pub mod serve;
 pub mod shell;
 
 pub type Result<T> = std::result::Result<T, String>;

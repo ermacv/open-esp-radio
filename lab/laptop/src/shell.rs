@@ -16,7 +16,7 @@ use crate::Result;
 
 /// The longest that a script may take which is not a capture.
 const SHORT: Duration = Duration::from_secs(20);
-const RAISED: &str = "+net_admin,+net_raw";
+const RAISED: &str = "+net_admin,+net_raw,+net_bind_service";
 
 #[derive(Clone)]
 pub struct Shell {

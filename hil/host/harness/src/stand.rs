@@ -287,13 +287,15 @@ impl Session {
             .iter()
             .map(|board| board.mac.clone())
             .collect::<Vec<_>>();
+        let claims = claims(&macs, scenario, &selection.needs);
+        oer_lab_client::client::prepare(parent, &claims)?;
         client.acquire(
             LeaseRequest {
                 owner: owner.clone(),
                 work: format!("hil {}", scenario.name),
                 scenarios: vec![scenario.name.to_owned()],
                 run: None,
-                claims: claims(&macs, scenario, &selection.needs),
+                claims,
                 maintenance: None,
                 divisible: false,
             },

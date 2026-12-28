@@ -9,12 +9,12 @@ pub const MARK: &str = "held-by-the-service";
 
 /// The laptop's radio by the interface that the host has of it.
 pub struct Radio<M> {
-    machine: M,
-    /// The managed interface, quoted.
-    interface: String,
+    pub(crate) machine: M,
+    /// The interface that the host has, a word of the shell.
+    pub(crate) interface: String,
     /// The mark's directory, quoted, and the one of the helper's state.
     mark: String,
-    state: String,
+    pub(crate) state: String,
 }
 
 impl<M: Machine> Radio<M> {
@@ -44,7 +44,7 @@ impl<M: Machine> Radio<M> {
     }
 
     /// Shell that sets `phy`: the interface's, or this host's one where the interface is gone.
-    fn phy(&self) -> String {
+    pub(crate) fn phy(&self) -> String {
         format!(
             "if test -e /sys/class/net/{0}/phy80211; then phy=$(basename \"$(readlink /sys/class/net/{0}/phy80211)\")\n\
              else set -- /sys/class/ieee80211/phy*; test $# -eq 1 && test -e \"$1\" || \
@@ -105,7 +105,7 @@ impl<M: Machine> Radio<M> {
         )
     }
 
-    /// The end state: the host's interface alone on the radio, managed, down and without an address, the radio
+    /// The end state: the credentials of a network that was served gone, the host's interface alone on the radio, managed, down and without an address, the radio
     /// switched off, and no mark. A radio without our mark is not ours to touch, and is left as it stands.
     ///
     /// # Errors
@@ -122,11 +122,12 @@ impl<M: Machine> Radio<M> {
                  ip link set {interface} down\niw dev {interface} set type managed\n\
                  ip address flush dev {interface}\nrfkill block \"$id\"\n\
                  test \"$(cat /sys/class/rfkill/rfkill\"$id\"/soft)\" = 1\n\
-                 iw dev {interface} info | grep -q 'type managed'\nrmdir {mark}\n",
+                 iw dev {interface} info | grep -q 'type managed'\nrm -rf {state}/served\nrmdir {mark}\n",
                 mark = self.mark,
                 phy = self.phy(),
                 switch = SWITCH,
                 interface = self.interface,
+                state = self.state,
             ))
             .map(drop)
     }
@@ -231,6 +232,7 @@ mod tests {
             "set type managed",
             "rfkill block",
             "/soft)\" = 1",
+            &format!("rm -rf {STATE}/served\n"),
             &format!("rmdir {STATE}/{MARK}\n"),
         ]
         .map(|step| at(script, step));

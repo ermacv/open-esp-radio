@@ -158,7 +158,8 @@ the air, shared at least.
 - **The laptop's radio.** It is a resource when the stand file's
   `[local_station]` names an interface ([`oer-lab-laptop`](../laptop/README.md)).
   Its end state: the host's interface alone on it, managed and down, and the
-  radio switched off. A capture on it follows the rules of the router's below.
+  radio switched off, no network of ours on it. A capture on it follows the rules of
+  the router's below; an access point needs a lease that holds the air.
 - **The phone.** It is a resource when the stand file names a `[phone]`
   ([`oer-lab-phone`](../phone/README.md)): a person's, which may be away. The
   grant of a lease that names it wakes it and refuses one that is away or

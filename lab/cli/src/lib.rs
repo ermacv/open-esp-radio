@@ -154,8 +154,12 @@ fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
         Some(StandCommand::Owner(cli)) => command::owner(&ctx, cli),
         Some(StandCommand::Preempt(cli)) => command::preempt(&options.owner(parent, &ctx)?, cli),
         Some(StandCommand::Router(cli)) => router::router(options.owner(parent, &ctx)?, cli),
-        Some(StandCommand::Laptop(cli)) => laptop::laptop(options.owner(parent, &ctx)?, cli),
-        Some(StandCommand::Phone(cli)) => phone::phone(options.owner(parent, &ctx)?, cli),
+        Some(StandCommand::Laptop(cli)) => {
+            laptop::laptop(parent, &ctx.root, options.owner(parent, &ctx)?, cli)
+        }
+        Some(StandCommand::Phone(cli)) => {
+            phone::phone(parent, &ctx.root, options.owner(parent, &ctx)?, cli)
+        }
         Some(StandCommand::Discovery(cli)) => {
             discover::stand(parent, &ctx, || options.owner(parent, &ctx), cli)
         }
