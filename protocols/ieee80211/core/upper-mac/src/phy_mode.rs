@@ -1,8 +1,12 @@
 //! The PHY of one association, its format and its channel width, and the
 //! elements its request carries.
 use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, PhyFormat, Width};
+use oer_protocols_ieee80211_wire::channel::Band;
+use oer_protocols_ieee80211_wire::coexistence::HtWidth;
 use oer_protocols_ieee80211_wire::he::{HeCapabilities, HePeerState};
-use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
+use oer_protocols_ieee80211_wire::ht::{
+    HT_CAPABILITY_IE_LEN, HtLocalCapabilities, HtPeerCapabilities, ht_capability_element,
+};
 use oer_protocols_ieee80211_wire::station::{
     AssociationCapabilities, AssociationPhyElements, HeUlMuPowerCapability, StaPowerCapability,
 };
@@ -44,13 +48,28 @@ impl PhyMode {
         self.width
     }
 
-    /// The HT Capabilities element of a station in this mode, none of a non-HT one.
-    pub const fn ht_capability(self, capabilities: &AssociationCapabilities) -> Option<&[u8; 28]> {
-        match (self.format, self.width) {
-            (PhyFormat::NonHt, _) => None,
-            (PhyFormat::Ht, Width::Mhz20) => Some(&capabilities.ht.mhz20),
-            (PhyFormat::Ht, Width::Mhz40) => Some(&capabilities.ht.mhz40),
-            (PhyFormat::He, _) => Some(&capabilities.ht_with_he),
+    /// The HT Capabilities element of a station of `local` in this mode and `band`, none of a non-HT
+    /// one; to an access point of which `peer` was heard, with the shorter A-MPDU of the two and the
+    /// longer time between two of its MPDUs.
+    pub const fn ht_capability(
+        self,
+        local: HtLocalCapabilities,
+        band: Band,
+        peer: Option<HtPeerCapabilities>,
+    ) -> Option<[u8; HT_CAPABILITY_IE_LEN]> {
+        match self.format {
+            PhyFormat::NonHt => None,
+            PhyFormat::Ht | PhyFormat::He => {
+                Some(ht_capability_element(local, band, self.ht_width(), peer))
+            }
+        }
+    }
+
+    /// The width that such an element says.
+    pub const fn ht_width(self) -> HtWidth {
+        match self.width {
+            Width::Mhz20 => HtWidth::Mhz20,
+            Width::Mhz40 => HtWidth::Mhz40,
         }
     }
 }
@@ -142,27 +161,31 @@ impl NegotiatedPhy {
         }
     }
 
-    /// The elements the request carries: an HT request the HT element of its
-    /// width; an HE one the HT element beside HE, its HE element and its
+    /// The elements that the request carries in `band`: an HT request the HT element of its
+    /// width, by what the access point said; an HE one that element at 20 MHz, its HE element and its
     /// power elements.
     pub const fn elements(
         self,
         capabilities: &AssociationCapabilities,
+        band: Band,
     ) -> AssociationPhyElements<'_> {
+        let local = capabilities.ht;
         match self {
             Self::NonHt => AssociationPhyElements::NonHt,
-            Self::Ht { width, .. } => AssociationPhyElements::Ht {
-                ht_capability: match width {
-                    Width::Mhz20 => &capabilities.ht.mhz20,
-                    Width::Mhz40 => &capabilities.ht.mhz40,
-                },
+            Self::Ht { peer, .. } => AssociationPhyElements::Ht {
+                ht_capability: ht_capability_element(
+                    local,
+                    band,
+                    self.mode().ht_width(),
+                    Some(peer),
+                ),
             },
             Self::He {
+                peer,
                 power_capability,
                 he_ul_mu_power,
-                ..
             } => AssociationPhyElements::He {
-                ht_capability: &capabilities.ht_with_he,
+                ht_capability: ht_capability_element(local, band, HtWidth::Mhz20, Some(peer)),
                 he_capability: &capabilities.he,
                 power_capability,
                 he_ul_mu_power,

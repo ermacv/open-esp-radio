@@ -856,7 +856,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
             "protocols/ieee80211/runtime",
             "soc/espressif/esp32s31/hal",
             "soc/espressif/family/platform/executor",
-            "lab/fixture-helpers",
+            "lab/fixture",
         ] {
             assert!(
                 !external_crate_allowed(path, role(path).unwrap(), dependency),
@@ -870,7 +870,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
     for path in [
         "portable/crypto/software/aes",
         "hil/scenarios/aes",
-        "lab/fixture-helpers",
+        "lab/fixture",
     ] {
         assert!(
             external_crate_allowed(path, role(path).unwrap(), "aes"),
@@ -899,7 +899,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         "portable/crypto/software/curve",
         "ip/espressif/ecc/model",
         "hil/probes/esp32s31-ecc-facts",
-        "lab/fixture-helpers",
+        "lab/fixture",
     ] {
         assert!(
             external_crate_allowed(path, role(path).unwrap(), "p256"),
@@ -934,7 +934,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/contracts/lower-mac", true),
         ("protocols/network/testing/model", true),
         ("hil/probes/esp32s31-flash-reset", true),
-        ("lab/fixture-helpers", true),
+        ("lab/fixture", true),
     ] {
         assert_eq!(
             external_crate_allowed(path, role(path).unwrap(), "embassy-futures"),

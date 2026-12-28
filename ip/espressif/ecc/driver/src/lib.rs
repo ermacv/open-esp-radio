@@ -34,7 +34,7 @@ use oer_ip_espressif_ecc_block::{
 };
 use oer_portable_crypto_contracts_engine::block::EngineStopped;
 use oer_portable_crypto_contracts_engine::curve::{
-    Add, Asked, Check, Completion, Decompress, FieldElement, LEN, Map, Multiply, Operation,
+    Add, Asked, Check, Completion, Decompress, Engine, FieldElement, LEN, Map, Multiply, Operation,
     Verdict,
     procedure::{Decompression, Mapping, Modular, Turn},
 };
@@ -207,6 +207,15 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
             limit,
             last_stop: &mut self.last_stop,
         }
+    }
+}
+
+impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> Engine for EccCurve<'h, S, L, W, K> {
+    fn start<'e, A>(
+        &'e mut self,
+        operation: Operation<'_, A>,
+    ) -> impl Future<Output = Completion<A>> + use<'e, 'h, S, L, W, K, A> {
+        EccCurve::start(self, operation).ended()
     }
 }
 

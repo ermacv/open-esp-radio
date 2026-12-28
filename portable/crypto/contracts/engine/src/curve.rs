@@ -58,7 +58,8 @@
 //! completion of what it waits for. An engine has several askers: an access
 //! point's exchanges, a network's password token, a station. Who shares it,
 //! and in what order it serves them, is its owner's; one asker's wait for
-//! another is then one operation of the other's.
+//! another is then one operation of the other's. An operation that crosses to an owner in another task
+//! takes copies of its operands along ([`Question`]).
 //!
 //! # What the types carry
 //!
@@ -85,6 +86,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 use crate::block::EngineStopped;
 
 pub mod procedure;
+mod question;
+
+pub use question::{Question, Relayed};
 
 /// Octets of a scalar and of a coordinate.
 pub const LEN: usize = 32;
@@ -611,6 +615,15 @@ pub enum Operation<'a, A> {
         y: &'a Parity,
         asked: Asked<A, Decompress>,
     },
+}
+
+/// An engine of the curve that computes one operation at a time, whose owner lends it for each.
+pub trait Engine {
+    /// Start `operation`, whose operands are the engine's when this returns, and await its end.
+    fn start<'e, A>(
+        &'e mut self,
+        operation: Operation<'_, A>,
+    ) -> impl Future<Output = Completion<A>> + use<'e, Self, A>;
 }
 
 /// A kind of operation: what its answer is. There are the five of

@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, RateContro
 
 use super::access_point::{AccessPointLane, AccessPointTickets, BssIs, Looked};
 use super::beacons::Beat;
-use super::group::{GROUP_CATEGORY, GROUP_TID, GroupPeer, Sleeper, WindowIs};
+use super::group::{GROUP_CATEGORY, GROUP_TID, GroupKeyIs, GroupPeer, Sleeper, WindowIs};
 use super::keys::{EmptyKeyRoom, KeyAir, KeyRoom, Keyed, PeerKey};
 use super::radio::{Air, FrameGoes, Leaves, LiesFor, Radio, Stay, Stays};
 use super::rates::{Minted, width_on};
@@ -19,12 +19,13 @@ use super::room::{RoomOf, Roomed};
 use super::senders::{At, OwnAddresses, Senders};
 use super::station::{FrameEnd, StationLane, StopPlace, Unsent, Watched};
 use super::{
-    Agreements, AgreementsRoom, BackoffSource, BufferedTraffic, Carriage, Carrying, DataEvent,
-    DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace, Hold,
-    Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, LinkProtection,
-    NotLaid, NotRenumbered, OwnTurn, Peer, PolicyOf, Query, Question, QueueId, RX_BLOCK_ACK_WINDOW,
-    Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage, Silence, Sleep, Told,
-    VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own, withdraw_queue,
+    Agreements, AgreementsRoom, BackoffSource, Beaten, BufferedTraffic, Carriage, Carrying,
+    DataEvent, DataPlane, EnginePort, EngineTx, EventSink, FrontLength, Goes, GroupKey, GroupPlace,
+    Hold, Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard,
+    LinkProtection, NotLaid, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question,
+    QueueId, RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom,
+    RxBlockAckStorage, Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here,
+    more_than, withdraw_own, withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
@@ -447,7 +448,9 @@ pub trait Parts<
     fn data_went(&mut self, category: WmmAccessCategory);
 
     /// Do what is due of the access point's beacons at `now`.
-    fn beat(&mut self, _port: &mut P, _queues: &TxQueues<PEERS>, _now: Instant) {}
+    fn beat(&mut self, _port: &mut P, _queues: &TxQueues<PEERS>, _now: Instant) -> Beaten {
+        Beaten::AsBefore
+    }
 
     /// Take the access point's queues out of `going` while a beacon of it goes at `now`: they wait for
     /// its end.
@@ -578,6 +581,11 @@ pub trait Parts<
     /// End the group's window, when what goes in it has gone ([`GroupPeer::end_window`]).
     fn end_window(&mut self, _port: &P, _queues: &TxQueues<PEERS>) {}
 
+    /// Whether the group's window is open.
+    fn window(&self) -> WindowIs {
+        WindowIs::Shut
+    }
+
     /// The queues that wait for the group's: the clients', while its window is open and a frame
     /// of it is on the air, may go, or is being written: all of the group's frames go before any
     /// frame to one client (IEEE Std 802.11-2024, 11.2.3.4).
@@ -630,6 +638,9 @@ pub trait Parts<
     /// Each interface looks at its two lines ([`Line::look`]), and writes what it owes a peer next,
     /// once what it wrote before left the port.
     fn write_own(&mut self, port: &mut P, now: Instant);
+
+    /// Whether a frame but the network's lies in the port ([`Part::own_frames`]).
+    fn own_frames(&self, port: &P) -> OwnFrames;
 
     /// The buffers that the port keeps from the network, for what the interfaces write themselves
     /// and for the blocks that their controllers are owed.
@@ -1106,6 +1117,12 @@ macro_rules! of_one_part {
                 peer,
                 |part, own| part.write_key(own, port, events),
                 |_ap, group| {
+                    // Of the group a key's removal alone waits.
+                    if group.key_is() != GroupKeyIs::Leaving {
+                        #[cfg(test)]
+                        assert!(group.write_key(port).is_none());
+                        return None;
+                    }
                     if !quiet(port, peer) {
                         return None;
                     }
@@ -1126,6 +1143,12 @@ macro_rules! of_the_group {
             let $parts = self;
             let _ = $group;
             $ap.sleeper()
+        }
+
+        fn window(&self) -> WindowIs {
+            let $parts = self;
+            let _ = $ap;
+            $group.window()
         }
 
         fn group_goes_from(&mut self, now: Instant) {
@@ -1259,11 +1282,11 @@ fn beat_of<
     port: &mut P,
     queues: &TxQueues<PEERS>,
     now: Instant,
-) {
+) -> Beaten {
     // One that stops writes no beacon more, though its TSF runs until its keys are gone.
     let (BssIs::Runs(bss), StopPlace::Free | StopPlace::Waits(_)) = (&mut lane.bss, &lane.stop)
     else {
-        return;
+        return Beaten::AsBefore;
     };
     let waits =
         |part: &Part<'r, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
@@ -1293,8 +1316,9 @@ fn beat_of<
     match access_point.beats(port, bss, (waits, announced), now) {
         Beat::Opens => of_the_group.open(group, port, bss.facts.window, now),
         Beat::Rests => of_the_group.rests(),
-        Beat::Goes => {}
+        Beat::Goes => return Beaten::AsBefore,
     }
+    Beaten::Changed
 }
 
 /// The parts of a radio that is a station: its interface, and the places of the commands that its
@@ -1402,6 +1426,10 @@ where
 
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
+    }
+
+    fn own_frames(&self, port: &P) -> OwnFrames {
+        self.0.own_frames(port)
     }
 
     fn publish_own<D>(
@@ -1578,6 +1606,10 @@ where
         self.0.write_own(port, now);
     }
 
+    fn own_frames(&self, port: &P) -> OwnFrames {
+        self.0.own_frames(port)
+    }
+
     fn publish_own<D>(
         &mut self,
         port: &mut P,
@@ -1596,8 +1628,8 @@ where
         self.0.publish_own(port, gate, starting, (turn, None), more)
     }
 
-    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, now: Instant) {
-        beat_of(&mut *self.0, &mut self.1, &mut self.2, port, queues, now);
+    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, now: Instant) -> Beaten {
+        beat_of(&mut *self.0, &mut self.1, &mut self.2, port, queues, now)
     }
 
     fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
@@ -1839,6 +1871,13 @@ where
         self.1.write_own(port, now);
     }
 
+    fn own_frames(&self, port: &P) -> OwnFrames {
+        match self.0.own_frames(port) {
+            OwnFrames::None => self.1.own_frames(port),
+            OwnFrames::Lie => OwnFrames::Lie,
+        }
+    }
+
     fn publish_own<D>(
         &mut self,
         port: &mut P,
@@ -1864,8 +1903,8 @@ where
         self.1.publish_own(port, gate, starting, (turn, None), more)
     }
 
-    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, now: Instant) {
-        beat_of(&mut *self.1, &mut self.2, &mut self.4, port, queues, now);
+    fn beat(&mut self, port: &mut P, queues: &TxQueues<PEERS>, now: Instant) -> Beaten {
+        beat_of(&mut *self.1, &mut self.2, &mut self.4, port, queues, now)
     }
 
     fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
@@ -2380,26 +2419,22 @@ impl<
             Says::Nothing | Says::Written | Says::Ended(_) => None,
         };
         let given = self.given.lines().iter().filter_map(Line::until);
-        let queries = self
-            .plane
-            .each()
-            .filter_map(|(_, linked)| match linked.kept.query {
+        let peers = self.plane.each().flat_map(|(_, linked)| {
+            let query = match linked.kept.query {
                 Query::Waits(_, SaysHow { until, .. }) => Some(until),
                 Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
-            });
-        let idle = self
-            .plane
-            .each()
-            .filter_map(|(_, linked)| match linked.kept.watch {
+            };
+            let idle = match linked.kept.watch {
                 Watch::Out { idle, .. } => idle,
                 Watch::Nothing | Watch::Says(_) => None,
-            });
+            };
+            query.into_iter().chain(idle)
+        });
         [self.agreements.deadline(), self.written.until(), says]
             .into_iter()
             .flatten()
             .chain(given)
-            .chain(queries)
-            .chain(idle)
+            .chain(peers)
             .min()
     }
 
@@ -2826,14 +2861,14 @@ impl<
         &self,
         peer: PeerOf<I, COUNT>,
         emptied: impl Fn(QueueOf<I, COUNT>) -> bool,
-        air: OnAir,
+        air: impl Fn() -> OnAir,
     ) -> Option<Owed> {
         self.plane.link_of(peer)?;
         match self.says {
             Says::Yet(StaPowerManagement::Active, _) => {
                 return Some(Owed::Null(StaPowerManagement::Active));
             }
-            Says::Yet(StaPowerManagement::PowerSave, _) if air == OnAir::Nothing => {
+            Says::Yet(StaPowerManagement::PowerSave, _) if air() == OnAir::Nothing => {
                 return Some(Owed::Null(StaPowerManagement::PowerSave));
             }
             Says::Yet(StaPowerManagement::PowerSave, _)
@@ -2877,10 +2912,8 @@ impl<
         if reply.is_some() {
             return reply;
         }
-        WmmUserPriority::ALL.into_iter().find_map(|tid| {
-            let head = self.plane.bar_owed(peer.queue(tid))?;
-            Some(Owed::Request(tid, head))
-        })
+        let (tid, head) = self.plane.bar_owed(peer)?;
+        Some(Owed::Request(tid, head))
     }
 
     /// Write what a peer is owed, when nothing that was written before is in the port: the peers
@@ -2905,7 +2938,7 @@ impl<
                 self.owes(
                     peer,
                     |queue| empty(port, queue.id::<PEERS>()),
-                    on_air(port, I::ROLE, peer.peer::<PEERS>()),
+                    || on_air(port, I::ROLE, peer.peer::<PEERS>()),
                 )?,
             ))
         });
@@ -3014,6 +3047,32 @@ impl<
     ) where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
+        if !self.lines().all(Line::is_empty) {
+            self.look_at_lines(port, now);
+        }
+        for peer in self.plane.links() {
+            if let Query::Waits(_, SaysHow { until, .. }) = self.query(peer)
+                && until <= now
+            {
+                self.query_is(peer, Query::Ended(Fate::Unsent));
+            }
+        }
+        let first = self.plane.linked(PeerOf::of_index(Index::residue(0)));
+        if let Says::Yet(_, SaysHow { until, .. }) = self.says
+            && (until <= now || first.is_none())
+        {
+            self.says = Says::Ended(Fate::Unsent);
+        }
+    }
+
+    /// [`Self::look`], at the lines alone: an empty one has nothing to look at.
+    fn look_at_lines<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        now: Instant,
+    ) where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
         let stands = self.written.lies().is_some_and(|lying| self.stands(lying));
         self.written.look(now, |_| stands);
         let plane = &self.plane;
@@ -3043,19 +3102,6 @@ impl<
             given.given_up();
         }
         self.ends_behind(port);
-        for peer in self.plane.links() {
-            if let Query::Waits(_, SaysHow { until, .. }) = self.query(peer)
-                && until <= now
-            {
-                self.query_is(peer, Query::Ended(Fate::Unsent));
-            }
-        }
-        let first = self.plane.linked(PeerOf::of_index(Index::residue(0)));
-        if let Says::Yet(_, SaysHow { until, .. }) = self.says
-            && (until <= now || first.is_none())
-        {
-            self.says = Says::Ended(Fate::Unsent);
-        }
     }
 
     /// The controller's frame among the data of a TID ends as it is over, whatever that data waits
@@ -3243,10 +3289,67 @@ impl<
         });
     }
 
+    /// Whether a frame of the interface's own lies in the port: one of a line, or one in a list that lost
+    /// its line ([`Line::given_up`]) and leaves as it comes to the head.
+    fn own_frames<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &self,
+        port: &P,
+    ) -> OwnFrames
+    where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+    {
+        if self.lines().any(|line| line.lies().is_some())
+            || own_now(port, I::ROLE, |now| now.laid.get() != 0)
+        {
+            OwnFrames::Lie
+        } else {
+            OwnFrames::None
+        }
+    }
+
     /// Publish what the interface wrote itself, one frame at most, when its hardware queue is free
     /// and `turn` is the frame's; none of the category `but`. `more` says whether data waits for a
     /// peer.
+    ///
+    /// An interface without a frame of its own answers at once: [`Self::write_own`] looked at its lines
+    /// in this section, at the same time.
     fn publish_own<D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+        &mut self,
+        port: &mut P,
+        gate: &OpenGate<'_, 'id>,
+        starting: &mut Turns<'_, D>,
+        turn: (OwnTurn, Option<WmmAccessCategory>),
+        more: &impl Fn(&P, Peer<PEERS>) -> BufferedTraffic,
+    ) -> Publishing
+    where
+        P: EnginePort<'id, PEERS, BYTES, FRAMES>,
+        D: BackoffSource,
+    {
+        if self.own_frames(port) == OwnFrames::None {
+            #[cfg(test)]
+            self.finds_nothing(|part| part.publish_lying(port, gate, starting, turn, more));
+            return Publishing::Nothing;
+        }
+        self.publish_lying(port, gate, starting, turn, more)
+    }
+
+    /// The walk that was left out finds nothing, and leaves the lines, the questions and the station's word as
+    /// they are.
+    #[cfg(test)]
+    fn finds_nothing(&mut self, walk: impl FnOnce(&mut Self) -> Publishing) {
+        let stands = |part: &Self| {
+            let lines: std::vec::Vec<_> = part.lines().map(Line::key).collect();
+            let queries: std::vec::Vec<_> =
+                part.plane.links().map(|peer| part.query(peer)).collect();
+            (lines, queries, std::format!("{:?}", part.says))
+        };
+        let before = stands(self);
+        assert_eq!(walk(self), Publishing::Nothing);
+        assert_eq!(stands(self), before);
+    }
+
+    /// [`Self::publish_own`], of an interface that may have a frame there.
+    fn publish_lying<D, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         gate: &OpenGate<'_, 'id>,

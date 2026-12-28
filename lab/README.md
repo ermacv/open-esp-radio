@@ -26,5 +26,4 @@ client's release answers with what was left unavailable.
 | `service/`, `client/`, `cli/`, `stand/` | the LAB service, its client, the client commands, and `cargo stand` over both |
 | `station/` | a client of an access point, on the router's radio or the laptop's |
 | `fixture/`, `linux-net/` | what the laptop's radio needs of its host: its launcher, its programs' builds, the one-time setup |
-| `fixture-helpers/` | a load of probe requests |
 | `peers/` | ESP-IDF projects the stand's boards run beside ours |

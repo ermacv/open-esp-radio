@@ -42,7 +42,8 @@
 //! panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
 //! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
-//! the chip HAL's fatal-path proof); the interrupt table's router writes the
+//! the chip HAL's fatal-path proof), built for size whatever the image's level is, since
+//! they lie in SRAM and nobody waits for a crash; the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 pub mod adoption;
 #[doc(hidden)]
@@ -220,7 +221,9 @@ impl<P> Entered<P> {
         early: &mut E,
         beside: impl FnOnce(&mut E, &trap::PreviousException, &[u8]) -> Result<(), adoption::Refused>,
     ) -> Result<Adopted<C, T>, BootError> {
-        panic::report_previous_fault(early, beside);
+        // This start comes up whether or not the last one's end was said: a record that stays, for
+        // whichever reason, is the next start's to say, with the number of the start it ended.
+        let _kept = panic::report_previous_fault(early, beside);
         let controller = controller(interrupts, self.admission.hart().on_hart());
         stacks::install_interrupt_stack(&mut self.admission)?;
         let router =

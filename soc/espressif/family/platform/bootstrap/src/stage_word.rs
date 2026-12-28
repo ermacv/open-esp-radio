@@ -12,7 +12,8 @@
 //! Beside it the bootstrap counts the starts
 //! ([`oer_soc_espressif_family_contracts_layout::starts`]): the number it raises and
 //! the stage it found are its own words, which the runtime reads, and so are the slow
-//! clock's rate that it measured and where the PSRAM is read.
+//! clock's rate that it measured, where the PSRAM is read, and the step and the reason of a
+//! start that refused.
 
 use oer_portable_memory_placement::retained::RetainedCell;
 use oer_protocols_host_link_line::text;
@@ -95,6 +96,28 @@ pub fn previous() -> Previous {
     }
 }
 
+/// Why the start before this one refused; none where it did not. It is asked behind
+/// [`count`], by whose number the last one is known.
+pub fn last_refused() -> Option<starts::Refused> {
+    let held = STARTS.try_lock()?;
+    oer_portable_machine_mmio::read_volatile(&*held).last_refused()
+}
+
+/// Leave the next start the `step` that refuses this one and the `reason`, both of the
+/// `texts`.
+pub fn refuse(texts: Table, step: Text, reason: Text) {
+    if let Some(mut held) = STARTS.try_lock() {
+        let words =
+            oer_portable_machine_mmio::read_volatile(&*held).refused_with(starts::Refused {
+                table: texts.0,
+                step: step.number(),
+                reason: reason.number(),
+            });
+        // Volatile: the next start reads the words, nothing here does.
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
+}
+
 /// Count this start, which found `previous` and where each hart `stood`: its number, for the bootstrap to print. It
 /// comes as soon as nobody else writes this memory, once the core beside the harts is held:
 /// a boot that fails anywhere after it is counted.
@@ -165,7 +188,7 @@ pub fn reached(stage: BootStage) {
 mod tests {
     use oer_protocols_host_link_line::text;
 
-    use super::{Previous, asked, count, previous, reached};
+    use super::{Previous, Table, asked, count, last_refused, previous, reached, refuse, starts};
     use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
 
     #[test]
@@ -224,5 +247,17 @@ mod tests {
         ]
         .map(|found| count(found, [0; 2]).map(super::Start::get));
         assert_eq!(numbers, [Some(1), Some(2), Some(3)]);
+        // In one test, since the words are one: a refusal is there for the next start alone.
+        assert_eq!(last_refused(), None);
+        refuse(Table(7), text!("flash"), text!("flash-busy"));
+        count(Previous::Reached(BootStage::Brownout), [0; 2]);
+        let why = starts::Refused {
+            table: 7,
+            step: text!("flash").number(),
+            reason: text!("flash-busy").number(),
+        };
+        assert_eq!(last_refused(), Some(why));
+        count(Previous::Reached(BootStage::RuntimeEntered), [0; 2]);
+        assert_eq!(last_refused(), None);
     }
 }

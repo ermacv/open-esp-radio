@@ -9,8 +9,9 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
 
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
-    BootEvidence, End, ExceptionFault, GetBootStatus, GetStackDepths, HartStacks, LockupException,
-    PlatformPanic, ResetReason, StackDepths, Stood, TrapObservation, TrapState,
+    BootEvidence, End, ExceptionFault, GetBootStatus, GetStackDepths, GetUnservedLines, HartStacks,
+    LockupException, PlatformPanic, RefusedStep, ResetReason, StackDepths, Stood, TrapObservation,
+    TrapState, UnservedLines,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -18,7 +19,7 @@ use oer_protocols_host_link_device::{
 };
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
-    exception, host_link,
+    exception, host_link, platform,
     reset_causes::{HpcoreResetCause, ResetCause},
     start::{self, Last, PreviousException, Trapped},
     stood,
@@ -88,6 +89,12 @@ impl Boot for Observed<'_> {
             }),
         }
     }
+
+    fn unserved_lines(&mut self, GetUnservedLines: GetUnservedLines) -> UnservedLines {
+        UnservedLines {
+            harts: platform::unserved_lines(),
+        }
+    }
 }
 
 /// Where a hart stood, as the evidence says it.
@@ -112,8 +119,13 @@ fn told(stood: stood::Stood) -> Stood {
 fn end(end: &start::End<Trapped>) -> End {
     match end {
         start::End::Unrecorded => End::Unrecorded,
-        start::End::Bootstrap(stage) => End::Bootstrap {
+        start::End::Bootstrap { stage, refused } => End::Bootstrap {
             stage: named(stage.name()),
+            refused: refused.map(|why| RefusedStep {
+                table: why.table,
+                step: why.step,
+                reason: why.reason,
+            }),
         },
         start::End::Panic(record) => End::Panic(PlatformPanic {
             hart: record.hart,

@@ -29,6 +29,7 @@ use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, InvalidHart, Pl
 /// writes no more, so a record reads the interrupt controller as the hardware
 /// holds it.
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 pub fn reset_recording<P: Platform, R>(
     record: impl for<'a, 'b> FnOnce(
         &crate::retained_fault::Claim<'_>,
@@ -39,6 +40,7 @@ pub fn reset_recording<P: Platform, R>(
 }
 
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 fn reset_recording_with<P: Platform, R>(
     fatal: P::Fatal<'_>,
     record: impl for<'a, 'b> FnOnce(
@@ -54,6 +56,7 @@ fn reset_recording_with<P: Platform, R>(
 }
 
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 pub(crate) fn reset_claimed<P: Platform, R>(
     claim: &crate::retained_fault::Claim<'_>,
     record: impl for<'a, 'b> FnOnce(
@@ -68,6 +71,7 @@ pub(crate) fn reset_claimed<P: Platform, R>(
 /// reset ends does nothing: it returns, and its hart halts, masked. Any other resets the
 /// chip itself, and the record that lies there stays.
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 pub(crate) fn reset_unclaimed<P: Platform>(fatal: P::Fatal<'_>, taken: Taken) {
     match taken {
         Taken::Awaited => {}
@@ -77,6 +81,7 @@ pub(crate) fn reset_unclaimed<P: Platform>(fatal: P::Fatal<'_>, taken: Taken) {
 
 /// `record`'s own record is held until the reset, with whatever else it gives.
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 pub(crate) fn reset_claimed_with<P: Platform, R>(
     fatal: P::Fatal<'_>,
     claim: &crate::retained_fault::Claim<'_>,
@@ -135,6 +140,7 @@ pub fn restart_chip<P: Platform>() -> ! {
 }
 
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 fn end<P: Platform>(said: Said) -> ! {
     P::fatal(|fatal| {
         let claim = match crate::retained_fault::claim() {
@@ -156,9 +162,15 @@ fn end<P: Platform>(said: Said) -> ! {
 // where that attempt is what faulted, the second path returns to the platform's
 // architectural halt, and the watchdog is left.
 #[cfg(target_arch = "riscv32")]
+#[optimize(size)]
 pub(crate) fn reset_platform_once<P: Platform>(fatal: P::Fatal<'_>) {
     if crate::retained_fault::begin_reset() {
         crate::starts::failed();
-        let AwaitWatchdog { reason: _ } = P::software_reset(fatal);
+        // The record is written, so neither the reason nor the ROM's clock has a reader left: the
+        // hart halts, and the watchdog ends the start.
+        let AwaitWatchdog {
+            reason: _,
+            rom_clock: _,
+        } = P::software_reset(fatal);
     }
 }

@@ -4,6 +4,8 @@ use core::num::NonZeroU16;
 
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 
+use crate::On;
+
 /// How many failures in a row a role may have before it is given up.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Attempts {
@@ -149,10 +151,11 @@ impl Wish {
 
     /// An attempt failed, or what ran is over, at `now`. One failure spends one attempt: what comes of
     /// it while the pause runs already counts for nothing. Of one that ran the pause is `behind_a_run`,
-    /// where the role has such a value.
+    /// where the role has such a value, and none is over while the radio's lasts.
     pub(crate) fn failed(
         &mut self,
         now: Instant,
+        on: On,
         policy: &RetryPolicy,
         behind_a_run: Option<Duration>,
     ) -> Failed {
@@ -166,10 +169,14 @@ impl Wish {
         *failures = failures.one_more();
         match policy.pause(*failures) {
             Some(pause) => {
-                let again = now.saturating_add(match behind_a_run {
+                let own = now.saturating_add(match behind_a_run {
                     Some(own) => own,
                     None => pause,
                 });
+                let again = match on {
+                    On::Pauses(until) => own.max(until),
+                    On::Runs | On::Off => own,
+                };
                 *at = Tries::From(again);
                 Failed::Again(again)
             }

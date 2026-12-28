@@ -899,6 +899,12 @@ fn of_every_class() -> crate::channel_switch::SupportedOperatingClasses {
     crate::channel_switch::SupportedOperatingClasses::new(channel, every)
 }
 
+/// The HT capabilities of a station whose elements no test reads.
+const NOTHING: crate::ht::HtLocalCapabilities = crate::ht::HtLocalCapabilities::new(
+    crate::ht::HtCapabilityInfo::from_bytes([0; 2]),
+    crate::ht::HtAmpduParameters::from_bytes([0]),
+);
+
 /// Every request says that its station follows an extended channel switch and which operating classes
 /// it has: a non-HT one, an HT one before its WMM element, and an HE one in its own element, whose other
 /// bits stay.
@@ -921,17 +927,13 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let mut says = [0; 14];
     says[..5].copy_from_slice(&[127, 12, 0x80, 0, 0x08]);
     let mut elements = AssociationCapabilities {
-        ht: HtCapabilityElements {
-            mhz20: ht,
-            mhz40: ht,
-        },
-        ht_with_he: ht,
+        ht: NOTHING,
         he,
         he_extended: Some(says),
         wmm,
     };
     let with_he = AssociationPhyElements::He {
-        ht_capability: &ht,
+        ht_capability: ht,
         he_capability: &he,
         power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
         he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
@@ -967,7 +969,7 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let non_ht = carried(AssociationPhyElements::NonHt, &elements);
     assert_eq!(ids(&non_ht), [0, 1, 59, 127]);
     assert_eq!(non_ht[3].1, [0x04]);
-    let ht = AssociationPhyElements::Ht { ht_capability: &ht };
+    let ht = AssociationPhyElements::Ht { ht_capability: ht };
     let ht = carried(ht, &elements);
     assert_eq!(ids(&ht), [0, 1, 59, 45, 127, 221]);
     assert_eq!(ht[4].1, [0x04]);
@@ -993,11 +995,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
     beacon.extend_from_slice(&[0, 0, 1, 1, 0x82]);
     let record = crate::scan::parse_management(&beacon, crate::channel::Band::Ghz2_4).unwrap();
     let capabilities = AssociationCapabilities {
-        ht: HtCapabilityElements {
-            mhz20: [0; 28],
-            mhz40: [0; 28],
-        },
-        ht_with_he: [0; 28],
+        ht: NOTHING,
         he: [0; 24],
         he_extended: None,
         wmm: [0; 9],
@@ -1057,11 +1055,7 @@ fn the_longest_association_request_has_its_capacity() {
     .with_pmkid(Pmkid::from_octets([0x5a; 16]))
     .unwrap();
     let elements = AssociationCapabilities {
-        ht: HtCapabilityElements {
-            mhz20: [0; 28],
-            mhz40: [0; 28],
-        },
-        ht_with_he: [0; 28],
+        ht: NOTHING,
         he: [0; 24],
         he_extended: Some([0; 14]),
         wmm: [0; 9],
@@ -1074,7 +1068,7 @@ fn the_longest_association_request_has_its_capacity() {
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::He {
-            ht_capability: &elements.ht_with_he,
+            ht_capability: [0; 28],
             he_capability: &elements.he,
             power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
             he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),

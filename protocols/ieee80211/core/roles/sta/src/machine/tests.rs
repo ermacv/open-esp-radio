@@ -221,11 +221,10 @@ impl RandomSource for Draws {
 const SSID: &[u8] = b"open-net";
 
 static CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
-    ht: oer_protocols_ieee80211_wire::station::HtCapabilityElements {
-        mhz20: [0; 28],
-        mhz40: [0; 28],
-    },
-    ht_with_he: [0; 28],
+    ht: oer_protocols_ieee80211_wire::ht::HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0; 2]),
+        oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0]),
+    ),
     he: [0; 24],
     he_extended: None,
     wmm: [0; 9],

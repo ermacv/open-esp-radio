@@ -126,6 +126,17 @@ pub struct HartLine<L, R> {
 pub struct AwaitWatchdog<E> {
     /// Why the reset could not be prepared.
     pub reason: E,
+    /// What came of the clock that the boot ROM needs behind the watchdog's reset.
+    pub rom_clock: RomClock,
+}
+
+/// Whether a fatal path gave the boot ROM's console its clock back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RomClock {
+    Restored,
+    /// Nobody gave this path the clock's word: another path holds it, which restores it itself, or
+    /// it is lent, or was never installed. The ROM may find the clock as the program left it.
+    NotRestored,
 }
 
 /// The fatal path's primitives: the mask of the failing hart and its proof,

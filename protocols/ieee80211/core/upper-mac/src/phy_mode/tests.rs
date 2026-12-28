@@ -3,6 +3,9 @@ use crate::seq;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_wire::{
+    channel::Band,
+    ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities},
+    power::Dbm,
     scan::ScanRecord,
     security::{AssociationAkm, Spp},
     station::*,
@@ -14,11 +17,7 @@ const SELECTED_RSN_IE_LEN: usize = 22;
 // A synthetic profile keeps framing/admission tests independent of any chip.
 // Neither test below emits a local HT/HE element.
 const TEST_ASSOCIATION_CAPABILITIES: AssociationCapabilities = AssociationCapabilities {
-    ht: oer_protocols_ieee80211_wire::station::HtCapabilityElements {
-        mhz20: [0; 28],
-        mhz40: [0; 28],
-    },
-    ht_with_he: [0; 28],
+    ht: LOCAL_HT,
     he: [0; 24],
     he_extended: None,
     wmm: [0; 9],
@@ -31,44 +30,42 @@ fn operates() -> oer_protocols_ieee80211_wire::channel_switch::SupportedOperatin
     oer_protocols_ieee80211_wire::channel_switch::SupportedOperatingClasses::new(channel, [channel])
 }
 
-/// An access point that receives the one-stream HT MCS.
-fn ht_peer() -> oer_protocols_ieee80211_wire::ht::HtPeerCapabilities {
+/// The longest A-MPDU, and nothing asked between two of its MPDUs.
+const LOCAL_HT: HtLocalCapabilities = HtLocalCapabilities::new(
+    HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+    HtAmpduParameters::from_bytes([0x03]),
+);
+
+/// An access point that receives the one-stream HT MCS, whose A-MPDU Parameters are `ampdu`.
+fn ht_peer(ampdu: u8) -> oer_protocols_ieee80211_wire::ht::HtPeerCapabilities {
     let mut element = [0; 28];
-    element[..6].copy_from_slice(&[45, 26, 0, 0, 0, 0xff]);
+    element[..6].copy_from_slice(&[45, 26, 0, 0, ampdu, 0xff]);
     oer_protocols_ieee80211_wire::ht::ht_peer_capabilities(&element).unwrap()
 }
 
-/// An HT request carries the HT Capabilities element of its width: a
-/// 20 MHz one the first, a 40 MHz one the second.
+/// An HT request says the width that it asks for, the shorter A-MPDU of the two stations and the longer
+/// time between two of its MPDUs, and so does an HE one, at 20 MHz.
 #[test]
-fn an_ht_request_carries_the_element_of_its_width() {
-    let capabilities = AssociationCapabilities {
-        ht: oer_protocols_ieee80211_wire::station::HtCapabilityElements {
-            mhz20: [20; 28],
-            mhz40: [40; 28],
-        },
-        ..TEST_ASSOCIATION_CAPABILITIES
+fn a_request_says_its_width_and_what_both_take_of_an_ampdu() {
+    let he = |peer| NegotiatedPhy::He {
+        peer,
+        power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
+        he_ul_mu_power: HeUlMuPowerCapability::from_rate_power_indices([0; 10]).unwrap(),
     };
-    assert_eq!(
-        NegotiatedPhy::Ht {
-            width: Width::Mhz20,
-            peer: ht_peer(),
-        }
-        .elements(&capabilities),
-        AssociationPhyElements::Ht {
-            ht_capability: &[20; 28]
-        }
-    );
-    assert_eq!(
-        NegotiatedPhy::Ht {
-            width: Width::Mhz40,
-            peer: ht_peer(),
-        }
-        .elements(&capabilities),
-        AssociationPhyElements::Ht {
-            ht_capability: &[40; 28]
-        }
-    );
+    let ht = |width| move |peer| NegotiatedPhy::Ht { width, peer };
+    let said = |phy: NegotiatedPhy| match phy.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4)
+    {
+        AssociationPhyElements::Ht { ht_capability }
+        | AssociationPhyElements::He { ht_capability, .. } => ht_capability[2..6].to_vec(),
+        AssociationPhyElements::NonHt => panic!("it is an HT station"),
+    };
+    // What the access point says, and what is said to it: 4 us of it stay, 8 191 octets of it bind.
+    for (peer, both) in [(0x03, 0x03), (0x17, 0x17), (0x00, 0x00), (0x1d, 0x1d)] {
+        let peer = ht_peer(peer);
+        assert_eq!(said(ht(Width::Mhz20)(peer)), [0x2c, 0x10, both, 0xff]);
+        assert_eq!(said(ht(Width::Mhz40)(peer)), [0x6e, 0x10, both, 0xff]);
+        assert_eq!(said(he(peer)), [0x2c, 0x10, both, 0xff]);
+    }
 }
 
 /// The selection a WPA2-Personal station makes for a PSK access point
@@ -146,7 +143,7 @@ fn association_request_contains_selected_rsn() {
         access_point: &record,
         sequence_number: seq(2),
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
-        phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES),
+        phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4),
         operates: operates(),
         security: &wpa2_rsn(),
     }
@@ -174,7 +171,6 @@ fn association_encoder_uses_the_explicit_local_profile() {
         [0; oer_protocols_ieee80211_wire::ht::HT_CAPABILITY_IE_LEN],
     ));
     let mut capabilities = TEST_ASSOCIATION_CAPABILITIES;
-    capabilities.ht.mhz20[..6].copy_from_slice(&[45, 26, 0, 0, 0, 1]);
     capabilities.wmm = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
     let mut output = [0; 160];
     let length = AssociationRequest {
@@ -186,9 +182,9 @@ fn association_encoder_uses_the_explicit_local_profile() {
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::Ht {
             width: Width::Mhz20,
-            peer: ht_peer(),
+            peer: ht_peer(0x03),
         }
-        .elements(&capabilities),
+        .elements(&capabilities, Band::Ghz2_4),
         operates: operates(),
         security: &wpa2_rsn(),
     }
@@ -197,7 +193,7 @@ fn association_encoder_uses_the_explicit_local_profile() {
     .len();
 
     let elements = &output[length - 40..length];
-    assert_eq!(&elements[..6], &[45, 26, 0, 0, 0, 1]);
+    assert_eq!(&elements[..6], &[45, 26, 0x2c, 0x10, 0x03, 0xff]);
     assert_eq!(&elements[28..31], &[127, 1, 0x04]);
     assert_eq!(&elements[31..], &[221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0]);
 }

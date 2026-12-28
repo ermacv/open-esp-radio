@@ -17,6 +17,7 @@ use super::both::{
 };
 use super::receive::{addba, data, meta, qos_data};
 use super::*;
+use oer_protocols_ieee80211_wire::fuzz::XorShift;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::string::String;
 
@@ -134,9 +135,43 @@ pub(super) fn search<M: Copy + core::fmt::Debug, F: Copy + core::fmt::Debug + Pa
             ahead.push_back(child);
         }
     }
+    if reach != Reach::Whole {
+        for (problem, path) in drawn(&replay) {
+            found.entry(problem).or_insert(path);
+        }
+    }
     std::println!("search of {name}: {} states, {ways} ways", seen.len());
     assert!(found.is_empty(), "{found:#?}");
     assert!(missing.is_empty(), "the search did not reach {missing:?}");
+}
+
+/// The moves that [`drawn`] makes for one search: more than ten searches draw.
+const DRAWN: usize = 1_000;
+/// And on one path at the most: some worlds never come to an end.
+const LONGEST: usize = 60;
+
+/// Paths of drawn moves, each to its end or to [`LONGEST`], until so many moves were made: behind the first ones, where a
+/// short search stops, the engine's decisions are held against their old forms too.
+fn drawn<M: Copy + core::fmt::Debug, F>(
+    replay: &impl Fn(&[M]) -> Visit<M, F>,
+) -> Vec<(&'static str, String)> {
+    let mut draws = XorShift::new(0x0007_5706);
+    let mut problems = Vec::new();
+    let mut made = 0;
+    while made < DRAWN {
+        let mut path = Vec::new();
+        loop {
+            let visit = replay(&path);
+            let of = |problem| (problem, std::format!("{path:?}"));
+            problems.extend(visit.problems.into_iter().map(of));
+            if visit.moves.is_empty() || path.len() == LONGEST || made == DRAWN {
+                break;
+            }
+            path.push(visit.moves[draws.below(visit.moves.len())]);
+            made += 1;
+        }
+    }
+    problems
 }
 
 /// Of the hardware queue both send on.

@@ -21,6 +21,8 @@
 //! - [`access_point`]: the HT capabilities and the WMM set that an access point
 //!   announces;
 //! - [`block_ack`]: how long a receive window waits for a missing MPDU;
+//! - [`station`]: what a station announces, made of its port and of its receive
+//!   side;
 //! - [`station_link`]: how long a station waits for a silent access point.
 //!
 //! Where an algorithm is inseparable from the vendor bytes it walks (the
@@ -34,4 +36,5 @@ pub mod rate_control;
 pub mod rate_record;
 pub mod rate_schedule;
 pub mod retry_ladder;
+pub mod station;
 pub mod station_link;

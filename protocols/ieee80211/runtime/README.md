@@ -62,7 +62,8 @@ controller](../core/controller/README.md) goes to it one input at a time, and ea
 next. **It is the one place that says in which order the lanes are read**: the radio's lane whole, the other lanes' ends, a run's
 end that was read, the received frames (as many as their lane has tickets at the most, each behind what is owed of the one before it), the deadlines, one command of the
 application's, and what is owed then. The lanes are a trait (`Lanes`), so that a test may come between two reads, and
-`StationLanes`, `AccessPointLanes` and `BothLanes` are those of each set of roles. `Above` is the application with its curve engine.
+`StationLanes`, `AccessPointLanes` and `BothLanes` are those of each set of roles. `Above` is the application with its curve engine
+and with whoever takes down what is under the port of a radio that [keeps failing](../core/controller/README.md#a-radio-that-keeps-failing).
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 

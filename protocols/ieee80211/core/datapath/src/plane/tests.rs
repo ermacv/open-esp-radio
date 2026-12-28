@@ -486,10 +486,7 @@ impl<'id> World<'id> {
 
     /// The BlockAckReq the plane owes, sent: what a station does with it.
     fn bar(&mut self) -> Option<(WmmUserPriority, SequenceNumber)> {
-        let tid = WmmUserPriority::ALL
-            .into_iter()
-            .find(|tid| self.plane.bar_owed(QueueOf::of_tid(*tid)).is_some())?;
-        let head = self.plane.bar_owed(QueueOf::of_tid(tid))?;
+        let (tid, head) = self.plane.bar_owed(PeerOf::ACCESS_POINT)?;
         self.linked().bar_written(tid);
         Some((tid, head))
     }
@@ -626,13 +623,13 @@ fn expired_owes(model: Installed<'_>) {
     assert_eq!(
         world
             .plane
-            .bar_owed(QueueOf::of_tid(BE))
-            .map(|head| head.get()),
-        Some(2)
+            .bar_owed(PeerOf::ACCESS_POINT)
+            .map(|(tid, head)| (tid, head.get())),
+        Some((BE, 2))
     );
     // Sent, it is owed no more; the window stays.
     world.linked().bar_written(BE);
-    assert_eq!(world.plane.bar_owed(QueueOf::of_tid(BE)), None);
+    assert_eq!(world.plane.bar_owed(PeerOf::ACCESS_POINT), None);
     assert_eq!(
         world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         2
@@ -655,7 +652,7 @@ fn exhausted_owes(model: Installed<'_>) {
         world.plane.window(QueueOf::of_tid(BE)).unwrap().head.get(),
         0
     );
-    assert_eq!(world.plane.bar_owed(QueueOf::of_tid(BE)), None);
+    assert_eq!(world.plane.bar_owed(PeerOf::ACCESS_POINT), None);
     // The plan is one transmission now: the publication withdraws the head
     // at its retry limit, and the window passes it.
     world.plan = once(world.single);
@@ -669,9 +666,9 @@ fn exhausted_owes(model: Installed<'_>) {
     assert_eq!(
         world
             .plane
-            .bar_owed(QueueOf::of_tid(BE))
-            .map(|head| head.get()),
-        Some(1)
+            .bar_owed(PeerOf::ACCESS_POINT)
+            .map(|(tid, head)| (tid, head.get())),
+        Some((BE, 1))
     );
 }
 

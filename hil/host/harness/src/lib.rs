@@ -52,6 +52,7 @@ mod run;
 mod source;
 mod stacks;
 mod stand;
+mod unserved;
 
 pub use build::{Build, Group, Need};
 pub use finish::Cleanup;
@@ -323,6 +324,12 @@ impl<'a> Cx<'a> {
         Ok(self.only()?.boot())
     }
 
+    /// [`DeviceCx::raises_unserved`] on the device.
+    pub fn raises_unserved(&mut self, hart: usize, line: u8) -> Result<(), Failure> {
+        self.only_mut()?.raises_unserved(hart, line);
+        Ok(())
+    }
+
     /// [`DeviceCx::call`] on the device.
     pub fn call<E: Whole>(
         &mut self,
@@ -444,6 +451,12 @@ impl<'a> DeviceCx<'a> {
     /// The running boot.
     pub fn boot(&self) -> &Boot {
         &self.boot
+    }
+
+    /// The case raises `line` of the hart of number `hart`, which its image has no handler for, on the
+    /// running boot: it does not fail for that one.
+    pub fn raises_unserved(&mut self, hart: usize, line: u8) {
+        self.dut.expects_unserved(&self.boot, hart, line);
     }
 
     /// Send `request` and wait up to `timeout` for its response, as it came:

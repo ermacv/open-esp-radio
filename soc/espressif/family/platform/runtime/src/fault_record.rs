@@ -137,6 +137,7 @@ impl Record {
     /// Write a record of one `T` in place, which `lay` fills from zero: its size is checked as
     /// the program is built, and nothing of it is left out. The mark goes first and comes
     /// last, after every octet and their sum.
+    #[optimize(size)]
     pub fn write_in<T: bytemuck::Pod>(&mut self, head: Head, lay: impl FnOnce(&mut T)) {
         const {
             if size_of::<T>() > PAYLOAD_BYTES {
@@ -160,6 +161,7 @@ impl Record {
     }
 
     /// Write a record of `text` in place.
+    #[optimize(size)]
     pub fn write_text<const BYTES: usize>(&mut self, head: Head, text: crate::Name<BYTES>) {
         const {
             if BYTES > PAYLOAD_BYTES {
@@ -172,6 +174,7 @@ impl Record {
 
     /// Write a record of the `length` octets, no more than a payload, that `lay` lays over
     /// zeros.
+    #[optimize(size)]
     fn fill(&mut self, head: Head, length: usize, lay: impl FnOnce(&mut [u8; PAYLOAD_BYTES])) {
         self.complete = 0;
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
@@ -192,6 +195,7 @@ impl Record {
     }
 
     /// The sum of the envelope and of the octets it counts.
+    #[optimize(size)]
     fn sum(&self) -> u32 {
         let length = usize::try_from(self.length).unwrap_or(PAYLOAD_BYTES);
         let head = [
@@ -237,6 +241,11 @@ impl Record {
         })
     }
 
+    /// Whether no record was written here, or the last one was said.
+    pub const fn is_empty(&self) -> bool {
+        self.complete != COMPLETE
+    }
+
     /// The emitter's `Ok` acknowledges the complete output. Refusal keeps bytes.
     pub fn report<E>(
         &mut self,
@@ -256,6 +265,7 @@ pub struct Whole<R, const WORDS: usize> {
 
 impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
     /// Write a record of `words` into `record`, as [`Record::write_in`].
+    #[optimize(size)]
     pub fn write(mut record: R, head: Head, words: &[u32; WORDS]) -> Self {
         const {
             if size_of::<[u32; WORDS]>() > PAYLOAD_BYTES {
@@ -270,6 +280,7 @@ impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
 
     /// Write what was read after the record beside it: its mark last, and nothing of the
     /// record touched. That it fits there is checked as the program is built.
+    #[optimize(size)]
     pub fn supplement<T: bytemuck::NoUninit>(&mut self, read: &T) {
         const {
             if size_of::<[u32; WORDS]>() + SUPPLEMENT_WORDS * 4 + size_of::<T>() > PAYLOAD_BYTES {
@@ -303,6 +314,7 @@ impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
 const SUM: u32 = 0x811c_9dc5;
 
 /// `sum` over `octets` too.
+#[optimize(size)]
 fn fold(sum: u32, octets: &[u8]) -> u32 {
     octets.iter().fold(sum, |sum, octet| {
         (sum ^ u32::from(*octet)).wrapping_mul(0x0100_0193)
@@ -311,6 +323,7 @@ fn fold(sum: u32, octets: &[u8]) -> u32 {
 
 /// Lay `from` at the beginning of `octets`: every caller's fits, by a check of its own as the
 /// program is built.
+#[optimize(size)]
 fn put(octets: &mut [u8], from: &[u8]) {
     for (to, from) in octets.iter_mut().zip(from) {
         *to = *from;

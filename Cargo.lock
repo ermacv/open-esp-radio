@@ -2858,21 +2858,8 @@ version = "0.1.0"
 dependencies = [
  "oer-os-files",
  "oer-os-process",
- "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-wire",
- "serde",
  "serde_json",
  "tempfile",
-]
-
-[[package]]
-name = "oer-lab-fixture-helpers"
-version = "0.1.0"
-dependencies = [
- "oer-lab-fixture",
- "oer-os-process",
- "rustix",
- "serde_json",
 ]
 
 [[package]]
@@ -3810,6 +3797,8 @@ dependencies = [
  "oer-ip-espressif-aes-driver",
  "oer-ip-espressif-ecc-driver",
  "oer-ip-espressif-systimer-access-order",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-crypto-software-curve",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3820,6 +3809,7 @@ dependencies = [
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-core-security-rsn",
  "oer-soc-espressif-esp32s31-drivers-brownout",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
@@ -4030,6 +4020,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-receive-keeper",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]

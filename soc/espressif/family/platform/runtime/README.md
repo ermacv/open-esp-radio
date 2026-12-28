@@ -184,7 +184,8 @@ ordinary panic only after whole output of its exact snapshot; named faults and
 image reporters likewise clear only after their complete output went out whole
 (`oer_soc_espressif_family_contracts_platform::Written::Whole`: the FIFO took every byte and sending
 started, the host's receipt is not observed). A dropped, refused or partly
-written report keeps the record for a later boot.
+written report keeps the record for a later boot, and answers so (`panic::Kept`): who reports
+says why the start goes on.
 The HIL console serves the panic and the exception the boot read before its
 report printed and cleared them. Output refusal retains diagnostic bytes. A new boot's
 first terminal may replace an unreported older record. Retention is best effort;
@@ -201,6 +202,7 @@ binding reads. Each word is checked by itself and has one writer:
 | this start's number, and the stage found | the bootstrap, once it holds the core beside the harts | right below the boot's stage word ([`starts`](../../contracts/layout/src/starts.rs)) |
 | where each hart stood when it was reset, as the ROM kept it | the bootstrap, as it counts | beside the number |
 | the slow clock's rate, which this start measured | the bootstrap, once it measured it; it clears the last start's as it counts | beside the number |
+| the step at which a start refused in its bootstrap and why, by the numbers of their texts, under that start's number | the bootstrap, as it refuses; the next start keeps it for its program | beside the number |
 | the boot's stage | the bootstrap, then the runtime | the chip's fixed address |
 | the last start that was well | the runtime (`starts`) | its retained records |
 | the last start that did not fail by its record | the runtime (`starts`) | its retained records |
@@ -220,7 +222,7 @@ binding reads. Each word is checked by itself and has one writer:
   program says when it is well (`starts::well`); no library does, but the HIL's agent for its images. A power-on and a
   program's own restart begin a new row.
 - **How the last one ended** (`last::end`) is one value. A start that ended in the
-  bootstrap is told first, by the stage found: only one whose runtime entered can have
+  bootstrap is told first, by the stage found and by the step that refused, if one did: only one whose runtime entered can have
   left a record. A record tells the end only if it names the start just before this one:
   an older one, never printed whole, tells nothing, and the end is `Unrecorded`.
 - **What a program ends by itself** (`fatal`): `boot_failure`, a start that refused;
@@ -247,14 +249,17 @@ Every record printed is followed by the number of its start (`fatal start`).
 
 It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions-and-reset) asks:
 
+- Its code lies in SRAM and nobody waits for it: it is built for size (`#[optimize(size)]`)
+  whatever the image's level is.
 - `fatal::reset_recording` masks the local hart, tries to stop the other
   (`stop_the_world`), calls the recorder and requests the HAL's software reset. A
   recorder writes nothing when its slot cannot be claimed. The stop comes first, so a
   failure in it can prevent the record; it shows neither that DMA is quiet nor that the
   stopped hart's bus transactions have drained. One compare-and-swap elects the fatal
   hart, so two failing harts never stall each other.
-- A core-control owner that is not available answers `AwaitWatchdog`: the hart waits for a
-  watchdog that is already armed and takes over nothing.
+- A core-control owner that is not available answers `AwaitWatchdog`, which says why, and whether
+  the boot ROM's clock was restored: the hart waits for a watchdog that is already armed and
+  takes over nothing.
 - An architectural ID outside the facts' harts is `InvalidHart { raw }`, never another
   hart. The path records the raw ID, seals the free control owners and requests the
   reset; it takes no lent or held owner.

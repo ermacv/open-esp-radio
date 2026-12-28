@@ -669,7 +669,7 @@ pub enum Sleeper {
 
 /// Whether the group's window is open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum WindowIs {
+pub enum WindowIs {
     Shut,
     Open,
 }

@@ -313,3 +313,64 @@ fn operands_and_answers_erase_themselves() {
     assert_eq!(point.x().octets(), &[0; LEN]);
     assert_eq!(point.y().octets(), &[0; LEN]);
 }
+
+/// What each kind of operation is asked with, and what its answer is made of, crosses whole.
+#[test]
+fn a_question_asks_what_its_operation_asked_and_answers_its_asker() {
+    let scalar = Scalar::new(&last([0; LEN], |_| 7)).unwrap();
+    let element = |number| FieldElement::new(&last([0; LEN], |_| number)).unwrap();
+    let points = [(1, 2), (3, 4)].map(|(x, y)| Point {
+        x: element(x),
+        y: element(y),
+    });
+    let [first, second] = &points;
+    let same = |one: &Point, other: &Point| {
+        one.x.octets() == other.x.octets() && one.y.octets() == other.y.octets()
+    };
+
+    let asked = Request::multiply(&Asker, &scalar, first).into_operation();
+    let question = Question::of(asked);
+    let Operation::Multiply {
+        scalar: factor,
+        point,
+        asked,
+    } = question.operation()
+    else {
+        panic!("a product");
+    };
+    assert!(factor.octets() == scalar.octets() && same(point, first));
+    let ended = asked.product(element(5), element(6));
+    let point = Multiply::read(question.answered(ended).end.ok().unwrap());
+    assert!(point.x.octets() == element(5).octets() && point.y.octets() == element(6).octets());
+
+    let (x, y) = (element(8), element(9));
+    let question = Question::of(Request::check(&Asker, &x, &y).into_operation());
+    let Operation::Check { x: a, y: b, asked } = question.operation() else {
+        panic!("a check");
+    };
+    assert!(a.octets() == x.octets() && b.octets() == y.octets());
+    let ended = asked.verdict(Verdict::Off);
+    assert!(Check::read(question.answered(ended).end.ok().unwrap()).is_none());
+
+    let question = Question::of(Request::add(&Asker, first, second).into_operation());
+    let Operation::Add {
+        first: a,
+        second: b,
+        ..
+    } = question.operation()
+    else {
+        panic!("a sum");
+    };
+    assert!(same(a, first) && same(b, second));
+
+    let value = [0x5a; MAP_LEN];
+    let question = Question::of(Request::map(&Asker, &value).into_operation());
+    assert!(matches!(question.operation(), Operation::Map { value: of, .. } if *of == value));
+
+    let (x, odd) = ([0xa5; LEN], Parity(1));
+    let question = Question::of(Request::decompress(&Asker, &x, &odd).into_operation());
+    assert!(
+        matches!(question.operation(), Operation::Decompress { x: of, y, .. } if *of == x && y.0 == 1)
+    );
+    assert!(question.stopped().end.is_err());
+}

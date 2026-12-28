@@ -294,6 +294,67 @@ fn a_poll_whose_msdu_is_given_up_unsent_brings_no_other() {
     });
 }
 
+/// The MSDU that was to answer a poll outlived its lifetime before it went: the next of the client's,
+/// of a lower category, answers it in the same section.
+#[test]
+fn a_poll_whose_msdu_expired_brings_the_next_at_once() {
+    on_clients(|engine, mut around| {
+        for (client, first) in [(CLIENT_B, 11), (CLIENT_A, 1)] {
+            offer(engine, &mut around, (client, UP0), first..first + 1);
+            offer(
+                engine,
+                &mut around,
+                (client, WmmUserPriority::UP1),
+                first + 1..first + 2,
+            );
+        }
+        sleeps(engine, &mut around, CLIENT_A);
+        polls(engine, &mut around);
+        assert_eq!(went(&around), [11, 12], "both categories are busy");
+        around.pass(AP_LIFETIME.as_micros());
+        for category in [BEST_EFFORT, WmmAccessCategory::Background] {
+            around.port.set_air(category, Air::Ack);
+        }
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(around.seen.0, [Event::Lost(DataLoss::Expired)]);
+        assert_eq!(went(&around), [11, 12, 2]);
+    });
+}
+
+/// A poll found nothing yet as its section began: what the network raises there answers it.
+#[test]
+fn what_is_raised_in_its_section_answers_a_poll() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        around.net.offer(1, UP0, CLIENT_A);
+        around
+            .port
+            .land(&ps_poll(1, ACCESS_POINT_ADDRESS, CLIENT_A), meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(went(&around).is_empty(), "nothing was raised yet");
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(went(&around), [1]);
+    });
+}
+
+/// The network leaves the buffer that a poll was to be answered with unused: the next category answers
+/// it in that section.
+#[test]
+fn a_buffer_that_comes_back_unused_leaves_the_poll_to_the_next_category() {
+    on_clients(|engine, mut around| {
+        sleeps(engine, &mut around, CLIENT_A);
+        around.net.pace = Pace::Later;
+        offer(engine, &mut around, (CLIENT_A, UP0), 1..2);
+        offer(engine, &mut around, (CLIENT_A, UP6), 2..3);
+        polls(engine, &mut around);
+        around.net.waiting.retain(|(id, _)| *id != 2);
+        around.net.answer_oldest();
+        around.net.pace = Pace::AtOnce;
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(went(&around), [1]);
+    });
+}
+
 /// The bit that more waits is of a client that sleeps: awake, it is sent the MSDU that missed
 /// with that bit clear.
 #[test]

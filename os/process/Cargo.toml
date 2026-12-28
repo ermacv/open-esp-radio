@@ -7,16 +7,12 @@ license.workspace = true
 publish = false
 
 [features]
-# The Linux socket address rustix does not model (`linux_socket`); the HIL
-# fixture helpers enable it.
-linux-socket = []
 # The test owner (`stub::Parent::test_owner`) for other packages' tests:
 # they turn it on under `[dev-dependencies]`, and no product build does.
 test-support = []
 
 [target.'cfg(unix)'.dependencies]
 signal-hook = { workspace = true }
-libc = { workspace = true }
 rustix = { workspace = true, features = ["event", "fs", "net", "pipe", "process", "time"] }
 
 # The stub's own tests: their `main` routes the stub first, so this test
@@ -27,3 +23,6 @@ harness = false
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+libc = { workspace = true }
