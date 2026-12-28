@@ -22,10 +22,12 @@ oer-protocols-ieee80211-core-datapath = { path = "../core/datapath" }
 oer-protocols-ieee80211-core-installation = { path = "../core/installation" }
 oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap" }
 oer-protocols-ieee80211-core-roles-sta = { path = "../core/roles/sta" }
+oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn" }
 oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 
 [dev-dependencies]
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../contracts/lower-mac", features = ["test-support"] }
+oer-portable-crypto-software-curve = { path = "../../../portable/crypto/software/curve" }
 oer-portable-crypto-software-aes = { path = "../../../portable/crypto/software/aes" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-model = { path = "../../../portable/time/model" }

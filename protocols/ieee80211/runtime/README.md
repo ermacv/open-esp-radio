@@ -67,6 +67,10 @@ and with whoever takes down what is under the port of a radio that [keeps failin
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 
+`curve::serve` is the task that owns the curve's engine, over the contract's `Engine`: each asker (the station, the access
+point's exchanges, a password's token) has an exchange of its own, and the first of the list that asks is served first,
+one operation at a time. `curve::derive` makes a network's token over such an exchange.
+
 `tests/controller` runs it, with the [radios of a test](../testing/radios/README.md), over the real lanes and an access point of the test's own, open or with WPA2, with one of two
 levels at their other end (`Plan::by`): the test's (`scripted.rs`), which takes a command or stops by itself between any two
 reads of a turn, or the level of an image (`engine.rs`), a pass of the data engine and the installation's machine over the

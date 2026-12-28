@@ -1,11 +1,9 @@
-//! The product's crypto engines, AES and the curve P-256, whose owner is [`curve`]'s.
+//! The product's crypto engines, AES and the curve P-256.
 //!
 //! AES: the one hardware AES owner, which the Wi-Fi
 //! station or the library's user makes in its own place
 //! and lends to each synchronous operation. Each block waits synchronously on the
 //! accelerator's `STATE` flag.
-pub mod curve;
-
 use oer_ip_espressif_ecc_driver::Waits;
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_time_contracts_clock::{Clock, Timer};

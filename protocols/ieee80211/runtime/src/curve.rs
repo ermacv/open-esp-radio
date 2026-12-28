@@ -7,8 +7,7 @@
 //!   and the answer gives it back;
 //! - **the order is the order of the list** that [`serve`] is given, asked anew behind each operation: a
 //!   handshake, for which a peer waits, before a token, for which nobody does. An operation that runs is
-//!   not broken off, so whoever is first waits for one of another's at the most, 45 ms from the slowest
-//!   clock of the block;
+//!   not broken off, so whoever is first waits for one of another's at the most;
 //! - **nobody waits for ever**: a question stays in its place until it is answered, so an owner that is let
 //!   go gives it back, and its asker spends it as the engine's stop ([`Question::stopped`]).
 //!

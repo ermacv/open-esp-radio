@@ -3126,6 +3126,7 @@ dependencies = [
  "oer-portable-memory-waker",
  "oer-portable-values-bounded",
  "static_assertions",
+ "zeroize",
 ]
 
 [[package]]
@@ -3557,6 +3558,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-software-aes",
+ "oer-portable-crypto-software-curve",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
@@ -3797,8 +3799,6 @@ dependencies = [
  "oer-ip-espressif-aes-driver",
  "oer-ip-espressif-ecc-driver",
  "oer-ip-espressif-systimer-access-order",
- "oer-portable-crypto-contracts-engine",
- "oer-portable-crypto-software-curve",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -3809,7 +3809,6 @@ dependencies = [
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
- "oer-protocols-ieee80211-core-security-rsn",
  "oer-soc-espressif-esp32s31-drivers-brownout",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
