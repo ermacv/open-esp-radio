@@ -76,6 +76,8 @@ pub fn sections() -> Sections {
 
 /// Linker markers indexed by the chip's complete hart geometry.
 pub(crate) struct HartStacks {
+    /// The task stack, in an image that paints it.
+    #[cfg(stack_paint)]
     pub task: Range<usize>,
     /// The interrupt stack's guard bytes, in an image that places them.
     #[cfg(isr_stack_guard)]

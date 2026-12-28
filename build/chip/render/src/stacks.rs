@@ -82,7 +82,7 @@ pub fn symbols(vectors: &Vectors) -> String {
         } = Names::of(hart);
         add_line!(
             text,
-            "HartStacks {{ task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(isr_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
+            "HartStacks {{ #[cfg(stack_paint)] task: range(addr_of!({task_bottom}), addr_of!({task_top})), #[cfg(isr_stack_guard)] guard: range(addr_of!({isr_bottom}), addr_of!({isr_guard_end})).len(), #[cfg(stack_guard)] task_guard: range(addr_of!({task_guard}), addr_of!({task_bottom})) }},"
         );
     }
     text.push_str("] }; }\n/// The interrupt stacks alone, for the fatal path: a table with a task's stack beside them\n/// would name cached memory.\nmacro_rules! isr_stack_addresses { () => { [\n");
@@ -269,8 +269,9 @@ mod tests {
             .args([
                 "--edition=2024",
                 "--crate-type=lib",
-                // The runtime's image that places its interrupt guards.
+                // The runtime's image that places its interrupt guards and paints its stacks.
                 "--cfg=isr_stack_guard",
+                "--cfg=stack_paint",
                 "--emit=llvm-ir",
                 "-Copt-level=3",
             ])
