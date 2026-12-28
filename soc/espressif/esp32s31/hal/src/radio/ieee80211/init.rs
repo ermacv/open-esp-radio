@@ -7,7 +7,8 @@ use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus, Wif
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Pti, Ready, Starting,
+    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Pti, Ready,
+    RxUnitsPerInterrupt, Starting,
 };
 
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
@@ -123,12 +124,14 @@ impl<M: MacPlacement, S: MacDelayEntropy> Beside<M::Mac> for Around<'_, M, S> {
 impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
     /// The last part: the role-neutral configuration of the MAC, one stretch without a wait
     /// ([`Ready::configure`], whose order it is). `platform` gives the random number of the delay,
-    /// `walker` is the receive walker's registers.
+    /// `walker` is the receive walker's registers, `units` how many of one PPDU's units one interrupt
+    /// tells of.
     pub fn configure<S: MacDelayEntropy>(
         self,
         walker: &mut WifiRxDmaRegisters<M>,
         platform: &mut S,
         config: MacColdStartConfig,
+        units: RxUnitsPerInterrupt,
     ) -> PreparedMac<M> {
         let (mac, mut beside) = self.part();
         let mut around = Around {
@@ -136,7 +139,7 @@ impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
             platform,
             slow_clock: config.slow_clock,
         };
-        let mac = mac.configure(walker, &mut around, config.addresses);
+        let mac = mac.configure(walker, &mut around, config.addresses, units);
         beside.with(mac)
     }
 }

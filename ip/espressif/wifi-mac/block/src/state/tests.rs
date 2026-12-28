@@ -12,7 +12,10 @@ use super::{
 };
 use crate::receive::tests::region;
 use crate::receive::{Limits, ReceiveWalker, WalkerEdge};
-use crate::registers::{RxDma, dictionaries::Interface, resets, rx_control::WalkerEnable};
+use crate::registers::{
+    RxDma, dictionaries::Interface, resets, rx_control::WalkerEnable,
+    rx_csi_control::RxUnitsPerInterrupt,
+};
 use crate::{
     ColdPriorities, DelaySlot, MAC_STOP_HOLD, Mac, MacAddress, Pti, TX_POWER_ENTRY_COUNT,
     TxPowerIndex, TxPowerPair, TxPowerTable,
@@ -156,7 +159,12 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
                 access_point: ACCESS_POINT,
             };
             let mut walker = ReceiveWalker::new(walker, Limits::round(0..0));
-            let _prepared = Ready(mac).configure(&mut walker, &mut Asked(log), addresses);
+            let _prepared = Ready(mac).configure(
+                &mut walker,
+                &mut Asked(log),
+                addresses,
+                RxUnitsPerInterrupt::Four,
+            );
         },
         |log, mut mac, mut walker| {
             mac.hold();
@@ -175,7 +183,7 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
             mac.set_bb_rx_hang_time();
             mac.initialize_crypto_bypass();
             mac.init_antenna();
-            mac.init_tail();
+            mac.init_tail(RxUnitsPerInterrupt::Four);
             walker.modify_rx_control(|w| {
                 w.set_rxbuf_reload_use_hw_beacon_enable();
             });

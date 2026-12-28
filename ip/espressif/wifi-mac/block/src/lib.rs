@@ -38,6 +38,8 @@ pub use state::{
     Starting, Unreset, clocks,
 };
 
+pub use registers::rx_csi_control::RxUnitsPerInterrupt;
+
 pub use mac::{
     CHANNEL_BUSY_RATE, ChannelBusy, ColdPriorities, DecodeErrorStatistics, DelaySlot,
     HangStatistics, MAC_STOP_HOLD, MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER_HIGH,

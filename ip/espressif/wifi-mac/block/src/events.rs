@@ -29,8 +29,6 @@ pub type MacInterruptEvents = Set<MacInterruptCause>;
 members! {
     /// What a sampled MAC interrupt image holds beside its work causes.
     #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]    pub enum MacInterruptSideEvent {
-        /// An acknowledge-only auxiliary RX event.
-        Auxiliary,
         /// A cause no driver handles.
         Unhandled,
         /// The vendor's fatal assertion: what raises it is not known.
@@ -40,8 +38,8 @@ members! {
 
 /// Semantic partition of one sampled MAC interrupt image.
 ///
-/// Higher layers route qualified work, acknowledge-only auxiliary events and
-/// opaque evidence without applying masks to the sampled register.
+/// Higher layers route qualified work and opaque evidence without applying masks to the sampled
+/// register.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MacInterruptObservation {
     work_events: MacInterruptEvents,
@@ -75,11 +73,6 @@ impl MacInterruptObservation {
         self.work_events
     }
 
-    pub const fn has_auxiliary_event(self) -> bool {
-        self.side_events
-            .includes(MacInterruptSideEvent::Auxiliary.set())
-    }
-
     pub const fn has_unhandled_event(self) -> bool {
         self.side_events
             .includes(MacInterruptSideEvent::Unhandled.set())
@@ -104,10 +97,6 @@ impl MacInterruptObservation {
                 MacInterruptSeen::TxTimeout,
             ))
             .union(Set::of_present([(
-                self.has_auxiliary_event(),
-                MacInterruptSeen::Auxiliary,
-            )]))
-            .union(Set::of_present([(
                 self.has_unhandled_event(),
                 MacInterruptSeen::Unhandled,
             )]))
@@ -128,8 +117,6 @@ members! {
         TxQueueCollision,
         RxSuccess,
         TxTimeout,
-        /// An acknowledge-only auxiliary RX event.
-        Auxiliary,
         /// A cause no driver handles.
         Unhandled,
         /// The fatal assertion.
@@ -184,9 +171,9 @@ impl MacInterruptSnapshot {
             (sample.rx_success(), MacInterruptCause::RxSuccess),
             (sample.tx_timeout(), MacInterruptCause::TxTimeout),
         ]);
-        let auxiliary_event =
-            sample.rx_associated_auxiliary_5() || sample.rx_associated_auxiliary_24();
         let unhandled_event = sample.bits_0_4_opaque().get() != 0
+            || sample.rx_associated_auxiliary_5()
+            || sample.rx_associated_auxiliary_24()
             || sample.bit_6_opaque()
             || sample.bits_9_10_opaque().get() != 0
             || sample.watchdog()
@@ -204,7 +191,6 @@ impl MacInterruptSnapshot {
         MacInterruptObservation::from_semantic_events(
             work_events,
             Set::of_present([
-                (auxiliary_event, MacInterruptSideEvent::Auxiliary),
                 (unhandled_event, MacInterruptSideEvent::Unhandled),
                 (
                     sample.fatal_assertion(),

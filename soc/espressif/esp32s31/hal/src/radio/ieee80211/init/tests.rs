@@ -75,7 +75,12 @@ fn prepared(fill: u32) -> (Came, std::vec::Vec<(Offset, u32)>) {
             let starting = ResetMac::for_journal(access).begin_cold_start(&mut walker);
             match starting.look() {
                 Started::Ready(ready) => {
-                    let _prepared = ready.configure(&mut walker, &mut Sources, config);
+                    let _prepared = ready.configure(
+                        &mut walker,
+                        &mut Sources,
+                        config,
+                        RxUnitsPerInterrupt::Eight,
+                    );
                     Came::Prepared
                 }
                 Started::Pending(starting) => {

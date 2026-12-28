@@ -203,7 +203,7 @@ pub(crate) mod stamps {
     use oer_portable_values_counter::{Reading, Ticks};
 
     use crate::cells::{Between, Longest, Sum};
-    use crate::stamp::{LongStamp, Stamp, held};
+    use crate::stamp::Stamp;
 
     /// The words, all of them: the keeper's service writes them without the cache.
     struct Kept {
@@ -211,11 +211,6 @@ pub(crate) mod stamps {
         // statement of its last entry with a receive cause.
         cause: Stamp,
         exit: Stamp,
-        // The first entry with `Auxiliary` alone since the last entry with
-        // `RxSuccess`, which the MAC handler alone reaches, and the spans from it to
-        // that next entry: minutes may lie between the two.
-        auxiliary: LongStamp,
-        spans: Between,
         // The last service of the poll in progress: its cycles and units.
         service: Longest,
         rebound: AtomicU32,
@@ -240,8 +235,6 @@ pub(crate) mod stamps {
         static KEPT: Kept = Kept {
             cause: Stamp::new(),
             exit: Stamp::new(),
-            auxiliary: LongStamp::new(),
-            spans: Between::new(),
             service: Longest::new(),
             rebound: AtomicU32::new(0),
             joined: AtomicU32::new(0),
@@ -268,24 +261,10 @@ pub(crate) mod stamps {
 
     /// The first statement of a MAC handler's entry whose STATUS sample held
     /// `RxSuccess`: the cause of the units the next service serves, kept
-    /// until that service takes it. An entry with `Auxiliary` alone stamps
-    /// nothing, and a unit an `Auxiliary` entry served before its
-    /// `RxSuccess` entry is not timed: the empty service after that entry
-    /// takes the stamp.
+    /// until that service takes it.
     pub(crate) fn cause(at: Reading<HartCycles, u64>) {
         let kept = KEPT.shared();
         kept.cause.keep(at.low());
-        if let Some(auxiliary) = kept.auxiliary.take() {
-            kept.spans.with(held(at.since(auxiliary)));
-        }
-    }
-
-    /// The first statement of a MAC handler's entry whose STATUS sample held
-    /// `Auxiliary` without `RxSuccess`: kept, if none is, until the next
-    /// entry with `RxSuccess`, which takes the span from it.
-    pub(crate) fn auxiliary(at: Reading<HartCycles, u64>) {
-        let kept = KEPT.shared();
-        kept.auxiliary.keep(at);
     }
 
     /// The cause kept for the service about to begin: taken before its
@@ -293,13 +272,6 @@ pub(crate) mod stamps {
     pub(crate) fn take_cause() -> Option<Reading<HartCycles>> {
         let kept = KEPT.shared();
         kept.cause.take()
-    }
-
-    /// The spans from an entry with `Auxiliary` alone to the next entry
-    /// with `RxSuccess` since the last take, emptied.
-    pub(crate) fn take_spans() -> oer_hil_services_radio_pair::Spans {
-        let kept = KEPT.shared();
-        kept.spans.take()
     }
 
     /// The last statement of a MAC handler's entry with a receive cause, which pends

@@ -2037,12 +2037,6 @@ pub struct Interrupts {
     pub entries: u32,
     /// Its entries whose STATUS sample held `RxSuccess`.
     pub with_receive: u32,
-    /// Its entries whose STATUS sample held `Auxiliary` without
-    /// `RxSuccess`.
-    pub auxiliary_alone: u32,
-    /// From an entry with `Auxiliary` alone to the next entry with
-    /// `RxSuccess`, in CPU cycles between their first statements.
-    pub auxiliary_to_receive: Spans,
     /// The longest entry, from the handler's first statement to its last,
     /// in CPU cycles.
     pub longest_cycles: u32,
@@ -2051,8 +2045,6 @@ pub struct Interrupts {
     pub tx_queue_collision: u32,
     pub rx_success: u32,
     pub tx_timeout: u32,
-    /// An acknowledge-only auxiliary RX event.
-    pub auxiliary: u32,
     /// A cause no driver handles.
     pub unhandled: u32,
     /// The fatal assertion, in RAW.
