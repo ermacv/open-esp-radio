@@ -9,6 +9,7 @@ use oer_analysis_journal_run::{
     run,
 };
 use oer_analysis_riscv_execute::{Memory, Reg};
+use oer_portable_machine_model::JournalLog;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort, PhyState,
@@ -650,6 +651,35 @@ impl PhyGrantProtectPort for Grant {
     }
 }
 
+/// The compared part of our record: its entries, and the words before and after it.
+#[derive(Debug, Default)]
+struct Part {
+    begins: usize,
+    ends: usize,
+    start: State,
+    end: State,
+}
+
+impl Part {
+    /// `run` is the part, on `log`.
+    fn of<R>(&mut self, log: &JournalLog<Devices, Mark>, run: impl FnOnce() -> R) -> R {
+        self.begins = log.entries().len();
+        self.start = registration::state(log);
+        let ended = run();
+        self.ends = log.entries().len();
+        self.end = registration::state(log);
+        ended
+    }
+}
+
+/// What our side came to with the sensor powered for the registration.
+enum First {
+    /// To its end, or to a failure before its compared part.
+    Ended(Option<Result<String, String>>),
+    /// To the closed RF, whose channel was tuned.
+    Closed(ChannelRequest),
+}
+
 /// Both sides of `family`: ours, our registration then our procedure;
 /// the vendor's, `register_chipv7_phy` at `registration` of `image`, then
 /// the family's function at `entry`, each call to `hold` taken as
@@ -664,45 +694,60 @@ pub fn compare(
     detector: registration::Detector,
 ) -> Compared {
     let (ours_log, memories) = registration::journal(detector);
-    let mut begins = 0;
-    let mut registered = 0;
-    let mut ends = 0;
-    let mut ours_start = State::default();
-    let mut ours_end = State::default();
+    let mut part = Part::default();
+    // Where ours begins what it makes before its compared part.
+    let mut ahead = 0;
     let ours = {
         let counter = Counting::new(&ours_log);
         let mut state = PhyState::new(PhyConfig::production());
         // The sensor's owner powers it before the registration and switches
         // it off after the compared part, as the image's composition does.
-        registration::with_powered_sensor(
+        let first = registration::with_powered_sensor(
             &ours_log,
             memories,
             || registration::settle_the_sensor(&counter),
-            |_power_on, hardware| match to_end(
-                registration::ours(&counter, hardware, &mut state),
-                POLLS,
-            ) {
-                Some(Ok(tuned)) => {
-                    registered = ours_log.entries().len();
-                    match family.before(&counter, hardware, &mut state) {
-                        Err(failed) => Some(Err(failed)),
-                        Ok(measured) => {
-                            begins = ours_log.entries().len();
-                            ours_start = registration::state(&ours_log);
-                            let ended =
-                                family.ours(&counter, hardware, &mut state, tuned, measured);
-                            ends = ours_log.entries().len();
-                            ours_end = registration::state(&ours_log);
-                            ended
-                        }
+            |_power_on, hardware| {
+                let tuned = match to_end(registration::ours(&counter, hardware, &mut state), POLLS)
+                {
+                    Some(Ok(tuned)) => tuned,
+                    Some(Err(failed)) => {
+                        return First::Ended(Some(Err(format!(
+                            "our registration failed: {failed:?}"
+                        ))));
                     }
+                    None => {
+                        return First::Ended(Some(Err(format!(
+                            "our registration did not end within {POLLS} polls"
+                        ))));
+                    }
+                };
+                ahead = ours_log.entries().len();
+                match family.before(&counter, hardware, &mut state) {
+                    Err(failed) => First::Ended(Some(Err(failed))),
+                    Ok(_) if family == Family::Wake => First::Closed(tuned),
+                    Ok(measured) => First::Ended(part.of(&ours_log, || {
+                        family.ours(&counter, hardware, &mut state, tuned, measured)
+                    })),
                 }
-                Some(Err(failed)) => Some(Err(format!("our registration failed: {failed:?}"))),
-                None => Some(Err(format!(
-                    "our registration did not end within {POLLS} polls"
-                ))),
             },
-        )
+        );
+        match first {
+            // Behind the close the sensor's owner switched it off, and it is on again before the
+            // wake.
+            Ok(First::Closed(tuned)) => registration::with_sensor_on_again(
+                &ours_log,
+                memories,
+                || registration::settle_the_sensor(&counter),
+                |power_on, hardware| {
+                    ahead = power_on;
+                    part.of(&ours_log, || {
+                        family.ours(&counter, hardware, &mut state, tuned, None)
+                    })
+                },
+            ),
+            Ok(First::Ended(ended)) => Ok(ended),
+            Err(error) => Err(error),
+        }
     };
     let (vendor_log, _memories) = registration::journal(detector);
     let parents = registration::extents(image, family.parent().as_slice());
@@ -732,9 +777,9 @@ pub fn compare(
     };
     let ours_all = ours_log.entries();
     let (ours_before, ours_entries) = ours_all
-        .get(..ends)
+        .get(..part.ends)
         .unwrap_or_default()
-        .split_at_checked(begins)
+        .split_at_checked(part.begins)
         .unwrap_or((&[], &[]));
     let vendor_all = vendor_log.entries();
     let vendor_entries = vendor_all.get(vendor_begins..).unwrap_or_default();
@@ -747,8 +792,8 @@ pub fn compare(
     );
     Compared {
         ours,
-        ours_before: crate::pairs::steps(ours_before.get(registered..).unwrap_or_default()),
-        ours_state: (ours_start, ours_end),
+        ours_before: crate::pairs::steps(ours_before.get(ahead..).unwrap_or_default()),
+        ours_state: (part.start, part.end),
         vendor,
         vendor_state: (vendor_start, vendor_end),
         split: family.parent().map(|_| procedures::Sides {

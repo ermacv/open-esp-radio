@@ -394,6 +394,29 @@ pub fn with_powered_sensor<'l, A: Answers, M: Copy, R>(
     })
 }
 
+/// The PHY's registers beside the temperature sensor, which its driver switched off and powered
+/// again on the same journal, as the owner of the closed RF does before it wakes it. `run` and
+/// `settle` are [`with_powered_sensor`]'s.
+pub fn with_sensor_on_again<'l, A: Answers, M: Copy, R>(
+    log: &'l JournalLog<A, M>,
+    memories: RadioMemories,
+    settle: impl FnOnce(),
+    run: impl FnOnce(usize, &mut SensedHardware<'_, JournalPlacement<'l, A, M>, WithCalibration>) -> R,
+) -> Result<R, HostTooSmall> {
+    with_hardware_and_sensor(log, memories, |hardware, sensor, supply| {
+        // Its take writes the switch-off.
+        let mut sensor = TemperatureSensor::take(sensor, supply);
+        let power_on = log.entries().len();
+        let mut powered = sensor.power_on(settle, log);
+        // The vendor's run has no wait here, and the models need none.
+        let Ok(mut settled) = powered.settled_by(log, |_| Ok::<_, core::convert::Infallible>(()));
+        run(
+            power_on,
+            &mut SensedHardware::new(hardware, settled.reader()),
+        )
+    })
+}
+
 /// The vendor's functions whose calls cut the registration's record into
 /// procedures: the registration, its two procedures that call most (the
 /// RF's set-up and the baseband's), and theirs of more than a thousand
