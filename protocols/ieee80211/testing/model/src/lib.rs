@@ -35,6 +35,9 @@ extern crate alloc;
 
 pub mod channels;
 
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::Cell;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -50,9 +53,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, Tx
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
-use alloc::collections::{BTreeMap, VecDeque};
-use alloc::rc::Rc;
-use alloc::vec::Vec;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::bits::{U8, U16};
@@ -76,6 +76,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
     TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckWindow, parse_compressed_block_ack_request,
@@ -747,6 +748,19 @@ impl FrameRoom for ModelRoom {
 
     fn octets(&mut self) -> &mut [u8] {
         &mut self.octets
+    }
+}
+
+/// The unit's octets become the room's, and the room's old ones the unit's; none is copied.
+impl Exchange<ModelLent> for ModelRoom {
+    fn exchange(&mut self, held: &mut ModelLent, payload: UnitOffset) -> Result<(), Elsewhere> {
+        if payload.get() != self.front.get() {
+            return Err(Elsewhere);
+        }
+        core::mem::swap(&mut self.octets, &mut held.octets);
+        // The ring's units are as long as their frames, a buffer is a whole one.
+        self.octets.resize(MODEL_TX_BYTES, LEFT_OCTET);
+        Ok(())
     }
 }
 

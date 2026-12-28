@@ -1,0 +1,566 @@
+//! The cases: an access point's engine with so many clients linked, a network that is played by
+//! hand, and frames of the model's air.
+
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use alloc::vec::Vec;
+use core::future::Future;
+use core::mem::MaybeUninit;
+use core::pin::pin;
+use core::task::{Context, Waker};
+
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
+use oer_portable_values_bounded::{Index, Length};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, AccessPointReceive, BackoffDraw, BackoffSource, Channel, ChannelWidth, GateNow,
+    InterfaceProtection, LinkMetric, PhyRate, PortPools, RadioPort, ReceiveRule as Rule,
+    RegulatedChannel, RxMeta, RxMetadata, Signal, StartPoll, SupportedChannel, SupportedFilter,
+};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    Carrying, Client, CopyPermit, EngineData, EngineOfAccessPoint, FragmentContext,
+    InterfacePolicy, LendPermit, Part, Peer, PeerPlace, ReceivePolicy, ReceiveRule, Rest, Room,
+    Told, Turn,
+};
+use oer_protocols_ieee80211_core_datapath::heard::{Heard, Shares, Stranger, UnitDesk, UnitTicket};
+use oer_protocols_ieee80211_core_datapath::lent::LentData;
+use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant, More, Receives, Sends};
+use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, LinkRates, PeerLink};
+use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxList};
+use oer_protocols_ieee80211_core_datapath::record::Frame;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_testing_model::{
+    AccessPointModel, Air, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
+    MODEL_TX_BYTES, ModelCaps, ModelLent, ModelPort, ModelRoom,
+};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
+use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::phy::LegacyRate;
+use oer_protocols_ieee80211_wire::power::Dbm;
+use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
+use oer_protocols_radio_contracts_installation::Mint;
+
+/// The product's access point's.
+const CLIENTS: usize = 15;
+const PEERS: usize = CLIENTS + 1;
+const LENT: usize = 8;
+const WINDOW: usize = MODEL_PLACES - 1;
+const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
+/// The frames before the count begins, and those that are counted.
+const WARM: u16 = 8;
+const COUNTED: u16 = 16;
+
+type Model<'id> = ModelPort<'id, AccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>;
+type Engine<'r, 'id> = EngineOfAccessPoint<
+    'r,
+    'id,
+    Model<'id>,
+    OneRate,
+    PEERS,
+    CLIENTS,
+    LENT,
+    MODEL_GROUPS,
+    MODEL_AGREEMENTS,
+    MSDU,
+    MODEL_TX_BYTES,
+    MODEL_TX_BUFFERS,
+    MODEL_PLACES,
+    WINDOW,
+>;
+type OfAccessPoint<'r, 'id> = Part<
+    'r,
+    'id,
+    Model<'id>,
+    AccessPoint,
+    OneRate,
+    CLIENTS,
+    0,
+    MODEL_AGREEMENTS,
+    MODEL_PLACES,
+    WINDOW,
+>;
+
+const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
+/// Somebody behind the access point's network.
+const BEHIND: [u8; 6] = [2, 0, 0, 0, 0, 2];
+/// LLC/SNAP and the EtherType of every frame here.
+const TYPE: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5];
+const PAYLOAD: usize = 1400;
+
+const fn client_address(client: u8) -> [u8; 6] {
+    [2, 0, 0, 0, 1, client]
+}
+
+fn address(octets: [u8; 6]) -> IndividualAddress {
+    match IndividualAddress::new(Eui48::new(octets)) {
+        Some(address) => address,
+        None => panic!("an individual address"),
+    }
+}
+
+/// What the network does with a frame it hears.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Does {
+    Reads,
+    /// It goes to the client it is for.
+    Relays,
+}
+
+/// The network behind the access point.
+struct Network {
+    does: Does,
+    /// The engine's name of each client.
+    peers: [Option<Peer<PEERS>>; CLIENTS],
+    /// For whom something waits that the engine was not told of yet.
+    raised: QueueSet<PEERS>,
+    /// Frames of its own wait for the second client.
+    own: u8,
+    /// Those that it forwards, in their order.
+    held: VecDeque<(Peer<PEERS>, LentData<ModelLent, PEERS>)>,
+    answers: VecDeque<Answer<ModelRoom, PEERS, MSDU>>,
+    heard: u32,
+}
+
+impl Network {
+    fn raises(&mut self, client: usize) -> Peer<PEERS> {
+        let Some(Some(peer)) = self.peers.get(client).copied() else {
+            panic!("the client is linked");
+        };
+        self.raised.insert(QueueId::new(peer, WmmUserPriority::UP0));
+        peer
+    }
+}
+
+impl Receives<ModelLent, PEERS> for Network {
+    fn round_begins(&mut self) {}
+    fn room(&self, _: Peer<PEERS>) -> Room {
+        Room::new(4, 4)
+    }
+    fn lent(&mut self, _: LendPermit, data: LentData<ModelLent, PEERS>) {
+        self.heard += 1;
+        if self.does == Does::Relays {
+            let Some(destination) = data.msdus().next().map(|msdu| msdu.destination) else {
+                panic!("one MSDU a unit");
+            };
+            let client = destination.octets()[5];
+            let peer = self.raises(usize::from(client));
+            self.held.push_back((peer, data));
+        }
+    }
+    fn copied(&mut self, _: Peer<PEERS>, _: CopyPermit, _: MsduParts<'_>) {
+        panic!("every unit here is lent");
+    }
+}
+
+impl Sends<ModelRoom, PEERS, MSDU> for Network {
+    const BUFFERS: usize = usize::MAX;
+
+    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
+        let client = usize::from(station.octets()[5]);
+        if let Some(place) = self.peers.get_mut(client) {
+            *place = Some(peer);
+        }
+    }
+    fn left(&mut self, _: Peer<PEERS>) {}
+    fn raised(&mut self) -> QueueSet<PEERS> {
+        core::mem::replace(&mut self.raised, QueueSet::EMPTY)
+    }
+    fn grant(&mut self, mut grant: Grant<ModelRoom, PEERS, MSDU>) {
+        let of = grant.peer();
+        let mine = self.held.iter().position(|(peer, _)| *peer == of);
+        let answer = match mine.and_then(|at| self.held.remove(at)) {
+            Some((_, data)) => match grant.forward(data) {
+                Ok((length, _)) => {
+                    let more = self.held.iter().any(|(peer, _)| *peer == of);
+                    grant.written(length, if more { More::Yes } else { More::No })
+                }
+                Err(_) => panic!("the payload lies where the buffer wants it"),
+            },
+            None if self.own != 0 => {
+                self.own -= 1;
+                let frame = grant.frame();
+                frame[..6].copy_from_slice(&client_address(1));
+                frame[6..12].copy_from_slice(&BEHIND);
+                frame[12..14].copy_from_slice(&TYPE[6..]);
+                frame[14..14 + PAYLOAD].fill(7);
+                let Ok(length) = Length::new(PAYLOAD) else {
+                    panic!("the payload fits");
+                };
+                grant.written(length, More::No)
+            }
+            None => grant.unused(),
+        };
+        self.answers.push_back(answer);
+    }
+    fn answer(&mut self) -> Option<Answer<ModelRoom, PEERS, MSDU>> {
+        self.answers.pop_front()
+    }
+}
+
+impl NetworkWake for Network {
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
+        NetworkReady {
+            sends: if self.raised == QueueSet::EMPTY && self.answers.is_empty() {
+                Signal::Quiet
+            } else {
+                Signal::Raised
+            },
+            receives: Signal::Quiet,
+        }
+    }
+}
+
+struct NoDraw;
+
+impl BackoffSource for NoDraw {
+    fn draw(&mut self) -> BackoffDraw {
+        BackoffDraw(0)
+    }
+}
+
+type Desk = UnitDesk<(), 1>;
+
+/// A controller that hears nothing here.
+struct Controller(Desk);
+
+impl<'id, L: AsRef<[u8]>, M: RxMetadata> Told<'id, L, M, PEERS> for Controller {
+    type Units = Desk;
+
+    fn units(&self) -> &Desk {
+        &self.0
+    }
+    fn units_mut(&mut self) -> &mut Desk {
+        &mut self.0
+    }
+    fn heard(&mut self, unit: Heard<L, M, UnitTicket<(), 1>, PEERS>) {
+        self.0.back(unit.read());
+    }
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<(), 1>>) {
+        self.0.back(stranger.read());
+    }
+}
+
+type Section<'t, 'id> = Turn<'t, Model<'id>, (Network, (), Controller, NoDraw)>;
+
+/// The count begins and ends here: 1 a frame's begin, 2 its end. The evaluator reads the number.
+#[inline(never)]
+fn mark(of: u32) {
+    core::hint::black_box(of);
+}
+
+/// A frame of `client`'s to `to`, numbered `sequence`.
+fn from_client(client: u8, to: [u8; 6], sequence: u16) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(34 + PAYLOAD);
+    // QoS Data to the distribution system.
+    frame.extend([0x88, 0x01, 0, 0]);
+    for address in [OWN, client_address(client), to] {
+        frame.extend(address);
+    }
+    frame.extend((sequence << 4).to_le_bytes());
+    frame.extend([0, 0]);
+    frame.extend(TYPE);
+    frame.resize(34 + PAYLOAD, 5);
+    frame
+}
+
+/// What one frame of a case is.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Way {
+    /// From the first client to the second, through the network.
+    Relayed,
+    /// The first two clients send to each other: at each frame the one before it is on the air, and
+    /// ends behind it.
+    Streamed,
+    Received,
+    Sent,
+    /// A pass that finds nothing.
+    Nothing,
+}
+
+fn run(way: Way, linked: u8) {
+    let test = pin!(left_as_it_stands(
+        async |mint: Mint<'_, PortPools<AccessPointModel<CLIENTS>>>| on(mint, way, linked)
+    ));
+    let mut cx = Context::from_waker(Waker::noop());
+    if Future::poll(test, &mut cx).is_pending() {
+        panic!("nothing waits");
+    }
+}
+
+fn on(mint: Mint<'_, PortPools<AccessPointModel<CLIENTS>>>, way: Way, linked: u8) {
+    let mut now = Instant::from_micros(1);
+    let Ok(channel) = Channel::ghz2_4(1, ChannelWidth::Mhz20) else {
+        panic!("channel 1");
+    };
+    let Ok(permitted) =
+        oer_protocols_radio_regulatory::TEST_DOMAIN.permit(RegulatedChannel::from(channel))
+    else {
+        panic!("the domain permits channel 1");
+    };
+    let Some(on) = SupportedChannel::<ModelCaps>::new(permitted) else {
+        panic!("the model has channel 1");
+    };
+    let install = mint.into_pools();
+    let mut model = Box::new(Model::new(install.key, on));
+    let mut cx = Context::from_waker(Waker::noop());
+    let starting = model.start(install.stopped, on, now);
+    let Ok(StartPoll::Running(running)) = model.poll_start(starting, &mut cx, now) else {
+        panic!("the model starts at once");
+    };
+    let mut room = Box::new(MaybeUninit::uninit());
+    let mut fragments = [const { FragmentContext::new() }; 3];
+    let mut engine: oer_portable_memory_placement::Occupied<'_, Engine<'_, '_>> = Engine::place(
+        &mut room,
+        4,
+        ReceivePolicy {
+            late: Duration::from_millis(10),
+            first: Duration::from_millis(60),
+            gap: NonZeroDuration::constant::<100_000>(),
+            reassembly: Duration::from_millis(500),
+        },
+        (
+            address(OWN),
+            InterfacePolicy {
+                bss: BssData::unknown(),
+                rts: RtsThreshold::Off,
+                agreements: BankShare::new(MODEL_AGREEMENTS as u8),
+                rates: PhyRate::Legacy(LegacyRate::Ofdm24M),
+            },
+        ),
+        install.data,
+        install.gate,
+        &mut fragments,
+    );
+    let mut network = Network {
+        does: if matches!(way, Way::Relayed | Way::Streamed) {
+            Does::Relays
+        } else {
+            Does::Reads
+        },
+        peers: [None; CLIENTS],
+        raised: QueueSet::EMPTY,
+        own: 0,
+        held: VecDeque::new(),
+        answers: VecDeque::new(),
+        heard: 0,
+    };
+    let mut told = Controller(UnitDesk::new::<0, 2>([()], Shares::constant::<1, 1, 1>()));
+    macro_rules! turn {
+        () => {
+            Section {
+                port: &mut *model,
+                network: &mut network,
+                events: &mut (),
+                told: &mut told,
+                draws: &mut NoDraw,
+                now,
+            }
+        };
+    }
+    /// The level's turns until nothing is left.
+    macro_rules! passes {
+        () => {
+            let mut owed = Rest::Event;
+            loop {
+                let came = Came::poll(&mut *model, &mut network, &mut cx, now);
+                if came.is_empty() && owed == Rest::Event {
+                    break;
+                }
+                owed = data::turn(&mut engine, owed, came, &mut turn!());
+            }
+        };
+    }
+    {
+        let EngineData::Rested(rested) = engine.data() else {
+            panic!("the data rests");
+        };
+        let ((), _) = rested
+            .flows(&running)
+            .interface::<OfAccessPoint<'_, '_>>()
+            .gate(&mut turn!(), |gate, port| {
+                let GateNow::Shut(shut) = gate else {
+                    panic!("the gate is shut");
+                };
+                let _open = shut.open(port, &running);
+            });
+        let Some(mut data) = engine.interface::<OfAccessPoint<'_, '_>>() else {
+            panic!("the data flows");
+        };
+        let ReceiveRule::Off(off) = data.rule() else {
+            panic!("no rule is set");
+        };
+        let Some(filter) = SupportedFilter::new(Rule::BSS_MEMBER) else {
+            panic!("the model filters so");
+        };
+        off.set(
+            &AccessPointReceive { filter },
+            InterfaceProtection::Open,
+            &mut *model,
+        );
+        for client in 0..linked {
+            let Some(mut data) = engine.access_point() else {
+                panic!("the data flows");
+            };
+            let Ok(at) = Index::new(usize::from(client)) else {
+                panic!("a client of the fifteen");
+            };
+            let PeerPlace::Free(place) = data.client(Client::of_index(at)) else {
+                panic!("no client is there");
+            };
+            let Some(peer) = OneRate::peer() else {
+                panic!("a rate");
+            };
+            let link = ClientLink {
+                link: PeerLink {
+                    ends: DataLinkEnds::to_client(
+                        address(client_address(client)),
+                        address(OWN),
+                        PeerQos::Qos,
+                    ),
+                    retry: None,
+                    ht: None,
+                    windows: [None; 8],
+                    management: FrameProtection::Unprotected,
+                    sleeps: Duration::ZERO,
+                },
+                rates: LinkRates {
+                    peer,
+                    metric: LinkMetric::new(Dbm::new(-40), Dbm::new(-95)),
+                },
+            };
+            let _ = place.link(link, Carrying::Carrying, &mut turn!());
+        }
+    }
+    let best = WmmAccessCategory::BestEffort;
+    if way == Way::Streamed {
+        model.set_air(best, Air::Hold);
+        model.land(
+            &from_client(1, client_address(0), 1),
+            RxMeta::unavailable(channel),
+        );
+        passes!();
+    }
+    for number in 1..=WARM + COUNTED {
+        now = now.saturating_add(Duration::from_millis(1));
+        model.set_clock(now);
+        match way {
+            Way::Relayed => {
+                let frame = from_client(0, client_address(1), number);
+                model.land(&frame, RxMeta::unavailable(channel));
+            }
+            Way::Received => {
+                model.land(
+                    &from_client(0, BEHIND, number),
+                    RxMeta::unavailable(channel),
+                );
+            }
+            Way::Streamed => {
+                let from = (number % 2) as u8 ^ 1;
+                // The second client's first was sent before.
+                let sequence = number.div_ceil(2) + u16::from(from);
+                let frame = from_client(from, client_address(from ^ 1), sequence);
+                model.land(&frame, RxMeta::unavailable(channel));
+            }
+            Way::Sent => {
+                network.own += 1;
+                network.raises(1);
+            }
+            Way::Nothing => {}
+        }
+        if number > WARM {
+            mark(1);
+        }
+        if way == Way::Nothing {
+            let _ = engine.round(&mut turn!());
+        } else {
+            passes!();
+        }
+        if way == Way::Streamed {
+            // The chain on the air ends, and the next one stays there.
+            model.set_air(best, Air::Ack);
+            let came = Came::poll(&mut *model, &mut network, &mut cx, now);
+            model.set_air(best, Air::Hold);
+            let owed = data::turn(&mut engine, Rest::Event, came, &mut turn!());
+            if owed == Rest::Round {
+                let _ = data::turn(&mut engine, owed, Came::default(), &mut turn!());
+            }
+        }
+        if number > WARM {
+            mark(2);
+        }
+    }
+    let frames = u32::from(WARM + COUNTED);
+    let went = model.published().len() as u32;
+    let expected = match way {
+        Way::Relayed => (frames, frames),
+        // One more is on the air.
+        Way::Streamed => (frames + 1, frames + 1),
+        Way::Received => (frames, 0),
+        Way::Sent => (0, frames),
+        Way::Nothing => (0, 0),
+    };
+    if (network.heard, went) != expected {
+        panic!("a frame went another way");
+    }
+    // The case is over: its engine and its port are left where they lie.
+}
+
+#[inline(never)]
+fn relayed_with_2_clients() {
+    run(Way::Relayed, 2);
+}
+#[inline(never)]
+fn relayed_with_15_clients() {
+    run(Way::Relayed, 15);
+}
+#[inline(never)]
+fn streamed_with_2_clients() {
+    run(Way::Streamed, 2);
+}
+#[inline(never)]
+fn streamed_with_15_clients() {
+    run(Way::Streamed, 15);
+}
+#[inline(never)]
+fn received_with_1_client() {
+    run(Way::Received, 1);
+}
+#[inline(never)]
+fn received_with_15_clients() {
+    run(Way::Received, 15);
+}
+#[inline(never)]
+fn sent_with_2_clients() {
+    run(Way::Sent, 2);
+}
+#[inline(never)]
+fn sent_with_15_clients() {
+    run(Way::Sent, 15);
+}
+#[inline(never)]
+fn nothing_with_1_client() {
+    run(Way::Nothing, 1);
+}
+#[inline(never)]
+fn nothing_with_15_clients() {
+    run(Way::Nothing, 15);
+}
+
+/// The cases, by the names of their functions.
+#[used]
+static CASES: [fn(); 10] = [
+    relayed_with_2_clients,
+    relayed_with_15_clients,
+    streamed_with_2_clients,
+    streamed_with_15_clients,
+    received_with_1_client,
+    received_with_15_clients,
+    sent_with_2_clients,
+    sent_with_15_clients,
+    nothing_with_1_client,
+    nothing_with_15_clients,
+];

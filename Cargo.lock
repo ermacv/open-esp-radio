@@ -615,6 +615,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "emballoc"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f1cdcc6ee777565b5b04209526974a213a8f97879bdb314572265db86e3c63f"
+dependencies = [
+ "spin",
+]
+
+[[package]]
 name = "embassy-futures"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4757,6 +4766,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-test-pass-count"
+version = "0.1.0"
+dependencies = [
+ "oer-analysis-elf",
+ "oer-analysis-riscv-decode",
+ "oer-analysis-riscv-execute",
+ "oer-portable-values-address-space",
+]
+
+[[package]]
+name = "oer-tools-test-pass-program"
+version = "0.1.0"
+dependencies = [
+ "emballoc",
+ "oer-portable-memory-placement",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
+ "oer-protocols-radio-contracts-installation",
+ "oer-protocols-radio-regulatory",
+]
+
+[[package]]
 name = "oer-tools-test-ui-cases"
 version = "0.1.0"
 dependencies = [
@@ -5280,6 +5318,12 @@ dependencies = [
  "heapless",
  "managed",
 ]
+
+[[package]]
+name = "spin"
+version = "0.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
 name = "stable_deref_trait"

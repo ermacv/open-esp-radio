@@ -245,6 +245,8 @@ members = [
     "lab/router",
     "build/registers/generate",
     "tools/test/layers",
+    "tools/test/pass/count",
+    "tools/test/pass/program",
     "soc/espressif/family/platform/bootstrap",
     "soc/espressif/family/contracts/layout",
     "soc/espressif/family/platform/runtime",

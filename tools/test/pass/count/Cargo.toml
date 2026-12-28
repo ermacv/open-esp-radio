@@ -1,0 +1,22 @@
+[package]
+name = "oer-tools-test-pass-count"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`cargo passes`: what a pass of the data engine costs in instructions, by its steps and its functions, and beside another revision"
+
+[[bin]]
+name = "oer-tools-test-pass-count"
+path = "src/main.rs"
+
+[dependencies]
+oer-analysis-elf = { path = "../../../../analysis/elf" }
+oer-analysis-riscv-decode = { path = "../../../../analysis/riscv-decode" }
+oer-analysis-riscv-execute = { path = "../../../../analysis/riscv-execute" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[lints]
+workspace = true

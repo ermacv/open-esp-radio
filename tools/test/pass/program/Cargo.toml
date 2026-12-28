@@ -1,0 +1,33 @@
+[package]
+name = "oer-tools-test-pass-program"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Passes of the data engine over the model of a port, built for the chip's processor to be counted in instructions"
+
+[[bin]]
+name = "oer-tools-test-pass-program"
+path = "src/main.rs"
+test = false
+bench = false
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+emballoc = "0.3"
+oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
+oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../protocols/ieee80211/contracts/lower-mac", features = ["test-support"] }
+oer-protocols-ieee80211-core-datapath = { path = "../../../../protocols/ieee80211/core/datapath" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../../../protocols/ieee80211/core/upper-mac", features = ["test-support"] }
+oer-protocols-ieee80211-runtime = { path = "../../../../protocols/ieee80211/runtime" }
+oer-protocols-ieee80211-testing-model = { path = "../../../../protocols/ieee80211/testing/model" }
+oer-protocols-ieee80211-wire = { path = "../../../../protocols/ieee80211/wire" }
+oer-protocols-radio-contracts-installation = { path = "../../../../protocols/radio/contracts/installation" }
+oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
+
+[lints]
+workspace = true
