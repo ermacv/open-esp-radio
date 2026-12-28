@@ -9,7 +9,7 @@ use crate::rx::gain_calibration::FINE_CODES;
 use oer_protocols_radio_regulatory::QuarterDbm;
 
 use crate::{
-    analog::dcode::PhyDcodeOutcome,
+    analog::dcode::{ChannelDcodes, DcodePair, Dcodes},
     analog::i2c::PhyRfInitParameterSnapshot,
     calibration::baseband::PhyRxGainMemoryParameters,
     calibration::iq::IqCorrection,
@@ -237,11 +237,11 @@ pub struct PhyCommonCalibration {
     /// every registration copies into the tracking temperature.
     pub power_reference_temperature: Temperature,
     pub sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range,
-    pub rc_result: u8,
-    pub filter_dcap: [u8; 5],
-    pub dcode: [u8; 8],
-    pub i2c_frequency_parameter: u8,
-    pub xtal_duty: [u8; 3],
+    pub rc_result: crate::analog::i2c::RcResult,
+    pub filter_dcap: crate::analog::i2c::FilterCodes,
+    pub dcode: Dcodes,
+    pub charge_pump: crate::analog::i2c::ChargePumpByte,
+    pub xtal_duty: crate::analog::crystal_duty::CrystalDuties,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,7 +249,7 @@ pub struct PhyWifiCalibration {
     pub rx_saturation: crate::rx::saturation::RxSaturation,
     pub tx_dco: [crate::TransmitDcPoints; 5],
     pub tx_reference_codes: crate::ReferenceCodes,
-    pub tx_capacitance: [u8; 6],
+    pub tx_capacitance: crate::tx::calibration::TxCapacitances,
     pub tx_power_curve: crate::GainCurve,
     pub tx_power_corrections: crate::CurveCorrections,
     pub tx_power_adjustment: crate::GainAdjustment,
@@ -258,7 +258,8 @@ pub struct PhyWifiCalibration {
     pub tx_iq_coefficient: IqCorrection,
     /// RX IQ's correction.
     pub rx_iq_coefficient: IqCorrection,
-    pub external_dcode: [u8; 2],
+    /// None until the transmit IQ read them.
+    pub external_dcode: Option<DcodePair>,
     pub calibration_temperature: Temperature,
     /// The tuned channel's number, as `phy_mhz2ieee` gives it: a word of
     /// the diagnostic record the probes send the host, not a value any
@@ -526,8 +527,9 @@ impl PhyState {
         self.wifi.tracking_gain_base = gain_base;
     }
 
-    pub fn apply_dcode_outcome(&mut self, outcome: PhyDcodeOutcome) {
-        self.wifi.tx.dcode = outcome;
+    /// The D-codes read.
+    pub fn set_dcodes(&mut self, codes: ChannelDcodes) {
+        self.wifi.tx.dcode = Dcodes::Read(codes);
     }
 
     /// The TX DC's place, lent to the tracking's search through the power
@@ -624,9 +626,9 @@ impl PhyState {
                 power_reference_temperature: self.common.references.power(),
                 sensor_range: self.common.sensor_range,
                 rc_result: self.common.cold.parameter().rc().result(),
-                filter_dcap: self.common.cold.parameter().filter_dcap().codes(),
-                dcode: self.wifi.tx.dcode().codes,
-                i2c_frequency_parameter: self.common.cold.parameter().parameter_18e(),
+                filter_dcap: self.common.cold.parameter().filter_dcap(),
+                dcode: self.wifi.tx.dcode(),
+                charge_pump: self.common.cold.parameter().charge_pump(),
                 xtal_duty: self.common.cold.xtal_duty(),
             },
             wifi: PhyWifiCalibration {

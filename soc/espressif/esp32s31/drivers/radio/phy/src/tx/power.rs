@@ -329,14 +329,14 @@ pub(crate) fn bluetooth_tx_cap<
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    capacitance: [u8; 6],
+    capacitance: crate::tx::calibration::TxCapacitances,
     record: &mut crate::record::PhyRecord,
 ) -> Result<(), PhyFault> {
     crate::analog::i2c::write_byte(
         counter,
         registers,
         TX_CAP_BYTE,
-        crate::channel::tx_cap_value(CHANNEL_SIX, capacitance),
+        capacitance.at(CHANNEL_SIX).command(),
         record,
         crate::record::WaitSite::BluetoothTxCapField,
     )
@@ -362,7 +362,7 @@ pub struct PhyPowerControlPointOutcome {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerParameters {
     pub environment: PhyTxCalibrationParameters,
-    pub capacitance: [u8; 6],
+    pub capacitance: crate::tx::calibration::TxCapacitances,
     pub initial_attenuation: ToneAttenuation,
     /// Existing SAR reference codes. Wi-Fi replaces these during its
     /// reference phase; Bluetooth consumes the values established earlier in
@@ -765,7 +765,7 @@ fn calibrate<
             counter,
             registers,
             TX_CAP_BYTE,
-            crate::channel::tx_cap_value(CHANNEL_SIX, parameters.capacitance),
+            parameters.capacitance.at(CHANNEL_SIX).command(),
             record,
             mode.field_site(),
         )?;
@@ -784,10 +784,10 @@ fn calibrate<
                 counter,
                 registers,
                 TX_CAP_BYTE,
-                crate::channel::tx_cap_value(
-                    this.read(&CHANNEL_FREQUENCIES),
-                    parameters.capacitance,
-                ),
+                parameters
+                    .capacitance
+                    .at(this.read(&CHANNEL_FREQUENCIES))
+                    .command(),
                 record,
                 mode.field_site(),
             )?;
@@ -821,10 +821,10 @@ fn calibrate<
                     counter,
                     registers,
                     TX_CAP_BYTE,
-                    crate::channel::tx_cap_value(
-                        this.read(&CHANNEL_FREQUENCIES),
-                        parameters.capacitance,
-                    ),
+                    parameters
+                        .capacitance
+                        .at(this.read(&CHANNEL_FREQUENCIES))
+                        .command(),
                     record,
                     mode.field_site(),
                 )?;

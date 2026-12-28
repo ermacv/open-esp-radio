@@ -24,6 +24,7 @@ use super::{
     PhyTxIqMisPowerOutcome, PhyTxIqMisPowerRequest, TXIQ_COVER_ITERATIONS,
     loopback_gain_transaction,
 };
+use crate::analog::dcode::{DcodePair, ExternalDcodes};
 use crate::{
     analog::i2c::{Byte, RoutedField, analog_i2c},
     calibration::{estimator::QuarterDb, iq::IqCorrection},
@@ -621,16 +622,8 @@ pub(crate) fn tx_iq_calibration<K: SettleCounter + WaitTally + ?Sized, R: Shared
     })
 }
 
-/// The two D-codes the RFPLL holds now: the codes of the source its
-/// select names.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Dcodes {
-    /// The codes of the selected source, six bits each.
-    pub(crate) codes: [u8; 2],
-}
-
 /// The D-codes' three field reads of `phy_txiq_cal_init`: the source's select, then the selected source's
-/// two codes.
+/// two codes: the pair the RFPLL holds now.
 ///
 /// # Errors
 ///
@@ -641,7 +634,7 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<Dcodes, PhyFault> {
+) -> Result<DcodePair, PhyFault> {
     use crate::analog::i2c::read_field;
     let (first, second) = if read_field(counter, registers, DCODE_SOURCE, record, site)?
         == analog_i2c::rfpll::dcode_0_source_select::Dcode0SourceSelect::External
@@ -652,11 +645,10 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     } else {
         (INTERNAL_DCODE_0, INTERNAL_DCODE_1)
     };
-    let codes = [
+    Ok(DcodePair::read(
         read_field(counter, registers, first, record, site)?,
         read_field(counter, registers, second, record, site)?,
-    ];
-    Ok(Dcodes { codes })
+    ))
 }
 
 /// The external D-codes' two byte writes, each its code with the external
@@ -670,11 +662,12 @@ pub(crate) fn read_dcodes<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn write_external_dcodes<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    [first, second]: [u8; 2],
+    codes: ExternalDcodes,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
     use crate::analog::i2c::write_byte;
+    let [first, second] = codes.codes();
     use analog_i2c::rfpll::{dcode_0_source_select as dcode_0, dcode_1_source_select as dcode_1};
     write_byte(
         counter,
@@ -732,21 +725,18 @@ pub(crate) fn tx_iq_init<
         record,
         WaitSite::TxIqInitFrequency,
     )?;
-    let [_, _, capacitance, ..] = parameters.capacitance;
     write_byte(
         counter,
         registers,
         TX_CAP_BYTE,
-        capacitance | 0xc0,
+        parameters.capacitance.channel_6.command(),
         record,
         site,
     )?;
-    if parameters.channel_6_dcode.iter().all(|code| *code != 0) {
-        write_external_dcodes(counter, registers, parameters.channel_6_dcode, record, site)?;
+    if let Some(codes) = parameters.channel_6_dcode.external() {
+        write_external_dcodes(counter, registers, codes, record, site)?;
     }
-    let Dcodes {
-        codes: external_dcode,
-    } = read_dcodes(counter, registers, record, site)?;
+    let external_dcode = read_dcodes(counter, registers, record, site)?;
     let phase = |variant, attenuation| PhyTxIqCalibrationRequest {
         variant,
         environment: parameters.environment,
@@ -778,7 +768,7 @@ pub(crate) fn tx_iq_init<
     *place = PhyTxIqInitOutcome {
         correction: initial.correction,
         loopback: loopback.correction,
-        external_dcode,
+        external_dcode: Some(external_dcode),
         temperature,
     };
     Ok(super::TxIqWritten::written(place))

@@ -840,7 +840,7 @@ mod signal_power {
 mod crystal_duty {
     use super::*;
     use crate::analog::{
-        crystal_duty::{XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
+        crystal_duty::{CrystalDuty, XtalDutyCalibrationOutcome, XtalDutyCalibrationParameters},
         i2c::{Address, analog_i2c},
         rfpll::journal_tests::{AT_ONCE, Synthesizer, models, vendor_direct_frequency},
     };
@@ -951,8 +951,9 @@ mod crystal_duty {
         devices
     }
 
-    pub(super) const PARAMETER: XtalDutyCalibrationParameters =
-        XtalDutyCalibrationParameters { restore_duty: 0x21 };
+    pub(super) const PARAMETER: XtalDutyCalibrationParameters = XtalDutyCalibrationParameters {
+        restore_duty: CrystalDuty::of(0x21),
+    };
 
     /// The vendor's first candidate around the initial duty.
     ///
@@ -1128,7 +1129,7 @@ mod crystal_duty {
         )
         .expect("the bus is idle");
         path_off(counter, hardware);
-        for (pass, restore) in [PARAMETER.restore_duty, won].into_iter().enumerate() {
+        for (pass, restore) in [PARAMETER.restore_duty.get(), won].into_iter().enumerate() {
             counter.label("a pass: the path, the initial duty, the frequency");
             path_off(counter, hardware);
             duty_write(counter, hardware, initial);
@@ -1254,15 +1255,15 @@ mod crystal_duty {
                 );
                 let outcome = result.expect("the calibration ends");
                 assert_eq!(record, PhyRecord::CLEAN);
-                assert_eq!(outcome.initial_duty, initial);
+                assert_eq!(outcome.initial_duty.get(), initial);
                 assert_eq!(outcome.low_frequency.frequency.mhz(), 0x988);
-                assert_eq!(outcome.low_frequency.best_candidate, first + 5);
+                assert_eq!(outcome.low_frequency.best_candidate.get(), first + 5);
                 assert_eq!(
                     outcome.low_frequency.best_filtered_power,
                     crate::rx::signal_power::SignalPower::new(1)
                 );
                 assert_eq!(outcome.high_frequency.frequency.mhz(), 0x9b0);
-                assert_eq!(outcome.high_frequency.best_candidate, first);
+                assert_eq!(outcome.high_frequency.best_candidate.get(), first);
                 assert_eq!(
                     outcome.high_frequency.best_filtered_power,
                     crate::rx::signal_power::SignalPower::new(49)

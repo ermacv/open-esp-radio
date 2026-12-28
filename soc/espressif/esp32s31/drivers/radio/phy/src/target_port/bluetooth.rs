@@ -69,7 +69,7 @@ where
     let registration = state
         .rf_init_parameter_snapshot()
         .filter_dcap()
-        .bluetooth_tx_power_control();
+        .auxiliary_32;
     let (tx, record) = state.tx_results_and_record();
     let capacitance = tx.capacitance().capacitance;
     let power = PhyTxPowerParameters {
@@ -170,7 +170,7 @@ pub struct BluetoothTxPowerLevel<'a, K: ?Sized, R> {
     pub(super) record: &'a mut PhyRecord,
     pub(super) environment: PhyTxCalibrationParameters,
     /// The registration's value of the four control registers.
-    pub(super) registration: u8,
+    pub(super) registration: crate::analog::i2c::FilterCode,
 }
 
 impl<'a, K: ?Sized, R> BluetoothTxPowerLevel<'a, K, R> {
@@ -184,7 +184,7 @@ impl<'a, K: ?Sized, R> BluetoothTxPowerLevel<'a, K, R> {
         registers: &'a mut R,
         record: &'a mut PhyRecord,
         environment: PhyTxCalibrationParameters,
-        registration: u8,
+        registration: crate::analog::i2c::FilterCode,
     ) -> Self {
         Self {
             timer,
@@ -287,7 +287,7 @@ where
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let control = self.control(Control::Restore {
-            registration: self.registration,
+            registration: self.registration.get(),
         });
         let environment = exit_tx_calibration::<_>(
             self.timer,
@@ -308,7 +308,7 @@ pub(super) fn bluetooth_tx_power<K, R>(
     registers: &mut R,
     record: &mut PhyRecord,
     parameters: PhyTxPowerParameters,
-    registration: u8,
+    registration: crate::analog::i2c::FilterCode,
     dco: crate::tx::dc_offset::TransmitDcPoints,
 ) -> Result<PhyBluetoothTxPowerOutcome, PhyFault>
 where

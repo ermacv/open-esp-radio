@@ -108,8 +108,7 @@ fn one_by_one<A: Answers>(
         record,
     )?;
     let dcode = crate::analog::dcode::dcode::<_>(timer, hardware, record, WaitSite::BasebandDcode)?;
-    results.dcode = dcode;
-    let [_, _, low, high, ..] = dcode.codes;
+    results.dcode = crate::analog::dcode::Dcodes::Read(dcode);
     crate::tx::iq::tx_iq_init::<_, _>(
         timer,
         hardware,
@@ -118,7 +117,7 @@ fn one_by_one<A: Answers>(
                 dco: results.dc.first_row(),
             },
             capacitance: capacitance.capacitance,
-            channel_6_dcode: [low, high],
+            channel_6_dcode: dcode.channel_5,
             initial_attenuation: results.power.final_attenuation,
             reference_codes: results.power.reference_codes,
         },
@@ -209,7 +208,7 @@ fn with_dcodes() -> PhyDevices<AsWritten, DcodeBytes> {
 #[test]
 fn the_chain_is_its_procedures_in_order_to_its_end() {
     let (answer, results, _) = chain_over(with_dcodes);
-    let [_, _, low, high, ..] = results.dcode.codes;
+    let [_, _, low, high, ..] = results.dcode.codes();
     assert_ne!(low, high, "the models' D-codes differ");
     assert_eq!(answer, Ok(TxChainDone::for_tests()));
     // The run measured: its places are not their initial data.

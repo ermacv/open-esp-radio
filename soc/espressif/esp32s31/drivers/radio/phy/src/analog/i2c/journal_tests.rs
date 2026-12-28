@@ -34,9 +34,9 @@ use oer_soc_espressif_esp32s31_testing_models::phy::pbus::PbusScript;
 use oer_soc_espressif_esp32s31_testing_models::phy::pbus::WifiBaseband;
 
 use super::{
-    Address, FilterDcapParameters, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot,
-    SdmStability, adc_rate, analog_i2c, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power,
-    open_i2c_xpd, rc_calibration, read_parameter_18e, read_sar2_initial_code, rfpll_charge_pump,
+    Address, FilterCodes, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot, SdmStability,
+    adc_rate, analog_i2c, filter_dcap, i2c_configuration, i2c_init1, open_i2c_power, open_i2c_xpd,
+    rc_calibration, read_charge_pump, read_sar2_initial_code, rfpll_charge_pump,
 };
 use crate::{
     fault::PhyFault,
@@ -251,10 +251,10 @@ fn write_field<S: AnalogSpace>(
 // The configuration operations.
 
 const SITE: WaitSite = WaitSite::ColdI2cConfiguration;
-const FILTER: FilterDcapParameters = FilterDcapParameters::new(0x12, 0x34, 0x3a, 0x56, 0x87);
+const FILTER: FilterCodes = FilterCodes::of([0x12, 0x34, 0x3a, 0x56, 0x87]);
 const SNAPSHOT: PhyRfInitParameterSnapshot = PhyRfInitParameterSnapshot::new(
     crate::analog::i2c::RcCalibration::with_filter_dcap(FILTER),
-    0x55,
+    crate::analog::i2c::ChargePumpByte::read(0x55),
 );
 
 fn operations() -> [PhyI2cConfigurationOperation; 8] {
@@ -448,12 +448,7 @@ fn the_prefix_s_reads_read_their_byte_and_their_field() {
         || idle(HostIdle::AtFirstRead),
         |counter, hardware| {
             let mut record = PhyRecord::CLEAN;
-            found.set(Some(read_parameter_18e(
-                counter,
-                hardware,
-                &mut record,
-                SITE,
-            )));
+            found.set(Some(read_charge_pump(counter, hardware, &mut record, SITE)));
         },
         |counter, hardware| {
             read_byte(
@@ -463,9 +458,12 @@ fn the_prefix_s_reads_read_their_byte_and_their_field() {
             );
         },
     );
-    assert_eq!(found.get(), Some(Ok(ANSWERED)));
+    assert_eq!(
+        found.get(),
+        Some(Ok(crate::analog::i2c::ChargePumpByte::read(ANSWERED)))
+    );
     on(stuck(0), |timer, hardware, record| {
-        read_parameter_18e(timer, hardware, record, SITE)
+        read_charge_pump(timer, hardware, record, SITE)
     })
     .ends_at_the_bus(1, SITE);
 
@@ -611,7 +609,7 @@ fn the_rc_calibration_runs_the_rom_s_order() {
             |counter, hardware| {
                 let mut record = PhyRecord::CLEAN;
                 let result = run(rc_calibration::<_>(counter, hardware, &mut record, RC_SITE));
-                assert_eq!(result.map(|rc| rc.result()), Ok(RC_RESULT));
+                assert_eq!(result.map(|rc| rc.result().get()), Ok(RC_RESULT));
             },
             |counter, hardware| {
                 counter.label("phy_get_rc_dout: the dout path, the enable, the pulse");
@@ -788,7 +786,7 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
         // The parameter is the value's byte as read back last: the byte
         // the run wrote there.
         assert_eq!(
-            Some(outcome.parameter_18e),
+            Some(outcome.byte.get()),
             run.analog().space().value.get(),
             "{lock:?}"
         );

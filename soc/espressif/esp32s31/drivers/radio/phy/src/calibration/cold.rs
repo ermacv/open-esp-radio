@@ -2,7 +2,7 @@
 //! diagnostic snapshot. The procedure that measures it is
 //! `target_port::rf_init`.
 
-use crate::analog::i2c::PhyRfInitParameterSnapshot;
+use crate::analog::{crystal_duty::CrystalDuties, i2c::PhyRfInitParameterSnapshot};
 
 /// What the cold calibration measured and the wake and the diagnostic
 /// snapshot read: the RC calibration, the I2C command memory's parameter
@@ -12,7 +12,7 @@ use crate::analog::i2c::PhyRfInitParameterSnapshot;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ColdResults {
     parameter: PhyRfInitParameterSnapshot,
-    xtal_duty: [u8; 3],
+    xtal_duty: CrystalDuties,
 }
 
 impl ColdResults {
@@ -21,14 +21,17 @@ impl ColdResults {
     pub(crate) const UNMEASURED: Self = Self {
         parameter: PhyRfInitParameterSnapshot::new(
             crate::analog::i2c::RcCalibration::UNMEASURED,
-            0,
+            crate::analog::i2c::ChargePumpByte::ZERO,
         ),
-        xtal_duty: [0; 3],
+        xtal_duty: CrystalDuties::ZERO,
     };
 
     /// Results made of their parts: the parameters and the initial duty
     /// with the low and high passes' best candidates.
-    pub(crate) const fn new(parameter: PhyRfInitParameterSnapshot, xtal_duty: [u8; 3]) -> Self {
+    pub(crate) const fn new(
+        parameter: PhyRfInitParameterSnapshot,
+        xtal_duty: CrystalDuties,
+    ) -> Self {
         Self {
             parameter,
             xtal_duty,
@@ -41,7 +44,7 @@ impl ColdResults {
     }
 
     /// The initial duty and the low and high passes' best candidates.
-    pub const fn xtal_duty(&self) -> [u8; 3] {
+    pub const fn xtal_duty(&self) -> CrystalDuties {
         self.xtal_duty
     }
 }

@@ -108,7 +108,8 @@ pub struct PhyRxIqDataOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqGainParameters {
-    pub channel_6_dcode: [u8; 2],
+    /// None where the D-codes were not read.
+    pub channel_6_dcode: Option<crate::analog::dcode::DcodePair>,
     /// The loopback's TX IQ correction that the search writes before its first tone:
     /// the vendor's `LB_TXIQ` (`phy_param+230`), what TX-IQ's loopback
     /// calibration stored.
@@ -169,8 +170,9 @@ const fn tone_pbus_transaction(index: u8) -> ForceTest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqInitParameters {
-    pub capacitance: [u8; 6],
-    pub channel_6_dcode: [u8; 2],
+    pub capacitance: crate::tx::calibration::TxCapacitances,
+    /// None where the D-codes were not read.
+    pub channel_6_dcode: Option<crate::analog::dcode::DcodePair>,
     /// As [`PhyRxIqGainParameters::loopback_tx_iq`].
     pub loopback_tx_iq: IqCorrection,
 }

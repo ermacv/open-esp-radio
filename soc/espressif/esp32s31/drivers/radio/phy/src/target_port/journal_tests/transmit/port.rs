@@ -164,7 +164,7 @@ const DCO: [u16; 4] = [0x101, 0x0ff, 0x102, 0x0fe];
 
 const TX_POWER: PhyTxPowerParameters = PhyTxPowerParameters {
     environment: ENVIRONMENT,
-    capacitance: [0x10, 0x11, 0x12, 0x13, 0x14, 0x15],
+    capacitance: crate::tx::calibration::TxCapacitances::of([0, 1, 2, 3, 4, 5]),
     initial_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(40),
     reference_codes: crate::ReferenceCodes::halfwords(REFERENCE_CODES),
 };
@@ -200,7 +200,7 @@ fn bluetooth_s_tx_power_is_the_vendor_s_text_with_its_level_s_end() {
                         registers,
                         record,
                         TX_POWER,
-                        REGISTRATION,
+                        crate::analog::i2c::FilterCode::new(REGISTRATION),
                         crate::TransmitDcPoints::of(DCO),
                     )
                 }));
@@ -262,7 +262,7 @@ fn a_bus_wait_of_the_bluetooth_control_that_runs_out_is_kept_in_the_record() {
             registers,
             record,
             TX_POWER,
-            REGISTRATION,
+            crate::analog::i2c::FilterCode::new(REGISTRATION),
             crate::TransmitDcPoints::of(DCO),
         )
     });
@@ -302,7 +302,7 @@ fn the_power_level_s_take_down_runs_the_exit_after_the_control_s_fault() {
                 registers,
                 record,
                 environment: ENVIRONMENT,
-                registration: REGISTRATION,
+                registration: crate::analog::i2c::FilterCode::new(REGISTRATION),
             };
             level.take_down()
         })
@@ -353,7 +353,7 @@ fn a_set_up_s_pbus_fault_is_recorded_at_the_environment_s_site() {
             registers,
             record,
             TX_POWER,
-            REGISTRATION,
+            crate::analog::i2c::FilterCode::new(REGISTRATION),
             crate::TransmitDcPoints::of(DCO),
         )
     });

@@ -197,10 +197,12 @@ async fn vendor_order<A: Answers>(
         )?;
         frequency::configure_bss_cbw(hardware, request.width);
         agc::configure_rx_compensation(hardware);
-        let capacitance = crate::channel::tx_cap_value(
-            request.frequency,
-            state.tx_results().capacitance().capacitance,
-        );
+        let capacitance = state
+            .tx_results()
+            .capacitance()
+            .capacitance
+            .at(request.frequency)
+            .command();
         tx_cap(timer, hardware, state, Some(capacitance))?;
         // Every request here is on the channel grid: its MHz is its channel's.
         frequency::configure_nrx_frequency(hardware, u32::from(request.frequency.mhz()));

@@ -19,7 +19,7 @@ use crate::{
         frequency::{PhyChannelFrequencyInitRequest, channel_frequency_init},
         i2c::{
             PhyRfInitParameterSnapshot, adc_rate, configure_i2c_master_command_memory, filter_dcap,
-            i2c_configuration, i2c_init1, open_i2c_xpd, rc_calibration, read_parameter_18e,
+            i2c_configuration, i2c_init1, open_i2c_xpd, rc_calibration, read_charge_pump,
             read_sar2_initial_code, rfpll_charge_pump,
         },
         pbus::pbus_clear,
@@ -89,10 +89,10 @@ where
     let rc = rc_calibration::<_>(timer, registers, record, WaitSite::ColdRcCalibration).await?;
     filter_dcap(timer, registers, rc.filter_dcap(), record, I2C)?;
     let parameter =
-        PhyRfInitParameterSnapshot::new(rc, read_parameter_18e(timer, registers, record, I2C)?);
+        PhyRfInitParameterSnapshot::new(rc, read_charge_pump(timer, registers, record, I2C)?);
     i2c_init1(timer, registers, parameter, record, I2C)?;
     let pump = rfpll_charge_pump::<_>(timer, registers, record, WaitSite::ColdChargePump)?;
-    let parameter = parameter.with_parameter_18e(pump.parameter_18e);
+    let parameter = parameter.with_charge_pump(pump.byte);
     configure_i2c_master_command_memory(registers, parameter);
     // SOURCE: pinned libphy `phy_rf_init` +0xf0: a zero code asks for
     // `phy_i2c_sar2_init_code`.
@@ -106,19 +106,13 @@ where
         )?;
     }
     crate::hardware::configure_phy_front_end_update(registers);
-    let xtal_duty = crystal_duty::<_>(timer, registers, FIRST_PASS, record, WaitSite::CrystalDuty)?;
+    let xtal_duty =
+        crystal_duty::<_>(timer, registers, FIRST_PASS, record, WaitSite::CrystalDuty)?.duties();
     let request = PhyChannelFrequencyInitRequest {
-        middle_xtal_duty: xtal_duty.low_frequency.best_candidate,
-        outer_xtal_duty: xtal_duty.high_frequency.best_candidate,
+        middle_xtal_duty: xtal_duty.middle,
+        outer_xtal_duty: xtal_duty.outer,
     };
     channel_frequency_init::<_>(timer, registers, request, record)?;
-    *state.cold_results_mut() = ColdResults::new(
-        parameter,
-        [
-            xtal_duty.initial_duty,
-            xtal_duty.low_frequency.best_candidate,
-            xtal_duty.high_frequency.best_candidate,
-        ],
-    );
+    *state.cold_results_mut() = ColdResults::new(parameter, xtal_duty);
     Ok(())
 }

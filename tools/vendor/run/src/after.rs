@@ -510,7 +510,7 @@ impl Family {
                 Some(
                     rfpll::<_, _, _>(counter, hardware, &mut grant, state, tuned, branch)
                         .map(|corrected| {
-                            format!("corrected {corrected}, grant edges {:?}", grant.edges)
+                            format!("corrected {corrected:?}, grant edges {:?}", grant.edges)
                         })
                         .map_err(|error| format!("{error:?}, grant edges {:?}", grant.edges)),
                 )
@@ -525,7 +525,7 @@ impl Family {
             }
             Self::TrackWifiI2c => Some(
                 i2c::track(counter, hardware, state)
-                    .map(|changed| format!("changed {changed}"))
+                    .map(|changed| format!("changed {changed:?}"))
                     .map_err(|fault| format!("{fault:?}")),
             ),
             Self::TrackTxPower => {
@@ -538,7 +538,7 @@ impl Family {
                     at(inputs_now(state).tx_power, VENDOR_TX_POWER),
                 );
                 Some(Ok(format!(
-                    "tracked {tracked}, grant edges {:?}",
+                    "tracked {tracked:?}, grant edges {:?}",
                     grant.edges
                 )))
             }

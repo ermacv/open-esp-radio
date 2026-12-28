@@ -19,9 +19,9 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 
 use super::{
-    Byte, FieldValue, FilterDcapParameters, PHY_I2C_SDM_STABLE_VALUE, PhyRfInitParameterSnapshot,
-    RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte, read_field, write_byte,
-    write_field,
+    Byte, ChargePumpByte, FieldValue, FilterCode, FilterCodes, PHY_I2C_SDM_STABLE_VALUE,
+    PhyRfInitParameterSnapshot, RfpllChargePumpOutcome, RoutedField, analog_i2c, read_byte,
+    read_field, write_byte, write_field,
 };
 use crate::{
     fault::PhyFault,
@@ -202,13 +202,13 @@ const SAR2_INITIAL_CODE: RoutedField = routed_field!(
 ///
 /// [`PhyFault`]: a wait ran out; the record keeps its byte and
 /// `site`.
-pub(crate) fn read_parameter_18e<K: SettleCounter + WaitTally + ?Sized>(
+pub(crate) fn read_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<u8, PhyFault> {
-    read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site)
+) -> Result<ChargePumpByte, PhyFault> {
+    read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site).map(ChargePumpByte::read)
 }
 
 /// The SAR2's initial code, whose zero asks for the SAR2's initialization.
@@ -259,7 +259,7 @@ pub(crate) fn adc_rate<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn filter_dcap<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    parameters: super::FilterDcapParameters,
+    parameters: super::FilterCodes,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<(), PhyFault> {
@@ -334,21 +334,38 @@ const RC_END: [FieldValue; 2] = [
 /// The vendor's delay between the pulse and the result.
 const RC_DELAY: Duration = Duration::from_micros(100);
 
+/// The RC calibration's result as its field reads.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RcResult(u8);
+
+impl RcResult {
+    /// The result.
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
 /// The RC calibration's result and the five filter-DCAP codes it gives:
 /// made only by [`rc_calibration`], so holding one is the proof that the
 /// calibration ran. Six bytes, by value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RcCalibration {
-    result: u8,
-    filter_dcap: FilterDcapParameters,
+    result: RcResult,
+    filter_dcap: FilterCodes,
 }
 
 impl RcCalibration {
     /// The place's value before a calibration: the vendor's initial data,
     /// all zero.
     pub(crate) const UNMEASURED: Self = Self {
-        result: 0,
-        filter_dcap: FilterDcapParameters::new(0, 0, 0, 0, 0),
+        result: RcResult(0),
+        filter_dcap: FilterCodes {
+            primary_20: FilterCode::new(0),
+            primary_40: FilterCode::new(0),
+            auxiliary_36: FilterCode::new(0),
+            auxiliary_40: FilterCode::new(0),
+            auxiliary_32: FilterCode::new(0),
+        },
     };
 
     /// Derive the five filter-DCAP codes from one RC-calibration result.
@@ -361,7 +378,7 @@ impl RcCalibration {
     /// The two primary divisors are 20 and 40, equal to the 20 and 40 MHz
     /// Wi-Fi channel widths, and a code falls as its divisor rises; these
     /// bodies do not establish the bandwidth each code produces.
-    const fn from_result(result: u8) -> Self {
+    const fn from_result(result: RcResult) -> Self {
         // `phy_rc_cal_init`'s arrays as the divisors and bounds of each code:
         // the primary divisors 0x14 and 0x28 (times 10), the auxiliary
         // 0x24, 0x28 and 0x20 (times 104; its third, 0x16, feeds no code),
@@ -371,59 +388,57 @@ impl RcCalibration {
         const AUX_0: i32 = 0x24 * 104;
         const AUX_1: i32 = 0x28 * 104;
         const AUX_3: i32 = 0x20 * 104;
-        const fn saturate(value: i32, upper: u8, lower: u8) -> u8 {
-            if value < lower as i32 {
+        const fn saturate(value: i32, upper: u8, lower: u8) -> FilterCode {
+            FilterCode::new(if value < lower as i32 {
                 lower
             } else if value > upper as i32 {
                 upper
             } else {
                 // Between the two byte bounds: its low byte is all of it.
                 crate::calibration::math::low_u8(value)
-            }
+            })
         }
         // The ROM's arithmetic is 32-bit and wraps; with a base of at most
         // 106 no step of it does.
-        let bounded = if result > 45 { 50 } else { result };
+        let bounded = if result.0 > 45 { 50 } else { result.0 };
         let base = (bounded as i32).wrapping_add(56);
         let primary = base.wrapping_mul(82);
         let auxiliary = base.wrapping_mul(0x334);
-        let codes = [
-            saturate((primary / PRIMARY_20).wrapping_sub(8), 0x28, 2),
-            saturate((primary / PRIMARY_40).wrapping_sub(8), 0x14, 2),
-            saturate((auxiliary / AUX_0).wrapping_sub(8), 0x1e, 0),
-            saturate((auxiliary / AUX_1).wrapping_sub(8), 0x14, 0),
-            saturate((auxiliary / AUX_3).wrapping_sub(8), 0x14, 0),
-        ];
-        let [c0, c1, c2, c3, c4] = codes;
         Self {
             result,
-            filter_dcap: FilterDcapParameters::new(c0, c1, c2, c3, c4),
+            filter_dcap: FilterCodes {
+                primary_20: saturate((primary / PRIMARY_20).wrapping_sub(8), 0x28, 2),
+                primary_40: saturate((primary / PRIMARY_40).wrapping_sub(8), 0x14, 2),
+                auxiliary_36: saturate((auxiliary / AUX_0).wrapping_sub(8), 0x1e, 0),
+                auxiliary_40: saturate((auxiliary / AUX_1).wrapping_sub(8), 0x14, 0),
+                auxiliary_32: saturate((auxiliary / AUX_3).wrapping_sub(8), 0x14, 0),
+            },
         }
     }
 
     /// A calibration of `result`, for the tests of its readers.
     #[cfg(test)]
     pub(crate) const fn of(result: u8) -> Self {
-        Self::from_result(result)
+        Self::from_result(RcResult(result))
     }
 
     /// A calibration whose codes are `filter_dcap`, for the tests of the
     /// codes' readers.
     #[cfg(test)]
-    pub(crate) const fn with_filter_dcap(filter_dcap: FilterDcapParameters) -> Self {
+    pub(crate) const fn with_filter_dcap(filter_dcap: FilterCodes) -> Self {
         Self {
-            result: 0,
+            result: RcResult(0),
             filter_dcap,
         }
     }
 
     /// The RC calibration's raw result.
-    pub const fn result(self) -> u8 {
+    pub const fn result(self) -> RcResult {
         self.result
     }
 
     /// The five filter-DCAP codes.
-    pub const fn filter_dcap(self) -> FilterDcapParameters {
+    pub const fn filter_dcap(self) -> FilterCodes {
         self.filter_dcap
     }
 }
@@ -455,12 +470,12 @@ fn rc_result<K: SettleCounter + WaitTally + ?Sized>(
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<u8, PhyFault> {
+) -> Result<RcResult, PhyFault> {
     let result = read_field(counter, registers, RC_RESULT, record, site)?;
     for value in RC_END {
         write_field(counter, registers, value, record, site)?;
     }
-    Ok(result)
+    Ok(RcResult(result))
 }
 
 /// The charge pump calibration's start: its enable cleared, then the
@@ -557,9 +572,9 @@ pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
         record,
         site,
     )?;
-    let parameter_18e = read_byte(counter, registers, CHARGE_PUMP_VALUE_BYTE, record, site)?;
+    let byte = read_charge_pump(counter, registers, record, site)?;
     Ok(RfpllChargePumpOutcome {
-        parameter_18e,
+        byte,
         lock_observed: lock == crate::wait::Seen::Ready,
     })
 }
