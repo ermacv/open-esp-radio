@@ -4,6 +4,3 @@
 programs, `hostapd` and `udhcpc` (`cargo stand fixture build-hostapd|build-udhcpc`). They stand beside the runs of the LAB
 service, which starts them without a checkout ([linux-net](../linux-net/README.md)). A build downloads its archive again
 where it is absent or fails its digest, and does nothing where its inputs are the same.
-
-`probe` is the requests and reports of `open-radio-probe` (`lab/fixture-helpers`), which runs from the checkout by the same
-launcher.

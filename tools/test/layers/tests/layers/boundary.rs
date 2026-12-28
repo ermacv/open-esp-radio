@@ -288,7 +288,7 @@ fn the_boundary_is_named_by_package_or_domain() {
         "board/host-link",
         "examples/example",
         "hil/images/aes",
-        "lab/fixture-helpers",
+        "lab/fixture",
     ] {
         assert!(!below_the_boundary(package), "{package}");
     }

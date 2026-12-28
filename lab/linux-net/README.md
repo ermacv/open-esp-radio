@@ -50,13 +50,6 @@ leaves `wlan0` to the service through the stand's permanent
 (`lab/router/stand/networkmanager/oer-unmanaged.conf`); the doctor
 checks its effect, `wlan0` unmanaged.
 
-The probe's packet socket needs `CAP_NET_RAW`; it runs through the same
-launcher:
-
-```console
-~/.local/libexec/oer-net-caps --inh-caps +net_raw --ambient-caps +net_raw -- target/debug/open-radio-probe
-```
-
 The builds need Linux, Cargo, a C compiler, make, pkg-config, libnl3 and
 OpenSSL development files, curl, tar and patch
 ([hostapd input](hostapd/README.md)). Neither the builds nor the setup
