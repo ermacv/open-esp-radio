@@ -2658,6 +2658,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-fe-block"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-modem-pwr-block"
 version = "0.1.0"
 dependencies = [
@@ -4073,6 +4083,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-fe-block",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-bus-byte-registers",
@@ -4141,6 +4152,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-fe-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
@@ -4493,6 +4505,7 @@ dependencies = [
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-ecc-block",
+ "oer-ip-espressif-fe-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-systimer-block",
@@ -4531,6 +4544,7 @@ name = "oer-soc-espressif-esp32s31-testing-models"
 version = "0.1.0"
 dependencies = [
  "oer-ip-ap-memory-octal-psram-model",
+ "oer-ip-espressif-fe-block",
  "oer-ip-espressif-tsens-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",

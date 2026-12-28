@@ -35,8 +35,7 @@ pub fn program_pbus_memory_entry(
 /// their order, without rewriting the table's entries.
 ///
 /// SOURCE: ROM_REV0_PHY_SET_PBUS_REG (the retained wake's call; six whole
-/// stores of the boundaries the table's programming published). The
-/// images are the policy's `restore_pbus_group_boundary_0..5`.
+/// stores of the boundaries the table's programming published).
 pub fn restore_pbus_memory_group_boundaries(registers: &mut impl SharedPhyAccess) {
     ops::restore_pbus_memory_group_boundaries(&mut phy_blocks_mut(registers).phy_memory)
 }

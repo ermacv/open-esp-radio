@@ -434,3 +434,38 @@ fn a_repeated_status_word_is_acknowledged_at_its_own_index() {
         "{events}"
     );
 }
+
+/// The facts whose unit file ends with a record word of `register`, for `reason`.
+fn with_record(register: &str, reason: &str) -> Result<Unit, Error> {
+    let record = format!(
+        "\n[[record-words]]\nregister = \"{register}\"\nreason = \"{reason}\"\nsources = [\"SRC\"]\n\n[[divisions]]\n"
+    );
+    Unit::load(
+        &super::files(&[("\n[[divisions]]\n", record.as_str())]),
+        std::path::Path::new(DIRECTORY),
+    )
+}
+
+#[test]
+fn a_record_word_gives_its_read_value_whole_and_no_other_word() {
+    let method = "pub const fn record_word(self) -> u32";
+    let none = super::unit().render().expect("the unit renders");
+    assert!(!none.contains(method));
+    let one = with_record("CONTROL", "a record keeps it")
+        .expect("the unit loads")
+        .render()
+        .expect("the unit renders");
+    assert_eq!(one.matches(method).count(), 1);
+}
+
+#[test]
+fn a_record_word_is_a_held_word_with_a_value_and_a_reason() {
+    for (register, reason, refused) in [
+        ("CONTROL", " ", "names its reason"),
+        ("NOWHERE", "a record", "no register of the type"),
+        ("CLEAR", "a record", "no division reads"),
+    ] {
+        let error = with_record(register, reason).expect_err("the record word is refused");
+        assert!(error.to_string().contains(refused), "{error}");
+    }
+}

@@ -510,6 +510,21 @@ impl FieldClass {
         !matches!(self, Self::WriteOnly | Self::WriteTrigger | Self::Unknown)
     }
 
+    /// Whether a diagnostic record may keep the field as it was read: the read has a value and
+    /// changes nothing.
+    pub fn observable(self) -> bool {
+        matches!(
+            self,
+            Self::Plain
+                | Self::ReadOnly
+                | Self::ReadObserved
+                | Self::SetOnly
+                | Self::SelfClearing
+                | Self::HardwareWritten
+                | Self::DebugOnly
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Plain => "plain",

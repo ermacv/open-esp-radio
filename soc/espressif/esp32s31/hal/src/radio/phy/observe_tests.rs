@@ -42,7 +42,7 @@ fn observed_with_ones_at(offset: usize) -> ((u32, (u8, u8), u32), bool) {
 
 #[test]
 fn each_observer_reads_its_own_word_and_writes_nothing() {
-    use oer_soc_espressif_esp32s31_pac::fe;
+    use oer_ip_espressif_fe_block::registers as fe;
     // The RX DCO control's word: its two bits, nothing else.
     assert_eq!(
         observed_with_ones_at(fe::control::OFFSET),
@@ -98,7 +98,7 @@ impl Answers for OnesUntilWritten {
 /// leave, each from a word whose bits all read set until it is written.
 #[test]
 fn the_rx_dco_observer_reads_what_the_set_up_and_the_take_down_write() {
-    use oer_soc_espressif_esp32s31_pac::fe;
+    use oer_ip_espressif_fe_block::registers as fe;
     for take_down in [false, true] {
         let mut log = JournalLog::new(OnesUntilWritten {
             offset: fe::control::OFFSET,

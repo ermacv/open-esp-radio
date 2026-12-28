@@ -1,0 +1,166 @@
+# How the words of the radio's front end divide among their owners, what the block
+# asks of the SoC around it, and the accesses no field's accessor expresses. A chip
+# binds the roles for its instance, and says which divisions of it have an owner.
+
+[inputs]
+clocks = ["bus", "f80m", "f160m", "dac", "adc", "detector", "sar"]
+resets = ["block", "dac", "adc", "detector", "ahb"]
+sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L549", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L297"]
+
+[[divisions]]
+name = "Agc"
+description = "The gain control's word of the front end."
+registers = ["AGC_PARAMETER_CONTROL"]
+sources = ["ROM_REV0_PHY_AGC"]
+
+[[divisions]]
+name = "Baseband"
+description = "The two tones, the converters' rates and scale, the correction of I and Q, the gain's compensation, the power detector and the amplifier's switching."
+registers = ["FRONT_END_AND_TONE_STOP_CONTROL", "TX_GAIN_COMPENSATION", "TX_GAIN_COMPENSATION_AUX", "TX_DC_MEASUREMENT_CONTROL_STATUS", "TONE_PATH_0_CONTROL", "TONE_PATH_1_CONTROL", "RX_GAIN_DC_CONTROL", "TONE_SELECTOR_CONTROL", "IQ_CORRECTION_CONTROL", "FRONT_END_CLEAR_CONTROL", "ADC_RATE_AND_FRONT_END_CONTROL", "POWER_DETECTOR_CONTROL", "POWER_DETECTOR_SAR_CONTROL_STATUS", "WORD_0810_OPAQUE", "POWER_DETECTOR_TABLE_1", "POWER_DETECTOR_REFERENCE", "POWER_DETECTOR_SAR_RESULT", "POWER_DETECTOR_SAR_RESULT_1", "POWER_DETECTOR_SAR_RESULT_2", "POWER_DETECTOR_SAR_RESULT_3", "TX_PA_CONTROL_0", "TX_PA_CONTROL_1", "DAC_SCALE_CONTROL", "WORD_0C08_OPAQUE", "IQ_CORRECTION_AUX", "WORD_0C20_OPAQUE"]
+sources = ["ROM_REV0_PHY_POWER_DETECTOR", "ROM_REV0_PHY_FE_REG_INIT", "ROM_REV0_PHY_REGISTER_INITIALIZATION", "ROM_REV0_PHY_START_STOP_TX_TONE"]
+
+[[divisions]]
+name = "Clocks"
+description = "The front end's own clocks, and the index of the gain table with the powers forced beside it."
+registers = ["WORD_0400_OPAQUE", "TABLE_MEMORY_INDEX_SOURCE", "WORD_0800_OPAQUE"]
+sources = ["ROM_REV0_PHY_OPEN_FE_BB_CLK", "ROM_REV0_PHY_FE_REG_INIT"]
+
+[[divisions]]
+name = "FrontEndControl"
+description = "Four words of the front end's control, of which no operation has a meaning yet."
+registers = ["WORD_0834_OPAQUE", "WORD_0838_OPAQUE", "WORD_083C_OPAQUE", "WORD_0840_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
+
+[[divisions]]
+name = "AdcDump"
+description = "The front end's word of a dump of the receive converters."
+registers = ["WORD_08CC_OPAQUE"]
+sources = ["BLOB_LIBRFTEST_SET_DUMP_MODE"]
+
+[[divisions]]
+name = "FrontEndData"
+description = "Two words of the front end's data path."
+registers = ["WORD_0430_OPAQUE", "WORD_0440_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
+
+[[divisions]]
+name = "WifiFrontEndData"
+description = "Three words of the front end's data path that the vendor sets for Wi-Fi."
+registers = ["WORD_0C14_OPAQUE", "WORD_0C18_OPAQUE", "WORD_0C1C_OPAQUE"]
+sources = ["ROM_REV0_PHY_BLOBRAY_GAPS", "ROM_REV0_PHY_CFO_SPUR_CONTROLS"]
+
+[[divisions]]
+name = "Frequency"
+description = "The channel's frequency: its control, the memory of the synthesizer's codes and the commands to the analog bus that a channel's change plays."
+registers = ["FREQUENCY_CONTROL", "FREQUENCY_MEMORY_READ_CONTROL", "WORD_0024_OPAQUE", "FREQUENCY_PARAMETER_1_STATUS", "FREQUENCY_MEMORY_DATA", "I2C_NUMBER_CONTROL", "FREQUENCY_MEMORY_READ_RESULT", "FBW_BT_FILTER_CONTROL", "I2C_NUMBER_WORD%s"]
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"]
+
+[[divisions]]
+name = "Estimator"
+description = "The estimator of the receiver's I and Q: its run, its accumulators and its ready bit."
+registers = ["ESTIMATOR_CONFIG", "ESTIMATOR_CONTROL", "SIGNAL_POWER_SUM_I", "SIGNAL_POWER_DIFFERENCE_I", "SIGNAL_POWER_DIFFERENCE_Q", "SIGNAL_POWER_SUM_Q", "DC_I_ACCUMULATOR", "DC_Q_ACCUMULATOR", "POWER_ACCUMULATOR", "ESTIMATOR_READY_STATUS", "WORD_08D0_OPAQUE"]
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR"]
+
+[[divisions]]
+name = "PbusMemory"
+description = "The memory of the gain's tables that the PBUS plays, and the bounds of its groups."
+registers = ["MEMORY_COMMAND", "DATA_0", "DATA_1", "DATA_2", "GROUP_BOUNDARY%s"]
+sources = ["ROM_REV0_PHY_WRITE_PBUS_MEM", "ROM_REV0_PHY_WRITE_GAIN_MEM", "ROM_REV0_PHY_SET_PBUS_MEM"]
+
+[[divisions]]
+name = "Pbus"
+description = "The parallel bus to the RF circuits: its command, its mode and what it reads back."
+registers = ["PBUS_COMMAND", "MODE", "STATUS_CLOCK_FORCE", "READ_RESULT_0", "READ_RESULT_1", "READ_RESULT_2", "READ_RESULT_3", "READ_RESULT_4"]
+sources = ["ROM_REV0_PHY_PBUS"]
+
+[[divisions]]
+name = "ReceiveDcOffset"
+description = "The digital correction of the receiver's DC offset."
+registers = ["CONTROL"]
+sources = ["BLOB_LIBPHY_PHY_XTAL_DUTY_CAL"]
+
+[[divisions]]
+name = "CoexPriority"
+description = "The word of Bluetooth's priority in the front end; the coexistence's, not the PHY's."
+registers = ["BT_COEX_PTI_CONFIG"]
+sources = ["BLOB_LIBBTBB_COEX_PTI_V2"]
+
+[undivided]
+registers = ["WORD_0470_OPAQUE", "WORD_0474_OPAQUE"]
+reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
+
+# phy_freq_reg_init stores the two whole, one behind the other. The second holds the
+# ready bit, which is the hardware's, and bits that no field names.
+[[sequences]]
+name = "initialize_frequency_parameters"
+steps = [{ register = "WORD_0024_OPAQUE", value = 0x19800249 }, { register = "FREQUENCY_PARAMETER_1_STATUS", value = 0x25824e58 }]
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"]
+
+[[narrowings]]
+name = "set_rx_iq_gain_coefficient_low_bits"
+field = "IQ_CORRECTION_CONTROL.RX_IQ_GAIN_COEFFICIENT"
+value = "i8"
+arithmetic = "low-bits"
+description = "phy_rxiq_set_reg stores the low bits of the signed coefficient's byte, without the saturation phy_txiq_set_reg makes."
+sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
+
+[[narrowings]]
+name = "set_rx_iq_phase_coefficient_low_bits"
+field = "IQ_CORRECTION_CONTROL.RX_IQ_PHASE_COEFFICIENT"
+value = "i8"
+arithmetic = "low-bits"
+description = "phy_rxiq_set_reg stores the low bits of the signed coefficient's byte, without the saturation phy_txiq_set_reg makes."
+sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
+
+[[narrowings]]
+name = "set_estimator_control_low_bits"
+field = "ESTIMATOR_CONTROL.BITS_2_16_OPAQUE"
+value = "u16"
+arithmetic = "low-bits"
+description = "phy_iq_est_enable shifts its 16-bit control left by two and masks it to the field: bit 15 is discarded."
+sources = ["ROM_REV0_PHY_IQ_ESTIMATOR"]
+
+[[narrowings]]
+name = "set_selector_of_command"
+field = "PBUS_COMMAND.SELECTOR"
+value = "u32"
+arithmetic = "low-bits"
+description = "phy_pbus_force_test composes selector, test value and path, each field taking its own value and what the field below spills over its width, and stores the image under the mask 0x0001fffc: the field keeps the low bits of its value."
+sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_RX_DCO"]
+
+[[narrowings]]
+name = "set_test_value_of_command"
+field = "PBUS_COMMAND.TEST_VALUE"
+value = "u32"
+arithmetic = "low-bits"
+description = "phy_pbus_force_test composes selector, test value and path, each field taking its own value and what the field below spills over its width, and stores the image under the mask 0x0001fffc: the field keeps the low bits of its value."
+sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_RX_DCO"]
+
+[[narrowings]]
+name = "set_path_of_command"
+field = "PBUS_COMMAND.PATH"
+value = "u32"
+arithmetic = "low-bits"
+description = "phy_pbus_force_test composes selector, test value and path, each field taking its own value and what the field below spills over its width, and stores the image under the mask 0x0001fffc: the field keeps the low bits of its value."
+sources = ["ROM_REV0_PHY_PBUS", "ROM_REV0_PHY_RX_DCO"]
+
+[[narrowings]]
+name = "set_tx_iq_gain_coefficient_saturated"
+field = "IQ_CORRECTION_AUX.TX_IQ_GAIN_COEFFICIENT"
+value = "i8"
+arithmetic = "symmetric-saturation"
+description = "phy_txiq_set_reg clamps the signed coefficient to ±31, the most negative two's-complement endpoint excluded, before it stores the field."
+sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
+
+[[narrowings]]
+name = "set_tx_iq_phase_coefficient_saturated"
+field = "IQ_CORRECTION_AUX.TX_IQ_PHASE_COEFFICIENT"
+value = "i8"
+arithmetic = "symmetric-saturation"
+description = "phy_txiq_set_reg clamps the signed coefficient to ±63, the most negative two's-complement endpoint excluded, before it stores the field."
+sources = ["ROM_REV0_PHY_IQ_COEFFICIENTS"]
+
+[[record-words]]
+register = "FREQUENCY_PARAMETER_1_STATUS"
+reason = "The radio probe's record of the RF PLL keeps this word: no field names its bits 7:2 and 22:21, which the vendor's store sets."
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL"]

@@ -8,12 +8,14 @@ use core::cell::Cell;
 
 use alloc::vec::Vec;
 
+use oer_ip_espressif_fe_block::registers::pbus_command::{Path, Selector};
+use oer_ip_espressif_fe_block::registers::{
+    self as fe, pbus_command, read_result_0, status_clock_force,
+};
 use oer_portable_machine_model::{Read, RunInstant, Write, offset};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::pbus_command::{Path, Selector};
 use oer_soc_espressif_esp32s31_pac::{
-    fe::{PhyPbus, pbus_command, read_result_0, status_clock_force},
     instances,
     modem_syscon::{ModemSysconRadio, wifi_bb_cfg},
 };
@@ -251,11 +253,11 @@ impl Pbus {
 fn with_fe<R>(
     word: u32,
     offset: usize,
-    read: impl FnOnce(&PhyPbus<oer_portable_machine_mmio::Host<'_>>) -> R,
+    read: impl FnOnce(&fe::Pbus<oer_portable_machine_mmio::Host<'_>>) -> R,
 ) -> Option<R> {
     let mut words = [0; FE_WORDS];
     *words.get_mut(offset / 4)? = word;
-    PhyPbus::host(&mut words).ok().map(|pbus| read(&pbus))
+    fe::Pbus::host(&mut words).ok().map(|pbus| read(&pbus))
 }
 
 /// The word at `offset` of a copy of the front end whose word there is
@@ -263,11 +265,11 @@ fn with_fe<R>(
 fn with_fe_mut(
     word: u32,
     offset: usize,
-    change: impl FnOnce(&mut PhyPbus<oer_portable_machine_mmio::Host<'_>>),
+    change: impl FnOnce(&mut fe::Pbus<oer_portable_machine_mmio::Host<'_>>),
 ) -> Option<u32> {
     let mut words = [0; FE_WORDS];
     *words.get_mut(offset / 4)? = word;
-    change(&mut PhyPbus::host(&mut words).ok()?);
+    change(&mut fe::Pbus::host(&mut words).ok()?);
     words.get(offset / 4).copied()
 }
 

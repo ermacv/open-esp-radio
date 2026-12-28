@@ -7,7 +7,7 @@ use crate::{
 use oer_portable_time_contracts_settle::Wait;
 
 /// The debug group a command selects: the register model's names.
-pub use oer_soc_espressif_esp32s31_pac::fe::pbus_command::Selector;
+pub use oer_ip_espressif_fe_block::registers::pbus_command::Selector;
 
 pub mod ops;
 
@@ -19,7 +19,7 @@ pub mod ops;
 /// for RFRX, BB, DCO and selector-4 RFTX, path 1 for selector-5 RFTX);
 /// ROM_REV0_PHY_PBUS (`phy_pbus_clear_reg` at 0x2f824572 also forces
 /// selector 5 on path 2).
-pub use oer_soc_espressif_esp32s31_pac::fe::pbus_command::Path as PbusPath;
+pub use oer_ip_espressif_fe_block::registers::pbus_command::Path as PbusPath;
 
 /// A point of the PBUS debug bus: a group's selector and a path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -152,25 +152,25 @@ impl<T: SharedPhyAccess + ?Sized> oer_soc_espressif_family_radio_phy::pbus::Pbus
     fn enable_work_mode(&mut self) {
         ops::set_work_mode(
             &mut phy_blocks_mut(self.0).phy_pbus,
-            oer_soc_espressif_esp32s31_pac::fe::mode::WorkModeEnable::Enabled,
+            oer_ip_espressif_fe_block::registers::mode::WorkModeEnable::Enabled,
         );
     }
     fn disable_work_mode(&mut self) {
         ops::set_work_mode(
             &mut phy_blocks_mut(self.0).phy_pbus,
-            oer_soc_espressif_esp32s31_pac::fe::mode::WorkModeEnable::Disabled,
+            oer_ip_espressif_fe_block::registers::mode::WorkModeEnable::Disabled,
         );
     }
     fn enable_debug_mode(&mut self) {
         ops::set_debug_mode(
             &mut phy_blocks_mut(self.0).phy_pbus,
-            oer_soc_espressif_esp32s31_pac::fe::pbus_command::DebugModeEnable::Enabled,
+            oer_ip_espressif_fe_block::registers::pbus_command::DebugModeEnable::Enabled,
         );
     }
     fn disable_debug_mode(&mut self) {
         ops::set_debug_mode(
             &mut phy_blocks_mut(self.0).phy_pbus,
-            oer_soc_espressif_esp32s31_pac::fe::pbus_command::DebugModeEnable::Disabled,
+            oer_ip_espressif_fe_block::registers::pbus_command::DebugModeEnable::Disabled,
         );
     }
 }

@@ -518,7 +518,11 @@ pub(crate) fn up(
     let (calibration, frequency) = match phy.rf() {
         Rf::Open(mut open) => (
             Some(open.calibration_snapshot()),
-            oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe(&mut open.hardware()),
+            Some(
+                oer_soc_espressif_esp32s31_hal::radio::phy::frequency::observe(
+                    &mut open.hardware(),
+                ),
+            ),
         ),
         Rf::Closed(_) | Rf::Out => (None, None),
     };
@@ -530,11 +534,21 @@ pub(crate) fn up(
     );
     match frequency {
         Some(observed) => {
-            push(
+            let control = observed.control;
+            words(
                 readings,
                 Item::RfpllControl,
-                0,
-                Value::Word(observed.control_image),
+                [
+                    u32::from(control.channel_index()),
+                    control.memory_address_low().get(),
+                    u32::from(control.memory_address_high()),
+                    u32::from(control.channel_switch_pulse()),
+                    u32::from(control.memory_write_pulse()),
+                    u32::from(control.bit_21_opaque()),
+                    u32::from(control.bits_22_29_opaque()),
+                    u32::from(control.bit_30_opaque()),
+                    control.hardware_frequency_disable().bits().get(),
+                ],
             );
             push(
                 readings,

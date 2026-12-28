@@ -1,5 +1,6 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The registers of the radio's front end: no vendor header or SVD describes the block,
+# and every word is known from the vendor's binaries and from a stand. This file is the
+# source of truth; what it cites is in sources.toml.
 
 [type]
 name = "FE"
@@ -576,6 +577,9 @@ completeness = "unknown"
 [review.entity."POWER_DETECTOR_TABLE_1"]
 sources = ["ROM_REV0_PHY_POWER_DETECTOR", "BLOB_LIBPHY_PHY_TXDC_PWDET", "BLOB_BX16_ROM_PWDET_IMAGE_20261027"]
 completeness = "partial"
+
+[review.entity."POWER_DETECTOR_TABLE_1.BITS_8_31_OPAQUE"]
+sources = ["ROM_REV0_PHY_POWER_DETECTOR", "BLOB_BX16_ROM_PWDET_IMAGE_20261027"]
 
 [review.entity."POWER_DETECTOR_TABLE_1.BITS_0_7_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20100814"]
@@ -1454,6 +1458,7 @@ class = "plain"
 [[registers]]
 name = "TX_GAIN_COMPENSATION"
 offset = 0x410
+store-without-read = { sources = ["BLOB_LIBPHY_PHY_BASEBAND_CONFIG"] }
 description = "Complete phy_txgain_comp_pacfg_new(1) publishes four ordered byte updates."
 
 [[registers.fields]]
@@ -2098,6 +2103,7 @@ class = "write-only"
 [[registers]]
 name = "POWER_DETECTOR_TABLE_1"
 offset = 0x814
+store-without-read = { sources = ["ROM_REV0_PHY_POWER_DETECTOR", "BLOB_BX16_ROM_PWDET_IMAGE_20261027"] }
 description = "Complete initialization writes 0x00ff0f64; TX-DC calibration temporarily replaces the low byte. rom[]::phy_pwdet_reg_init+0x16 stores 0x00ff0f64: unassigned bits 31:24 receive zero, 23:16 receive 0xff and 15:8 receive 0x0f. The TXDC low-byte replacement preserves bits 31:8; no individual upper-lane role is established."
 
 [[registers.fields]]
@@ -2105,6 +2111,12 @@ name = "BITS_0_7_OPAQUE"
 bits = "7:0"
 class = "plain"
 value-range = { min = 0x0, max = 0xff, sources = ["ROM_REV0_PHY_POWER_DETECTOR"] }
+
+[[registers.fields]]
+name = "BITS_8_31_OPAQUE"
+bits = "31:8"
+class = "plain"
+description = "phy_pwdet_reg_init stores 0x00ff0f here; what the lanes hold is unknown."
 
 [[registers]]
 name = "POWER_DETECTOR_REFERENCE"
@@ -2302,6 +2314,7 @@ write-range = { min = 0x0, max = 0xffffffff }
 name = "GROUP_BOUNDARY%s"
 offset = 0x854
 dim = { count = 6, stride = 0x4 }
+store-without-read = { sources = ["ROM_REV0_PHY_SET_PBUS_REG"] }
 description = "Packed first/last entry indices for one even/odd PBUS-memory group\n            pair. Six words describe all twelve groups."
 
 [[registers.fields]]

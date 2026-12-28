@@ -252,8 +252,9 @@ pub fn modem_bus_clock<A: Answers, M: Copy>(log: &JournalLog<A, M>) -> Option<Re
     Some(part.read_modem_ctrl0().reg_modem_clk_en())
 }
 
-/// The modules the parts lie in: the PAC's, and the sensor's and the MAC's units'.
+/// The modules the parts lie in: the PAC's, and the units' of the front end, of the sensor and of the MAC.
 mod modules {
+    pub(super) use oer_ip_espressif_fe_block::registers as fe;
     pub(super) use oer_ip_espressif_tsens_block::registers as tsens;
     pub(super) use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
     pub(super) use oer_soc_espressif_esp32s31_pac::*;
@@ -284,15 +285,15 @@ fn parts<A: Answers, M: Copy>(
         };
     }
     parts! {
-        phy_agc_oracle_fe: fe::PhyAgcOracleFe @ fe,
+        phy_agc_oracle_fe: fe::Agc @ fe,
         phy_agc_oracle_wifi_bb: wifi_bb::PhyAgcOracleWifiBb @ wifi_bb,
         phy_agc_oracle_wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx @ wifi_bb_brx,
-        phy_baseband_config_oracle_fe: fe::PhyBasebandConfigOracleFe @ fe,
+        phy_baseband_config_oracle_fe: fe::Baseband @ fe,
         phy_baseband_config_oracle_wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb @ wifi_bb,
         phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate @ wifi_mac,
-        phy_clock_oracle_fe: fe::PhyClockOracleFe @ fe,
+        phy_clock_oracle_fe: fe::Clocks @ fe,
         phy_clock_oracle_wifi_bb: wifi_bb::PhyClockOracleWifiBb @ wifi_bb,
-        phy_frequency_channel_oracle_fe: fe::PhyFrequencyChannelOracleFe @ fe,
+        phy_frequency_channel_oracle_fe: fe::Frequency @ fe,
         phy_frequency_channel_oracle_wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb @ wifi_bb,
         phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset @ wifi_mac,
         hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio @ hp_sys_clkrst,
@@ -305,15 +306,15 @@ fn parts<A: Answers, M: Copy>(
         phy_bb_recovered_gaps: wifi_bb::PhyBbRecoveredGaps @ wifi_bb,
         phy_brx_recovered_gaps: wifi_bb_brx::PhyBrxRecoveredGaps @ wifi_bb_brx,
         phy_btagc_recovered: bt_bb::PhyBtagcRecovered @ bt_bb,
-        phy_fectrl_recovered: fe::PhyFectrlRecovered @ fe,
-        phy_adc_dump_recovered_fe: fe::PhyAdcDumpRecoveredFe @ fe,
+        phy_fectrl_recovered: fe::FrontEndControl @ fe,
+        phy_adc_dump_recovered_fe: fe::AdcDump @ fe,
         phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb @ bt_bb,
         phy_adc_dump_recovered_wifi_bb: wifi_bb::PhyAdcDumpRecoveredWifiBb @ wifi_bb,
         phy_adc_dump_recovered_modem_datadump: modem_datadump::PhyAdcDumpRecoveredModemDatadump @ modem_datadump,
-        phy_fedata_recovered: fe::PhyFedataRecovered @ fe,
-        phy_fedata_wifi_recovered: fe::PhyFedataWifiRecovered @ fe,
+        phy_fedata_recovered: fe::FrontEndData @ fe,
+        phy_fedata_wifi_recovered: fe::WifiFrontEndData @ fe,
         phy_i2c_command_ram: i2c_ana_mst_mem::PhyI2cCommandRam @ i2c_ana_mst_mem,
-        phy_iq_estimator_oracle: fe::PhyIqEstimatorOracle @ fe,
+        phy_iq_estimator_oracle: fe::Estimator @ fe,
         bluetooth_lp_timer_clock: modem_lpcon::BluetoothLpTimerClock @ modem_lpcon,
         coex_lp_clock: modem_lpcon::CoexLpClock @ modem_lpcon,
         modem_lpcon_power: modem_lpcon::ModemLpconPower @ modem_lpcon,
@@ -321,10 +322,10 @@ fn parts<A: Answers, M: Copy>(
         lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock @ lp_aon_clkrst,
         lp_aon_clkrst: lp_aonclkrst::LpAonClkrst @ lp_aon_clkrst,
         i2c_ana_mst: i2c_ana_mst::I2cAnaMst @ i2c_ana_mst,
-        phy_memory: fe::PhyMemory @ fe,
+        phy_memory: fe::PbusMemory @ fe,
         phy_nrx_recovered_gaps: wifi_bb::PhyNrxRecoveredGaps @ wifi_bb,
-        phy_pbus: fe::PhyPbus @ fe,
-        phy_rx_dco_oracle: fe::PhyRxDcoOracle @ fe,
+        phy_pbus: fe::Pbus @ fe,
+        phy_rx_dco_oracle: fe::ReceiveDcOffset @ fe,
         lp_periclkrst: lp_peri_clkrst::LpPericlkrst @ lp_periclkrst,
         tsens_control: tsens::Control @ lp_tsens,
         pmu_sar_i2c: pmu::PmuSarI2c @ pmu,

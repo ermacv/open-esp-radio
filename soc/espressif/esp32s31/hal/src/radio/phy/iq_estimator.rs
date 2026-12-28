@@ -11,8 +11,8 @@ pub mod ops;
 /// Saved software configuration; restoring it preserves all other lanes.
 #[derive(Debug)]
 pub struct Configuration {
-    config: oer_soc_espressif_esp32s31_pac::fe::estimator_config::R,
-    control: oer_soc_espressif_esp32s31_pac::fe::estimator_control::R,
+    config: oer_ip_espressif_fe_block::registers::estimator_config::R,
+    control: oer_ip_espressif_fe_block::registers::estimator_control::R,
 }
 
 impl Configuration {
@@ -20,10 +20,10 @@ impl Configuration {
     pub fn enabled(&self) -> bool {
         matches!(
             self.control.start_enable(),
-            oer_soc_espressif_esp32s31_pac::fe::estimator_control::StartEnable::Enabled
+            oer_ip_espressif_fe_block::registers::estimator_control::StartEnable::Enabled
         ) || matches!(
             self.control.measurement_enable(),
-            oer_soc_espressif_esp32s31_pac::fe::estimator_control::MeasurementEnable::Enabled
+            oer_ip_espressif_fe_block::registers::estimator_control::MeasurementEnable::Enabled
         )
     }
 }

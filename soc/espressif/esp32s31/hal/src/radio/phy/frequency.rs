@@ -17,14 +17,15 @@ pub use ops::FrequencyMemoryAddress;
 /// Software fields modified by a held frequency-memory read transaction.
 #[derive(Debug)]
 pub struct ReadConfiguration {
-    control: oer_soc_espressif_esp32s31_pac::fe::frequency_control::R,
-    number: oer_soc_espressif_esp32s31_pac::fe::i2c_number_control::R,
+    control: oer_ip_espressif_fe_block::registers::frequency_control::R,
+    number: oer_ip_espressif_fe_block::registers::i2c_number_control::R,
 }
 
 /// Ordered observations; READY is the only sourced completion indication here.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Observation {
-    pub control_image: u32,
+    pub control: oer_ip_espressif_fe_block::registers::frequency_control::R,
+    /// The whole word, for a diagnostic record.
     pub parameter_image: u32,
     pub result: u32,
     pub ready: bool,
@@ -46,7 +47,7 @@ pub fn restore_read_configuration(registers: &mut impl SharedPhyAccess, saved: R
 }
 
 /// Observe control, parameter/status and read-result through the current owner.
-pub fn observe(registers: &mut impl SharedPhyAccess) -> Option<Observation> {
+pub fn observe(registers: &mut impl SharedPhyAccess) -> Observation {
     ops::observe(&phy_blocks_mut(registers).phy_frequency_channel_oracle)
 }
 
@@ -109,7 +110,7 @@ pub fn write_memory(
 pub fn read_memory(
     registers: &mut impl SharedPhyAccess,
     address: FrequencyMemoryAddress,
-) -> crate::layouts::PhyFrequencyMemoryRecordCapAndSdm {
+) -> oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm {
     ops::read_memory(
         &mut phy_blocks_mut(registers).phy_frequency_channel_oracle,
         address,

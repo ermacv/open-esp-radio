@@ -1,7 +1,7 @@
 use super::{TonePath0, TxIqToneControlFields, configure_tone_path_0, reset_frontend_txrx};
 use crate::radio::phy::registers::BasebandRegisters;
+use oer_ip_espressif_fe_block::registers::FrontEndData;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe::PhyFedataRecovered;
 use std::{vec, vec::Vec};
 
 fn changed(before: &[u32], after: &[u32]) -> Vec<u32> {
@@ -46,7 +46,7 @@ fn a_tone_path_edge_zeroes_both_reserved_lanes_and_keeps_the_high_nibble() {
     assert_eq!(control.negated_step_or_attenuation(), 0x34);
     assert_eq!(
         control.tone_enable_or_arm(),
-        oer_soc_espressif_esp32s31_pac::fe::tone_path_0_control::ToneEnableOrArm::Armed
+        oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm::Armed
     );
     assert_eq!(control.bits_19_21_opaque().get(), 5);
     assert_eq!(control.txiq_polarity_image().get(), 4);
@@ -61,7 +61,7 @@ fn the_frontend_reset_ends_with_both_reset_bits_raised_and_keeps_every_other_bit
     for initial in [0xffff_ffff_u32, 0x01ff_f000, 0x0600_0000, 0x9155_aa55, 0] {
         let mut memory: Vec<u32> =
             vec![initial; oer_soc_espressif_esp32s31_pac::instances::fe::SIZE / 4];
-        let mut block = PhyFedataRecovered::host(&mut memory).expect("memory holds the block");
+        let mut block = FrontEndData::host(&mut memory).expect("memory holds the block");
         reset_frontend_txrx(&mut block);
         let raised = block.read_word_0440_opaque();
         assert!(raised.tx_rx_reset_bit_25() && raised.tx_rx_reset_bit_26());
@@ -106,10 +106,10 @@ fn rx_gain_dc_calibration_writes_its_named_state_and_keeps_the_word() {
 /// The ADC rate's two registers on the journal of register accesses,
 /// against the PAC's accessors with literal values on a second journal.
 mod adc_rate {
-    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
-    use oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::{
+    use oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::{
         Bit0Opaque, Bit1Opaque,
     };
+    use oer_portable_machine_model::{AsWritten, JournalLog, Unmarked, compare_runs};
 
     use crate::phy_blocks_mut;
     use crate::radio::domain::PhyHardware;
@@ -180,11 +180,11 @@ mod adc_rate {
 /// against the PAC's accessors with literal values on a second journal,
 /// over memory of no bits and of every bit set.
 mod operations {
-    use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_pac::fe::{
-        self,
+    use oer_ip_espressif_fe_block::registers::{
+        self as fe,
         adc_rate_and_front_end_control::{Bit0Opaque, Bit1Opaque},
     };
+    use oer_portable_values_bounded::bits::U32;
 
     use super::super::{self as ops, TxIqMismatchPolarity};
     use crate::{
@@ -400,8 +400,14 @@ mod operations {
                 ops::initialize_power_detector_registers(bb);
             },
             |bb| {
-                bb.fe.initialize_power_detector_table_0();
-                bb.fe.initialize_power_detector_table_1();
+                bb.fe.write_word_0810_opaque(|w| {
+                    w.set_bits_0_31_opaque(0x0f0f_0fff);
+                });
+                bb.fe
+                    .store_power_detector_table_1(fe::power_detector_table_1::Whole {
+                        bits_0_7_opaque: 0x64,
+                        bits_8_31_opaque: U32::constant::<0xff0f>(),
+                    });
                 bb.fe.modify_power_detector_control(|w| {
                     w.set_bits_4_11_opaque(0x50);
                 });
@@ -422,7 +428,13 @@ mod operations {
         bb.fe.modify_front_end_and_tone_stop_control(|w| {
             w.set_bits_0_1_opaque(U32::constant::<0x0>());
         });
-        bb.fe.clear_tx_gain_compensation();
+        bb.fe
+            .store_tx_gain_compensation(fe::tx_gain_compensation::Whole {
+                bits_0_7_opaque: 0,
+                bits_8_15_opaque: 0,
+                bits_16_23_opaque: 0,
+                bits_24_31_opaque: 0,
+            });
         bb.fe.write_tx_gain_compensation_aux(|w| {
             w.set_value(0);
         });

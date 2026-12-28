@@ -8,19 +8,16 @@
 #![forbid(unsafe_code)]
 
 use crate::radio::phy::registers::{BasebandRegisters, ClockRegisters, PhyPlacement};
+use oer_ip_espressif_fe_block::registers as fe;
+use oer_ip_espressif_fe_block::registers::Pbus;
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_pac::fe;
-use oer_soc_espressif_esp32s31_pac::fe::PhyPbus;
-use {
-    oer_portable_machine_mmio::Placement, oer_soc_espressif_esp32s31_pac::fe::PhyFedataRecovered,
-};
+use {oer_ip_espressif_fe_block::registers::FrontEndData, oer_portable_machine_mmio::Placement};
 
 use crate::radio::phy::i2c::PhyAdcRate;
 
 /// The power detector's table byte (`POWER_DETECTOR_TABLE_1` bits 7:0)
-/// as the registration leaves it: the low byte of the PAC's fixed image
-/// `initialize_power_detector_table_1` (`0x00ff0f64`), which
-/// [`initialize_power_detector_registers`] writes and nothing but the TX DC
+/// as the registration leaves it: the low byte of the word `0x00ff0f64`, which
+/// [`initialize_power_detector_registers`] stores and nothing but the TX DC
 /// calibration's level writes after it.
 ///
 /// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init`),
@@ -28,6 +25,16 @@ use crate::radio::phy::i2c::PhyAdcRate;
 /// BLOB_LIBPHY_CALIBRATION_LEVEL_FIELDS_20261214: the field's only writers
 /// are `phy_pwdet_reg_init` and `phy_txdc_cal_pwdet_init`.
 pub const POWER_DETECTOR_REGISTRATION_TABLE: u8 = 0x64;
+
+/// The other bits of that word, whose meaning is unknown.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR, BLOB_BX16_ROM_PWDET_IMAGE_20261027.
+const POWER_DETECTOR_REGISTRATION_TABLE_1_HIGH: U32<24> = U32::constant::<0xff0f>();
+
+/// The word before it, whose meaning is unknown.
+///
+/// SOURCE: ROM_REV0_PHY_POWER_DETECTOR (`phy_pwdet_reg_init`).
+const POWER_DETECTOR_REGISTRATION_TABLE_0: u32 = 0x0f0f_0fff;
 
 /// The power detector's calibration field (`POWER_DETECTOR_CONTROL` bits
 /// 11:4) as the registration leaves it.
@@ -119,7 +126,7 @@ pub(crate) fn configure_tone_path_0<P: PhyPlacement>(
 }
 
 /// Apply both fresh-read edges of complete ROM `phy_fe_txrx_reset`.
-pub(crate) fn reset_frontend_txrx<P: Placement>(fedata: &mut PhyFedataRecovered<P>) {
+pub(crate) fn reset_frontend_txrx<P: Placement>(fedata: &mut FrontEndData<P>) {
     // SOURCE: ROM_REV0_PHY_BLOBRAY_GAPS.
     fedata.modify_word_0440_opaque(|w| {
         w.clear_tx_rx_reset_bit_25().clear_tx_rx_reset_bit_26();
@@ -170,7 +177,7 @@ pub(crate) fn begin_rxiq_root_correction<P: PhyPlacement>(bb: &mut BasebandRegis
 /// Leave the RXIQ root correction mode: the complete pinned parent's suffix.
 pub(crate) fn end_rxiq_root_correction<P: PhyPlacement>(
     bb: &mut BasebandRegisters<P>,
-    pbus: &mut PhyPbus<P::Fe>,
+    pbus: &mut Pbus<P::Fe>,
 ) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_iq_correction_control(|w| {
@@ -450,8 +457,14 @@ const POWER_DETECTOR_ENABLED_REFERENCE: u16 = 0x016a;
 
 /// Apply the five internal-MMIO stores of complete ROM `phy_pwdet_reg_init`.
 pub fn initialize_power_detector_registers<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
-    bb.fe.initialize_power_detector_table_0();
-    bb.fe.initialize_power_detector_table_1();
+    bb.fe.write_word_0810_opaque(|w| {
+        w.set_bits_0_31_opaque(POWER_DETECTOR_REGISTRATION_TABLE_0);
+    });
+    bb.fe
+        .store_power_detector_table_1(fe::power_detector_table_1::Whole {
+            bits_0_7_opaque: POWER_DETECTOR_REGISTRATION_TABLE,
+            bits_8_31_opaque: POWER_DETECTOR_REGISTRATION_TABLE_1_HIGH,
+        });
     bb.fe.modify_power_detector_control(|w| {
         w.set_bits_4_11_opaque(POWER_DETECTOR_REGISTRATION_CALIBRATION);
     });
@@ -587,7 +600,13 @@ pub fn power_detector_sar_sample<P: PhyPlacement>(bb: &BasebandRegisters<P>) -> 
 fn clear_tx_gain_compensation<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // The vendor stores zero in the whole word without reading it.
     // SOURCE: BLOB_LIBPHY_PHY_BASEBAND_CONFIG.
-    bb.fe.clear_tx_gain_compensation();
+    bb.fe
+        .store_tx_gain_compensation(fe::tx_gain_compensation::Whole {
+            bits_0_7_opaque: 0,
+            bits_8_15_opaque: 0,
+            bits_16_23_opaque: 0,
+            bits_24_31_opaque: 0,
+        });
     bb.fe.write_tx_gain_compensation_aux(|w| {
         w.set_value(0);
     });
@@ -856,7 +875,7 @@ pub fn stop_calibration_tone_paths<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
     bb.fe.modify_tone_path_0_control(|w| {
         w.set_tone_enable_or_arm(
-            oer_soc_espressif_esp32s31_pac::fe::tone_path_0_control::ToneEnableOrArm::Disarmed,
+            oer_ip_espressif_fe_block::registers::tone_path_0_control::ToneEnableOrArm::Disarmed,
         );
     });
     // SOURCE: BLOB_LIBPHY_PHY_START_TX_TONE_STEP_NEW, ROM_REV0_PHY_START_STOP_TX_TONE, S31_ESP_PACS_SVD.
@@ -1007,16 +1026,16 @@ pub fn configure_adc_rate<P: PhyPlacement>(bb: &mut BasebandRegisters<P>, rate: 
     let high = matches!(rate, PhyAdcRate::High);
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_1_opaque(if high {
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit1Opaque::High
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit1Opaque::High
         } else {
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit1Opaque::Low
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit1Opaque::Low
         });
     });
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_0_opaque(if high {
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit0Opaque::High
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit0Opaque::High
         } else {
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit0Opaque::Low
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit0Opaque::Low
         });
     });
 }
@@ -1028,7 +1047,7 @@ pub fn configure_adc_rate<P: PhyPlacement>(bb: &mut BasebandRegisters<P>, rate: 
 /// operation and [`initialize_front_end_suffix`].
 pub(crate) fn initialize_front_end_prefix<P: PhyPlacement>(
     bb: &mut BasebandRegisters<P>,
-    pbus: &mut PhyPbus<P::Fe>,
+    pbus: &mut Pbus<P::Fe>,
 ) {
     crate::radio::phy::pbus::ops::initialize_front_end(pbus);
     // SOURCE: BLOB_LIBPHY_PHY_FE_REG_UPDATE, ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
@@ -1072,13 +1091,13 @@ pub fn initialize_front_end_suffix<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_1_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit1Opaque::High,
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit1Opaque::High,
         );
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_0_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit0Opaque::High,
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit0Opaque::High,
         );
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
@@ -1088,13 +1107,13 @@ pub fn initialize_front_end_suffix<P: PhyPlacement>(bb: &mut BasebandRegisters<P
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_0_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit0Opaque::High,
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit0Opaque::High,
         );
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_1_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit1Opaque::High,
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit1Opaque::High,
         );
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
@@ -1128,10 +1147,10 @@ pub fn update_front_end<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, S31_ESP_PACS_SVD.
     bb.fe.modify_adc_rate_and_front_end_control(|w| {
         w.set_bit_0_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit0Opaque::High,
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit0Opaque::High,
         )
         .set_bit_1_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::adc_rate_and_front_end_control::Bit1Opaque::High,
+            oer_ip_espressif_fe_block::registers::adc_rate_and_front_end_control::Bit1Opaque::High,
         );
     });
     // SOURCE: ROM_REV0_PHY_FE_REG_UPDATE, ROM_REV0_PHY_DAC_SCALE_SET.

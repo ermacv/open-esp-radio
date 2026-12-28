@@ -5,14 +5,14 @@
 
 #![forbid(unsafe_code)]
 
+use oer_ip_espressif_fe_block::registers::{Pbus, status_clock_force};
 use oer_portable_machine_mmio::Placement;
-use oer_soc_espressif_esp32s31_pac::fe::{PhyPbus, status_clock_force};
 
 /// Publish one of the four reviewed force-TX/RX transition phases.
 ///
 /// SOURCE: ROM_REV0_PHY_CLOCK_FORCE.
 pub(crate) fn set_force_txrx_mode<P: Placement>(
-    pbus: &mut PhyPbus<P>,
+    pbus: &mut Pbus<P>,
     phase: crate::types::PhyForceTxRxPhase,
 ) {
     pbus.modify_status_clock_force(|w| {
@@ -24,8 +24,8 @@ pub(crate) fn set_force_txrx_mode<P: Placement>(
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
 pub(crate) fn set_work_mode<P: Placement>(
-    pbus: &mut PhyPbus<P>,
-    mode: oer_soc_espressif_esp32s31_pac::fe::mode::WorkModeEnable,
+    pbus: &mut Pbus<P>,
+    mode: oer_ip_espressif_fe_block::registers::mode::WorkModeEnable,
 ) {
     pbus.modify_mode(|w| {
         w.set_work_mode_enable(mode);
@@ -36,8 +36,8 @@ pub(crate) fn set_work_mode<P: Placement>(
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
 pub(crate) fn set_debug_mode<P: Placement>(
-    pbus: &mut PhyPbus<P>,
-    mode: oer_soc_espressif_esp32s31_pac::fe::pbus_command::DebugModeEnable,
+    pbus: &mut Pbus<P>,
+    mode: oer_ip_espressif_fe_block::registers::pbus_command::DebugModeEnable,
 ) {
     pbus.modify_pbus_command(|w| {
         w.set_debug_mode_enable(mode);
@@ -45,7 +45,7 @@ pub(crate) fn set_debug_mode<P: Placement>(
 }
 
 /// Sample the PBus busy bit exactly once.
-pub(crate) fn is_busy<P: Placement>(pbus: &PhyPbus<P>) -> bool {
+pub(crate) fn is_busy<P: Placement>(pbus: &Pbus<P>) -> bool {
     pbus.read_status_clock_force().busy()
 }
 
@@ -56,8 +56,8 @@ pub(crate) fn is_busy<P: Placement>(pbus: &PhyPbus<P>) -> bool {
 /// of bits 16:2 and sets the transaction bit. The test value is not
 /// narrowed first, so its bits above the nine-bit field land on the path:
 /// RX-DCO passes signed halfword images, whose high bits take that path.
-pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: super::ForceTest) {
-    use oer_soc_espressif_esp32s31_pac::fe::pbus_command::TEST_VALUE_WIDTH;
+pub(crate) fn publish_command<P: Placement>(pbus: &mut Pbus<P>, command: super::ForceTest) {
+    use oer_ip_espressif_fe_block::registers::pbus_command::TEST_VALUE_WIDTH;
     let value = u32::from(command.value);
     pbus.modify_pbus_command(|w| {
         w.set_transaction_start()
@@ -73,7 +73,7 @@ pub(crate) fn publish_command<P: Placement>(pbus: &mut PhyPbus<P>, command: supe
 /// Clear the force-test transaction bit once the command's wait has ended.
 ///
 /// SOURCE: ROM_REV0_PHY_PBUS.
-pub(crate) fn clear_transaction<P: Placement>(pbus: &mut PhyPbus<P>) {
+pub(crate) fn clear_transaction<P: Placement>(pbus: &mut Pbus<P>) {
     pbus.modify_pbus_command(|w| {
         w.clear_transaction_start();
     });
@@ -85,7 +85,7 @@ pub(crate) fn clear_transaction<P: Placement>(pbus: &mut PhyPbus<P>) {
 /// SOURCE: ROM_REV0_PHY_PBUS: `phy_pbus_rd` and its jump tables at
 /// `0x2f84d910` and `0x2f84d924`; the table answers selector 5 from one
 /// window whichever its path.
-pub(crate) fn read_result<P: Placement>(pbus: &PhyPbus<P>, point: super::PbusPoint) -> u16 {
+pub(crate) fn read_result<P: Placement>(pbus: &Pbus<P>, point: super::PbusPoint) -> u16 {
     use super::{
         PbusPath::{First, Second},
         Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB},
@@ -109,7 +109,7 @@ pub(crate) fn read_result<P: Placement>(pbus: &PhyPbus<P>, point: super::PbusPoi
 /// Enable or disable both recovered RX clock bits as one pair.
 ///
 /// SOURCE: ROM_REV0_PHY_CLOCK_FORCE.
-pub(crate) fn set_rx_clock_pair<P: Placement>(pbus: &mut PhyPbus<P>, pair: super::PhyClockPair) {
+pub(crate) fn set_rx_clock_pair<P: Placement>(pbus: &mut Pbus<P>, pair: super::PhyClockPair) {
     use status_clock_force::{Bit14Opaque, Bit15Opaque};
     let (first, second) = match pair {
         super::PhyClockPair::Enabled => (Bit14Opaque::Enabled, Bit15Opaque::Enabled),
@@ -123,7 +123,7 @@ pub(crate) fn set_rx_clock_pair<P: Placement>(pbus: &mut PhyPbus<P>, pair: super
 /// Enable or disable both recovered TX clock bits as one pair.
 ///
 /// SOURCE: ROM_REV0_PHY_CLOCK_FORCE.
-pub(crate) fn set_tx_clock_pair<P: Placement>(pbus: &mut PhyPbus<P>, pair: super::PhyClockPair) {
+pub(crate) fn set_tx_clock_pair<P: Placement>(pbus: &mut Pbus<P>, pair: super::PhyClockPair) {
     use status_clock_force::TxClockEnablePair as Pair;
     pbus.modify_status_clock_force(|w| {
         w.set_tx_clock_enable_pair(match pair {
@@ -134,33 +134,33 @@ pub(crate) fn set_tx_clock_pair<P: Placement>(pbus: &mut PhyPbus<P>, pair: super
 }
 
 /// Publish both RXIQ root status bits through independent fresh RMWs.
-pub(crate) fn configure_rxiq_root_status<P: Placement>(pbus: &mut PhyPbus<P>) {
+pub(crate) fn configure_rxiq_root_status<P: Placement>(pbus: &mut Pbus<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     pbus.modify_status_clock_force(|w| {
         w.set_bit_14_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::status_clock_force::Bit14Opaque::Enabled,
+            oer_ip_espressif_fe_block::registers::status_clock_force::Bit14Opaque::Enabled,
         );
     });
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     pbus.modify_status_clock_force(|w| {
         w.set_bit_15_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::status_clock_force::Bit15Opaque::Enabled,
+            oer_ip_espressif_fe_block::registers::status_clock_force::Bit15Opaque::Enabled,
         );
     });
 }
 
 /// Clear the second RXIQ root status bit, the suffix's last edge.
-pub(crate) fn clear_rxiq_root_status_second<P: Placement>(pbus: &mut PhyPbus<P>) {
+pub(crate) fn clear_rxiq_root_status_second<P: Placement>(pbus: &mut Pbus<P>) {
     // SOURCE: BLOB_LIBPHY_PHY_RXIQ_CAL_INIT, S31_ESP_PACS_SVD.
     pbus.modify_status_clock_force(|w| {
         w.set_bit_15_opaque(
-            oer_soc_espressif_esp32s31_pac::fe::status_clock_force::Bit15Opaque::Disabled,
+            oer_ip_espressif_fe_block::registers::status_clock_force::Bit15Opaque::Disabled,
         );
     });
 }
 
 /// The PBus edge that opens complete rev0 ROM `phy_fe_reg_init`.
-pub(crate) fn initialize_front_end<P: Placement>(pbus: &mut PhyPbus<P>) {
+pub(crate) fn initialize_front_end<P: Placement>(pbus: &mut Pbus<P>) {
     // SOURCE: ROM_REV0_PHY_FE_REG_INIT, S31_ESP_PACS_SVD.
     pbus.modify_read_result_0(|w| {
         w.set_bit_20_opaque();

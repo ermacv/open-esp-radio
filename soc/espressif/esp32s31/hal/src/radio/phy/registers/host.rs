@@ -19,6 +19,7 @@ pub(crate) fn with_registers<R>(
 
 /// The modules the parts lie in: the PAC's, and the MAC's unit's.
 mod modules {
+    pub(super) use oer_ip_espressif_fe_block::registers as fe;
     pub(super) use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
     pub(super) use oer_soc_espressif_esp32s31_pac::*;
 }
@@ -50,15 +51,15 @@ pub(crate) fn with_registers_memory<R>(
     }
     parts! {
         memory;
-        phy_agc_oracle_fe: fe::PhyAgcOracleFe,
+        phy_agc_oracle_fe: fe::Agc,
         phy_agc_oracle_wifi_bb: wifi_bb::PhyAgcOracleWifiBb,
         phy_agc_oracle_wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx,
-        phy_baseband_config_oracle_fe: fe::PhyBasebandConfigOracleFe,
+        phy_baseband_config_oracle_fe: fe::Baseband,
         phy_baseband_config_oracle_wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb,
         phy_baseband_config_oracle_wifi_mac: wifi_mac::I2cTxRate,
-        phy_clock_oracle_fe: fe::PhyClockOracleFe,
+        phy_clock_oracle_fe: fe::Clocks,
         phy_clock_oracle_wifi_bb: wifi_bb::PhyClockOracleWifiBb,
-        phy_frequency_channel_oracle_fe: fe::PhyFrequencyChannelOracleFe,
+        phy_frequency_channel_oracle_fe: fe::Frequency,
         phy_frequency_channel_oracle_wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb,
         phy_frequency_channel_oracle_wifi_mac: wifi_mac::ChannelOffset,
         hp_sys_clkrst_radio: hp_sys_clkrst::HpSysClkrstRadio,
@@ -71,24 +72,24 @@ pub(crate) fn with_registers_memory<R>(
         phy_bb_recovered_gaps: wifi_bb::PhyBbRecoveredGaps,
         phy_brx_recovered_gaps: wifi_bb_brx::PhyBrxRecoveredGaps,
         phy_btagc_recovered: bt_bb::PhyBtagcRecovered,
-        phy_fectrl_recovered: fe::PhyFectrlRecovered,
-        phy_adc_dump_recovered_fe: fe::PhyAdcDumpRecoveredFe,
+        phy_fectrl_recovered: fe::FrontEndControl,
+        phy_adc_dump_recovered_fe: fe::AdcDump,
         phy_adc_dump_recovered_bt_bb: bt_bb::PhyAdcDumpRecoveredBtBb,
         phy_adc_dump_recovered_wifi_bb: wifi_bb::PhyAdcDumpRecoveredWifiBb,
         phy_adc_dump_recovered_modem_datadump: modem_datadump::PhyAdcDumpRecoveredModemDatadump,
-        phy_fedata_recovered: fe::PhyFedataRecovered,
-        phy_fedata_wifi_recovered: fe::PhyFedataWifiRecovered,
-        phy_iq_estimator_oracle: fe::PhyIqEstimatorOracle,
+        phy_fedata_recovered: fe::FrontEndData,
+        phy_fedata_wifi_recovered: fe::WifiFrontEndData,
+        phy_iq_estimator_oracle: fe::Estimator,
         bluetooth_lp_timer_clock: modem_lpcon::BluetoothLpTimerClock,
         coex_lp_clock: modem_lpcon::CoexLpClock,
         modem_lpcon_power: modem_lpcon::ModemLpconPower,
         modem_lpcon_phy_tick: modem_lpcon::ModemLpconPhyTick,
         lp_aon_radio_clock: lp_aonclkrst::LpAonRadioClock => lp_aon_clkrst,
         lp_aon_clkrst: lp_aonclkrst::LpAonClkrst => lp_aon_clkrst,
-        phy_memory: fe::PhyMemory,
+        phy_memory: fe::PbusMemory,
         phy_nrx_recovered_gaps: wifi_bb::PhyNrxRecoveredGaps,
-        phy_pbus: fe::PhyPbus,
-        phy_rx_dco_oracle: fe::PhyRxDcoOracle,
+        phy_pbus: fe::Pbus,
+        phy_rx_dco_oracle: fe::ReceiveDcOffset,
     }
     let mut registers = RadioPhyRegisters {
         peripherals: RadioPhyParts {

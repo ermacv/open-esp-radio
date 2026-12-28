@@ -31,7 +31,6 @@ types = [
     "types/cpll.toml",
     "types/dig-reg.toml",
     "types/efuse.toml",
-    "types/fe.toml",
     "types/hp-alive-sys.toml",
     "types/hp-sys-clkrst.toml",
     "types/hp-system.toml",
@@ -74,6 +73,7 @@ types = [
 units = [
     "ip/espressif/aes",
     "ip/espressif/ecc",
+    "ip/espressif/fe",
     "ip/espressif/modem-pwr",
     "ip/espressif/sha",
     "ip/espressif/systimer",
@@ -83,8 +83,6 @@ units = [
     "ip/espressif/wifi-mac",
 ]
 layouts = [
-    "layouts/phy-frequency-i2c-command.toml",
-    "layouts/phy-frequency-memory-record.toml",
     "layouts/phy-rfpll-sdm-code.toml",
     "layouts/axi-dma-descriptor.toml",
     "layouts/ble-buffer-header.toml",
@@ -172,16 +170,16 @@ extent = { size = 0xc24, partial = true, sources = ["ROM_REV0_PHY_FE_REG_INIT"] 
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
   { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_APB_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L549"] },
-  { role = "80m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_80M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L525"] },
-  { role = "160m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_160M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L537"] },
+  { role = "f80m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_80M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L525"] },
+  { role = "f160m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_160M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L537"] },
   { role = "dac", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_DAC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L575"] },
-  { role = "pwdet-adc", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_PWDET_ADC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L588"] },
+  { role = "detector", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_PWDET_ADC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L588"] },
   { role = "adc", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_ADC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L562"] },
-  { role = "pwdet-sar", field = "MODEM_SYSCON.CLK_CONF.PWDET_SAR_CLOCK_ENA", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"] },
+  { role = "sar", field = "MODEM_SYSCON.CLK_CONF.PWDET_SAR_CLOCK_ENA", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"] },
 ]
 resets = [
   { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L297"] },
-  { role = "pwdet-adc", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_PWDET_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L102"] },
+  { role = "detector", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_PWDET_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L102"] },
   { role = "dac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_DAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L103"] },
   { role = "adc", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L104"] },
   { role = "ahb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_AHB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L105"] },

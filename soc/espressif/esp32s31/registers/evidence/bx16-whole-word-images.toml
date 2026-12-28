@@ -1,16 +1,8 @@
 # Reviewed scalar and access facts; symbol offsets are bytes from entry.
 
 [[sources]]
-id = "BLOB_BX16_ROM_FREQUENCY_IMAGES_20261027"
-description = "esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Complete rom[]::phy_freq_reg_init@0x2f824c46 (size0x60)+0x52 stores0x19800249 to0x20100024; +0x5c stores0x25824e58 to0x20100028. The first image has positioned ones0x19800248 within31:3; the second writes7:2=0x16 and22:21=0. Complete phy_get_freq_mem_param@0x2f824b2a (size0x3e)+0x06/+0x16 consumes only masks0x7/0xff9ffe00. These literal images supply no extra field, reset or side-effect contract."
-
-[[sources]]
 id = "BLOB_BX16_ROM_11B_WINDOW_IMAGE_20261027"
 description = "esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Complete rom[]::phy_bb_agc_reg_update@0x2f82860e (size0xa6)+0x80 stores0x06acc7c8 to0x20107104. Positioned ones in31:9 are0x06acc600. Complete phy_rx_11b_opt+0x68 replaces only mask0x1ff with0x1c8. esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, SHA-256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2. libphy[phy_init.o]::phy_reg_update_new+0x36 replaces only mask0x1ff with0x1c0. Both preserve31:9 without assigning their meaning or reset."
-
-[[sources]]
-id = "BLOB_BX16_ROM_PWDET_IMAGE_20261027"
-description = "esp-rom-elfs 20260528, ESP32-S31 rev0 esp32s31_rev0_rom.elf, SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87. Complete rom[]::phy_pwdet_reg_init@0x2f82634a (size0x5c)+0x16 stores0x00ff0f64 to0x20100814:31:24=0,23:16=0xff,15:8=0x0f. esp-phy-lib 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, SHA-256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2. libphy[phy_tx_cal.o]::phy_txdc_cal_pwdet_init+0x3c replaces low8 with0xf0 preserving31:8. Upper fields, physical units and reset are unestablished."
 
 [[sources]]
 id = "BLOB_BX16_LIBBLE_ABORT_IMAGE_20261027"

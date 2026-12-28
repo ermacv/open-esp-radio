@@ -19,15 +19,13 @@ use crate::analog::{
 };
 use oer_portable_values_bounded::Index;
 
+use oer_ip_espressif_fe_block::registers::layouts::{
+    PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
+    PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
+};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_hal::{
-    layouts::{
-        PhyFrequencyI2cCommandCommand, PhyFrequencyMemoryRecordCapAndSdm,
-        PhyFrequencyMemoryRecordSdmHigh, PhyFrequencyMemoryRecordXtalDuty,
-    },
-    radio::phy::frequency::{
-        FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
-    },
+use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::{
+    FrequencyMemoryAddress, FrequencyMemoryPayload, PhyFrequencyI2cNumberAddresses,
 };
 
 mod procedure;

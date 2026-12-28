@@ -1,9 +1,10 @@
 //! PHY register sets assembled from the PAC's unique ownership parts.
 //! No register logic or additional claim lives in these compositions.
 #![forbid(unsafe_code)]
+use oer_ip_espressif_fe_block::registers as fe;
 use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{fe, instances, wifi_bb, wifi_bb_brx};
+use oer_soc_espressif_esp32s31_pac::{instances, wifi_bb, wifi_bb_brx};
 
 #[cfg(test)]
 pub(crate) mod host;
@@ -37,14 +38,14 @@ impl<'a> PhyPlacement for HostPlacement<'a> {
 
 /// Exclusive parts used by the phy_agc_oracle operations.
 pub struct AgcRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::PhyAgcOracleFe<P::Fe>,
+    pub(crate) fe: fe::Agc<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyAgcOracleWifiBb<P::WifiBb>,
     pub(crate) wifi_bb_brx: wifi_bb_brx::PhyAgcOracleWifiBbBrx<P::WifiBbBrx>,
 }
 
 /// Exclusive parts used by the phy_baseband_config_oracle operations.
 pub struct BasebandRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::PhyBasebandConfigOracleFe<P::Fe>,
+    pub(crate) fe: fe::Baseband<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb<P::WifiBb>,
     pub(crate) wifi_mac: wifi_mac::I2cTxRate<P::WifiMac>,
 }
@@ -70,7 +71,7 @@ impl<'a> BasebandRegisters<HostPlacement<'a>> {
         let (wifi_bb, rest) = rest.split_at_mut(821);
         let _ = rest;
         Ok(Self {
-            fe: fe::PhyBasebandConfigOracleFe::host(fe)?,
+            fe: fe::Baseband::host(fe)?,
             wifi_bb: wifi_bb::PhyBasebandConfigOracleWifiBb::host(wifi_bb)?,
             wifi_mac: wifi_mac::I2cTxRate::host(wifi_mac)?,
         })
@@ -79,13 +80,13 @@ impl<'a> BasebandRegisters<HostPlacement<'a>> {
 
 /// Exclusive parts used by the phy_clock_oracle operations.
 pub struct ClockRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::PhyClockOracleFe<P::Fe>,
+    pub(crate) fe: fe::Clocks<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyClockOracleWifiBb<P::WifiBb>,
 }
 
 /// Exclusive parts used by the phy_frequency_channel_oracle operations.
 pub struct FrequencyRegisters<P: PhyPlacement = ChipPlacement> {
-    pub(crate) fe: fe::PhyFrequencyChannelOracleFe<P::Fe>,
+    pub(crate) fe: fe::Frequency<P::Fe>,
     pub(crate) wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb<P::WifiBb>,
     pub(crate) wifi_mac: wifi_mac::ChannelOffset<P::WifiMac>,
 }
@@ -111,7 +112,7 @@ impl<'a> FrequencyRegisters<HostPlacement<'a>> {
         let (wifi_bb, rest) = rest.split_at_mut(826);
         let _ = rest;
         Ok(Self {
-            fe: fe::PhyFrequencyChannelOracleFe::host(fe)?,
+            fe: fe::Frequency::host(fe)?,
             wifi_bb: wifi_bb::PhyFrequencyChannelOracleWifiBb::host(wifi_bb)?,
             wifi_mac: wifi_mac::ChannelOffset::host(wifi_mac)?,
         })
@@ -217,13 +218,12 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
-    pub(crate) phy_fectrl_recovered: oer_soc_espressif_esp32s31_pac::fe::PhyFectrlRecovered<P::Fe>,
+    pub(crate) phy_fectrl_recovered: oer_ip_espressif_fe_block::registers::FrontEndControl<P::Fe>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
-    pub(crate) phy_adc_dump_recovered_fe:
-        oer_soc_espressif_esp32s31_pac::fe::PhyAdcDumpRecoveredFe<P::Fe>,
+    pub(crate) phy_adc_dump_recovered_fe: oer_ip_espressif_fe_block::registers::AdcDump<P::Fe>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
@@ -244,15 +244,14 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
         oer_soc_espressif_esp32s31_pac::modem_datadump::PhyAdcDumpRecoveredModemDatadump<
             P::ModemDatadump,
         >,
-    pub(crate) phy_fedata_recovered: oer_soc_espressif_esp32s31_pac::fe::PhyFedataRecovered<P::Fe>,
+    pub(crate) phy_fedata_recovered: oer_ip_espressif_fe_block::registers::FrontEndData<P::Fe>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_fedata_wifi_recovered:
-        oer_soc_espressif_esp32s31_pac::fe::PhyFedataWifiRecovered<P::Fe>,
-    pub(crate) phy_iq_estimator_oracle:
-        oer_soc_espressif_esp32s31_pac::fe::PhyIqEstimatorOracle<P::Fe>,
+        oer_ip_espressif_fe_block::registers::WifiFrontEndData<P::Fe>,
+    pub(crate) phy_iq_estimator_oracle: oer_ip_espressif_fe_block::registers::Estimator<P::Fe>,
     pub(crate) bluetooth_lp_timer_clock:
         oer_soc_espressif_esp32s31_pac::modem_lpcon::BluetoothLpTimerClock<P::ModemLpcon>,
     pub(crate) coex_lp_clock:
@@ -264,15 +263,15 @@ pub(crate) struct RadioPhyParts<P: RadioPlacement = ChipPlacement> {
     pub(crate) lp_aon_radio_clock:
         oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonRadioClock<P::LpAon>,
     pub(crate) lp_aon_clkrst: oer_soc_espressif_esp32s31_pac::lp_aonclkrst::LpAonClkrst<P::LpAon>,
-    pub(crate) phy_memory: oer_soc_espressif_esp32s31_pac::fe::PhyMemory<P::Fe>,
+    pub(crate) phy_memory: oer_ip_espressif_fe_block::registers::PbusMemory<P::Fe>,
     #[expect(
         dead_code,
         reason = "a block of the PHY no operation reads; the PHY's programs name its reader or leave it in the partition"
     )]
     pub(crate) phy_nrx_recovered_gaps:
         oer_soc_espressif_esp32s31_pac::wifi_bb::PhyNrxRecoveredGaps<P::WifiBb>,
-    pub(crate) phy_pbus: oer_soc_espressif_esp32s31_pac::fe::PhyPbus<P::Fe>,
-    pub(crate) phy_rx_dco_oracle: oer_soc_espressif_esp32s31_pac::fe::PhyRxDcoOracle<P::Fe>,
+    pub(crate) phy_pbus: oer_ip_espressif_fe_block::registers::Pbus<P::Fe>,
+    pub(crate) phy_rx_dco_oracle: oer_ip_espressif_fe_block::registers::ReceiveDcOffset<P::Fe>,
 }
 
 /// Shared PHY/modem ownership, assembled by the reset root.

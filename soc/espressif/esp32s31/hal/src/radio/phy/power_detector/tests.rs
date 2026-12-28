@@ -430,7 +430,7 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
     // selectors' low bits, then the first path armed at the step negated
     // with the selector's upper byte, the second path cleared. Selector
     // 0x103 at step 40: low bits 3, upper byte 0x40, negated step 0xd8.
-    use oer_soc_espressif_esp32s31_pac::fe::tone_path_1_control as path_1;
+    use oer_ip_espressif_fe_block::registers::tone_path_1_control as path_1;
     same_accesses(
         u32::MAX,
         |hardware| hardware.configure_power_control_tone(0x103, 40),
@@ -445,7 +445,14 @@ fn the_power_control_tone_clears_its_stop_and_scales_then_arms_its_first_path_at
             fe.modify_dac_scale_control(|w| {
                 w.set_bits_8_15_opaque(0);
             });
-            fe.clear_tx_gain_compensation();
+            fe.store_tx_gain_compensation(
+                oer_ip_espressif_fe_block::registers::tx_gain_compensation::Whole {
+                    bits_0_7_opaque: 0,
+                    bits_8_15_opaque: 0,
+                    bits_16_23_opaque: 0,
+                    bits_24_31_opaque: 0,
+                },
+            );
             fe.write_tx_gain_compensation_aux(|w| {
                 w.set_value(0);
             });

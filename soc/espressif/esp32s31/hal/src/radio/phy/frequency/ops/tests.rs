@@ -310,8 +310,12 @@ mod operations {
             frequency.fe.modify_frequency_control(|w| {
                 w.set_bits_22_29_opaque(0x42);
             });
-            frequency.fe.frequency_parameter_0();
-            frequency.fe.frequency_parameter_1_initialization();
+            frequency
+                .fe
+                .initialize_frequency_parameters_word_0024_opaque();
+            frequency
+                .fe
+                .initialize_frequency_parameters_frequency_parameter_1_status();
         });
     }
 
@@ -365,7 +369,8 @@ mod operations {
                     .get(),
                 0
             );
-            assert!(observe(frequency).is_some());
+            // A quiet memory is not ready.
+            assert!(!observe(frequency).ready);
         });
     }
 
@@ -375,11 +380,11 @@ mod operations {
         use oer_portable_machine_model::JournalLog;
 
         use super::super::{FrequencyMemoryAddress, FrequencyMemoryPayload, write_memory};
-        use crate::layouts::PhyFrequencyI2cCommandCommand;
-        use crate::layouts::PhyFrequencyMemoryRecordCapAndSdm;
-        use crate::layouts::PhyFrequencyMemoryRecordSdmHigh;
-        use crate::layouts::PhyFrequencyMemoryRecordXtalDuty;
         use crate::radio::phy::on_journal::on_journal;
+        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyI2cCommandCommand;
+        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordCapAndSdm;
+        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordSdmHigh;
+        use oer_ip_espressif_fe_block::registers::layouts::PhyFrequencyMemoryRecordXtalDuty;
         use oer_soc_espressif_esp32s31_testing_models::phy::frequency::MemoryWord;
         for (payload, data) in [
             (
