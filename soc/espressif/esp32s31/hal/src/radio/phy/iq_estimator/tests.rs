@@ -205,11 +205,11 @@ fn readiness_reads_the_activity_only_while_not_ready() {
         same_accesses(
             script,
             |hardware| {
-                configure(hardware, 0);
+                configure(hardware, U16::ZERO);
                 assert_eq!(sample_readiness(hardware), expected);
             },
             |hardware| {
-                configure(hardware, 0);
+                configure(hardware, U16::ZERO);
                 let estimator = &phy_blocks(hardware).phy_iq_estimator_oracle;
                 let _ready = estimator.read_estimator_ready_status();
                 if expected != EstimatorReadiness::Ready {
@@ -243,11 +243,11 @@ fn the_indications_read_ready_then_the_pair_whichever_ready_reads() {
         same_accesses(
             script(ready, activity),
             |hardware| {
-                configure(hardware, 0);
+                configure(hardware, U16::ZERO);
                 assert_eq!(sample_indications(hardware), expected);
             },
             |hardware| {
-                configure(hardware, 0);
+                configure(hardware, U16::ZERO);
                 let estimator = &phy_blocks(hardware).phy_iq_estimator_oracle;
                 let _ready = estimator.read_estimator_ready_status();
                 let _active = estimator.read_word_08d0_opaque();
