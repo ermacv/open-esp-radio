@@ -11,7 +11,7 @@ feel, and without which a load of the receive block holds the hart. No division 
 The operations are methods of the divisions, one for one atom of register accesses, as the vendor's
 bodies make them; what an operation of two blocks is, its driver makes of two calls. Those of the
 receive block are asked of `clocked::Clocked`, which `ReceiverAgc::clocked` and
-`LowRateReceiver::clocked` make of a proof that the bus has its clock (`clocked::ClockedBy`): the
+`LowRateReceiver::clocked` make of a proof that the bus has its clock (`mmio`'s `ClockedBy`): the
 owner of the clock's word gives it, and the unit switches no clock. An index of a table of the receive
 gain is `agc::GainIndex`, a channel's width `channel::PhyChannelWidth`.
 

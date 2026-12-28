@@ -3,8 +3,8 @@
 //! every part of the block over it, as the parts stand over the device's
 //! words.
 
-use oer_ip_espressif_wifi_bb_block::clocked::{ClockedBy, clocks};
-use oer_portable_machine_mmio::{Block, HostTooSmall, hook::Hooked};
+use oer_ip_espressif_wifi_bb_block::clocked::clocks;
+use oer_portable_machine_mmio::{Block, ClockedBy, HostTooSmall, hook::Hooked};
 use oer_portable_machine_model::{Answers, JournalBlock, JournalLog};
 use oer_soc_espressif_esp32s31_pac as pac;
 use oer_soc_espressif_esp32s31_testing_models::regions;

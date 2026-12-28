@@ -2,7 +2,7 @@
 //! watchdog (HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226), so its divisions have no operation of their
 //! own: each is asked of a [`Clocked`], which a proof of the clock alone makes.
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{ClockedBy, Placement};
 
 use crate::registers::{LowRateReceiver, ReceiverAgc};
 
@@ -11,12 +11,6 @@ pub mod clocks {
     /// Its register bus's.
     pub enum Bus {}
 }
-
-/// A placement whose clock of the role `R` runs as long as a value of `C` exists: the owner of the
-/// clock's word makes one, and says here of which instance it is the proof.
-///
-/// The block switches no clock on and does not say that it is on.
-pub trait ClockedBy<R, C>: Placement {}
 
 /// A division `D` of the receive block, lent for as long as the proof of its clock is.
 ///

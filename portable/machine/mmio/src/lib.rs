@@ -42,6 +42,9 @@
 //!   read and the write. It is not `Sync`, so whoever borrows it is on its
 //!   owner's context, and no other write falls between the two. A line so lent that
 //!   holds a block in its reset is that block's instance's alone ([`ResetBy`]).
+//! - **What a block stands on.** The clocks it asks for are switched by the owners of
+//!   other words: it takes a value that shows one running, and the owner says of which
+//!   instance that value is the proof ([`ClockedBy`]).
 //! - **What orders an access.** A fence is asked of the block whose accesses
 //!   it orders ([`Block::order`], [`Fence`]): at an instance it is the
 //!   processor's instruction, over a test's hook an entry of its record.
@@ -508,7 +511,9 @@ pub trait LayoutWord {
 }
 
 /// Sharing policies of generated register-word lists.
+mod clock;
 mod reset;
+pub use clock::ClockedBy;
 pub use reset::{ResetBy, ResetLine, Resets};
 mod volatile;
 pub use volatile::{read_volatile, write_volatile};
