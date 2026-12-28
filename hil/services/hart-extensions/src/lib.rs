@@ -30,6 +30,9 @@ pub const MSTATUS_MIE: u32 = 1 << 3;
 oer_protocols_host_link_wire::messages! {
     endpoint RunCase = "hart-extensions/run-case" => Ran;
     endpoint ReadRegister = "hart-extensions/read-register" => Ran;
+    endpoint Reach = "hart-extensions/reach" => Ran;
+    endpoint AskBuffers = "hart-extensions/buffers/get" => Buffers;
+    topic Buffers = "hart-extensions/buffers";
     topic Ran = "hart-extensions/ran";
 }
 
@@ -99,6 +102,103 @@ pub enum Which {
 pub struct ReadRegister {
     pub hart: Which,
     pub at: u8,
+}
+
+/// One access to memory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Access {
+    LoadHalf,
+    LoadWord,
+    /// Of an `f32`, whose bits are the value.
+    LoadFloat,
+    StoreHalf,
+    StoreWord,
+    StoreFloat,
+}
+
+impl Access {
+    /// Its octets.
+    pub const fn octets(self) -> usize {
+        match self {
+            Self::LoadHalf | Self::StoreHalf => 2,
+            Self::LoadWord | Self::LoadFloat | Self::StoreWord | Self::StoreFloat => 4,
+        }
+    }
+
+    pub const fn stores(self) -> bool {
+        match self {
+            Self::StoreHalf | Self::StoreWord | Self::StoreFloat => true,
+            Self::LoadHalf | Self::LoadWord | Self::LoadFloat => false,
+        }
+    }
+}
+
+/// What the probe does besides the access.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Look {
+    /// It reads the octets around the place one by one, and times the access.
+    Around,
+    /// Nothing: beside the place there may be no memory.
+    Alone,
+}
+
+/// Make `access` at the address `at` on `hart`. A store writes [`STORED`], and only into the
+/// probe's buffers ([`Buffers`]), whose octets around the place are [`pattern`] before it.
+///
+/// The record's value is what a load gave. Looked [around](Look::Around), its first three words
+/// are the twelve octets from four below `at`, read behind the access, and the fourth the
+/// cycles of [`TIMED`] such accesses in a row, each load waiting for the one before it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Reach {
+    pub hart: Which,
+    pub access: Access,
+    pub at: u32,
+    pub look: Look,
+}
+
+/// What a store writes; a half its lower one.
+pub const STORED: u32 = 0xa1b2_c3d4;
+/// How many accesses are timed together.
+pub const TIMED: u32 = 32;
+/// The octets of a buffer on each side of its middle.
+pub const SIDE: u32 = 128;
+
+/// What a buffer holds at `address` before an access: no two of 256 octets in a row are alike.
+pub const fn pattern(address: u32) -> u8 {
+    let [low, ..] = address.wrapping_mul(0x9d).wrapping_add(0x3b).to_le_bytes();
+    low
+}
+
+/// The octets of a cache's line.
+pub const LINE: u32 = 64;
+/// The octets of a page of the mapping. SOURCE: `mmu-page-bytes` of
+/// `soc/espressif/family/facts/layers/family.toml`.
+pub const PAGE: u32 = 0x1_0000;
+
+/// The first multiple of `boundary`, a power of two, that has [`SIDE`] octets before it from
+/// `start` on.
+pub const fn middle(start: u32, boundary: u32) -> u32 {
+    let below = boundary.wrapping_sub(1);
+    start.wrapping_add(SIDE).wrapping_add(below) & !below
+}
+
+/// Whether the twelve octets around `at` lie in the buffer around `middle`.
+pub const fn is_around(middle: u32, at: u32) -> bool {
+    let first = middle.wrapping_sub(SIDE);
+    let from = at.wrapping_sub(4).wrapping_sub(first);
+    from <= 2 * SIDE - 12
+}
+
+/// Ask where the probe's buffers lie.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskBuffers {}
+
+/// The middles of the probe's buffers: of the one in SRAM the end of a cache line's length, of
+/// the one in the PSRAM the end of a page of the mapping.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Buffers {
+    pub sram: u32,
+    pub psram: u32,
 }
 
 /// The registers that are read, each a name and its number, given to macro `$with`: two that
@@ -217,6 +317,8 @@ pub enum Refusal {
     Unanswered,
     /// [`REGISTERS`] has no such place.
     NoRegister,
+    /// A store outside the probe's buffers.
+    NotOurs,
 }
 
 /// What one case left.
@@ -247,6 +349,8 @@ oer_protocols_host_link_device::service! {
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         RunCase(RunCase) => command run_case,
         ReadRegister(ReadRegister) => command read_register,
+        Reach(Reach) => command reach,
+        AskBuffers(AskBuffers) => observe buffers,
     }
 }
 
