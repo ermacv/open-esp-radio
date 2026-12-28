@@ -169,10 +169,14 @@ found by any alias (`stack::Names`); a report labels a function by its first
 name.
 
 The panic's names are the compiler's, and one that renames them would leave
-the checks with no panic to look at. So the runtime's build is refused, with
-`--diagnostic` too, where no `rust_begin_unwind` is found and where a
-function enters it that is no panic entry by `panic_entry` (`panics::known_by_name`). The bootstrap, built by the same
-compiler, may hold no panic at all.
+the checks with no panic to look at. They are one list, `panic_entry`, and a
+test on the pinned compiler holds it: a program with each kind of panic calls
+no name that the list lacks (`build/image/build/tests/toolchain.rs`). An image
+says the rest of it (`panics::known_by_name`): the runtime's build is refused,
+with `--diagnostic` too, where a function of a panic's is found and no
+`rust_begin_unwind`, and where a function enters that handler which is no panic
+entry. A runtime with no function of a panic's has no handler either, for the
+linker drops it, and holds no panic; so may the bootstrap.
 
 Compiler facts are an input of every analysis of an image: the link's own
 reads the taken fact its link's list names

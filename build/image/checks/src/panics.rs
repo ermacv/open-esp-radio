@@ -195,18 +195,30 @@ pub fn panic_handler(name: &str) -> bool {
 
 /// Hold the names of [`panic_entry`] to the compiler that built the runtime: the panic's report,
 /// the placement of its path and the terminal path's data all find it by them, and a set that
-/// lags the compiler leaves each with nothing to check. The handler is found in every runtime,
-/// and what enters it, `core::panicking::panic_fmt` alone and never inlined, is a panic entry too.
-/// A runtime in which nothing enters it holds no panic: that is no error.
+/// lags the compiler leaves each with nothing to check. That the pinned compiler names a panic so
+/// is a test on it (`build/image/build/tests/toolchain.rs`). What a runtime says beside it: what
+/// enters the handler, `core::panicking::panic_fmt` alone and never inlined, is a panic entry too,
+/// and a function of a panic's has the handler behind it. A runtime with neither holds no panic,
+/// since the linker drops a handler that nothing enters.
 ///
 /// # Errors
-/// No handler, or a function that enters it and is no panic entry.
+/// A panic entry without a handler, or a function that enters the handler and is no panic entry.
 pub(crate) fn known_by_name(analysis: &Analysis, names: &crate::stack::Names) -> Result<()> {
     let lag = "the names that the checks know a panic by (`panics::panic_entry`) are not this \
                compiler's, so nothing of the panic's path is checked";
     let handlers: BTreeSet<Address<Space>> = names.addresses(panic_handler).collect();
     if handlers.is_empty() {
-        return Err(format!("the runtime has no `rust_begin_unwind`: {lag}").into());
+        // The names are the linked symbols': one that has a function of a panic's has a panic.
+        let entry = names
+            .addresses(panic_entry)
+            .next()
+            .map(|address| names.label(address).unwrap_or("a function without a name"));
+        return match entry {
+            None => Ok(()),
+            Some(entry) => {
+                Err(format!("the runtime has `{entry}` and no `rust_begin_unwind`: {lag}").into())
+            }
+        };
     }
     let mut unknown = Vec::new();
     for (&caller, facts) in &analysis.functions {

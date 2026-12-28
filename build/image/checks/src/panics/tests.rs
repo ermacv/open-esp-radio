@@ -527,6 +527,13 @@ fn a_compiler_that_names_the_panic_otherwise_is_refused() {
     assert!(error.contains("no `rust_begin_unwind`"), "{error}");
     let error = known(handler, "core::panics::start", at).unwrap_err();
     assert!(error.contains("`core::panics::start` enters"), "{error}");
-    // An image without a panic is no error.
+    // An image without a panic is no error, with the handler that nothing enters and without it.
     assert_eq!(known(handler, entry, elsewhere), Ok(()));
+    assert_eq!(known("oer::done", "oer::ends", elsewhere), Ok(()));
+    // A function of a panic's without a handler is one whose handler has another name.
+    let error = known("oer::done", "core::option::unwrap_failed", elsewhere).unwrap_err();
+    assert!(
+        error.contains("`core::option::unwrap_failed` and no `rust_begin_unwind`"),
+        "{error}"
+    );
 }
