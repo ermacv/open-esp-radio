@@ -12,7 +12,7 @@ use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
+use oer_protocols_ieee80211_wire::bip::{BigtkKeyId, BipKeyId, IgtkKeyId};
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::eapol::{
     GtkKde, GtkKdeInfo, IgtkKde, Kde, KeyDataElements, key_data_padding,
@@ -69,8 +69,9 @@ impl RsnGtk {
     }
 }
 
-/// The integrity group temporal key (IGTK, IEEE Std 802.11-2024, 12.7.1.5):
-/// the BIP-CMAC-128 key of group-addressed management frames alone.
+/// The octets of an integrity group temporal key (IGTK, IEEE Std 802.11-2024, 12.7.1.5), the BIP-CMAC-128 key
+/// of group-addressed management frames alone, or of a beacon one (BIGTK, 12.7.1.7). Which it is
+/// [`RsnIntegrityKey`]'s type says.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Igtk(Aes128Key);
 
@@ -79,7 +80,7 @@ impl Igtk {
         Self(Aes128Key::copy_from(bytes))
     }
 
-    /// Lend the key's octets, for its IGTK KDE.
+    /// Lend the key's octets, for its KDE.
     pub const fn as_bytes(&self) -> &[u8; RSN_IGTK_LEN] {
         self.0.as_bytes()
     }
@@ -101,24 +102,36 @@ impl Igtk {
 }
 
 /// Integrity group temporal key of protected management frames, from an
-/// IGTK KDE: its key identifier (4 or 5), the IGTK packet number the next
+/// IGTK KDE: its key identifier is 4 or 5.
+pub type RsnIgtk = RsnIntegrityKey<IgtkKeyId>;
+
+/// Beacon integrity group temporal key, from a BIGTK KDE: its key identifier is 6 or 7.
+///
+/// It verifies no frame of an IGTK's:
+///
+/// ```compile_fail,E0308
+/// use oer_protocols_ieee80211_core_security_rsn::bip::BipReceiver;
+/// use oer_protocols_ieee80211_core_security_rsn::frames::{RsnBigtk, RsnIgtk};
+/// fn renewed(igtk: &RsnIgtk, bigtk: &RsnBigtk) {
+///     BipReceiver::new(igtk).rekey(bigtk);
+/// }
+/// ```
+pub type RsnBigtk = RsnIntegrityKey<BigtkKeyId>;
+
+/// A key of BIP with its identifier `I`, the packet number the next
 /// BIP frame must exceed, and the BIP-CMAC-128 key.
 #[derive(Zeroize, ZeroizeOnDrop)]
-pub struct RsnIgtk {
+pub struct RsnIntegrityKey<I: BipKeyId> {
     /// Public: only the key material needs erasure.
     #[zeroize(skip)]
-    key_id: IgtkKeyId,
+    key_id: I,
     #[zeroize(skip)]
     packet_number: BipPacketNumber,
     key: Igtk,
 }
 
-impl RsnIgtk {
-    pub const fn new(
-        key_id: IgtkKeyId,
-        packet_number: BipPacketNumber,
-        key: &[u8; RSN_IGTK_LEN],
-    ) -> Self {
+impl<I: BipKeyId> RsnIntegrityKey<I> {
+    pub const fn new(key_id: I, packet_number: BipPacketNumber, key: &[u8; RSN_IGTK_LEN]) -> Self {
         Self {
             key_id,
             packet_number,
@@ -126,19 +139,19 @@ impl RsnIgtk {
         }
     }
 
-    /// A fresh IGTK of `random`, none of whose packet numbers was used; what
+    /// A fresh key of `random`, none of whose packet numbers was used; what
     /// the draw passed through is erased.
     ///
     /// # Errors
     ///
     /// The source refused the draw.
-    pub fn draw<R: RandomSource>(key_id: IgtkKeyId, random: &mut R) -> Result<Self, RandomRefused> {
+    pub fn draw<R: RandomSource>(key_id: I, random: &mut R) -> Result<Self, RandomRefused> {
         let mut octets = Zeroizing::new([0; RSN_IGTK_LEN]);
         random.fill(octets.as_mut_slice())?;
         Ok(Self::new(key_id, BipPacketNumber::ZERO, &octets))
     }
 
-    pub const fn key_id(&self) -> IgtkKeyId {
+    pub const fn key_id(&self) -> I {
         self.key_id
     }
 
@@ -152,10 +165,12 @@ impl RsnIgtk {
 }
 
 /// The group keys one key-data body delivers: the GTK, and the IGTK when
-/// the association protects its management frames. With them what a Message 3 says of its network.
+/// the association protects its management frames, with the BIGTK where its access point
+/// protects its beacons too. With them what a Message 3 says of its network.
 pub struct RsnGroupKeys {
     pub gtk: RsnGtk,
     pub igtk: Option<RsnIgtk>,
+    pub bigtk: Option<RsnBigtk>,
     /// Nothing in a Group Message 1, which does not say it.
     pub transition: PersonalTransition,
 }
@@ -232,8 +247,8 @@ enum KeyDataContext<'a> {
 /// negotiated `group_management` cipher, the IGTK KDE is required; without
 /// one, refused. What else it carries is passed over: a station ignores the
 /// elements and KDEs it does not understand (IEEE Std 802.11-2024, 12.7.2).
-/// One such KDE comes in every Message 3 of an access point with beacon
-/// protection, the BIGTK's (12.7.6.4).
+/// An access point with beacon protection sends the BIGTK's (12.7.6.4). An association that does not
+/// protect its management frames has no beacon protection (11.52), and passes it over.
 ///
 /// # Errors
 ///
@@ -283,6 +298,7 @@ fn parse_key_data(
     let mut saw_rsnxe = false;
     let mut gtk = None;
     let mut igtk = None;
+    let mut bigtk = None;
     let mut transition = PersonalTransition::Unsaid;
 
     for element in KeyDataElements::new(bytes) {
@@ -373,6 +389,21 @@ fn parse_key_data(
                             key,
                         ));
                     }
+                    KdeDataType::BIGTK if group_management.is_some() => {
+                        let IgtkKde {
+                            key_id,
+                            packet_number,
+                            key,
+                        } = IgtkKde::parse(body).ok_or(RsnFrameError::UnsupportedKeyData)?;
+                        if bigtk.is_some() {
+                            return Err(RsnFrameError::DuplicateBigtk);
+                        }
+                        bigtk = Some(RsnBigtk::new(
+                            BigtkKeyId::from_field(key_id).ok_or(RsnFrameError::InvalidKeyId)?,
+                            BipPacketNumber::from_bytes(packet_number),
+                            key,
+                        ));
+                    }
                     _ => {}
                 }
             }
@@ -399,6 +430,7 @@ fn parse_key_data(
     Ok(RsnGroupKeys {
         gtk,
         igtk,
+        bigtk,
         transition,
     })
 }

@@ -11,7 +11,7 @@ use crate::frame::FrameControlFields;
 use crate::management::AidField;
 use oer_protocols_ieee802_wire::Eui48;
 
-const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
+use crate::beacon::BEACON_FRAME_CONTROL;
 pub(crate) const FIXED_BEACON_LENGTH: usize = 36;
 
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
@@ -124,6 +124,8 @@ impl StaBeaconOperation {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaBeaconFrame<'a> {
     pub observation: StaBeaconObservation,
+    /// Its first SSID element's octets.
+    pub ssid: Option<&'a [u8]>,
     pub erp: Result<ErpElements<'a>, ErpElementsError>,
 }
 
@@ -194,6 +196,7 @@ pub fn parse_sta_beacon(
     let mut tim = None;
     let mut operation = StaBeaconOperation::default();
     let mut primary = None;
+    let mut ssid = None;
     let mut edca = None;
     let mut remaining = elements;
     while !remaining.is_empty() {
@@ -216,6 +219,9 @@ pub fn parse_sta_beacon(
             && let Some(parameters) = crate::extensions::wmm::parse_wmm_parameter_element(element)
         {
             edca = Some(parameters);
+        }
+        if id == ElementId::SSID {
+            ssid = ssid.or(Some(body));
         }
         if id == ElementId::TIM {
             let &[dtim_count, dtim_period, bitmap_control, ref bitmap @ ..] = body else {
@@ -296,6 +302,7 @@ pub fn parse_sta_beacon(
             edca,
             channel_switch,
         },
+        ssid,
         erp: ErpElements::parse(elements),
     })
 }

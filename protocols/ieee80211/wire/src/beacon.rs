@@ -73,7 +73,8 @@ pub const AP_BEACON_CAPACITY: usize = AP_PROBE_RESPONSE_CAPACITY + 2 + TIM_BODY_
 
 /// Beacon, management subtype 8, every flag clear (IEEE Std 802.11-2024,
 /// 9.2.4.1.3, Table 9-1).
-const BEACON_FRAME_CONTROL: FrameControlFields = FrameControlFields::from_bytes([0x80, 0x00]);
+pub(crate) const BEACON_FRAME_CONTROL: FrameControlFields =
+    FrameControlFields::from_bytes([0x80, 0x00]);
 /// Probe Response, management subtype 5, every flag clear (the same table).
 const PROBE_RESPONSE_FRAME_CONTROL: FrameControlFields =
     FrameControlFields::from_bytes([0x50, 0x00]);

@@ -3,7 +3,7 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::network::runtime::Watch;
-use oer::station::{self, Link, LinkSecurity, StaDisconnectReason, StationFailure};
+use oer::station::{self, BeaconRefusals, Link, LinkSecurity, StaDisconnectReason, StationFailure};
 use oer::time::{Clock, Instant};
 use oer_hil_services_station::{
     Akm, LinkStands, Linked, Management, Observer, Protection, Read, Stands, Why,
@@ -122,6 +122,18 @@ pub fn why(failure: StationFailure) -> Why {
                 reason: reason_code.value(),
             },
             StaDisconnectReason::Lost => Why::Lost,
+            StaDisconnectReason::BeaconsRefused(BeaconRefusals {
+                unprotected,
+                unknown_key,
+                replayed,
+                forged,
+            }) => Why::BeaconsRefused {
+                unprotected,
+                unknown_key,
+                replayed,
+                forged,
+            },
+            StaDisconnectReason::BeaconContradicts(_) => Why::BeaconContradicts,
             StaDisconnectReason::Requested => Why::Requested,
             _ => Why::Other,
         },

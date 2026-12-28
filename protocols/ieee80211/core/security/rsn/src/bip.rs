@@ -11,11 +11,11 @@
 //!
 //! Received frames reach [`BipReceiver::verify`]; nothing here panics on them.
 
-use crate::frames::{Igtk, RSN_IPN_LEN, RsnIgtk};
+use crate::frames::{Igtk, RSN_IPN_LEN, RsnIntegrityKey};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_core_security_cipher::bip::{BipError, BipFrame};
 use oer_protocols_ieee80211_core_upper_mac::packet_number::{PacketNumber48, PacketNumberFrontier};
-use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
+use oer_protocols_ieee80211_wire::bip::BipKeyId;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// A six-octet BIP IPN. This value cannot be used as a CCMP PN.
@@ -44,47 +44,52 @@ impl PacketNumber48 for BipPacketNumber {
     }
 }
 
-/// The receive state of one IGTK: its key and the last accepted IPN.
+/// The receive state of one key: its octets and the last accepted IPN.
 #[derive(Zeroize, ZeroizeOnDrop)]
-pub struct BipReceiver {
+pub struct BipReceiver<I: BipKeyId> {
     /// Public: only the key material needs erasure.
     #[zeroize(skip)]
-    key_id: IgtkKeyId,
+    key_id: I,
     key: Igtk,
     /// IPNs are public; only the key material needs erasure.
     #[zeroize(skip)]
     replay: PacketNumberFrontier<BipPacketNumber>,
 }
 
-impl BipReceiver {
-    /// Start with an IGTK and the IPN its KDE delivered.
-    pub fn new(igtk: &RsnIgtk) -> Self {
+impl<I: BipKeyId> BipReceiver<I> {
+    /// Start with a key and the packet number that its KDE delivered.
+    pub fn new(key: &RsnIntegrityKey<I>) -> Self {
         Self {
-            key_id: igtk.key_id(),
-            key: igtk.key().second_owner(),
-            replay: PacketNumberFrontier::new(igtk.packet_number()),
+            key_id: key.key_id(),
+            key: key.key().second_owner(),
+            replay: PacketNumberFrontier::new(key.packet_number()),
         }
     }
 
-    pub const fn key_id(&self) -> IgtkKeyId {
+    pub const fn key_id(&self) -> I {
         self.key_id
     }
 
-    /// Follow a group rekey: a new IGTK replaces this one, while a repeat of
-    /// this IGTK keeps the higher of its replay states, so a retransmitted
+    /// Whether `key` is this one.
+    pub fn is(&self, key: &RsnIntegrityKey<I>) -> bool {
+        key.key_id() == self.key_id && key.key().same_as(&self.key)
+    }
+
+    /// Follow a group rekey: a new key replaces this one, while a repeat of
+    /// this one keeps the higher of its replay states, so a retransmitted
     /// key never reopens packet numbers already accepted.
-    pub fn rekey(&mut self, igtk: &RsnIgtk) {
-        let delivered = igtk.packet_number();
-        if igtk.key_id() == self.key_id && igtk.key().same_as(&self.key) {
+    pub fn rekey(&mut self, key: &RsnIntegrityKey<I>) {
+        let delivered = key.packet_number();
+        if self.is(key) {
             if let Ok(candidate) = self.replay.prepare(delivered) {
                 candidate.commit();
             }
         } else {
-            *self = Self::new(igtk);
+            *self = Self::new(key);
         }
     }
 
-    /// Verify one received group-addressed robust management frame, from its
+    /// Verify one received group-addressed robust management frame, or a beacon, from its
     /// Frame Control field to the end of its body, and advance the replay
     /// state when it verifies. The MIC runs on `engine`.
     pub fn verify<E: Aes128Engine>(

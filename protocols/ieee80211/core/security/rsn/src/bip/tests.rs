@@ -1,5 +1,6 @@
 use super::transmit::{BipTransmitError, BipTransmitter};
 use super::*;
+use crate::frames::RsnIgtk;
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::bip::MANAGEMENT_MIC_ELEMENT_LEN;
 
@@ -23,7 +24,7 @@ fn deauthentication(mic: [u8; 8], ipn: u8) -> Vec<u8> {
 
 const MIC: [u8; 8] = [0xeb, 0x79, 0x2a, 0x77, 0x23, 0x5b, 0xf1, 0x7a];
 
-fn receiver(ipn: u8) -> BipReceiver {
+fn receiver(ipn: u8) -> BipReceiver<oer_protocols_ieee80211_wire::bip::IgtkKeyId> {
     BipReceiver::new(&RsnIgtk::new(
         oer_protocols_ieee80211_wire::bip::IgtkKeyId::Four,
         BipPacketNumber::from_bytes([ipn, 0, 0, 0, 0, 0]),

@@ -24,7 +24,8 @@ fn an_appended_element_has_the_reference_layout_and_parses_back() {
     let mut frame = deauthentication();
     let protection =
         BipProtection::append(&mut frame, IgtkKeyId::Four, ipn(0x0102_0304_0506)).unwrap();
-    let [aad, body, element, zero] = protection.mic_input();
+    let [aad, front, body, element, zero] = protection.mic_input();
+    assert!(front.is_empty(), "the body is covered as it is");
     let mut expected_aad = std::vec![0xc0, 0x00];
     expected_aad.extend_from_slice(&[0xff; 6]);
     expected_aad.extend_from_slice(&[2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 1]);
@@ -41,7 +42,8 @@ fn an_appended_element_has_the_reference_layout_and_parses_back() {
         (4, 0x0102_0304_0506)
     );
     assert_eq!(parsed.mic(), &[0xa5; 8]);
-    let [aad, body, element, zero] = parsed.mic_input();
+    let [aad, front, body, element, zero] = parsed.mic_input();
+    assert!(front.is_empty());
     assert_eq!(aad, expected_aad);
     assert_eq!(
         (body, element, zero),
@@ -139,5 +141,47 @@ fn an_element_of_another_identifier_or_length_is_no_management_mic() {
             BipFrame::parse(&frame).err(),
             Some(BipFormatError::MissingManagementMic)
         );
+    }
+}
+
+/// The MIC of a beacon covers zeroes for its Timestamp, so the access point may write that behind it.
+#[test]
+fn a_beacon_is_covered_without_its_timestamp() {
+    let mut frame = deauthentication().to_vec();
+    (frame[0], frame[1]) = (0x80, 0);
+    let body = frame.len() - MANAGEMENT_MIC_ELEMENT_LEN - 2;
+    frame.splice(body..body, [0xab; 8]);
+    let covered = |frame: &mut [u8]| {
+        let protection = BipProtection::append(frame, BigtkKeyId::Seven, ipn(1)).unwrap();
+        let sent = protection.mic_input().concat();
+        assert_eq!(BipFrame::parse(frame).unwrap().mic_input().concat(), sent);
+        sent
+    };
+    let one = covered(&mut frame);
+    assert_eq!(one[20..30], [0, 0, 0, 0, 0, 0, 0, 0, 7, 0]);
+    frame[body..body + 8].fill(0x11);
+    assert_eq!(covered(&mut frame), one);
+    frame[body + 8] ^= 1;
+    assert_ne!(covered(&mut frame), one);
+    // One that is too short for a Timestamp is no beacon.
+    let mut short = deauthentication();
+    short[0] = 0x80;
+    assert_eq!(
+        BipFrame::parse(&short).err(),
+        Some(BipFormatError::MissingManagementMic)
+    );
+    assert_eq!(
+        BipProtection::append(&mut short, BigtkKeyId::Six, ipn(1)).err(),
+        Some(BipFormatError::Truncated)
+    );
+}
+
+#[test]
+fn a_key_of_beacons_has_the_numbers_6_and_7() {
+    for number in 0..=8 {
+        let field = KeyIdField::from_bytes([0; 2]).with_key_id(number);
+        let id = <BigtkKeyId as BipKeyId>::from_field(field);
+        assert_eq!(id.is_some(), matches!(number, 6 | 7), "{number}");
+        assert!(id.is_none_or(|id| id.field() == field));
     }
 }

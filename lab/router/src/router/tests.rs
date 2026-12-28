@@ -367,6 +367,7 @@ const PLAIN: Station<'static> = Station {
     passphrase: PASSPHRASE,
     security: RouterSecurity::Wpa2(ManagementProtection::Off),
     coexistence: RouterCoexistence::Ignored,
+    beacons: RouterBeacons::Protected,
 };
 
 fn station_wpa2_on(channel: StationChannel) -> Profile {
@@ -387,7 +388,8 @@ fn show_station_wpa2() -> String {
         + "wireless.radio9.ieee80211ax='0'\nwireless.lab_ap.ieee80211r='0'\n\
            wireless.lab_ap.ieee80211w='0'\n\
            wireless.lab_ap.wpa_group_rekey='30'\nwireless.lab_ap.rsn_override='0'\n\
-           wireless.radio9.ht_coex='0'\nwireless.radio9.noscan='1'\n"
+           wireless.radio9.ht_coex='0'\nwireless.radio9.noscan='1'\n\
+           wireless.lab_ap.beacon_prot='1'\nwireless.lab_ap.macaddr='02:00:00:00:00:0d'\n"
 }
 
 fn station_wpa2_router() -> Canned {
@@ -530,6 +532,8 @@ fn station_wpa2_refuses_incorrect_committed_security_width_and_rekey() {
         config.replace("wpa_group_rekey='30'", "wpa_group_rekey='0'"),
         config.replace("rsn_override='0'", "rsn_override='1'"),
         config.replace("ht_coex='0'", "ht_coex='1'"),
+        config.replace("beacon_prot='1'", "beacon_prot='0'"),
+        config.replace("macaddr='02:00:00:00:00:0d'", "macaddr='02:00:00:00:00:0e'"),
         config.replace("noscan='1'", "noscan='0'"),
         config.replace("wireless.lab_ap.wpa_group_rekey='30'\n", ""),
     ] {
@@ -1169,19 +1173,19 @@ fn each_security_has_openwrt_s_words_and_its_own_offers() {
             RouterSecurity::Wpa2(Offered),
             ["encryption=psk2+ccmp", "ieee80211w=1", "rsn_override=0"],
             protected,
-            "ieee80211w=1\n",
+            "ieee80211w=1\nbeacon_prot=1\n",
         ),
         (
             RouterSecurity::Wpa2(Required),
             ["encryption=psk2+ccmp", "ieee80211w=2", "rsn_override=0"],
             protected,
-            "ieee80211w=2\n",
+            "ieee80211w=2\nbeacon_prot=1\n",
         ),
         (
             RouterSecurity::Wpa3,
             ["encryption=sae+ccmp", "ieee80211w=2", "rsn_override=0"],
             sae,
-            "ieee80211w=2\n",
+            "ieee80211w=2\nbeacon_prot=1\n",
         ),
         (
             RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
@@ -1191,7 +1195,7 @@ fn each_security_has_openwrt_s_words_and_its_own_offers() {
                 "rsn_override=0",
             ],
             mixed,
-            "ieee80211w=1\n",
+            "ieee80211w=1\nbeacon_prot=1\n",
         ),
         (
             RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
@@ -1201,7 +1205,7 @@ fn each_security_has_openwrt_s_words_and_its_own_offers() {
                 "rsn_override=1",
             ],
             mixed,
-            "ieee80211w=1\nrsn_override_key_mgmt=SAE\n",
+            "ieee80211w=1\nbeacon_prot=1\nrsn_override_key_mgmt=SAE\n",
         ),
     ] {
         let profile = station_of(security, RouterCoexistence::Ignored);
@@ -1373,4 +1377,54 @@ fn a_network_that_heeds_others_may_be_narrow_and_one_that_ignores_them_may_not()
     assert!(narrow.mismatch(wide, false).is_some());
     let elsewhere = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
     assert!(elsewhere.mismatch(wide, true).is_some());
+}
+
+/// The station network's beacons are as the profile says, written and running, and its address is ours: another's
+/// is left as it is, and refuses the run.
+#[test]
+fn a_station_network_says_whether_it_protects_its_beacons() {
+    let of = |beacons| {
+        let station = Station {
+            security: RouterSecurity::Wpa3,
+            beacons,
+            ..PLAIN
+        };
+        Profile::station("radio9", "lab_ap", INTERFACE, on(6), &station).unwrap()
+    };
+    let says = |line: &str| {
+        running(&format!("ieee80211w=2\n{line}"))
+            .replace("wpa_key_mgmt=WPA-PSK\n", "wpa_key_mgmt=SAE\n")
+    };
+    for (beacons, setting, running, others) in [
+        (
+            RouterBeacons::Protected,
+            "beacon_prot=1'",
+            ["beacon_prot=1\n"; 2],
+            "beacon_prot=0\n",
+        ),
+        (
+            RouterBeacons::Open,
+            "beacon_prot=0'",
+            ["beacon_prot=0\n", ""],
+            "beacon_prot=1\n",
+        ),
+    ] {
+        let script = of(beacons).apply_script().unwrap();
+        assert!(script.contains(setting));
+        assert!(script.contains("wireless.lab_ap.macaddr=02:00:00:00:00:0d'"));
+        for line in running {
+            assert_eq!(runs(&mut answering(Ok(says(line))), &of(beacons)), Ok(()));
+        }
+        assert!(runs(&mut answering(Ok(says(others))), &of(beacons)).is_err());
+    }
+    let mut remote = station_wpa2_router();
+    let another = show_before() + "wireless.lab_ap.macaddr='02:00:00:00:00:0e'\n";
+    remote.answer(SHOW_PREFIX, vec![Ok(another)]);
+    assert!(apply(&mut remote, &station_wpa2_profile()).is_err());
+    assert!(
+        !remote
+            .scripts
+            .iter()
+            .any(|script| script.starts_with("set +x\n"))
+    );
 }

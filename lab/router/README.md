@@ -137,14 +137,14 @@ and the host refuses any line outside the allowlist. In order:
    lines and the options `device`, `mode`, `disabled`, `hidden`, `ssid`,
    `band`, `hwmode`, `channel`, `htmode`, `beacon_int`, `country`, `encryption`,
    `ieee80211ax`, `ieee80211r`, `ieee80211w`, `wpa_group_rekey`, `rsn_override`, `ht_coex`,
-   `noscan`. `<radio>`
+   `noscan`, `beacon_prot`, `macaddr`. `<radio>`
    must be a 2.4 GHz `wifi-device` (`band='2g'`, or `hwmode` `11b`/`11g`),
    `<ap_section>` a `wifi-iface` of it in mode `ap`, and no other enabled
    `wifi-iface` of the radio may carry the stand's SSID (the refusal names
    those sections only).
 
    ```sh
-   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey|rsn_override|ht_coex|noscan)='
+   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey|rsn_override|ht_coex|noscan|beacon_prot|macaddr)='
    ```
 
 3. The regulatory domain of the radio's UCI `country`, set and looked for
@@ -176,7 +176,7 @@ and the host refuses any line outside the allowlist. In order:
    `wifi-iface` of the radio.
 
    ```sh
-   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey|rsn_override|ht_coex|noscan)='
+   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey|rsn_override|ht_coex|noscan|beacon_prot|macaddr)='
    ```
 
 6. The AP interface, up to 16 times 2 s apart (30 s), until it is an AP on
@@ -287,6 +287,9 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
   `Heeded` is `ht_coex=1`, `noscan=0`, without which this `hostapd` reads no report, and the seconds between two
   scans, for which OpenWrt has no setting: they go into `hostapd_options` as `obss_interval=N`.
 - `wpa_group_rekey=30` for the run's GTK-change gate.
+- **Beacons** (`RouterBeacons`): `beacon_prot` 1 or 0, which OpenWrt sets to 1 where nobody says.
+- **Address**: `macaddr` is `STATION_BSSID`, a local one of nobody's device, so that what is kept of the air may be
+  shown. An address of another's there refuses the run.
 
 Before anything is set, `router::admit` refuses a mode that the stand file's `phys` (`legacy`, `ht20`, `ht40`, `he20`,
 `he40`) or the radio does not have, and a radio whose `hostapd_options` hold a line that is not our `obss_interval`: one of

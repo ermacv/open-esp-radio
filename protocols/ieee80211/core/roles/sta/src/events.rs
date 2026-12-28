@@ -5,6 +5,7 @@
 //! The station reports each as a [`StaEvent`] to the sink its caller lends a
 //! call ([`oer_portable_records_contracts_events`]). It keeps no count of them.
 
+use crate::machine::BeaconRefusal;
 use oer_protocols_ieee80211_core_datapath::engine::FrameEnd;
 use oer_protocols_ieee80211_wire::{channel::Channel, power::Dbm};
 
@@ -36,6 +37,8 @@ pub enum StaEvent {
         at: oer_portable_time_values::Instant,
         end: FrameEnd,
     },
+    /// A beacon in the name of the link's access point, which protects them, was dropped.
+    BeaconRefused(BeaconRefusal),
 }
 
 /// Where a connect is.

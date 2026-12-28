@@ -11,8 +11,8 @@ use oer_lab_records::{
     laptop::LaptopOperation,
     readiness::{LAPTOP, ROUTER},
     router::{
-        CAPTURE_OCTETS, CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat,
-        RouterOperation, RouterSecurity,
+        CAPTURE_OCTETS, CaptureWidth, RouterBeacons, RouterChannelWidth, RouterCoexistence,
+        RouterFormat, RouterOperation, RouterSecurity,
     },
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -47,8 +47,12 @@ pub struct Network {
 }
 
 impl Network {
-    /// The router serves a fresh one, 20 MHz of HT, joined by `security`.
-    pub fn served(cx: &mut Cx<'_>, security: RouterSecurity) -> Result<Self, Failure> {
+    /// The router serves a fresh one, 20 MHz of HT, joined by `security`, with such `beacons`.
+    pub fn served(
+        cx: &mut Cx<'_>,
+        security: RouterSecurity,
+        beacons: RouterBeacons,
+    ) -> Result<Self, Failure> {
         let network = Self {
             name: format!("oer-station-{}", random(4)?),
             passphrase: random(16)?,
@@ -64,6 +68,7 @@ impl Network {
                     format: RouterFormat::Ht(RouterChannelWidth::Mhz20),
                     security,
                     coexistence: RouterCoexistence::Ignored,
+                    beacons,
                     forward_host: Some(this_host()?),
                 },
             },

@@ -124,6 +124,15 @@ pub enum Why {
     },
     /// The access point was heard no more.
     Lost,
+    /// The same, and since its last beacon that verified so many came in its name that did not.
+    BeaconsRefused {
+        unprotected: u16,
+        unknown_key: u16,
+        replayed: u16,
+        forged: u16,
+    },
+    /// The first beacon that verified has another channel or another name than the open ones.
+    BeaconContradicts,
     /// The radio did not start, or failed.
     Radio,
     /// The application asked for it.

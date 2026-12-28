@@ -175,6 +175,7 @@ use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 type StaPmksaCache = PmksaCache<Bssid, heapless::Vec<u8, MAX_SSID_LEN>>;
 use crate::request::StationListenInterval;
 use oer_protocols_radio_contracts_installation::PoolPath;
+mod beacons;
 mod block_ack;
 mod commands;
 mod courier;
@@ -183,6 +184,8 @@ mod management;
 mod rights;
 mod waiting_keys;
 use crate::power_save::{NullOutcome, PowerSaveDecision, PowerSaveView};
+use beacons::Believed;
+pub use beacons::{BeaconContradiction, BeaconRefusal, BeaconRefusals};
 use block_ack::SendRoom;
 use commands::Commands;
 pub use commands::{
@@ -480,6 +483,12 @@ pub enum StaDisconnectReason {
     SaQueryTimeout,
     /// Nothing was heard of the access point any more, and it answered no probe ([`StaLinkPolicy`]).
     Lost,
+    /// The access point protects its beacons, and since the last one that verified so many came in its name
+    /// that did not. None other came in the silence of [`StaLinkPolicy`]: either somebody forges them beside
+    /// an access point that is gone, or the station has not the key that they go by.
+    BeaconsRefused(BeaconRefusals),
+    /// The first beacon that verified says otherwise than the open frames by which the station joined.
+    BeaconContradicts(BeaconContradiction),
 }
 
 impl StaDisconnectReason {
@@ -517,7 +526,9 @@ impl StaDisconnectReason {
             | Self::NoAdmittedAccessCategory
             | Self::NoRandom
             | Self::SaQueryTimeout
-            | Self::Lost => false,
+            | Self::Lost
+            | Self::BeaconsRefused(_)
+            | Self::BeaconContradicts(_) => false,
         }
     }
 }
@@ -1673,12 +1684,24 @@ fn block_ack_admission<M: SignalMetadata>(qos: PeerQos, peer: &Peer<M>) -> Block
 /// The protection of the connected station's robust management frames:
 /// protected once the association protects management frames.
 fn management_frame_protection<C: InstanceChannel>(connected: &Connected<C>) -> FrameProtection {
-    protection_of(
-        connected
-            .rsn
-            .as_ref()
-            .and_then(|rsn| rsn.management.as_ref()),
-    )
+    protection_of(management_protection(connected))
+}
+
+/// The protection of a link's management frames.
+fn management_protection<C: InstanceChannel>(
+    connected: &Connected<C>,
+) -> Option<&ManagementProtection> {
+    connected
+        .rsn
+        .as_ref()
+        .and_then(|rsn| rsn.management.as_ref())
+}
+
+/// The beacons of a link that were refused since the last one that verified.
+fn refused_beacons<C: InstanceChannel>(connected: &Connected<C>) -> BeaconRefusals {
+    management_protection(connected).map_or(BeaconRefusals::NONE, |protection| {
+        protection.beacons.refused()
+    })
 }
 
 /// How a link's management frames go: protected when the association has a `management` protection.
@@ -1815,8 +1838,8 @@ impl ConnectedRsn {
         protection: EapolProtection,
         group: Option<GroupWord>,
     ) {
-        if let (Some(management), Some(igtk)) = (&mut self.management, request.igtk()) {
-            management.install_igtk(igtk);
+        if let Some(management) = &mut self.management {
+            management.install(request.igtk(), request.bigtk());
         }
         self.rekey = Rekey::Send(EapolResponse {
             answer: request.response(),
@@ -1952,8 +1975,8 @@ impl ConnectedRsn {
             (NullOutcome::Delivered, RenewalAnswer::Out | RenewalAnswer::Unheard) => None,
         };
         let went = renewal.keys.group;
-        if let (Some(management), Some(igtk)) = (&mut self.management, went.igtk()) {
-            management.install_igtk(igtk);
+        if let Some(management) = &mut self.management {
+            management.install(went.igtk(), went.bigtk());
         }
         Some(Renewed { went, newer })
     }
@@ -4491,6 +4514,24 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         events: &mut impl EventSink<StaEvent>,
     ) -> Result<Change<C>, E::Stop> {
         let frame = management.frame();
+        // Before anything reads it, the scan and the search for overlapping networks among them.
+        let believed = match &mut connected.rsn {
+            Some(ConnectedRsn {
+                management: Some(protection),
+                ..
+            }) => protection
+                .beacons
+                .believes(lent.engines.aes(), management, member.bssid)?,
+            Some(_) | None => Believed::Whole,
+        };
+        match believed {
+            Believed::Whole | Believed::Presence => {}
+            Believed::Not => return Ok(Change::Keep),
+            Believed::Refused(why) => {
+                events.event(StaEvent::BeaconRefused(why));
+                return Ok(Change::Keep);
+            }
+        }
         let mut switch = None;
         let disconnect = match connected
             .rsn
@@ -4586,7 +4627,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if away && !scans {
             return Ok(Change::Keep);
         }
-        if away || home {
+        if (away || home) && believed == Believed::Whole {
             let policy = self.policy();
             let observation = observe_scan(
                 &mut (*self.scan),
@@ -4606,8 +4647,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return Ok(Change::Keep);
         }
         // An Action frame says it in its own right, by the interval of the beacons before it.
-        let protection = management_frame_protection(connected);
-        if let Some(switch) = switch.or_else(|| open_switch(management, member.bssid, protection)) {
+        // An open one is believed as an open beacon is: not where the network's beacons are protected, which
+        // say of a move themselves. No clause asks for that; else a forged one would do what a forged beacon
+        // can do no more.
+        let open = match management_protection(connected) {
+            Some(protection) if protection.beacons.are_protected() => None,
+            protection => open_switch(management, member.bssid, protection_of(protection)),
+        };
+        if let Some(switch) = switch.or(open) {
             self.switches(member, connected, switch, now);
         }
         let beacon = parse_sta_beacon(
@@ -4616,6 +4663,23 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             member.association_id,
             stands.band(),
         );
+        // Behind the news of a move a beacon names the channel that it goes to.
+        if let (Ok(beacon), Moves::Stays | Moves::Arrived) = (&beacon, &connected.moves)
+            && let Some(rsn) = &mut connected.rsn
+            && let Some(protection) = &mut rsn.management
+            && let Some(what) = protection
+                .beacons
+                .contradicts(beacon, stands, &self.profile.ssid)
+        {
+            // The clause asks for a Disassociation; a Deauthentication ends the association with the
+            // authentication (IEEE Std 802.11-2024, 11.3.4.5).
+            return Ok(leave_connected(
+                member,
+                connected,
+                StaDisconnectReason::BeaconContradicts(what),
+                Some(ReasonCode::UNSPECIFIED),
+            ));
+        }
         // One that names another channel was sent there: the network went, and nobody is here to be
         // heard. It is gone after as it had said so.
         if let Ok(StaBeaconFrame { observation, .. }) = &beacon
@@ -4630,7 +4694,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         // A Probe Response of its own says as much of it as a beacon.
         let answers = management.subtype() == ManagementSubtype::ProbeResponse
-            && management.is_of(member.bssid);
+            && management.is_of(member.bssid)
+            // Its answers alone would hold a link whose beacons the station has no key for.
+            && refused_beacons(connected) == BeaconRefusals::NONE;
         if (beacon.is_ok() || answers)
             && let Standing::Stands(watch) = &mut connected.standing
         {
@@ -5086,9 +5152,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let management = handshake.supplicant.group_management().map(|_| {
             let mut management = ManagementProtection::new();
-            if let Some(igtk) = group.igtk() {
-                management.install_igtk(igtk);
-            }
+            management.install(group.igtk(), group.bigtk());
             management
         });
         let response = EapolResponse {
@@ -5266,7 +5330,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     leave_connected(
                         member,
                         connected,
-                        StaDisconnectReason::Lost,
+                        match refused_beacons(connected) {
+                            BeaconRefusals::NONE => StaDisconnectReason::Lost,
+                            refused => StaDisconnectReason::BeaconsRefused(refused),
+                        },
                         Some(ReasonCode::INACTIVITY),
                     ),
                     ActionProgress::Transition,
@@ -5567,8 +5634,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 rsn.rekey = Rekey::Install(newer, EapolProtection::Pairwise);
                 return Ok(());
             }
-            if let (Some(management), Some(igtk)) = (&mut rsn.management, newer.igtk()) {
-                management.install_igtk(igtk);
+            if let Some(management) = &mut rsn.management {
+                management.install(newer.igtk(), newer.bigtk());
             }
         }
         rsn.advance();
