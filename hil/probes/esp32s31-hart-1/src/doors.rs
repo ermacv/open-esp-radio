@@ -311,12 +311,11 @@ impl<const H: u8, D: Lowered> Bell<H, D> {
 impl<const H: u8> Beside<H> {
     #[inline(always)]
     pub fn enter(&mut self) -> Leaves {
-        // The trial of tasks/650: the handler's first and last instructions.
+        // The trial of tasks/650: the handler's first instruction.
         let at = cycle32().count();
         let side = side::<H>();
         side.beside.fetch_add(1, SeqCst);
         side.at.store(at, Relaxed);
-        side.opened.store(cycle32().count(), Relaxed);
         Leaves::Over
     }
 }
@@ -843,29 +842,36 @@ pub fn begin_look() {
     MEETING.turn.store(0, SeqCst);
 }
 
-/// The trial of tasks/650: the cycles from the store that pends a line of this hart to its
-/// handler's first instruction, and from its last to the next of the interrupted code: the
-/// least, the sum and the entries of 1 000.
+/// The trial of tasks/650. First the cycles from the store that pends a line of this hart to its
+/// handler's first instruction; then those of one stretch of code with the interrupt in it less
+/// those of the same stretch with the line closed: the least, the sum and the times of 1 000.
 fn entry_and_exit(lines: &mut Lines<0>, on: &OnHart<0>) -> ([u32; 3], [u32; 3]) {
-    let side = side::<0>();
-    lines.open(on);
-    let mut into = [u32::MAX, 0, 0];
-    let mut out = [u32::MAX, 0, 0];
-    for _ in 0..1_000 {
-        let entries = side.beside.load(SeqCst);
+    #[inline(never)]
+    fn stretch(lines: &Lines<0>, on: &OnHart<0>) -> (u32, u32) {
         let from = cycle32().count();
         lines.pends.pend_line(BESIDE, on);
-        let _ = lines.seen.read_ip(BESIDE);
-        let mut back = cycle32().count();
-        while side.beside.load(SeqCst) == entries && back.wrapping_sub(from) < LOST {
-            back = cycle32().count();
+        for turn in 0..400_u32 {
+            core::hint::black_box(turn);
         }
+        (from, cycle32().count().wrapping_sub(from))
+    }
+    let side = side::<0>();
+    let mut closed = u32::MAX;
+    for _ in 0..100 {
+        closed = closed.min(stretch(lines, on).1);
+    }
+    lines.open(on);
+    let mut into = [u32::MAX, 0, 0];
+    let mut whole = [u32::MAX, 0, 0];
+    for _ in 0..1_000 {
+        let entries = side.beside.load(SeqCst);
+        let (from, took) = stretch(lines, on);
         if side.beside.load(SeqCst) == entries {
             continue;
         }
         for (account, cycles) in [
             (&mut into, side.at.load(Relaxed).wrapping_sub(from)),
-            (&mut out, back.wrapping_sub(side.opened.load(Relaxed))),
+            (&mut whole, took.wrapping_sub(closed)),
         ] {
             let [least, sum, times] = account;
             *least = (*least).min(cycles);
@@ -874,7 +880,7 @@ fn entry_and_exit(lines: &mut Lines<0>, on: &OnHart<0>) -> ([u32; 3], [u32; 3]) 
         }
     }
     lines.close(on);
-    (into, out)
+    (into, whole)
 }
 
 /// Read and write the words of the doors, hart 1 looking at its own meanwhile.
