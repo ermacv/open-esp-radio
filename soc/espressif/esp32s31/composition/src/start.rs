@@ -427,6 +427,37 @@ impl<T: Table> Hart0<T> {
     }
 }
 
+/// What [`Hart0::run`] takes beside the roots, in one value: a start whose futures lie in the frames of several
+/// functions gives it to the last of them.
+pub struct Runner<'w, T: Table, A: Entry<Part: RowAlarm<Esp32s31, 0>>, W> {
+    pub hart: Hart0<T>,
+    pub own: Own<'w, A>,
+    pub watchdog: ArmedRtcWatchdog,
+    pub line: HartLine<WakeLine<FromCpu0>, Right<Cpu0Line>>,
+    pub wake: W,
+    pub irq: FromCpu0Irq,
+}
+
+impl<T, A, W> Runner<'_, T, A, W>
+where
+    T: Table,
+    A: Entry<Part: RowAlarm<Esp32s31, 0>, Byte = LineEnable<0>>,
+    W: Entry<Table = T, Part = Wake0, Byte = LineEnable<0>>,
+{
+    /// [`Hart0::run`].
+    pub fn run<R: Roots>(self, roots: R) -> ! {
+        let Self {
+            hart,
+            own,
+            watchdog,
+            line,
+            wake,
+            irq,
+        } = self;
+        hart.run(own, watchdog, line, wake, irq, roots)
+    }
+}
+
 /// The program's word that it is well ([`Hart0::well`]). No library has one: what a
 /// program has to have done to be well is its own to know.
 #[must_use = "a program that never says it is well counts every start"]

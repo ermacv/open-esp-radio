@@ -72,7 +72,7 @@ use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; Secrets; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -218,6 +218,24 @@ struct World {
     says: Cell<bool>,
     kept: RefCell<Vec<LentData<ModelLent, 1>>>,
     gate: Gate,
+    asked: Asked,
+}
+
+/// A question to the level of its engine.
+#[derive(Default)]
+struct Asked {
+    lies: Cell<bool>,
+    waits: RefCell<Option<Waker>>,
+    answered: Cell<u32>,
+}
+
+impl<E> level::Reads<E> for &Asked {
+    fn read(&mut self, _: &mut E, cx: &mut Context<'_>) {
+        if self.lies.take() {
+            self.answered.set(self.answered.get() + 1);
+        }
+        *self.waits.borrow_mut() = Some(cx.waker().clone());
+    }
 }
 
 /// Whether the radio's level lends the first block of an installation, and what is under the port goes down.
@@ -336,6 +354,7 @@ async fn radio_level<T: Once>(
                             network: &mut behind,
                             events: &mut (),
                             draws: &mut Nobody,
+                            reads: &mut &world.asked,
                         },
                         up,
                         (told, controller),
@@ -462,6 +481,9 @@ enum Does {
     /// The radio's level and what is under the port rest where they are, or go on.
     Holds,
     GoesOn,
+    /// The level is asked of its engine, and has answered this often.
+    Asks,
+    HasAnswered(u32),
 }
 
 /// The software's curve.
@@ -575,6 +597,7 @@ fn with_secrets<T: Once>(
             open: Cell::new(true),
             waits: [const { AtomicWaker::new() }; 2],
         },
+        asked: Asked::default(),
     };
     let (shown, downs) = (RefCell::default(), Cell::new(0));
     {
@@ -634,6 +657,7 @@ fn with_secrets<T: Once>(
                     blocks: block_out,
                     answers,
                     secrets: (secret_answers, ask_token),
+                    making: Box::leak(Box::new(MaybeUninit::uninit())),
                     rounds: RoundsATurn::new(core::num::NonZeroU16::new(16).unwrap()),
                     down: Down,
                 },
@@ -676,6 +700,12 @@ fn with_secrets<T: Once>(
             }
             Does::Holds => world.gate.set(false),
             Does::GoesOn => world.gate.set(true),
+            Does::Asks => {
+                world.asked.lies.set(true);
+                let waits = world.asked.waits.take();
+                waits.expect("a level that sleeps waits for it").wake();
+            }
+            Does::HasAnswered(often) => assert_eq!(world.asked.answered.get(), often),
         };
         let owner = pin!(async {
             curve::serve(&mut Software, &mut (token, ())).await;
@@ -774,6 +804,21 @@ fn a_radio_that_finds_no_network_stops_and_starts_again() {
         }
     });
     assert_eq!((shown.len(), downs), (3, 3));
+}
+
+/// A level that has nothing to do is woken by a question of its engine and answers it, each time once.
+#[test]
+fn a_question_of_the_engine_is_answered_by_a_level_that_rests() {
+    station_of::<Asking>(By::Product, async |asks, clock, does| {
+        let (_, asks) = connects(asks, true).await;
+        for often in 1..3 {
+            clock.wait_until(clock.now().saturating_add(ms(5))).await;
+            does(Does::Asks);
+            clock.wait_until(clock.now().saturating_add(ms(1))).await;
+            does(Does::HasAnswered(often));
+        }
+        stops(asks).await;
+    });
 }
 
 #[test]

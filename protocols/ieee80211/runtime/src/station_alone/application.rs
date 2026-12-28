@@ -498,6 +498,8 @@ pub struct Program<'p, X: Composed, const UNITS: usize> {
     pub answers: Answers<'p, Caps<X>>,
     /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
     pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
+    /// Where the secret that is made lies meanwhile.
+    pub making: &'p mut MaybeUninit<Making<'p>>,
     /// How many rounds of a pre-shared key a turn of the task takes: what its engine takes for them holds off the
     /// others of its level.
     pub rounds: RoundsATurn,
@@ -553,6 +555,7 @@ where
         mut blocks,
         mut answers,
         secrets: (secrets, token_curve),
+        making,
         rounds,
         down,
     } = program;
@@ -562,7 +565,7 @@ where
         let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
         let mut book = Book::new();
         // The secrets are made beside all of it, also where there is no installation.
-        let mut secrets = Making::new(secrets, token_curve, rounds);
+        let secrets = making.write(Making::new(secrets, token_curve, rounds));
         loop {
             let block = secrets
                 .beside(&mut *lent.engines, async {
@@ -576,7 +579,7 @@ where
                 .await;
             rest = {
                 let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
-                let (curve, under, secrets) = (&mut curve, &mut under, &mut secrets);
+                let (curve, under, secrets) = (&mut curve, &mut under, &mut *secrets);
                 let (config, policies) = (&config, policies);
                 let (engines, random, events) =
                     (&mut *lent.engines, &mut *lent.random, &mut *lent.events);

@@ -16,7 +16,7 @@ pub use oer_soc_espressif_esp32s31_composition::{
     start::{Chip, First, Hart0, StartFault, Time, Timer},
 };
 /// The interrupt table and its tokens.
-pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts};
+pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts, Runner};
 /// One of the futures the executor runs, and the place of its tasks' deadlines.
 pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 /// The name of an end that a program or its start comes to, known where it compiles.
@@ -26,7 +26,7 @@ pub use oer_soc_espressif_family_platform_runtime::{Name, name};
 #[cfg(feature = "console")]
 pub mod console {
     pub use oer_soc_espressif_esp32s31_composition::console::{Console, ConsoleClock, Device, On};
-    pub use oer_soc_espressif_esp32s31_interrupt_table::console::device;
+    pub use oer_soc_espressif_esp32s31_interrupt_table::console::{ConsoleDevice, device};
 }
 
 /// The host link over that console ([`crate::host_link`] has what a program says and serves).
@@ -77,6 +77,7 @@ pub use oer_soc_espressif_esp32s31_interrupt_table::Cycles;
 #[cfg(feature = "station")]
 pub mod station {
     pub use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
+    pub use oer_soc_espressif_esp32s31_composition::crypto::sha_engine;
     /// The engines that the controller's task is lent.
     pub use oer_soc_espressif_esp32s31_composition::crypto::{Engines, ShaStop, engines};
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
@@ -86,6 +87,13 @@ pub mod station {
     pub use oer_soc_espressif_esp32s31_interrupt_table::station::{
         Curve, Devices, OfProgram, Rows, Station, Table, start,
     };
+    /// The radio's session and its controller, each for its task.
+    pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
+    pub type Controller = oer_soc_espressif_esp32s31_ieee80211::Controller<Table>;
+    /// How its question tells the radio's level.
+    pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
+    /// The end that asks what the engine refused of what it received.
+    pub type RefusedAsks = oer_soc_espressif_esp32s31_ieee80211::RefusedAsks<Table>;
     /// The port that the network behind the station has.
     pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::NetPort<Table>;
 }

@@ -18,6 +18,9 @@ pub(crate) fn on_usb(part: &mut ConsoleInterrupt) -> Leaves {
     BINDING.interrupt(part)
 }
 
+/// The console's device, over this table's entry.
+pub type ConsoleDevice = Device<ConsoleToken>;
+
 /// The console over the block that the early writer has until now, its interrupt bound on
 /// hart 0: [`Device::on`] switches it on. `early` ends here, so no line is written by it any
 /// more, and `oer::println!` needs another console.

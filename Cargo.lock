@@ -1188,6 +1188,7 @@ dependencies = [
 name = "oer"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-crypto-contracts-engine",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -1198,6 +1199,7 @@ dependencies = [
  "oer-protocols-ieee80211-contracts-lower-mac",
  "oer-protocols-ieee80211-core-arbiter",
  "oer-protocols-ieee80211-core-controller",
+ "oer-protocols-ieee80211-core-datapath",
  "oer-protocols-ieee80211-core-roles-sta",
  "oer-protocols-ieee80211-core-security-rsn",
  "oer-protocols-ieee80211-core-upper-mac",
@@ -1960,6 +1962,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-station"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-services-station",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-protocols-hil-agent",
+ "oer-protocols-host-link-wire",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-case-c-sender"
 version = "0.1.0"
 dependencies = [
@@ -2417,6 +2436,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-station"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-hil-host-air",
+ "oer-hil-host-harness",
+ "oer-hil-services-station",
+ "oer-lab-records",
+ "oer-protocols-host-link-wire",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-wire",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-hil-scenarios-timer-facts"
 version = "0.1.0"
 dependencies = [
@@ -2555,6 +2589,17 @@ dependencies = [
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
  "postcard",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-station"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
  "postcard-schema",
  "serde",
 ]

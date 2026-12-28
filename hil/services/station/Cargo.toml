@@ -1,0 +1,19 @@
+[package]
+name = "oer-hil-services-station"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL station service: the network a Wi-Fi station joins, its connects and ends, where it stands, and what its radio refused of what it received"
+
+[dependencies]
+oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+heapless = { version = "0.9.3", features = ["serde"] }
+postcard-schema = { version = "0.2.5", default-features = false, features = ["derive", "heapless-v0_9"] }
+serde = { version = "1.0.219", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true

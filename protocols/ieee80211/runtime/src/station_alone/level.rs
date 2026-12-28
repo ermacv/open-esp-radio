@@ -219,12 +219,24 @@ const fn either(one: Signal, other: Signal) -> Signal {
     }
 }
 
+/// Who asks the level of its engine `E`: what that counted, which stays the engine's.
+pub trait Reads<E> {
+    /// Behind a pass: a question that lies there is answered, and else `cx` is woken by one.
+    fn read(&mut self, engine: &mut E, cx: &mut Context<'_>);
+}
+
+/// Nobody.
+impl<E> Reads<E> for () {
+    fn read(&mut self, _: &mut E, _: &mut Context<'_>) {}
+}
+
 /// What a level lends each of its passes: the port, and those about the engine but for the controller.
-pub struct Around<'t, P, N, V, D> {
+pub struct Around<'t, P, N, V, D, A> {
     pub port: &'t mut P,
     pub network: &'t mut N,
     pub events: &'t mut V,
     pub draws: &'t mut D,
+    pub reads: &'t mut A,
 }
 
 /// Serve an installation until it is released: a pass, and the wait for the next one ([`data::wait`]).
@@ -242,6 +254,7 @@ pub async fn serve<
     N,
     V,
     D,
+    A,
     const PEERS: usize,
     const LENT: usize,
     const MSDU: usize,
@@ -258,7 +271,7 @@ pub async fn serve<
         <P as PortBase<'id>>::Caps,
     >,
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    around: Around<'_, P, N, V, D>,
+    around: Around<'_, P, N, V, D, A>,
     up: &mut Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>,
     (told, controller): (&impl QueueNotify, &impl QueueNotify),
     timer: &impl Timer,
@@ -275,12 +288,14 @@ where
     N: Network<P::Room, P::Lent, PEERS, MSDU> + NetworkWake,
     V: EventSink<DataEvent>,
     D: BackoffSource,
+    A: Reads<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>>,
 {
     let Around {
         port,
         network,
         events,
         draws,
+        reads,
     } = around;
     let mut between = Between::FIRST;
     loop {
@@ -298,7 +313,9 @@ where
                 draws,
                 now,
             };
-            Poll::Ready(pass(level, station, engine, between, came, &mut turn, cx))
+            let passed = pass(level, station, engine, between, came, &mut turn, cx);
+            reads.read(engine, cx);
+            Poll::Ready(passed)
         })
         .await;
         if either(passed.controller, up.gave()).is_raised() {

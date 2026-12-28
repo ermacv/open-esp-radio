@@ -2,6 +2,8 @@
 //! to, the application's numbers, what is asked of it and where it stands. The chip's module of the same name
 //! starts it.
 
+/// The engines that a station is lent: AES's and the hash's.
+pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 /// A set of formats.
 pub use oer_portable_values_bounded::Set;
 /// Channels of an application, of a country's domain.
@@ -16,12 +18,14 @@ pub use oer_protocols_ieee80211_core_controller::{
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
     station::{Connected, Link, StationFailure, StationPolicy, StationRefusal},
 };
+/// What the engine refused of what it received, by its reasons.
+pub use oer_protocols_ieee80211_core_datapath::engine::RxRefusals;
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{StaPhyRequest, StaPhyRequestError},
     join::{association::StaAssociationPolicy, sae::StaSaePolicy},
     link_monitor::StaLinkPolicy,
-    machine::{ScanChannel, ScanChannels, ScanEnds, StaProfile, StaSecurity},
+    machine::{ScanChannel, ScanChannels, ScanEnds, StaDisconnectReason, StaProfile, StaSecurity},
     policy::StaPolicy,
     request::StationListenInterval,
 };
@@ -47,8 +51,9 @@ pub use oer_protocols_ieee80211_runtime::station_alone::application::{
 };
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,
+    frame::FrameProtection,
     power::Decibels,
-    security::LinkSecurity,
+    security::{LinkSecurity, rsn::Akm},
     tsf::{ComebackTime, NonZeroTimeUnits},
 };
 /// The rules of a country.

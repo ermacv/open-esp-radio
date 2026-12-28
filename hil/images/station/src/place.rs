@@ -1,0 +1,184 @@
+//! The network's storage, and its making: all of it lies in one static.
+
+use core::mem::MaybeUninit;
+
+use bytemuck::Zeroable;
+use oer::network::Eui48;
+use oer::network::core::{
+    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Connections,
+    Group, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, Secret, TcpTerms,
+};
+use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
+use oer::network::runtime::{
+    Birth, Born, Datagrams, Listen, MemoryPolicy, Opening, Plan, SeatStorage, Seats, Server,
+    Service, Share, Socket, SocketLanes, StopLane, Waiting, born,
+};
+use oer::network::wire::ip::Dscp;
+use oer_portable_time_values::Duration;
+
+/// What waits longer than this is for nobody.
+const AGE: oer::network::core::Age = match oer::network::core::Age::new(Duration::from_secs(5)) {
+    Some(age) => age,
+    None => panic!("it is some time"),
+};
+/// The echoes' port, over UDP and over TCP (RFC 862).
+pub const ECHO: u16 = 7;
+const BEST_EFFORT: Dscp = match Dscp::new(0) {
+    Some(dscp) => dscp,
+    None => panic!("a code point of six bits"),
+};
+
+/// A block holds a frame's packet.
+pub const SIZE: usize = 1536;
+const DATAGRAMS: usize = 6;
+/// The seat's (4 + 4 + 2), one stranger who waits, and the datagrams'.
+const POOL: usize = 17;
+const NEIGHBORS: usize = 4;
+const CREDITS: usize = 4;
+const RECEIVED: usize = 4;
+const REQUESTS: usize = 8;
+const GIVEN: usize = 4;
+const WINDOW: usize = 4;
+const READ: usize = 2;
+const CONNECTIONS: usize = 2;
+
+const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
+    Some(share) => share,
+    None => panic!("a share has some of each"),
+};
+const ONE_WAITS: Waiting = match Waiting::new(1, 1) {
+    Some(waiting) => waiting,
+    None => panic!("one who waits has a window"),
+};
+
+/// One seat, a server's, and one stranger who waits for it.
+struct Shares;
+
+impl Plan<1> for Shares {
+    const SEATS: [Share; 1] = [SHARE];
+    const WAITING: Waiting = ONE_WAITS;
+    const DATAGRAMS: usize = DATAGRAMS;
+}
+
+/// An acknowledgement waits 40 ms at the most, and a pair rests a minute.
+const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)) {
+    Ok(terms) => terms,
+    Err(_) => panic!("an acknowledgement waits for less than half a second"),
+};
+
+/// The echoes' two ports, which the network has open from its birth.
+impl Birth<1> for Shares {
+    const LISTEN: Listen = Listen {
+        port: ECHO,
+        waiting: 1,
+        options: ConnectionOptions {
+            dscp: BEST_EFFORT,
+            coalesce: Coalesce::Never,
+            user_timeout: Duration::from_secs(60),
+            closed_window: ClosedWindow::Forever,
+            keep_alive: KeepAlive::Never,
+        },
+    };
+    const SOCKET: Datagrams = Datagrams {
+        port: ECHO,
+        dscp: BEST_EFFORT,
+    };
+}
+
+type Table<B> = Connections<'static, 'static, B, SIZE>;
+type Storage<B> =
+    ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, 8, 2, 2, 1>;
+type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+/// The network's service, over port `P`.
+pub type Net<B, P> = Service<
+    'static,
+    'static,
+    B,
+    SIZE,
+    1,
+    CREDITS,
+    RECEIVED,
+    NEIGHBORS,
+    POOL,
+    REQUESTS,
+    RECEIVED,
+    P,
+    (),
+    (),
+    NoServer,
+    &'static mut Table<B>,
+    Seats<'static, 'static, B, SIZE>,
+>;
+/// The echo's sockets.
+pub type Udp<B> = Socket<'static, 'static, B, SIZE, REQUESTS, RECEIVED, CREDITS>;
+pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
+
+/// All that the network has. Places alone, so the boot's zeroes are the whole of
+/// it, and nothing is moved in.
+#[derive(Zeroable)]
+#[zeroable(bound = "")]
+pub struct Places<B: Brand + 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static> {
+    blocks: BlockStorage<'static, SIZE, POOL>,
+    table: MaybeUninit<Storage<B>>,
+    seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
+    lanes: MaybeUninit<Lanes<B>>,
+    stop: MaybeUninit<StopLane>,
+    service: MaybeUninit<Net<B, P>>,
+}
+
+/// What the network's users have of it.
+pub struct Ends<B: 'static> {
+    pub udp: Udp<B>,
+    pub tcp: Tcp<B>,
+}
+
+/// The network, made.
+pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static> {
+    /// For its task, once.
+    pub service: &'static mut Net<B, P>,
+    pub ends: Ends<B>,
+}
+
+/// Make the network of `right` in `places`: its service, for its task, and its
+/// users' ends. Its port is lent to its run. It is `own` there and leases its
+/// address by DHCP; its transaction numbers and its first sequence numbers
+/// begin from `seed`.
+/// Every number of it is compared as this builds, so nothing of it is refused.
+pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>>(
+    right: NetworkClaim<B>,
+    places: &'static mut Places<B, P>,
+    (own, seed): (Eui48, u64),
+) -> Made<B, P> {
+    let table = ConnectionStorage::place(&mut places.table);
+    let secret = Secret::new([seed, !seed]);
+    let Born {
+        brand,
+        pool,
+        tcp,
+        seats,
+    }: Born<'_, '_, _, Shares, SIZE, POOL, 1> =
+        born(right, &mut places.blocks, table, TERMS, secret);
+    let interface = Interface::dhcp(own, Mtu::ETHERNET, AGE, seed);
+    // Nobody stops this network: its image runs it for good.
+    let (_stop, stop) = places.stop.write(StopLane::empty()).split();
+    let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
+    let lanes = SocketLanes::place(&mut places.lanes);
+    let (service, udp) = Service::place_with::<Shares, 1>(
+        &mut places.service,
+        Opening {
+            brand,
+            pool,
+            interface,
+            tcp,
+            memory: MemoryPolicy::KEEP,
+            stop,
+            producer: (),
+            diagnostics: (),
+            seats,
+        },
+        Group::shared(),
+        lanes,
+    );
+    let ends = Ends { udp, tcp: server };
+    Made { service, ends }
+}

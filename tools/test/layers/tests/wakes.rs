@@ -75,6 +75,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("hil/images/network/src/channel.rs", 2),
+        // The console and the controller ask each other, both on the application's level.
+        ("hil/images/station/src/commands.rs", 1),
         ("hil/probes/esp32s31-hart-1/src/harts.rs", 3),
         // Hart 0's task asks hart 1: neither interrupts the other.
         ("soc/espressif/esp32s31/composition/src/secondary.rs", 2),
@@ -90,8 +92,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         // The controller and the network wait on the application's level; the radio's, above it, tells.
         ("soc/espressif/esp32s31/ieee80211/src/level.rs", 2),
-        ("soc/espressif/esp32s31/ieee80211/src/memory.rs", 6),
-        ("soc/espressif/esp32s31/ieee80211/src/station.rs", 5),
+        ("soc/espressif/esp32s31/ieee80211/src/memory.rs", 9),
+        ("soc/espressif/esp32s31/ieee80211/src/station.rs", 6),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
             12,

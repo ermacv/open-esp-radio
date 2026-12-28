@@ -5,7 +5,9 @@ use std::time::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 
-use crate::{Count, End, Listened, Rate, Refusal, Row, Station, Touch, judge, radiotap};
+use crate::{
+    Count, End, Listened, Rate, Refusal, Row, Station, Touch, Ways, joining, judge, radiotap,
+};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -400,4 +402,54 @@ fn an_he_rate_reads_where_the_header_knows_it() {
     // Its MCS is not said to be known.
     octets[8] = 0;
     assert_eq!(radiotap::read(&octets).unwrap().rate, None);
+}
+
+/// A frame of the first two octets `control` between two stations, `behind` its header.
+fn between(control: [u8; 2], from: [u8; 6], to: [u8; 6], behind: &[u8]) -> Vec<u8> {
+    let mut frame = Vec::from(control);
+    frame.extend([0, 0]);
+    for address in [to, from, to] {
+        frame.extend(address);
+    }
+    frame.extend([0, 0]);
+    frame.extend(behind);
+    frame.extend([0; 4]);
+    frame
+}
+
+/// Of a station's joining its Authentications count by their algorithm and its EAPOL while it is open, each
+/// way. What is sealed, another station's or damaged counts nowhere.
+#[test]
+fn a_joining_is_told_by_its_frames_in_the_open() {
+    const AUTHENTICATION: [u8; 2] = [0xb0, 0];
+    const EAPOL: [u8; 10] = [0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 2, 3];
+    let (ours, access_point) = (SENDER, RECEIVER);
+    let quality_of_service = [&[6, 0][..], &EAPOL].concat();
+    let mut file = File::new();
+    for frame in [
+        between(AUTHENTICATION, ours, access_point, &[3, 0, 1, 0, 0, 0]),
+        between(AUTHENTICATION, access_point, ours, &[3, 0, 1, 0, 0, 0]),
+        between(AUTHENTICATION, ours, access_point, &[0, 0, 1, 0, 0, 0]),
+        between([0x08, 2], access_point, ours, &EAPOL),
+        between([0x88, 1], ours, access_point, &quality_of_service),
+        // Sealed, a stranger's, and data that is no EAPOL.
+        between([0x08, 0x42], access_point, ours, &EAPOL),
+        between([0x08, 2], access_point, STRANGER, &EAPOL),
+        between(
+            [0x08, 2],
+            access_point,
+            ours,
+            &[0xaa, 0xaa, 3, 0, 0, 0, 8, 0],
+        ),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let heard = joining(&file.octets, Eui48::new(ours)).unwrap();
+    let ways = |from_station, to_station| Ways {
+        from_station,
+        to_station,
+    };
+    assert_eq!(heard.sae, ways(1, 1));
+    assert_eq!(heard.open, ways(1, 0));
+    assert_eq!(heard.eapol, ways(1, 1));
 }

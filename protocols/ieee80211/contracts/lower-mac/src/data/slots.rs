@@ -284,14 +284,25 @@ impl<'id, I, L> GroupPlace<'id, I, L> {
 }
 
 impl<'id, I: InterfaceRole, L> GroupPlace<'id, I, L> {
-    /// Remove the installed key when `stays` says so of what is kept of it, as [`Self::write`] of
-    /// no key: an empty place is left as it is.
+    /// Remove the installed key unless `stays` says otherwise of what is kept of it, which ends with it. An
+    /// empty place is left as it is.
     pub fn remove<P: LinkCommands<'id>>(
         &mut self,
         port: &mut P,
         stays: impl FnOnce(&mut L) -> KeyStays,
     ) -> Option<KeyWritten> {
-        self.write(port, || None::<NewGroup<'_, fn() -> L>>, stays)
+        let GroupState::Installed(installed, live) = &mut self.state else {
+            return None;
+        };
+        if stays(live) == KeyStays::Stays {
+            return None;
+        }
+        // RIGHTS: the key is lent to the port's write and the empty
+        // slot, its successor, written over it.
+        let at = installed.at;
+        port.remove_group(Sealed::new(), installed);
+        self.state = GroupState::Empty(group_slot(at));
+        Some(KeyWritten::Removed)
     }
 
     /// Write what the place's state asks for, as [`KeyPlace::write`]: in an empty place the key
@@ -313,17 +324,7 @@ impl<'id, I: InterfaceRole, L> GroupPlace<'id, I, L> {
                 self.state = GroupState::Installed(installed_group(at), live());
                 Some(KeyWritten::Installed)
             }
-            GroupState::Installed(installed, live) => {
-                if stays(live) == KeyStays::Stays {
-                    return None;
-                }
-                // RIGHTS: the key is lent to the port's write and the empty
-                // slot, its successor, written over it.
-                let at = installed.at;
-                port.remove_group(Sealed::new(), installed);
-                self.state = GroupState::Empty(group_slot(at));
-                Some(KeyWritten::Removed)
-            }
+            GroupState::Installed(..) => self.remove(port, stays),
         }
     }
 }

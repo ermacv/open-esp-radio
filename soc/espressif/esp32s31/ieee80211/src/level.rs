@@ -1,6 +1,8 @@
 //! The task of the radio's level: one installation of the port behind the other, for the program's life.
 
+use core::convert::Infallible;
 use core::mem::MaybeUninit;
+use core::task::Context;
 
 use oer_ip_espressif_wifi_mac_block::transmit::{TxInstallation, TxTable};
 use oer_portable_memory_dma::arena::Arena;
@@ -17,7 +19,7 @@ use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
-use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Up};
+use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Reads, Up};
 use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_radio_contracts_installation::branded;
 use oer_protocols_radio_regulatory::Mbm;
@@ -33,8 +35,8 @@ use oer_soc_espressif_family_radio_ieee80211_policy::block_ack::RX_REORDER_GAP_T
 
 use crate::memory::{
     Air, BUFFERS, Buffers, Caps, Engine, Fragments, Layout, Meta, OfRadio, OfStation, OfUnits,
-    OwnFrame, PEERS, PLACE, Parts, PortOn, RECEIVE_AGREEMENTS, RingAtRest, RxParts, ServerAtRest,
-    StationPort, Table, TxBook, UNITS, Unit,
+    OwnFrame, PEERS, PLACE, Parts, PortOn, RECEIVE_AGREEMENTS, RefusedAnswers, RingAtRest, RxParts,
+    ServerAtRest, StationPort, Table, TxBook, UNITS, Unit,
 };
 use crate::network::{Draws, Net};
 use crate::parts::{self, Identity};
@@ -63,6 +65,19 @@ pub(crate) struct Lanes {
     pub(crate) told: &'static AtomicWaker,
 }
 
+/// The end by which the level says what its engine refused.
+pub(crate) struct Refused<T: Table>(pub(crate) RefusedAnswers<T>);
+
+impl<T: Table> Reads<Engine<'_, '_, '_, '_, T>> for Refused<T> {
+    fn read(&mut self, engine: &mut Engine<'_, '_, '_, '_, T>, cx: &mut Context<'_>) {
+        if self.0.poll_arrived(cx).is_ready()
+            && let Some(reply) = self.0.try_next()
+        {
+            reply.give(engine.interface().map(|flowing| flowing.refusals()));
+        }
+    }
+}
+
 /// What the level's task is started with, `ENGINE` octets for its engine and `PORT` for the port's parts.
 pub struct Start<T: Table, const ENGINE: usize, const PORT: usize> {
     pub(crate) seen: MacSeen,
@@ -79,6 +94,7 @@ pub struct Start<T: Table, const ENGINE: usize, const PORT: usize> {
     pub(crate) fragments: &'static mut Fragments,
     pub(crate) net: Net<T>,
     pub(crate) lanes: Lanes,
+    pub(crate) refused: Refused<T>,
     /// This task is pended by it: of the controller's commands, and of a frame that it read.
     pub(crate) notify: T::Notify,
     pub(crate) identity: Identity,
@@ -95,11 +111,11 @@ pub struct Start<T: Table, const ENGINE: usize, const PORT: usize> {
 /// the session, and the port of the next one is over the parts of a radio that rests: it reaches a register
 /// behind the MAC alone, which its first start asks the session for. So it may be made while the session takes
 /// the PHY down.
-pub async fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
+pub fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
     start: Start<T, ENGINE, PORT>,
     line: T::Line<'_>,
     timer: &impl Timer,
-) -> ! {
+) -> impl Future<Output = Infallible> {
     let Start {
         seen,
         link,
@@ -115,6 +131,7 @@ pub async fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
         fragments,
         mut net,
         lanes,
+        mut refused,
         notify,
         identity,
         cap,
@@ -122,110 +139,117 @@ pub async fn radio_level<T: Table, const ENGINE: usize, const PORT: usize>(
         cycles,
         clock,
     } = start;
-    let (platform, mac) = parts::cold(&identity);
-    let mut parts = Parts::<'_, T>::build(
-        port.lay(),
-        (rx, RestParts { ring, at, line }),
-        (
-            Cold {
-                platform,
-                mac,
-                ready_within: parts::READY_WITHIN,
-            },
-            PhyTargets(parts::TARGETS),
-            parts::power_limits(cap),
-        ),
-        (seen, link),
-        (cycles, clock, ()),
-        first,
-    );
-    let mut installation = MaybeUninit::uninit();
-    let mut installation = TxInstallation::claim(&mut installation, arena, table);
-    let mut draws = Draws::of(identity.seed);
-    let Lanes {
-        mut radio,
-        mut station,
-        mut up,
-        blocks,
-        told,
-    } = lanes;
-    let mut blocks = blocks;
-    loop {
-        let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
-        let (engine, air, fragments) = (&mut *engine, &mut *air, &mut *fragments);
-        let (radio, station, up) = (&mut radio, &mut station, &mut up);
-        let (net, draws, blocks) = (&mut net, &mut draws, &mut blocks);
-        let (identity, notify) = (&identity, &notify);
-        pinned!(
-            installed = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
-                let Install {
-                    key,
-                    stopped,
-                    right,
-                    data,
-                    gate,
-                } = mint.into_pools();
-                let tx = TxSide {
-                    book,
-                    installation,
-                    air: Air::build(air.lay()),
-                };
-                let mut port = StationPort::<'_, '_, '_, T>::over(Rights::new(key), tx, parts);
-                let mut engine = Engine::<'_, '_, '_, '_, T>::place(
-                    engine.lay(),
-                    BUDGET,
-                    RECEIVE,
-                    (
-                        identity.addresses.station,
-                        InterfacePolicy {
-                            bss: BssData::unknown(),
-                            rts: RtsThreshold::Off,
-                            agreements: BankShare::new(RECEIVE_AGREEMENTS),
-                            rates: (),
-                        },
-                    ),
-                    data,
-                    gate,
-                    fragments,
-                );
-                let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
-                let mut keeper = MaybeUninit::uninit();
-                let (machine, live) =
-                    MachineOf::<StationPort<'_, '_, '_, T>>::place(&mut machine, stopped, right);
-                let mut level = radio::Level {
-                    keeper: Keeper::place(&mut keeper, live),
-                    mover: Mover::<PortOn>::place(&mut mover),
-                    machine,
-                    lane: radio,
-                };
-                // Every buffer is home behind the last release, so the first look finds one.
-                let block = loop {
-                    match port.lend_block() {
-                        Ok(block) => break block,
-                        Err(NoBuffer) => timer.wait_until(timer.now()).await,
-                    }
-                };
-                blocks.ready().await.send(block);
-                let nobody = &mut ();
-                pinned!(
-                    served = level::serve(
-                        &mut level,
-                        station,
-                        &mut engine,
-                        Around {
-                            port: &mut port,
-                            network: net,
-                            events: nobody,
-                            draws,
-                        },
-                        up,
-                        (notify, told),
-                        timer,
-                    )
-                );
-                (served.await, ())
-            })
+    // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
+    async move {
+        let (platform, mac) = parts::cold(&identity);
+        let mut parts = Parts::<'_, T>::build(
+            port.lay(),
+            (rx, RestParts { ring, at, line }),
+            (
+                Cold {
+                    platform,
+                    mac,
+                    ready_within: parts::READY_WITHIN,
+                },
+                PhyTargets(parts::TARGETS),
+                parts::power_limits(cap),
+            ),
+            (seen, link),
+            (cycles, clock, ()),
+            first,
         );
-        installed.await;
+        let mut installation = MaybeUninit::uninit();
+        let mut installation = TxInstallation::claim(&mut installation, arena, table);
+        let mut draws = Draws::of(identity.seed);
+        let Lanes {
+            mut radio,
+            mut station,
+            mut up,
+            blocks,
+            told,
+        } = lanes;
+        let mut blocks = blocks;
+        loop {
+            let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
+            let (engine, air, fragments) = (&mut *engine, &mut *air, &mut *fragments);
+            let (radio, station, up) = (&mut radio, &mut station, &mut up);
+            let (net, draws, blocks) = (&mut net, &mut draws, &mut blocks);
+            let (identity, notify, refused) = (&identity, &notify, &mut refused);
+            pinned!(
+                installed = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
+                    let Install {
+                        key,
+                        stopped,
+                        right,
+                        data,
+                        gate,
+                    } = mint.into_pools();
+                    let tx = TxSide {
+                        book,
+                        installation,
+                        air: Air::build(air.lay()),
+                    };
+                    let mut port = StationPort::<'_, '_, '_, T>::over(Rights::new(key), tx, parts);
+                    let mut engine = Engine::<'_, '_, '_, '_, T>::place(
+                        engine.lay(),
+                        BUDGET,
+                        RECEIVE,
+                        (
+                            identity.addresses.station,
+                            InterfacePolicy {
+                                bss: BssData::unknown(),
+                                rts: RtsThreshold::Off,
+                                agreements: BankShare::new(RECEIVE_AGREEMENTS),
+                                rates: (),
+                            },
+                        ),
+                        data,
+                        gate,
+                        fragments,
+                    );
+                    let (mut machine, mut mover) = (MaybeUninit::uninit(), MaybeUninit::uninit());
+                    let mut keeper = MaybeUninit::uninit();
+                    let (machine, live) = MachineOf::<StationPort<'_, '_, '_, T>>::place(
+                        &mut machine,
+                        stopped,
+                        right,
+                    );
+                    let mut level = radio::Level {
+                        keeper: Keeper::place(&mut keeper, live),
+                        mover: Mover::<PortOn>::place(&mut mover),
+                        machine,
+                        lane: radio,
+                    };
+                    // Every buffer is home behind the last release, so the first look finds one.
+                    let block = loop {
+                        match port.lend_block() {
+                            Ok(block) => break block,
+                            Err(NoBuffer) => timer.wait_until(timer.now()).await,
+                        }
+                    };
+                    blocks.ready().await.send(block);
+                    let nobody = &mut ();
+                    pinned!(
+                        served = level::serve(
+                            &mut level,
+                            station,
+                            &mut engine,
+                            Around {
+                                port: &mut port,
+                                network: net,
+                                events: nobody,
+                                draws,
+                                reads: refused,
+                            },
+                            up,
+                            (notify, told),
+                            timer,
+                        )
+                    );
+                    (served.await, ())
+                })
+            );
+            installed.await;
+        }
     }
 }
