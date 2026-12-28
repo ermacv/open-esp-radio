@@ -297,6 +297,9 @@ which is never refused; a session that is cancelled meanwhile ends then, and one
 meanwhile goes on, however the request comes back. The value borrows the room too,
 so another requester is made there when it is gone. A policy is checked where it is made, with the room
 for its exchanges (`FtmPolicy<SAMPLES>`), so a start refuses nothing.
+A peer may give more frames than were asked for: the session is complete when its room is full, and
+what still comes is stale. A frame that was missed comes again with another token and loses no
+exchange, since the times name the frame that they are of.
 
 The exchanges stay in the room, in their order, until the end is read, also those of a session that
 failed or was cancelled. Each has the four times as they were taken, t1 and t4 of the peer's clock and

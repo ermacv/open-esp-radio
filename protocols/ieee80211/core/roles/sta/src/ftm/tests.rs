@@ -385,7 +385,8 @@ fn a_frame_sent_again_gives_no_second_exchange() {
     });
 }
 
-/// The very same frame changes nothing. One of its token that says anything else is no copy of it.
+/// The very same frame changes nothing. A frame is known by what it says and not by its token alone,
+/// which comes round.
 #[test]
 fn the_same_frame_twice_is_a_duplicate() {
     requester(|mut of| {
@@ -394,14 +395,12 @@ fn the_same_frame_twice_is_a_duplicate() {
         assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Duplicate);
         let _ = next(&mut of, 2, 1);
         assert_eq!(next(&mut of, 2, 1), FtmHeard::Duplicate);
-        assert_eq!(next(&mut of, 2, 2), FtmHeard::Ended);
-        let expected = token(3);
-        let actual = token(2);
+        assert_eq!(next(&mut of, 2, 2), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 0, 2), FtmHeard::Ended);
         assert_eq!(
-            violated(&mut of),
-            FtmViolation::TokenOutOfSequence { expected, actual }
+            ended(&mut of),
+            (FtmEnd::Complete(GRANTED), [1, 2, 2].into())
         );
-        assert_eq!(ended(&mut of).1, [1]);
     });
 }
 
@@ -445,19 +444,76 @@ fn a_frame_that_follows_neither_of_the_last_two_is_stale() {
     });
 }
 
+/// We missed frames, which the peer sent again with the next tokens (IEEE Std 802.11-2024,
+/// 11.21.6.4.2.1): of the first frame, of one behind it and of the last. No exchange is lost, since each
+/// frame names the one that its times are of.
 #[test]
-fn a_token_that_is_not_the_next_ends_the_session() {
+fn a_frame_that_was_missed_loses_no_exchange() {
     requester(|mut of| {
         asked(&mut of);
-        let _ = first(&mut of, 1, GRANTED);
-        assert_eq!(next(&mut of, 3, 1), FtmHeard::Ended);
-        let (expected, actual) = (token(2), token(3));
+        assert_eq!(first(&mut of, 1, GRANTED), FtmHeard::Granted);
+        assert_eq!(first(&mut of, 4, GRANTED), FtmHeard::Granted);
+        assert_eq!(next(&mut of, 6, 4), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 9, 4), FtmHeard::Repeated);
+        assert_eq!(next(&mut of, 200, 9), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 0, 200), FtmHeard::Ended);
         assert_eq!(
-            violated(&mut of),
-            FtmViolation::TokenOutOfSequence { expected, actual }
+            ended(&mut of),
+            (FtmEnd::Complete(GRANTED), [4, 9, 200].into())
         );
-        assert_eq!(ended(&mut of).1, []);
     });
+}
+
+/// The peer gives more frames than it was asked for: the session is complete with the last exchange
+/// that has room, and what the peer still sends is stale.
+#[test]
+fn a_session_is_complete_when_its_room_is_full() {
+    let more = FtmAllocation {
+        ftms_per_burst: frames(31),
+        ..GRANTED
+    };
+    requester(|mut of| {
+        asked(&mut of);
+        assert_eq!(first(&mut of, 1, more), FtmHeard::Granted);
+        assert_eq!(next(&mut of, 2, 1), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 3, 2), FtmHeard::Exchange);
+        assert_eq!(next(&mut of, 4, 3), FtmHeard::Ended);
+        assert_eq!(next(&mut of, 5, 4), FtmHeard::Stale);
+        assert_eq!(ended(&mut of), (FtmEnd::Complete(more), [1, 2, 3].into()));
+        assert!(
+            rests(&mut of, 90_000) && of.next_deadline().is_none(),
+            "no time runs out"
+        );
+    });
+    // Without any room the grant is all of it.
+    let mut room = FtmRoom::<0>::EMPTY;
+    let values = FtmPolicyValues {
+        ftms_per_burst: frames(1),
+        ..VALUES
+    };
+    let mut of = FtmRequester::new(&mut room, FtmPolicy::new(values).unwrap());
+    let FtmPlace::Idle(idle) = of.place() else {
+        panic!("no session runs");
+    };
+    idle.start(peer(PEER), at(0));
+    let FtmService::Transmit(sent) = of.service(at(0)) else {
+        panic!("the request is due");
+    };
+    let _ = of.complete(sent, Acknowledged, at(0));
+    let mut body = [0; 31];
+    let element = FtmResponse::Granted(more).encode_element();
+    body[..20].copy_from_slice(&encode_measurement(Some(token(1)), None));
+    body[20..].copy_from_slice(&element);
+    let frame = FtmMeasurement::decode_body(&body).unwrap();
+    let heard = of.on_measurement(peer(PEER), &frame, local(1), at(20));
+    assert_eq!(heard, FtmHeard::Ended);
+    let FtmPlace::Ended(done) = of.place() else {
+        panic!("it is complete");
+    };
+    assert_eq!(
+        (done.end(), done.exchanges()),
+        (FtmEnd::Complete(more), &[][..])
+    );
 }
 
 /// The answer comes again only as it was, in a frame that has a token and follows none, and before an
@@ -512,9 +568,10 @@ fn a_refusal_ends_the_session() {
     }
 }
 
-/// What the peer grants lies within what was asked for. Without a preference any of it does.
+/// What the peer grants is as the request bounds it: more frames and a longer burst are the peer's to
+/// give. What was asked without a preference is bounded by nothing.
 #[test]
-fn a_grant_lies_within_the_request() {
+fn a_grant_is_as_the_request_bounds_it() {
     use FtmFormatAndBandwidth::{HtMixed20Mhz, HtMixed40Mhz, NonHt20Mhz};
     let shorter = FtmAllocation {
         burst_duration: FtmBurstDuration::Millis4,
@@ -539,8 +596,8 @@ fn a_grant_lies_within_the_request() {
         (with(|of| of.min_delta = Some(delta(1))), false, true),
         (with(|of| of.min_delta = None), false, true),
         (
-            with(|of| of.burst_duration = FtmBurstDuration::Millis16),
-            false,
+            with(|of| of.burst_duration = FtmBurstDuration::Millis128),
+            true,
             true,
         ),
         (with(|of| of.format_and_bandwidth = NonHt20Mhz), false, true),
@@ -554,7 +611,7 @@ fn a_grant_lies_within_the_request() {
             false,
             false,
         ),
-        (with(|of| of.ftms_per_burst = frames(5)), false, false),
+        (with(|of| of.ftms_per_burst = frames(5)), true, true),
         (with(|of| of.asap = FtmAsap::AtPartialTsf), false, false),
         (
             with(|of| of.asap_capable = FtmAsapCapability::Incapable),
