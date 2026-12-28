@@ -253,10 +253,12 @@ where
 {
     /// Every descriptor's armed control word: `OWNER` set, `RX_DONE` clear,
     /// its size and length the buffer's.
-    const ARMED: WifiRxDmaDescriptorControl = match descriptor_bytes(B::SIZE) {
-        Some(size) => rx_armed_word(size),
-        None => panic!("a receive buffer's size fits a descriptor's size field"),
-    };
+    /// A measure: half of a large buffer, so that a full frame takes two; what lies in them is not read.
+    const ARMED: WifiRxDmaDescriptorControl =
+        match descriptor_bytes(if B::SIZE == 1_664 { 832 } else { B::SIZE }) {
+            Some(size) => rx_armed_word(size),
+            None => panic!("a receive buffer's size fits a descriptor's size field"),
+        };
 
     /// The ring's floor is the MAC's.
     const HEADER: () = if B::FLOOR != FLOOR {

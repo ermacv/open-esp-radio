@@ -104,17 +104,9 @@ const _: () = {
     }
 };
 
-#[cfg(not(feature = "halves"))]
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count 92, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
-}
-/// A measure: a full frame takes two of them.
-#[cfg(feature = "halves")]
-oer_portable_memory_dma::arena! {
-    /// The port's buffers, of both sides.
-    pub(crate) PortBuffers: window DmaWindow, count 92, size 896, floor 56,
         placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 oer_soc_espressif_esp32s31_hal::dma_static! {
