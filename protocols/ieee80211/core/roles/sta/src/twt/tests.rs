@@ -305,10 +305,6 @@ fn an_answer_is_that_of_the_setup_that_waits() {
         assert!(stale(of.on_action(answer(2, 1, accept), at(0))));
         asks(&mut of, 2, REQUEST, 0);
         let sent = frame(&mut of, 0);
-        assert!(
-            stale(of.on_action(answer(2, 1, accept), at(0))),
-            "it is still out"
-        );
         let _ = of.complete(sent, Acknowledged, at(0));
         assert!(stale(of.on_action(answer(2, 2, accept), at(0))));
         assert!(stale(of.on_action(answer(3, 1, accept), at(0))));
@@ -331,6 +327,79 @@ fn an_answer_is_that_of_the_setup_that_waits() {
         of.installed(install);
         assert_eq!(of.agreement(flow(2)), Some(agreement));
     });
+}
+
+/// The answer that came to be owed.
+fn owed_answer<'r>(of: &mut IndividualTwtRequester<'r>, now: u64) -> IndividualTwtAnswer<'r> {
+    match of.service(at(now)) {
+        IndividualTwtService::Answer(answer) => answer,
+        other => panic!("an answer was read: {other:?}"),
+    }
+}
+
+/// The answer may be read before its setup comes back. It counts as that does, however it did: an
+/// answered setup went. Nothing is asked again, and the flow is busy until the end.
+#[test]
+fn an_answer_may_come_before_its_setup_is_back() {
+    use IndividualTwtSetupCommand::{Dictate, Reject};
+    for came in [Some(Acknowledged), Some(Unacknowledged), None] {
+        for command in [ACCEPT, Dictate, Reject] {
+            requester(|mut of| {
+                asks(&mut of, 2, REQUEST, 0);
+                let sent = frame(&mut of, 0);
+                for (token, early) in [(2, false), (1, true), (1, false)] {
+                    match of.on_action(answer(2, token, parameters(command)), at(0)) {
+                        IndividualTwtAnswer::Early => assert!(early),
+                        IndividualTwtAnswer::Stale => assert!(!early),
+                        other => panic!("its setup is out: {other:?}"),
+                    }
+                }
+                assert!(is_busy(&mut of, 2) && rests(&mut of, 5_000));
+                match came {
+                    Some(outcome) => assert_eq!(of.complete(sent, outcome, at(9)), None),
+                    None => of.not_sent(sent),
+                }
+                assert!(is_busy(&mut of, 2) && of.next_deadline().is_none());
+                match owed_answer(&mut of, 9) {
+                    IndividualTwtAnswer::Install(install) => {
+                        assert_eq!(command, ACCEPT);
+                        of.installed(install);
+                        assert!(of.agreement(flow(2)).is_some());
+                    }
+                    IndividualTwtAnswer::Alternative { .. } => assert_eq!(command, Dictate),
+                    IndividualTwtAnswer::Rejected { .. } => assert_eq!(command, Reject),
+                    other => panic!("{command:?}: {other:?}"),
+                }
+                assert_eq!(is_idle(&mut of, 2), command != ACCEPT);
+                assert!(rests(&mut of, 5_000), "nothing is asked again");
+            });
+        }
+    }
+}
+
+/// A flow that ends behind an early answer forgets it, before its setup is back and after.
+#[test]
+fn an_early_answer_is_forgotten_with_its_flow() {
+    for ends in ENDS {
+        for back in [false, true] {
+            requester(|mut of| {
+                asks(&mut of, 2, REQUEST, 0);
+                let sent = frame(&mut of, 0);
+                let _ = of.on_action(answer(2, 1, parameters(ACCEPT)), at(0));
+                if back {
+                    assert_eq!(of.complete(sent, Acknowledged, at(0)), None);
+                    ends(&mut of);
+                } else {
+                    ends(&mut of);
+                    let late = of.on_action(answer(2, 1, parameters(ACCEPT)), at(0));
+                    assert!(matches!(late, IndividualTwtAnswer::Stale));
+                    assert!(is_busy(&mut of, 2));
+                    assert_eq!(of.complete(sent, Acknowledged, at(0)), None);
+                }
+                assert!(is_idle(&mut of, 2) && rests(&mut of, 5_000));
+            });
+        }
+    }
 }
 
 /// A Reject, an Alternate and a Dictate leave the flow idle; a Reject needs no schedule.
@@ -434,7 +503,8 @@ fn a_demand_is_met_only_by_its_own_parameters() {
                     IndividualTwtAnswer::Install(_) => assert!(met || command == REQUEST),
                     IndividualTwtAnswer::DemandNotMet { flow_id } => {
                         assert!(!met && command == DEMAND && flow_id == flow(1));
-                        assert!(is_idle(&mut of, 1));
+                        // The access point believes in an agreement, and is told.
+                        assert_eq!(frame(&mut of, 0).body().as_slice(), [22, 7, 1]);
                     }
                     other => panic!("{accepted:?}: {other:?}"),
                 }
