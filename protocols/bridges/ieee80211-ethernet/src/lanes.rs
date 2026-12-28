@@ -34,6 +34,7 @@ use oer_protocols_ieee80211_core_datapath::network::{Answer, Grant};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
 
+use crate::port::Link;
 use crate::{Port, Radio};
 
 /// What the interface of a network is: which way a frame goes there.
@@ -245,6 +246,8 @@ pub struct Lanes<
     empty: WakingSpscQueue<C, COPIES, M, Unheard>,
     /// Tells the radio of the marks.
     marked: N,
+    /// The links as the network's end read them, which alone has them: it is large, and stays here.
+    links: [Option<Link>; PEERS],
 }
 
 /// The places of the two ends, the radio's and the network's, for as long as the lanes are lent.
@@ -331,10 +334,11 @@ impl<
             written: WakingSpscQueue::with_notifies(Unheard, Unheard),
             empty: WakingSpscQueue::with_notifies(home, Unheard),
             marked,
+            links: [None; PEERS],
         }
     }
 
-    /// The two ends, for `interface`. Each is made in its place, where it stays: what crosses to its
+    /// The two ends, for `interface`, without a link: what an earlier pair of them knew is over. Each is made in its place, where it stays: what crosses to its
     /// task is the reference.
     pub fn split<'p>(
         &'p mut self,
@@ -350,6 +354,7 @@ impl<
         let (give_empty, empty) = self.empty.split();
         let (marked, marking) = marks.split();
         let tells = &self.marked;
+        self.links.fill(None);
         (
             Radio::place(
                 radio,
@@ -362,7 +367,7 @@ impl<
                 (receive, units, written, empty),
                 (answer, give_places),
                 (marking, tells),
-                interface,
+                (interface, &mut self.links),
             ),
         )
     }

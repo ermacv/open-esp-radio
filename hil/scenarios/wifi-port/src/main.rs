@@ -602,7 +602,9 @@ fn move_to(cx: &mut Cx<'_>, role: &str, to: u8, stay: Stay) -> Result<(), Failur
 }
 
 /// Every board goes to another channel and comes back, each time with its links, its keys and its
-/// counts; apart, a board hears nobody.
+/// counts. A station that moved is silent until it hears its access point there (IEEE Std 802.11-2024,
+/// 11.8.8.2): on an empty channel nothing of it goes, and what it was given waits for the access point's
+/// first frame.
 fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Sealed(Key::First))?;
     every_way(cx, 0, "at-home")?;
@@ -617,38 +619,113 @@ fn moves(cx: &mut Cx<'_>) -> Result<(), Failure> {
         move_to(cx, role, AWAY, Stay::Home)?;
     }
     take(cx, AP)?;
-    for (_, station) in numbered() {
+    // Nobody else is there: no chain of a station's ends within the bound of a send, for none began.
+    for (station, sent) in given(cx, (FRAMES, "silent"), |_| Ok(()))? {
+        check(
+            sent == Sent::Hung(Settled::default()),
+            format!("{station}: on a channel without its access point: {sent:?}"),
+        )?;
+    }
+    hears_nobody(cx, "silent")?;
+    // Asked again, they wait. The access point comes, and is still told nothing.
+    let first = const { FRAMES + APART };
+    let sent = given(cx, (first, "given"), |cx| {
+        move_to(cx, AP, AWAY, Stay::Home)?;
+        std::thread::sleep(UNHEARD);
+        hears_nobody(cx, "unheard")?;
+        speaks(cx, const { 2 * FRAMES }, "away")
+    })?;
+    let received = take(cx, AP)?;
+    keep(cx, AP, "given/received", &received);
+    for ((station, sent), of) in sent.into_iter().zip(received.from) {
+        let settled = settled(station, sent)?;
+        check(
+            // Each ended once, by its own interrupt, and came once at the most.
+            settled.by_interrupt == APART
+                && settled.otherwise == 0
+                && settled.withdrawn == 0
+                && (settled.acknowledged..=APART).contains(&of.whole)
+                && settled.acknowledged >= const { APART / 2 }
+                && begins(&settled, APART, &of, first)
+                && (of.mismatched, of.behind) == (0, 0),
+            format!("given: {station} sent {settled:?}, {AP} received {of:?}"),
+        )?;
+    }
+    every_way(cx, const { 3 * FRAMES }, "away")?;
+    for role in boards() {
+        move_to(cx, role, HOME, Stay::Home)?;
+    }
+    speaks(cx, const { 4 * FRAMES }, "at-home-again")?;
+    every_way(cx, const { 5 * FRAMES }, "at-home-again")?;
+    all_stop(cx)
+}
+
+/// How long the access point stands on a channel before it says anything there.
+const UNHEARD: Duration = Duration::from_millis(100);
+
+/// [`APART`] frames of each station to its access point, from the number `first` on, with what goes on
+/// `meanwhile`: what each station answered.
+fn given(
+    cx: &mut Cx<'_>,
+    (first, name): (u16, &str),
+    meanwhile: impl FnOnce(&mut Cx<'_>) -> Result<(), Failure>,
+) -> Result<Vec<(&'static str, Sent)>, Failure> {
+    let mut posted = Vec::new();
+    for station in STATIONS {
         let send = Send {
             to: 0,
-            first: FRAMES,
+            first,
             frames: APART,
             pace: Pace::AtOnce,
             category: Category::BestEffort,
         };
-        let sent = cx.device(station)?.call(send, STEP)?;
-        keep(cx, station, "apart/sent", &sent);
-        let settled = settled(station, sent)?;
-        check(
-            settled.acknowledged == 0,
-            format!("{station}: heard on another channel: {settled:?}"),
-        )?;
+        posted.push((station, cx.device(station)?.post(send)?));
     }
-    let received = take(cx, AP)?;
-    keep(cx, AP, "apart/received", &received);
-    check(
-        received.from.iter().all(|of| *of == FromPeer::default()),
-        format!("{AP}: heard another channel: {received:?}"),
-    )?;
-    move_to(cx, AP, AWAY, Stay::Home)?;
-    every_way(cx, const { 2 * FRAMES }, "away")?;
-    for role in boards() {
-        move_to(cx, role, HOME, Stay::Home)?;
+    meanwhile(cx)?;
+    let mut answers = Vec::new();
+    for (station, posted) in posted {
+        let sent = cx.device(station)?.wait(posted, STEP)?;
+        keep(cx, station, &format!("{name}/sent"), &sent);
+        answers.push((station, sent));
     }
-    every_way(cx, const { 3 * FRAMES }, "at-home-again")?;
-    all_stop(cx)
+    Ok(answers)
 }
 
-/// The frames of a station whose access point is on another channel.
+/// The access point heard no frame of a station's.
+fn hears_nobody(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+    let received = take(cx, AP)?;
+    keep(cx, AP, &format!("{name}/received"), &received);
+    check(
+        received.from.iter().all(|of| *of == FromPeer::default()),
+        format!("{name}: {AP} heard a silent station: {received:?}"),
+    )
+}
+
+/// The access point's first frames on a channel, a few to each station: one of them ends its silence.
+fn speaks(cx: &mut Cx<'_>, first: u16, name: &str) -> Result<(), Failure> {
+    for (to, station) in numbered() {
+        let send = Send {
+            to,
+            first,
+            frames: SPEAKS,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+        };
+        let sent = cx.device(AP)?.call(send, STEP)?;
+        keep(cx, AP, &format!("{name}/speaks-to-{station}"), &sent);
+        let settled = settled(AP, sent)?;
+        check(
+            settled.acknowledged > 0,
+            format!("{name}: {station} heard nothing of {AP}: {settled:?}"),
+        )?;
+    }
+    Ok(())
+}
+
+/// The frames of [`speaks`] to a station: more than one, for the air loses some.
+const SPEAKS: u16 = 3;
+
+/// The frames of a station that has not heard its access point on a new channel.
 const APART: u16 = 20;
 
 /// The access point leaves its channel for a moment while it relays: what it was acknowledged goes

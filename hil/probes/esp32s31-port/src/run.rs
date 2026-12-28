@@ -863,14 +863,27 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
-    /// End the link of peer `at` while a chain of the frames that go is on the air. The peer's key leaves
-    /// once that chain has ended.
+    /// End the link of peer `at` while a chain of the frames that go is on the air: the network writes them
+    /// from another level, so there may be none for a moment. The peer's key leaves once that chain has
+    /// ended.
     async fn leave(&mut self, at: u8, behind: u16, timer: &RadioTimer<'_>) -> Reply {
-        // Behind the pass in which a chain settled the next one is out.
+        let list = match role::numbered(at) {
+            Ok(peer) => QueueId::new(peer, PRIORITY).list(),
+            Err(refusal) => return Reply::Refused(refusal),
+        };
         let settled = match self.settling(behind, timer).await {
             Settling::Settled(settled) => settled,
             hung @ (Settling::Hung(_) | Settling::NeedsStop(_)) => return Reply::Settled(hung),
         };
+        let Some(until) = timer.now().checked_add(BOUND) else {
+            return Reply::Settled(Settling::Hung(settled));
+        };
+        while self.port.queue(list).out.get() == 0 {
+            if let Passed::Command = self.pass(timer, timer.wait_until(until)).await {
+                return Reply::Settled(Settling::Hung(self.counted()));
+            }
+        }
+        let settled = self.counted();
         match self.unlink(at, timer.now()) {
             Ok(on_the_air) => Reply::Left {
                 settled,

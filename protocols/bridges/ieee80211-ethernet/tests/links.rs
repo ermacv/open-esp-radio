@@ -1,6 +1,7 @@
 //! The links as the network's port knows them, and what waits for them, through both ends of the
 //! lanes. The engine's part of a link is played by its two calls; its buffers are not here.
 
+use core::mem::MaybeUninit;
 use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -93,6 +94,35 @@ fn ends(interface: Interface) -> (&'static mut Radio, &'static mut Port) {
         (Box::leak(Box::new_uninit()), Box::leak(Box::new_uninit())),
         interface,
     )
+}
+
+/// The next pair of ends begins as the first did: a link that the last one knew is none of its own.
+#[test]
+fn the_next_ends_know_no_link_of_the_last() {
+    let waker = AtomicWaker::new;
+    let mut lanes: Box<Between> = Box::new(Lanes::new(
+        waker(),
+        waker(),
+        waker(),
+        waker(),
+        waker(),
+        waker(),
+    ));
+    for _ in 0..2 {
+        let mut places = (MaybeUninit::uninit(), MaybeUninit::uninit());
+        let (radio, port) = lanes.split(
+            Box::leak(Box::new(Marks::new())),
+            (&mut places.0, &mut places.1),
+            Interface::AccessPoint,
+        );
+        assert_eq!(port.link().state, LinkState::Down);
+        assert_eq!(port.raise(station(5), voice()), Way::Nowhere);
+        radio.linked(peer(0), Eui48::BROADCAST, Duration::ZERO);
+        radio.linked(peer(1), station(5), Duration::ZERO);
+        let _links = port.register(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(port.link().state, LinkState::Up);
+        assert!(matches!(port.raise(station(5), voice()), Way::Raised(_)));
+    }
 }
 
 fn station(last: u8) -> Eui48 {
