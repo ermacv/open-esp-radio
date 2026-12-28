@@ -29,8 +29,9 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckWindow, WindowWithi
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-/// The positions of the widest window a [`RxReorderBuffer`] holds: the most that a full-state
-/// recipient's scoreboard has (IEEE Std 802.11-2024, 10.25.6.3).
+/// The positions of the widest window a [`RxReorderBuffer`] holds. 64 is our choice, and the limit
+/// of a station without HE; between HE stations an agreement may have more, as it is negotiated
+/// (IEEE Std 802.11-2024, 10.25.6.1, 26.4.3).
 pub const MAX_RX_REORDER_WINDOW: usize = 64;
 
 /// One received MPDU of the agreement: its sequence number and the slot of

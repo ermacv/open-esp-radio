@@ -23,9 +23,9 @@ use oer_protocols_ieee80211_wire::{
 
 /// The window a request of no Buffer Size gets (IEEE Std 802.11-2024,
 /// 9.4.1.13, leaves it to the recipient), and the widest this recipient
-/// grants: 64, the most a full-state recipient's scoreboard has (10.25.6.3)
-/// and a Compressed BlockAck's bitmap names (9.3.1.8.2); Linux mac80211
-/// `agg-rx.c` `__ieee80211_start_rx_ba_session`.
+/// grants. 64 is our choice, and the limit of a station without HE; between HE
+/// stations an agreement may have more, as it is negotiated (10.25.6.1, 26.4.3).
+/// Linux mac80211 `agg-rx.c` `__ieee80211_start_rx_ba_session`.
 const DEFAULT_WINDOW: BlockAckWindow = BlockAckWindow::constant::<64>();
 
 /// IEEE 802.11 ADDBA response status, separate from a local parsing error.
