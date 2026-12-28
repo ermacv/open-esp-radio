@@ -235,6 +235,8 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         if self.sender.free_capacity() == 0 {
             Poll::Pending
         } else {
+            // It waits no more: the next cell that is freed tells nobody.
+            self.producer_waits.was_raised();
             Poll::Ready(())
         }
     }
@@ -374,10 +376,22 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
         let value = self.receiver.try_receive().ok()?;
         // Only a producer waiting for a cell hears of it: across harts a
         // notify is an interrupt.
+        self.tell_room();
+        Some(value)
+    }
+
+    /// [`Self::try_receive`] within a burst: a producer that waits for a cell is
+    /// notified once, by the burst's [`Self::tell_room`], and finds as many as the
+    /// burst freed. One that waits stays unheard until then.
+    pub fn try_receive_held(&self) -> Option<T> {
+        self.receiver.try_receive().ok()
+    }
+
+    /// End a burst of takes: notify a producer that waits for a cell.
+    pub fn tell_room(&self) {
         if self.producer_waits.was_raised() {
             self.producer.notify();
         }
-        Some(value)
     }
 
     /// Wait for a value without consuming it. The exclusive borrow lasts for
