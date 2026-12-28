@@ -1039,6 +1039,7 @@ fn function_facts(
         function.address,
         set::of_image(elf)?,
         &observation.edges,
+        observation.jumps_known,
         &observation.loads,
     );
     Ok(FunctionFacts {
