@@ -16,11 +16,7 @@ fn ptk_of(authenticator_nonce: Nonce, supplicant_nonce: Nonce) -> Ptk {
 }
 
 /// Message 1 of `nonce` under `replay`, its Secure bit as `secure`.
-fn message1(
-    replay: u64,
-    nonce: Nonce,
-    secure: crate::frames::SecureBit,
-) -> crate::OwnedEapolFrame<512> {
+fn message1(replay: u64, nonce: Nonce, secure: crate::frames::SecureBit) -> Packet {
     let frame = RsnTxFrame::<512>::message1(
         crate::Akm::Psk,
         Eui48::new(LOCAL),
@@ -34,18 +30,17 @@ fn message1(
     if secure == crate::frames::SecureBit::Set {
         bytes[5] |= 0x02;
     }
-    crate::OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), &bytes).unwrap()
+    Packet::of(&bytes)
 }
 
 /// Message 3 of `nonce` under `replay`, authenticated under `ptk`, with the
 /// tests' group key and the RSN element `rsn`.
-fn message3_with(replay: u64, nonce: Nonce, ptk: &Ptk, rsn: &[u8]) -> crate::OwnedEapolFrame<512> {
-    let rsn = OwnedRsnIe::<64>::try_copy(rsn).unwrap();
+fn message3_with(replay: u64, nonce: Nonce, ptk: &Ptk, rsn: &[u8]) -> Packet {
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
         &[0x5a; 16],
     );
-    let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
+    let plain = RsnPlainKeyData::<64>::build(rsn, &[], &gtk, None).unwrap();
     let wrapped = software_wrap(ptk.kek().as_bytes(), plain.as_bytes()).unwrap();
     let frame = RsnTxFrame::<512>::message3(
         crate::Akm::Psk,
@@ -61,16 +56,20 @@ fn message3_with(replay: u64, nonce: Nonce, ptk: &Ptk, rsn: &[u8]) -> crate::Own
     owned(&frame)
 }
 
-fn message3(replay: u64, nonce: Nonce, ptk: &Ptk) -> crate::OwnedEapolFrame<512> {
+fn message3(replay: u64, nonce: Nonce, ptk: &Ptk) -> Packet {
     message3_with(replay, nonce, ptk, &RSN)
 }
 
 fn begin(
     connected: &mut RsnConnectedSupplicant,
-    frame: &crate::OwnedEapolFrame<512>,
+    frame: &Packet,
     supplicant_nonce: Nonce,
 ) -> Result<RsnTxFrame<512>, RsnConnectedSupplicantError<Infallible>> {
-    connected.on_message1(frame, &test_pmk(), supplicant_nonce)?;
+    connected.on_message1(
+        frame.key_frame(),
+        &test_pmk(),
+        FreshNonce::of(supplicant_nonce).unwrap(),
+    )?;
     Ok(written(&connected.message2().unwrap()))
 }
 
@@ -78,10 +77,10 @@ fn begin(
 /// `None`.
 fn renew(
     connected: &mut RsnConnectedSupplicant,
-    frame: crate::OwnedEapolFrame<512>,
+    frame: Packet,
 ) -> Result<Option<RsnPairwiseRenewal>, RsnConnectedSupplicantError<Infallible>> {
     connected
-        .on_message3(frame, &mut SoftwareAes128)
+        .on_message3(frame.key_frame(), &mut SoftwareAes128)
         .map(|message3| match message3 {
             RsnConnectedMessage3::Renewed(renewal) => Some(renewal),
             RsnConnectedMessage3::Again(_) => None,
@@ -173,12 +172,13 @@ fn a_renewal_begun_leaves_the_old_keys_in_use() {
     let again = resign_eapol_key_variant(&completed, &old, Mic::Resigned, |bytes| {
         bytes[9..17].copy_from_slice(&4_u64.to_be_bytes());
     });
-    let Ok(RsnConnectedMessage3::Again(frame)) = connected.on_message3(again, &mut SoftwareAes128)
+    let Ok(RsnConnectedMessage3::Again(frame)) =
+        connected.on_message3(again.key_frame(), &mut SoftwareAes128)
     else {
         panic!("the completed Message 3 is still the one completed");
     };
     let request = connected
-        .prepare_group_key_install(frame, &mut SoftwareAes128)
+        .prepare_group_key_install(frame.kept().unwrap(), &mut SoftwareAes128)
         .unwrap();
     let message4 = written(&connected.answer(request.response()));
     let key = message4.key_frame().unwrap();
@@ -237,37 +237,25 @@ fn a_renewal_has_one_nonce_until_its_message_3() {
     assert_eq!(next.key_frame().unwrap().nonce(), OTHER);
 }
 
-/// A Message 1 is refused under a counter used before, without a nonce on
-/// either side, and of another peer; none of them begins a renewal.
+/// A Message 1 is refused under a counter used before and without a nonce; neither begins a renewal.
 #[test]
 fn a_message_1_of_a_used_counter_or_without_a_nonce_begins_nothing() {
     let (mut connected, _, _) = completed_connected();
     let zero = Nonce::new([0; 32]);
-    for (replay, anonce, snonce, reason) in [
-        (1, NEW_ANONCE, NEW_SNONCE, RsnStateError::StaleReplayCounter),
-        (2, NEW_ANONCE, NEW_SNONCE, RsnStateError::StaleReplayCounter),
-        (3, zero, NEW_SNONCE, RsnStateError::ZeroNonce),
-        (3, NEW_ANONCE, zero, RsnStateError::ZeroNonce),
+    for (replay, anonce, reason) in [
+        (1, NEW_ANONCE, RsnStateError::StaleReplayCounter),
+        (2, NEW_ANONCE, RsnStateError::StaleReplayCounter),
+        (3, zero, RsnStateError::ZeroNonce),
     ] {
         assert_eq!(
             refused(begin(
                 &mut connected,
                 &message1(replay, anonce, CLEAR),
-                snonce
+                NEW_SNONCE
             )),
             RsnConnectedSupplicantError::Renewal(reason)
         );
     }
-    let stranger = crate::OwnedEapolFrame::try_copy(
-        RsnInterface::Station,
-        Eui48::new([9; 6]),
-        message1(3, NEW_ANONCE, CLEAR).as_bytes(),
-    )
-    .unwrap();
-    assert_eq!(
-        refused(begin(&mut connected, &stranger, NEW_SNONCE)),
-        RsnConnectedSupplicantError::Renewal(RsnStateError::WrongPeer)
-    );
     assert!(matches!(connected.renewal, Renewal::None));
 }
 

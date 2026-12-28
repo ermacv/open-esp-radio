@@ -298,7 +298,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
         let named = message(&bench.frame);
         let mut kde = vec![0xdd, 20, 0x00, 0x0f, 0xac, 4];
         kde.extend_from_slice(&client.pmkid);
-        assert_eq!(named.key_frame().unwrap().key_data(), kde);
+        assert_eq!(EapolKeyFrame::parse(&named).unwrap().key_data(), kde);
         client.learn(&bench.frame);
         bench.ended(Delivered);
         assert_eq!(bench.hear(&client.message2()), "0: m3 #2 behind its key");
@@ -308,7 +308,7 @@ fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
             FrameProtection::Protected
         );
         let frame = message(&bench.frame);
-        let mut wrapped = frame.key_frame().unwrap().key_data().to_vec();
+        let mut wrapped = EapolKeyFrame::parse(&frame).unwrap().key_data().to_vec();
         let plain = oer_portable_crypto_modes::rfc3394::unwrap(
             &mut SoftwareAes128,
             &oer_portable_crypto_contracts_engine::Aes128Key::copy_from(

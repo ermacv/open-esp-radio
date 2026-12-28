@@ -30,7 +30,7 @@ use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
     Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage,
 };
-use oer_protocols_ieee80211_core_security_rsn::{OwnedEapolFrame, Pmk};
+use oer_protocols_ieee80211_core_security_rsn::{EapolKeyFrame, Pmk};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Agreed, AgreementAsk, BlockAckAdmission, Negotiator, OwedDelba, RequestEnd,
 };
@@ -1238,10 +1238,10 @@ impl Place {
     /// # Errors
     ///
     /// The client is as it was.
-    pub fn on_eapol<const N: usize, E: Aes128Engine>(
+    pub fn on_eapol<E: Aes128Engine>(
         &mut self,
         pmk: &Pmk,
-        frame: &OwnedEapolFrame<N>,
+        frame: EapolKeyFrame<'_>,
         aes: &mut E,
         now: Instant,
         policy: &ApPolicyValues,

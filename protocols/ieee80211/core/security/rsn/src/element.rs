@@ -1,7 +1,6 @@
 //! Association RSN element validation and suite selection.
 //!
-//! An authenticator validates a station's Association element with it, and a
-//! supplicant derives the suite of its own element. Peer queues, callbacks and
+//! An authenticator validates a station's Association element with it. Peer queues, callbacks and
 //! chip node pointers are deliberately outside this crate.
 //!
 //! Received bytes reach this module; nothing here panics on them.
@@ -11,15 +10,11 @@ use oer_protocols_ieee80211_wire::security::rsn::{
 };
 use oer_protocols_ieee80211_wire::security::{ManagementProtection, Pmkid};
 
-use crate::{
-    Akm,
-    frames::{OwnedRsnIe, RsnFrameError},
-};
+use crate::Akm;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnElementError {
     Malformed,
-    CapacityExceeded,
     UnsupportedVersion,
     UnsupportedGroupCipher,
     UnsupportedPairwiseCipher,
@@ -27,51 +22,35 @@ pub enum RsnElementError {
     UnsupportedGroupManagementCipher,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ValidatedRsnElement {
-    owned: OwnedRsnIe,
+/// An element that passed [`validate_rsn_element`], over the octets it lies in.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ValidatedRsnElement<'a> {
+    element: RsnElement<'a>,
     akm: Akm,
     capabilities: RsnCapabilities,
-    pmkid_count: usize,
 }
 
-impl ValidatedRsnElement {
+impl<'a> ValidatedRsnElement<'a> {
     /// The first supported suite of the element's AKM list.
     pub const fn akm(&self) -> Akm {
         self.akm
-    }
-
-    pub fn owned(&self) -> &OwnedRsnIe {
-        &self.owned
     }
 
     pub const fn capabilities(&self) -> RsnCapabilities {
         self.capabilities
     }
 
-    /// The number of PMKIDs the element lists: a station resuming a cached
-    /// PMKSA names its PMKID.
-    pub const fn pmkid_count(&self) -> usize {
-        self.pmkid_count
-    }
-
     /// Whether the element's AKM list names `akm`.
-    pub fn lists_akm(&self, akm: Akm) -> Result<bool, RsnSyntaxError> {
-        Ok(self
-            .element()?
+    pub fn lists_akm(&self, akm: Akm) -> bool {
+        self.element
             .akm_suites()
             .iter()
-            .any(|selector| Akm::from_suite_selector(selector) == Some(akm)))
+            .any(|selector| Akm::from_suite_selector(selector) == Some(akm))
     }
 
-    /// The element `validate_rsn_element` parsed.
-    fn element(&self) -> Result<RsnElement<'_>, RsnSyntaxError> {
-        RsnElement::parse(self.owned.as_bytes())
-    }
-
-    /// The PMKIDs the element lists, in order.
-    pub fn pmkids(&self) -> Result<impl Iterator<Item = Pmkid> + '_, RsnSyntaxError> {
-        Ok(self.element()?.pmkids())
+    /// The PMKIDs the element lists, in order: a station resuming a cached PMKSA names its PMKID.
+    pub fn pmkids(&self) -> impl Iterator<Item = Pmkid> + use<'a> {
+        self.element.pmkids()
     }
 
     /// The management frame protection the element advertises: its MFPC
@@ -93,11 +72,7 @@ impl ValidatedRsnElement {
 /// A syntactically incomplete element is [`RsnElementError::Malformed`]
 /// before any suite or capability policy is applied. A listed PMKID is
 /// reported, not judged: whether a PMKSA can be resumed is the caller's.
-pub fn validate_rsn_element(bytes: &[u8]) -> Result<ValidatedRsnElement, RsnElementError> {
-    let owned = OwnedRsnIe::try_copy(bytes).map_err(|error| match error {
-        RsnFrameError::CapacityExceeded => RsnElementError::CapacityExceeded,
-        _ => RsnElementError::Malformed,
-    })?;
+pub fn validate_rsn_element(bytes: &[u8]) -> Result<ValidatedRsnElement<'_>, RsnElementError> {
     let rsn = RsnElement::parse(bytes).map_err(|error| match error {
         RsnSyntaxError::Malformed => RsnElementError::Malformed,
         RsnSyntaxError::UnsupportedVersion => RsnElementError::UnsupportedVersion,
@@ -130,10 +105,9 @@ pub fn validate_rsn_element(bytes: &[u8]) -> Result<ValidatedRsnElement, RsnElem
         Some(_) => return Err(RsnElementError::UnsupportedGroupManagementCipher),
     }
     Ok(ValidatedRsnElement {
-        owned,
+        element: rsn,
         akm,
         capabilities,
-        pmkid_count: rsn.pmkid_count().unwrap_or(0),
     })
 }
 

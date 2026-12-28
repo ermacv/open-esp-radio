@@ -4,7 +4,7 @@ use super::transmit::{
     RsnSigned, RsnUnwritten, SecureBit, message1, message2, message3, message4, sign,
 };
 use super::{OwnedAssociationSecurityIes, RSN_TX_EAPOL_CAPACITY};
-use crate::{Akm, EapolKeyFrame, Ptk, RsnInterface};
+use crate::{Akm, EapolKeyFrame, Ptk};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::Eui48;
@@ -15,23 +15,17 @@ use oer_protocols_ieee80211_wire::eapol::{
 /// One message of `N` octets at most, and whom it is for.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RsnTxFrame<const N: usize = RSN_TX_EAPOL_CAPACITY> {
-    interface: RsnInterface,
     peer: Eui48,
     bytes: [u8; N],
     length: Length<N>,
 }
 
 impl<const N: usize> RsnTxFrame<N> {
-    fn of(
-        interface: RsnInterface,
-        peer: Eui48,
-        fields: &EapolKeyFields<'_>,
-    ) -> Result<Self, EapolEncodeError> {
+    fn of(peer: Eui48, fields: &EapolKeyFields<'_>) -> Result<Self, EapolEncodeError> {
         let mut bytes = [0; N];
         // The message lies within its array.
         let length = Length::clamped(fields.encode(&mut bytes)?.len());
         Ok(Self {
-            interface,
             peer,
             bytes,
             length,
@@ -46,7 +40,7 @@ impl<const N: usize> RsnTxFrame<N> {
         authenticator_nonce: Nonce,
     ) -> Result<Self, EapolEncodeError> {
         let fields = message1(akm, replay_counter, authenticator_nonce, &[]);
-        Self::of(RsnInterface::AccessPoint, peer, &fields)
+        Self::of(peer, &fields)
     }
 
     /// A Message 2 with the association's security IEs.
@@ -60,7 +54,7 @@ impl<const N: usize> RsnTxFrame<N> {
     ) -> Result<Self, EapolEncodeError> {
         let ies = security_ies.as_bytes();
         let fields = message2(akm, replay_counter, supplicant_nonce, secure, ies);
-        Self::of(RsnInterface::Station, peer, &fields)
+        Self::of(peer, &fields)
     }
 
     /// A Message 3 with wrapped key data.
@@ -79,7 +73,7 @@ impl<const N: usize> RsnTxFrame<N> {
             key_rsc,
             encrypted_key_data,
         );
-        Self::of(RsnInterface::AccessPoint, peer, &fields)
+        Self::of(peer, &fields)
     }
 
     /// A Message 4.
@@ -88,7 +82,7 @@ impl<const N: usize> RsnTxFrame<N> {
         peer: Eui48,
         replay_counter: ReplayCounter,
     ) -> Result<Self, EapolEncodeError> {
-        Self::of(RsnInterface::Station, peer, &message4(akm, replay_counter))
+        Self::of(peer, &message4(akm, replay_counter))
     }
 
     /// A Group Message 1 with wrapped key data.
@@ -111,7 +105,7 @@ impl<const N: usize> RsnTxFrame<N> {
             .key_information
             .with_pairwise(false)
             .with_install(false);
-        Self::of(RsnInterface::AccessPoint, peer, &fields)
+        Self::of(peer, &fields)
     }
 
     /// The octets that `message` writes, and whom they are for.
@@ -123,15 +117,10 @@ impl<const N: usize> RsnTxFrame<N> {
         let mut bytes = [0; N];
         let length = Length::clamped(message.write(&mut bytes, engine)?.len());
         Ok(Self {
-            interface: RsnInterface::Station,
             peer,
             bytes,
             length,
         })
-    }
-
-    pub const fn interface(&self) -> RsnInterface {
-        self.interface
     }
 
     pub const fn peer(&self) -> Eui48 {
