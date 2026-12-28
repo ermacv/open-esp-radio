@@ -415,8 +415,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 mac,
                 stops,
                 way,
-            } => match self.parts.rx.poll_ended(&stops, &self.parts.hart, cx) {
-                Poll::Pending => {
+            } => match self.parts.rx.poll_ended(stops, &self.parts.hart, cx) {
+                Err(stops) => {
                     return self.waits(Radio::Falls(Falling::Ending {
                         line,
                         mac,
@@ -424,7 +424,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                         way,
                     }));
                 }
-                Poll::Ready(ended) => self.halts(line, mac, ended, way),
+                Ok(ended) => self.halts(line, mac, ended, way),
             },
             Falling::Resetting {
                 ring,

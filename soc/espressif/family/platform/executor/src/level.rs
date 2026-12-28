@@ -12,14 +12,17 @@
 //!   to the place's slot. The owner's handle ([`LevelLine`]) holds the
 //!   place's owner side, the control and a pend, and stays in its owner's
 //!   place: every transition takes it by `&mut`, and the order is kept by
-//!   two zero-sized proofs, [`Resting`] and [`Ended`].
+//!   three zero-sized proofs, [`Resting`], [`Running`] and [`Ended`].
 //! - **A start** ([`LevelLine::start`]) takes [`Resting`], writes the start
-//!   into the place, enables the line and pends it: the acceptance point.
+//!   into the place, enables the line and pends it: the acceptance point. It gives
+//!   [`Running`].
 //! - **The poll** ([`enter`]) is the place's one entry operation, under the
 //!   vector's witness: the future made in place from the start
 //!   at the first entry, polled with the level waker, and at its end dropped and its
 //!   output sent.
-//! - **The end** ([`LevelLine::ended`]) gives the output with [`Ended`];
+//! - **The end** ([`LevelLine::try_ended`]) takes [`Running`] and gives the output with
+//!   [`Ended`]: at rest, and a second time, nobody waits for one. A wait for it
+//!   ([`LevelLine::arrived`]) takes nothing;
 //!   **the retirement** ([`LevelLine::retire`]) takes it, disables the line,
 //!   clears its pending byte, empties the place and gives [`Resting`].
 //!
@@ -70,7 +73,7 @@ use crate::task::{PollBoundary, Wakes, WakingHart};
 mod next_entry;
 pub use next_entry::NextEntry;
 
-pub use place::{Ended, LevelPlace, Resting};
+pub use place::{Ended, LevelPlace, Resting, Running};
 
 /// A level task's host, declared by [`level_task!`](crate::level_task): its
 /// entry, its binding, its start, future and output, and its place.
@@ -146,8 +149,8 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
     /// Start the task with `start`, taking the proof of its rest: the start
     /// into its place, its line enabled and pended, the acceptance point.
     /// Refuses nothing.
-    pub fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) {
-        self.place.start(resting, start);
+    pub fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) -> Running<H> {
+        let running = self.place.start(resting, start);
         // The entry reads the start on this hart, from the line's enabling on:
         // the volatile store below orders no plain write by itself.
         // ORDERING: SeqCst: the start's writes stay before the enabling store;
@@ -155,15 +158,39 @@ impl<H: LevelHost, K: TaskLineControl<0>> LevelLine<H, K> {
         compiler_fence(Ordering::SeqCst);
         self.control.enable(hart);
         self.pend.pend(hart);
+        running
     }
 
-    /// The end of the task: once its future returned, its output with the
-    /// proof of it.
+    /// Wait until the running task's future returned, without taking its end
+    /// ([`Self::try_ended`]). Let go, it has taken nothing.
+    pub async fn arrived(&mut self, running: &Running<H>) {
+        core::future::poll_fn(|cx| self.place.poll_arrived(running, cx)).await;
+    }
+
+    /// The end of the task: if its future returned, its output with the
+    /// proof of it, for the proof that it runs.
     ///
-    /// It belongs between a start and its retirement: at rest no future runs
-    /// and nothing ends it.
-    pub async fn ended(&mut self) -> (Ended<H>, H::Output) {
-        self.place.ended().await
+    /// # Errors
+    ///
+    /// It runs still: its proof is given back.
+    pub fn try_ended(&mut self, running: Running<H>) -> Result<(Ended<H>, H::Output), Running<H>> {
+        self.place.try_ended(running)
+    }
+
+    /// [`Self::try_ended`]; if the task runs still, `cx` hears of its end.
+    ///
+    /// # Errors
+    ///
+    /// It runs still: its proof is given back.
+    pub fn poll_ended(
+        &mut self,
+        running: Running<H>,
+        cx: &mut Context<'_>,
+    ) -> Result<(Ended<H>, H::Output), Running<H>> {
+        match self.place.poll_arrived(&running, cx) {
+            Poll::Ready(()) => self.place.try_ended(running),
+            Poll::Pending => Err(running),
+        }
     }
 
     /// Pend the task's line from its owner, on its hart.
@@ -194,20 +221,25 @@ impl<H: LevelHost, K: TaskLineControl<0>> oer_soc_espressif_family_contracts_pla
 {
     type Hart = OnHart<0>;
     type Resting = Resting<H>;
+    type Running = Running<H>;
     type Ended = Ended<H>;
     type Start = H::Start;
     type Output = H::Output;
 
-    fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) {
-        LevelLine::start(self, resting, start, hart);
+    fn start(&mut self, resting: Resting<H>, start: H::Start, hart: &OnHart<0>) -> Running<H> {
+        LevelLine::start(self, resting, start, hart)
     }
 
     fn pend(&self, hart: &OnHart<0>) {
         LevelLine::pend(self, hart);
     }
 
-    fn ended(&mut self) -> impl Future<Output = (Ended<H>, H::Output)> {
-        LevelLine::ended(self)
+    fn poll_ended(
+        &mut self,
+        running: Running<H>,
+        cx: &mut Context<'_>,
+    ) -> Result<(Ended<H>, H::Output), Running<H>> {
+        LevelLine::poll_ended(self, running, cx)
     }
 
     fn retire(&mut self, ended: Ended<H>, hart: &OnHart<0>) -> Resting<H> {

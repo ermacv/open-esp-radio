@@ -309,7 +309,7 @@ struct Lingering<H: Dma> {
 }
 
 /// The end of a server that lingers.
-type Lingers<H> = RefCell<Option<Ended<At<H>, SuiteRing<H>>>>;
+type Lingers<H> = Ended<At<H>, SuiteRing<H>>;
 
 impl<H: Dma> ReceiveSide for Lingering<H> {
     type Ring = SuiteRing<H>;
@@ -343,20 +343,20 @@ impl<H: Dma> ReceiveSide for Lingering<H> {
         hart: &(),
     ) -> Ending<Ended<At<H>, SuiteRing<H>>, Lingers<H>> {
         match self.side.stop(served, hart) {
-            Ending::Ended(ended) if self.lingers.get() => Ending::Waits(RefCell::new(Some(ended))),
+            Ending::Ended(ended) if self.lingers.get() => Ending::Waits(ended),
             Ending::Ended(ended) => Ending::Ended(ended),
             Ending::Waits(never) => match never {},
         }
     }
     fn poll_ended(
         &mut self,
-        stops: &Lingers<H>,
+        stops: Lingers<H>,
         (): &(),
         _: &mut Context<'_>,
-    ) -> Poll<Ended<At<H>, SuiteRing<H>>> {
+    ) -> Result<Ended<At<H>, SuiteRing<H>>, Lingers<H>> {
         match self.lingers.get() {
-            true => Poll::Pending,
-            false => stops.take().map_or(Poll::Pending, Poll::Ready),
+            true => Err(stops),
+            false => Ok(stops),
         }
     }
     fn at_reset(&mut self) {

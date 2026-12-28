@@ -179,7 +179,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 The crate names no executor and no hart. It is written over the
 platform's level-task contract: the keeper raises the port and waits for
 its next entry through `LevelRun`, and the port reaches the keeper's line
-through `LevelTaskLine`, whose end is all it waits for here. A task's own level
+through `LevelTaskLine`, whose end is all it waits for here, by the proof of its start. A task's own level
 is made in its future and never crosses a task: the keeper's start carries the
 pend of the port's task, a datum, of which the keeper's future makes its raise
 (`keep`'s `raise`) and which its end gives back. The executor implements them, once,

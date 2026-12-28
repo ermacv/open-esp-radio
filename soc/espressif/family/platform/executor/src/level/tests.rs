@@ -15,7 +15,7 @@ use oer_soc_espressif_family_interrupt_table::TaskPart;
 use static_assertions::assert_not_impl_any;
 
 use super::place::Ended;
-use super::{LevelAlarm, LevelLine, LevelTimer, Resting, bind, drive};
+use super::{LevelAlarm, LevelLine, LevelTimer, Resting, Running, bind, drive};
 use crate::task::{WakingHart, tests::TestBinding};
 
 oer_soc_espressif_family_interrupt_table::__fake_parts!();
@@ -202,15 +202,11 @@ fn give_back(
     *shared = Some((line, resting, std::sync::Arc::clone(&model.log)));
 }
 
-fn end_of(line: &mut TestLine) -> Option<(super::Ended<TestLevel>, u32)> {
-    let mut future = core::pin::pin!(line.ended());
-    match future
-        .as_mut()
-        .poll(&mut Context::from_waker(Waker::noop()))
-    {
-        Poll::Ready(ended) => Some(ended),
-        Poll::Pending => None,
-    }
+fn end_of(
+    line: &mut TestLine,
+    running: Running<TestLevel>,
+) -> Result<(super::Ended<TestLevel>, u32), Running<TestLevel>> {
+    line.poll_ended(running, &mut Context::from_waker(Waker::noop()))
 }
 
 #[test]
@@ -227,12 +223,12 @@ fn a_level_waker_s_word_is_even() {
 fn a_start_enters_once_and_each_wake_in_the_poll_exactly_once_more() {
     let (mut line, resting, mut model, shared) = bound();
     POLLS.store(0, Ordering::Relaxed);
-    line.start(resting, 3, &OnHart::host());
+    let running = line.start(resting, 3, &OnHart::host());
     assert_eq!(model.entries, 0, "no entry before the line's own");
     model.run();
     assert_eq!(model.entries, 4, "the start's entry and one a self-wake");
     assert_eq!(POLLS.load(Ordering::Relaxed), 4);
-    let (ended, output) = end_of(&mut line).expect("the task returned");
+    let (ended, output) = end_of(&mut line, running).ok().expect("the task returned");
     let resting = line.retire(ended, &OnHart::host());
     assert_eq!(output, 4, "the output came with the end");
     give_back(line, resting, &model, shared);
@@ -241,16 +237,20 @@ fn a_start_enters_once_and_each_wake_in_the_poll_exactly_once_more() {
 #[test]
 fn the_end_is_not_given_before_the_future_returns() {
     let (mut line, resting, mut model, shared) = bound();
-    line.start(resting, 2, &OnHart::host());
-    assert!(end_of(&mut line).is_none(), "not polled yet");
+    let running = line.start(resting, 2, &OnHart::host());
+    let Err(running) = end_of(&mut line, running) else {
+        panic!("not polled yet");
+    };
     // One entry only: take the start's, not the self-wake's.
     model.bits.enabled = Bit::Set;
     let writes: Vec<_> = model.log.lock().unwrap()[model.read..].to_vec();
     model.read += writes.len();
     entered();
-    assert!(end_of(&mut line).is_none(), "the future is still pending");
+    let Err(running) = end_of(&mut line, running) else {
+        panic!("the future is still pending");
+    };
     model.run();
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);
 }
@@ -258,9 +258,9 @@ fn the_end_is_not_given_before_the_future_returns() {
 #[test]
 fn a_retirement_disables_then_clears_and_a_second_start_runs_as_the_first() {
     let (mut line, resting, mut model, shared) = bound();
-    line.start(resting, 1, &OnHart::host());
+    let running = line.start(resting, 1, &OnHart::host());
     model.run();
-    let (ended, first) = end_of(&mut line).expect("ended");
+    let (ended, first) = end_of(&mut line, running).ok().expect("ended");
     let before = model.log.lock().unwrap().len();
     let resting = line.retire(ended, &OnHart::host());
     let stores: Vec<_> = model.log.lock().unwrap()[before..]
@@ -270,14 +270,14 @@ fn a_retirement_disables_then_clears_and_a_second_start_runs_as_the_first() {
     assert_eq!(stores, [TaskWrite::Disable, TaskWrite::Clear]);
     model.run();
     let entries = model.entries;
-    line.start(resting, 1, &OnHart::host());
+    let running = line.start(resting, 1, &OnHart::host());
     model.run();
     assert_eq!(
         model.entries - entries,
         2,
         "the second run's entries are the first's"
     );
-    let (ended, second) = end_of(&mut line).expect("ended again");
+    let (ended, second) = end_of(&mut line, running).ok().expect("ended again");
     let resting = line.retire(ended, &OnHart::host());
     assert_eq!((first, second), (2, 2));
     give_back(line, resting, &model, shared);
@@ -287,7 +287,7 @@ fn a_retirement_disables_then_clears_and_a_second_start_runs_as_the_first() {
 fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
     let (mut line, resting, mut model, shared) = bound();
     POLLS.store(0, Ordering::Relaxed);
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
     assert_eq!(POLLS.load(Ordering::Relaxed), 1);
     // Late alarms: the handler pends the line, and one entry leaves the place as it found it.
@@ -297,7 +297,7 @@ fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
         assert_eq!(model.entries, entries, "the line entered");
         assert_eq!(POLLS.load(Ordering::Relaxed), 1, "and polled nothing");
     }
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);
 }
@@ -306,10 +306,10 @@ fn an_entry_after_the_end_finds_the_place_ended_and_does_nothing() {
 fn a_waker_kept_past_the_retirement_polls_nothing_more_than_the_start_s_own() {
     let (mut line, resting, mut model, shared) = bound();
     KEEP_AT.store(0, Ordering::Relaxed);
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
     KEEP_AT.store(u8::MAX, Ordering::Relaxed);
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     let kept = KEPT
         .lock()
@@ -322,7 +322,7 @@ fn a_waker_kept_past_the_retirement_polls_nothing_more_than_the_start_s_own() {
     model.run();
     assert_eq!(model.entries, entries, "a disabled line is not entered");
     POLLS.store(0, Ordering::Relaxed);
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
     assert_eq!(
         model.entries - entries,
@@ -334,7 +334,7 @@ fn a_waker_kept_past_the_retirement_polls_nothing_more_than_the_start_s_own() {
         1,
         "the stale pend's entry runs the start; the start's own finds it ended"
     );
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);
 }
@@ -345,7 +345,7 @@ fn a_waker_kept_past_the_retirement_polls_nothing_more_than_the_start_s_own() {
 fn a_level_is_woken_from_hart_1() {
     let (mut line, resting, mut model, shared) = bound();
     KEEP_AT.store(0, Ordering::Relaxed);
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
     KEEP_AT.store(u8::MAX, Ordering::Relaxed);
     let kept = KEPT
@@ -363,7 +363,7 @@ fn a_level_is_woken_from_hart_1() {
     );
     model.run();
     assert_eq!(model.entries - entries, 1);
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);
 }
@@ -460,9 +460,9 @@ fn a_wait_withdrawn_leaves_no_alarm_at_its_deadline() {
 #[test]
 fn a_pend_while_the_line_is_disabled_enters_nothing_and_gives_one_more_entry_at_the_start() {
     let (mut line, resting, mut model, shared) = bound();
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
     let resting = line.retire(ended, &OnHart::host());
     model.run();
     let entries = model.entries;
@@ -471,7 +471,7 @@ fn a_pend_while_the_line_is_disabled_enters_nothing_and_gives_one_more_entry_at_
     model.run();
     assert_eq!(model.entries, entries, "a disabled line is not entered");
     POLLS.store(0, Ordering::Relaxed);
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
     assert_eq!(
         model.entries - entries,
@@ -483,7 +483,24 @@ fn a_pend_while_the_line_is_disabled_enters_nothing_and_gives_one_more_entry_at_
         1,
         "the future ends at its first poll"
     );
-    let (ended, _output) = end_of(&mut line).expect("ended");
+    let (ended, _output) = end_of(&mut line, running).ok().expect("ended");
+    let resting = line.retire(ended, &OnHart::host());
+    give_back(line, resting, &model, shared);
+}
+
+/// A wait for the end that is let go took nothing, before the end and after it: the next one is told of
+/// the end, which comes whole.
+#[test]
+fn a_wait_for_the_end_let_go_loses_nothing() {
+    let (mut line, resting, mut model, shared) = bound();
+    let running = line.start(resting, 0, &OnHart::host());
+    assert!(poll(core::pin::pin!(line.arrived(&running))).is_pending());
+    model.run();
+    for _ in 0..2 {
+        assert!(poll(core::pin::pin!(line.arrived(&running))).is_ready());
+    }
+    let (ended, output) = line.try_ended(running).ok().expect("ended");
+    assert_eq!(output, 1);
     let resting = line.retire(ended, &OnHart::host());
     give_back(line, resting, &model, shared);
 }
@@ -501,16 +518,13 @@ where
             Output = u32,
         >,
 {
-    line.start(resting, 0, &OnHart::host());
+    let running = line.start(resting, 0, &OnHart::host());
     model.run();
     // The owner's pend after the end: the line enters and polls nothing.
     line.pend(&OnHart::host());
     model.run();
-    let polled = {
-        let mut ended = core::pin::pin!(line.ended());
-        ended.as_mut().poll(&mut Context::from_waker(Waker::noop()))
-    };
-    let Poll::Ready((ended, output)) = polled else {
+    let ended = line.poll_ended(running, &mut Context::from_waker(Waker::noop()));
+    let Ok((ended, output)) = ended else {
         panic!("the task returned at its first poll");
     };
     (line.retire(ended, &OnHart::host()), output)
@@ -582,3 +596,6 @@ assert_not_impl_any!(Resting<()>: Clone, Copy, Default);
 // The place of an ended task is emptied under this proof: a second one would
 // empty it under the next.
 assert_not_impl_any!(Ended<()>: Clone, Copy, Default);
+
+// The end of a task is taken once a start: a second proof would wait for one that never comes.
+assert_not_impl_any!(Running<()>: Clone, Copy, Default);

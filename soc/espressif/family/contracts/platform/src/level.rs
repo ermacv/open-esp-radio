@@ -3,14 +3,17 @@
 //! for its level task's line and raise; a driver names only these.
 
 use core::future::Future;
+use core::task::Context;
 
 /// The line of a level task, as its owner uses it: a start with the proof
-/// of its rest, a pend, its end awaited and its retirement.
+/// of its rest, a pend, its end waited for with the proof that it runs, and its retirement.
 pub trait LevelTaskLine {
     /// The proof that the owner runs where the line's operations may.
     type Hart;
     /// The proof of the task's rest.
     type Resting;
+    /// The proof that the task was started and that its end was not taken.
+    type Running;
     /// The proof of the task's end.
     type Ended;
     /// What the task is started with.
@@ -19,13 +22,28 @@ pub trait LevelTaskLine {
     type Output;
 
     /// Start the task with `start`, taking the proof of its rest: its line
-    /// enabled and pended, the acceptance point. Refuses nothing.
-    fn start(&mut self, resting: Self::Resting, start: Self::Start, hart: &Self::Hart);
+    /// enabled and pended, the acceptance point. Refuses nothing. Who lets the proof that it
+    /// gives go never takes the task's end.
+    fn start(
+        &mut self,
+        resting: Self::Resting,
+        start: Self::Start,
+        hart: &Self::Hart,
+    ) -> Self::Running;
     /// Pend the task's line from its owner.
     fn pend(&self, hart: &Self::Hart);
     /// The task's end: its output with the proof of it, once its future
-    /// returned. It belongs between a start and its retirement.
-    fn ended(&mut self) -> impl Future<Output = (Self::Ended, Self::Output)>;
+    /// returned. It spends the proof that the task runs, so at rest, and a second time, nobody
+    /// waits for an end.
+    ///
+    /// # Errors
+    ///
+    /// It runs still: the proof is given back, and `cx` is woken by the end.
+    fn poll_ended(
+        &mut self,
+        running: Self::Running,
+        cx: &mut Context<'_>,
+    ) -> Result<(Self::Ended, Self::Output), Self::Running>;
     /// Retire the ended task, taking the proof of its end: its line
     /// disabled; the proof of its rest.
     fn retire(&mut self, ended: Self::Ended, hart: &Self::Hart) -> Self::Resting;
