@@ -119,9 +119,13 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 
 /// Where a loan of the port's comes home.
 pub(crate) struct Lent;
-static HOME: HandleSet<PortBuffers> = HandleSet::new();
-/// The spares.
-static SPARES: HandleSet<PortBuffers> = HandleSet::new();
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    // The state of the receive ring's path lies in the SRAM with its code: a walk waits for no
+    // cache that others have filled.
+    static HOME: HandleSet<PortBuffers> = HandleSet::new(), in critical_data "receive_home";
+    /// The spares.
+    static SPARES: HandleSet<PortBuffers> = HandleSet::new(), in critical_data "receive_spares";
+}
 impl Home for Lent {
     type Brand = PortBuffers;
     const SET: &'static HandleSet<PortBuffers> = &HOME;
@@ -185,17 +189,25 @@ impl Ieee80211Capabilities for Caps {
 }
 
 type OfRing = OfPort;
-static RING_PLACE: Place<OfRing, MaybeUninit<Ring>> = Place::new(MaybeUninit::uninit());
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static RING_PLACE: Place<OfRing, MaybeUninit<Ring>> = Place::new(MaybeUninit::uninit()), in critical_data "receive_ring";
+}
 type OfStaging = Next<OfRing>;
-static STAGES: Place<OfStaging, Staging<Lent, LONG_OCTETS, STAGING>> = Place::new(Staging::new());
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static STAGES: Place<OfStaging, Staging<Lent, LONG_OCTETS, STAGING>> = Place::new(Staging::new()), in critical_data "receive_stages";
+}
 type OfDown = Next<OfStaging>;
-static DOWN_QUEUE: Place<
-    OfDown,
-    AffineSpscQueue<Down<'static, Handle<PortBuffers>, LONG_OCTETS>, DOWN>,
-> = Place::new(AffineSpscQueue::new());
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static DOWN_QUEUE: Place<
+        OfDown,
+        AffineSpscQueue<Down<'static, Handle<PortBuffers>, LONG_OCTETS>, DOWN>,
+    > = Place::new(AffineSpscQueue::new()), in critical_data "receive_down";
+}
 type OfLong = Next<OfDown>;
-static LONG_LENT: Place<OfLong, Lending<&'static mut [u8; LONG_OCTETS], LONG>> =
-    Place::new(Lending::new());
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static LONG_LENT: Place<OfLong, Lending<&'static mut [u8; LONG_OCTETS], LONG>> =
+        Place::new(Lending::new()), in critical_data "receive_long";
+}
 type OfPlaces = Next<OfLong>;
 static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
     Place::new([[0; LONG_OCTETS]; LONG]);
@@ -220,8 +232,11 @@ type OfGroupKey = Next<OfBss>;
 type OfBssKey = Next<Next<OfBss>>;
 type OfNet = Next<Next<Next<OfBss>>>;
 type OfPortGround = Next<OfNet>;
-/// Where the port's parts lie: their type names the lines that the program lends.
-static PORT: Place<OfPortGround, Ground<PORT_OCTETS>> = Place::new(zeroed());
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// Where the port's parts lie: their type names the lines that the program lends. The ring's
+    /// server is among them, and what a unit is judged by.
+    static PORT: Place<OfPortGround, Ground<PORT_OCTETS>> = Place::new(zeroed()), in critical_data "receive_port";
+}
 pub(crate) const PORT_OCTETS: usize = size_of::<ProbeParts<'static>>();
 type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
