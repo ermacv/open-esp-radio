@@ -107,7 +107,9 @@ tie-break = "highest-line"
 # output sections of one image's linker script, with the symbols of its
 # bounds and of its load image and what the boot does with it: `copied`
 # from its load image by the image's entry, `zeroed` by it, `refused` (the
-# script takes every input of it and asserts it empty) or `kept`. The
+# script takes every input of it and asserts it empty) or `kept`; `as-placed` is
+# `copied` where its standard section runs elsewhere than it is loaded and `kept`
+# where it runs there. The
 # runtime's entry copies and zeroes its `copied` and `zeroed` spans in this
 # order; the bootstrap's clears its `zeroed` span and starts on the top of
 # its `stack`. Its output sections are the `[[link.outputs]]` that name it.
@@ -482,7 +484,9 @@ reason = "what a text's number stands for, which the host's table is made of"
 # the section follows the latest in its region. A `kept` span's section
 # that no loader loads says `bytes = "reserved"`. `body` names what the
 # render writes in it: the stage-two header, the payload's end, the word of
-# the texts' name, the stacks or the region's end.
+# the texts' name, the stacks or the region's end. An output `beside-copied` a standard
+# section is there only where the entry copies that section, and has its `inputs`
+# in that section's stead.
 #
 # No `KEEP`: an input stays when the image references it. What a reader
 # outside the image reads is held at its source by `#[used]`: the

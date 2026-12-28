@@ -433,7 +433,7 @@ fn link(
     let code = run_linker(arguments);
     laps.lap("the first link");
     if code != 0 {
-        return Ok(code);
+        return failed(code, &spec.sections);
     }
     let mut placement =
         strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
@@ -494,7 +494,7 @@ fn link(
         let code = run_linker(arguments);
         laps.lap("the second link");
         if code != 0 {
-            return Ok(code);
+            return failed(code, &spec.sections);
         }
     }
     strict::verify(
@@ -510,6 +510,29 @@ fn link(
     strict::save(fs, placement, directory, &output, inputs)?;
     laps.lap("the placement's record");
     Ok(0)
+}
+
+/// The link's own failure `code`, which has said its cause. Where the image itself puts sections
+/// into the SRAM, they are named beside it: the region's overflow names the last one alone.
+fn failed(
+    code: i32,
+    sections: &oer_build_chip_profile::image_sections::ImageSections,
+) -> crate::Result<i32> {
+    use oer_build_chip_facts::{RuntimeRegion, StandardSection};
+    let moved: Vec<String> = StandardSection::ALL
+        .into_iter()
+        .filter(|section| sections.of(*section) == Some(RuntimeRegion::Sram))
+        .map(|section| format!("`.{}`", section.name()))
+        .collect();
+    if moved.is_empty() {
+        return Ok(code);
+    }
+    Err(format!(
+        "the link failed; the image puts {} into the SRAM \
+         (`[package.metadata.open-radio.sections]`)",
+        moved.join(", ")
+    )
+    .into())
 }
 
 fn uses_runtime_script(arguments: &[OsString]) -> bool {

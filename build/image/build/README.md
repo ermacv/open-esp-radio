@@ -328,7 +328,8 @@ that it does not name lies where the chip says (`[memory] sections`):
 ```toml
 [package.metadata.open-radio.sections]
 bss = "sram"
-data = { runs = "sram", from = "psram" }
+rodata = "psram"
+text = { runs = "sram", from = "psram" }
 ```
 
 | Word | What it says | Values | Absent |
@@ -336,15 +337,22 @@ data = { runs = "sram", from = "psram" }
 | `runs`, or the value alone | where the section lies as the program runs | `"sram"`, `"psram"` | the chip's |
 | `from` | where its octets lie before the program's entry: the payload that the bootstrap copied | `"psram"` | `"psram"` |
 
-What the start does follows from it and is no word of the image: `.data` in the SRAM is copied by the
-program's entry, and `.bss` is cleared by it wherever it lies. The bootstrap clears the `.bss` that
+What the start does follows from it and is no word of the image: `.text`, `.rodata` and `.data` in the
+SRAM are copied by the program's entry, and one in the PSRAM is read where it is loaded; `.bss` is
+cleared by the entry wherever it lies. The bootstrap clears the `.bss` that
 lies with the payload too; one in the SRAM it does not name, for it runs there itself. `bss` has no
-`from`. `"flash"` is known in both words and refused: no program runs from it yet. `text` and
-`rodata` are read, and the renderer refuses them in the SRAM until the entry copies them.
+`from`. `"flash"` is known in both words and refused: no program runs from it yet.
 
-The sections lie behind the DMA memory in the SRAM, in the order of the link's rows. What the strict
-code reaches needs no copy of its own there, and what does not fit fails the link by the region's
-overflow. The checks hold each section to the place that the image gave it.
+**A `.text` in the SRAM leaves the entry behind**: what runs before the copy ends (the entry with its
+loops, the painting of the stacks, the FPU's switch) lies in `.entry.text`, in the payload, where the
+bootstrap jumps. An image whose `.text` runs where it is loaded has no such section.
+
+The sections lie behind the DMA memory in the SRAM, in the order of the link's rows. What does not fit
+fails the link by the region's overflow, and the image linker names the sections that the image put
+there. The checks hold each section to the place that the image gave it. Strict code and its tables need no copy of
+their own in a section that lies in the SRAM: `runtime-hot-reach.txt` says which of them lie there by
+the image's word alone, with the octets of the code, since an image that takes the word back gets them
+into its strict sections.
 
 ## Boot chain
 
