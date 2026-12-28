@@ -208,7 +208,7 @@ The operations (`target_port::owner`):
 - `track` takes `RfOpen` and gives the next with its outcome: one pass of `phy_param_track_tot`, Wi-Fi's
   only. As the vendor's periodic timer, it runs under the PHY lock alone
   (the guard's domain) and brackets its RF-sensitive regions with the
-  grant-protect request, a guard of the HAL (`coex::PhyGrantProtected`)
+  grant-protect request, a guard of the coexistence's block (`grant_protect::Requested`)
   whose end releases it. The pass's instant is recorded in the state. A frequency-memory entry whose corrected capacitor code leaves 0
   to 511 is not written, and the pass's RFPLL outcome counts it
   (`entries_out_of_range`): that entry keeps the tuning it had;

@@ -1,7 +1,5 @@
 //! Composition of the shared PHY and coexistence parts from the reset root.
 #![forbid(unsafe_code)]
-#[cfg(test)]
-use super::CoexGrantTimerRegisters;
 use crate::radio::phy::RadioPhyRegisters;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 use oer_portable_values_bounded::bits::U32;
@@ -127,11 +125,6 @@ impl<P: RadioPlacement> SharedRadioRegisters<P> {
 
     pub fn radio_phy_mut(&mut self) -> &mut RadioPhyRegisters<P> {
         &mut self.radio_phy
-    }
-
-    #[cfg(test)]
-    pub fn coex_grant_timer_mut(&mut self) -> CoexGrantTimerRegisters<'_, P::Coex> {
-        CoexGrantTimerRegisters::new(self.coexistence.grant_timer())
     }
 }
 

@@ -12,7 +12,7 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 use super::{PhyPlacement, RadioPhyParts, RadioPhyRegisters, RadioPlacement};
 use crate::peripherals::temperature_sensor::{Reader, Sensor, SensorSupply};
 use crate::radio::{
-    domain::{PhyHardware, WithCalibration},
+    domain::{PhyHardware, WithCalibration, WithCoexistence},
     phy::route::PhyRouteState,
 };
 use crate::system::owner::SensedHardware;
@@ -22,6 +22,11 @@ use crate::system::owner::SensedHardware;
 type Journal<'a, A, M> = Hooked<'a, JournalLog<A, M>>;
 
 impl<A: Answers, M: Copy> ClockedBy<clocks::Bus, WithCalibration> for Journal<'_, A, M> {}
+impl<A: Answers, M: Copy>
+    ClockedBy<oer_ip_espressif_coex_block::grant_protect::clocks::Function, WithCoexistence>
+    for Journal<'_, A, M>
+{
+}
 
 /// The placement of every block over one journal.
 pub struct JournalPlacement<'a, A: Answers, M>(core::marker::PhantomData<&'a JournalLog<A, M>>);

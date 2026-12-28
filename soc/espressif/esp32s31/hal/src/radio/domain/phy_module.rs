@@ -186,9 +186,44 @@ impl<'m, 'a, P: RadioPlacement> Clocked<'m, 'a, P> {
         SensedHardware::new(self.hardware(), sensor)
     }
 
-    /// Lend the PHY's registers with the grant-protect request.
+    /// A pass of the PHY's that asks the coexistence's arbiter for the air, as a level: the
+    /// coexistence module's clocks held (`PERIPH_COEX_MODULE`) beside the PHY module's for the life
+    /// of the guard, which lends the PHY's registers with the request. Where Wi-Fi's module holds
+    /// the same clocks, neither the hold nor the release writes.
+    pub fn protecting(&mut self) -> Protecting<'_, 'a, P> {
+        self.module
+            .radio
+            .acquire_module(ModemClockModule::Coexistence);
+        Protecting {
+            clocked: Clocked {
+                module: &mut *self.module,
+            },
+        }
+    }
+}
+
+/// The coexistence module's clocks held for a pass of the PHY's ([`Clocked::protecting`]): it lends
+/// the PHY's registers with its request to the arbiter, and its destructor releases the module.
+#[must_use = "letting the guard go releases the coexistence module's clocks"]
+pub struct Protecting<'m, 'a, P: RadioPlacement = ChipPlacement> {
+    clocked: Clocked<'m, 'a, P>,
+}
+
+impl<P: RadioPlacement> Protecting<'_, '_, P> {
+    /// Lend the PHY's registers with the request to the arbiter.
     pub fn loan(&mut self) -> PhyLoan<'_, P> {
-        self.module.radio.phy_loan(self.module.bus)
+        let module = &mut *self.clocked.module;
+        module.radio.phy_loan(module.bus)
+    }
+}
+
+impl<P: RadioPlacement> Drop for Protecting<'_, '_, P> {
+    /// The coexistence module's release: no wait and no refusal.
+    fn drop(&mut self) {
+        self.clocked
+            .module
+            .radio
+            .release_module(ModemClockModule::Coexistence);
     }
 }
 

@@ -483,8 +483,10 @@ where
         let timer = *timer;
         let outcome = {
             let mut clocked = module.clocked();
-            let mut loan = clocked.loan();
-            let (registers, mut grant) = loan.hardware_and_grant();
+            let mut protecting = clocked.protecting();
+            let mut loan = protecting.loan();
+            let (registers, grant) = loan.hardware_and_grant();
+            let mut grant = super::Arbiter::<P>(grant);
             let mut registers = oer_soc_espressif_esp32s31_hal::system::owner::SensedHardware::new(
                 registers.reborrow(),
                 sensor.reader(),

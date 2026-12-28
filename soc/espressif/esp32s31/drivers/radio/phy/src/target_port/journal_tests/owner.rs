@@ -225,10 +225,11 @@ fn writes(log: &JournalLog<Devices>, from: usize) -> Vec<Write> {
 }
 
 /// What the module alone writes to hold its clocks, to hold and release the
-/// calibration module's inside them, and to release them.
+/// calibration module's inside them, then the coexistence module's, and to release them.
 struct ClockWrites {
     held: Vec<Write>,
     calibrated: Vec<Write>,
+    protected: Vec<Write>,
     released: Vec<Write>,
 }
 
@@ -245,10 +246,13 @@ impl ClockWrites {
             let held = since();
             drop(clocked.calibrating());
             let calibrated = since();
+            drop(clocked.protecting());
+            let protected = since();
             clocked.release();
             Self {
                 held,
                 calibrated,
+                protected,
                 released: since(),
             }
         })
@@ -257,10 +261,15 @@ impl ClockWrites {
     /// The writes `log` holds from `from` on into any word these name.
     fn among(&self, log: &JournalLog<Devices>, from: usize) -> Vec<Write> {
         let named = |write: &Write| {
-            [&self.held, &self.calibrated, &self.released]
-                .into_iter()
-                .flatten()
-                .any(|(region, offset, _)| (*region, *offset) == (write.0, write.1))
+            [
+                &self.held,
+                &self.calibrated,
+                &self.protected,
+                &self.released,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|(region, offset, _)| (*region, *offset) == (write.0, write.1))
         };
         writes(log, from).into_iter().filter(named).collect()
     }
@@ -316,15 +325,22 @@ fn a_temperature_reading_writes_no_clock() {
     });
 }
 
+/// A pass asks the arbiter for the air, whose clock the PHY's module does not hold: with no Wi-Fi
+/// that holds it, the pass switches it on and off again, once, and no other clock.
 #[test]
-fn a_tracking_pass_of_every_branch_writes_no_clock() {
-    writes_no_clock(|phy, sensor| {
-        let mut open = open(phy);
+fn a_tracking_pass_of_every_branch_holds_the_arbiter_s_clock_alone() {
+    let clock = ClockWrites::of_the_module();
+    assert!(!clock.protected.is_empty());
+    ready(|log, place, sensor| {
+        let mut phy = registered(place, sensor);
+        let from = log.accesses().len();
+        let mut open = open(&mut phy);
         let measured = open
             .measure_temperature(sensor.settled(), &mut NoopPhyObserver)
             .expect("the sensor reads");
         let tracked = open.track(sensor.settled(), NoopPhyObserver, measured.decide(EVERY));
         assert!(tracked.is_ok());
+        assert_eq!(clock.among(log, from), clock.protected);
     });
 }
 

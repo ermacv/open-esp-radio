@@ -2,7 +2,6 @@
 //! of one operation. A loan is a borrow: letting it go gives nothing back,
 //! because nothing left the domain.
 use super::{PhyRouteState, RadioDomain, SharedRadioState};
-use crate::radio::coex::PhyGrantProtect;
 use crate::radio::modem::ownership::CoexistenceBlocks as _;
 use crate::radio::phy::registers::{ChipPlacement, RadioPlacement};
 
@@ -101,11 +100,24 @@ impl<'a, P: crate::radio::phy::registers::RadioPlacement> PhyHardware<'a, P> {
     }
 }
 
-/// The PHY's registers with the coexistence grant-protect request, lent
-/// from the domain.
+/// The coexistence module's clocks are held: its guard's loan keeps one for its length.
+pub struct WithCoexistence(());
+
+/// The PHY's registers with its request to the coexistence's arbiter, lent
+/// from the domain by the guard that holds the arbiter's clock
+/// ([`Protecting`](super::Protecting)). A timer of the block takes no write behind a closed clock,
+/// and the PHY's module does not hold it, so no other loan has the request:
+///
+/// ```compile_fail,E0599
+/// use oer_soc_espressif_esp32s31_hal::radio::domain::Clocked;
+/// fn requested(clocked: &mut Clocked<'_, '_>) {
+///     let _loan = clocked.loan();
+/// }
+/// ```
 pub struct PhyLoan<'a, P: RadioPlacement = ChipPlacement> {
     hardware: PhyHardware<'a, P>,
     grant_timer: &'a mut oer_ip_espressif_coex_block::registers::GrantProtect<P::Coex>,
+    clock: WithCoexistence,
 }
 
 impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
@@ -114,14 +126,14 @@ impl<'a, P: RadioPlacement> PhyLoan<'a, P> {
         &mut self.hardware
     }
 
-    /// The registers beside the grant-protect request.
-    pub fn hardware_and_grant(&mut self) -> (&mut PhyHardware<'a, P>, PhyGrantProtect<'_, P>) {
-        (
-            &mut self.hardware,
-            PhyGrantProtect::new(crate::radio::modem::CoexGrantTimerRegisters::new(
-                self.grant_timer,
-            )),
-        )
+    /// The registers beside the timer of the request.
+    pub fn hardware_and_grant(
+        &mut self,
+    ) -> (
+        &mut PhyHardware<'a, P>,
+        oer_ip_espressif_coex_block::grant_protect::Clocked<'_, P::Coex>,
+    ) {
+        (&mut self.hardware, self.grant_timer.clocked(&self.clock))
     }
 }
 
@@ -141,8 +153,8 @@ impl<P: RadioPlacement> RadioDomain<P> {
         }
     }
 
-    /// The PHY's registers with the grant-protect request: lent by the
-    /// PHY's module while its clocks are held.
+    /// The PHY's registers with its request to the arbiter: lent by the
+    /// guard that holds the coexistence module's clocks beside the PHY's.
     pub(super) fn phy_loan<'a>(
         &'a mut self,
         bus: &'a mut oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block::AnalogBus<P::I2c, P::I2cRam>,
@@ -156,6 +168,7 @@ impl<P: RadioPlacement> RadioDomain<P> {
                 clocks: WithoutCalibration(()),
             },
             grant_timer: registers.coexistence.grant_timer(),
+            clock: WithCoexistence(()),
         }
     }
 }
