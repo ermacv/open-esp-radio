@@ -112,75 +112,13 @@ pub enum RsnStaEnd<S> {
     KeyUnwrap(KeyUnwrapError<S>),
     /// The unwrapped key data did not parse.
     KeyData(RsnFrameError),
-    /// `complete` was given an install another handshake requested: this
-    /// one requested none.
-    Unrequested,
 }
 
-/// The keys of an authenticated Message 3 to install: the pairwise key,
-/// then the group keys. Both keys are owned copies, zeroized on drop: the
-/// port's commands take them by value.
-#[must_use]
-pub struct RsnStaKeyInstallRequest {
-    pairwise: RsnKeyInstall,
-    group: RsnStaGroupInstall,
-}
-
-impl RsnStaKeyInstallRequest {
-    pub const fn replay_counter(&self) -> ReplayCounter {
-        self.group.replay_counter()
-    }
-    pub const fn pairwise(&self) -> &RsnKeyInstall {
-        &self.pairwise
-    }
-    pub const fn group(&self) -> &RsnKeyInstall {
-        self.group.group()
-    }
-    pub const fn igtk(&self) -> Option<&RsnIgtk> {
-        self.group.igtk()
-    }
-
-    /// Move the pairwise installation to its consumer and retain the group
-    /// installation separately. No temporal-key bytes are copied.
-    pub fn into_parts(self) -> (RsnKeyInstall, RsnStaGroupInstall) {
-        (self.pairwise, self.group)
-    }
-}
-
-/// The group half of a Message 3's installation. It holds no pairwise key.
-#[must_use]
-pub struct RsnStaGroupInstall {
-    replay_counter: ReplayCounter,
-    group: RsnKeyInstall,
-    igtk: Option<RsnIgtk>,
-}
-
-impl RsnStaGroupInstall {
-    pub const fn replay_counter(&self) -> ReplayCounter {
-        self.replay_counter
-    }
-    pub const fn group(&self) -> &RsnKeyInstall {
-        &self.group
-    }
-    pub const fn igtk(&self) -> Option<&RsnIgtk> {
-        self.igtk.as_ref()
-    }
-
-    /// The group keys are installed: the keys go, and what remains is the
-    /// proof [`RsnStaHandshake::complete`] takes.
-    pub fn installed(self) -> RsnStaInstalled {
-        RsnStaInstalled(())
-    }
-}
-
-/// The proof that a handshake's installs ended; it carries no key.
-#[must_use]
-pub struct RsnStaInstalled(());
-
-/// A completed handshake: the connected supplicant and the Message 4 it owes.
+/// What a verified Message 3 makes of a handshake, which keeps nothing of it.
 pub struct RsnStaConnected {
     pub supplicant: RsnConnectedSupplicant,
-    pub message4: RsnStaAnswer,
+    /// The keys to install, and the Message 4 that is owed.
+    pub keys: RsnPairwiseKeys,
 }
 
 /// The message that a connected station owes for keys it took. It is made and signed as it is
@@ -194,16 +132,17 @@ pub enum RsnStaAnswer {
 }
 
 /// What a received EAPOL-Key frame did.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the one connected station that a handshake makes; there is no allocator"
+)]
 #[must_use]
 pub enum RsnStaEapol<S> {
-    /// Nothing: a frame the handshake ignores (a repeat).
-    None,
     /// A Message 1, new or repeated: its Message 2 is owed
-    /// ([`RsnStaHandshake::message2`]).
+    /// ([`RsnStaHandshake::owed`]).
     Answer,
-    /// A verified Message 3: its keys to install, then
-    /// [`RsnStaHandshake::complete`].
-    Install(RsnStaKeyInstallRequest),
+    /// A verified Message 3.
+    Connected(RsnStaConnected),
     /// The handshake ended.
     End(RsnStaEnd<S>),
 }
@@ -392,7 +331,7 @@ pub enum RsnConnectedMessage3<'k> {
     /// [`RsnConnectedSupplicant::prepare_group_key_install`] unwraps.
     Again(RsnGroupKeyMessage<'k>),
     /// The Message 3 of a renewal: the keys to install after its Message 4.
-    Renewed(RsnPairwiseRenewal),
+    Renewed(RsnPairwiseKeys),
 }
 
 /// What the Message 3 that a handshake ended with fixes for each that comes again: a frame
@@ -466,17 +405,17 @@ enum Renewal {
     },
 }
 
-/// A renewed pairwise key of a verified Message 3.
+/// The keys of a verified Message 3: the pairwise key, and with the group's the Message 4 that is owed.
 ///
+/// Those of a first handshake go before its Message 4, which nothing protects. In a renewal
 /// Message 4 ([`RsnGroupKeyInstallRequest::response`]) is sent first, under
 /// the key in use, and the keys are installed after it: the authenticator
 /// changes its own at Message 4.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 12.7.6.4, e) to g) (the supplicant sends
 /// Message 4 and then sets the keys), and 12.7.6.5 (the authenticator).
-#[must_use = "send its Message 4, then install its keys"]
-pub struct RsnPairwiseRenewal {
-    /// The new pairwise key.
+#[must_use = "install its keys and send its Message 4"]
+pub struct RsnPairwiseKeys {
     pub pairwise: RsnKeyInstall,
     /// The group keys, and Message 4.
     pub group: RsnGroupKeyInstallRequest,
@@ -855,21 +794,43 @@ pub struct RsnStaHandshake {
 enum Phase {
     /// No Message 1 was accepted.
     AwaitingMessage1,
-    /// A Message 1 was accepted: its PTK, through Message 3 and the keys'
-    /// installation.
-    Keyed { keyed: Keyed, stage: Stage },
+    /// A Message 1 was accepted: its PTK, which its Message 3 verifies under, and whether its Message 2 is
+    /// still to go.
+    AwaitingMessage3 { keyed: Keyed, message2: Say },
+    /// Message 3 verified, and its keys went to whoever installs them.
+    ///
+    /// **Nothing of the PTK is left here, and no message is taken.** The SNonce is the handshake's, so a
+    /// recorded Message 3 would verify behind any Message 1, and a second time the same pairwise key would
+    /// be installed, its packet numbers at zero.
+    Over,
 }
 
-/// What exists beside the PTK.
-enum Stage {
-    /// Message 2 answers it; Message 3 is awaited.
-    AwaitingMessage3,
-    /// Message 3 verified: its keys are being installed. The fields that one which comes again
-    /// must match are kept, and its counter.
-    Installing {
-        completed: RsnCompletedMessage3,
-        replay_counter: ReplayCounter,
-    },
+/// Whether a message is still to go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Say {
+    Owed,
+    Said,
+}
+
+/// The Message 2 that a handshake owes.
+#[must_use = "send it, or it stays owed"]
+pub struct RsnOwedMessage2<'h> {
+    association: &'h Association,
+    supplicant_nonce: Nonce,
+    keyed: &'h Keyed,
+    say: &'h mut Say,
+}
+
+impl RsnOwedMessage2<'_> {
+    /// The message, to be written where it goes from.
+    pub fn message(&self) -> RsnSigned<'_> {
+        self.association.message2(self.keyed, self.supplicant_nonce)
+    }
+
+    /// It went, or is not to go: the access point says its Message 1 again when it wants another.
+    pub fn said(self) {
+        *self.say = Say::Said;
+    }
 }
 
 impl RsnStaHandshake {
@@ -952,19 +913,24 @@ impl RsnStaHandshake {
         }
     }
 
-    /// The Message 2 that is owed, to be written where it goes from: the answer to the Message 1
-    /// that was taken last. `None` before one was, and once Message 3 verified.
-    pub fn message2(&self) -> Option<RsnSigned<'_>> {
-        match &self.phase {
-            Phase::Keyed {
+    /// The Message 2 that is owed: the answer to the Message 1 that was taken last. `None` when none is.
+    pub fn owed(&mut self) -> Option<RsnOwedMessage2<'_>> {
+        match &mut self.phase {
+            Phase::AwaitingMessage3 {
                 keyed,
-                stage: Stage::AwaitingMessage3,
-            } => Some(self.association.message2(keyed, self.supplicant_nonce)),
+                message2: say @ Say::Owed,
+            } => Some(RsnOwedMessage2 {
+                association: &self.association,
+                supplicant_nonce: self.supplicant_nonce,
+                keyed,
+                say,
+            }),
             Phase::AwaitingMessage1
-            | Phase::Keyed {
-                stage: Stage::Installing { .. },
+            | Phase::AwaitingMessage3 {
+                message2: Say::Said,
                 ..
-            } => None,
+            }
+            | Phase::Over => None,
         }
     }
 
@@ -973,37 +939,25 @@ impl RsnStaHandshake {
         key: EapolKeyFrame<'_>,
         pmk: &Pmk,
     ) -> Result<RsnStaEapol<S>, RsnStaError<S>> {
-        let replay = key.replay_counter();
-        let nonce = key.nonce();
-        if nonce.is_zero() {
+        if key.nonce().is_zero() {
             return Err(RsnStaError::Rejected(RsnStateError::ZeroNonce));
         }
-        match &self.phase {
-            Phase::AwaitingMessage1 => {}
-            Phase::Keyed {
-                keyed,
-                stage: Stage::AwaitingMessage3,
-            } => {
-                if replay == keyed.message1_replay && nonce == keyed.authenticator_nonce {
-                    // A repeat of the accepted Message 1: Message 2 again.
-                    return Ok(RsnStaEapol::Answer);
-                }
+        match &mut self.phase {
+            // A repeat of the accepted Message 1: Message 2 again.
+            Phase::AwaitingMessage3 { keyed, message2 }
+                if key.replay_counter() == keyed.message1_replay
+                    && key.nonce() == keyed.authenticator_nonce =>
+            {
+                *message2 = Say::Owed;
             }
-            Phase::Keyed {
-                stage: Stage::Installing { replay_counter, .. },
-                ..
-            } => {
-                return if replay <= *replay_counter {
-                    Ok(RsnStaEapol::None)
-                } else {
-                    Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
+            phase @ (Phase::AwaitingMessage1 | Phase::AwaitingMessage3 { .. }) => {
+                *phase = Phase::AwaitingMessage3 {
+                    keyed: self.association.keyed(key, self.supplicant_nonce, pmk),
+                    message2: Say::Owed,
                 };
             }
+            Phase::Over => return Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage)),
         }
-        self.phase = Phase::Keyed {
-            keyed: self.association.keyed(key, self.supplicant_nonce, pmk),
-            stage: Stage::AwaitingMessage3,
-        };
         Ok(RsnStaEapol::Answer)
     }
 
@@ -1013,86 +967,36 @@ impl RsnStaHandshake {
         pmk: &Pmk,
         engine: &mut E,
     ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
-        let Phase::Keyed { keyed, stage } = &mut self.phase else {
+        let Phase::AwaitingMessage3 { keyed, .. } = &self.phase else {
             return Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage));
         };
-        let replay_counter = key.replay_counter();
-        match stage {
-            Stage::AwaitingMessage3 => {}
-            Stage::Installing {
-                replay_counter: installing,
-                ..
-            } => {
-                return if replay_counter == *installing {
-                    Ok(RsnStaEapol::None)
-                } else if replay_counter < *installing {
-                    Err(RsnStaError::Rejected(RsnStateError::StaleReplayCounter))
-                } else {
-                    Err(RsnStaError::Rejected(RsnStateError::UnexpectedMessage))
-                };
-            }
-        }
         if key.nonce().is_zero() {
             return Err(RsnStaError::Rejected(RsnStateError::ZeroNonce));
         }
         // Of another Message 1 than the last that was answered: its own ANonce gives its key.
         let of_another = (key.nonce() != keyed.authenticator_nonce)
             .then(|| self.association.keyed(key, self.supplicant_nonce, pmk));
-        let RsnGroupKeys { gtk, igtk } =
-            match self
-                .association
-                .message3(key, of_another.as_ref().unwrap_or(keyed), engine)
-            {
-                Ok(opened) => opened,
-                Err(Message3Refused::Refused(error)) => return Err(error),
-                Err(Message3Refused::End(end)) => return Ok(RsnStaEapol::End(end)),
-            };
-        if let Some(of_another) = of_another {
-            *keyed = of_another;
-        }
-        let request = RsnStaKeyInstallRequest {
-            pairwise: pairwise_install(&self.association, &keyed.ptk),
-            group: RsnStaGroupInstall {
-                replay_counter,
-                group: RsnKeyInstall::group(&gtk, *key.key_receive_sequence()),
-                igtk,
-            },
+        let keyed = of_another.as_ref().unwrap_or(keyed);
+        let answered = match self.association.message3(key, keyed, engine) {
+            Ok(group) => {
+                let (key_confirmation, key_encryption) = keyed.ptk.connected_keys();
+                RsnStaEapol::Connected(RsnStaConnected {
+                    supplicant: RsnConnectedSupplicant {
+                        association: self.association.clone(),
+                        key_confirmation,
+                        key_encryption,
+                        completed_message3: RsnCompletedMessage3::capture(key),
+                        frontier: key.replay_counter(),
+                        renewal: Renewal::None,
+                    },
+                    keys: pairwise_keys(&self.association, &keyed.ptk, key, group),
+                })
+            }
+            Err(Message3Refused::Refused(error)) => return Err(error),
+            Err(Message3Refused::End(end)) => RsnStaEapol::End(end),
         };
-        *stage = Stage::Installing {
-            completed: RsnCompletedMessage3::capture(key),
-            replay_counter,
-        };
-        Ok(RsnStaEapol::Install(request))
-    }
-
-    /// The installs of Message 3 ended: the connected supplicant that follows the handshake, and the
-    /// Message 4 it owes. `installed` is the one proof of these installs, so there is one such
-    /// supplicant; the handshake stays in its place, and its keys are erased with it.
-    pub fn complete<S>(&self, installed: RsnStaInstalled) -> Result<RsnStaConnected, RsnStaEnd<S>> {
-        let RsnStaInstalled(()) = installed;
-        let Phase::Keyed {
-            keyed: Keyed { ptk, .. },
-            stage:
-                Stage::Installing {
-                    completed,
-                    replay_counter,
-                },
-        } = &self.phase
-        else {
-            return Err(RsnStaEnd::Unrequested);
-        };
-        let (key_confirmation, key_encryption) = ptk.connected_keys();
-        Ok(RsnStaConnected {
-            supplicant: RsnConnectedSupplicant {
-                association: self.association.clone(),
-                key_confirmation,
-                key_encryption,
-                completed_message3: *completed,
-                frontier: *replay_counter,
-                renewal: Renewal::None,
-            },
-            message4: RsnStaAnswer::Message4(*replay_counter),
-        })
+        self.phase = Phase::Over;
+        Ok(answered)
     }
 }
 
@@ -1103,29 +1007,32 @@ fn renewed<E: Aes128Engine>(
     key: EapolKeyFrame<'_>,
     keyed: &Keyed,
     engine: &mut E,
-) -> Result<RsnPairwiseRenewal, RsnConnectedSupplicantError<E::Stop>> {
+) -> Result<RsnPairwiseKeys, RsnConnectedSupplicantError<E::Stop>> {
+    match association.message3(key, keyed, engine) {
+        Ok(group) => Ok(pairwise_keys(association, &keyed.ptk, key, group)),
+        Err(Message3Refused::Refused(error)) => Err(error.into()),
+        Err(Message3Refused::End(end)) => Err(RsnConnectedSupplicantError::RenewalEnded(end)),
+    }
+}
+
+/// The pairwise key of `ptk` and the group keys of the verified Message 3 `key`, to install, with the
+/// Message 4 that is owed.
+fn pairwise_keys(
+    association: &Association,
+    ptk: &Ptk,
+    key: EapolKeyFrame<'_>,
+    RsnGroupKeys { gtk, igtk }: RsnGroupKeys,
+) -> RsnPairwiseKeys {
     let replay_counter = key.replay_counter();
-    let RsnGroupKeys { gtk, igtk } = match association.message3(key, keyed, engine) {
-        Ok(opened) => opened,
-        Err(Message3Refused::Refused(error)) => return Err(error.into()),
-        Err(Message3Refused::End(end)) => {
-            return Err(RsnConnectedSupplicantError::RenewalEnded(end));
-        }
-    };
-    Ok(RsnPairwiseRenewal {
-        pairwise: pairwise_install(association, &keyed.ptk),
+    RsnPairwiseKeys {
+        pairwise: RsnKeyInstall::pairwise(association.authenticator, [0; 8], ptk),
         group: RsnGroupKeyInstallRequest {
             replay_counter,
             group: RsnKeyInstall::group(&gtk, *key.key_receive_sequence()),
             igtk,
             response: RsnStaAnswer::Message4(replay_counter),
         },
-    })
-}
-
-/// The pairwise key of `ptk`, to install.
-fn pairwise_install(association: &Association, ptk: &Ptk) -> RsnKeyInstall {
-    RsnKeyInstall::pairwise(association.authenticator, [0; 8], ptk)
+    }
 }
 
 /// Whether Message 3's fields are those of an authenticator's Message 3 for
