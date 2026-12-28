@@ -11,10 +11,12 @@
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
+use analog_i2c::rfpll::capacitor_search_status::CapacitorSearchStatus;
+
 use super::{
-    CAP_SEARCH_BOUNDARIES, CAP_SEARCH_SAMPLES_PER_DIRECTION, CAP_STATUS_ACCEPTED,
-    CAP_STATUS_DECREASE, CAP_STATUS_INCREASE, RfpllCapacitorCode, RfpllFrequencyOutcome,
-    RfpllFrequencyRequest, RfpllSdmImage, calculate_rfpll_sdm,
+    CAP_SEARCH_BOUNDARIES, CAP_SEARCH_SAMPLES_PER_DIRECTION, CapacitorReading, CapacitorRequest,
+    RfpllCapacitorCode, RfpllFrequencyOutcome, RfpllFrequencyRequest, RfpllSdmImage,
+    calculate_rfpll_sdm,
 };
 use crate::{
     analog::i2c::{
@@ -158,7 +160,7 @@ const CAP_HIGH: [FieldValue; 2] = [
     routed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 0),
     routed!(analog_i2c::rfpll::capacitor_high::CAPACITOR_HIGH, 1),
 ];
-const SEARCH_STATUS: RoutedField =
+const SEARCH_STATUS: RoutedField<CapacitorSearchStatus> =
     routed_field!(analog_i2c::rfpll::capacitor_search_status::CAPACITOR_SEARCH_STATUS);
 
 /// The low three SDM bits as `SDM.LOW` holds them: the layout's `LOW` is
@@ -182,6 +184,16 @@ const fn sdm_low(sdm: RfpllSdmImage) -> FieldValue {
 enum Direction {
     Down,
     Up,
+}
+
+impl Direction {
+    /// The status whose second reading ends the direction.
+    const fn end(self) -> CapacitorSearchStatus {
+        match self {
+            Self::Down => CapacitorSearchStatus::EndsDescent,
+            Self::Up => CapacitorSearchStatus::EndsAscent,
+        }
+    }
 }
 
 /// The search's sums over both directions: the accepted candidates' count
@@ -221,7 +233,7 @@ impl<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess> Bus
         read_byte(self.counter, self.registers, byte, self.record, self.site)
     }
 
-    fn read_field(&mut self, field: RoutedField) -> Result<u8, PhyFault> {
+    fn read_field<V>(&mut self, field: RoutedField<V>) -> Result<u8, PhyFault> {
         read_field(self.counter, self.registers, field, self.record, self.site)
     }
 
@@ -286,7 +298,7 @@ pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     let searched = cap_search::<_, _>(&mut bus)?;
     crate::wait::short_settle(bus.counter, CAP_SETTLE);
     Ok(RfpllFrequencyOutcome {
-        lock_observed: lock == crate::wait::Seen::Ready,
+        lock,
         initial_cap: searched.initial_cap,
         final_cap: searched.selected_cap,
         accepted_cap_samples: searched.accepted_samples,
@@ -299,18 +311,21 @@ pub(crate) fn set_frequency<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
 /// many it accepted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct CapSearch {
-    pub(crate) initial_cap: u16,
-    pub(crate) selected_cap: u16,
+    pub(crate) initial_cap: CapacitorReading,
+    pub(crate) selected_cap: CapacitorRequest,
     pub(crate) accepted_samples: u8,
 }
 
 impl CapSearch {
     /// The selected code's distance from the first, as the vendor's signed
     /// halfword.
-    pub(crate) const fn delta(self) -> i16 {
-        self.selected_cap
-            .wrapping_sub(self.initial_cap)
-            .cast_signed()
+    pub(crate) const fn correction(self) -> crate::analog::frequency::PhyFrequencyCapCorrection {
+        crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
+            self.selected_cap
+                .get()
+                .wrapping_sub(self.initial_cap.get())
+                .cast_signed(),
+        )
     }
 }
 
@@ -330,7 +345,7 @@ fn cap_search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAc
     let selected = accepted
         .sum
         .checked_div(u16::from(accepted.count))
-        .unwrap_or(initial);
+        .map_or(initial.request(), CapacitorRequest::of);
     bus.write_cap(RfpllCapacitorCode::programmed(selected))?;
     Ok(CapSearch {
         initial_cap: initial,
@@ -343,10 +358,10 @@ fn cap_search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAc
 /// ninth bit, two bus reads.
 fn calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess>(
     bus: &mut Bus<'_, K, R>,
-) -> Result<u16, PhyFault> {
+) -> Result<CapacitorReading, PhyFault> {
     let low = bus.read_byte(CALIBRATED_LOW)?;
     let high = bus.read_field(CALIBRATED_HIGH)?;
-    Ok(u16::from_le_bytes([low, high]))
+    Ok(CapacitorReading::read(low, high))
 }
 
 /// `phy_read_pll_cap`, alone: the calibrated capacitor as the RFPLL holds
@@ -365,7 +380,7 @@ pub(crate) fn read_calibrated_cap<K: SettleCounter + crate::wait::WaitTally + ?S
     registers: &mut impl SharedPhyAccess,
     record: &mut PhyRecord,
     site: WaitSite,
-) -> Result<u16, PhyFault> {
+) -> Result<CapacitorReading, PhyFault> {
     calibrated_cap(&mut Bus {
         counter,
         registers,
@@ -407,27 +422,24 @@ pub(crate) fn track_cap<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
 /// enters the sum as the vendor's sixteen-bit request, wrapped.
 fn search<K: SettleCounter + crate::wait::WaitTally + ?Sized, R: SharedPhyAccess>(
     bus: &mut Bus<'_, K, R>,
-    initial: u16,
+    initial: CapacitorReading,
     direction: Direction,
     accepted: &mut Accepted,
 ) -> Result<(), PhyFault> {
     let mut boundaries = 0_u8;
     for attempt in 0..u16::from(CAP_SEARCH_SAMPLES_PER_DIRECTION) {
         let candidate = match direction {
-            Direction::Down => initial.wrapping_sub(attempt),
-            Direction::Up => initial.wrapping_add(1).wrapping_add(attempt),
+            Direction::Down => initial.get().wrapping_sub(attempt),
+            Direction::Up => initial.get().wrapping_add(1).wrapping_add(attempt),
         };
-        let code = RfpllCapacitorCode::programmed(candidate);
+        let code = RfpllCapacitorCode::programmed(CapacitorRequest::of(candidate));
         bus.write_cap(code)?;
         crate::wait::short_settle(bus.counter, CAP_SETTLE);
         let status = bus.read_field(SEARCH_STATUS)?;
-        if status == CAP_STATUS_ACCEPTED {
+        if status == CapacitorSearchStatus::Accepted.code().get() {
             accepted.sum = accepted.sum.wrapping_add(candidate);
             accepted.count = accepted.count.wrapping_add(1);
-        } else if matches!(
-            (direction, status),
-            (Direction::Down, CAP_STATUS_INCREASE) | (Direction::Up, CAP_STATUS_DECREASE)
-        ) {
+        } else if status == direction.end().code().get() {
             boundaries = boundaries.saturating_add(1);
             if boundaries == CAP_SEARCH_BOUNDARIES {
                 return Ok(());

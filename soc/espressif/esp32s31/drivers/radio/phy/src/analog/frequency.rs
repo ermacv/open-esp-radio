@@ -12,10 +12,12 @@
 //! action completed by the caller.
 
 use crate::analog::crystal_duty::CrystalDuty;
+use crate::analog::rfpll::CapacitorReading;
 use crate::analog::{
     i2c::{Address, analog_i2c},
     rfpll::{RfpllFrequencyOutcome, calculate_rfpll_sdm},
 };
+use oer_portable_values_bounded::Index;
 
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_hal::{
@@ -34,7 +36,6 @@ pub(crate) use procedure::frequency_table;
 pub(crate) use procedure::{cap_memory, channel_frequency_init, frequency_i2c};
 
 pub const PHY_FREQUENCY_TABLE_ENTRY_COUNT: u8 = 85;
-pub const PHY_FREQUENCY_TABLE_FIRST_CODE: u16 = 0x960;
 // `phy_get_freq_mem_param(2)` packs three distinct values: the low byte is
 // the kind-2 I2C-memory base (0x12), the middle byte is the stride (7), and
 // the high byte is the RF-record base (0x20 = 0x12 + 2 * 7). The vendor
@@ -68,6 +69,11 @@ impl RecordWord {
             Self::XtalDuty => None,
         }
     }
+}
+
+/// The frequency of `entry`: 2 400 MHz and one more an entry.
+const fn entry_frequency(entry: TableEntry) -> crate::analog::rfpll::SynthesizerFrequency {
+    crate::analog::rfpll::SynthesizerFrequency::from_mhz(2_400_u16.wrapping_add(entry.to_u16()))
 }
 
 const CAP_INTERPOLATION_DIVISOR: i32 = 64;
@@ -132,15 +138,15 @@ impl PhyFrequencyMemoryRecord {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyTableRequest {
     pub parameters: PhyFrequencyTableParameters,
-    pub low_frequency_cap: u16,
-    pub high_frequency_cap: u16,
+    pub low_frequency_cap: CapacitorReading,
+    pub high_frequency_cap: CapacitorReading,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyFrequencyTableOutcome {
     pub entries_written: u8,
-    pub low_frequency_cap: u16,
-    pub high_frequency_cap: u16,
+    pub low_frequency_cap: CapacitorReading,
+    pub high_frequency_cap: CapacitorReading,
 }
 
 /// Exact stateless body of pinned `libphy.a[phy_rx_cal.o]::phy_get_xtal_duty`.
@@ -156,11 +162,11 @@ pub const fn phy_frequency_xtal_duty(
     }
 }
 
-const fn interpolated_cap(low: u16, high: u16, index: u8) -> u16 {
-    let low = low.cast_signed() as i32;
-    let delta = (high.cast_signed() as i32).wrapping_sub(low);
+const fn interpolated_cap(low: CapacitorReading, high: CapacitorReading, entry: TableEntry) -> u16 {
+    let low = low.get().cast_signed() as i32;
+    let delta = (high.get().cast_signed() as i32).wrapping_sub(low);
     let interpolated =
-        low.wrapping_add(delta.wrapping_mul(index as i32) / CAP_INTERPOLATION_DIVISOR);
+        low.wrapping_add(delta.wrapping_mul(entry.to_u8() as i32) / CAP_INTERPOLATION_DIVISOR);
     if interpolated < 0 {
         0
     } else if interpolated > 0x1ff {
@@ -176,13 +182,10 @@ pub(crate) const fn phy_frequency_memory_record(
     request: PhyFrequencyTableRequest,
     entry: TableEntry,
 ) -> PhyFrequencyMemoryRecord {
-    let index = entry.to_u8();
-    let frequency = crate::analog::rfpll::SynthesizerFrequency::from_mhz(
-        PHY_FREQUENCY_TABLE_FIRST_CODE.wrapping_add(index as u16),
-    );
+    let frequency = entry_frequency(entry);
     let image = calculate_rfpll_sdm(frequency);
     let sdm = image.bytes();
-    let cap = interpolated_cap(request.low_frequency_cap, request.high_frequency_cap, index);
+    let cap = interpolated_cap(request.low_frequency_cap, request.high_frequency_cap, entry);
     const CAP_CONFIGURATION: u8 = placed!(
         analog_i2c::rfpll::capacitor_high::INITIAL_CONFIGURATION_HIGH,
         1
@@ -353,189 +356,155 @@ pub struct PhyFrequencyI2cOutcome {
     pub number_addresses: PhyFrequencyI2cNumberAddresses,
 }
 
+/// Where a descriptor's words lie in the frequency command memory, and what they carry.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_freq_i2c_write_set` and `phy_freq_i2c_num_addr` tell the three
+/// apart by the high half of the descriptor's byte: 0, 1 and 2, the low half its place among them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Command {
+    /// Three words of one register, each with its own data byte.
+    Triple([u8; 3]),
+    /// One word with its data byte, the `place`th of three.
+    Single { place: Index<3>, data: u8 },
+    /// One word without data, the `place`th of seven: the byte is the frequency record's.
+    Recorded(Index<7>),
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct PhyFrequencyI2cDescriptor {
     address: Address,
-    encoded_index: u8,
-    data: [u8; 3],
+    command: Command,
 }
 
 impl PhyFrequencyI2cDescriptor {
-    const fn kind(self) -> u8 {
-        self.encoded_index >> 4
-    }
-
-    const fn index(self) -> u8 {
-        self.encoded_index & 0x0f
-    }
-
+    /// Its number address.
     const fn number_address(self) -> u8 {
-        match self.kind() {
-            0 => self.index(),
-            1 => self.index().wrapping_add(1),
-            _ => self.index().wrapping_add(4),
+        match self.command {
+            Command::Triple(_) => 0,
+            Command::Single { place, .. } => place.to_u8().wrapping_add(1),
+            Command::Recorded(place) => place.to_u8().wrapping_add(4),
         }
     }
 
-    const fn memory_write_count(self) -> u8 {
-        if self.kind() == 0 { 3 } else { 1 }
-    }
-
-    const fn memory_write(
-        self,
-        copy_index: u8,
-    ) -> (FrequencyMemoryAddress, FrequencyMemoryPayload, u8) {
+    /// Its words given to `write` in their order: the address, the word, the write mode.
+    fn each(self, mut write: impl FnMut(FrequencyMemoryAddress, FrequencyMemoryPayload, u8)) {
         // `phy_freq_i2c_write_set` stores the register byte before the block
         // byte in frequency command memory: `[block, register, data]` as the
         // little-endian word `data << 16 | register << 8 | block`.
-        let register_block = PhyFrequencyI2cCommandCommand::ZERO
+        let word = PhyFrequencyI2cCommandCommand::ZERO
             .with_register(self.address.index())
             .with_block(self.address.block());
-        let [first, second, third] = self.data;
-        let data_word = register_block.with_data(match copy_index {
-            0 => first,
-            1 => second,
-            _ => third,
-        });
-        let index = self.index();
-        let (address, word, mode) = match self.kind() {
-            0 => (
-                match copy_index {
-                    0 => FrequencyMemoryAddress::scaled::<3, 0>(index),
-                    1 => FrequencyMemoryAddress::scaled::<3, 3>(index),
-                    _ => FrequencyMemoryAddress::scaled::<3, 6>(index),
-                },
-                data_word,
+        let with = |data| FrequencyMemoryPayload::I2cCommand(word.with_data(data));
+        match self.command {
+            Command::Triple([first, second, third]) => {
+                for (address, data) in [
+                    (FrequencyMemoryAddress::scaled::<3, 0>(0), first),
+                    (FrequencyMemoryAddress::scaled::<3, 3>(0), second),
+                    (FrequencyMemoryAddress::scaled::<3, 6>(0), third),
+                ] {
+                    write(address, with(data), PHY_FREQUENCY_MEMORY_MODE);
+                }
+            }
+            Command::Single { place, data } => write(
+                FrequencyMemoryAddress::scaled::<3, 9>(place.to_u8()),
+                with(data),
                 PHY_FREQUENCY_MEMORY_MODE,
             ),
-            1 => (
-                FrequencyMemoryAddress::scaled::<3, 9>(index),
-                register_block.with_data(first),
-                PHY_FREQUENCY_MEMORY_MODE,
-            ),
-            _ => (
+            Command::Recorded(place) => write(
                 FrequencyMemoryAddress::scaled::<2, { PHY_FREQUENCY_I2C_MEMORY_BASE as u32 }>(
-                    index,
+                    place.to_u8(),
                 ),
-                register_block,
+                FrequencyMemoryPayload::I2cCommand(word),
                 3,
             ),
-        };
-        (address, FrequencyMemoryPayload::I2cCommand(word), mode)
-    }
-}
-
-const fn frequency_i2c_descriptor(
-    index: u8,
-    rfpll_register_0b: u8,
-    sdm_register_0: u8,
-    front_end_register_3: u8,
-) -> PhyFrequencyI2cDescriptor {
-    match index {
-        0 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::rfpll::capacitor_low::ADDRESS,
-            encoded_index: 0x20,
-            data: [0; 3],
-        },
-        1 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::rfpll::capacitor_high::ADDRESS,
-            encoded_index: 0x21,
-            data: [0; 3],
-        },
-        2 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::sdm::update_enable::ADDRESS,
-            encoded_index: 0x10,
-            data: [
-                placed!(analog_i2c::sdm::update_enable::UPDATE_ENABLE, 0).apply(sdm_register_0),
-                0,
-                0,
-            ],
-        },
-        3 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::sdm::low::ADDRESS,
-            encoded_index: 0x22,
-            data: [0; 3],
-        },
-        4 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::sdm::lower_middle_byte::ADDRESS,
-            encoded_index: 0x23,
-            data: [0; 3],
-        },
-        5 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::sdm::upper_middle_byte::ADDRESS,
-            encoded_index: 0x24,
-            data: [0; 3],
-        },
-        6 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::sdm::most_significant_byte::ADDRESS,
-            encoded_index: 0x25,
-            data: [0; 3],
-        },
-        7 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::sdm::update_enable::ADDRESS,
-            encoded_index: 0x11,
-            data: [
-                placed!(analog_i2c::sdm::update_enable::UPDATE_ENABLE, 1).apply(sdm_register_0),
-                0,
-                0,
-            ],
-        },
-        8 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::rfpll::capacitor_search_enable::ADDRESS,
-            encoded_index: 0x12,
-            data: [rfpll_register_0b, 0, 0],
-        },
-        9 => PhyFrequencyI2cDescriptor {
-            address: analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS,
-            encoded_index: 0x26,
-            data: [0; 3],
-        },
-        _ => {
-            // The bit `phy_freq_get_i2c_data` reads from `phy_param[431]`
-            // selects the enable set here, and it is set.
-            // SOURCE: `phy_param[0x1af]` = 1,
-            // BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223.
-            let selected = placed!(
-                analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
-                1
-            )
-            .apply(front_end_register_3);
-            PhyFrequencyI2cDescriptor {
-                address: analog_i2c::bbtop::shared_rx_gain_calibration_enable::ADDRESS,
-                encoded_index: 0,
-                data: [
-                    selected,
-                    placed!(
-                        analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE,
-                        0
-                    )
-                    .apply(front_end_register_3),
-                    selected,
-                ],
-            }
         }
     }
 }
 
+/// The eleven descriptors `phy_freq_i2c_write_set` publishes, in its order, over the three
+/// registers' bytes as read.
+const fn frequency_i2c_descriptors(
+    rfpll_register_0b: u8,
+    sdm_register_0: u8,
+    front_end_register_3: u8,
+) -> [PhyFrequencyI2cDescriptor; 11] {
+    use analog_i2c::bbtop::shared_rx_gain_calibration_enable as shared;
+    use analog_i2c::sdm::update_enable;
+    const fn recorded<const PLACE: usize>(address: Address) -> PhyFrequencyI2cDescriptor {
+        PhyFrequencyI2cDescriptor {
+            address,
+            command: Command::Recorded(Index::constant::<PLACE>()),
+        }
+    }
+    const fn single<const PLACE: usize>(address: Address, data: u8) -> PhyFrequencyI2cDescriptor {
+        PhyFrequencyI2cDescriptor {
+            address,
+            command: Command::Single {
+                place: Index::constant::<PLACE>(),
+                data,
+            },
+        }
+    }
+    // The bit `phy_freq_get_i2c_data` reads from `phy_param[431]`
+    // selects the enable set here, and it is set.
+    // SOURCE: `phy_param[0x1af]` = 1,
+    // BLOB_LIBPHY_PHY_PARAM_INITIAL_20261223.
+    let selected =
+        placed!(shared::SHARED_RX_GAIN_CALIBRATION_ENABLE, 1).apply(front_end_register_3);
+    [
+        recorded::<0>(analog_i2c::rfpll::capacitor_low::ADDRESS),
+        recorded::<1>(analog_i2c::rfpll::capacitor_high::ADDRESS),
+        single::<0>(
+            update_enable::ADDRESS,
+            placed!(update_enable::UPDATE_ENABLE, 0).apply(sdm_register_0),
+        ),
+        recorded::<2>(analog_i2c::sdm::low::ADDRESS),
+        recorded::<3>(analog_i2c::sdm::lower_middle_byte::ADDRESS),
+        recorded::<4>(analog_i2c::sdm::upper_middle_byte::ADDRESS),
+        recorded::<5>(analog_i2c::sdm::most_significant_byte::ADDRESS),
+        single::<1>(
+            update_enable::ADDRESS,
+            placed!(update_enable::UPDATE_ENABLE, 1).apply(sdm_register_0),
+        ),
+        single::<2>(
+            analog_i2c::rfpll::capacitor_search_enable::ADDRESS,
+            rfpll_register_0b,
+        ),
+        recorded::<6>(analog_i2c::ulp_bod::xtal_duty_candidate::ADDRESS),
+        PhyFrequencyI2cDescriptor {
+            address: shared::ADDRESS,
+            command: Command::Triple([
+                selected,
+                placed!(shared::SHARED_RX_GAIN_CALIBRATION_ENABLE, 0).apply(front_end_register_3),
+                selected,
+            ]),
+        },
+    ]
+}
+
 /// `phy_freq_i2c_num_addr`'s table: each descriptor's number address
-/// depends on its fixed encoded index alone, not on the bytes read, so the
+/// depends on its place alone, not on the bytes read, so the
 /// table is built once, here, and checked when the crate is compiled.
 pub(crate) const NUMBER_ADDRESSES: PhyFrequencyI2cNumberAddresses = {
-    const fn of(index: u8) -> u32 {
-        frequency_i2c_descriptor(index, 0, 0, 0).number_address() as u32
+    const fn number<const WIDTH: u32>(descriptor: PhyFrequencyI2cDescriptor) -> U32<WIDTH> {
+        match U32::new(descriptor.number_address() as u32) {
+            Ok(number) => number,
+            Err(_) => panic!("a number address fits its field"),
+        }
     }
+    let [a, b, c, d, e, f, g, h, i, j, k] = frequency_i2c_descriptors(0, 0, 0);
     PhyFrequencyI2cNumberAddresses::new([
-        U32::constant::<{ of(0) }>(),
-        U32::constant::<{ of(1) }>(),
-        U32::constant::<{ of(2) }>(),
-        U32::constant::<{ of(3) }>(),
-        U32::constant::<{ of(4) }>(),
-        U32::constant::<{ of(5) }>(),
-        U32::constant::<{ of(6) }>(),
-        U32::constant::<{ of(7) }>(),
-        U32::constant::<{ of(8) }>(),
-        U32::constant::<{ of(9) }>(),
-        U32::constant::<{ of(10) }>(),
+        number(a),
+        number(b),
+        number(c),
+        number(d),
+        number(e),
+        number(f),
+        number(g),
+        number(h),
+        number(i),
+        number(j),
+        number(k),
     ])
 };
 

@@ -6,6 +6,7 @@
 //! session, starts a new one through `phy_iq_est_enable` and returns the
 //! squared magnitude of two signed sums of the four signal words.
 
+use crate::calibration::estimator::BinaryWindow;
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,19 +21,7 @@ pub struct PhySignalPowerAccumulatorSnapshot {
     pub sum_q: i32,
 }
 
-/// Exact control halfword passed by ROM to `phy_iq_est_enable`.
-///
-/// Both the low-five-bit shift behavior and the following `u16` truncation
-/// are explicit. The reachable crystal-duty request is `shift = 12`, which
-/// yields `0x1000`.
-pub const fn signal_power_estimator_control(shift: u8) -> u16 {
-    oer_portable_values_bounded::bits::U16::<16>::field_u32::<0>(
-        1_u32.wrapping_shl((shift as u32) & 0x1f),
-    )
-    .get()
-}
-
-/// A received signal's linear power: a sum of two squares, on the scale of the estimator's shift.
+/// A received signal's linear power: a sum of two squares, on the scale of the estimator's window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct SignalPower(i64);
 
@@ -46,11 +35,11 @@ impl SignalPower {
     }
 }
 
-/// The power of the four signal words at the estimator's `shift`.
-fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> SignalPower {
-    let shift = u32::from(shift.wrapping_sub(2)) & 0x1f;
-    let sum = (snapshot.sum_i >> shift).wrapping_add(snapshot.sum_q >> shift);
-    let difference = (snapshot.difference_i >> shift).wrapping_sub(snapshot.difference_q >> shift);
+/// The power of the four signal words over `window`.
+fn power(window: BinaryWindow, snapshot: PhySignalPowerAccumulatorSnapshot) -> SignalPower {
+    let sum = (window.scaled(snapshot.sum_i)).wrapping_add(window.scaled(snapshot.sum_q));
+    let difference =
+        (window.scaled(snapshot.difference_i)).wrapping_sub(window.scaled(snapshot.difference_q));
     let sum = i64::from(sum);
     let difference = i64::from(difference);
     SignalPower(
@@ -61,7 +50,7 @@ fn power(shift: u8, snapshot: PhySignalPowerAccumulatorSnapshot) -> SignalPower 
 
 /// One received signal's power, whole: rev0 ROM `phy_get_rx_sig_pwr`.
 /// Both PHY clocks on, the previous session's disable, the estimator's
-/// start with `1 << shift`, the readiness poll, then the four signal words.
+/// start with `window`, the readiness poll, then the four signal words.
 /// A ready estimate leaves the estimator enabled, as the vendor's does:
 /// the next measurement begins with the disable.
 ///
@@ -74,7 +63,7 @@ pub(crate) fn signal_power<
 >(
     counter: &K,
     registers: &mut impl oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess,
-    shift: u8,
+    window: BinaryWindow,
     record: &mut crate::record::PhyRecord,
     site: crate::record::WaitSite,
 ) -> Result<SignalPower, crate::fault::PhyFault> {
@@ -83,7 +72,7 @@ pub(crate) fn signal_power<
     pbus::configure_tx_clock(registers, PhyClockPair::Enabled);
     pbus::configure_rx_clock(registers, PhyClockPair::Enabled);
     disable::<K>(counter, registers);
-    enable::<K>(counter, registers, signal_power_estimator_control(shift));
+    enable::<K>(counter, registers, window.window());
     if await_ready::<K>(counter, registers).ready == crate::wait::Seen::NotReady {
         disable::<K>(counter, registers);
         record.exhausted(site, crate::record::Transaction::EstimatorReady);
@@ -91,7 +80,7 @@ pub(crate) fn signal_power<
     }
     let words = iq_estimator::read_signal_power(registers);
     Ok(power(
-        shift,
+        window,
         PhySignalPowerAccumulatorSnapshot {
             sum_i: words.sum_i,
             difference_i: words.difference_i,

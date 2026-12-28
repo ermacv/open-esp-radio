@@ -8,12 +8,13 @@
 //! synchronous delays are absent from the complete reachable graph.
 
 use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::rx::gain_calibration::Convergence;
 use crate::{
     analog::pbus::ForceTest,
     calibration::estimator::{DcOffset, PhyDcIqEstimateOutcome, WholeDb},
 };
 
-pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest};
+pub use crate::calibration::estimator::{PhyDcIqEstimate, PhyDcIqEstimateRequest, Window};
 
 const MAX_ITERATIONS: u8 = 12;
 pub(crate) const RX_DC_MINIMUM_MAX_ATTEMPTS: u8 = 8;
@@ -165,15 +166,15 @@ pub struct PhyRxDcoOutcome {
     pub dc: SearchedReceiveDcPair,
     /// Number of completed IQ measurements, in `1..=12`.
     pub iterations: u8,
-    /// False means ROM's bounded iteration limit was reached. It is still a
+    /// `Limited`: ROM's bounded iteration limit was reached. It is still a
     /// normal vendor-compatible outcome, not an implicit retry request.
-    pub converged: bool,
+    pub converged: Convergence,
     pub last_estimate: PhyDcIqEstimate,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxDcMinimumRequest {
-    pub control: u16,
+    pub window: Window,
     pub mode: crate::calibration::estimator::PhyDcIqEstimateMode,
     /// Rust-owned replacement for `phy_param[0x1ae] == 1`.
     pub rx_saturation: crate::rx::saturation::RxSaturation,
@@ -327,10 +328,10 @@ const fn threshold(population: u8) -> DcOffset {
     })
 }
 
-/// The DC/IQ estimate's control word of every RX DCO calibration.
+/// The DC/IQ estimate's window of every RX DCO calibration.
 /// SOURCE: pinned libphy `phy_xtal_duty_cal` and `phy_rx_iq_cal` call
 /// `phy_pbus_rx_dco_cal(4000, …, 10, 0, 0)`.
-const RX_DCO_CONTROL: u16 = 0x0fa0;
+const RX_DCO_WINDOW: Window = Window::constant::<0x0fa0>();
 /// The settle before each estimate, the same calls' third argument.
 const RX_DCO_SETTLE: oer_portable_time_contracts_settle::SettleLimit =
     oer_portable_time_contracts_settle::SettleLimit::constant::<10>();
@@ -449,7 +450,7 @@ fn rx_dco_rounds<
             counter,
             registers,
             PhyDcIqEstimateRequest {
-                control: RX_DCO_CONTROL,
+                window: RX_DCO_WINDOW,
                 mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
             },
             record,
@@ -463,7 +464,7 @@ fn rx_dco_rounds<
             return Ok(PhyRxDcoOutcome {
                 dc,
                 iterations: completed,
-                converged: true,
+                converged: Convergence::Converged,
                 last_estimate: estimate,
             });
         }
@@ -483,7 +484,7 @@ fn rx_dco_rounds<
             return Ok(PhyRxDcoOutcome {
                 dc,
                 iterations: completed,
-                converged: false,
+                converged: Convergence::Limited,
                 last_estimate: estimate,
             });
         }
@@ -516,7 +517,7 @@ pub(crate) fn rx_dc_minimum<
             counter,
             registers,
             PhyDcIqEstimateRequest {
-                control: request.control,
+                window: request.window,
                 mode: request.mode,
             },
             record,

@@ -1574,21 +1574,19 @@ fn vendor_rfpll<A: Answers>(
         WaitSite::TrackingRfpll,
     );
     if let Ok(search) = search
-        && search.delta() != 0
+        && search.correction().delta() != 0
     {
         let _memory = crate::analog::frequency::cap_memory(
             hardware,
             crate::analog::frequency::PhyFrequencyCapMemoryRequest {
-                correction: crate::analog::frequency::PhyFrequencyCapCorrection::from_delta(
-                    search.delta(),
-                ),
+                correction: search.correction(),
                 current: TUNED.frequency,
             },
         );
     }
     frequency::set_baseband_mode(hardware, BasebandMode::Idle);
     grant.release();
-    search.map(|search| search.delta())
+    search.map(|search| search.correction().delta())
 }
 
 /// The RFPLL's correction is the vendor's order written out, the grant's

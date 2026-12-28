@@ -263,24 +263,6 @@ pub(crate) fn settled<T, K: SettleCounter + ?Sized>(
     oer_portable_time_contracts_settle::settle(observation_settle(counter), attempt)
 }
 
-/// Complete one measured direct edge within the named 20 µs settle on the
-/// caller's counter. W2 on s31-a measured a worst direct edge of 2,976 cycles
-/// at 160 MHz (18.6 µs); status sampling has no minimum delay.
-#[inline]
-pub(crate) fn bounded<E, K: SettleCounter + ?Sized>(
-    counter: &K,
-    mut observe: impl FnMut() -> Result<bool, E>,
-) -> Result<bool, E> {
-    match settled(counter, || match observe() {
-        Ok(true) => Some(Ok(true)),
-        Ok(false) => None,
-        Err(error) => Some(Err(error)),
-    }) {
-        Ok(result) => result,
-        Err(_) => Ok(false),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,23 +299,6 @@ mod tests {
         // 6 µs per read: the fourth read passes the 20 µs limit, and the
         // fifth, which follows the passed limit, is the last.
         assert_eq!(reads, 5);
-    }
-
-    #[test]
-    fn direct_completion_uses_elapsed_time_and_keeps_the_first_ready_or_error() {
-        let clock = VirtualCounter::new(0, 0);
-        let mut reads = 0;
-        assert_eq!(
-            bounded::<(), _>(&clock, || {
-                reads += 1;
-                read_step(&clock, 6);
-                Ok(false)
-            }),
-            Ok(false)
-        );
-        assert_eq!(reads, 5);
-        assert_eq!(bounded::<(), _>(&clock, || Ok(true)), Ok(true));
-        assert_eq!(bounded(&clock, || Err("hardware")), Err("hardware"));
     }
 
     /// A tally that counts and keeps what it is told, in order.

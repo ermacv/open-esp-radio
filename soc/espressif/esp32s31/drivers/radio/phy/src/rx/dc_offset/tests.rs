@@ -20,7 +20,7 @@ fn compensation_matches_reachable_rom_branches() {
 }
 
 const MINIMUM_REQUEST: PhyRxDcMinimumRequest = PhyRxDcMinimumRequest {
-    control: 0x0fa0,
+    window: crate::calibration::estimator::Window::constant::<0x0fa0>(),
     mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
     rx_saturation: crate::rx::saturation::RxSaturation::Clear,
     previous: PhyRxDcLeast {
@@ -37,7 +37,7 @@ fn minimum_outcome(
 ) -> PhyDcIqEstimateOutcome {
     PhyDcIqEstimateOutcome {
         request: PhyDcIqEstimateRequest {
-            control: MINIMUM_REQUEST.control,
+            window: MINIMUM_REQUEST.window,
             mode: MINIMUM_REQUEST.mode,
         },
         estimate: PhyDcIqEstimate {

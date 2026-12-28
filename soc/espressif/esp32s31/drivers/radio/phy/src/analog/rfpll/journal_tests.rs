@@ -33,6 +33,16 @@ use crate::{
     record::{PhyRecord, Transaction, WaitSite},
 };
 
+/// The search's status as a number: the models answer codes the dictionary has no name for too.
+const SEARCH_STATUS: crate::analog::i2c::Field = {
+    use analog_i2c::rfpll::capacitor_search_status::CAPACITOR_SEARCH_STATUS;
+    let (msb, lsb) = CAPACITOR_SEARCH_STATUS.bit_range();
+    match crate::analog::i2c::Field::new(CAPACITOR_SEARCH_STATUS.address(), msb, lsb) {
+        Some(field) => field,
+        None => panic!("the status is a field of its byte"),
+    }
+};
+
 /// The observation settle's bound, on a counter a microsecond a sample.
 pub(crate) const OBSERVATION_BOUND: oer_portable_time_values::Duration =
     oer_portable_time_values::Duration::from_micros(20);
@@ -106,9 +116,7 @@ impl Synthesizer {
                 .and_then(|index| self.statuses.get(index))
                 .copied()
                 .unwrap_or(self.then);
-            capacitor_search_status::CAPACITOR_SEARCH_STATUS
-                .place(status)
-                .map(|status| status.apply(0))
+            SEARCH_STATUS.place(status).map(|status| status.apply(0))
         } else {
             None
         }
@@ -355,7 +363,11 @@ fn a_lock_seen_within_the_poll_is_observed_and_one_not_seen_is_recorded_and_goes
             .models(AT_ONCE),
         );
         let outcome = run.result.expect("a lock not seen goes on");
-        assert_eq!(outcome.lock_observed, observed, "{lock:?}");
+        assert_eq!(
+            outcome.lock == crate::wait::Seen::Ready,
+            observed,
+            "{lock:?}"
+        );
         assert_eq!(run.lock_reads(), reads as usize, "{lock:?}");
         assert_eq!(
             run.record.last().map(|last| (last.site, last.transaction)),
@@ -363,7 +375,7 @@ fn a_lock_seen_within_the_poll_is_observed_and_one_not_seen_is_recorded_and_goes
             "{lock:?}"
         );
         // The search ran after the poll either way.
-        assert_eq!(outcome.initial_cap, Synthesizer::SHORT.calibrated);
+        assert_eq!(outcome.initial_cap.get(), Synthesizer::SHORT.calibrated);
     }
 }
 
@@ -377,12 +389,12 @@ fn the_search_restarts_upward_from_the_initial_code_and_averages_the_accepted() 
     let mut candidates = run.programmed();
     let last = candidates.pop();
     assert_eq!(candidates, [100, 99, 98, 97, 96, 101, 102, 103]);
-    assert_eq!(outcome.initial_cap, 100);
+    assert_eq!(outcome.initial_cap.get(), 100);
     assert_eq!(outcome.accepted_cap_samples, 3);
-    assert_eq!(outcome.final_cap, (100 + 97 + 101) / 3);
+    assert_eq!(outcome.final_cap.get(), (100 + 97 + 101) / 3);
     // The final code is programmed last.
-    assert_eq!(last, Some(outcome.final_cap));
-    assert!(outcome.lock_observed);
+    assert_eq!(last, Some(outcome.final_cap.get()));
+    assert_eq!(outcome.lock, crate::wait::Seen::Ready);
     assert_eq!(run.record, PhyRecord::CLEAN);
 }
 
@@ -397,7 +409,7 @@ fn a_search_with_none_accepted_runs_both_directions_to_their_bound_and_keeps_the
     assert_eq!(candidates.first(), Some(&100));
     assert_eq!(candidates.get(per_direction), Some(&101));
     assert_eq!(outcome.accepted_cap_samples, 0);
-    assert_eq!(outcome.final_cap, 100);
+    assert_eq!(outcome.final_cap.get(), 100);
     assert_eq!(candidates.last(), Some(&100));
 }
 
@@ -431,8 +443,11 @@ fn the_upward_search_runs_past_511_programming_nine_bits_and_keeps_the_neighbour
     assert_eq!(up.get(14..16), Some(&[0x1ff, 0][..]));
     assert_eq!(u16::from(outcome.accepted_cap_samples), per_direction);
     // The vendor's selection: the requests' sum over their count, 15 345 / 30.
-    assert_eq!(outcome.final_cap, requests.sum::<u16>() / per_direction);
-    assert_eq!(outcome.final_cap, 0x1ff);
+    assert_eq!(
+        outcome.final_cap.get(),
+        requests.sum::<u16>() / per_direction
+    );
+    assert_eq!(outcome.final_cap.get(), 0x1ff);
     assert_eq!(*final_code, 0x1ff);
     // Each ninth-bit write after a low byte's changes that bit alone in the
     // byte it read: the register holds what was last written to it (zero
@@ -479,7 +494,7 @@ fn the_search_averages_the_vendor_s_wrapped_requests_where_a_candidate_falls_bel
         2 * CAP_SEARCH_SAMPLES_PER_DIRECTION
     );
     assert_eq!(down.wrapping_add(up), 150);
-    assert_eq!(outcome.final_cap, 2);
+    assert_eq!(outcome.final_cap.get(), 2);
     assert_eq!(candidates.last(), Some(&2));
 }
 
@@ -497,7 +512,7 @@ fn a_selection_above_511_programs_its_nine_bits() {
     let run = searched(0, statuses, 3);
     let outcome = run.result.expect("done");
     assert_eq!(outcome.accepted_cap_samples, 2);
-    assert_eq!(outcome.final_cap, 0x7ffe);
+    assert_eq!(outcome.final_cap.get(), 0x7ffe);
     assert_eq!(run.programmed().last(), Some(&0x1fe));
 }
 
@@ -513,7 +528,7 @@ fn a_selection_negative_as_a_request_programs_zero() {
     let run = searched(0, statuses, 3);
     let outcome = run.result.expect("done");
     assert_eq!(outcome.accepted_cap_samples, 1);
-    assert_eq!(outcome.final_cap, 0xffff);
+    assert_eq!(outcome.final_cap.get(), 0xffff);
     assert_eq!(run.programmed().last(), Some(&0));
 }
 
@@ -795,7 +810,6 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
             },
             capacitor_low,
             capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-            capacitor_search_status::CAPACITOR_SEARCH_STATUS,
             lock_status::{CALIBRATED_CAPACITOR_HIGH, LOCK_STATUS},
             restart_high::{RESTART_HIGH, RESTART_LOW},
         },
@@ -871,7 +885,7 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
         byte(hardware, capacitor_low::ADDRESS, low);
         field(hardware, CAPACITOR_HIGH, high & 1);
         settle(counter, 5);
-        read(hardware, CAPACITOR_SEARCH_STATUS);
+        read(hardware, SEARCH_STATUS);
     }
     counter.label("phy_rfpll_cap_init_cal_new: the final code");
     byte(hardware, capacitor_low::ADDRESS, 0xfe);
@@ -922,8 +936,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
     use crate::journal_runs::{poll, settle};
     use analog_i2c::rfpll::{
         calibrated_capacitor_low, capacitor_high::CAPACITOR_HIGH, capacitor_low,
-        capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
-        capacitor_search_status::CAPACITOR_SEARCH_STATUS, lock_status::CALIBRATED_CAPACITOR_HIGH,
+        capacitor_search_enable::CAPACITOR_SEARCH_ENABLE, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
     use oer_soc_espressif_esp32s31_hal::radio::phy::registers::analog_master;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_block as analog_bus;
@@ -972,7 +985,7 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
         low(hardware, candidate_low);
         field(hardware, CAPACITOR_HIGH, high & 1);
         settle(counter, 5);
-        read(hardware, CAPACITOR_SEARCH_STATUS);
+        read(hardware, SEARCH_STATUS);
     }
     counter.label("phy_rfpll_cap_init_cal_track: the final code, no settle");
     low(hardware, 0xfe);
@@ -1026,10 +1039,10 @@ fn the_tracking_search_s_order_is_the_vendor_s() {
         panic!("the search ended done")
     };
     assert_eq!(record, PhyRecord::CLEAN);
-    assert_eq!(search.initial_cap, 0x1fe);
-    assert_eq!(search.selected_cap, 0x1fe);
+    assert_eq!(search.initial_cap.get(), 0x1fe);
+    assert_eq!(search.selected_cap.get(), 0x1fe);
     assert_eq!(search.accepted_samples, 0);
-    assert_eq!(search.delta(), 0);
+    assert_eq!(search.correction().delta(), 0);
 }
 
 /// The tracking's search averages the codes it accepted, as the direct
@@ -1058,12 +1071,12 @@ fn the_tracking_search_selects_the_mean_of_the_accepted() {
     }
     .expect("done");
     let mut codes = programmed(&bus_commands(&log.accesses()));
-    assert_eq!(codes.pop(), Some(search.selected_cap));
+    assert_eq!(codes.pop(), Some(search.selected_cap.get()));
     assert_eq!(codes, [100, 99, 98, 97, 96, 101, 102, 103]);
-    assert_eq!(search.initial_cap, 100);
+    assert_eq!(search.initial_cap.get(), 100);
     assert_eq!(search.accepted_samples, 3);
-    assert_eq!(search.selected_cap, (100 + 97 + 101) / 3);
-    assert_eq!(search.delta(), -1);
+    assert_eq!(search.selected_cap.get(), (100 + 97 + 101) / 3);
+    assert_eq!(search.correction().delta(), -1);
     // No lock read: the tracking's search reads the lock's byte once, for
     // the initial code's ninth bit.
     assert_eq!(status_byte_reads(&bus_commands(&log.accesses())), 1);

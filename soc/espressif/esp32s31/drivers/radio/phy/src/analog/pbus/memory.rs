@@ -20,74 +20,44 @@ use oer_soc_espressif_esp32s31_hal::radio::phy::memory::{
     PbusMemoryCommand, PbusMemoryGroupBoundary,
 };
 
-const GROUP_COUNT: u8 = 12;
-
-const TABLE_A: [u32; 8] = [
+const TABLE_A: [u32; 5] = [
     0x0004_01ff,
     0x0008_01ff,
     0x0014_01ff,
     0x0018_01ff,
     0x0048_01ff,
-    0,
-    0,
-    0,
 ];
 
-const TABLE_B: [u32; 8] = [
-    0x0005_01ff,
-    0x0014_f9ff,
-    0x0048_01ff,
-    0x0044_17ff,
-    0x00f0_0000,
-    0x00f1_0000,
-    0x00f2_0000,
-    0x00f4_0000,
-];
+/// Its second and third words are the group's.
+const fn table_b(second: u32, third: u32) -> [u32; 8] {
+    [
+        0x0005_01ff,
+        second,
+        third,
+        0x0044_17ff,
+        0x00f0_0000,
+        0x00f1_0000,
+        0x00f2_0000,
+        0x00f4_0000,
+    ]
+}
 
-const TABLE_C: [u32; 8] = [
+const TABLE_C: [u32; 5] = [
     0x0004_01ff,
     0x0048_01ff,
     0x0014_01ff,
     0x0018_01ff,
     0x0044_01ff,
-    0,
-    0,
-    0,
 ];
 
-const TABLE_D: [u32; 8] = [0x0014_f9ff, 0x0057_81ff, 0x00f3_0000, 0, 0, 0, 0, 0];
-
-const TABLE_E: [u32; 8] = [0x0014_fdff, 0x0057_81ff, 0x00f3_0000, 0, 0, 0, 0, 0];
-
-const fn group_count(group: u8) -> u8 {
-    match group {
-        0 | 2 | 6 | 8 => 8,
-        1 | 3 | 7 | 9 => 5,
-        4 | 10 => 3,
-        _ => 1,
-    }
-}
-
-const fn word_at(words: [u32; 8], index: u8) -> u32 {
-    match index {
-        0 => words[0],
-        1 => words[1],
-        2 => words[2],
-        3 => words[3],
-        4 => words[4],
-        5 => words[5],
-        6 => words[6],
-        _ => words[7],
-    }
-}
-
-const fn first_table() -> [u32; 8] {
+/// Its third word is the group's.
+const fn first_table(third: u32) -> [u32; 8] {
     [
         oer_soc_espressif_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_002_data(
             crate::analog::pbus::RX_PATH,
         ),
         0x0044_01ff,
-        0x0017_13ff,
+        third,
         0x0048_03ff,
         0x0054_01ff,
         0x0004_87ff,
@@ -96,62 +66,57 @@ const fn first_table() -> [u32; 8] {
     ]
 }
 
-const fn data_word(group: u8, index: u8) -> u32 {
-    match group {
-        0 => word_at(first_table(), index),
-        1 | 7 => word_at(TABLE_A, index),
-        2 => word_at(TABLE_B, index),
-        3 | 9 => word_at(TABLE_C, index),
-        4 => word_at(TABLE_D, index),
-        5 | 11 => 0x0054_01ff,
-        6 => {
-            if index == 2 {
-                0x0017_17ff
-            } else {
-                word_at(first_table(), index)
-            }
-        }
-        8 => match index {
-            1 => 0x0014_fdff,
-            2 => {
-                oer_soc_espressif_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_014_data(
-                    crate::analog::pbus::BLUETOOTH_TX_PATH,
-                )
-            }
-            _ => word_at(TABLE_B, index),
-        },
-        10 => word_at(TABLE_E, index),
-        _ => word_at(TABLE_D, index),
-    }
-}
+/// The twelve groups' words, in the memory's order.
+const GROUPS: [&[u32]; 12] = [
+    &first_table(0x0017_13ff),
+    &TABLE_A,
+    &table_b(0x0014_f9ff, 0x0048_01ff),
+    &TABLE_C,
+    &[0x0014_f9ff, 0x0057_81ff, 0x00f3_0000],
+    &[0x0054_01ff],
+    &first_table(0x0017_17ff),
+    &TABLE_A,
+    &table_b(
+        0x0014_fdff,
+        oer_soc_espressif_esp32s31_hal::radio::phy::memory::pbus_memory_parameter_014_data(
+            crate::analog::pbus::BLUETOOTH_TX_PATH,
+        ),
+    ),
+    &TABLE_C,
+    &[0x0014_fdff, 0x0057_81ff, 0x00f3_0000],
+    &[0x0054_01ff],
+];
 
 /// The twelve group boundaries: each group's first and last entry, the
 /// groups laid one after another from entry 0.
-pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUP_COUNT as usize] = {
+pub(super) const BOUNDARIES: [PbusMemoryGroupBoundary; GROUPS.len()] = {
     // Every place is written below; group 0's empty boundary fills them first.
     let filler = match PbusMemoryGroupBoundary::new(0, 0, 0) {
         Some(boundary) => boundary,
         None => panic!("group 0 is one of the twelve"),
     };
-    let mut boundaries = [filler; GROUP_COUNT as usize];
+    let mut boundaries = [filler; GROUPS.len()];
     // Each place in turn, walked as a slice: one group a place.
     let mut rest: &mut [PbusMemoryGroupBoundary] = &mut boundaries;
+    let mut groups: &[&[u32]] = &GROUPS;
     let (mut group, mut first) = (0, 0);
-    while let [place, tail @ ..] = rest {
-        let last = first + group_count(group) - 1;
+    while let ([place, tail @ ..], [words, later @ ..]) = (rest, groups) {
+        let size = words.len() as u8;
+        let last = first + size - 1;
         *place = match PbusMemoryGroupBoundary::new(group, first, last) {
             Some(boundary) => boundary,
             None => panic!("a group of the twelve"),
         };
-        first += group_count(group);
+        first += size;
         group += 1;
         rest = tail;
+        groups = later;
     }
     boundaries
 };
 
 /// The table's entries: the boundary a group's first entry publishes,
-/// the entry's data word ([`data_word`] of its group and place) and its
+/// the entry's data word and its
 /// command, from 0x200 on.
 #[derive(Clone, Copy)]
 pub(super) struct Slot {
@@ -172,10 +137,11 @@ const FILLER: Slot = Slot {
 
 /// The number of entries: the sum of the groups' sizes.
 const ENTRY_COUNT: usize = {
-    let (mut group, mut count) = (0, 0);
-    while group < GROUP_COUNT {
-        count += group_count(group) as usize;
-        group += 1;
+    let mut groups: &[&[u32]] = &GROUPS;
+    let mut count = 0;
+    while let [words, later @ ..] = groups {
+        count += words.len();
+        groups = later;
     }
     count
 };
@@ -186,27 +152,30 @@ pub(super) const SLOTS: [Slot; ENTRY_COUNT] = {
     // group's entries take the next of its size, the first publishing the
     // group's boundary.
     let mut rest: &mut [Slot] = &mut slots;
-    let mut groups: &[PbusMemoryGroupBoundary] = &BOUNDARIES;
-    let (mut group, mut entry) = (0, 0_u16);
-    while let [boundary, later @ ..] = groups {
-        let mut index = 0;
-        while index < group_count(group) {
+    let mut boundaries: &[PbusMemoryGroupBoundary] = &BOUNDARIES;
+    let mut groups: &[&[u32]] = &GROUPS;
+    let mut entry = 0_u16;
+    while let ([boundary, next @ ..], [words, later @ ..]) = (boundaries, groups) {
+        let mut published = Some(*boundary);
+        let mut words: &[u32] = words;
+        while let [word, others @ ..] = words {
             let [place, tail @ ..] = rest else {
                 panic!("the table holds every group's entries");
             };
             *place = Slot {
-                boundary: if index == 0 { Some(*boundary) } else { None },
-                word: data_word(group, index),
+                boundary: published,
+                word: *word,
                 command: match PbusMemoryCommand::new(0x200 + entry) {
                     Some(command) => command,
                     None => panic!("every command fits ten bits"),
                 },
             };
+            published = None;
             rest = tail;
-            index += 1;
+            words = others;
             entry += 1;
         }
-        group += 1;
+        boundaries = next;
         groups = later;
     }
     slots

@@ -11,14 +11,18 @@ pub fn power_port<T: SharedPhyAccess + ?Sized>(owner: &mut T) -> PowerPort<'_, T
     PowerPort(owner)
 }
 
-// The family port's one translation of its flags into the atoms.
+// The family port's one translation into the atoms.
 impl<T: SharedPhyAccess + ?Sized> AnalogI2cPowerAccess for PowerPort<'_, T> {
-    fn set_rf_circuit_power(&mut self, enabled: bool) {
-        if enabled {
-            SharedPhyAccess::power_on_rf_circuits(self.0);
-        } else {
-            SharedPhyAccess::power_off_rf_circuits(self.0);
-        }
+    fn power_on_rf_circuits(&mut self) {
+        SharedPhyAccess::power_on_rf_circuits(self.0);
+    }
+
+    fn power_off_rf_circuits(&mut self) {
+        SharedPhyAccess::power_off_rf_circuits(self.0);
+    }
+
+    fn tie_bb_i2c_power(&mut self) {
+        SharedPhyAccess::tie_baseband_i2c_power(self.0);
     }
 
     /// The tie is a write trigger: its release writes nothing.
@@ -31,11 +35,7 @@ impl<T: SharedPhyAccess + ?Sized> AnalogI2cPowerAccess for PowerPort<'_, T> {
     // no observable of the tie was read, so the release stays a write of
     // nothing, as the trigger class gives it. The owner's word, 2026-12-13:
     // the departure is accepted.
-    fn set_bb_i2c_power_tie(&mut self, enabled: bool) {
-        if enabled {
-            SharedPhyAccess::tie_baseband_i2c_power(self.0);
-        }
-    }
+    fn release_bb_i2c_power(&mut self) {}
 }
 
 /// Clear the RF-circuit power image inside complete `phy_xpd_rf_new`.

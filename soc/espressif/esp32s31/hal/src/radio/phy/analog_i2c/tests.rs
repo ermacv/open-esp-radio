@@ -19,10 +19,10 @@ fn each_flag_of_the_power_port_is_the_atom_it_names() {
             |hardware| {
                 let mut port = super::power_port(hardware);
                 // Each tie between two atoms, so that its place is seen.
-                port.set_rf_circuit_power(true);
-                port.set_bb_i2c_power_tie(true);
-                port.set_rf_circuit_power(false);
-                port.set_bb_i2c_power_tie(false);
+                port.power_on_rf_circuits();
+                port.tie_bb_i2c_power();
+                port.power_off_rf_circuits();
+                port.release_bb_i2c_power();
             },
             |hardware| {
                 hardware.power_on_rf_circuits();

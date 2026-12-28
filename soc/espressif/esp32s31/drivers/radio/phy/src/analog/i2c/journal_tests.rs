@@ -768,7 +768,11 @@ fn the_charge_pump_polls_its_lock_and_goes_on_without_it() {
             pump(lock, 3),
         ));
         let outcome = run.result.expect("a lock not seen goes on");
-        assert_eq!(outcome.lock_observed, observed, "{lock:?}");
+        assert_eq!(
+            outcome.lock == crate::wait::Seen::Ready,
+            observed,
+            "{lock:?}"
+        );
         assert_eq!(run.commands(), 12 + lock_reads, "{lock:?}");
         // The lock reads, and the result's read, of the status byte.
         assert_eq!(
@@ -815,7 +819,7 @@ fn the_charge_pump_runs_the_rom_s_order() {
             let mut record = PhyRecord::CLEAN;
             let outcome = rfpll_charge_pump::<_>(counter, hardware, &mut record, PUMP_SITE)
                 .expect("the hosts idle");
-            assert!(outcome.lock_observed);
+            assert_eq!(outcome.lock, crate::wait::Seen::Ready);
         },
         |counter, hardware| {
             counter.label("phy_rfpll_chgp_cal: the enable cleared, the pulse");

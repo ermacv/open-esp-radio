@@ -149,26 +149,28 @@ impl<T: SharedPhyAccess + ?Sized> oer_soc_espressif_family_radio_phy::pbus::Pbus
     for Port<'_, T>
 {
     // The family bus trait's one translation into the bits' names.
-    fn set_work_mode(&mut self, enabled: bool) {
-        use oer_soc_espressif_esp32s31_pac::fe::mode::WorkModeEnable;
+    fn enable_work_mode(&mut self) {
         ops::set_work_mode(
             &mut phy_blocks_mut(self.0).phy_pbus,
-            if enabled {
-                WorkModeEnable::Enabled
-            } else {
-                WorkModeEnable::Disabled
-            },
+            oer_soc_espressif_esp32s31_pac::fe::mode::WorkModeEnable::Enabled,
         );
     }
-    fn set_debug_mode(&mut self, enabled: bool) {
-        use oer_soc_espressif_esp32s31_pac::fe::pbus_command::DebugModeEnable;
+    fn disable_work_mode(&mut self) {
+        ops::set_work_mode(
+            &mut phy_blocks_mut(self.0).phy_pbus,
+            oer_soc_espressif_esp32s31_pac::fe::mode::WorkModeEnable::Disabled,
+        );
+    }
+    fn enable_debug_mode(&mut self) {
         ops::set_debug_mode(
             &mut phy_blocks_mut(self.0).phy_pbus,
-            if enabled {
-                DebugModeEnable::Enabled
-            } else {
-                DebugModeEnable::Disabled
-            },
+            oer_soc_espressif_esp32s31_pac::fe::pbus_command::DebugModeEnable::Enabled,
+        );
+    }
+    fn disable_debug_mode(&mut self) {
+        ops::set_debug_mode(
+            &mut phy_blocks_mut(self.0).phy_pbus,
+            oer_soc_espressif_esp32s31_pac::fe::pbus_command::DebugModeEnable::Disabled,
         );
     }
 }

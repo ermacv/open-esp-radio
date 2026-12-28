@@ -13,7 +13,7 @@ fn radio_final_iteration_publishes_the_codes_actually_forced_and_baseband_exhaus
         let request = PhyRxDcCalibrationRequest {
             bank: PhyRxGainDcBank::Wifi,
             stage,
-            control: 0x800,
+            window: crate::calibration::estimator::Window::constant::<0x800>(),
             initial: ReceiveDcPair::MIDDLE,
             correction: Correction::Saturated,
             rx_saturation: crate::rx::saturation::RxSaturation::Clear,
@@ -105,7 +105,7 @@ fn a_saturated_baseband_correction_moves_each_code_at_most_five() {
         let request = PhyRxDcCalibrationRequest {
             bank: PhyRxGainDcBank::Wifi,
             stage: PhyRxDcCalibrationStage::Baseband,
-            control: 0x800,
+            window: crate::calibration::estimator::Window::constant::<0x800>(),
             initial: ReceiveDcPair::MIDDLE,
             correction,
             rx_saturation: crate::rx::saturation::RxSaturation::Clear,

@@ -276,7 +276,9 @@ fn vendor_receive<A: Answers>(
     state.apply_rx_iq_outcome(coefficient);
     crate::hardware::configure_phy_rx_table(
         hardware,
-        PhyRxTableInitParameters { parameter_121: 79 },
+        PhyRxTableInitParameters {
+            wifi: crate::calibration::baseband::TableLimit::number(79),
+        },
     );
     agc::set_saturation_bit_26(hardware);
     agc::disable_rf_rx_saturation(hardware);
@@ -295,8 +297,8 @@ fn vendor_receive<A: Answers>(
     crate::hardware::configure_phy_registers(
         hardware,
         PhyRegisterInitParameters {
-            parameter_121: 71,
-            parameter_120: 75,
+            wifi: crate::calibration::baseband::TableLimit::number(71),
+            shared: crate::calibration::baseband::TableLimit::number(75),
         },
     );
     agc::update_baseband_registers(hardware);

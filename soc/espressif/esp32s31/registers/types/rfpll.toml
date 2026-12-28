@@ -145,6 +145,7 @@ read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0xc, sources = ["
 
 [[registers.fields]]
 name = "RFPLL_CAPACITOR_SEARCH_STATUS"
+values = [{ name = "ACCEPTED", value = 0, description = "The search counts the candidate into its average, in either direction.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }, { name = "ENDS_DESCENT", value = 1, description = "The second candidate that reads it ends the search downwards; upwards it counts for nothing.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }, { name = "ENDS_ASCENT", value = 2, description = "The second candidate that reads it ends the search upwards; downwards it counts for nothing.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }]
 bits = "3:2"
 class = "plain"
 description = "RFPLL capacitor-search status field."

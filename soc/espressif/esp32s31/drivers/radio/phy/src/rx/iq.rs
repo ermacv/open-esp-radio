@@ -11,6 +11,7 @@
 //! An estimate that never reads ready disables the estimator all the same
 //! and answers [`crate::fault::PhyFault`].
 
+use crate::calibration::estimator::BinaryWindow;
 use crate::{
     analog::pbus::{ForceTest, PbusPath, PbusPoint, Selector},
     calibration::iq::{IqCorrection, IqStep},
@@ -34,12 +35,11 @@ pub struct PhyRxIqMismatchSnapshot {
 }
 
 /// Exact signed arithmetic from ROM `phy_rxiq_get_mis`.
-pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> IqStep {
-    let shift = u32::from(exponent.wrapping_sub(2) & 0x1f);
-    let sum_i = snapshot.sum_i >> shift;
-    let difference_i = snapshot.difference_i >> shift;
-    let difference_q = snapshot.difference_q >> shift;
-    let sum_q = snapshot.sum_q >> shift;
+pub fn rxiq_mismatch(window: BinaryWindow, snapshot: PhyRxIqMismatchSnapshot) -> IqStep {
+    let sum_i = window.scaled(snapshot.sum_i);
+    let difference_i = window.scaled(snapshot.difference_i);
+    let difference_q = window.scaled(snapshot.difference_q);
+    let sum_q = window.scaled(snapshot.sum_q);
 
     let real = sum_i.wrapping_add(sum_q);
     let imaginary = difference_i.wrapping_sub(difference_q);
@@ -76,15 +76,10 @@ pub fn rxiq_mismatch(exponent: u8, snapshot: PhyRxIqMismatchSnapshot) -> IqStep 
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PhyRxIqCoverRequest {
-    pub exponent: u8,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PhyRxIqRfCalibrationRequest {
     pub selector: crate::hardware::ToneSelector,
     pub attenuation: crate::tx::calibration::ToneAttenuation,
-    pub exponent: u8,
+    pub window: BinaryWindow,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

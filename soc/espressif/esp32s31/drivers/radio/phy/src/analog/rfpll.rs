@@ -29,10 +29,53 @@ pub(crate) use procedure::{
 pub const CAP_SEARCH_SAMPLES_PER_DIRECTION: u8 = 30;
 /// Direction-specific boundary statuses which end one search direction early.
 const CAP_SEARCH_BOUNDARIES: u8 = 2;
-/// Two-bit capacitor-search statuses.
-const CAP_STATUS_ACCEPTED: u8 = 0;
-const CAP_STATUS_INCREASE: u8 = 1;
-const CAP_STATUS_DECREASE: u8 = 2;
+
+/// The calibrated capacitor as the RFPLL holds it: ten bits.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_read_pll_cap`: block `0x62` register 5, then register 7's
+/// bits 1:0 as the ninth and tenth bits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CapacitorReading(u16);
+
+impl CapacitorReading {
+    /// The byte and the two bits as read.
+    pub(crate) const fn read(low: u8, high: u8) -> Self {
+        Self(u16::from_le_bytes([low, high]))
+    }
+
+    /// The reading.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// The request that asks for this reading's code.
+    pub(crate) const fn request(self) -> CapacitorRequest {
+        CapacitorRequest(self.0)
+    }
+
+    /// The reading `value`, for a test.
+    #[cfg(test)]
+    pub(crate) const fn of(value: u16) -> Self {
+        Self(value)
+    }
+}
+
+/// A capacitor a search asks for: the vendor's sixteen bits, wrapped below zero and not bounded
+/// above. What is programmed of it is [`RfpllCapacitorCode::programmed`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CapacitorRequest(u16);
+
+impl CapacitorRequest {
+    /// The request's sixteen bits.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
+    /// The request `value`: a search's candidate or its average.
+    pub(crate) const fn of(value: u16) -> Self {
+        Self(value)
+    }
+}
 
 /// A programmable RFPLL capacitor code: nine bits, the low byte at
 /// `RFPLL_CAPACITOR_LOW` and bit 8 in `RFPLL_CAPACITOR_HIGH`.
@@ -72,7 +115,8 @@ impl RfpllCapacitorCode {
     /// vendor writes that bit is not known, and no stand run stands behind
     /// either: the initial codes of our boards lie mid-range, where no
     /// search reaches above `0x1ff`.
-    pub const fn programmed(requested: u16) -> Self {
+    pub const fn programmed(request: CapacitorRequest) -> Self {
+        let requested = request.0;
         if requested.cast_signed() < 0 {
             Self(0)
         } else {
@@ -216,9 +260,9 @@ pub struct RfpllFrequencyRequest {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllFrequencyOutcome {
-    pub lock_observed: bool,
-    pub initial_cap: u16,
-    pub final_cap: u16,
+    pub lock: crate::wait::Seen,
+    pub initial_cap: CapacitorReading,
+    pub final_cap: CapacitorRequest,
     pub accepted_cap_samples: u8,
 }
 

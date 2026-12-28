@@ -12,7 +12,7 @@ fn the_mismatch_is_the_vendor_s_ratio_of_the_shifted_words() {
         sum_q: 0xe000,
     };
     assert_eq!(
-        rxiq_mismatch(14, snapshot),
+        rxiq_mismatch(BinaryWindow::constant::<14>(), snapshot),
         IqStep {
             gain: 26,
             phase: 45
@@ -24,7 +24,10 @@ fn the_mismatch_is_the_vendor_s_ratio_of_the_shifted_words() {
         difference_q: 0,
         sum_q: 253 << 12,
     };
-    assert_eq!(rxiq_mismatch(14, snapshot), IqStep { gain: 3, phase: 2 });
+    assert_eq!(
+        rxiq_mismatch(BinaryWindow::constant::<14>(), snapshot),
+        IqStep { gain: 3, phase: 2 }
+    );
     // All words zero: the power is one.
     let zero = PhyRxIqMismatchSnapshot {
         sum_i: 0,
@@ -32,7 +35,10 @@ fn the_mismatch_is_the_vendor_s_ratio_of_the_shifted_words() {
         difference_q: 0,
         sum_q: 0,
     };
-    assert_eq!(rxiq_mismatch(14, zero), IqStep { gain: 0, phase: 0 });
+    assert_eq!(
+        rxiq_mismatch(BinaryWindow::constant::<14>(), zero),
+        IqStep { gain: 0, phase: 0 }
+    );
 }
 
 /// A small power, so that the gain's and the phase's quotients both
@@ -47,7 +53,7 @@ fn a_small_power_divides_both_ratios_by_itself() {
         sum_q: 0,
     };
     assert_eq!(
-        rxiq_mismatch(2, snapshot),
+        rxiq_mismatch(BinaryWindow::constant::<2>(), snapshot),
         IqStep {
             gain: -25,
             phase: 26

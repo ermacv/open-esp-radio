@@ -89,12 +89,15 @@ pub struct SignalPowerSnapshot {
 /// The body at `0x2f82_89d4`, size `0xb4`, first replaces
 /// `ESTIMATOR_CONFIG.BITS_26_27_OPAQUE` with one, then replaces
 /// `ESTIMATOR_CONTROL.BITS_19_20_OPAQUE` with two, and finally publishes the
-/// caller's low fifteen control bits. The diagnostic halfword write, delays
+/// caller's fifteen control bits. The diagnostic halfword write, delays
 /// and readiness loop are deliberately owned by the PHY transition.
-pub fn configure(registers: &mut impl SharedPhyAccess, control: u16) {
+pub fn configure(
+    registers: &mut impl SharedPhyAccess,
+    window: oer_portable_values_bounded::bits::U16<15>,
+) {
     ops::configure(
         &mut phy_blocks_mut(registers).phy_iq_estimator_oracle,
-        control,
+        window.get(),
     );
 }
 

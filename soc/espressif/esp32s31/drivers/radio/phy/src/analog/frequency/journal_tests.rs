@@ -40,7 +40,7 @@ use super::{
     PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest, PhyFrequencyCapCorrection,
     PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cRequest,
     PhyFrequencyTableOutcome, PhyFrequencyTableParameters, PhyFrequencyTableRequest, RecordWord,
-    TableEntry, cap_memory, channel_frequency_init, frequency_i2c, frequency_i2c_descriptor,
+    TableEntry, cap_memory, channel_frequency_init, frequency_i2c, frequency_i2c_descriptors,
     frequency_table, payload_bits, phy_frequency_cap_adjusted_word, phy_frequency_memory_record,
     read_word, record_address,
 };
@@ -141,8 +141,8 @@ const TABLE: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
         outer_xtal_duty: crate::analog::crystal_duty::CrystalDuty::of(0x24),
         sdm_register_six_upper: 0b1010_1000,
     },
-    low_frequency_cap: 0x0a0,
-    high_frequency_cap: 0x1f0,
+    low_frequency_cap: crate::analog::rfpll::CapacitorReading::of(0x0a0),
+    high_frequency_cap: crate::analog::rfpll::CapacitorReading::of(0x1f0),
 };
 
 #[test]
@@ -375,17 +375,14 @@ const PUBLICATION_COMMANDS: usize = 5;
 /// their order.
 fn publication_words(outcome: PhyFrequencyI2cOutcome) -> Vec<(u16, u32, u8)> {
     let mut expected = Vec::new();
-    for index in 0..11 {
-        let descriptor = frequency_i2c_descriptor(
-            index,
-            outcome.rfpll_register_0b,
-            outcome.sdm_register_0,
-            outcome.front_end_register_3,
-        );
-        for copy in 0..descriptor.memory_write_count() {
-            let (address, value, mode) = descriptor.memory_write(copy);
+    for descriptor in frequency_i2c_descriptors(
+        outcome.rfpll_register_0b,
+        outcome.sdm_register_0,
+        outcome.front_end_register_3,
+    ) {
+        descriptor.each(|address, value, mode| {
             expected.push((address.get(), payload_bits(value), mode));
-        }
+        });
     }
     expected
 }
@@ -531,8 +528,8 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
     let outcome = run.result.expect("done");
     let calibration = outcome.calibration;
     for point in [calibration.nominal, calibration.low, calibration.high] {
-        assert!(point.lock_observed);
-        assert_eq!(point.initial_cap, Synthesizer::SHORT.calibrated);
+        assert_eq!(point.lock, crate::wait::Seen::Ready);
+        assert_eq!(point.initial_cap.get(), Synthesizer::SHORT.calibrated);
     }
     assert_eq!(run.record, PhyRecord::CLEAN);
     // The table from the low and high runs' capacitors, then the cold
@@ -544,8 +541,12 @@ fn a_cold_initialization_calibrates_three_frequencies_and_publishes_the_table_fr
             // These answers give the SDM byte the command's own data, zero.
             sdm_register_six_upper: 0,
         },
-        low_frequency_cap: calibration.low.final_cap,
-        high_frequency_cap: calibration.high.final_cap,
+        low_frequency_cap: crate::analog::rfpll::CapacitorReading::of(
+            calibration.low.final_cap.get(),
+        ),
+        high_frequency_cap: crate::analog::rfpll::CapacitorReading::of(
+            calibration.high.final_cap.get(),
+        ),
     };
     assert_eq!(
         calibration.table,
@@ -592,13 +593,16 @@ fn the_table_takes_its_capacitors_read_again_after_the_low_and_the_high_run() {
     let read_again = (0x100 | 0x80, 0x100 | 0xe0);
     assert_eq!(
         (
-            calibration.table.low_frequency_cap,
-            calibration.table.high_frequency_cap
+            calibration.table.low_frequency_cap.get(),
+            calibration.table.high_frequency_cap.get()
         ),
         read_again
     );
     assert_ne!(
-        (calibration.low.final_cap, calibration.high.final_cap),
+        (
+            calibration.low.final_cap.get(),
+            calibration.high.final_cap.get()
+        ),
         read_again,
         "the runs' selections are not what the table takes"
     );
@@ -608,8 +612,8 @@ fn the_table_takes_its_capacitors_read_again_after_the_low_and_the_high_run() {
             outer_xtal_duty: CHANNEL_INIT.outer_xtal_duty,
             sdm_register_six_upper: 0,
         },
-        low_frequency_cap: read_again.0,
-        high_frequency_cap: read_again.1,
+        low_frequency_cap: crate::analog::rfpll::CapacitorReading::of(read_again.0),
+        high_frequency_cap: crate::analog::rfpll::CapacitorReading::of(read_again.1),
     };
     let mut writes = table_words(table);
     writes.extend(publication_words(outcome.i2c));
@@ -656,7 +660,7 @@ fn a_lock_not_seen_in_the_initialization_is_recorded_and_it_goes_on() {
     );
     let calibration = run.result.expect("a lock not seen goes on").calibration;
     for point in [calibration.nominal, calibration.low, calibration.high] {
-        assert!(!point.lock_observed);
+        assert_eq!(point.lock, crate::wait::Seen::NotReady);
     }
     assert_eq!(
         run.record.last().map(|last| (last.site, last.transaction)),
@@ -962,7 +966,7 @@ fn vendor_cold_initialization<S: AnalogSpace>(
             poll(counter, OBSERVATION),
         )
         .expect("the bus is idle");
-        u16::from_le_bytes([low, high])
+        crate::analog::rfpll::CapacitorReading::read(low, high)
     };
     counter.label("phy_rfpll_set_freq at 0x960");
     run(0x960, hardware, &mut record);

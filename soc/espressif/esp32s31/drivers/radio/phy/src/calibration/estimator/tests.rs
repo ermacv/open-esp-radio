@@ -1,7 +1,7 @@
 use super::*;
 
 const REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
-    control: 0x0fa0,
+    window: Window::constant::<0x0fa0>(),
     mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
 };
 

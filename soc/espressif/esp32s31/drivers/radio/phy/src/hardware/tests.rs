@@ -127,8 +127,8 @@ fn the_register_init_is_the_rom_s_twelve_children() {
             super::configure_phy_registers(
                 hardware,
                 crate::calibration::baseband::PhyRegisterInitParameters {
-                    parameter_121: 0x4b,
-                    parameter_120: 0x47,
+                    wifi: crate::calibration::baseband::TableLimit::number(0x4b),
+                    shared: crate::calibration::baseband::TableLimit::number(0x47),
                 },
             );
         },
@@ -149,7 +149,7 @@ fn the_rx_table_is_seventy_nine_entries_the_register_init_and_the_agc() {
             super::configure_phy_rx_table(
                 hardware,
                 crate::calibration::baseband::PhyRxTableInitParameters {
-                    parameter_121: 0x4b,
+                    wifi: crate::calibration::baseband::TableLimit::number(0x4b),
                 },
             );
         },

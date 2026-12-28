@@ -23,8 +23,8 @@ const REQUEST: PhyFrequencyTableRequest = PhyFrequencyTableRequest {
         outer_xtal_duty: CrystalDuty::of(0x35),
         sdm_register_six_upper: 0xa8,
     },
-    low_frequency_cap: 0x0c8,
-    high_frequency_cap: 0x118,
+    low_frequency_cap: crate::analog::rfpll::CapacitorReading::of(0x0c8),
+    high_frequency_cap: crate::analog::rfpll::CapacitorReading::of(0x118),
 };
 
 #[test]
@@ -156,16 +156,20 @@ fn modeled_frequency_records_match_the_old_packing() {
     for (low, high) in [(0, 0), (0, 511), (511, 0), (200, 280)] {
         for upper in [0, 7, 8, 0x55, 0xf8, 0xff] {
             let request = PhyFrequencyTableRequest {
-                low_frequency_cap: low,
-                high_frequency_cap: high,
+                low_frequency_cap: crate::analog::rfpll::CapacitorReading::of(low),
+                high_frequency_cap: crate::analog::rfpll::CapacitorReading::of(high),
                 parameters: PhyFrequencyTableParameters {
                     sdm_register_six_upper: upper,
                     ..REQUEST.parameters
                 },
             };
             for index in [0, 1, 42, 64, 84] {
-                let frequency = super::PHY_FREQUENCY_TABLE_FIRST_CODE + u16::from(index);
-                let cap = super::interpolated_cap(low, high, index);
+                let frequency = 0x960 + u16::from(index);
+                let cap = super::interpolated_cap(
+                    crate::analog::rfpll::CapacitorReading::of(low),
+                    crate::analog::rfpll::CapacitorReading::of(high),
+                    TableEntry::try_from_byte(index).expect("an entry of the table"),
+                );
                 let sdm = crate::analog::rfpll::calculate_rfpll_sdm(
                     SynthesizerFrequency::from_mhz(frequency),
                 )
@@ -225,8 +229,10 @@ fn modeled_cap_correction_writes_only_nine_bit_codes_as_the_rom_does() {
 fn modeled_frequency_i2c_commands_match_old_bytes_and_field_updates() {
     for byte in 0..=u8::MAX {
         {
-            for index in 0..11 {
-                let descriptor = super::frequency_i2c_descriptor(index, byte, byte, byte);
+            for (index, descriptor) in super::frequency_i2c_descriptors(byte, byte, byte)
+                .into_iter()
+                .enumerate()
+            {
                 // The shared RX gain calibration's enable is set:
                 // `phy_param[0x1af]` = 1.
                 let old_data = match index {
@@ -236,18 +242,19 @@ fn modeled_frequency_i2c_commands_match_old_bytes_and_field_updates() {
                     10 => [byte | 4, byte & !4, byte | 4],
                     _ => [0; 3],
                 };
-                assert_eq!(descriptor.data, old_data);
-                for copy in 0..descriptor.memory_write_count() {
-                    let (_, word, _) = descriptor.memory_write(copy);
-                    let register_block = u32::from(descriptor.address.block())
-                        | (u32::from(descriptor.address.index()) << 8);
-                    let old = if descriptor.kind() >= 2 {
-                        register_block
-                    } else {
-                        register_block | (u32::from(old_data[usize::from(copy)]) << 16)
-                    };
-                    assert_eq!(payload_bits(word), old);
-                }
+                let words = match index {
+                    10 => 3,
+                    _ => 1,
+                };
+                let register_block = u32::from(descriptor.address.block())
+                    | (u32::from(descriptor.address.index()) << 8);
+                let mut written = std::vec::Vec::new();
+                descriptor.each(|_, word, _| written.push(payload_bits(word)));
+                let old = old_data[..words]
+                    .iter()
+                    .map(|data| register_block | (u32::from(*data) << 16))
+                    .collect::<std::vec::Vec<_>>();
+                assert_eq!(written, old, "{index}");
             }
         }
     }

@@ -26,8 +26,8 @@ pub(crate) fn configure_phy_registers(
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::enable_iq_correction(registers);
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::initialize_registers(
         registers,
-        parameters.parameter_121,
-        parameters.parameter_120,
+        parameters.wifi.get(),
+        parameters.shared.get(),
     );
     oer_soc_espressif_esp32s31_hal::radio::phy::agc::set_saturation_gain(registers, 0x0008_1825);
     oer_soc_espressif_esp32s31_hal::radio::phy::baseband::initialize_baseband(registers);
@@ -63,8 +63,8 @@ pub(crate) fn configure_phy_rx_table(
     configure_phy_registers(
         registers,
         crate::calibration::baseband::PhyRegisterInitParameters {
-            parameter_121: parameters.parameter_121,
-            parameter_120: crate::calibration::baseband::PHY_RX_TABLE_ENTRY_COUNT,
+            wifi: parameters.wifi,
+            shared: crate::calibration::baseband::TableLimit::ENTRIES,
         },
     );
     configure_phy_bb_agc_register_update(registers);

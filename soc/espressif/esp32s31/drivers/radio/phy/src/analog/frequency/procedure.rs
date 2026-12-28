@@ -11,7 +11,7 @@ use super::{
     PhyChannelFrequencyInitOutcome, PhyChannelFrequencyInitRequest, PhyFrequencyCapMemoryOutcome,
     PhyFrequencyCapMemoryRequest, PhyFrequencyI2cOutcome, PhyFrequencyI2cPublication,
     PhyFrequencyI2cRequest, PhyFrequencyTableOutcome, PhyFrequencyTableParameters,
-    PhyFrequencyTableRequest, RecordWord, TableEntry, frequency_i2c_descriptor,
+    PhyFrequencyTableRequest, RecordWord, TableEntry, frequency_i2c_descriptors,
     phy_frequency_cap_adjusted_word, phy_frequency_memory_record, record_address,
 };
 use crate::{
@@ -23,9 +23,6 @@ use crate::{
     record::{PhyRecord, WaitSite},
 };
 use oer_soc_espressif_esp32s31_hal::radio::phy::frequency::FrequencyMemoryPayload;
-
-/// The descriptors `phy_freq_i2c_write_set` publishes.
-const DESCRIPTORS: u8 = 11;
 
 const SEARCH_ENABLE: FieldValue = routed!(
     analog_i2c::rfpll::capacitor_search_enable::CAPACITOR_SEARCH_ENABLE,
@@ -122,17 +119,12 @@ pub(crate) fn frequency_i2c<K: SettleCounter + crate::wait::WaitTally + ?Sized>(
     let sdm_register_0 = read_byte(counter, registers, SDM_REGISTER_0, record, site)?;
     let front_end_register_3 = read_byte(counter, registers, FRONT_END_REGISTER_3, record, site)?;
     if let PhyFrequencyI2cPublication::MemoryAndAddresses = request.publication {
-        for index in 0..DESCRIPTORS {
-            let descriptor = frequency_i2c_descriptor(
-                index,
-                rfpll_register_0b,
-                sdm_register_0,
-                front_end_register_3,
-            );
-            for copy in 0..descriptor.memory_write_count() {
-                let (address, value, mode) = descriptor.memory_write(copy);
+        for descriptor in
+            frequency_i2c_descriptors(rfpll_register_0b, sdm_register_0, front_end_register_3)
+        {
+            descriptor.each(|address, value, mode| {
                 frequency::write_memory(registers, address, value, mode);
-            }
+            });
         }
     }
     frequency::configure_i2c_number_addresses(registers, NUMBER_ADDRESSES);

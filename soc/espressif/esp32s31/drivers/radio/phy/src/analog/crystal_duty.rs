@@ -87,7 +87,8 @@ const CANDIDATE_COUNT: u8 = 24;
 const INITIAL_SAMPLE_COUNT: u8 = 4;
 /// The samples' count as the divisor of their mean: a nonzero constant.
 const SAMPLE_DIVISOR: i64 = INITIAL_SAMPLE_COUNT as i64;
-const SIGNAL_POWER_SHIFT: u8 = 12;
+const SIGNAL_POWER_WINDOW: crate::calibration::estimator::BinaryWindow =
+    crate::calibration::estimator::BinaryWindow::constant::<12>();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutySearchOutcome {
@@ -342,7 +343,7 @@ fn candidate_power<
         crate::rx::signal_power::signal_power::<K>(
             counter,
             registers,
-            SIGNAL_POWER_SHIFT,
+            SIGNAL_POWER_WINDOW,
             record,
             site,
         )

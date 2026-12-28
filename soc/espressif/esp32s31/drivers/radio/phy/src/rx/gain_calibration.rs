@@ -28,7 +28,7 @@ pub struct PhyRxDcCalibrationRequest {
     /// The calibration bank the search fills.
     pub bank: PhyRxGainDcBank,
     pub stage: PhyRxDcCalibrationStage,
-    pub control: u16,
+    pub window: crate::calibration::estimator::Window,
     pub initial: ReceiveDcPair,
     pub correction: Correction,
     pub rx_saturation: crate::rx::saturation::RxSaturation,

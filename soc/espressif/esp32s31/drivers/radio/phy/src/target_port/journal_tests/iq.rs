@@ -11,9 +11,9 @@ use crate::analog::dcode::DcodePair;
 use crate::analog::rfpll::journal_tests::{AT_ONCE, CountedSpace, Synthesizer};
 use crate::journal_runs::{self as runs, same, settle, vendor_force, work_mode};
 use crate::rx::iq::{
-    PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
-    PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqRfCalibrationRequest, rx_iq_cover,
-    rx_iq_data, rx_iq_gain, rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
+    PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome, PhyRxIqGainParameters,
+    PhyRxIqInitParameters, PhyRxIqRfCalibrationRequest, rx_iq_cover, rx_iq_data, rx_iq_gain,
+    rx_iq_init, rx_iq_mismatch, rx_iq_rf_calibration, rx_iq_total_power,
 };
 use crate::{
     analog::pbus::{PbusPath, PbusPoint, Selector},
@@ -509,7 +509,13 @@ fn the_total_power_is_one_estimate_whole_its_accumulator_over_128() {
         same(
             || models(script),
             |counter, hardware, record| {
-                rx_iq_total_power::<_>(counter, hardware, 0x3ff, record, WaitSite::RxIqGain)
+                rx_iq_total_power::<_>(
+                    counter,
+                    hardware,
+                    crate::calibration::estimator::Window::constant::<0x3ff>(),
+                    record,
+                    WaitSite::RxIqGain,
+                )
             },
             |counter, hardware| {
                 let _ended = vendor_total_power(counter, hardware, ready);
@@ -570,7 +576,13 @@ fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
         let (result, record) = same(
             || models(script),
             |counter, hardware, record| {
-                rx_iq_mismatch::<_>(counter, hardware, 0x4000, 14, record, WaitSite::RxIqGain)
+                rx_iq_mismatch::<_>(
+                    counter,
+                    hardware,
+                    crate::calibration::estimator::BinaryWindow::constant::<14>(),
+                    record,
+                    WaitSite::RxIqGain,
+                )
             },
             |counter, hardware| {
                 let _ended = vendor_mismatch(
@@ -600,38 +612,41 @@ fn the_mismatch_reads_its_words_after_ready_and_before_its_disable() {
 /// phase against its own; the final bounded pair written last.
 #[test]
 fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
-    let cover = |signal, exponent, control, writes: Cover| {
-        same(
-            || models(estimating(0, signal)),
-            |counter, hardware, record| {
-                rx_iq_cover::<_>(
-                    counter,
-                    hardware,
-                    PhyRxIqCoverRequest { exponent },
-                    record,
-                    WaitSite::RxIqGain,
-                )
-            },
-            |counter, hardware| {
-                assert!(vendor_cover(
-                    counter,
-                    hardware,
-                    control,
-                    writes,
-                    crate::wait::Seen::Ready
-                ));
-            },
-        )
-    };
+    let cover =
+        |signal, window: crate::calibration::estimator::BinaryWindow, control, writes: Cover| {
+            same(
+                || models(estimating(0, signal)),
+                |counter, hardware, record| {
+                    rx_iq_cover::<_>(counter, hardware, window, record, WaitSite::RxIqGain)
+                },
+                |counter, hardware| {
+                    assert!(vendor_cover(
+                        counter,
+                        hardware,
+                        control,
+                        writes,
+                        crate::wait::Seen::Ready
+                    ));
+                },
+            )
+        };
     let outcome = |gain, phase| (Ok(IqCorrection::new(gain, phase)), PhyRecord::CLEAN);
-    // The field holds the low fifteen bits: `1 << 15` writes zero. The
-    // corrections are ratios of the words: every exponent's shift gives
+    // The corrections are ratios of the words: every window's scale gives
     // the same.
-    for (exponent, control) in [(13, 0x2000), (14, 0x4000), (15, 0)] {
+    for (window, control) in [
+        (
+            crate::calibration::estimator::BinaryWindow::constant::<13>(),
+            0x2000,
+        ),
+        (
+            crate::calibration::estimator::BinaryWindow::constant::<14>(),
+            0x4000,
+        ),
+    ] {
         assert_eq!(
-            cover(Signal::Constant(A), exponent, control, COVER_A),
+            cover(Signal::Constant(A), window, control, COVER_A),
             outcome(6, -4),
-            "{exponent}"
+            "{window:?}"
         );
     }
     // Corrections 38 and 46: the second pass's gain is bounded to 31 as it
@@ -639,7 +654,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
     assert_eq!(
         cover(
             Signal::Constant(words(296, 40)),
-            14,
+            crate::calibration::estimator::BinaryWindow::constant::<14>(),
             0x4000,
             [(0, 0), (31, -46), (31, -63)]
         ),
@@ -649,7 +664,7 @@ fn the_cover_writes_bounded_coefficients_around_two_mismatches() {
     assert_eq!(
         cover(
             Signal::Constant(words(216, -40)),
-            14,
+            crate::calibration::estimator::BinaryWindow::constant::<14>(),
             0x4000,
             [(0, 0), (-31, 33), (-31, 63)]
         ),
@@ -665,7 +680,7 @@ fn the_rf_calibration_runs_the_cover_inside_the_tone() {
     let request = PhyRxIqRfCalibrationRequest {
         selector: crate::hardware::ToneSelector::Calibration,
         attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(0x30),
-        exponent: 14,
+        window: crate::calibration::estimator::BinaryWindow::constant::<14>(),
     };
     for (ready, expected) in [(true, Ok(IqCorrection::new(6, -4))), (false, Err(PhyFault))] {
         let (result, record) = same(

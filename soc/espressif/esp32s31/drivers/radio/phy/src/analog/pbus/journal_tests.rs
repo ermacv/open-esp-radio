@@ -167,8 +167,8 @@ fn the_rom_s_clear(
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
     log.label("phy_pbus_clear_reg: debug mode");
     let mut bus = port(hardware);
-    bus.set_work_mode(false);
-    bus.set_debug_mode(true);
+    bus.disable_work_mode();
+    bus.enable_debug_mode();
     for (label, selector, path, value) in [
         ("force test 1 of 12: RFTX A, first path, 0", RftxA, First, 0),
         (
@@ -223,8 +223,8 @@ fn the_rom_s_clear(
     }
     log.label("phy_pbus_clear_reg: work mode");
     let mut bus = port(hardware);
-    bus.set_debug_mode(false);
-    bus.set_work_mode(true);
+    bus.disable_debug_mode();
+    bus.enable_work_mode();
     let _ = bus.wifi_baseband_enabled();
     if baseband == WifiBaseband::Enabled {
         log.label("phy_pbus_clear_reg: the work mode's pulse");

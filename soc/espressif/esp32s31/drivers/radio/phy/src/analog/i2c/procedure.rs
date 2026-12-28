@@ -573,8 +573,5 @@ pub(crate) fn rfpll_charge_pump<K: SettleCounter + WaitTally + ?Sized>(
         site,
     )?;
     let byte = read_charge_pump(counter, registers, record, site)?;
-    Ok(RfpllChargePumpOutcome {
-        byte,
-        lock_observed: lock == crate::wait::Seen::Ready,
-    })
+    Ok(RfpllChargePumpOutcome { byte, lock })
 }

@@ -373,7 +373,7 @@ impl PhyRfInitParameterSnapshot {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RfpllChargePumpOutcome {
     pub byte: ChargePumpByte,
-    pub lock_observed: bool,
+    pub lock: crate::wait::Seen,
 }
 
 #[cfg(test)]

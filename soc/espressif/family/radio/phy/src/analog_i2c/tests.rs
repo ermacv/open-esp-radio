@@ -14,12 +14,20 @@ struct FakePmu {
 }
 
 impl AnalogI2cPowerAccess for FakePmu {
-    fn set_rf_circuit_power(&mut self, enabled: bool) {
-        self.operations.push(Operation::SetRfCircuitPower(enabled));
+    fn power_on_rf_circuits(&mut self) {
+        self.operations.push(Operation::SetRfCircuitPower(true));
     }
 
-    fn set_bb_i2c_power_tie(&mut self, enabled: bool) {
-        self.operations.push(Operation::SetBbI2cPowerTie(enabled));
+    fn power_off_rf_circuits(&mut self) {
+        self.operations.push(Operation::SetRfCircuitPower(false));
+    }
+
+    fn tie_bb_i2c_power(&mut self) {
+        self.operations.push(Operation::SetBbI2cPowerTie(true));
+    }
+
+    fn release_bb_i2c_power(&mut self) {
+        self.operations.push(Operation::SetBbI2cPowerTie(false));
     }
 }
 

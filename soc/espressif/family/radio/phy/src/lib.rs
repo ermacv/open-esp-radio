@@ -1,4 +1,3 @@
-#![expect(clippy::fn_params_excessive_bools, reason = "the PHY's blocks")]
 //! PHY analog and PBus operations over chip-owned register ports.
 #![no_std]
 #![forbid(unsafe_code)]
@@ -12,8 +11,10 @@ pub mod pbus {
 
     /// Owned PBus register atoms.
     pub trait PbusAccess {
-        fn set_work_mode(&mut self, enabled: bool);
-        fn set_debug_mode(&mut self, enabled: bool);
+        fn enable_work_mode(&mut self);
+        fn disable_work_mode(&mut self);
+        fn enable_debug_mode(&mut self);
+        fn disable_debug_mode(&mut self);
     }
 
     /// Work mode's semantic observation, supplied by the same PHY context.
@@ -23,14 +24,14 @@ pub mod pbus {
 
     /// Clear work mode before setting debug mode, preserving both fresh writes.
     pub fn configure_debug_mode(registers: &mut impl PbusAccess) {
-        registers.set_work_mode(false);
-        registers.set_debug_mode(true);
+        registers.disable_work_mode();
+        registers.enable_debug_mode();
     }
 
     /// Publish both mode writes before observing whether the caller must settle.
     pub fn configure_work_mode(registers: &mut impl PbusContext) -> bool {
-        registers.set_debug_mode(false);
-        registers.set_work_mode(true);
+        registers.disable_debug_mode();
+        registers.enable_work_mode();
         registers.wifi_baseband_enabled()
     }
 
@@ -50,11 +51,17 @@ pub mod pbus {
             enabled: bool,
         }
         impl PbusAccess for Port {
-            fn set_work_mode(&mut self, enabled: bool) {
-                self.events.borrow_mut().push(Edge::Work(enabled));
+            fn enable_work_mode(&mut self) {
+                self.events.borrow_mut().push(Edge::Work(true));
             }
-            fn set_debug_mode(&mut self, enabled: bool) {
-                self.events.borrow_mut().push(Edge::Debug(enabled));
+            fn disable_work_mode(&mut self) {
+                self.events.borrow_mut().push(Edge::Work(false));
+            }
+            fn enable_debug_mode(&mut self) {
+                self.events.borrow_mut().push(Edge::Debug(true));
+            }
+            fn disable_debug_mode(&mut self) {
+                self.events.borrow_mut().push(Edge::Debug(false));
             }
         }
         impl PbusContext for Port {

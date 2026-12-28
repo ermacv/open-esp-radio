@@ -56,7 +56,7 @@ fn modeled_capacitor_split_matches_the_old_packing() {
 #[test]
 fn a_request_programs_the_vendor_s_code_to_511_and_nine_bits_above() {
     let programmed = |requested: u16| {
-        let code = super::RfpllCapacitorCode::programmed(requested);
+        let code = super::RfpllCapacitorCode::programmed(super::CapacitorRequest::of(requested));
         u16::from_le_bytes([code.low_byte(), code.high_bit()])
     };
     for (requested, code) in [
