@@ -1928,12 +1928,12 @@ where
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> (Publishing, Again) {
-        let mut going = part(24, || {
+        let mut going = part(13, || {
             self.parts.end_window(turn.port, &self.queues);
             self.going_now(turn.port)
         });
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
-        let given = self.parts.gives();
+        let given = part(4, || self.parts.gives());
         for queue in given.each() {
             going.insert(queue);
         }
@@ -1953,33 +1953,37 @@ where
         let more = |port: &P, peer: Peer<PEERS>| more_than(queues, port, peer, 0);
         // A beacon goes before everybody, the station of the same radio too, for the two may have
         // one hardware queue.
-        let beacon = part(24, || {
+        let beacon = part(14, || {
             parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Beacon, &more)
         });
         parts.rest_behind(&mut going, turn.now);
-        let own = part(24, || {
+        let own = part(15, || {
             parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::First, &more)
         });
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
-        let data = publish_chosen(
-            turn.port,
-            &going,
-            |among| first_of(first, among, queues),
-            |port, queue| {
-                let form = match parts.goes(queue.peer()) {
-                    Goes::Nothing if given.has(queue) => Form::Given,
-                    // The poll ended in this pass, with the frame given up.
-                    Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
-                    Goes::All => Form::Fits,
-                    Goes::Next | Goes::Again(_) | Goes::First => {
-                        let replies = parts.reply_waits(queue.peer());
-                        Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
-                    }
-                };
-                parts.attempt(port, &gate, queue, form, &mut starting, events)
-            },
-        );
+        let data = part(17, || {
+            publish_chosen(
+                turn.port,
+                &going,
+                |among| first_of(first, among, queues),
+                |port, queue| {
+                    let form = match parts.goes(queue.peer()) {
+                        Goes::Nothing if given.has(queue) => Form::Given,
+                        // The poll ended in this pass, with the frame given up.
+                        Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
+                        Goes::All => Form::Fits,
+                        Goes::Next | Goes::Again(_) | Goes::First => {
+                            let replies = parts.reply_waits(queue.peer());
+                            Form::Alone(either(replies, more_than(queues, port, queue.peer(), 1)))
+                        }
+                    };
+                    part(18, || {
+                        parts.attempt(port, &gate, queue, form, &mut starting, events)
+                    })
+                },
+            )
+        });
         if data == Publishing::Went {
             for (category, before) in WmmAccessCategory::ALL.into_iter().zip(free) {
                 if before == HardwareIs::Free && air(turn.port, category) != HardwareIs::Free {
@@ -1987,18 +1991,22 @@ where
                 }
             }
         }
-        let missed = parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more);
+        let missed = part(16, || {
+            parts.publish_own(turn.port, &gate, &mut starting, OwnTurn::Missed, &more)
+        });
         let did = beacon.and(own).and(data).and(missed);
         // The clients go behind the last of the group's window, a client that sleeps is brought the next
         // when what its poll chose was dropped, and an own frame goes one at a time.
-        let again = if first.is_some()
-            || self.parts.sleeper() == Sleeper::One
-            || self.parts.own_frames(turn.port) == OwnFrames::Lie
-        {
-            Again::Anyway
-        } else {
-            Again::ByAFrame
-        };
+        let again = part(6, || {
+            if first.is_some()
+                || self.parts.sleeper() == Sleeper::One
+                || self.parts.own_frames(turn.port) == OwnFrames::Lie
+            {
+                Again::Anyway
+            } else {
+                Again::ByAFrame
+            }
+        });
         (did, again)
     }
 
