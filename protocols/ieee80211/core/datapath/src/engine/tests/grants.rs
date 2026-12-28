@@ -93,6 +93,23 @@ fn a_run_of_grants_is_as_long_as_the_next_publication_and_what_may_be_out() {
     });
 }
 
+/// The budget and the buffers end with one grant: a queue that still waits is owed a round, though
+/// nothing more may be lent now.
+#[test]
+fn a_queue_past_the_budget_is_owed_a_round_though_every_buffer_is_out() {
+    running::<StationModel, _>(|run| {
+        let mut slot = MaybeUninit::<RoomOf<Engine<'_, '_>>>::uninit();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        around.net.pace = Pace::Later;
+        linked(&mut *engine, |peer| agree(peer, UP0, 8, &mut around));
+        around.net.offer(1, UP0, DESTINATION);
+        around.net.offer(2, WmmUserPriority::UP6, DESTINATION);
+        around.net.offer(3, WmmUserPriority::UP1, DESTINATION);
+        assert_eq!(engine.offered(&mut around.turn()), Rest::Round);
+        assert_eq!(out(&around), 4, "what may be out at once");
+    });
+}
+
 /// A work raised just after the network said that no more waits is granted: "no more"
 /// takes no bit. The two cross on their lanes: the engine reads the raise first.
 #[test]
