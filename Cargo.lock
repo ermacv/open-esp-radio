@@ -2139,6 +2139,7 @@ dependencies = [
  "heapless",
  "oer-build-chip-render",
  "oer-hil-agent",
+ "oer-hil-services-profile",
  "oer-hil-services-wifi-port",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",
@@ -3425,6 +3426,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-core-datapath"
 version = "0.1.0"
 dependencies = [
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-records-contracts-events",
  "oer-portable-time-values",

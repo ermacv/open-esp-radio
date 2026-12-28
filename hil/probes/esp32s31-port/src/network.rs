@@ -192,6 +192,35 @@ fn write(slot: &mut Slot<'_>, (to, own): ([u8; 6], [u8; 6]), payload: &[u8], mor
     }
 }
 
+/// A full frame of `number`, by blocks and not by octets: the network's writing is not what is measured.
+fn write_full(
+    slot: &mut Slot<'_>,
+    (to, own): ([u8; 6], [u8; 6]),
+    number: u16,
+    more: More,
+) -> Answer {
+    let room = slot.octets();
+    let parts: [&[u8]; 5] = [
+        &to,
+        &own,
+        &service::ETHERTYPE,
+        &number.to_le_bytes(),
+        service::FULL_FRAME.get(2..).unwrap_or_default(),
+    ];
+    let mut at = 0_usize;
+    for part in parts {
+        let end = at.saturating_add(part.len());
+        if let Some(place) = room.get_mut(at..end) {
+            place.copy_from_slice(part);
+        }
+        at = end;
+    }
+    match slot.filled(at) {
+        Some(frame) => Answer::Written { frame, more },
+        None => Answer::Unused,
+    }
+}
+
 impl Offers {
     fn new(offer: &Offer, now: Instant) -> Self {
         Self {
@@ -214,14 +243,17 @@ impl Offers {
         if !self.goes(now) || !asked.has(Eui48::new(self.to), self.priority) {
             return Answer::Unused;
         }
-        let payload = service::payload(self.number);
+        let number = self.number;
         self.number = self.number.wrapping_add(1);
         self.left = self.left.saturating_sub(1);
         if let Pace::Every { micros } = self.pace {
             self.due = now.saturating_add(Duration::from_micros(micros.into()));
         }
         let more = if self.goes(now) { More::Yes } else { More::No };
-        write(slot, (self.to, own), &payload, more)
+        if cfg!(feature = "gate") {
+            return write_full(slot, (self.to, own), number, more);
+        }
+        write(slot, (self.to, own), &service::payload(number), more)
     }
 }
 
@@ -326,7 +358,11 @@ impl Came {
         let sent = known
             && (to_all || frame.destination.octets() == own)
             && frame.ether_type.octets() == service::ETHERTYPE
-            && frame.payload == service::payload(number);
+            && if cfg!(feature = "gate") {
+                frame.payload.get(2..) == service::FULL_FRAME.get(2..)
+            } else {
+                frame.payload == service::payload(number)
+            };
         if sent {
             of.came(number);
         } else {
