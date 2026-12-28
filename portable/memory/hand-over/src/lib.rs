@@ -43,7 +43,7 @@ pub use queue::{
     AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, Circulating, Circulation, CirculationRaise,
     CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, Lender, Lending, Lent,
-    Ticket, Whole, generation,
+    Scope, Ticket, Whole, generation,
 };
 pub use waking::{
     NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver, WakingSpscSendPermit,

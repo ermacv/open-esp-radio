@@ -12,7 +12,7 @@ macro_rules! passes {
     ) => {
         /// The level, a pass at a time.
         struct Passes<'a, 'p, 'r, 'u, 'id, E, L, W> {
-            radio: radio::Level<'a, 'p, 'r, 'id, Port<'id>>,
+            radio: radio::Level<'a, 'p, 'id, Scope<'r>, Port<'id>>,
             /// The radio's ends of the roles' lanes.
             lanes: L,
             up: Up<'p, 'u, PEERS>,

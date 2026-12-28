@@ -15,7 +15,7 @@ use core::task::{Context, Poll, Waker};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_crypto_software_aes::SoftwareAes128;
-use oer_portable_memory_hand_over::{Circulation, Ends, generation};
+use oer_portable_memory_hand_over::{Circulation, Ends, Scope, generation};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Set;
@@ -99,7 +99,7 @@ pub struct Types<'id, 's, B>(Brand<'id>, Brand<'s>, core::marker::PhantomData<fn
 impl<'id, 's, B: FrameRoom> StaTypes for Types<'id, 's, B> {
     type ArbiterPath = Child<Installation<'id>, 0>;
     type ConfigurationPath = Child<Installation<'id>, 1>;
-    type Ticket = station::StationTicket<'s>;
+    type Ticket = station::StationTicket<Scope<'s>>;
     type Block = B;
     type RxMeta = ModelMeta;
 }
@@ -403,9 +403,9 @@ pub struct Stands {
 
 /// The radio's ends of the three lanes.
 pub struct RadioSide<'p, 'r, 's, 'u, B, U> {
-    pub radio: radio::RadioEnd<'p, 'r, PortOn>,
-    pub station: station::RadioEnd<'p, 's, B, ModelCaps>,
-    pub units: RadioUnits<'p, 'u, U, ModelMeta, 1, UNITS>,
+    pub radio: radio::RadioEnd<'p, Scope<'r>, PortOn>,
+    pub station: station::RadioEnd<'p, Scope<'s>, B, ModelCaps>,
+    pub units: RadioUnits<'p, Scope<'u>, U, ModelMeta, 1, UNITS>,
 }
 
 /// What makes a level at the lanes' other end.
@@ -1149,7 +1149,7 @@ pub fn configuration<C: InstanceChannel>(
 
 pub fn resources<'id, 's, B: FrameRoom, C: InstanceChannel>(
     places: StationPlaces<'id, Child<Installation<'id>, 0>>,
-    tickets: [station::StationTicket<'s>; STATION_COMMANDS],
+    tickets: [station::StationTicket<Scope<'s>>; STATION_COMMANDS],
     block: B,
 ) -> StationResources<'id, Types<'id, 's, B>, C> {
     StationResources {

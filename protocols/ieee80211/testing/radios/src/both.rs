@@ -13,7 +13,7 @@ use core::pin::pin;
 use core::task::{Context, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
-use oer_portable_memory_hand_over::{Circulation, Ends, generation};
+use oer_portable_memory_hand_over::{Circulation, Ends, Scope, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Index;
@@ -116,7 +116,7 @@ pub const OWN_ON: u8 = 11;
 pub type On = BssChannel<ModelCaps>;
 type Port<'id> =
     ModelPort<'id, StationAccessPointModel<CLIENTS>, MODEL_PLACES, Frame, TxList<PEERS>>;
-pub type Tickets<'b, 'c, 'q, 'w> = LaneTickets<'b, 'c, 'q, 'w, CLIENTS>;
+pub type Tickets<'b, 'c, 'q, 'w> = LaneTickets<Scope<'b>, Scope<'c>, Scope<'q>, Scope<'w>, CLIENTS>;
 type Engine<'e, 'id, 's, 'b, 'c, 'q, 'w> = EngineOfBoth<
     'e,
     'id,
@@ -134,7 +134,7 @@ type Engine<'e, 'id, 's, 'b, 'c, 'q, 'w> = EngineOfBoth<
     MODEL_TX_BUFFERS,
     MODEL_PLACES,
     WINDOW,
-    StationTicket<'s>,
+    StationTicket<Scope<'s>>,
     Tickets<'b, 'c, 'q, 'w>,
 >;
 type StationPart<'e, 'id> = Part<
@@ -463,8 +463,17 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
 
 /// The radio's ends of the roles' lanes.
 struct Ours<'p, 's, 'b, 'c, 'q, 'w> {
-    station: station::RadioEnd<'p, 's, ModelBlock, ModelCaps>,
-    access_point: access_point::RadioEnd<'p, 'b, 'c, 'q, 'w, ModelBlock, ModelCaps, CLIENTS>,
+    station: station::RadioEnd<'p, Scope<'s>, ModelBlock, ModelCaps>,
+    access_point: access_point::RadioEnd<
+        'p,
+        Scope<'b>,
+        Scope<'c>,
+        Scope<'q>,
+        Scope<'w>,
+        ModelBlock,
+        ModelCaps,
+        CLIENTS,
+    >,
 }
 
 passes! {

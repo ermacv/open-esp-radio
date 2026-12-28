@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 
-use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
+use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, Scope, generation};
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
@@ -60,7 +60,7 @@ type StationEngine<'r, 'id, 'lane> = EngineOfStation<
     MODEL_TX_BUFFERS,
     MODEL_PLACES,
     { MODEL_PLACES - 1 },
-    StationTicket<'lane>,
+    StationTicket<Scope<'lane>>,
 >;
 
 /// A network, a policy and a controller of nothing: no link is made.

@@ -347,8 +347,10 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         //   saw the cell's prior read complete, and the producer stays
         //   borrowed by the permit until this write.
         // - A circulation's ticket (`circulation.rs`): its brand is one
-        //   grant's, unique to the circulation, and the grant's split minted
-        //   `DEPTH` tickets. A ticket has one holder, so it is a value's in
+        //   grant's, unique to the circulation: of a scope's fresh lifetime,
+        //   or of a type whose one value the grant used up (`Single`'s
+        //   contract). The grant's split minted `DEPTH` tickets.
+        //   A ticket has one holder, so it is a value's in
         //   this queue, one of its two, or outside it. The sender holds one, so
         //   among the `DEPTH` cells written before this one some ticket went
         //   twice, and its second send came after its receive from this queue,
@@ -526,7 +528,7 @@ mod lending;
 
 pub use circulation::{
     Circulating, Circulation, CirculationRaise, CirculationReceive, CirculationSend,
-    CirculationTake, Ends, Grant, Ticket, Whole, generation,
+    CirculationTake, Ends, Grant, Scope, Ticket, Whole, generation,
 };
 pub use lending::{Lender, Lending, Lent};
 

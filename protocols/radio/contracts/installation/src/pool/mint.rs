@@ -2,7 +2,7 @@
 
 use crate::{LocalId, PathIdentity};
 use core::marker::PhantomData;
-use oer_portable_memory_hand_over::{Grant, generation};
+use oer_portable_memory_hand_over::{Grant, Scope, generation};
 use oer_portable_memory_placement::pinned;
 
 use super::{Brand, Child, PoolPath, Root};
@@ -95,7 +95,7 @@ impl<'id, P: PoolSet, Id: PathIdentity> Mint<'id, P, Id> {
 /// }
 /// ```
 pub fn branded<P: PoolSet, R>(
-    install: impl for<'id> AsyncFnOnce(Mint<'id, P>, Grant<'id>) -> (P::End<'id>, R),
+    install: impl for<'id> AsyncFnOnce(Mint<'id, P>, Grant<Scope<'id>>) -> (P::End<'id>, R),
 ) -> impl core::future::Future<Output = R> {
     generation(async move |grant| {
         pinned!(installed = install(Mint::new(), grant));
