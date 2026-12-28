@@ -25,6 +25,15 @@ use crate::transmit::program::of_legacy;
 
 /// The octets of a receive header without optional ones: the prefix, then the tail.
 pub const HEADER: usize = FRAME_AT;
+/// The octets of a long place that holds the longest unit an HT station has to receive, an A-MSDU of
+/// 3 839 octets, with its header: three buffers of 1 664.
+pub const LONG_PLACE: usize = 4_992;
+
+/// The longest frame of a unit in a long place of `place` octets: what is behind its receive header.
+pub const fn longest_in(place: usize) -> usize {
+    place.saturating_sub(HEADER)
+}
+
 /// A frame's FCS, which the MAC checks and writes to no buffer.
 const FCS: usize = 4;
 /// The MIC of CCMP-128, the one cipher whose keys the port writes (IEEE Std 802.11-2024, 12.5.2.2).

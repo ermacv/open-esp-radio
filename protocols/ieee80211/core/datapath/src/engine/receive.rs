@@ -80,7 +80,7 @@ use oer_protocols_ieee80211_wire::ccmp::{
     CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber, GroupKeyId,
 };
 use oer_protocols_ieee80211_wire::data::{
-    DataInterfaceRole, LLC_SNAP_HEADER_LEN, decapsulate_data_frames,
+    DataInterfaceRole, LLC_SNAP_HEADER_LEN, amsdu_of_body, msdu_of_body,
 };
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -1818,6 +1818,16 @@ fn payload_of<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
     bytes.get(usize::from(header.body).checked_add(hidden)?..)
 }
 
+/// The body of the data MPDU of `header` in `bytes`, when it carries whole MSDUs between a station and
+/// its access point; `None` of any other. The header was read once, as the unit was staged.
+fn whole_body<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
+    let whole = header.control.carries_msdu()
+        && !header.control.more_fragments()
+        && header.sequence_control.fragment().get() == 0;
+    let between = matches!(header.control.ds(), 1 | 2);
+    (whole && between).then(|| payload_of(header, bytes))?
+}
+
 /// How a data frame is addressed, from its DS bits: from the DS to a
 /// station, or to the DS from a client (IEEE Std 802.11-2024, 9.2.4.1.4).
 const fn role_of(header: &RxHeader) -> DataInterfaceRole {
@@ -1835,9 +1845,8 @@ fn only_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
     if header.qos.is_some_and(|qos| qos.amsdu()) {
         return None;
     }
-    let role = role_of(header);
-    let mut frames = decapsulate_data_frames(role, view.bytes).ok()?;
-    frames.next()?.ok().map(|msdu| msdu.ether_type)
+    let (ether_type, _) = msdu_of_body(whole_body(header, view.bytes)?).ok()?;
+    Some(ether_type)
 }
 
 /// Whether an MSDU of an A-MSDU is the network's.
@@ -1889,29 +1898,24 @@ fn msdus<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Result<Msdus, RxRefus
     let RxHead::Frame(header) = view.head else {
         return Err(RxRefusal::Undecapsulable);
     };
-    let role = role_of(header);
-    let mut frames =
-        decapsulate_data_frames(role, view.bytes).map_err(|_| RxRefusal::Undecapsulable)?;
-    let hidden = if header.control.protected() {
-        CCMP_HEADER_LEN
-    } else {
-        0
-    };
-    let body = usize::from(header.body).saturating_add(hidden);
+    let octets = whole_body(header, view.bytes).ok_or(RxRefusal::Undecapsulable)?;
+    // It lies at the end of the frame's bytes.
+    let body = view.bytes.len().saturating_sub(octets.len());
     let span = |at, length| Span::new(at, length).ok_or(RxRefusal::Undecapsulable);
-    if !frames.is_amsdu() {
-        let msdu = frames
-            .next()
-            .and_then(Result::ok)
-            .ok_or(RxRefusal::Undecapsulable)?;
-        let payload = body.saturating_add(LLC_SNAP_HEADER_LEN);
+    if !header.qos.is_some_and(|qos| qos.amsdu()) {
+        let (ether_type, payload) = msdu_of_body(octets).map_err(|_| RxRefusal::Undecapsulable)?;
+        let (destination, source) = match role_of(header) {
+            DataInterfaceRole::Station => (header.receiver, header.address3),
+            DataInterfaceRole::AccessPoint => (header.address3, header.transmitter),
+        };
         return Ok(Msdus::One {
-            destination: msdu.destination,
-            source: msdu.source,
-            ether_type: msdu.ether_type,
-            payload: span(payload, msdu.payload.len())?,
+            destination,
+            source,
+            ether_type,
+            payload: span(body.saturating_add(LLC_SNAP_HEADER_LEN), payload.len())?,
         });
     }
+    let frames = amsdu_of_body(octets).map_err(|_| RxRefusal::Undecapsulable)?;
     let (mut count, mut ours) = (0_u16, 0_u16);
     for frame in frames {
         let frame = frame.map_err(|_| RxRefusal::Undecapsulable)?;

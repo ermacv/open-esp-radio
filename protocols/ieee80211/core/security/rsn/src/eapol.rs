@@ -1,11 +1,10 @@
-//! Validated borrowed and owned RSN EAPOL-Key packets and MIC verification.
+//! Validated RSN EAPOL-Key packets, over the octets they lie in, and MIC verification.
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
 use crate::AkmKeys;
-use crate::{Akm, Kck, Ptk, RsnInterface, RsnKeyConfirmationKey};
+use crate::{Akm, Kck, Ptk, RsnKeyConfirmationKey};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
-use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{
     EapolKey, EapolLength, EapolParseError, KeyDataElements, KeyInformation,
 };
@@ -18,14 +17,6 @@ pub enum MicFailure<S> {
     Mismatch,
     /// The AES engine stopped.
     Engine(S),
-}
-
-pub const DEFAULT_EAPOL_FRAME_CAPACITY: usize = 512;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EapolCopyError {
-    CapacityExceeded,
-    Invalid(EapolParseError),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,52 +166,6 @@ impl<'a> EapolKeyFrame<'a> {
         engine: &mut E,
     ) -> Result<(), MicFailure<E::Stop>> {
         akm.verify_mic(kck, engine, self.0.mic_input(), self.0.mic())
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OwnedEapolFrame<const N: usize = DEFAULT_EAPOL_FRAME_CAPACITY> {
-    interface: RsnInterface,
-    peer: Eui48,
-    bytes: heapless::Vec<u8, N>,
-}
-
-impl<const N: usize> OwnedEapolFrame<N> {
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn invalidate_for_test(&mut self) {
-        self.bytes.clear();
-    }
-
-    /// A copy of the packet `bytes` begins with, without what follows it.
-    pub fn try_copy(
-        interface: RsnInterface,
-        peer: Eui48,
-        bytes: &[u8],
-    ) -> Result<Self, EapolCopyError> {
-        let packet = EapolKeyFrame::parse(bytes).map_err(EapolCopyError::Invalid)?;
-        let owned = heapless::Vec::from_slice(packet.bytes())
-            .map_err(|_| EapolCopyError::CapacityExceeded)?;
-        Ok(Self {
-            interface,
-            peer,
-            bytes: owned,
-        })
-    }
-
-    pub const fn interface(&self) -> RsnInterface {
-        self.interface
-    }
-
-    pub const fn peer(&self) -> Eui48 {
-        self.peer
-    }
-
-    pub fn as_bytes(&self) -> &[u8] {
-        self.bytes.as_slice()
-    }
-
-    pub fn key_frame(&self) -> Result<EapolKeyFrame<'_>, EapolParseError> {
-        EapolKeyFrame::parse(self.as_bytes())
     }
 }
 

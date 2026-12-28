@@ -15,9 +15,9 @@
 //! Received EAPOL reaches this module; nothing here panics on it.
 
 use crate::{
-    Akm, AssociationSecurityBinding, EapolKeyMessage, OwnedEapolFrame, Pmk, Ptk, PtkContext,
-    RsnInterface,
+    Akm, AssociationSecurityBinding, EapolKeyFrame, EapolKeyMessage, Pmk, Ptk, PtkContext,
     frames::{RsnPlainKeyData, RsnSigned, RsnUnwritten, message1, message3},
+    nonce::FreshNonce,
     state::RsnStateError,
 };
 use crate::{AkmKeys, MicFailure};
@@ -81,12 +81,6 @@ pub enum RsnApError<S> {
     Rejected(RsnStateError),
     /// The AES engine stopped.
     Engine(S),
-}
-
-impl<S> From<oer_protocols_ieee80211_wire::eapol::EapolParseError> for RsnApError<S> {
-    fn from(error: oer_protocols_ieee80211_wire::eapol::EapolParseError) -> Self {
-        Self::Rejected(RsnStateError::from(error))
-    }
 }
 
 /// Why a message was not built. Its replay counter stays spent and is not
@@ -209,29 +203,22 @@ pub struct Message3<'h> {
 impl RsnApHandshake {
     /// The handshake of an accepted association, before its Message 1:
     /// `binding` commits it to the association's security IEs.
-    ///
-    /// # Errors
-    ///
-    /// [`RsnStateError::ZeroNonce`]: the ANonce is no nonce.
     pub fn new(
         suite: RsnApSuite,
         authenticator: Eui48,
         supplicant: Eui48,
-        authenticator_nonce: Nonce,
+        authenticator_nonce: FreshNonce,
         binding: AssociationSecurityBinding,
-    ) -> Result<Self, RsnStateError> {
-        if authenticator_nonce.is_zero() {
-            return Err(RsnStateError::ZeroNonce);
-        }
-        Ok(Self {
+    ) -> Self {
+        Self {
             suite,
             authenticator,
             supplicant,
-            authenticator_nonce,
+            authenticator_nonce: authenticator_nonce.get(),
             last_counter: ReplayCounter::ZERO,
             awaited: AwaitedAnswers::NONE,
             phase: Phase::Unkeyed { binding },
-        })
+        }
     }
 
     pub const fn akm(&self) -> Akm {
@@ -269,7 +256,7 @@ impl RsnApHandshake {
         })
     }
 
-    /// Advance through Message 2 or Message 4 with the association's `pmk`.
+    /// Advance through Message 2 or Message 4 of the station with the association's `pmk`.
     ///
     /// A Message 2 derives the PTK and verifies its MIC; only then may its
     /// Key Data, the station's security IEs, decide the outcome, and a
@@ -279,38 +266,30 @@ impl RsnApHandshake {
     ///
     /// The frame was refused on admission or the engine stopped; the
     /// handshake is as it was.
-    pub fn on_eapol<const N: usize, E: Aes128Engine>(
+    pub fn on_eapol<E: Aes128Engine>(
         &mut self,
         pmk: &Pmk,
-        frame: &OwnedEapolFrame<N>,
+        key: EapolKeyFrame<'_>,
         engine: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
-        if frame.interface() != RsnInterface::AccessPoint {
-            return Err(RsnApError::Rejected(RsnStateError::WrongInterface));
-        }
-        if frame.peer() != self.supplicant {
-            return Err(RsnApError::Rejected(RsnStateError::WrongPeer));
-        }
-        let key = frame.key_frame()?;
         if key.key_info().descriptor_version() != self.akm().key_descriptor_version() {
             return Err(RsnApError::Rejected(
                 RsnStateError::UnsupportedDescriptorVersion,
             ));
         }
         match key.message() {
-            EapolKeyMessage::PairwiseMessage2 => self.on_message2(pmk, frame, engine),
-            EapolKeyMessage::PairwiseMessage4 => self.on_message4(frame, engine),
+            EapolKeyMessage::PairwiseMessage2 => self.on_message2(pmk, key, engine),
+            EapolKeyMessage::PairwiseMessage4 => self.on_message4(key, engine),
             _ => Err(RsnApError::Rejected(RsnStateError::UnsupportedMessage)),
         }
     }
 
-    fn on_message2<const N: usize, E: Aes128Engine>(
+    fn on_message2<E: Aes128Engine>(
         &mut self,
         pmk: &Pmk,
-        frame: &OwnedEapolFrame<N>,
+        key: EapolKeyFrame<'_>,
         engine: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
-        let key = frame.key_frame()?;
         let Phase::Unkeyed { binding } = &self.phase else {
             // Its replay counter and SNonce are public and authenticate no
             // repeated Message 2: Message 3's repeat answers it on its
@@ -350,12 +329,11 @@ impl RsnApHandshake {
         Ok(RsnApEapol::Keyed)
     }
 
-    fn on_message4<const N: usize, E: Aes128Engine>(
+    fn on_message4<E: Aes128Engine>(
         &mut self,
-        frame: &OwnedEapolFrame<N>,
+        key: EapolKeyFrame<'_>,
         engine: &mut E,
     ) -> Result<RsnApEapol, RsnApError<E::Stop>> {
-        let key = frame.key_frame()?;
         let Phase::Keyed { ptk } = &self.phase else {
             return Err(RsnApError::Rejected(RsnStateError::UnexpectedMessage));
         };

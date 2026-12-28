@@ -15,7 +15,7 @@ fn ht_capability() -> [u8; 28] {
     ht_capability_ie(
         HtLocalCapabilities::new(
             oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x00, 0x00]),
-            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0]),
+            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x14]),
         ),
         Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap(),
     )
@@ -29,25 +29,23 @@ const HE_CAPABILITY: [u8; 24] = [
 /// An HE Operation element: BSS color 27, default PE 4, ER-SU disabled.
 const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
 
-/// The station's own elements, each distinct, so a request shows which
-/// one it carries.
+/// The station's own elements.
 pub(super) static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
-    ht: oer_protocols_ieee80211_wire::station::HtCapabilityElements {
-        mhz20: ht_element(0x11),
-        mhz40: ht_element(0x22),
-    },
-    ht_with_he: ht_element(0x33),
+    ht: oer_protocols_ieee80211_wire::ht::HtLocalCapabilities::new(
+        oer_protocols_ieee80211_wire::ht::HtCapabilityInfo::from_bytes([0x0c, 0x10]),
+        oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x03]),
+    ),
     he: HE_CAPABILITY,
     he_extended: Some([127, 12, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     wmm: [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0],
 };
 
-/// An HT Capabilities element whose capability information is `marker`.
-const fn ht_element(marker: u8) -> [u8; 28] {
-    let mut element = [0; 28];
-    element[0] = 45;
-    element[1] = 26;
-    element[2] = marker;
+/// The station's HT Capabilities element at 20 MHz to the access point of [`ht_capability`], which takes
+/// A-MPDUs of 8 191 octets with 4 us between two MPDUs, or to nobody known.
+fn own_ht(peer: bool) -> Vec<u8> {
+    let mut element = std::vec![45, 26, 0x2c, 0x10, if peer { 0x14 } else { 0x03 }, 0xff];
+    element.resize(28, 0);
+    element[17] = 1;
     element
 }
 
@@ -195,7 +193,7 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
         let find = |needle: &[u8]| body.windows(needle.len()).any(|window| window == needle);
         assert!(find(&[33, 2, 0xf5, 20]), "Power Capability -11 / 20 dBm");
         assert!(find(&[255, 12, 60, 0, 0, 0, 1, 1, 2, 2, 4, 5, 0, 0]));
-        assert!(find(&ELEMENTS.ht_with_he), "the HE mode's HT Capabilities");
+        assert!(find(&own_ht(true)), "its HT Capabilities");
         assert!(find(&HE_CAPABILITY));
 
         world.receive(at(31), &response(&[&HE_CAPABILITY, &HE_OPERATION]));
@@ -236,7 +234,7 @@ fn an_access_point_without_he_gets_the_ht_request() {
         );
         // HT20 without the HE elements or the HE path's Power Capability.
         assert_eq!(request_elements(&request), HT_REQUEST);
-        assert!(request[28..].windows(28).any(|w| w == ELEMENTS.ht.mhz20));
+        assert!(request[28..].windows(28).any(|w| w == own_ht(true)));
 
         world.receive(at(31), &response(&[]));
         assert!(world.station.is_connected());
@@ -263,16 +261,16 @@ fn an_access_point_without_he_gets_the_ht_request() {
 #[test]
 fn a_probe_says_what_the_station_is() {
     let every = PHY_NON_HT_AND_HT.union(PHY_HE);
-    let [mhz20, with_he] = [ELEMENTS.ht.mhz20, ELEMENTS.ht_with_he].map(|ht| ht[2..].to_vec());
+    let [alone, linked] = [false, true].map(|peer| own_ht(peer)[2..].to_vec());
     type Says<'a> = Option<&'a Vec<u8>>;
     let rows: [(_, _, Says<'_>, Says<'_>); 5] = [
-        (every, PhyFormat::He, Some(&mhz20), Some(&with_he)),
-        (every, PhyFormat::Ht, Some(&mhz20), Some(&mhz20)),
-        (every, PhyFormat::NonHt, Some(&mhz20), None),
-        (PHY_HE, PhyFormat::He, Some(&with_he), Some(&with_he)),
+        (every, PhyFormat::He, Some(&alone), Some(&linked)),
+        (every, PhyFormat::Ht, Some(&alone), Some(&linked)),
+        (every, PhyFormat::NonHt, Some(&alone), None),
+        (PHY_HE, PhyFormat::He, Some(&alone), Some(&linked)),
         (PHY_NON_HT, PhyFormat::Ht, None, None),
     ];
-    for (formats, access_point, scanning, linked) in rows {
+    for (formats, access_point, scanning, with_link) in rows {
         installed(|mint| {
             let beacon = match access_point {
                 PhyFormat::NonHt => beacon().to_vec(),
@@ -300,7 +298,7 @@ fn a_probe_says_what_the_station_is() {
             while lost::probes(&world.frames[before..]).is_empty() {
                 world.advance();
             }
-            check(&world, linked);
+            check(&world, with_link);
         });
     }
 }
@@ -616,12 +614,12 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
             panic!("the association: {seen:?}");
         };
         // The response's AID (0xc02a less its two top bits), the access
-        // point's minimum MPDU start spacing (none) and its HE Operation:
+        // point's minimum MPDU start spacing (4 us) and its HE Operation:
         // default PE 4, ER-SU disabled, no co-hosted BSS.
         assert_eq!(association.association_id().value(), 0x2a);
         assert_eq!(
             association.minimum_mpdu_start_spacing(),
-            oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction
+            oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::Us4
         );
         assert_eq!(
             association.default_packet_extension(),

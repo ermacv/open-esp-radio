@@ -494,6 +494,18 @@ fn a_whole_window_reorders_across_its_hole() {
     assert_eq!(bench.store.retained().get(), 0);
 }
 
+/// The turns of the released wrap past a byte, and the frames keep their order across that.
+#[test]
+fn the_released_leave_in_their_order_however_many_went() {
+    let mut bench = Bench::<2, 16, 16>::new();
+    bench.agreed(0, 0);
+    for first in (100..700).step_by(2) {
+        assert_eq!(bench.receive(0, 0, first + 1, Free), Went::Retained);
+        assert_eq!(bench.receive(0, 0, first, Free), Went::Retained);
+        assert_eq!(bench.ready(), [(0, first), (0, first + 1)]);
+    }
+}
+
 /// Each agreement orders the frames of its own peer and TID: two clients
 /// under the same TID have two windows, and a lane without one passes.
 #[test]

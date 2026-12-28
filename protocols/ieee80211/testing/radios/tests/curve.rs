@@ -13,7 +13,7 @@ use oer_protocols_ieee80211_testing_radios::engine::Talks;
 use oer_protocols_ieee80211_testing_radios::ether::{self, End};
 use oer_protocols_ieee80211_testing_radios::network::{NETWORK_ON, Network};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Own, Pace, Plan, Shown, Told, retry,
+    By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_ieee80211_wire::status::StatusCode;
@@ -29,6 +29,7 @@ fn meeting(station: Owner, access_point: Owner) -> (Shown, Shown) {
         by: By::Engine,
         script,
         policy: &POLICY,
+        radio: &STEADY,
         cuts: &[],
         pace: Pace::Whole,
         network: Network::Wpa3,

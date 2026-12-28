@@ -81,4 +81,26 @@ the station's alone.
 - **One failure spends one attempt**: an attempt that failed, a link that is over, a start that was refused and a run that ended by
   itself are one each, and what comes of a failure while its pause runs is counted no more.
 - A link makes the attempts whole again. What the application asked for is no failure.
+- No pause of a role's is over sooner than the radio's own, so what `Interrupted` says of the next attempt holds.
 - Behind a link that stood the pause is the station's own (`StationPolicy::behind_a_link`).
+
+## A radio that keeps failing
+
+`failing::RadioPolicy` is the application's value too, one a radio: how many failures in a row (`most`), the pause behind each,
+from which on all that is under the port is taken down, and how long a run lasts that ends the row (`quiet`). An endless policy
+of a role's is for a network that is gone; a radio that does not work is not tried for ever by it.
+
+| | The row |
+|---|---|
+| a start that was refused, a run that ended by itself | one failure more, once for all roles |
+| a run that lasted for `quiet` | ended, however the run ends |
+| a halt that was asked for | ended: the radio did what it was for |
+| the radio is off between two runs | as it was, however long |
+
+- **The taking down** is `Action::TakeDown`, once a failure and with no run there; `Controller::is_down` brings its end. The radio
+  is not asked to run before that end nor within the pause. Who does it is the composition: the controller knows no PHY.
+- **Behind the last failure the radio is off**: each role that is wanted is given up, by its Connect or Start that waits or as
+  `Down`, with `RadioOff` and the failure for its cause, and all under the port is taken down.
+- **Off is no state.** The row is over and nobody wants the radio, so the next Connect or Start makes the whole start, without a
+  pause and without a reset of the chip.
+- A shutdown asks for no taking down any more, and waits for the end of one that is out.

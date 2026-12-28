@@ -9,6 +9,7 @@
 //! one level; the correction mode) are levels run by [`within`]: every
 //! one is taken down on every way out, in the reverse of its set-up.
 
+use crate::calibration::estimator::{BinaryWindow, Window};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::{SharedPhyAccess, SharedPhyContext},
@@ -16,10 +17,9 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 
 use super::{
-    LoopbackGain, PhyRxIqCoverRequest, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
+    LoopbackGain, PhyRxIqDataOutcome, PhyRxIqDataRequest, PhyRxIqGainOutcome,
     PhyRxIqGainParameters, PhyRxIqInitParameters, PhyRxIqMismatchSnapshot,
-    PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest, ROOT_TX_OFF,
-    loopback_gain_transaction, rxiq_mismatch, tone_pbus_transaction,
+    PhyRxIqRfCalibrationOutcome, PhyRxIqRfCalibrationRequest, loopback_gain_forces, rxiq_mismatch,
 };
 use crate::{
     calibration::iq::{IqCorrection, IqStep},
@@ -35,9 +35,9 @@ use crate::{
 /// The cover's passes. SOURCE: libphy `phy_rxiq_cover_mg_mp`.
 const COVER_PASSES: u8 = 2;
 
-/// The mismatch's exponent of the RF calibration. SOURCE: libphy
+/// The mismatch's window of the RF calibration. SOURCE: libphy
 /// `phy_get_rfcal_rxiq_data`'s call of `phy_rfcal_rxiq`.
-const RF_EXPONENT: u8 = 14;
+const RF_WINDOW: BinaryWindow = BinaryWindow::constant::<14>();
 
 /// The RF calibration's attempts at most. SOURCE: libphy
 /// `phy_get_rfcal_rxiq_data`.
@@ -51,9 +51,9 @@ const GAIN_PASSES: u8 = 2;
 /// `phy_set_rx_gain_cal_iq_new`.
 const SELECTOR: crate::hardware::ToneSelector = crate::hardware::ToneSelector::Calibration;
 
-/// The total power's estimator control. SOURCE: libphy
+/// The total power's window. SOURCE: libphy
 /// `phy_set_rx_gain_cal_iq_new`.
-const POWER_CONTROL: u16 = 0x3ff;
+const POWER_WINDOW: Window = Window::constant::<0x3ff>();
 
 /// The frequency both phases calibrate at: 2 437 MHz, a frequency of the
 /// table. SOURCE: libphy `phy_rxiq_cal_init`'s
@@ -63,7 +63,7 @@ const POWER_CONTROL: u16 = 0x3ff;
 const FREQUENCY: crate::analog::rfpll::TableFrequency =
     crate::analog::rfpll::table_frequency!(0x985);
 
-/// One estimate, whole: the estimator's start with `control`, its
+/// One estimate, whole: the estimator's start with `window`, its
 /// readiness poll, `read` when it is ready, then its disable, which runs
 /// after a poll that ran out too.
 ///
@@ -74,7 +74,7 @@ const FREQUENCY: crate::analog::rfpll::TableFrequency =
 fn rx_iq_estimate<K: SettleCounter + WaitTally + ?Sized, R, T>(
     counter: &K,
     registers: &mut R,
-    control: u16,
+    window: Window,
     read: impl FnOnce(&mut R) -> T,
     record: &mut PhyRecord,
     site: WaitSite,
@@ -83,7 +83,7 @@ where
     R: SharedPhyAccess,
 {
     use crate::calibration::estimator::{await_ready, disable, enable};
-    enable::<K>(counter, registers, control);
+    enable::<K>(counter, registers, window);
     let readiness = await_ready::<K>(counter, registers);
     let value = (readiness.ready == crate::wait::Seen::Ready).then(|| read(registers));
     disable::<K>(counter, registers);
@@ -111,14 +111,14 @@ impl TotalPower {
 pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    control: u16,
+    window: Window,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<TotalPower, PhyFault> {
     rx_iq_estimate::<K, _, _>(
         counter,
         registers,
-        control,
+        window,
         |registers| {
             TotalPower::new(
                 oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_total_power(
@@ -131,7 +131,7 @@ pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
     )
 }
 
-/// The mismatch's estimate (`phy_rxiq_get_mis`) at `exponent`: its gain
+/// The mismatch's estimate (`phy_rxiq_get_mis`) over `window`: its gain
 /// and phase corrections.
 ///
 /// # Errors
@@ -140,22 +140,21 @@ pub(crate) fn rx_iq_total_power<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn rx_iq_mismatch<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    control: u16,
-    exponent: u8,
+    window: BinaryWindow,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<IqStep, PhyFault> {
     rx_iq_estimate::<K, _, _>(
         counter,
         registers,
-        control,
+        window.window(),
         |registers| {
             let snapshot =
                 oer_soc_espressif_esp32s31_hal::radio::phy::iq_estimator::read_rxiq_mismatch(
                     registers,
                 );
             rxiq_mismatch(
-                exponent,
+                window,
                 PhyRxIqMismatchSnapshot {
                     sum_i: snapshot.sum_i,
                     difference_i: snapshot.difference_i,
@@ -170,7 +169,7 @@ pub(crate) fn rx_iq_mismatch<K: SettleCounter + WaitTally + ?Sized>(
 }
 
 /// `phy_rxiq_cover_mg_mp`, whole: two passes of the bounded coefficients
-/// written and the mismatch measured at the request's exponent, the gain
+/// written and the mismatch measured over `window`, the gain
 /// moved by its correction and the phase against its own; the final
 /// bounded coefficients written last.
 ///
@@ -180,19 +179,16 @@ pub(crate) fn rx_iq_mismatch<K: SettleCounter + WaitTally + ?Sized>(
 pub(crate) fn rx_iq_cover<K: SettleCounter + WaitTally + ?Sized>(
     counter: &K,
     registers: &mut impl SharedPhyAccess,
-    request: PhyRxIqCoverRequest,
+    window: BinaryWindow,
     record: &mut PhyRecord,
     site: WaitSite,
 ) -> Result<IqCorrection, PhyFault> {
-    // SOURCE: libphy `phy_rxiq_cover_mg_mp`, `1 << exponent` in 16 bits.
-    let control = (1_u32.wrapping_shl(u32::from(request.exponent & 0x1f)) & 0xffff) as u16;
     let mut gain = 0_i8;
     let mut phase = 0_i8;
     for _ in 0..COVER_PASSES {
         let correction = IqCorrection::new(gain, phase);
         crate::hardware::configure_phy_rx_iq_correction(registers, correction);
-        let step =
-            rx_iq_mismatch::<K>(counter, registers, control, request.exponent, record, site)?;
+        let step = rx_iq_mismatch::<K>(counter, registers, window, record, site)?;
         gain = correction.gain().wrapping_add(step.gain);
         phase = correction.phase().wrapping_sub(step.phase);
     }
@@ -299,15 +295,7 @@ pub(crate) fn rx_iq_rf_calibration<K: SettleCounter + WaitTally + ?Sized>(
         },
         |tone| {
             let (registers, record) = tone.parts();
-            rx_iq_cover::<K>(
-                counter,
-                registers,
-                PhyRxIqCoverRequest {
-                    exponent: request.exponent,
-                },
-                record,
-                site,
-            )
+            rx_iq_cover::<K>(counter, registers, request.window, record, site)
         },
     )?;
     Ok(PhyRxIqRfCalibrationOutcome {
@@ -359,7 +347,7 @@ pub(crate) fn rx_iq_data<K: SettleCounter + WaitTally + ?Sized>(
             PhyRxIqRfCalibrationRequest {
                 selector: request.selector,
                 attenuation: request.attenuation,
-                exponent: RF_EXPONENT,
+                window: RF_WINDOW,
             },
             record,
             site,
@@ -432,14 +420,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     let mut dc = SearchedReceiveDcPair::UNSET;
     // The set-up, once: the loopback's gains, channel six's D-codes when
     // both are known, the loopback TX-IQ word, the RX DC offset.
-    for index in 0..7 {
-        crate::analog::pbus::force(
-            counter,
-            registers,
-            loopback_gain_transaction(index, baseband_gain),
-            record,
-            site,
-        )?;
+    for command in loopback_gain_forces(baseband_gain) {
+        crate::analog::pbus::force(counter, registers, command, record, site)?;
     }
     if let Some(codes) = parameters
         .channel_6_dcode
@@ -460,14 +442,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
     // `phy_set_loopback_gain` and `phy_pbus_rx_dco_cal`, then the pass
     // count `s9`).
     for _ in 0..GAIN_PASSES {
-        for index in 0..2 {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                tone_pbus_transaction(index),
-                record,
-                site,
-            )?;
+        for command in super::TONE_FORCES {
+            crate::analog::pbus::force(counter, registers, command, record, site)?;
         }
         let power = within(
             SearchTone {
@@ -477,7 +453,7 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
             },
             |tone| {
                 let (registers, record) = tone.parts();
-                rx_iq_total_power::<K>(counter, registers, POWER_CONTROL, record, site)
+                rx_iq_total_power::<K>(counter, registers, POWER_WINDOW, record, site)
             },
         )?;
         if power_in_window(power) {
@@ -492,14 +468,8 @@ pub(crate) fn rx_iq_gain<K: SettleCounter + WaitTally + ?Sized>(
         } else {
             attenuation = attenuation.lowered(ATTENUATION_STEP);
         }
-        for index in 0..7 {
-            crate::analog::pbus::force(
-                counter,
-                registers,
-                loopback_gain_transaction(index, baseband_gain),
-                record,
-                site,
-            )?;
+        for command in loopback_gain_forces(baseband_gain) {
+            crate::analog::pbus::force(counter, registers, command, record, site)?;
         }
         dc = crate::rx::dc_offset::rx_dco::<K>(
             counter,
@@ -561,7 +531,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
         oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(
             &mut oer_soc_espressif_esp32s31_hal::radio::phy::pbus::port(self.registers),
         );
-        for command in crate::rx::gain_calibration::RX_ON {
+        for command in crate::analog::pbus::RX_ON {
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
@@ -587,7 +557,7 @@ impl<K: SettleCounter + WaitTally + ?Sized, R: SharedPhyContext> Level for Recei
             self.record,
             WaitSite::RxIqLoopback,
         );
-        for command in ROOT_TX_OFF {
+        for command in crate::analog::pbus::TX_OFF {
             // SOURCE: libphy `phy_rxiq_cal_init` goes on past a force that
             // ran out; every force runs, the first fault is the answer.
             let forced = crate::analog::pbus::force(

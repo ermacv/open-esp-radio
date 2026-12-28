@@ -87,7 +87,8 @@ const CANDIDATE_COUNT: u8 = 24;
 const INITIAL_SAMPLE_COUNT: u8 = 4;
 /// The samples' count as the divisor of their mean: a nonzero constant.
 const SAMPLE_DIVISOR: i64 = INITIAL_SAMPLE_COUNT as i64;
-const SIGNAL_POWER_SHIFT: u8 = 12;
+const SIGNAL_POWER_WINDOW: crate::calibration::estimator::BinaryWindow =
+    crate::calibration::estimator::BinaryWindow::constant::<12>();
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutySearchOutcome {
@@ -112,31 +113,24 @@ pub(crate) const FIRST_PASS: XtalDutyCalibrationParameters = XtalDutyCalibration
     restore_duty: CrystalDuty::ZERO,
 };
 
-const fn prepare_pbus_transaction(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 1),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x40),
-        4 => ForceTest::new(
-            PbusPoint::new(Selector::Rfrx, PbusPath::Second),
-            crate::analog::pbus::RX_PATH as u16,
-        ),
-        5 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-        6 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0xf0),
-        7 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
-        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x38),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
-    }
-}
-
-const fn restore_pbus_transaction(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
+/// The set-up's: the receive path on but its last, then the loopback's.
+///
+/// SOURCE: libphy `phy_xtal_duty_cal`.
+const PREPARE_FORCES: [ForceTest; 10] = {
+    let [first, second, third, fourth, fifth, sixth, _] = crate::analog::pbus::RX_ON;
+    [
+        first,
+        second,
+        third,
+        fourth,
+        fifth,
+        sixth,
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0xf0),
+        ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x43),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x38),
+        ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x189),
+    ]
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct XtalDutyPassOutcome {
@@ -349,7 +343,7 @@ fn candidate_power<
         crate::rx::signal_power::signal_power::<K>(
             counter,
             registers,
-            SIGNAL_POWER_SHIFT,
+            SIGNAL_POWER_WINDOW,
             record,
             site,
         )
@@ -445,11 +439,11 @@ impl<
         oer_soc_espressif_family_radio_phy::pbus::configure_debug_mode(&mut pbus::port(
             self.registers,
         ));
-        for index in 0..10 {
+        for command in PREPARE_FORCES {
             crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                prepare_pbus_transaction(index),
+                command,
                 self.record,
                 self.site,
             )?;
@@ -469,11 +463,11 @@ impl<
         pbus::configure_rx_clock(self.registers, PhyClockPair::Disabled);
         pbus::configure_tx_clock(self.registers, PhyClockPair::Disabled);
         let mut first = Ok(());
-        for index in 0..3 {
+        for command in crate::analog::pbus::RX_OFF {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
-                restore_pbus_transaction(index),
+                command,
                 self.record,
                 self.site,
             ) {

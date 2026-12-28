@@ -57,7 +57,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
-    OwnedEapolFrame, RsnInterface,
+    EapolKeyFrame,
     authenticator::{Message3, Message3Material},
     frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnPlainKeyData},
     pmksa::{Pmksa, PmksaCache},
@@ -2104,14 +2104,12 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
                 None => return ApReceived::Dropped(ApDrop::State),
             },
         };
-        let Ok(frame) = OwnedEapolFrame::<
-            { oer_protocols_ieee80211_core_security_rsn::DEFAULT_EAPOL_FRAME_CAPACITY },
-        >::try_copy(RsnInterface::AccessPoint, header.transmitter(), body) else {
+        let Ok(frame) = EapolKeyFrame::parse(body) else {
             return ApReceived::Dropped(ApDrop::Handshake);
         };
         match client
             .slot(self.places)
-            .on_eapol(pmk, &frame, aes, now, self.config.policy.values())
+            .on_eapol(pmk, frame, aes, now, self.config.policy.values())
         {
             Ok(()) => ApReceived::Taken,
             Err(EapolRefused::State) => ApReceived::Dropped(ApDrop::State),

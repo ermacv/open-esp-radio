@@ -31,6 +31,18 @@ use crate::{
 pub trait TxQueue: Copy + Eq {
     /// Whose contention its frames are sent by, which names its hardware queue.
     fn contender(self) -> TxContender;
+    /// A set of the engine's queues, in the form in which the engine reads it.
+    type Set: TxQueueSet<Self>;
+}
+
+/// A set of logical queues `Q`: the engine's form of it, which a port fills without reading it.
+pub trait TxQueueSet<Q>: Clone + Eq {
+    /// None: zeros, so that the place of a port's book is.
+    const EMPTY: Self;
+    /// `queue` is of the set from now on.
+    fn insert(&mut self, queue: Q);
+    /// And no more.
+    fn remove(&mut self, queue: Q);
 }
 
 /// Who contends for the air: each has one chain out at most.
@@ -82,8 +94,27 @@ pub trait TxQueuePlace<const QUEUES: usize>: TxQueue {
 
 /// An engine with one queue an access category.
 impl TxQueue for WmmAccessCategory {
+    type Set = ByCategory<bool>;
+
     fn contender(self) -> TxContender {
         TxContender::Category(self)
+    }
+}
+
+impl TxQueueSet<WmmAccessCategory> for ByCategory<bool> {
+    const EMPTY: Self = Self {
+        background: false,
+        best_effort: false,
+        video: false,
+        voice: false,
+    };
+
+    fn insert(&mut self, category: WmmAccessCategory) {
+        *self.at_mut(category) = true;
+    }
+
+    fn remove(&mut self, category: WmmAccessCategory) {
+        *self.at_mut(category) = false;
     }
 }
 
@@ -512,6 +543,11 @@ pub trait TxPort<
     /// its queue's front, marked Retry. The settlement comes back; `None`
     /// while no chain ended, and `ended` is not called.
     fn settle<T: Settlement<R>>(&mut self, ended: impl FnOnce(Q, SentOf<Self>) -> T) -> Option<T>;
+
+    /// The queues that hold something: a frame, laid or in the chain out, or a buffer lent for one.
+    /// Of any other [`Self::queue`] answers zeros. It is what the port's lists say of themselves, so that
+    /// nobody asks every queue for the one that has work.
+    fn held(&self) -> Q::Set;
 
     /// The frames `queue` holds and those of its chain out, at once and
     /// changing nothing.

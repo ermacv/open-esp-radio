@@ -51,9 +51,6 @@ use crate::{
 /// SOURCE: complete rev0 ROM `phy_pbus_clear_reg` at `0x2f82_4572`, size
 /// `0x90`.
 const CLEAR: [ForceTest; 12] = {
-    const fn at(selector: Selector, path: PbusPath, value: u16) -> ForceTest {
-        ForceTest::new(PbusPoint::new(selector, path), value)
-    }
     use PbusPath::{First, Second};
     use Selector::{Bb, DcoA, DcoB, Rfrx, RftxA, RftxB};
     [
@@ -71,6 +68,80 @@ const CLEAR: [ForceTest; 12] = {
         at(DcoB, Second, 0x100),
     ]
 };
+
+/// The force test of `value` at `selector` on `path`.
+const fn at(selector: Selector, path: PbusPath, value: u16) -> ForceTest {
+    ForceTest::new(PbusPoint::new(selector, path), value)
+}
+
+/// The receive path on, in the vendor's order.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_pbus_xpd_rx_on`; `phy_rx_gain_dc_init`, `phy_rxiq_cal_init`,
+/// `phy_check_rx_sat` and the end of each transmit calibration make its seven.
+pub(crate) const RX_ON: [ForceTest; 7] = [
+    at(Selector::RftxA, PbusPath::First, 0),
+    at(Selector::RftxA, PbusPath::Second, 1),
+    at(Selector::RftxB, PbusPath::First, 0),
+    at(Selector::Rfrx, PbusPath::First, 0x40),
+    at(Selector::Rfrx, PbusPath::Second, RX_PATH as u16),
+    at(Selector::Bb, PbusPath::First, 0x189),
+    at(Selector::Bb, PbusPath::Second, 0),
+];
+
+/// The receive path off.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_pbus_xpd_rx_off`.
+pub(crate) const RX_OFF: [ForceTest; 3] = [
+    at(Selector::Rfrx, PbusPath::First, 0),
+    at(Selector::Bb, PbusPath::First, 0),
+    at(Selector::Bb, PbusPath::Second, 0),
+];
+
+/// Which transmit path a transmit calibration turns on: the first argument of the ROM's
+/// `phy_pbus_xpd_tx_on`, which its last force test carries.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TransmitPath {
+    /// [`TX_PATH`]: the calibrations by the tone's converter.
+    Wifi,
+    /// 15: the two TX DC calibrations.
+    DcCalibration,
+}
+
+/// The transmit path on, its DC points in the middle.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_pbus_xpd_tx_on`.
+pub(crate) const fn tx_on(path: TransmitPath) -> [ForceTest; 11] {
+    let [a_first, b_first, a_second, b_second] =
+        crate::tx::dc_offset::TransmitDcPoints::MIDDLE.forces();
+    let path = match path {
+        TransmitPath::Wifi => TX_PATH,
+        TransmitPath::DcCalibration => 15,
+    };
+    [
+        at(Selector::Rfrx, PbusPath::First, 0x80),
+        at(Selector::Rfrx, PbusPath::Second, 0),
+        at(Selector::RftxA, PbusPath::Second, 0),
+        at(Selector::Bb, PbusPath::First, 0x7c),
+        a_first,
+        b_first,
+        a_second,
+        b_second,
+        at(Selector::Bb, PbusPath::Second, 0),
+        at(Selector::RftxA, PbusPath::First, 0x0b),
+        at(Selector::RftxB, PbusPath::First, 0x1c0 + path as u16),
+    ]
+}
+
+/// The transmit path off.
+///
+/// SOURCE(esp32s31): rev0 ROM `phy_pbus_xpd_tx_off`.
+pub(crate) const TX_OFF: [ForceTest; 5] = [
+    at(Selector::RftxA, PbusPath::First, 0),
+    at(Selector::RftxB, PbusPath::First, 0),
+    at(Selector::Bb, PbusPath::First, 0),
+    at(Selector::Bb, PbusPath::Second, 0),
+    at(Selector::Rfrx, PbusPath::First, 0),
+];
 
 /// `phy_pbus_force_test`, whole, in one observation settle on `counter`:
 /// one poll, so its longest stretch is 20 µs of polls and its accesses; a

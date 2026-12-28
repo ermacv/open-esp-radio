@@ -1,5 +1,4 @@
 use super::*;
-use oer_protocols_ieee80211_wire::element::ElementId;
 
 fn rsn(pairwise: u8, akm: u8, capabilities: u16) -> [u8; 22] {
     let mut ie = [0_u8; 22];
@@ -19,7 +18,6 @@ fn rsn(pairwise: u8, akm: u8, capabilities: u16) -> [u8; 22] {
 fn accepts_wpa2_psk_ccmp_and_optional_mfpc() {
     let ie = rsn(4, 2, 1 << 7);
     let validated = validate_rsn_element(&ie).unwrap();
-    assert_eq!(validated.owned().as_bytes(), &ie);
     assert_eq!(
         validated.capabilities(),
         oer_protocols_ieee80211_wire::security::rsn::RsnCapabilities::from_bytes(
@@ -82,13 +80,13 @@ fn reports_the_listed_pmkids() {
     ie[..22].copy_from_slice(&rsn(4, 2, 0));
     ie[1] = 22;
     assert_eq!(
-        validate_rsn_element(&ie[..24]).map(|element| element.pmkid_count()),
+        validate_rsn_element(&ie[..24]).map(|element| element.pmkids().count()),
         Ok(0)
     );
     ie[1] = 38;
     ie[22..24].copy_from_slice(&1_u16.to_le_bytes());
     assert_eq!(
-        validate_rsn_element(&ie[..40]).map(|element| element.pmkid_count()),
+        validate_rsn_element(&ie[..40]).map(|element| element.pmkids().count()),
         Ok(1)
     );
 }
@@ -116,22 +114,21 @@ fn malformed_elements_are_rejected_before_policy() {
 
 #[test]
 fn reports_the_advertised_management_frame_protection() {
-    let required = validate_rsn_element(&rsn(4, 6, (1 << 7) | (1 << 6))).unwrap();
-    assert_eq!(required.akm(), Akm::PskSha256);
-    assert_eq!(
-        required.management_frame_protection(),
-        ManagementProtection::Required
-    );
-    let capable = validate_rsn_element(&rsn(4, 2, 1 << 7)).unwrap();
-    assert_eq!(
-        capable.management_frame_protection(),
-        ManagementProtection::Capable
-    );
-    let none = validate_rsn_element(&rsn(4, 2, 0)).unwrap();
-    assert_eq!(
-        none.management_frame_protection(),
-        ManagementProtection::Disabled
-    );
+    for (akm, capabilities, suite, protection) in [
+        (
+            6,
+            (1 << 7) | (1 << 6),
+            Akm::PskSha256,
+            ManagementProtection::Required,
+        ),
+        (2, 1 << 7, Akm::Psk, ManagementProtection::Capable),
+        (2, 0, Akm::Psk, ManagementProtection::Disabled),
+    ] {
+        let element = rsn(4, akm, capabilities);
+        let validated = validate_rsn_element(&element).unwrap();
+        assert_eq!(validated.akm(), suite);
+        assert_eq!(validated.management_frame_protection(), protection);
+    }
 }
 
 #[test]
@@ -151,15 +148,4 @@ fn accepts_only_bip_cmac_128_as_group_management_cipher() {
     ie[20..22].copy_from_slice(&0_u16.to_le_bytes());
     ie[27] = 6;
     assert_eq!(validate_rsn_element(&ie), Err(RsnElementError::Malformed));
-}
-
-#[test]
-fn a_damaged_validated_element_returns_syntax_errors_from_its_views() {
-    let mut validated = validate_rsn_element(&rsn(4, 2, 0)).unwrap();
-    validated.owned = OwnedRsnIe::try_copy(&[ElementId::RSN.value(), 0]).unwrap();
-    assert_eq!(
-        validated.lists_akm(Akm::Psk),
-        Err(RsnSyntaxError::Malformed)
-    );
-    assert!(matches!(validated.pmkids(), Err(RsnSyntaxError::Malformed)));
 }

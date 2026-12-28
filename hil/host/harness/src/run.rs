@@ -7,7 +7,7 @@ use std::{
 
 use oer_board_host_link::{Boot, BootStats, Counters, Health, Link, LinkError};
 use oer_build_image_build::images::WhenBroken;
-use oer_protocols_hil_protocol::GetBootStatus;
+use oer_protocols_hil_protocol::{End, GetBootStatus, GetCrashStack};
 use oer_protocols_host_link_wire::base::GetLinkHealth;
 
 use crate::dut::{Device, Dut};
@@ -48,7 +48,8 @@ pub enum Verdict {
 
 impl Verdict {
     /// This verdict of a case whose stacks came to `judged`, each reason as `of` names its device:
-    /// a stack past its bound fails it, and what was not compared is no pass.
+    /// a stack past its bound and an interrupt that nobody serves fail it, and what was not compared is
+    /// no pass.
     fn with_stacks(self, judged: &crate::stacks::Judged, of: impl Fn(&str) -> String) -> Self {
         let say = |reasons: &[String]| {
             reasons
@@ -58,13 +59,13 @@ impl Verdict {
                 .join("; ")
         };
         match self {
-            Self::Fail(own) if !judged.deeper.is_empty() => {
-                Self::Fail(format!("{own}; {}", say(&judged.deeper)))
+            Self::Fail(own) if !judged.broken.is_empty() => {
+                Self::Fail(format!("{own}; {}", say(&judged.broken)))
             }
-            Self::Incomplete(own) if !judged.deeper.is_empty() => {
-                Self::Fail(format!("{}; {own}", say(&judged.deeper)))
+            Self::Incomplete(own) if !judged.broken.is_empty() => {
+                Self::Fail(format!("{}; {own}", say(&judged.broken)))
             }
-            Self::Pass if !judged.deeper.is_empty() => Self::Fail(say(&judged.deeper)),
+            Self::Pass if !judged.broken.is_empty() => Self::Fail(say(&judged.broken)),
             Self::Pass if !judged.uncompared.is_empty() => Self::Incomplete(format!(
                 "the stacks were not compared: {}",
                 say(&judged.uncompared)
@@ -449,7 +450,7 @@ fn run_cases(
                         );
                         break 'cases;
                     }
-                    print_previous_boot(link, &next, dut.images(), out);
+                    print_previous_boot(link, &next, (dut.images(), dut.texts()), out);
                     *boot = next;
                     if let Some(slot) = unconfirmed.get_mut(index) {
                         *slot = None;
@@ -667,11 +668,14 @@ pub(crate) fn print_link_probe(
 
 /// Print to `out` how the boot before `next` ended: its reset reason, what
 /// it left for the next boot, how many starts came in a row, and the
-/// functions of `images` that hold the addresses it tells.
+/// functions of `images` that hold the addresses it tells, and by `texts` the step that refused.
 fn print_previous_boot(
     link: &Link,
     next: &Boot,
-    images: &[oer_board_host_link::Functions],
+    (images, texts): (
+        &[oer_board_host_link::Functions],
+        Option<&oer_build_image_bundle::texts::Texts>,
+    ),
     out: &mut dyn Write,
 ) {
     match link.call(next, GetBootStatus, HELLO_TIMEOUT) {
@@ -686,8 +690,22 @@ fn print_previous_boot(
                 evidence.stood,
                 evidence.starts
             );
-            for line in crate::examine::told_by(&evidence, images) {
+            let refused = crate::examine::refused_by(&evidence, texts);
+            for line in crate::examine::told_by(&evidence, images)
+                .into_iter()
+                .chain(refused)
+            {
                 let _ = writeln!(out, "  {line}");
+            }
+            if matches!(evidence.end, End::Exception(_)) {
+                let lines = match link.call(next, GetCrashStack, HELLO_TIMEOUT) {
+                    Ok(stack) => crate::examine::chain(&evidence, &stack, images)
+                        .map_or_else(Vec::new, |chain| chain.lines),
+                    Err(error) => vec![format!("it does not say its stack: {error}")],
+                };
+                for line in lines {
+                    let _ = writeln!(out, "  {line}");
+                }
             }
         }
         Err(error) => {

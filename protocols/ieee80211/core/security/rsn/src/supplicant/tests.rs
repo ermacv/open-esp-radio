@@ -3,7 +3,7 @@ use hmac::Mac;
 
 use super::*;
 use crate::frames::RsnTxFrame;
-use crate::test_engine::Refusing;
+use crate::test_engine::{Packet, Refusing};
 use crate::{
     frames::{RsnGtk, RsnPlainKeyData},
     keys::RsnKeyKind,
@@ -13,8 +13,7 @@ use oer_protocols_ieee80211_core_security_cipher::key_data::RSN_KEY_DATA_CAPACIT
 
 const LOCAL: [u8; 6] = [1; 6];
 const AP: [u8; 6] = [2; 6];
-const SNONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
-    oer_protocols_ieee80211_wire::eapol::Nonce::new([3; 32]);
+const SNONCE: Nonce = Nonce::new([3; 32]);
 const ANONCE: oer_protocols_ieee80211_wire::eapol::Nonce =
     oer_protocols_ieee80211_wire::eapol::Nonce::new([4; 32]);
 const RSN: [u8; 22] = [
@@ -24,10 +23,10 @@ const RSN: [u8; 22] = [
 /// Take one frame, unwrapping its key data in software.
 fn process(
     handshake: &mut RsnStaHandshake,
-    frame: crate::OwnedEapolFrame<512>,
+    frame: Packet,
     pmk: &Pmk,
 ) -> Result<RsnStaEapol<Infallible>, RsnStaError<Infallible>> {
-    handshake.on_eapol(frame, pmk, &mut SoftwareAes128)
+    handshake.on_eapol(frame.key_frame(), pmk, &mut SoftwareAes128)
 }
 
 fn test_pmk() -> Pmk {
@@ -40,18 +39,29 @@ fn test_pmk() -> Pmk {
 }
 
 fn handshake() -> RsnStaHandshake {
-    RsnStaHandshake::new(Eui48::new(LOCAL), Eui48::new(AP), SNONCE, &RSN, &RSN, &[]).unwrap()
+    RsnStaHandshake::new(association(), FreshNonce::of(SNONCE).unwrap()).unwrap()
+}
+
+fn association() -> RsnStaAssociation<'static> {
+    RsnStaAssociation {
+        local: Eui48::new(LOCAL),
+        authenticator: Eui48::new(AP),
+        akm: crate::Akm::Psk,
+        group_management: None,
+        own_elements: &RSN,
+        rsn_ie: &RSN,
+        rsnxe: &[],
+    }
 }
 
 /// The key data Message 3 carries in these tests: the access point's RSN
 /// element and a GTK (key 2, bytes 0x5a).
 fn message3_plain() -> RsnPlainKeyData<64> {
-    let rsn = OwnedRsnIe::<64>::try_copy(&RSN).unwrap();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
         &[0x5a; 16],
     );
-    RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap()
+    RsnPlainKeyData::<64>::build(&RSN, &[], &gtk, None).unwrap()
 }
 
 /// The installation `request` leaves once both its keys are installed.
@@ -66,9 +76,8 @@ const REFUSED: oer_portable_crypto_modes::rfc3394::KeyUnwrapError<
     oer_portable_crypto_contracts_engine::block::EngineStopped,
 );
 
-fn owned(frame: &RsnTxFrame<512>) -> crate::OwnedEapolFrame<512> {
-    crate::OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), frame.as_bytes())
-        .unwrap()
+fn owned(frame: &RsnTxFrame<512>) -> Packet {
+    Packet::of(frame.as_bytes())
 }
 
 /// `message`, written and signed.
@@ -85,11 +94,7 @@ fn context() -> PtkContext {
     }
 }
 
-fn encrypted_message3(
-    ptk: &Ptk,
-    key_rsc: [u8; 8],
-    plain_key_data: &[u8],
-) -> crate::OwnedEapolFrame<512> {
+fn encrypted_message3(ptk: &Ptk, key_rsc: [u8; 8], plain_key_data: &[u8]) -> Packet {
     let wrapped = software_wrap(ptk.kek().as_bytes(), plain_key_data).unwrap();
     let frame = RsnTxFrame::<512>::message3(
         crate::Akm::Psk,
@@ -114,12 +119,12 @@ fn group_key_data(ptk: &Ptk) -> KeyBytes {
 /// Process one Group Message 1, unwrapping its key data in software.
 fn group_message1(
     connected: &mut RsnConnectedSupplicant,
-    frame: crate::OwnedEapolFrame<512>,
+    frame: Packet,
 ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedProcessError<Infallible>> {
     let frame = connected
-        .on_group_message1(frame, &mut SoftwareAes128)
+        .on_group_message1(frame.key_frame(), &mut SoftwareAes128)
         .map_err(RsnConnectedProcessError::Supplicant)?;
-    connected.prepare_group_key_install(frame, &mut SoftwareAes128)
+    connected.prepare_group_key_install(frame.kept().unwrap(), &mut SoftwareAes128)
 }
 
 fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
@@ -161,11 +166,11 @@ enum Mic {
 }
 
 fn resign_eapol_key_variant(
-    original: &crate::OwnedEapolFrame<512>,
+    original: &Packet,
     ptk: &Ptk,
     mic: Mic,
     mutate: impl FnOnce(&mut [u8]),
-) -> crate::OwnedEapolFrame<512> {
+) -> Packet {
     let mut bytes = [0; 512];
     let len = original.as_bytes().len();
     bytes[..len].copy_from_slice(original.as_bytes());
@@ -177,10 +182,10 @@ fn resign_eapol_key_variant(
         let digest = mac.finalize().into_bytes();
         bytes[81..97].copy_from_slice(&digest[..16]);
     }
-    crate::OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), &bytes[..len]).unwrap()
+    Packet::of(&bytes[..len])
 }
 
-fn completed_connected() -> (RsnConnectedSupplicant, crate::OwnedEapolFrame<512>, Ptk) {
+fn completed_connected() -> (RsnConnectedSupplicant, Packet, Ptk) {
     let (mut handshake, message3, pmk, expected_ptk) = awaiting_encrypted_message3();
     let duplicate = message3.clone();
     let RsnStaEapol::Install(request) = process(&mut handshake, message3, &pmk).unwrap() else {
@@ -229,7 +234,6 @@ fn resolves_m1_through_typed_install_and_authenticated_m4() {
         panic!("Message 3 must produce one key transaction")
     };
     assert_eq!(request.replay_counter().get(), 2);
-    assert_eq!(request.plain_key_data_len(), plain.as_bytes().len());
     assert_eq!(request.pairwise().peer(), Eui48::new(AP));
     assert_eq!(
         request.pairwise().key().as_bytes(),
@@ -268,12 +272,7 @@ fn invalid_message3_mic_is_refused_and_valid_retry_can_install() {
     let len = message3.as_bytes().len();
     bytes[..len].copy_from_slice(message3.as_bytes());
     bytes[81] ^= 1;
-    let changed = crate::OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::Station,
-        Eui48::new(AP),
-        &bytes[..len],
-    )
-    .unwrap();
+    let changed = Packet::of(&bytes[..len]);
     assert!(matches!(
         process(&mut handshake, changed, &pmk),
         Err(RsnStaError::Rejected(RsnStateError::InvalidMic))
@@ -303,7 +302,7 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
     });
     for used in [duplicate.clone(), bad_mic, changed, older] {
         // The engine that refuses shows that no MIC is computed.
-        let refused = connected.on_message3(used, &mut Refusing);
+        let refused = connected.on_message3(used.key_frame(), &mut Refusing);
         assert!(matches!(
             refused,
             Err(RsnConnectedSupplicantError::StaleReplayCounter)
@@ -313,12 +312,12 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
         bytes[9..17].copy_from_slice(&3_u64.to_be_bytes());
     });
     let Ok(RsnConnectedMessage3::Again(frame)) =
-        connected.on_message3(counted, &mut SoftwareAes128)
+        connected.on_message3(counted.key_frame(), &mut SoftwareAes128)
     else {
         panic!("the authenticator says it again")
     };
     let request = connected
-        .prepare_group_key_install(frame, &mut SoftwareAes128)
+        .prepare_group_key_install(frame.kept().unwrap(), &mut SoftwareAes128)
         .unwrap();
     let message4 = written(&connected.answer(request.response()));
     let key = message4.key_frame().unwrap();
@@ -331,32 +330,11 @@ fn a_message3_under_a_counter_that_was_used_is_dropped() {
 fn connected_duplicate_message3_rejects_changed_protocol_fields() {
     let (mut connected, duplicate, ptk) = completed_connected();
 
-    let wrong_interface = crate::OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(AP),
-        duplicate.as_bytes(),
-    )
-    .unwrap();
-    assert!(matches!(
-        connected.on_message3(wrong_interface, &mut SoftwareAes128),
-        Err(RsnConnectedSupplicantError::WrongInterface)
-    ));
-    let wrong_peer = crate::OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::Station,
-        Eui48::new([9; 6]),
-        duplicate.as_bytes(),
-    )
-    .unwrap();
-    assert!(matches!(
-        connected.on_message3(wrong_peer, &mut SoftwareAes128),
-        Err(RsnConnectedSupplicantError::WrongPeer)
-    ));
-
     let wrong_protocol = resign_eapol_key_variant(&duplicate, &ptk, Mic::Resigned, |bytes| {
         bytes[0] ^= 1;
     });
     assert!(matches!(
-        connected.on_message3(wrong_protocol, &mut SoftwareAes128),
+        connected.on_message3(wrong_protocol.key_frame(), &mut SoftwareAes128),
         Err(RsnConnectedSupplicantError::ProtocolVersionMismatch)
     ));
 
@@ -365,7 +343,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[5..7].copy_from_slice(&((key_info & !0x0007) | 1).to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_descriptor, &mut SoftwareAes128),
+        connected.on_message3(wrong_descriptor.key_frame(), &mut SoftwareAes128),
         Err(RsnConnectedSupplicantError::UnsupportedDescriptorVersion)
     ));
 
@@ -374,7 +352,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[5..7].copy_from_slice(&key_info.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_flags, &mut SoftwareAes128),
+        connected.on_message3(wrong_flags.key_frame(), &mut SoftwareAes128),
         Err(RsnConnectedSupplicantError::UnsupportedMessage)
     ));
 
@@ -382,7 +360,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[9..17].copy_from_slice(&1_u64.to_be_bytes());
     });
     assert!(matches!(
-        connected.on_message3(wrong_replay, &mut SoftwareAes128),
+        connected.on_message3(wrong_replay.key_frame(), &mut SoftwareAes128),
         Err(RsnConnectedSupplicantError::StaleReplayCounter)
     ));
 
@@ -390,7 +368,7 @@ fn connected_duplicate_message3_rejects_changed_protocol_fields() {
         bytes[17] ^= 1;
     });
     assert!(matches!(
-        connected.on_message3(wrong_anonce, &mut SoftwareAes128),
+        connected.on_message3(wrong_anonce.key_frame(), &mut SoftwareAes128),
         Err(RsnConnectedSupplicantError::AuthenticatorNonceMismatch)
     ));
 }
@@ -518,12 +496,7 @@ fn connected_group_rekey_rejects_bad_mic_and_stale_replay() {
     let mut bytes = [0; 512];
     bytes[..valid.as_bytes().len()].copy_from_slice(valid.as_bytes());
     bytes[81] ^= 1;
-    let invalid = crate::OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::Station,
-        Eui48::new(AP),
-        &bytes[..valid.as_bytes().len()],
-    )
-    .unwrap();
+    let invalid = Packet::of(&bytes[..valid.as_bytes().len()]);
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
     assert!(matches!(
         group_message1(&mut connected, invalid),
@@ -577,7 +550,7 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
 }
 
 /// A handshake past Message 1 and the encrypted Message 3 it now awaits.
-fn awaiting_encrypted_message3() -> (RsnStaHandshake, crate::OwnedEapolFrame<512>, Pmk, Ptk) {
+fn awaiting_encrypted_message3() -> (RsnStaHandshake, Packet, Pmk, Ptk) {
     let pmk = test_pmk();
     let ptk = pmk.derive_ptk(crate::Akm::Psk, context());
     let mut handshake = handshake();
@@ -661,7 +634,7 @@ fn failed_message3_key_data_unwrap_ends_the_handshake_with_the_engine_error() {
     // Under PSK the MIC is HMAC-SHA1 and takes no engine: only the unwrap
     // meets the refusal.
     assert!(matches!(
-        handshake.on_eapol(message3, &pmk, &mut Refusing),
+        handshake.on_eapol(message3.key_frame(), &pmk, &mut Refusing),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyUnwrap(REFUSED)))
     ));
 }
@@ -681,14 +654,9 @@ fn message3_key_data_beyond_the_bound_ends_the_handshake() {
     .unwrap()
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
-    let message3 = crate::OwnedEapolFrame::<1024>::try_copy(
-        RsnInterface::Station,
-        Eui48::new(AP),
-        message3.as_bytes(),
-    )
-    .unwrap();
+    let message3 = Packet::of(message3.as_bytes());
     assert!(matches!(
-        handshake.on_eapol(message3, &pmk, &mut SoftwareAes128),
+        handshake.on_eapol(message3.key_frame(), &pmk, &mut SoftwareAes128),
         Ok(RsnStaEapol::End(RsnStaEnd::KeyDataTooLong))
     ));
 }
@@ -726,7 +694,9 @@ fn an_authenticated_group_frame_waits_without_blocking_new_authentication() {
     .unwrap();
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
     let waiting = connected
-        .on_group_message1(owned(&frame), &mut SoftwareAes128)
+        .on_group_message1(owned(&frame).key_frame(), &mut SoftwareAes128)
+        .unwrap()
+        .kept()
         .unwrap();
     assert_eq!(waiting.replay_counter().get(), 3);
     let newer = RsnTxFrame::<512>::group_message1(
@@ -740,7 +710,9 @@ fn an_authenticated_group_frame_waits_without_blocking_new_authentication() {
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let newer_waiting = connected
-        .on_group_message1(owned(&newer), &mut SoftwareAes128)
+        .on_group_message1(owned(&newer).key_frame(), &mut SoftwareAes128)
+        .unwrap()
+        .kept()
         .unwrap();
     assert_eq!(newer_waiting.replay_counter().get(), 4);
 
@@ -777,7 +749,9 @@ fn a_waiting_group_frame_behind_the_frontier_is_stale() {
     };
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
     let older = connected
-        .on_group_message1(owned(&frame(3)), &mut SoftwareAes128)
+        .on_group_message1(owned(&frame(3)).key_frame(), &mut SoftwareAes128)
+        .unwrap()
+        .kept()
         .unwrap();
     drop(group_message1(&mut connected, owned(&frame(4))).unwrap());
     assert!(matches!(
@@ -812,7 +786,9 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     let mut connected = connected(pmk.derive_ptk(crate::Akm::Psk, context()));
 
     let waiting = connected
-        .on_group_message1(owned(&frame), &mut SoftwareAes128)
+        .on_group_message1(owned(&frame).key_frame(), &mut SoftwareAes128)
+        .unwrap()
+        .kept()
         .unwrap();
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut Refusing),
@@ -832,7 +808,9 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let waiting = connected
-        .on_group_message1(owned(&forged), &mut SoftwareAes128)
+        .on_group_message1(owned(&forged).key_frame(), &mut SoftwareAes128)
+        .unwrap()
+        .kept()
         .unwrap();
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
@@ -855,7 +833,9 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
     .authenticate(&ptk, &mut SoftwareAes128)
     .unwrap();
     let waiting = connected
-        .on_group_message1(owned(&undecodable), &mut SoftwareAes128)
+        .on_group_message1(owned(&undecodable).key_frame(), &mut SoftwareAes128)
+        .unwrap()
+        .kept()
         .unwrap();
     assert!(matches!(
         connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
@@ -863,76 +843,9 @@ fn failed_group_key_data_unwrap_returns_the_error_and_releases_the_supplicant() 
             RsnConnectedSupplicantError::Frame(_)
         ))
     ));
-    let answered = connected.on_group_message1(owned(&frame), &mut SoftwareAes128);
+    let frame = owned(&frame);
+    let answered = connected.on_group_message1(frame.key_frame(), &mut SoftwareAes128);
     assert!(answered.is_ok());
-}
-
-#[test]
-fn retained_authenticator_ies_fail_locally_during_initial_key_install() {
-    let (mut handshake, message3, pmk, _) = awaiting_encrypted_message3();
-    handshake.invalidate_security_ies_for_test();
-    assert_eq!(
-        process(&mut handshake, message3, &pmk).err(),
-        Some(RsnStaError::RetainedSecurityIes(
-            RsnFrameError::InvalidRsnIe
-        ))
-    );
-}
-
-#[test]
-fn retained_authenticator_ies_fail_locally_during_connected_key_install() {
-    let (mut handshake, message3, pmk, ptk) = awaiting_encrypted_message3();
-    let RsnStaEapol::Install(request) = process(&mut handshake, message3, &pmk).unwrap() else {
-        panic!()
-    };
-    let mut connected = handshake
-        .complete::<Infallible>(installed(request))
-        .unwrap()
-        .supplicant;
-    let rsn = OwnedRsnIe::<64>::try_copy(&RSN).unwrap();
-    let gtk = RsnGtk::new(
-        oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
-        &[0x5a; 16],
-    );
-    let plain = RsnPlainKeyData::<64>::build(rsn.as_bytes(), &[], &gtk, None).unwrap();
-    let message3 = encrypted_message3(&ptk, [0; 8], plain.as_bytes());
-    let retry = resign_eapol_key_variant(&message3, &ptk, Mic::Resigned, |bytes| bytes[16] = 3);
-    let RsnConnectedMessage3::Again(waiting) =
-        connected.on_message3(retry, &mut SoftwareAes128).unwrap()
-    else {
-        panic!()
-    };
-    connected.invalidate_security_ies_for_test();
-    assert!(matches!(
-        connected.prepare_group_key_install(waiting, &mut SoftwareAes128),
-        Err(RsnConnectedProcessError::Supplicant(
-            RsnConnectedSupplicantError::RetainedSecurityIes(RsnFrameError::InvalidRsnIe)
-        ))
-    ));
-}
-
-#[test]
-fn management_frames_are_protected_only_when_both_elements_are_capable() {
-    let mut capable = RSN;
-    capable[20] = 0x80; // MFPC
-    let bip = Some(oer_protocols_ieee80211_wire::security::GroupManagementCipher::BipCmac128);
-    for (own, authenticator, expected) in [
-        (&capable, &capable, bip),
-        (&capable, &RSN, None),
-        (&RSN, &capable, None),
-        (&RSN, &RSN, None),
-    ] {
-        let handshake = RsnStaHandshake::new(
-            Eui48::new(LOCAL),
-            Eui48::new(AP),
-            SNONCE,
-            own,
-            authenticator,
-            &[],
-        )
-        .unwrap();
-        assert_eq!(handshake.group_management(), expected);
-    }
 }
 
 /// Key data a test helper made: its bytes.
@@ -960,10 +873,7 @@ fn software_wrap(
 }
 
 /// A Message 1 of `nonce` under `counter`, which anybody can send.
-fn unsigned_message1(
-    counter: u64,
-    nonce: oer_protocols_ieee80211_wire::eapol::Nonce,
-) -> crate::OwnedEapolFrame<512> {
+fn unsigned_message1(counter: u64, nonce: oer_protocols_ieee80211_wire::eapol::Nonce) -> Packet {
     owned(
         &RsnTxFrame::<512>::message1(
             crate::Akm::Psk,
@@ -1075,45 +985,6 @@ fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
     );
 }
 
-/// A zero nonce and an element that is not one make no handshake.
-#[test]
-fn new_refuses_a_zero_nonce_and_invalid_elements() {
-    assert_eq!(
-        RsnStaHandshake::new(
-            Eui48::new(LOCAL),
-            Eui48::new(AP),
-            oer_protocols_ieee80211_wire::eapol::Nonce::new([0; 32]),
-            &RSN,
-            &RSN,
-            &[]
-        )
-        .err(),
-        Some(RsnStaNewError::ZeroNonce)
-    );
-    assert!(matches!(
-        RsnStaHandshake::new(
-            Eui48::new(LOCAL),
-            Eui48::new(AP),
-            SNONCE,
-            &[0xdd, 0],
-            &RSN,
-            &[]
-        ),
-        Err(RsnStaNewError::Frame(_))
-    ));
-    assert!(matches!(
-        RsnStaHandshake::new(
-            Eui48::new(LOCAL),
-            Eui48::new(AP),
-            SNONCE,
-            &RSN,
-            &[0x30, 2, 1, 0],
-            &[]
-        ),
-        Err(RsnStaNewError::Element(_))
-    ));
-}
-
 /// Message 3 before any Message 1 is refused and changes nothing. Behind one it is taken by its
 /// MIC, whatever the Message 1's counter was, and without a nonce it is none.
 #[test]
@@ -1154,8 +1025,13 @@ fn a_refused_message4_mic_ends_the_handshake() {
     rsn[19] = 6; // PSK-SHA256
     let pmk = test_pmk();
     let ptk = pmk.derive_ptk(crate::Akm::PskSha256, context());
-    let mut handshake =
-        RsnStaHandshake::new(Eui48::new(LOCAL), Eui48::new(AP), SNONCE, &rsn, &rsn, &[]).unwrap();
+    let association = RsnStaAssociation {
+        akm: crate::Akm::PskSha256,
+        own_elements: &rsn,
+        rsn_ie: &rsn,
+        ..association()
+    };
+    let mut handshake = RsnStaHandshake::new(association, FreshNonce::of(SNONCE).unwrap()).unwrap();
     let message1 = RsnTxFrame::<512>::message1(
         crate::Akm::PskSha256,
         Eui48::new(LOCAL),
@@ -1167,12 +1043,11 @@ fn a_refused_message4_mic_ends_the_handshake() {
         process(&mut handshake, owned(&message1), &pmk),
         Ok(RsnStaEapol::Answer)
     ));
-    let rsn_ie = OwnedRsnIe::<64>::try_copy(&rsn).unwrap();
     let gtk = RsnGtk::new(
         oer_protocols_ieee80211_wire::ccmp::GroupKeyId::new(2).unwrap(),
         &[0x5a; 16],
     );
-    let plain = RsnPlainKeyData::<64>::build(rsn_ie.as_bytes(), &[], &gtk, None).unwrap();
+    let plain = RsnPlainKeyData::<64>::build(&rsn, &[], &gtk, None).unwrap();
     let wrapped = software_wrap(ptk.kek().as_bytes(), plain.as_bytes()).unwrap();
     let message3 = RsnTxFrame::<512>::message3(
         crate::Akm::PskSha256,
@@ -1293,23 +1168,54 @@ fn a_group_message1_at_the_message3_frontier_is_stale() {
     .unwrap();
     assert_eq!(
         connected
-            .on_group_message1(owned(&frame), &mut SoftwareAes128)
+            .on_group_message1(owned(&frame).key_frame(), &mut SoftwareAes128)
             .err(),
         Some(RsnConnectedSupplicantError::StaleReplayCounter)
     );
     // Its MIC is not read: a frame with a broken one is refused the same.
     let mut broken = owned(&frame).as_bytes().to_vec();
     broken[81] ^= 1;
-    let broken =
-        crate::OwnedEapolFrame::<512>::try_copy(RsnInterface::Station, Eui48::new(AP), &broken)
-            .unwrap();
+    let broken = Packet::of(&broken);
     assert_eq!(
         connected
-            .on_group_message1(broken, &mut SoftwareAes128)
+            .on_group_message1(broken.key_frame(), &mut SoftwareAes128)
             .err(),
         Some(RsnConnectedSupplicantError::StaleReplayCounter)
     );
     assert_eq!(connected.replay_counter().get(), 2);
+}
+
+/// An element that is not one makes no handshake.
+#[test]
+fn new_refuses_what_is_no_element() {
+    let nonce = FreshNonce::of(SNONCE).unwrap();
+    let refused = |association| RsnStaHandshake::new(association, nonce).err();
+    assert_eq!(refused(association()), None);
+    for (association, why) in [
+        (
+            RsnStaAssociation {
+                own_elements: &[0xdd, 0],
+                ..association()
+            },
+            RsnFrameError::InvalidRsnIe,
+        ),
+        (
+            RsnStaAssociation {
+                rsn_ie: &RSN[..21],
+                ..association()
+            },
+            RsnFrameError::InvalidRsnIe,
+        ),
+        (
+            RsnStaAssociation {
+                rsnxe: &[0xdd, 0],
+                ..association()
+            },
+            RsnFrameError::InvalidRsnxe,
+        ),
+    ] {
+        assert_eq!(refused(association), Some(why));
+    }
 }
 
 mod renewal;

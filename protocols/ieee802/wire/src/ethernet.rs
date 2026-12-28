@@ -8,6 +8,10 @@ use oer_portable_values_wire::{Error, Reader, Writer};
 
 /// Length of the header, without an FCS.
 pub const HEADER_LEN: usize = 14;
+/// The longest payload of a frame.
+///
+/// SOURCE: IEEE Std 802.3-2022, 3.2.7 (`maxBasicDataSize`), and RFC 894 for a datagram.
+pub const LONGEST_PAYLOAD: usize = 1_500;
 
 /// One Ethernet II header.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

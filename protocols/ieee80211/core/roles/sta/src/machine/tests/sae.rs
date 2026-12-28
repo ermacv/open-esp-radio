@@ -175,18 +175,9 @@ fn handshake_message3(
             supplicant_nonce: SNONCE,
         },
     );
-    let message2 = OwnedEapolFrame::<512>::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(LOCAL),
-        &world.frames.last().unwrap()[32..],
-    )
-    .unwrap();
+    let message2 = EapolKeyFrame::parse(&world.frames.last().unwrap()[32..]).unwrap();
     assert!(
-        message2
-            .key_frame()
-            .unwrap()
-            .check_mic(&ptk, &mut SoftwareAes128)
-            .is_ok(),
+        message2.check_mic(&ptk, &mut SoftwareAes128).is_ok(),
         "wire M2 must use the authenticated PMK"
     );
     let mut plain = advertisement[55..].to_vec();

@@ -121,7 +121,10 @@ pub(super) fn vendor_enable<A: Answers>(
         radio::phy::iq_estimator as estimator,
         types::{PhyEstimatorMeasurement, PhyEstimatorStart},
     };
-    estimator::configure(hardware, control);
+    estimator::configure(
+        hardware,
+        oer_portable_values_bounded::bits::U16::new(control).expect("fifteen bits"),
+    );
     estimator::set_start_enabled(hardware, PhyEstimatorStart::Enabled);
     settle(counter, 1);
     estimator::set_measurement_enabled(hardware, PhyEstimatorMeasurement::Enabled);
@@ -221,7 +224,7 @@ fn readiness() -> [(Readiness, u32, crate::wait::Seen); 5] {
 }
 
 const DC_IQ_REQUEST: PhyDcIqEstimateRequest = PhyDcIqEstimateRequest {
-    control: 0x0fa0,
+    window: crate::calibration::estimator::Window::constant::<0x0fa0>(),
     mode: crate::calibration::estimator::PhyDcIqEstimateMode::Radio,
 };
 
@@ -432,7 +435,10 @@ mod rx_dc_offset {
                 crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
-            assert!(outcome.converged);
+            assert_eq!(
+                outcome.converged,
+                crate::rx::gain_calibration::Convergence::Converged
+            );
             assert_eq!(outcome.iterations, 1);
             assert_eq!(outcome.dc, SearchedReceiveDcPair::of(initial));
             assert_eq!(record, PhyRecord::CLEAN);
@@ -456,7 +462,10 @@ mod rx_dc_offset {
                 crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
-            assert!(!outcome.converged);
+            assert_eq!(
+                outcome.converged,
+                crate::rx::gain_calibration::Convergence::Limited
+            );
             assert_eq!(outcome.iterations, 12);
             assert_eq!(
                 (outcome.last_estimate.i.get(), outcome.last_estimate.q.get()),
@@ -531,7 +540,10 @@ mod rx_dc_offset {
                     crate::wait::Seen::Ready,
                 );
                 let outcome = result.expect("the calibration ends");
-                assert!(!outcome.converged);
+                assert_eq!(
+                    outcome.converged,
+                    crate::rx::gain_calibration::Convergence::Limited
+                );
                 let [i, q] = initial;
                 let (i, q) = (i.wrapping_sub(12 * step), q.wrapping_add(12 * step));
                 assert_eq!(
@@ -564,7 +576,10 @@ mod rx_dc_offset {
                 crate::wait::Seen::Ready,
             );
             let outcome = result.expect("the calibration ends");
-            assert!(!outcome.converged);
+            assert_eq!(
+                outcome.converged,
+                crate::rx::gain_calibration::Convergence::Limited
+            );
             assert_eq!(outcome.iterations, 12);
         }
     }
@@ -600,7 +615,11 @@ mod rx_dc_offset {
                 None,
                 crate::wait::Seen::Ready,
             );
-            assert!(!result.expect("the calibration ends").converged, "{first}");
+            assert_eq!(
+                result.expect("the calibration ends").converged,
+                crate::rx::gain_calibration::Convergence::Limited,
+                "{first}"
+            );
         }
     }
 
@@ -788,14 +807,25 @@ mod signal_power {
             types::PhyClockPair::Enabled,
         };
         for (ready, not_ready, readies) in readiness() {
-            for (shift, control) in [(2, 0x4), (12, 0x1000), (33, 0x2)] {
+            for (shift, window, control) in [
+                (
+                    2,
+                    crate::calibration::estimator::BinaryWindow::constant::<2>(),
+                    0x4,
+                ),
+                (
+                    12,
+                    crate::calibration::estimator::BinaryWindow::constant::<12>(),
+                    0x1000,
+                ),
+            ] {
                 let (result, record) = same(
                     || devices(script(ready, 0)),
                     |counter, hardware, record| {
                         crate::rx::signal_power::signal_power::<_>(
                             counter,
                             hardware,
-                            shift,
+                            window,
                             record,
                             WaitSite::CrystalDuty,
                         )
@@ -1521,7 +1551,10 @@ mod ends {
             },
         );
         let outcome = run.result.expect("the calibration ends");
-        assert!(!outcome.converged);
+        assert_eq!(
+            outcome.converged,
+            crate::rx::gain_calibration::Convergence::Limited
+        );
         let rounds = u64::from(outcome.iterations);
         assert_eq!(rounds, 12);
         assert_eq!(run.force_tests, 4 + 2 * rounds);

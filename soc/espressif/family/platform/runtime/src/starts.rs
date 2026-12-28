@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use oer_portable_memory_placement::retained::RetainedCell;
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_family_contracts_layout::starts::Mark;
-pub use oer_soc_espressif_family_contracts_layout::starts::{Start, Stood};
+pub use oer_soc_espressif_family_contracts_layout::starts::{Refused, Start, Stood};
 use oer_soc_espressif_family_contracts_layout::{boot_stage::BootStage, starts};
 
 use crate::last::Before;
@@ -125,6 +125,11 @@ fn read_marked(word: &RetainedCell<[u32; 2]>, mark: Mark) -> Option<u32> {
 /// The stage the start before this one reached last; none where memory held none.
 pub(crate) fn found() -> Option<BootStage> {
     held().found()
+}
+
+/// Why the start before this one refused in its bootstrap; none where it did not.
+pub(crate) fn last_refused() -> Option<Refused> {
+    held().last_refused()
 }
 
 /// How many starts came in a row without a well one, this one among them. It is asked

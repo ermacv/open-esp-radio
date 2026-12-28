@@ -31,10 +31,13 @@
 //! what is on the air, its latched facts and its counts. The engine's
 //! records `R` it carries and gives back; it never reads them.
 
-extern crate std;
+extern crate alloc;
 
 pub mod channels;
 
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::rc::Rc;
+use alloc::vec::Vec;
 use core::cell::Cell;
 use core::task::{Context, Poll, Waker};
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -50,9 +53,6 @@ use oer_protocols_ieee80211_contracts_lower_mac::{RxCryptoStatus, RxEvidence, Tx
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
-use std::collections::{BTreeMap, VecDeque};
-use std::rc::Rc;
-use std::vec::Vec;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::bits::{U8, U16};
@@ -74,8 +74,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     SingleOutcome, SinglePhy, SingleResponse, SingleWent, Staged, StagedPlaces, StartFailed,
     StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
     Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
-    TxContender, TxOutcome, TxPort, TxQueue, TxTypes, UnitsHome, ValueCommand, VifRole, Waiting,
+    TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
+    Waiting,
 };
+use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::block_ack::frame::{
     BlockAckWindow, parse_compressed_block_ack_request,
@@ -194,7 +196,7 @@ pub const MODEL_RING: usize = RING_UNITS as usize;
 /// The joined units that the model has a place for at once.
 pub const MODEL_JOINED: usize = 2;
 /// The same, as the contract counts them.
-const RING_UNITS: u8 = 16;
+const RING_UNITS: u8 = 32;
 /// The station's group key slots.
 pub const MODEL_GROUPS: usize = 2;
 /// The receive agreements' slots.
@@ -649,7 +651,7 @@ impl InterfaceState {
     /// The state of an interface of `pairwise` places that holds nothing.
     fn empty(pairwise: usize) -> Self {
         Self {
-            pairwise: std::vec![None; pairwise],
+            pairwise: alloc::vec![None; pairwise],
             receive: None,
             groups: [None; MODEL_GROUPS],
             agreements: [None; MODEL_AGREEMENTS],
@@ -750,6 +752,19 @@ impl FrameRoom for ModelRoom {
     }
 }
 
+/// The unit's octets become the room's, and the room's old ones the unit's; none is copied.
+impl Exchange<ModelLent> for ModelRoom {
+    fn exchange(&mut self, held: &mut ModelLent, payload: UnitOffset) -> Result<(), Elsewhere> {
+        if payload.get() != self.front.get() {
+            return Err(Elsewhere);
+        }
+        core::mem::swap(&mut self.octets, &mut held.octets);
+        // The ring's units are as long as their frames, a buffer is a whole one.
+        self.octets.resize(MODEL_TX_BYTES, LEFT_OCTET);
+        Ok(())
+    }
+}
+
 /// One of the model's buffers, lent for no queue.
 #[must_use = "a buffer that is let go is lost to its port until the installation's \
               retirement, which waits for it and never ends"]
@@ -802,7 +817,7 @@ impl<Q> Lent<Q> {
         ModelRoom {
             serial,
             // The buffer as the last frame left it: the model's own octet.
-            octets: std::vec![LEFT_OCTET; MODEL_TX_BYTES],
+            octets: alloc::vec![LEFT_OCTET; MODEL_TX_BYTES],
             front,
         }
     }
@@ -1173,13 +1188,14 @@ pub enum BeaconQueue {
 /// The model port of one installation of the layout `L`, staging received
 /// units into `PLACES` places ([`MODEL_PLACES`] unless a search names
 /// fewer), carrying the records `R` of an engine whose logical queues are
-/// `Q`.
+/// `Q`, in `BUFFERS` transmit buffers.
 pub struct ModelPort<
     'id,
     L: Layout,
     const PLACES: usize = MODEL_PLACES,
     R = (),
     Q = WmmAccessCategory,
+    const BUFFERS: usize = MODEL_TX_BUFFERS,
 > {
     key: PortKey<'id>,
     phase: Phase,
@@ -1288,7 +1304,9 @@ enum KeyOf {
     Group(GroupKeyId),
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACES, R, Q> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
+    ModelPort<'id, L, PLACES, R, Q, BUFFERS>
+{
     /// The model of one installation, from what its mint gave the port, on
     /// `channel` before its first start.
     pub fn new(key: PortKey<'id>, channel: SupportedChannel<ModelCaps>) -> Self {
@@ -1714,7 +1732,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     /// states: its phase, parts, slots, chains, queues' airs and
     /// levers. Its records and counts are history, not state,
     /// and are left out.
-    pub fn state_key(&self) -> std::string::String
+    pub fn state_key(&self) -> alloc::string::String
     where
         R: core::fmt::Debug,
         Q: core::fmt::Debug,
@@ -1726,10 +1744,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .0
             .iter()
             .filter(|(_, list)| !list.is_empty())
-            .map(|list| std::format!("{list:?}"))
+            .map(|list| alloc::format!("{list:?}"))
             .collect();
         lists.sort_unstable();
-        std::format!(
+        alloc::format!(
             "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
             self.receive_key(),
             self.phase,
@@ -1757,7 +1775,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
 
     /// The receive side's state: the ring's frames, each place's unit and
     /// whether it is lent, and the returns not yet taken.
-    fn receive_key(&self) -> std::string::String {
+    fn receive_key(&self) -> alloc::string::String {
         let places: Vec<Option<(&[u8], bool, bool)>> = self
             .places
             .iter()
@@ -1777,7 +1795,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
             .chain(&self.running)
             .map(|landed| (landed.bytes.as_slice(), self.crypto(landed), landed.lies))
             .collect();
-        std::format!(
+        alloc::format!(
             "{ring:?}|{}|{places:?}|{:?}",
             self.running.is_some(),
             self.returns.get()
@@ -2224,16 +2242,16 @@ fn aggregate_end(air: Air, report: BlockAckReport) -> AggregateOutcome<ModelResp
     })
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortBase<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> PortBase<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     type Caps = ModelCaps;
 
     type Layout = L;
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> RadioPort<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     type Channel = SupportedChannel<ModelCaps>;
 
@@ -2410,16 +2428,16 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> RadioPort<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortRates<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> PortRates<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     fn channel(&self) -> Channel {
         self.channel.channel()
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> PortWake<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     fn poll_facts(&mut self, cx: &mut Context<'_>, now: Instant) -> Facts {
         self.call();
@@ -2466,8 +2484,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> PortWake<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> GatePort<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     fn gate_opened(&mut self, _token: Sealed) {
         self.call();
@@ -2500,8 +2518,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> GatePort<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> TxTypes
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     type Room = ModelRoom;
     type Block = ModelBlock;
@@ -2510,8 +2528,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> TxTypes
     type Denial = ();
 }
 
-impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
-    TxPort<Q, R, ModelCaps, MODEL_TX_BYTES, MODEL_TX_BUFFERS> for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: usize>
+    TxPort<Q, R, ModelCaps, MODEL_TX_BYTES, BUFFERS> for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     fn lend(&mut self, queue: Q, front: FrontLength) -> Result<ModelRoom, NoBuffer> {
         self.call();
@@ -2577,7 +2595,7 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         let _: Option<Q> = self.lent.back(&room);
     }
 
-    fn rooms_out(&self) -> Length<MODEL_TX_BUFFERS> {
+    fn rooms_out(&self) -> Length<BUFFERS> {
         let block = self.has(Fault::BlockIsARoom);
         let rooms = self.lent.out.iter();
         Length::clamped(
@@ -2587,9 +2605,9 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         )
     }
 
-    fn buffers_free(&self) -> Length<MODEL_TX_BUFFERS> {
+    fn buffers_free(&self) -> Length<BUFFERS> {
         let taken = self.laid().saturating_add(self.lent.out.len());
-        Length::clamped(MODEL_TX_BUFFERS.saturating_sub(taken))
+        Length::clamped(BUFFERS.saturating_sub(taken))
     }
 
     fn disown(&mut self, queue: Q) {
@@ -2832,7 +2850,20 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
         Some(settlement)
     }
 
-    fn queue(&self, queue: Q) -> QueueNow<MODEL_TX_BUFFERS> {
+    fn held(&self) -> Q::Set {
+        let laid = self.lists.0.iter().filter(|(_, list)| !list.is_empty());
+        let lent = self.lent.out.iter().filter_map(|(_, of)| match of {
+            LentFor::Queue(queue) => Some(*queue),
+            LentFor::Nobody | LentFor::Block => None,
+        });
+        let mut held = Q::Set::EMPTY;
+        for queue in laid.map(|(queue, _)| *queue).chain(lent) {
+            held.insert(queue);
+        }
+        held
+    }
+
+    fn queue(&self, queue: Q) -> QueueNow<BUFFERS> {
         // A lay refuses past the buffers: the count is exact.
         let laid = self
             .lists
@@ -2902,8 +2933,8 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> LinkCommands<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     fn install_pairwise<I: InterfaceRole>(
         &mut self,
@@ -2991,8 +3022,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> LinkCommands<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> ControlCommands<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     fn set_receive<I: InterfaceRole>(
         &mut self,
@@ -3068,7 +3099,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ControlCommands<'id>
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACES, R, Q> {
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
+    ModelPort<'id, L, PLACES, R, Q, BUFFERS>
+{
     /// What the hardware holds of the interface `I`: each interface's
     /// state is its own, reached by its role.
     const fn of<I: InterfaceRole>(&mut self) -> &mut InterfaceState {
@@ -3154,8 +3187,8 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ModelPort<'id, L, PLACE
     }
 }
 
-impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue> ReceivePort<'id>
-    for ModelPort<'id, L, PLACES, R, Q>
+impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> ReceivePort<'id>
+    for ModelPort<'id, L, PLACES, R, Q, BUFFERS>
 {
     type Meta = ModelMeta;
     type Held = ModelHeld;

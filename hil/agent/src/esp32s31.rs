@@ -9,8 +9,9 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
 
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
-    BootEvidence, End, ExceptionFault, GetBootStatus, GetStackDepths, HartStacks, LockupException,
-    PlatformPanic, ResetReason, StackDepths, Stood, TrapObservation, TrapState,
+    BootEvidence, CrashStack, End, ExceptionFault, FoundAddress, GetBootStatus, GetCrashStack,
+    GetStackDepths, GetUnservedLines, HartStacks, LockupException, PlatformPanic, RefusedStep,
+    ResetReason, StackDepths, Stood, TrapObservation, TrapState, UnservedLines,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -18,12 +19,12 @@ use oer_protocols_host_link_device::{
 };
 use oer_soc_espressif_esp32s31_composition::{
     console::Console,
-    exception, host_link,
+    exception, host_link, platform,
     reset_causes::{HpcoreResetCause, ResetCause},
     start::{self, Last, PreviousException, Trapped},
     stood,
 };
-use oer_soc_espressif_family_platform_runtime::stacks;
+use oer_soc_espressif_family_platform_runtime::{crash_stack, stacks};
 
 /// Serve the host over `console` (the chip's, or a probe's own of its type) until the chip
 /// resets, as [`host_link::serve`] does, and besides it how the `last` start ended.
@@ -88,7 +89,31 @@ impl Boot for Observed<'_> {
             }),
         }
     }
+
+    fn unserved_lines(&mut self, GetUnservedLines: GetUnservedLines) -> UnservedLines {
+        UnservedLines {
+            harts: platform::unserved_lines(),
+        }
+    }
+
+    fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
+        let mut told = CrashStack::default();
+        crash_stack::last(|found| {
+            // The chip keeps no more than the protocol takes, which is checked as the program is built.
+            let _taken = told.found.push(FoundAddress {
+                words: found.words,
+                address: found.address,
+            });
+        });
+        told
+    }
 }
+
+const _: () = const {
+    if crash_stack::ADDRESSES > oer_protocols_hil_protocol::CRASH_ADDRESSES {
+        panic!("the protocol takes every address that the chip keeps of a stack");
+    }
+};
 
 /// Where a hart stood, as the evidence says it.
 fn told(stood: stood::Stood) -> Stood {
@@ -112,8 +137,13 @@ fn told(stood: stood::Stood) -> Stood {
 fn end(end: &start::End<Trapped>) -> End {
     match end {
         start::End::Unrecorded => End::Unrecorded,
-        start::End::Bootstrap(stage) => End::Bootstrap {
+        start::End::Bootstrap { stage, refused } => End::Bootstrap {
             stage: named(stage.name()),
+            refused: refused.map(|why| RefusedStep {
+                table: why.table,
+                step: why.step,
+                reason: why.reason,
+            }),
         },
         start::End::Panic(record) => End::Panic(PlatformPanic {
             hart: record.hart,

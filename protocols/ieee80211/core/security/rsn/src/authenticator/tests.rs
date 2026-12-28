@@ -1,9 +1,9 @@
 use super::*;
-use crate::EapolKeyFrame;
 use crate::frames::{OwnedAssociationSecurityIes, RsnTxFrame};
+use crate::test_engine::Packet;
 use crate::{
-    EapolKeyMessage, RsnInterface,
-    frames::{OwnedRsnIe, RsnGtk, parse_gtk_key_data},
+    EapolKeyMessage,
+    frames::{RsnGtk, parse_gtk_key_data},
 };
 use oer_portable_crypto_software_aes::SoftwareAes128;
 use oer_protocols_ieee80211_wire::{
@@ -42,41 +42,30 @@ fn ptk() -> Ptk {
     )
 }
 
-fn message2_at(rsn: &[u8], ptk: &Ptk, replay: u64) -> OwnedEapolFrame<512> {
+fn message2_at(rsn: &[u8], ptk: &Ptk, replay: u64) -> Packet {
     message2_with(rsn, ptk, replay, crate::frames::SecureBit::Clear)
 }
 
-fn message2_with(
-    rsn: &[u8],
-    ptk: &Ptk,
-    replay: u64,
-    secure: crate::frames::SecureBit,
-) -> OwnedEapolFrame<512> {
-    let rsn = OwnedRsnIe::<64>::try_copy(rsn).unwrap();
+fn message2_with(rsn: &[u8], ptk: &Ptk, replay: u64, secure: crate::frames::SecureBit) -> Packet {
     let frame = RsnTxFrame::<512>::message2_with_security_ies(
         Akm::Psk,
         Eui48::new(AP),
         oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(replay),
         SNONCE,
         secure,
-        &OwnedAssociationSecurityIes::<64>::try_copy(&rsn, &[]).unwrap(),
+        &OwnedAssociationSecurityIes::<64>::try_copy(rsn, &[]).unwrap(),
     )
     .unwrap()
     .authenticate(ptk, &mut SoftwareAes128)
     .unwrap();
-    OwnedEapolFrame::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(PEER),
-        frame.as_bytes(),
-    )
-    .unwrap()
+    Packet::of(frame.as_bytes())
 }
 
-fn message2(rsn: &[u8], ptk: &Ptk) -> OwnedEapolFrame<512> {
+fn message2(rsn: &[u8], ptk: &Ptk) -> Packet {
     message2_at(rsn, ptk, REPLAY)
 }
 
-fn signed_message4(replay: u64) -> OwnedEapolFrame<512> {
+fn signed_message4(replay: u64) -> Packet {
     let answer = RsnTxFrame::<512>::message4(
         Akm::Psk,
         Eui48::new(AP),
@@ -85,12 +74,7 @@ fn signed_message4(replay: u64) -> OwnedEapolFrame<512> {
     .unwrap()
     .authenticate(&ptk(), &mut SoftwareAes128)
     .unwrap();
-    OwnedEapolFrame::try_copy(
-        RsnInterface::AccessPoint,
-        Eui48::new(PEER),
-        answer.as_bytes(),
-    )
-    .unwrap()
+    Packet::of(answer.as_bytes())
 }
 
 fn group_packet_number(value: u64) -> CcmpPacketNumber {
@@ -116,10 +100,9 @@ fn started(association_rsn: &[u8]) -> RsnApHandshake {
         RsnApSuite::Psk,
         Eui48::new(AP),
         Eui48::new(PEER),
-        ANONCE,
+        FreshNonce::of(ANONCE).unwrap(),
         pmk().bind_association_security_ies(association_rsn),
     )
-    .unwrap()
 }
 
 /// Build the handshake's Message 1: its replay counter.
@@ -148,7 +131,7 @@ fn build_message3<const N: usize, E: Aes128Engine>(
     handshake: &mut RsnApHandshake,
     packet_number: u64,
     engine: &mut E,
-) -> Result<OwnedEapolFrame<N>, RsnApUnbuilt<E::Stop>> {
+) -> Result<Packet, RsnApUnbuilt<E::Stop>> {
     let key_data = key_data();
     let mut place = [0; N];
     let octets = &*keyed_message(handshake).write(
@@ -156,7 +139,7 @@ fn build_message3<const N: usize, E: Aes128Engine>(
         &mut place,
         engine,
     )?;
-    Ok(OwnedEapolFrame::try_copy(RsnInterface::Station, Eui48::new(AP), octets).unwrap())
+    Ok(Packet::of(octets))
 }
 
 /// Build Message 3: its replay counter.
@@ -164,16 +147,15 @@ fn send_message3(handshake: &mut RsnApHandshake) -> u64 {
     build_message3::<512, _>(handshake, 0, &mut SoftwareAes128)
         .unwrap()
         .key_frame()
-        .unwrap()
         .replay_counter()
         .get()
 }
 
 fn receive(
     handshake: &mut RsnApHandshake,
-    frame: &OwnedEapolFrame<512>,
+    frame: &Packet,
 ) -> Result<RsnApEapol, RsnApError<core::convert::Infallible>> {
-    handshake.on_eapol(&pmk(), frame, &mut SoftwareAes128)
+    handshake.on_eapol(&pmk(), frame.key_frame(), &mut SoftwareAes128)
 }
 
 /// A handshake whose Message 1 was built.
@@ -195,12 +177,12 @@ fn awaiting_message4() -> RsnApHandshake {
 }
 
 /// `frame` with one bit of its MIC flipped.
-fn forged(frame: &OwnedEapolFrame<512>) -> OwnedEapolFrame<512> {
+fn forged(frame: &Packet) -> Packet {
     let mut bytes = [0; 512];
     let len = frame.as_bytes().len();
     bytes[..len].copy_from_slice(frame.as_bytes());
     bytes[81] ^= 1;
-    OwnedEapolFrame::try_copy(RsnInterface::AccessPoint, Eui48::new(PEER), &bytes[..len]).unwrap()
+    Packet::of(&bytes[..len])
 }
 
 const STALE: Result<RsnApEapol, RsnApError<core::convert::Infallible>> =
@@ -228,7 +210,7 @@ fn a_verified_message2_keys_and_message3_carries_the_numbers_of_its_own_moment()
     ] {
         let message3 =
             build_message3::<512, _>(&mut handshake, number, &mut SoftwareAes128).unwrap();
-        let key = message3.key_frame().unwrap();
+        let key = message3.key_frame();
         assert_eq!(key.message(), EapolKeyMessage::PairwiseMessage3);
         assert_eq!(key.replay_counter().get(), counter);
         assert_eq!(key.key_receive_sequence(), &sequence);
@@ -351,25 +333,13 @@ fn a_message3_that_failed_to_build_is_not_awaited_and_its_counter_stays_spent() 
 }
 
 #[test]
-fn forged_and_foreign_frames_change_nothing() {
+fn a_forged_message4_changes_nothing() {
     let mut handshake = awaiting_message4();
     assert_eq!(
         receive(&mut handshake, &forged(&signed_message4(REPLAY + 1))),
         Ok(RsnApEapol::None)
     );
     let genuine = signed_message4(REPLAY + 1);
-    for (interface, peer, error) in [
-        (RsnInterface::Station, PEER, RsnStateError::WrongInterface),
-        (RsnInterface::AccessPoint, AP, RsnStateError::WrongPeer),
-    ] {
-        let foreign =
-            OwnedEapolFrame::<512>::try_copy(interface, Eui48::new(peer), genuine.as_bytes())
-                .unwrap();
-        assert_eq!(
-            receive(&mut handshake, &foreign),
-            Err(RsnApError::Rejected(error))
-        );
-    }
     assert_eq!(
         receive(&mut handshake, &genuine),
         Ok(RsnApEapol::Authorized)
@@ -397,10 +367,9 @@ fn message1_of_an_sae_association_carries_its_pmkid() {
             suite,
             Eui48::new(AP),
             Eui48::new(PEER),
-            ANONCE,
+            FreshNonce::of(ANONCE).unwrap(),
             pmk().bind_association_security_ies(&STATION_RSN),
-        )
-        .unwrap();
+        );
         let mut last = std::vec::Vec::new();
         for _ in 0..2 {
             let RsnApMessage::Message1(message) = handshake.message() else {
@@ -422,21 +391,6 @@ fn message1_of_an_sae_association_carries_its_pmkid() {
     let mut kde = std::vec![0xdd, 20, 0x00, 0x0f, 0xac, 4];
     kde.extend([0x77; 16]);
     assert_eq!(key_data(RsnApSuite::Sae(pmkid)), kde);
-}
-
-#[test]
-fn a_zero_nonce_starts_no_handshake() {
-    assert_eq!(
-        RsnApHandshake::new(
-            RsnApSuite::Psk,
-            Eui48::new(AP),
-            Eui48::new(PEER),
-            Nonce::ZERO,
-            pmk().bind_association_security_ies(&STATION_RSN),
-        )
-        .err(),
-        Some(RsnStateError::ZeroNonce)
-    );
 }
 
 /// The window holds the latest `RSN_AP_REPLAY_WINDOW` built Message 3:

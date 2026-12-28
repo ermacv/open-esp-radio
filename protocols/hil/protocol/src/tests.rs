@@ -5,7 +5,7 @@ use oer_protocols_host_link_wire::{
 use super::*;
 
 /// What the host reads of the answer `boot`.
-fn transmit(boot: &BootEvidence) -> BootEvidence {
+fn transmit<A: oer_protocols_host_link_wire::Message + serde::de::DeserializeOwned>(boot: &A) -> A {
     let mut place = [0; PLACE];
     let head = Head {
         start: 0,
@@ -41,6 +41,22 @@ fn boot_evidence_round_trips() {
         };
         assert_eq!(transmit(&boot), boot);
     }
+}
+
+/// Every address that a chip keeps fits one frame.
+#[test]
+fn a_whole_crash_stack_fits_a_frame() {
+    let mut whole = CrashStack::default();
+    for _ in 0..CRASH_ADDRESSES {
+        whole
+            .found
+            .push(FoundAddress {
+                words: u16::MAX,
+                address: u32::MAX,
+            })
+            .unwrap();
+    }
+    assert_eq!(transmit(&whole), whole);
 }
 
 /// The boot evidence with the largest end of each kind fits one frame.

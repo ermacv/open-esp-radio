@@ -1,7 +1,7 @@
 //! Who is admitted: the place a newcomer takes, and the association a client
 //! may begin.
 
-use oer_portable_crypto_contracts_engine::random::{RandomSource, draw};
+use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -9,12 +9,12 @@ use oer_protocols_ieee80211_core_security_rsn::{
     Pmk,
     authenticator::{RsnApHandshake, RsnApSuite},
     frames::OwnedAssociationSecurityIes,
+    nonce::FreshNonce,
     pmksa::PmksaCache,
     sae::anti_clogging::SaeTokenKey,
     sae::responder::SaeResponder,
 };
 use oer_protocols_ieee80211_wire::ap::{ApAssociationRefusal, ApAssociationSecurityObservation};
-use oer_protocols_ieee80211_wire::eapol::Nonce;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
@@ -101,17 +101,14 @@ impl Admitted<'_> {
         // `components/wpa_supplicant/esp_supplicant/src/esp_hostap.c`,
         // `hostap_new_assoc_sta` (`WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA`).
         let lacking = ApAssociationRefusal::Status(StatusCode::DENIED_NO_MORE_STAS);
-        let nonce = draw(random).map_err(|_| lacking)?;
-        RsnApHandshake::new(
+        let nonce = FreshNonce::draw(random).map_err(|_| lacking)?;
+        Ok(Start::Rsn(RsnApHandshake::new(
             suite,
             access_point.get(),
             address.get(),
-            Nonce::new(nonce),
+            nonce,
             pmk.bind_association_security_ies(ies.as_bytes()),
-        )
-        .map(Start::Rsn)
-        // A nonce of zeros is no draw.
-        .map_err(|_| lacking)
+        )))
     }
 }
 
@@ -138,7 +135,6 @@ pub(super) fn admit<'a, const EXCHANGES: usize>(
             let named = request
                 .rsn
                 .pmkids()
-                .map_err(|_| StatusCode::INVALID_ELEMENT)?
                 .find_map(|pmkid| pmksa.find(address, pmkid));
             // One that came by Open System has no PMK but one it names. Any
             // other proved itself by SAE, and one that is associated may have

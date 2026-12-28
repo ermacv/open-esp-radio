@@ -229,23 +229,50 @@ pub fn depths() -> [HartDepths; HARTS] {
 /// How deep `stack` was written, one of the ranges that the linker's symbols bound.
 #[cfg(all(target_arch = "riscv32", stack_paint))]
 fn written(stack: core::ops::Range<usize>) -> Depth {
-    let length = stack.len();
-    #[expect(unsafe_code, reason = "a word of a stack, by the linker's bounds")]
-    Depth::of(
-        length,
-        (0..length / size_of::<u32>()).map(|index| {
-            let at = stack
-                .start
-                .wrapping_add(index.wrapping_mul(size_of::<u32>()));
-            let word: *const u32 = ptr::with_exposed_provenance(at);
-            // SAFETY: `at` is the address of one of the whole words of a range that the linker script
-            // reserved for one stack of this image, aligned to sixteen octets at both ends: mapped
-            // memory, which the start wrote whole. No reference to it is made. Its owner, this hart
-            // or the other, may write the word meanwhile: the read is one volatile load of an aligned
-            // word, which gives it as it was or as it is, and either is a number.
-            unsafe { word.read_volatile() }
-        }),
-    )
+    Depth::of(stack.len(), words(stack))
+}
+
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+crate::placed_static! {
+    /// The ends of each span of the image's code. They lie in SRAM for the fatal path, whose own
+    /// words would else name memory that it may not touch.
+    static CODE: [[&[u8; 0]; 2]; 3] = crate::layout::CODE, in critical_data "code_bounds";
+}
+
+/// The first octet of each span of the image's code, and its end.
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+pub(crate) fn code() -> [[u32; 2]; 3] {
+    CODE.each_ref()
+        .map(|ends| ends.map(|end| end.as_ptr().addr() as u32))
+}
+
+/// The words of `hart`'s interrupt stack from `sp` up to its top; none where `sp` is not the
+/// address of one of them.
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+pub(crate) fn above(hart: usize, sp: usize) -> Option<impl Iterator<Item = u32>> {
+    let stack = interrupt_stack(hart)?;
+    (stack.contains(&sp) && sp.is_multiple_of(size_of::<u32>())).then(|| words(sp..stack.end))
+}
+
+/// The words of `part`, from its start up: of a stack that the linker's symbols bound, or of its
+/// upper end from a word's address on.
+#[cfg(all(target_arch = "riscv32", any(stack_paint, chip_vectors)))]
+fn words(part: core::ops::Range<usize>) -> impl Iterator<Item = u32> {
+    (0..part.len() / size_of::<u32>()).map(move |index| {
+        let at = part
+            .start
+            .wrapping_add(index.wrapping_mul(size_of::<u32>()));
+        let word: *const u32 = ptr::with_exposed_provenance(at);
+        #[expect(unsafe_code, reason = "a word of a stack, by the linker's bounds")]
+        // SAFETY: `at` is the address of one of the whole words of a range that the linker script
+        // reserved for one stack of this image, aligned to sixteen octets at both ends: mapped
+        // memory, where any octets are a word. No reference to it is made. Its owner, this hart
+        // or the other, may write the word meanwhile: the read is one volatile load of an aligned
+        // word, which gives it as it was or as it is, and either is a number.
+        unsafe {
+            word.read_volatile()
+        }
+    })
 }
 
 #[cfg(all(target_arch = "riscv32", oer_profile))]

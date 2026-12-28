@@ -6,7 +6,8 @@
 //!
 //! 1. the radio's lane, all that lies in it;
 //! 2. the other lanes' ends;
-//! 3. a run's end that was read in the first step is acted on;
+//! 3. a run's end that was read in the first step is acted on, and behind it the curve engine's answer and the end of
+//!    a taking down;
 //! 4. the received frames, as many as their lane has tickets at the most, each behind what the controller
 //!    owes of the one before it;
 //! 5. the deadlines;
@@ -31,6 +32,7 @@ use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointAlone, AccessPointEnded, AccessPointOrder, AccessPointUnit,
 };
 use oer_protocols_ieee80211_core_controller::both::{Both, BothUnit, Of};
+use oer_protocols_ieee80211_core_controller::failing::IsDown;
 use oer_protocols_ieee80211_core_controller::station::{StationAlone, StationUnit};
 use oer_protocols_ieee80211_core_controller::{
     Action, Command, Controller, Lent, PortChannel, Retired, Roles,
@@ -81,6 +83,10 @@ pub trait Above<'id, R: Roles<'id>, T, S> {
     /// The curve engine is to compute this; [`Self::completion`] brings the answer, in a later turn.
     fn compute(&mut self, operation: R::Operation<'_>);
     fn completion(&mut self) -> Option<R::Completion>;
+    /// The radio failed: whoever owns what is under the port is to take all of it down, and
+    /// [`Self::is_down`] brings the end, in a later turn.
+    fn take_down(&mut self);
+    fn is_down(&mut self) -> Option<IsDown>;
     /// The installation is released, and nothing comes behind it.
     fn retired(&mut self, retired: Retired<'id, T, R::Permits>);
 }
@@ -133,6 +139,9 @@ where
     controller.ends_read(now);
     if let Some(completion) = above.completion() {
         controller.computed(now, completion, beside.random, beside.events);
+    }
+    if let Some(down) = above.is_down() {
+        controller.is_down(now, down);
     }
     let mut again = Signal::Raised;
     for _ in 0..L::UNITS {
@@ -209,6 +218,7 @@ where
                 radio = Signal::Raised;
             }
             Some(Action::Compute(operation)) => above.compute(operation),
+            Some(Action::TakeDown) => above.take_down(),
             Some(Action::Tell(told)) => above.told(told),
             Some(Action::Retired(retired)) => above.retired(retired),
         }

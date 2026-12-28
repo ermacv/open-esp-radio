@@ -499,6 +499,8 @@ fn an_interface_has_an_address_and_an_mtu_that_can_be() {
     );
     assert_eq!(Mtu::new(67), None);
     assert!(Mtu::new(68).is_some());
+    assert_eq!(Mtu::new(1_500), Some(Mtu::ETHERNET));
+    assert_eq!(Mtu::new(1_501), None);
 }
 
 #[test]

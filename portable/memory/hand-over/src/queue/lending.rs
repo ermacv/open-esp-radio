@@ -10,7 +10,7 @@ use core::cell::Cell;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};
 
-use super::AffineSpscQueue;
+use super::{AffineSpscQueue, Leaves};
 
 /// The cells of `N` values.
 pub struct Lending<T, const N: usize> {
@@ -59,7 +59,7 @@ impl<'a, T, const N: usize> Lender<'a, T, N> {
     /// One of the values at home; `None` while all are out.
     pub fn lend(&mut self) -> Option<Lent<'a, T>> {
         self.cells.iter().find_map(|home| {
-            let value = home.try_receive().ok()?;
+            let value = home.try_receive(Leaves::Octets).ok()?;
             Some(Lent { value, home })
         })
     }

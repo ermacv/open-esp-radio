@@ -196,7 +196,7 @@ fn a_transmit_gain_entry_writes_its_packed_words_then_its_command() {
             super::program_gain_memory_entry(
                 hardware,
                 super::PhyGainMemoryEntry::transmit(
-                    0x33,
+                    super::TableMemoryIndex::new(0x33),
                     0x1ab,
                     0x2cd,
                     0x7e,
@@ -218,7 +218,7 @@ fn a_receive_gain_entry_writes_its_packed_words_then_its_command() {
             super::program_gain_memory_entry(
                 hardware,
                 super::PhyGainMemoryEntry::generated_receive(
-                    0x44,
+                    super::TableMemoryIndex::new(0x44),
                     [0x1f3, 0x0e1],
                     [0x55, 0x66],
                     0x1234,
@@ -240,7 +240,7 @@ fn a_receive_table_entry_writes_its_fixed_words_with_its_parameter_split_over_tw
         |hardware| {
             super::program_gain_memory_entry(
                 hardware,
-                super::PhyGainMemoryEntry::receive_table(0x21, 0xff),
+                super::PhyGainMemoryEntry::receive_table(super::TableMemoryIndex::new(0x21), 0xff),
             );
         },
         |hardware| gain_entry(hardware, [0x4020_0000, 0xe201_0080, 0x0000_00ff], 0x21),
@@ -249,7 +249,7 @@ fn a_receive_table_entry_writes_its_fixed_words_with_its_parameter_split_over_tw
         |hardware| {
             super::program_gain_memory_entry(
                 hardware,
-                super::PhyGainMemoryEntry::receive_table(0x5a, 0x00),
+                super::PhyGainMemoryEntry::receive_table(super::TableMemoryIndex::new(0x5a), 0x00),
             );
         },
         |hardware| gain_entry(hardware, [0x4020_0000, 0x0201_0080, 0x0000_00fc], 0x5a),
@@ -261,7 +261,7 @@ fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
     // SOURCE: ROM_REV0_PHY_WRITE_GAIN_MEM: each field is cut to its width
     // and the bits the encoders leave clear stay clear.
     let transmit = super::PhyGainMemoryEntry::transmit(
-        0x01,
+        super::TableMemoryIndex::new(0x01),
         u16::MAX,
         u16::MAX,
         u8::MAX,
@@ -269,7 +269,7 @@ fn each_packed_field_keeps_its_width_with_every_input_bit_set() {
         u16::MAX,
     );
     let receive = super::PhyGainMemoryEntry::generated_receive(
-        0x02,
+        super::TableMemoryIndex::new(0x02),
         [u16::MAX; 2],
         [u16::MAX; 2],
         u16::MAX,
@@ -297,41 +297,72 @@ fn each_packed_field_alone_lands_in_its_own_bits() {
     let none = [0; 4];
     let cases = [
         (
-            Entry::generated_receive(1, [0; 2], [0; 2], 0, u32::MAX, 0, 0),
+            Entry::generated_receive(
+                super::TableMemoryIndex::new(1),
+                [0; 2],
+                [0; 2],
+                0,
+                u32::MAX,
+                0,
+                0,
+            ),
             [0, 0x07fe_0000, 0xfc],
         ),
         (
-            Entry::generated_receive(1, [0; 2], [0; 2], u16::MAX, 0, 0, 0),
+            Entry::generated_receive(
+                super::TableMemoryIndex::new(1),
+                [0; 2],
+                [0; 2],
+                u16::MAX,
+                0,
+                0,
+                0,
+            ),
             [0x1fff, 0, 0],
         ),
         (
-            Entry::transmit(1, 0, 0, 0, none, 0),
+            Entry::transmit(super::TableMemoryIndex::new(1), 0, 0, 0, none, 0),
             [0, 0x1000_0000, 0x7f80],
         ),
         (
-            Entry::transmit(1, u16::MAX, 0, 0, none, 0),
+            Entry::transmit(super::TableMemoryIndex::new(1), u16::MAX, 0, 0, none, 0),
             [0, 0x9000_0000, 0x7f9f],
         ),
         (
-            Entry::transmit(1, 0, u16::MAX, 0, none, 0),
+            Entry::transmit(super::TableMemoryIndex::new(1), 0, u16::MAX, 0, none, 0),
             [0, 0x13fe_0000, 0x7f80],
         ),
         (
-            Entry::transmit(1, 0, 0, 0, [0, u16::MAX, 0, 0], 0),
+            Entry::transmit(
+                super::TableMemoryIndex::new(1),
+                0,
+                0,
+                0,
+                [0, u16::MAX, 0, 0],
+                0,
+            ),
             [0x8000_0000, 0x1000_7fff, 0x7f80],
         ),
         (
-            Entry::transmit(1, 0, 0, 0, none, u16::MAX),
+            Entry::transmit(super::TableMemoryIndex::new(1), 0, 0, 0, none, u16::MAX),
             [0x1fff, 0x1000_0000, 0x7f80],
         ),
     ];
     let narrow = [
         (
-            Entry::generated_receive(1, [0; 2], [0; 2], 0, 0x7000, 0, 0),
+            Entry::generated_receive(
+                super::TableMemoryIndex::new(1),
+                [0; 2],
+                [0; 2],
+                0,
+                0x7000,
+                0,
+                0,
+            ),
             [0, 0, 0x1c],
         ),
         (
-            Entry::transmit(1, 0, 0x3f, 0, none, 0),
+            Entry::transmit(super::TableMemoryIndex::new(1), 0, 0x3f, 0, none, 0),
             [0, 0x13f0_0000, 0x7f80],
         ),
     ];
@@ -351,7 +382,7 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
             super::program_tx_cfr_entry(
                 hardware,
                 0xdead_beef,
-                super::TableMemoryIndex::after(0x90, 0x0c),
+                super::TableMemoryIndex::new(0x90).after(0x0c),
             )
         },
         |hardware| {
@@ -374,9 +405,9 @@ fn a_tx_cfr_entry_writes_its_word_its_index_then_pulses_the_commit() {
 
 #[test]
 fn a_memory_index_wraps_in_its_byte() {
-    assert_eq!(super::TableMemoryIndex::after(0xfa, 31).byte(), 0x19);
-    assert_eq!(super::TableMemoryIndex::after(0xa0, 0).byte(), 0xa0);
-    assert_eq!(super::TableMemoryIndex::after(0xff, 1).byte(), 0);
+    assert_eq!(super::TableMemoryIndex::new(0xfa).after(31).byte(), 0x19);
+    assert_eq!(super::TableMemoryIndex::new(0xa0).after(0).byte(), 0xa0);
+    assert_eq!(super::TableMemoryIndex::new(0xff).after(1).byte(), 0);
 }
 
 #[test]
@@ -400,7 +431,7 @@ fn the_table_base_index_is_one_read_of_its_field_and_reads_what_was_written() {
             .modify_table_memory_index_source(|w| {
                 w.set_base_index(0xa0);
             });
-        assert_eq!(super::read_table_memory_base_index(hardware), 0xa0);
+        assert_eq!(super::read_table_memory_base_index(hardware).byte(), 0xa0);
     });
 }
 

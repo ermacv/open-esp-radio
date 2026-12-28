@@ -56,7 +56,7 @@ use core::marker::PhantomData;
 
 use oer_portable_values_bounded::Index;
 
-use super::AffineSpscQueue;
+use super::{AffineSpscQueue, Leaves};
 
 /// The brand of one scope, invariant in `'id`: a marker, which names a
 /// brand and proves nothing. What proves a brand fresh is a [`Grant`].
@@ -284,7 +284,7 @@ impl<'id, T, E, const DEPTH: usize> CirculationReceive<'_, 'id, T, E, DEPTH> {
     pub fn receive(&mut self) -> Option<(Ticket<'id, DEPTH>, T)> {
         self.place
             .down
-            .try_receive()
+            .try_receive(Leaves::Octets)
             .ok()
             .map(|(index, value)| (Ticket::new(index), value))
     }
@@ -320,7 +320,7 @@ impl<'id, T, E, const DEPTH: usize> CirculationTake<'_, 'id, T, E, DEPTH> {
     pub fn take(&mut self) -> Option<(Ticket<'id, DEPTH>, E)> {
         self.place
             .up
-            .try_receive()
+            .try_receive(Leaves::Octets)
             .ok()
             .map(|(index, end)| (Ticket::new(index), end))
     }

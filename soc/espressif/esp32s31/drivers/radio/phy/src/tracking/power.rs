@@ -62,7 +62,8 @@ pub struct PhyTxPowerTrackingDecision {
     pub gain_base: GainBase,
     /// Whether the gain base was recomputed: the policy's branch.
     pub recomputed: crate::tracking::decision::Branch,
-    pub update_required: bool,
+    /// Whether the base is published: it differs from the published one.
+    pub publish: crate::tracking::decision::Branch,
 }
 
 /// What `phy_txpwr_cal_track_new` does, its recomputation told by
@@ -86,7 +87,11 @@ pub const fn decide_tx_power_tracking(
         bounded_temperature,
         gain_base,
         recomputed: recompute,
-        update_required: gain_base.get() != published_gain_base.get(),
+        publish: if gain_base.get() == published_gain_base.get() {
+            crate::tracking::decision::Branch::Keep
+        } else {
+            crate::tracking::decision::Branch::Run
+        },
     }
 }
 

@@ -11,7 +11,7 @@
 //! handler and returns before the search advances.
 
 use crate::analog::pbus::ForceTest;
-use crate::analog::pbus::{PbusPath, PbusPoint, Selector};
+use crate::analog::pbus::{PbusPath, PbusPoint, RX_OFF, Selector, TX_OFF, TransmitPath, tx_on};
 use crate::tx::dc_offset::{TransmitDcCode, TransmitDcPoints};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_hal::types::PhyClockPair;
@@ -58,42 +58,6 @@ impl PhyTxDcPwdetMode {
             Self::Wifi => crate::record::WaitSite::TxDcPowerDetectorSearch,
             Self::Bluetooth => crate::record::WaitSite::BluetoothTxDcPowerDetectorSearch,
         }
-    }
-}
-
-const fn tx_off(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0),
-        2 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-        _ => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-    }
-}
-
-const fn rx_off(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0),
-        1 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0),
-        _ => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-    }
-}
-
-const fn tx_on(index: u8) -> ForceTest {
-    match index {
-        0 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::First), 0x80),
-        1 => ForceTest::new(PbusPoint::new(Selector::Rfrx, PbusPath::Second), 0),
-        2 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::Second), 0),
-        3 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::First), 0x7c),
-        4 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), 0x100),
-        5 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), 0x100),
-        6 => ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::Second), 0x100),
-        7 => ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::Second), 0x100),
-        8 => ForceTest::new(PbusPoint::new(Selector::Bb, PbusPath::Second), 0),
-        9 => ForceTest::new(PbusPoint::new(Selector::RftxA, PbusPath::First), 0x0b),
-        // Complete ROM phy_pbus_xpd_tx_on(15, 0) ends with selector 5.
-        // This precedes SAR setup and the per-row gain selection.
-        _ => ForceTest::new(PbusPoint::new(Selector::RftxB, PbusPath::First), 0x1cf),
     }
 }
 
@@ -273,11 +237,7 @@ impl<
 
     fn take_down(&mut self) -> Result<(), Self::TakeDownFault> {
         let mut first = Ok(());
-        for command in TransmitDcPoints::MIDDLE
-            .forces()
-            .into_iter()
-            .chain((0..5).map(tx_off))
-        {
+        for command in TransmitDcPoints::MIDDLE.forces().into_iter().chain(TX_OFF) {
             if let Err(fault) = crate::analog::pbus::force(
                 self.counter,
                 self.registers,
@@ -347,7 +307,7 @@ pub(crate) fn tx_dc_pwdet<
         },
         |path| {
             let (registers, record) = path.parts();
-            for command in (0..5).map(tx_off).chain((0..3).map(rx_off)) {
+            for command in TX_OFF.into_iter().chain(RX_OFF) {
                 force(counter, registers, command, record, site)?;
             }
             crate::hardware::start_phy_calibration_tone(
@@ -356,7 +316,7 @@ pub(crate) fn tx_dc_pwdet<
                 crate::tx::calibration::ToneAttenuation::MOST,
             );
             crate::wait::short_settle(counter, crate::wait::SETTLE_ONE_MICRO);
-            for command in (0..11).map(tx_on) {
+            for command in tx_on(TransmitPath::DcCalibration) {
                 force(counter, registers, command, record, site)?;
             }
             if let PhyTxDcPwdetMode::Bluetooth = mode {

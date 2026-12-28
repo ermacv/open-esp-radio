@@ -5,7 +5,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 
-use crate::{Ptk, RsnInterface, frames::RsnGtk};
+use crate::{Ptk, frames::RsnGtk};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnKeyKind {
@@ -16,7 +16,6 @@ pub enum RsnKeyKind {
 
 /// One key installation request with all key material owned by the request.
 pub struct RsnKeyInstall {
-    interface: RsnInterface,
     peer: Eui48,
     kind: RsnKeyKind,
     receive_sequence: [u8; 8],
@@ -24,14 +23,8 @@ pub struct RsnKeyInstall {
 }
 
 impl RsnKeyInstall {
-    pub fn pairwise(
-        interface: RsnInterface,
-        peer: Eui48,
-        receive_sequence: [u8; 8],
-        ptk: &Ptk,
-    ) -> Self {
+    pub fn pairwise(peer: Eui48, receive_sequence: [u8; 8], ptk: &Ptk) -> Self {
         Self {
-            interface,
             peer,
             kind: RsnKeyKind::Pairwise,
             receive_sequence,
@@ -39,18 +32,13 @@ impl RsnKeyInstall {
         }
     }
 
-    pub fn group(interface: RsnInterface, gtk: &RsnGtk, receive_sequence: [u8; 8]) -> Self {
+    pub fn group(gtk: &RsnGtk, receive_sequence: [u8; 8]) -> Self {
         Self {
-            interface,
             peer: Eui48::BROADCAST,
             kind: RsnKeyKind::Group(gtk.key_id()),
             receive_sequence,
             key: gtk.install_key(),
         }
-    }
-
-    pub const fn interface(&self) -> RsnInterface {
-        self.interface
     }
 
     pub const fn peer(&self) -> Eui48 {

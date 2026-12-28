@@ -81,6 +81,12 @@ no whole proof, or the device runs on and does not say, the case that would pass
 stacks were not compared". A boot that ended by itself took its paint along and is noted alone. The
 depths and the bounds are the measurement `<role>/stacks`; a depth below its bound proves nothing.
 
+**The interrupts that nobody serves.** With the stacks each device is asked which lines raised an interrupt
+that its image has no handler for (`base/unserved`). The chip closed each at its first entry, so the program
+ran on, and what raised it is not what the image thinks it is. Such a line fails the case at whose end it
+was told first; its mark stays until a reset and fails no later one. A case that raises one says so
+(`raises_unserved`).
+
 **`--profile[=MICROS]`** prints, for each case and device, which functions its
 hart was in, by a tick every 250 us or as given. The image serves
 `profile/sampler` ([the service](../../services/profile/README.md)). The ticks
@@ -125,6 +131,9 @@ beside it, and each image's two ELF files (`<role>-runtime.elf`,
 write over them while the run waits for its board; the profile and the
 examination read these copies. A run that is cited is copied out of `target/`
 whole: `cp -r target/hil/runs/<run> ~/.local/share/open-esp-radio/evidence/<task>/`.
+Behind an exception inside an interrupt come the calls that it ended, a line each, up to the code
+that the interrupt found running (`GetCrashStack`, `DeviceCx::crash_chain`), or the reason why the
+chain is cut.
 
 `main` first lowers the program's heap to `TOOL_DATA_BYTES`
 (`oer_os_process::heap`): the images are built and checked in its

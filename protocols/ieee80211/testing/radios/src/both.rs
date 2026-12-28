@@ -30,6 +30,7 @@ use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointRefused, AccessPointTold, Started,
 };
 use oer_protocols_ieee80211_core_controller::both::{Both, BothDropped, Each, Of};
+use oer_protocols_ieee80211_core_controller::failing::IsDown;
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::station::{
     Connected, StationAsk, StationParts, StationPolicy, StationRefused, StationTold,
@@ -441,6 +442,12 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
         self.log.computed = came.is_some();
         came
     }
+    fn take_down(&mut self) {
+        self.log.take_down();
+    }
+    fn is_down(&mut self) -> Option<IsDown> {
+        self.log.down.take()
+    }
     fn retired(
         &mut self,
         retired: Retired<'id, T, <Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>,
@@ -729,6 +736,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                 arbiter,
                                                 roles,
                                                 RadioTickets::of(radio.tickets),
+                                                plan.radio,
                                             );
                                             let mut radio_up = radio::ControllerEnd {
                                                 commands: radio.send,

@@ -22,6 +22,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
 };
 
 use crate::access_point::{AccessPointAlone, AccessPointFailure, AccessPointUnit};
+use crate::failing::RadioFailure;
 use crate::station::{StationAlone, StationUnit};
 use crate::{
     Arbitrated, BlocksHome, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
@@ -282,22 +283,28 @@ impl<
             .min()
     }
 
-    fn not_started(&mut self, now: Instant, why: NotStarted) {
+    fn not_started(&mut self, now: Instant, on: On, why: NotStarted) {
         let beside = self.station.attempts();
-        self.station.not_started(now, why);
+        self.station.not_started(now, on, why);
         self.access_point
-            .radio_failed(now, AccessPointFailure::Radio(why), beside);
+            .radio_failed(now, on, AccessPointFailure::Radio(why), beside);
+    }
+
+    fn radio_off(&mut self, why: RadioFailure) {
+        self.station.radio_off(why);
+        self.access_point.radio_off(why);
     }
 
     fn run_over(
         &mut self,
         now: Instant,
+        on: On,
         by: ArbiterEnd,
         arbiter: &mut Arbiter<'id, BssChannel<K>, S::ArbiterPath>,
     ) {
         let beside = self.station.attempts();
-        self.station.run_over(now, by, arbiter);
-        self.access_point.is_over(now, by, beside);
+        self.station.run_over(now, on, by, arbiter);
+        self.access_point.is_over(now, on, by, beside);
     }
 
     fn wants(&self) -> Wants<BssChannel<K>> {

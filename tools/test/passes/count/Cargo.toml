@@ -1,0 +1,30 @@
+[package]
+name = "oer-tools-test-passes-count"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "`cargo passes`: what a pass of the data engine costs in instructions, by its steps and its functions, and beside another checkout"
+
+[[bin]]
+name = "passes"
+path = "src/main.rs"
+
+[dependencies]
+oer-analysis-elf = { path = "../../../../analysis/elf" }
+oer-analysis-riscv-decode = { path = "../../../../analysis/riscv-decode" }
+oer-analysis-riscv-execute = { path = "../../../../analysis/riscv-execute" }
+oer-build-chip-profile = { path = "../../../../build/chip/profile" }
+oer-build-image-build = { path = "../../../../build/image/build" }
+oer-build-repository-checkout = { path = "../../../../build/repository/checkout" }
+oer-build-repository-toolchain = { path = "../../../../build/repository/toolchain" }
+oer-os-command-line = { path = "../../../../os/command-line" }
+oer-os-files = { path = "../../../../os/files" }
+oer-os-process = { path = "../../../../os/process" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+clap = { workspace = true, features = ["derive"] }
+
+[lints]
+workspace = true

@@ -11,6 +11,8 @@ use oer_portable_values_checksum::by_word::RecordCrc32ByWord;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_contracts_layout::boot_stage::BootStage;
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_soc_espressif_family_contracts_layout::starts::Refused;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_layout::starts::Stood;
 use oer_soc_espressif_family_contracts_layout::{
@@ -21,6 +23,8 @@ use oer_soc_espressif_family_contracts_layout::{
 use oer_protocols_host_link_line::text;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_protocols_host_link_line::{EarlyLine, Hex, Octets, early_line};
+#[cfg(any(test, target_arch = "riscv32"))]
+use oer_protocols_host_link_wire::Table;
 use oer_protocols_host_link_wire::Text;
 
 #[cfg(target_arch = "riscv32")]
@@ -59,9 +63,11 @@ pub fn start(stood: Stood) -> Found {
     // The previous boot's word is read before this boot's first write.
     let previous = crate::stage_word::previous();
     let start = crate::stage_word::count(previous, stood);
+    let refused = crate::stage_word::last_refused();
     crate::stage_word::reached(BootStage::Start);
     Found {
         previous,
+        refused,
         start,
         stood,
     }
@@ -72,6 +78,7 @@ pub fn start(stood: Stood) -> Found {
 #[derive(Clone, Copy)]
 pub struct Found {
     previous: crate::stage_word::Previous,
+    refused: Option<Refused>,
     start: Option<oer_soc_espressif_family_contracts_layout::starts::Start>,
     stood: Stood,
 }
@@ -87,7 +94,26 @@ impl Found {
     }
 }
 
-/// Say the stage the previous boot reached last as [`start`] read it, this start's number, and
+/// Why the start before this one refused: in words where it had these `texts`, else by the
+/// numbers in its own, whose image the host may have.
+#[cfg(any(test, target_arch = "riscv32"))]
+fn refused_before(texts: Table, why: Refused) -> EarlyLine {
+    match (Text::new(why.step), Text::new(why.reason)) {
+        (Some(step), Some(reason)) if why.table == texts.0 => {
+            early_line!(Warn, "it refused at {}: {}", step, reason)
+        }
+        _ => early_line!(
+            Warn,
+            "it refused at the text {}, for the text {}, of the table {}",
+            why.step,
+            why.reason,
+            Hex(why.table)
+        ),
+    }
+}
+
+/// Say the stage the previous boot reached last as [`start`] read it and why it refused, if it
+/// did, this start's number, and
 /// where the boot hart stood if that is known, once the console is installed.
 ///
 /// What the ROM kept of another hart may be of an older start: only the runtime, which knows
@@ -105,6 +131,10 @@ pub fn started(console: &mut impl BootLog, found: Found) {
             found.previous.text()
         ),
     );
+    if let Some(why) = found.refused {
+        let (texts, _) = console.left();
+        say(console, Line::Refused, &refused_before(texts, why));
+    }
     let [boot, _] = found.stood;
     if boot != 0 {
         say(
@@ -613,7 +643,7 @@ pub(crate) unsafe fn hand_off<C: BootLog, const ENTRY: usize>(
     if staged.entry != ENTRY
         || !payload_end.is_some_and(|end| (staged.load_address()..end).contains(&ENTRY))
     {
-        fail(console, text!("entry-mismatch"));
+        fail(console, text!("hand-off"), text!("entry-mismatch"));
     }
     crate::stage_word::reached(BootStage::Handoff);
     say(
@@ -738,7 +768,9 @@ fn payload_crc32<const BLOCK: usize>(
 /// The one way out of a start that failed: say `line`, again and again, until the watchdog ends
 /// the start. Nobody feeds it here.
 #[cfg(target_arch = "riscv32")]
-fn end(console: &mut impl BootLog, line: &EarlyLine) -> ! {
+fn end(console: &mut impl BootLog, step: Text, reason: Text, line: &EarlyLine) -> ! {
+    let (texts, _) = console.left();
+    crate::stage_word::refuse(texts, step, reason);
     while console.last(line) == LastLine::Again {}
     halt()
 }
@@ -747,9 +779,10 @@ fn end(console: &mut impl BootLog, line: &EarlyLine) -> ! {
 #[cfg(target_arch = "riscv32")]
 pub fn fail_boot(
     console: &mut impl BootLog,
+    step: Text,
     error: oer_soc_espressif_family_boot::BootFailure,
 ) -> ! {
-    end(console, &refused(error))
+    end(console, step, error.reason(), &refused(error))
 }
 
 /// The octets of a wait's name, which its bound has beside it and no text of the ELF.
@@ -819,7 +852,12 @@ fn waited(reason: Text, failure: oer_soc_espressif_family_boot::wait::WaitFailur
 /// Say a typed staging failure and halt the bootstrap.
 #[cfg(target_arch = "riscv32")]
 pub fn fail_stage(console: &mut impl BootLog, error: StageError) -> ! {
-    end(console, &stage_failure(error))
+    end(
+        console,
+        text!("staging"),
+        error.reason(),
+        &stage_failure(error),
+    )
 }
 
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -845,10 +883,10 @@ fn stage_failure(error: StageError) -> EarlyLine {
     }
 }
 
-/// Say `reason` and halt.
+/// Say `reason`, for which `step` refused, and halt.
 #[cfg(target_arch = "riscv32")]
-pub fn fail(console: &mut impl BootLog, reason: Text) -> ! {
-    end(console, &failed(reason))
+pub fn fail(console: &mut impl BootLog, step: Text, reason: Text) -> ! {
+    end(console, step, reason, &failed(reason))
 }
 
 /// Wait for the watchdog.

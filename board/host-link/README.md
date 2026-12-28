@@ -17,6 +17,7 @@ that a call reads as its request's response type. It stores nothing.
 | `Console` | The one reader of what a device says, from its first octet: the ROM's text and the frames of both images, in their order. `cargo fw run`, `monitor` and `decode-console`, and the stand's link, all read by it |
 | `Naming`, `Heard` | Each line with the image that said it, [below](#whose-a-line-is), and as text |
 | `Functions`, `holder` | Which function of an image's ELF holds an address of code: the one lookup of the host, by which `Held` names the addresses of a line, and the harness those of a crash |
+| `Functions::chain`, `told` | The calls that an exception ended, from the addresses of code that the chip kept of an interrupt's stack: each frame's size and the place of its return address are read from the function's first instructions. It ends at the interrupt's entry, or says why it is cut |
 | `Link::take_notes` | What the device said beside its answers, for a `Naming`, and how much of it was lost |
 
 Every queue is bounded. Host frames wait in `OUTBOUND_CAPACITY` places and

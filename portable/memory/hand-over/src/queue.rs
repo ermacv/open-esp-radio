@@ -6,14 +6,16 @@
 //! slot access.
 //!
 //! A take moves a value out and leaves its octets in the cell until the next one lies there, where
-//! no destructor reaches them. So a secret is no value of a queue: it crosses as the handle of the
-//! place that it lies in (`oer_portable_memory_placement::Occupied`), and who reads it erases it
-//! there.
+//! no destructor reaches them. So a secret is no value of a queue: it crosses in an exchange, whose takes erase
+//! the cell ([`crate::exchange`]), or as the handle of the place that it lies in
+//! (`oer_portable_memory_placement::Occupied`), and who reads it erases it there.
 
 use core::{cell::Cell, marker::PhantomData, mem::MaybeUninit, num::NonZeroUsize};
 
 use oer_portable_memory_waker::cell::{AtomicUsize, UnsafeCell};
 use oer_portable_values_bounded::{Index, Length};
+
+use zeroize::Zeroize;
 
 use crate::word::Word;
 
@@ -62,6 +64,15 @@ impl<const DEPTH: usize> Cursor<DEPTH> {
                 .wrapping_sub(self.0.wrapping_sub(later.0))
         })
     }
+}
+
+/// What a take leaves in the cell behind the value that it moves out.
+#[derive(Clone, Copy)]
+enum Leaves {
+    /// The value's octets, until the next one lies there: a queue's.
+    Octets,
+    /// Nothing of them: an exchange's.
+    Zeroes,
 }
 
 /// Storage for one bounded single-producer/single-consumer stream.
@@ -217,27 +228,29 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     }
 
     #[inline]
-    fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
+    fn try_receive(&self, leaves: Leaves) -> Result<T, AffineSpscTryReceiveError> {
         let consumer = Cursor(self.consumer.own());
         // The slot this cursor passed was written before this side reads it.
         let producer = Cursor(self.producer.theirs());
         if consumer == producer {
             return Err(AffineSpscTryReceiveError::Empty);
         }
-        Ok(self.take(consumer))
+        Ok(self.take(consumer, leaves))
     }
 
-    /// Lend the slot at the consumer's cursor `consumer` to `read`: the one reach of the
-    /// consumer into a cell.
-    fn published<V>(&self, consumer: Cursor<DEPTH>, read: impl FnOnce(&MaybeUninit<T>) -> V) -> V {
-        self.slot(consumer).with(|slot| {
+    /// Take the value at the consumer's cursor `consumer`, whose slot is published, and leave in its cell what
+    /// `leaves` says.
+    fn take(&self, consumer: Cursor<DEPTH>, leaves: Leaves) -> T {
+        let value = self.slot(consumer).with_mut(|slot| {
             #[expect(
                 unsafe_code,
                 reason = "the single consumer owns this published SPSC slot"
             )]
             // SAFETY: only the consumer reaches a published slot, and the
             // producer writes it again only after the consumer's cursor moved
-            // on. The slot at `consumer` is published, by one of these proofs.
+            // on, below. The consumer has no other reference to it: a look
+            // (`look_at_next`) ends before its end is used again or spent.
+            // The slot at `consumer` is published, by one of these proofs.
             // - `try_receive` saw the producer's cursor behind it.
             // - A reply (`exchange.rs`) was made by such a look, and lends the
             //   answering end. The question that it is of stays in its cell
@@ -248,45 +261,44 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
             // is gone: that end reaches the cell no more, before the asker
             // wrote that it took the question back, or for good. The word that
             // says whose turn it is carries the order between the two.
-            let slot = unsafe { &*slot };
-            read(slot)
-        })
-    }
-
-    /// Take the value at the consumer's cursor `consumer`, whose slot is published.
-    fn take(&self, consumer: Cursor<DEPTH>) -> T {
-        let value = self.published(consumer, |slot| {
+            let slot = unsafe { &mut *slot };
             #[expect(
                 unsafe_code,
                 reason = "the producer's Release cursor published this slot's value"
             )]
             // SAFETY: the producer's Release cursor initialized this slot, and
             // only the consumer moves its affine value out before returning it.
-            unsafe {
-                slot.assume_init_read()
+            let value = unsafe { slot.assume_init_read() };
+            match leaves {
+                Leaves::Octets => {}
+                Leaves::Zeroes => slot.zeroize(),
             }
+            value
         });
-        // The read of the slot above comes before it.
+        // The read of the slot above comes before it, and so does its erasure.
         self.consumer.publish(consumer.next().0);
         value
     }
 
     /// Take the next value, which is there by the caller's proof
-    /// ([`Self::published`]) and not by a look at the producer.
+    /// ([`Self::take`]) and not by a look at the producer: an exchange's.
     fn take_next(&self) -> T {
-        self.take(Cursor(self.consumer.own()))
+        self.take(Cursor(self.consumer.own()), Leaves::Zeroes)
     }
 
     /// Lend the next value to `look`, which is there by the same proof. It stays.
     fn look_at_next<V>(&self, look: impl FnOnce(&T) -> V) -> V {
-        self.published(Cursor(self.consumer.own()), |slot| {
+        self.slot(Cursor(self.consumer.own())).with(|slot| {
             #[expect(
                 unsafe_code,
                 reason = "the producer's Release cursor published this slot's value"
             )]
-            // SAFETY: the producer's Release cursor initialized this slot, and its
-            // value is moved out only by the consumer, which is here.
-            look(unsafe { slot.assume_init_ref() })
+            // SAFETY: the slot is published and the consumer's alone, by the
+            // proof of a reply in `take`, so the producer initialized it and
+            // writes it no more. Its value is moved out only by the consumer,
+            // which is here: the reply is borrowed as long as this reference is.
+            let value = unsafe { &*slot.cast::<T>() };
+            look(value)
         })
     }
 
@@ -434,9 +446,9 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
     }
 
     /// Take back the value that was sent, if it is there still: the exchange's asker, whose turn it is
-    /// as the consumer ([`AffineSpscQueue::published`] has the argument).
+    /// as the consumer ([`AffineSpscQueue::take`] has the argument). Its cell is erased.
     pub(crate) fn take_back_in_turn(&self) -> Option<T> {
-        self.queue.try_receive().ok()
+        self.queue.try_receive(Leaves::Zeroes).ok()
     }
 
     pub fn len(&self) -> usize {
@@ -481,11 +493,16 @@ pub struct AffineSpscReceiver<'queue, T, const DEPTH: usize, W: Word = AtomicUsi
 impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
     #[inline]
     pub fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
-        self.queue.try_receive()
+        self.queue.try_receive(Leaves::Octets)
     }
 
-    /// Take the value that is there, without asking whether it is: a reply's
-    /// ([`AffineSpscQueue::published`] has the argument).
+    /// Take the next value, if one is there, and erase its cell: the exchange's.
+    pub(crate) fn try_receive_and_erase(&self) -> Option<T> {
+        self.queue.try_receive(Leaves::Zeroes).ok()
+    }
+
+    /// Take the value that is there, without asking whether it is, and erase its cell: a reply's
+    /// ([`AffineSpscQueue::take`] has the argument).
     pub(crate) fn receive_in_turn(&self) -> T {
         self.queue.take_next()
     }

@@ -60,6 +60,8 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   session among them, and runs it anew over the same ends. The question lies in its place
   until `Reply::answer`, one step in which the answering side takes it, gives the answer and
   keeps of the question what it wants, so an owner that goes with a question is never lost.
+  **Whoever takes a question or an answer out erases its place**, so either may carry a secret. Every other form
+  leaves a value's octets in the cell until the next one lies there.
 
 - `LossyQueue`: the queue of a sender that may not wait and has nowhere to keep a value. What
   finds no room is not made, but lost and counted by the sender, and each value carries the count, so the
@@ -107,7 +109,8 @@ entered by the side the cursors name, and `AffineSpscQueue` is `Sync` for
 `T: Send`. Each site carries its `// SAFETY:`. A cell is written at one
 site, for a permit (the consumer's cursor shows it read) and for a
 circulation's ticket (the brand is the queue's alone and its tickets are
-`DEPTH`). A value is read at one site, for a permit too, and for a reply of the exchange,
-whose question was seen in its place and stays there until the reply takes it. The latch,
+`DEPTH`). A value is taken at one site, for a permit too, and for a reply of the exchange,
+whose question was seen in its place and stays there until the reply takes it, and looked at in its place at
+one, for a reply alone. The latch,
 the exchange and the circulation forbid `unsafe`
 (`#![forbid(unsafe_code)]` in their modules).

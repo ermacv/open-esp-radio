@@ -16,9 +16,9 @@ execute its typed transmit and key-install requests.
 | `bip` | BIP replay over the stateless transform in `oer-protocols-ieee80211-core-security-cipher`; its receive errors add `Replay` to the transform's refusals. A protected management frame to one station is opened by the MAC, and its replay counter is the data engine's |
 | `element` | Association RSN element policy and selection of its first supported suite; wire syntax is `oer_protocols_ieee80211_wire::security::rsn` |
 | `crypto` | Zeroizing PMK/PTK owners, PSK passphrase derivation and the association security binding |
-| `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto_contracts_engine::random::RandomSource` |
-| `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), and their owned copies; an AES-CMAC MIC runs on the caller's engine |
-| `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and owned security elements; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
+| `nonce` | Boot-seeded ChaCha20 owner for fresh nonces and a run's group key: a role's `oer_portable_crypto_contracts_engine::random::RandomSource`; a nonce that was drawn and is not zeros (`FreshNonce`), without which there is no handshake |
+| `eapol` | Message classification and MIC verification of EAPOL-Key packets the codec checked (`oer_protocols_ieee80211_wire::eapol::EapolKey`), over the octets they lie in; an AES-CMAC MIC runs on the caller's engine |
+| `frames` | Which EAPOL-Key fields each handshake message sends, the MIC it computes, which elements and KDEs a Key Data carries, and the security elements that are kept, checked as they are copied; the EAPOL-Key layout and its MIC field, GTK/IGTK KDEs, Key Data elements and padding, SAE element IDs and status codes are `oer-protocols-ieee80211-wire`'s |
 | `state` | The transition errors of both four-way handshakes |
 | `supplicant` | Station orchestration: the EAPOL-Key MIC and the RFC 3394 key-data unwrap over the caller's synchronous `oer_portable_crypto_contracts_engine::block::Aes128Engine`, lent to each call that needs it, typed key-install requests and their completions, response deadlines |
 | `authenticator` | The access point's four-way handshake with one client: PTK derivation from the PMK lent to the step, Message 2 and 4 MIC verification, the binding of the station's security IEs, and Message 1 and 3 built over the caller's engine with the key data the access point supplies |
@@ -92,8 +92,8 @@ both cipher state and buffered keystream zeroize on drop.
 
 A `Ptk` records the suite that derived it, so MIC generation and verification
 cannot mix suites. The authenticator takes its suite from the station's
-validated Association element; the supplicant takes it from its own
-Association element. Both reject EAPOL-Key frames whose descriptor version
+validated Association element, and the supplicant is told what its role chose
+(`RsnStaAssociation`), with whether management frames are protected. Both reject EAPOL-Key frames whose descriptor version
 differs from that suite.
 
 `oer_protocols_ieee80211_contracts_security::Ccmp128Key` owns temporal-key bytes, redacts Debug
@@ -162,15 +162,15 @@ feature.
  While the keys are installed, a repeat of the verified Message 3
 changes nothing; repeats after completion are the connected supplicant's.
 `RsnConnectedSupplicant::on_message3` authenticates one that comes again under a
-larger counter with the retained PTK and produces only an `RsnGroupKeyFrame`, which
-binds the authenticated M3; its GTK/IGTK
+larger counter with the retained PTK and gives it back as verified, where it lies (`RsnGroupKeyMessage`); what of it
+waits for its turn is an `RsnGroupKeyFrame`. Its GTK/IGTK
 preparation cannot install PTK. A key message under a counter that was used is
 dropped before its MIC is computed, an exact repeat too (IEEE Std 802.11-2024,
 12.7.2, field d)): an authenticator that did not hear the answer counts on, and a
 recorded frame draws none. A renewal of the pairwise key has one nonce of the
 station's from its first Message 1 to its Message 3 (12.7.6.2), so the answer to
-a Message 1 that was repeated is good whichever the authenticator takes. An `RsnGroupKeyFrame` owns its authenticated
-frame and no key. It has no busy latch or wrapping ticket: validation of a
+a Message 1 that was repeated is good whichever the authenticator takes. An `RsnGroupKeyFrame` holds what of its authenticated
+message the keys are made of, their data wrapped still, and no key. It has no busy latch or wrapping ticket: validation of a
 successor can proceed while the station holds the current TX.
 `prepare_group_key_install` unwraps its key data over the lent engine and,
 like install completion, checks the committed replay frontier, so an overtaken
@@ -199,8 +199,10 @@ suite.
 The crate forbids unsafe code and denies the complete sans-IO panic lint
 catalogue. Fixed-size key blocks and validated borrowed fields retain their
 array types; owned variable-length bytes use zeroizing bounded vectors.
-Public frame/element views return their typed parse errors instead of relying
-on a successful earlier parse. All callers propagate or handle these errors.
+**What was checked is a type that answers without an error**: a packet is parsed where it lies in the received unit
+(`EapolKeyFrame`) and is read there by every step, the elements that are kept know where the first of them ends
+(`OwnedAssociationSecurityIes`), and a validated element is its parse (`ValidatedRsnElement`). Whose packet it is the role
+decides, which finds the handshake by its sender.
 
 SAE has no arithmetic of the curve here: `sae/numbers.rs` hashes, and the
 points are operations of a curve engine, which takes the same steps for every
@@ -209,8 +211,8 @@ found is kept by the engine contract's `Candidate`, and read after the last
 round. The two sums modulo the order are `curve::Scalar`'s. The tests compute SAE a second time with `p256`'s whole points
 (`sae/whole.rs`), a peer that shares no step of the product's computation.
 Tests retain local allowances for assertions and fixture construction. The
-`test-support` feature exposes owned-buffer invalidation and the peers' messages only for caller
-regressions; production owners have no such mutator.
+`test-support` feature exposes the peers' messages only for caller
+regressions.
 
 An access point renews the pairwise key by a second handshake inside the
 association. `RsnConnectedSupplicant::on_message1` takes its Message 1 and

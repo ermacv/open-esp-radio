@@ -38,6 +38,7 @@ use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_radio_contracts_installation::PoolPath;
 
+use crate::failing::RadioFailure;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
@@ -100,6 +101,8 @@ pub enum AccessPointRefusal {
 pub enum AccessPointFailure {
     /// The radio did not start.
     Radio(NotStarted),
+    /// The radio failed so often that it is off; the last time so. The next Start makes its whole start.
+    RadioOff(RadioFailure),
     /// The radio's run ended by itself.
     RunOver,
     /// The engine did not start the network.
@@ -307,14 +310,22 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
     }
 
     /// An attempt failed, or the network that ran is over.
-    fn failed(&mut self, now: Instant, why: AccessPointFailure, was: Was) {
-        match self.wish.failed(now, self.policy.retry, None) {
+    fn failed(&mut self, now: Instant, on: On, why: AccessPointFailure, was: Was) {
+        match self.wish.failed(now, on, self.policy.retry, None) {
             Failed::Again(again) if was == Was::Network => {
                 self.owes = Owes::Tells(News::Interrupted { why, again });
             }
             Failed::Again(_) | Failed::Counted => {}
-            Failed::GivenUp if self.start.awaits() => self.start.ends(Started::GivenUp(why)),
-            Failed::GivenUp => self.owes = Owes::Tells(News::Down { why }),
+            Failed::GivenUp => self.given_up(why),
+        }
+    }
+
+    /// Nobody wants the network any more, and that is told: as the end of a Start that waits, or by itself.
+    fn given_up(&mut self, why: AccessPointFailure) {
+        if self.start.awaits() {
+            self.start.ends(Started::GivenUp(why));
+        } else {
+            self.owes = Owes::Tells(News::Down { why });
         }
     }
 
@@ -341,6 +352,7 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
     fn noticed<Path: PoolPath, const CLIENTS: usize>(
         &mut self,
         now: Instant,
+        on: On,
         notice: ApNotice<CLIENTS>,
         arbiter: &mut Arbiter<'id, BssChannel<K>, Path>,
     ) -> Option<AccessPointTold<'id, CLIENTS>> {
@@ -351,7 +363,7 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
                 self.stopped(arbiter);
                 if fails {
                     let why = AccessPointFailure::Engine(why);
-                    self.failed(now, why, Was::Attempt);
+                    self.failed(now, on, why, Was::Attempt);
                 }
             }
             ApNotice::Stopped => self.stopped(arbiter),
@@ -467,7 +479,7 @@ impl<
             side.stop.ends(());
             return true;
         }
-        if on == On::Off {
+        if on != On::Runs {
             return false;
         }
         let (stands, changed) = match (side.out(), side.wish) {
@@ -498,7 +510,7 @@ impl<
                     Ok(()) => (Stands::Comes(to), true),
                     Err(why) => {
                         arbiter.access_point(AccessPointFact::Stopped);
-                        side.failed(now, AccessPointFailure::NotTaken(why), Was::Attempt);
+                        side.failed(now, on, AccessPointFailure::NotTaken(why), Was::Attempt);
                         (Stands::Idle, true)
                     }
                 }
@@ -588,7 +600,13 @@ impl<
 > AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
     /// The radio did not start for the roles.
-    pub(crate) fn radio_failed(&mut self, now: Instant, why: AccessPointFailure, beside: Beside) {
+    pub(crate) fn radio_failed(
+        &mut self,
+        now: Instant,
+        on: On,
+        why: AccessPointFailure,
+        beside: Beside,
+    ) {
         // It was the station's attempt: the network was not to run yet.
         if beside == Beside::Attempts && matches!(self.side.stands, Stands::Idle) {
             return;
@@ -602,13 +620,13 @@ impl<
             | Stands::Leaves
             | Stands::Stops(_) => Was::Attempt,
         };
-        self.side.failed(now, why, was);
+        self.side.failed(now, on, why, was);
     }
 
     /// [`Roles::run_over`].
-    pub(crate) fn is_over(&mut self, now: Instant, by: ArbiterEnd, beside: Beside) {
+    pub(crate) fn is_over(&mut self, now: Instant, on: On, by: ArbiterEnd, beside: Beside) {
         if by == ArbiterEnd::PortFailed {
-            self.radio_failed(now, AccessPointFailure::RunOver, beside);
+            self.radio_failed(now, on, AccessPointFailure::RunOver, beside);
         }
         self.life = Life::Ends;
         self.side.switch = Switch::Nothing;
@@ -660,7 +678,7 @@ impl<
             Some(ApAction::Compute(operation)) => return Step::Computes(operation),
             Some(ApAction::Notify(notice)) => notice,
         };
-        match side.noticed(now, notice, arbiter) {
+        match side.noticed(now, on, notice, arbiter) {
             Some(told) => Step::Tells(told),
             None => Step::Again,
         }
@@ -846,17 +864,26 @@ impl<
             .min()
     }
 
-    fn not_started(&mut self, now: Instant, why: NotStarted) {
-        self.radio_failed(now, AccessPointFailure::Radio(why), Beside::Rests);
+    fn not_started(&mut self, now: Instant, on: On, why: NotStarted) {
+        self.radio_failed(now, on, AccessPointFailure::Radio(why), Beside::Rests);
+    }
+
+    fn radio_off(&mut self, why: RadioFailure) {
+        if self.side.wish == Wish::Down {
+            return;
+        }
+        self.side.wish = Wish::Down;
+        self.side.given_up(AccessPointFailure::RadioOff(why));
     }
 
     fn run_over(
         &mut self,
         now: Instant,
+        on: On,
         by: ArbiterEnd,
         _: &mut Arbiter<'id, BssChannel<K>, Path>,
     ) {
-        self.is_over(now, by, Beside::Rests);
+        self.is_over(now, on, by, Beside::Rests);
     }
 
     fn wants(&self) -> Wants<BssChannel<K>> {

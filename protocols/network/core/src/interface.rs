@@ -83,17 +83,18 @@ pub type PrefixLength = Length<32>;
 pub struct Mtu(u16);
 
 impl Mtu {
-    /// SOURCE: RFC 894: 1500 octets over an Ethernet.
+    /// Of an Ethernet, 1 500 octets: the longest there is, for every port of a network takes the
+    /// frames of one.
     pub const ETHERNET: Self = Self(1500);
 
     /// The datagram that every host takes whole, 576 octets (RFC 791, 3.1; RFC 2131, 2).
     pub(crate) const EVERY_HOSTS: Self = Self(576);
 
     /// `octets`, or `None` if they do not carry the least datagram every module
-    /// forwards whole, 68 octets (RFC 791, 3.2).
+    /// forwards whole, 68 octets (RFC 791, 3.2), or are more than [`Self::ETHERNET`].
     #[must_use]
     pub const fn new(octets: u16) -> Option<Self> {
-        if octets < 68 {
+        if octets < 68 || octets > Self::ETHERNET.0 {
             None
         } else {
             Some(Self(octets))

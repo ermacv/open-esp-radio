@@ -7,7 +7,8 @@
 //!
 //! Received bytes reach this module; nothing here panics on them.
 
-use crate::channel::{Channel, ChannelWidth};
+use crate::channel::{Band, Channel, ChannelWidth};
+use crate::coexistence::HtWidth;
 use crate::element::ElementId;
 use crate::phy::HtMcs;
 use crate::protection::HtOperationProtection;
@@ -91,23 +92,37 @@ pub const fn ht_capability_ie(
     ht_capability_ie_for_peer(local_ht, channel, None)
 }
 
-/// Build the HT Capabilities element advertised to one known peer.
-///
-/// Complete vendor `ieee80211_add_htcap_body` negotiates the receive A-MPDU
-/// parameters in an association response: it selects the smaller maximum
-/// A-MPDU exponent and the larger minimum MPDU spacing. Beacons have no peer
-/// record and therefore retain the local interface value.
+/// [`ht_capability_element`] of a BSS on `channel`.
 pub const fn ht_capability_ie_for_peer(
     local_ht: HtLocalCapabilities,
     channel: Channel,
     peer: Option<HtPeerCapabilities>,
 ) -> [u8; HT_CAPABILITY_IE_LEN] {
-    // Channel geometry owns the width and short-GI bits even when the
+    let width = match channel.width() {
+        ChannelWidth::Mhz20 => HtWidth::Mhz20,
+        ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below => HtWidth::Mhz40,
+    };
+    ht_capability_element(local_ht, channel.band(), width, peer)
+}
+
+/// Build the HT Capabilities element advertised to one known peer, in `band` and with `width`.
+///
+/// Complete vendor `ieee80211_add_htcap_body` negotiates the receive A-MPDU
+/// parameters in an association response: it selects the smaller maximum
+/// A-MPDU exponent and the larger minimum MPDU spacing, and so does a station's request, by what
+/// its access point said. Beacons have no peer record and therefore retain the local interface value.
+pub const fn ht_capability_element(
+    local_ht: HtLocalCapabilities,
+    band: Band,
+    width: HtWidth,
+    peer: Option<HtPeerCapabilities>,
+) -> [u8; HT_CAPABILITY_IE_LEN] {
+    // The width owns its own bit and the short-GI ones even when the
     // caller supplies them in the capability base. The two bits of 40 MHz beside others are of the
     // 2.4 GHz band alone (IEEE Std 802.11-2024, 11.15.8, 11.15.11).
-    let ghz2_4 = matches!(channel.band(), crate::channel::Band::Ghz2_4);
+    let ghz2_4 = matches!(band, Band::Ghz2_4);
     let base = local_ht.capability_info;
-    let width40 = !matches!(channel.width(), ChannelWidth::Mhz20);
+    let width40 = matches!(width, HtWidth::Mhz40);
     let [c0, c1] = base
         .with_dsss_cck_40(base.dsss_cck_40() && ghz2_4)
         .with_forty_mhz_intolerant(base.forty_mhz_intolerant() && ghz2_4)

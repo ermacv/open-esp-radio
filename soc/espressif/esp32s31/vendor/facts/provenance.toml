@@ -7932,6 +7932,30 @@ code = "58d47e81fb3b0e101934bc3c9208aa7e4e2c14798040ecee33ded66956a68e09"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_pbus_xpd_rx_off"
+code = "f121c6cecc19b15d6972f42620414a075b90567b15eb022fa1b3c58db28e66e9"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pbus_xpd_rx_on"
+code = "1399df371e7170ac38161d7712bba747b6878b1ebb96aa687e45fb93c4d1a003"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pbus_xpd_tx_off"
+code = "13ac433f06e517e29b180a951c3dfa1a91a05bb0c9fc9206b061bbbd1696e47b"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_pbus_xpd_tx_on"
+code = "e39c2768c1cae3ee2edb0c8f5f46c61f4a6ae9ce38085ccd14cbed505ec50823"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_pll_cap_mem_update"
 code = "663375d10f9bb10031a1e3b1a9b5bf3932c0b683e7c8e309abf5138ba5fbc128"
 

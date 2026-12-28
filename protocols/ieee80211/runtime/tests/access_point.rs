@@ -55,15 +55,13 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
 use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_security_rsn::frames::{
-    OwnedAssociationSecurityIes, OwnedRsnIe, RsnTxFrame, SecureBit,
+    OwnedAssociationSecurityIes, RsnTxFrame, SecureBit,
 };
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::{
     anti_clogging::SaeTokenPeriod, responder::SaePolicy,
 };
-use oer_protocols_ieee80211_core_security_rsn::{
-    OwnedEapolFrame, Pmk, Ptk, PtkContext, RsnInterface,
-};
+use oer_protocols_ieee80211_core_security_rsn::{EapolKeyFrame, Pmk, Ptk, PtkContext};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_runtime::access_point::{
@@ -931,12 +929,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
         let anonce = {
             let first = port.published().last().unwrap();
             let bytes = first.frames[0].clone();
-            let message = OwnedEapolFrame::<512>::try_copy(
-                RsnInterface::Station,
-                Eui48::new(OWN),
-                &bytes[32..],
-            );
-            message.unwrap().key_frame().unwrap().nonce()
+            EapolKeyFrame::parse(&bytes[32..]).unwrap().nonce()
         };
         let ptk = Pmk::from_bytes(PMK).derive_ptk(
             Akm::Psk,
@@ -947,10 +940,7 @@ fn a_machine_serves_a_client_over_its_lanes() {
                 supplicant_nonce: SNONCE,
             },
         );
-        let elements = OwnedAssociationSecurityIes::<128>::try_copy(
-            &OwnedRsnIe::<64>::try_copy(&RSN).unwrap(),
-            &[],
-        );
+        let elements = OwnedAssociationSecurityIes::<128>::try_copy(&RSN, &[]);
         let second = RsnTxFrame::message2_with_security_ies(
             Akm::Psk,
             Eui48::new(OWN),

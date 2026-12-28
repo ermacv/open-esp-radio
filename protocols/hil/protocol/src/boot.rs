@@ -79,9 +79,11 @@ pub const END_NAME: usize = 32;
 pub enum End {
     /// Nothing says: a watchdog, the supply, a lock-up before any record was whole.
     Unrecorded,
-    /// Before its program: in the bootstrap, at this stage.
+    /// Before its program: in the bootstrap, which had reached this stage.
     Bootstrap {
         stage: heapless::String<END_NAME>,
+        /// The step that refused and why; `None` where something else ended it.
+        refused: Option<RefusedStep>,
     },
     Panic(PlatformPanic),
     Exception(ExceptionFault),
@@ -105,6 +107,16 @@ pub enum End {
     },
     /// The program restarted the chip by its own word.
     Restart,
+}
+
+/// The step of a bootstrap that refused and its reason, each by the number of its text: the
+/// host has the words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Schema)]
+pub struct RefusedStep {
+    /// The name of the table of texts that both numbers are of.
+    pub table: u32,
+    pub step: u32,
+    pub reason: u32,
 }
 
 /// The platform panic entry's record of the previous boot's panic.

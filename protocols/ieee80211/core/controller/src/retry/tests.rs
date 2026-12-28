@@ -50,17 +50,36 @@ fn one_failure_spends_one_attempt() {
     let two = RetryPolicy::new(two).unwrap();
     let at = |millis: u64| Instant::from_micros(millis * 1_000);
     let mut wish = Wish::UP;
-    assert_eq!(wish.failed(at(0), &two, None), Failed::Again(at(10)));
-    assert_eq!(wish.failed(at(1), &two, None), Failed::Counted);
+    assert_eq!(
+        wish.failed(at(0), On::Off, &two, None),
+        Failed::Again(at(10))
+    );
+    assert_eq!(wish.failed(at(1), On::Off, &two, None), Failed::Counted);
     wish.is_due(at(9));
     assert_eq!(wish.deadline(), Some(at(10)));
     wish.is_due(at(10));
     assert_eq!(wish.deadline(), None);
     wish.runs();
     let own = Some(Duration::from_millis(3));
-    assert_eq!(wish.failed(at(20), &two, own), Failed::Again(at(23)));
+    assert_eq!(
+        wish.failed(at(20), On::Off, &two, own),
+        Failed::Again(at(23))
+    );
     wish.is_due(at(23));
-    assert_eq!(wish.failed(at(24), &two, None), Failed::GivenUp);
+    assert_eq!(wish.failed(at(24), On::Off, &two, None), Failed::GivenUp);
     assert_eq!(wish, Wish::Down);
-    assert_eq!(wish.failed(at(25), &two, None), Failed::Counted);
+    assert_eq!(wish.failed(at(25), On::Off, &two, None), Failed::Counted);
+}
+
+/// No pause ends sooner than the radio's.
+#[test]
+fn a_pause_lasts_as_long_as_the_radios() {
+    let policy = RetryPolicy::new(policy(Attempts::Endless, 10, 40)).unwrap();
+    let at = |millis: u64| Instant::from_micros(millis * 1_000);
+    for (radio, again) in [(5, 10), (10, 10), (30, 30)] {
+        let on = On::Pauses(at(radio));
+        let mut wish = Wish::UP;
+        let failed = wish.failed(at(0), on, &policy, None);
+        assert_eq!(failed, Failed::Again(at(again)));
+    }
 }

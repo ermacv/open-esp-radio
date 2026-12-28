@@ -1535,7 +1535,7 @@ where
         if let Some(ahead) = ahead {
             asking.remove(ahead);
         }
-        for queue in goers.now.each() {
+        for queue in port.held().data.both(&goers.now).each() {
             if here(port, queue) != 0 {
                 asking.insert(queue);
             }
@@ -1601,11 +1601,13 @@ where
         let waiting = self
             .parts
             .grantees(&self.waiting(|queue| queue.peer() == peer));
+        let held = port.held().data;
+        let here = |queue| held.has(queue) && here(port, queue) != 0;
         WmmUserPriority::ALL
             .into_iter()
             .map(|tid| QueueId::new(peer, tid))
-            .filter(|queue| waiting.has(*queue) || here(port, *queue) != 0)
-            .max_by_key(|queue| (precedence(queue.tid()), here(port, *queue) != 0))
+            .filter(|queue| waiting.has(*queue) || here(*queue))
+            .max_by_key(|queue| (precedence(queue.tid()), here(*queue)))
     }
 
     /// Each poll that nothing is left to answer: one that found nothing, or whose frame was gone
@@ -1907,7 +1909,8 @@ where
         let first = goers.first();
         let spares = port.buffers_free().get() > LENT.saturating_add(S::OWN_BLOCKS);
         let mut rivals = QueueSet::EMPTY;
-        for other in goers.now.each_of(queue.category()) {
+        // One that holds nothing bars nobody ([`engaged`]).
+        for other in port.held().data.both(&goers.now).each_of(queue.category()) {
             // Behind a DTIM beacon the group's frame goes first whatever is laid beside it, so
             // what is laid meanwhile is ready for the moment that the group has none here.
             if first != Some(other) && !(spares && self.queues.had_less(queue, other)) {
@@ -3934,9 +3937,12 @@ fn more_than<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
+    let held = port.held().data;
     let laid = WmmUserPriority::ALL
         .into_iter()
-        .map(|tid| here(port, QueueId::new(peer, tid)))
+        .map(|tid| QueueId::new(peer, tid))
+        .filter(|queue| held.has(*queue))
+        .map(|queue| here(port, queue))
         .fold(0, usize::saturating_add);
     if queues.waits().of(peer) || laid > without {
         BufferedTraffic::Buffered
