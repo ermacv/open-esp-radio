@@ -1064,16 +1064,32 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             u64::from(of[4] / 320) << 32 | u64::from(of[5]),
         ));
         let mut beacons = beacons;
-        for (to, of) in beacons
+        for (to, [sum, count]) in beacons
             .late_by
             .iter_mut()
-            .zip(crate::ends::KINDS.iter().flatten().take(12).enumerate())
+            .zip(&oer_protocols_ieee80211_core_datapath::engine::STEPS)
         {
-            let (at, of) = of;
-            let of = of.swap(0, core::sync::atomic::Ordering::SeqCst);
-            // Hundredths of a millisecond would not fit: tenths.
-            let of = if at % 2 == 0 { of / 32_000 } else { of };
+            let of = sum.swap(0, core::sync::atomic::Ordering::SeqCst) / 32_000;
             *to = u16::try_from(of).unwrap_or(u16::MAX);
+            let count = count.swap(0, core::sync::atomic::Ordering::SeqCst);
+            if core::ptr::eq(
+                sum,
+                &raw const oer_protocols_ieee80211_core_datapath::engine::STEPS[5][0],
+            ) {
+                beacons.heard = u16::try_from(count).unwrap_or(u16::MAX);
+            }
+            if core::ptr::eq(
+                sum,
+                &raw const oer_protocols_ieee80211_core_datapath::engine::STEPS[8][0],
+            ) {
+                beacons.risen = u16::try_from(count).unwrap_or(u16::MAX);
+            }
+            if core::ptr::eq(
+                sum,
+                &raw const oer_protocols_ieee80211_core_datapath::engine::STEPS[9][0],
+            ) {
+                beacons.untold = u16::try_from(count).unwrap_or(u16::MAX);
+            }
         }
         beacons.late_sum =
             crate::ends::KINDS[6][0].swap(0, core::sync::atomic::Ordering::SeqCst) / 320;

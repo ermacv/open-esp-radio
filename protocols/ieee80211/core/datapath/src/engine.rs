@@ -1757,23 +1757,23 @@ where
         let mut budget = self.budget;
         let rest = loop {
             if self.data == Data::Flowing {
-                self.parts.beat(turn.port, &self.queues, turn.now);
+                part(0, || self.parts.beat(turn.port, &self.queues, turn.now));
             }
             let granted = loop {
-                self.answers(turn);
-                self.raises(turn);
-                let asking = self.asking(turn.port);
-                self.queues.level(&asking);
-                match self.grants(turn, &mut budget) {
+                part(1, || self.answers(turn));
+                part(2, || self.raises(turn));
+                let asking = part(3, || self.asking(turn.port));
+                part(4, || self.queues.level(&asking));
+                match part(5, || self.grants(turn, &mut budget)) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
             };
             // A poll that finds nothing is known once the network has answered.
-            self.end_polls(turn.port);
+            part(6, || self.end_polls(turn.port));
             // Behind the grants: what the data left the port is the engine's own.
-            self.parts.write_own(turn.port, turn.now);
-            if self.publish(turn) == Publishing::Nothing {
+            part(7, || self.parts.write_own(turn.port, turn.now));
+            if part(8, || self.publish(turn)) == Publishing::Nothing {
                 break match granted {
                     Granting::Owed => Rest::Round,
                     Granting::Granted | Granting::Nothing => Rest::Event,
@@ -1782,7 +1782,7 @@ where
         };
         // Behind the loop: in it the last buffer of a named TID may come back unused, or its
         // last frame go, and no other call would find its number.
-        self.parts.drained(turn.port);
+        part(9, || self.parts.drained(turn.port));
         rest
     }
 
@@ -3712,6 +3712,29 @@ where
     pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
     }
+}
+
+/// A measure: the cycles of each step of the intake, and how often each ran.
+pub static STEPS: [[core::sync::atomic::AtomicU32; 2]; 10] =
+    [const { [const { core::sync::atomic::AtomicU32::new(0) }; 2] }; 10];
+
+#[inline(always)]
+fn part<T>(at: usize, does: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "riscv32")]
+    let began = oer_portable_machine_riscv::cycle32().count();
+    let done = does();
+    #[cfg(target_arch = "riscv32")]
+    if let Some([sum, count]) = STEPS.get(at) {
+        use core::sync::atomic::Ordering::SeqCst;
+        let took = oer_portable_machine_riscv::cycle32()
+            .count()
+            .wrapping_sub(began);
+        sum.fetch_add(took, SeqCst);
+        count.fetch_add(1, SeqCst);
+    }
+    #[cfg(not(target_arch = "riscv32"))]
+    let _ = at;
+    done
 }
 
 /// The queue of `among` whose turn it is: the group's behind a DTIM beacon, before the station's

@@ -275,7 +275,7 @@ impl Owner {
             group,
             lent,
             copied,
-            seen,
+            seen: _,
         }) = self.network(Order::Take).await?
         else {
             return Ok(Taken::Refused(Refusal::StepFailed));
