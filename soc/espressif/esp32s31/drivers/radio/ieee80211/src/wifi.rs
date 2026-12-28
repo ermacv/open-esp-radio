@@ -474,8 +474,12 @@ impl<
             staging,
             receive,
         } = self;
+        let began = oer_portable_machine_riscv::steps::begin();
         timed(1, || receive.serve(served));
+        oer_portable_machine_riscv::steps::end(0, began);
+        let began = oer_portable_machine_riscv::steps::begin();
         let up = timed(2, || staging.stage(arena, &receive.ends, reception, staged));
+        oer_portable_machine_riscv::steps::end(5, began);
         if up == Up::Something {
             // A server in the port's own task answers that it left units for want of what went up
             // now: the port's next look at its facts serves them.
@@ -877,6 +881,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         let Some(runs) = self.parts.radio.runs() else {
             return;
         };
+        let first = oer_portable_machine_riscv::steps::begin();
         let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
@@ -888,6 +893,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         };
         let served = &mut runs.served;
         let hart = &self.parts.hart;
+        oer_portable_machine_riscv::steps::end(14, first);
         let emptied = self.parts.rx.service(served, &heard, hart, staged);
         if let (Emptied::Yes, Some(began)) = (emptied, began) {
             self.parts.writes.round_emptied(began);

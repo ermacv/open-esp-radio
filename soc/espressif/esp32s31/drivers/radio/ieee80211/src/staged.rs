@@ -269,16 +269,22 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     ) -> Up {
         let mut up = Up::Nothing;
         while let Some(at) = self.free() {
+            let began = oer_portable_machine_riscv::steps::begin();
             let Ok(down) = ends.down.try_receive() else {
                 break;
             };
+            oer_portable_machine_riscv::steps::end(6, began);
             let taken = match down {
                 Down::Rebound { mut buffer, len } => {
-                    let read = read(&header(&buffer), len, arena.bytes(&buffer), reception)
-                        .and_then(|(octets, head, meta)| {
+                    let began = oer_portable_machine_riscv::steps::begin();
+                    let octets = header(&buffer);
+                    oer_portable_machine_riscv::steps::end(7, began);
+                    let read = read(&octets, len, arena.bytes(&buffer), reception).and_then(
+                        |(octets, head, meta)| {
                             buffer.keep(octets.get()).map_err(|Beyond| Why::LENGTH)?;
                             Ok((head, meta))
-                        });
+                        },
+                    );
                     match read {
                         Ok((head, meta)) => Ok(Stage {
                             unit: Staged { head, meta },
@@ -310,10 +316,12 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                     }
                 }
             };
+            let began = oer_portable_machine_riscv::steps::begin();
             match taken {
                 Ok(stage) => {
                     *at.slot(&mut self.stages) = stage;
                     staged.push(at.widen());
+                    oer_portable_machine_riscv::steps::end(12, began);
                 }
                 Err(why) => {
                     self.returned.count(why);
@@ -434,13 +442,21 @@ fn read(
     bytes: &[u8],
     reception: &impl Reception,
 ) -> Result<(Length<{ u16::MAX as usize }>, RxHead, UnitMeta), Why> {
+    let began = oer_portable_machine_riscv::steps::begin();
     let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
+    oer_portable_machine_riscv::steps::end(8, began);
+    let began = oer_portable_machine_riscv::steps::begin();
     let octets = vouched.octets;
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
     let head = RxHead::of(frame).ok_or(Why::Unread)?;
-    if reception.asks(&head) == Asked::ByNone {
+    oer_portable_machine_riscv::steps::end(9, began);
+    let began = oer_portable_machine_riscv::steps::begin();
+    let asks = reception.asks(&head);
+    oer_portable_machine_riscv::steps::end(10, began);
+    if asks == Asked::ByNone {
         return Err(Why::Unasked);
     }
+    let began = oer_portable_machine_riscv::steps::begin();
     let crypto = match (&head, vouched.mic) {
         (RxHead::Frame(header), Mic::Checked) if header.control.protected() => {
             RxEvidence::HardwareObserved(reception.verified(header, vouched.began()))
@@ -456,6 +472,7 @@ fn read(
     let meta = vouched
         .meta(reception.channel(), reception.noise())
         .with_crypto(crypto);
+    oer_portable_machine_riscv::steps::end(11, began);
     Ok((octets, head, meta))
 }
 

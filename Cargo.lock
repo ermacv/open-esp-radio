@@ -4704,6 +4704,7 @@ version = "0.1.0"
 dependencies = [
  "oer-ip-espressif-wifi-mac-model",
  "oer-ip-espressif-wifi-mac-receive-order",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-dma",
  "oer-portable-memory-hand-over",
  "oer-portable-values-bounded",

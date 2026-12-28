@@ -1074,7 +1074,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 let serves = oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::SERVES
                     .iter()
                     .flatten();
-                for (place, of) in why.iter_mut().skip(16).zip(serves) {
+                let _ = serves;
+                let steps = oer_portable_machine_riscv::steps::STEPS_OF_RING
+                    .iter()
+                    .flatten();
+                for (place, of) in why.iter_mut().zip(steps) {
                     *place = of.swap(0, Relaxed);
                 }
                 why

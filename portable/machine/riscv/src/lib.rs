@@ -306,3 +306,29 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// A measure: the cycles and the instructions of each step.
+#[cfg(target_arch = "riscv32")]
+pub mod steps {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    pub static STEPS_OF_RING: [[AtomicU32; 2]; 16] =
+        [const { [const { AtomicU32::new(0) }; 2] }; 16];
+    #[inline(always)]
+    pub fn begin() -> (u32, u32) {
+        (crate::cycle32().count(), crate::instret32())
+    }
+    #[inline(always)]
+    pub fn end(at: usize, (cycles, instructions): (u32, u32)) {
+        let (c, i) = begin();
+        if let Some([of, ins]) = STEPS_OF_RING.get(at) {
+            of.fetch_add(c.wrapping_sub(cycles), Relaxed);
+            ins.fetch_add(i.wrapping_sub(instructions), Relaxed);
+        }
+    }
+}
+/// The same on a computer: nothing.
+#[cfg(not(target_arch = "riscv32"))]
+pub mod steps {
+    pub fn begin() {}
+    pub fn end(_: usize, (): ()) {}
+}
