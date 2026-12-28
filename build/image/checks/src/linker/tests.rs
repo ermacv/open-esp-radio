@@ -632,6 +632,25 @@ fn a_runtime_link_without_a_specification_fails_naming_the_bin() {
 }
 
 #[test]
+fn a_failed_link_names_the_sections_that_the_image_put_into_the_sram() {
+    use oer_build_chip_facts::RuntimeRegion;
+    use oer_build_chip_profile::image_sections::ImageSections;
+    let mut sections = ImageSections {
+        data: Some(RuntimeRegion::Psram),
+        ..ImageSections::default()
+    };
+    // The linker has said its cause, and the image has no part in it.
+    assert_eq!(failed(3, sections).unwrap(), 3);
+    sections.text = Some(RuntimeRegion::Sram);
+    sections.bss = Some(RuntimeRegion::Sram);
+    let error = failed(3, sections).unwrap_err().to_string();
+    assert!(
+        error.contains("puts `.text`, `.bss` into the SRAM"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_nonruntime_link_ignores_the_specification_and_writes_no_fragment() {
     let fs = Memory::new();
     let directory = Path::new("/link");

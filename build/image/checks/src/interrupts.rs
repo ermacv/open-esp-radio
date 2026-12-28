@@ -985,8 +985,6 @@ pub(crate) fn cached_references(
     memory: &oer_build_chip_facts::Memory,
     accesses: &mut impl FnMut(&oer_build_image_stack::Function) -> Result<Vec<Access>>,
 ) -> Result<Vec<Reference>> {
-    use oer_analysis_elf::Target;
-    use oer_analysis_riscv_program::rv32::{Role, kind};
     let cached = |target: Address<Space>| {
         let target = u64::from(target.get());
         target.checked_add(1).is_some_and(|end| {
@@ -996,6 +994,19 @@ pub(crate) fn cached_references(
                 .any(|region| region.contains_range(target, end))
         })
     };
+    references(elf, functions, reached, &cached, accesses)
+}
+
+/// The same of the references into the memory that `wanted` says.
+pub(crate) fn references(
+    elf: &oer_analysis_elf::Executable<'_>,
+    functions: &[oer_build_image_stack::Function],
+    reached: &BTreeSet<Address<Space>>,
+    wanted: &impl Fn(Address<Space>) -> bool,
+    accesses: &mut impl FnMut(&oer_build_image_stack::Function) -> Result<Vec<Access>>,
+) -> Result<Vec<Reference>> {
+    use oer_analysis_elf::Target;
+    use oer_analysis_riscv_program::rv32::{Role, kind};
     let holder = |at: u64| {
         functions
             .get(..functions.partition_point(|function| u64::from(function.address.get()) <= at))
@@ -1020,7 +1031,7 @@ pub(crate) fn cached_references(
                 continue;
             };
             let target = Address::of_field("relocation target", elf.target_address(&relocation)?)?;
-            if !cached(target) {
+            if !wanted(target) {
                 continue;
             }
             let extent = match relocation.target {
@@ -1055,7 +1066,7 @@ pub(crate) fn cached_references(
         let exact = accesses(function)?;
         let made = made.get(&function.address).map_or(&[][..], Vec::as_slice);
         for (site, target) in named(made, &exact) {
-            if cached(target) {
+            if wanted(target) {
                 references.insert((function.address, site, target));
             }
         }
@@ -1180,12 +1191,7 @@ pub(crate) fn terminal_data(
     code_placement: &CodePlacement,
     accesses: &mut impl FnMut(&oer_build_image_stack::Function) -> Result<Vec<Access>>,
 ) -> Result<Vec<Reference>> {
-    let mut reached = BTreeSet::new();
-    for context in &code_placement.contexts {
-        if matches!(context.class, None | Some(Class::Hardware)) {
-            reached.extend(context.strict.iter().copied());
-        }
-    }
+    let mut reached = code_placement.terminal();
     reached.extend(panic_reached(
         image.analysis,
         image.names,

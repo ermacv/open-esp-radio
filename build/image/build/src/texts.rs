@@ -6,7 +6,7 @@
 //! the linker left them, since what it keeps of them is held to their digests.
 
 use oer_analysis_elf::{Executable, ProgramHeader, ProgramHeaderKind};
-use oer_build_chip_facts::sections::LinkSymbols;
+use oer_build_chip_facts::sections::{LinkSymbols, SectionImage};
 use oer_build_image_bundle::texts::ImageTexts;
 use oer_protocols_host_link_line::SECTION;
 
@@ -47,11 +47,33 @@ pub(crate) fn name_runtime(
 ) -> Result<()> {
     let file = Executable::read(elf)?;
     let at = in_flat(
-        address(&file, &symbols.texts_name)?,
+        loaded(&file, address(&file, &symbols.texts_name)?)?,
         address(&file, &symbols.payload_crc32)?,
         crc_offset,
     )?;
     store(texts, flat, at)
+}
+
+/// Where the octet of the constants that is at `address` as the program runs is loaded: the
+/// entry of an image whose `.rodata` runs elsewhere copies them from there.
+fn loaded(file: &Executable<'_>, at: u64) -> Result<u64> {
+    let family = oer_build_chip_facts::sections::family()?;
+    let span = family
+        .sections
+        .iter()
+        .find(|span| span.image == SectionImage::Runtime && span.id == "rodata")
+        .ok_or("the runtime's `[[sections]]` name no `rodata`")?;
+    let (Some([start, _]), Some([load, _])) = (&span.bounds, &span.load) else {
+        return Err("the span `rodata` has no bounds or no load bounds".into());
+    };
+    from_run_to_load(at, address(file, start)?, address(file, load)?)
+}
+
+/// The load address of `at`, of a section that runs at `start` and is loaded at `load`.
+fn from_run_to_load(at: u64, start: u64, load: u64) -> Result<u64> {
+    at.checked_sub(start)
+        .and_then(|within| within.checked_add(load))
+        .ok_or_else(|| "the word of the texts' name lies outside of the constants".into())
 }
 
 /// Where the word at the address `word` lies in a flat image that has the word at `crc` at its

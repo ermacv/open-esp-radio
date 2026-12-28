@@ -99,7 +99,7 @@ fn anchor<'a>(rows: &'a Layout, row: &Row) -> Result<(&'a Anchor, Range)> {
     let range = match span.at_boot {
         AtBoot::Copied => Range::Copied,
         AtBoot::Zeroed => Range::Zeroed,
-        AtBoot::Refused | AtBoot::Kept => {
+        AtBoot::Refused | AtBoot::Kept | AtBoot::AsPlaced => {
             return Err(format!(
                 "insert `{}`: `{}` is neither copied nor zeroed",
                 row.name, span.id

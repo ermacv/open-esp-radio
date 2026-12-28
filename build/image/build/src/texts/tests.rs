@@ -33,6 +33,12 @@ fn the_name_is_stored_in_the_link_s_zero_and_nowhere_else() {
 fn the_word_is_found_from_the_crc_s_and_from_the_segment_that_loads_it() {
     assert_eq!(in_flat(0x5001_7c50, 0x5001_002c, 0x2c).unwrap(), 0x7c50);
     assert!(in_flat(0x5000_0000, 0x5001_002c, 0x2c).is_err());
+    // Constants that the entry copies are named where they are loaded, not where they run.
+    assert_eq!(
+        from_run_to_load(0x2f00_0124, 0x2f00_0100, 0x5001_4000).unwrap(),
+        0x5001_4024
+    );
+    assert!(from_run_to_load(0x2f00_00fc, 0x2f00_0100, 0x5001_4000).is_err());
     let headers = [
         header(ProgramHeaderKind::Other(4), 0x2000, 0, 0x100),
         header(ProgramHeaderKind::Load, 0x1000, 0x40, 0x100),

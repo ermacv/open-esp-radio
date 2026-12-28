@@ -218,7 +218,7 @@ fn zeroed(layout: &Layout) -> Vec<Zeroed<'_>> {
             let zeroed_by = match section.at_boot {
                 AtBoot::Zeroed => "the runtime entry (`entry.rs`)",
                 AtBoot::Refused => "unsupported: the linker requires an empty region",
-                AtBoot::Copied | AtBoot::Kept => return None,
+                AtBoot::Copied | AtBoot::Kept | AtBoot::AsPlaced => return None,
             };
             let output = layout.link.outputs_in(section).next()?;
             let [start, end] = section.bounds.as_ref()?;
@@ -357,7 +357,16 @@ mod tests {
 
     #[test]
     fn the_entries_copy_and_clear_the_spans_in_the_table_s_order() {
-        let layout = family().unwrap();
+        // Of an image whose standard sections are all copied.
+        let everywhere = oer_build_chip_facts::RuntimeRegion::Sram;
+        let layout = family()
+            .unwrap()
+            .placed(&oer_build_chip_facts::StandardSections {
+                text: everywhere,
+                rodata: everywhere,
+                data: everywhere,
+                bss: everywhere,
+            });
         let runtime = runtime_entry(&layout);
         let order: Vec<&str> = runtime
             .lines()
@@ -373,6 +382,8 @@ mod tests {
                 "__runtime_critical_bss_end",
                 "__runtime_dma_bss_end",
                 "__runtime_hot_text_start",
+                "__runtime_rodata_start",
+                "__runtime_text_start",
             ]
         );
         let bootstrap = bootstrap_entry(&layout).unwrap();

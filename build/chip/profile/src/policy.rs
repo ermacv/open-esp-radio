@@ -943,6 +943,13 @@ impl StackPolicy {
                 rule.region = regions.of(section).region();
             }
         }
+        // The entry lies beside the ordinary code where it copies that from the payload.
+        if let Some(entry) = &mut placement.entry {
+            let text = entry
+                .text_of(regions.text.region(), RuntimeRegion::Psram.region())
+                .clone();
+            entry.text = text;
+        }
         // A used stack is sized at link time: an interrupt stack's range
         // lies in SRAM, a task stack's in the region the image or
         // `[memory] stacks` names, with no size fixed; the region limits it.

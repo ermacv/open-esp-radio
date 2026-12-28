@@ -45,6 +45,9 @@ pub struct HotReach {
     pub hot_data: CachedData,
     /// The functions that must run without the cache by their mark, each with its reach.
     pub uncached: Vec<UncachedRoot>,
+    /// What of the code that must run without the cache, and of its data, lies in the SRAM
+    /// by the image's word for a section alone.
+    pub by_image: Vec<ByImage>,
     /// The functions in SRAM no interrupt root, no marked and no hot function reach.
     pub unreached_sram: Vec<Unreached>,
 }
@@ -105,6 +108,60 @@ impl UncachedRoot {
         }
         for function in &self.indirect {
             push_line!(out, "    not followed: an indirect call of {function}");
+        }
+    }
+}
+
+/// A section that the image put into the SRAM (`[package.metadata.open-radio.sections]`),
+/// with what lies there by that word alone: an image that takes it back gets this
+/// into its strict sections.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ByImage {
+    pub section: String,
+    pub holds: Held,
+}
+
+/// What a section that the image moved holds of the code that must run without the cache.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Held {
+    /// The strict functions in it with their octets, the largest first.
+    Code(Vec<(String, u32)>),
+    /// The addresses in it that the code names whose data must be in no cached memory.
+    Data(CachedData),
+}
+
+impl ByImage {
+    fn render(&self, out: &mut String) {
+        let section = &self.section;
+        match &self.holds {
+            Held::Code(code) => {
+                let bytes = code
+                    .iter()
+                    .fold(0_u64, |sum, (_, bytes)| sum.saturating_add((*bytes).into()));
+                push_line!(
+                    out,
+                    "  .{section}: {bytes} bytes of strict code in {} functions",
+                    code.len()
+                );
+                for (function, bytes) in code {
+                    push_line!(out, "    {bytes:>6} {function}");
+                }
+            }
+            Held::Data(data) => {
+                push_line!(
+                    out,
+                    "  .{section}: {} addresses that strict code names, from {} functions",
+                    data.functions
+                        .iter()
+                        .fold(0_usize, |sum, (_, count)| sum.saturating_add(*count)),
+                    data.functions.len()
+                );
+                for (function, count) in &data.functions {
+                    push_line!(out, "    {count:>6} {function}");
+                }
+            }
         }
     }
 }
@@ -199,6 +256,16 @@ impl HotReach {
         }
         if self.uncached.is_empty() {
             push_line!(out, "  none");
+        }
+        if !self.by_image.is_empty() {
+            push_line!(
+                out,
+                "\nstrict code and its data in the SRAM only by the image's word for a section \
+                 (without that word the image linker moves them there by themselves):"
+            );
+            for section in &self.by_image {
+                section.render(&mut out);
+            }
         }
         push_line!(
             out,
