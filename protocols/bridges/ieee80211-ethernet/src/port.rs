@@ -62,7 +62,7 @@ type ToRadio<
 
 /// A peer's link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Link {
+pub(crate) struct Link {
     station: Station,
     /// Its number among the changes that this end read: another link of the peer has another.
     number: u32,
@@ -140,7 +140,7 @@ pub struct Port<
     marks: Marking,
     marked: &'p N,
     interface: Interface,
-    links: [Option<Link>; PEERS],
+    links: &'p mut [Option<Link>; PEERS],
     /// The changes of links that this end read.
     changes: u32,
     seen: Links,
@@ -184,7 +184,7 @@ impl<
         >,
         (answers, places): ToRadio<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
         (marks, marked): (Marking, &'p N),
-        interface: Interface,
+        (interface, links): (Interface, &'p mut [Option<Link>; PEERS]),
     ) -> &'p mut Self {
         place.write(Self {
             lane,
@@ -198,7 +198,7 @@ impl<
             marks,
             marked,
             interface,
-            links: [None; PEERS],
+            links,
             changes: 0,
             seen: Links::AsSeen,
             raised: [Peers::NONE; PRIORITIES],
@@ -248,7 +248,7 @@ impl<
                 None => return,
                 Some(Down::Link { peer, to }) => self.linked(peer, to),
                 Some(Down::Grant(grant)) => {
-                    let link = grant.peer().index().read(&self.links);
+                    let link = grant.peer().index().read(self.links);
                     self.keep(Came { grant, link });
                 }
                 Some(Down::Unit) => {
@@ -282,7 +282,7 @@ impl<
     fn linked(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
         self.changes = self.changes.wrapping_add(1);
         let number = self.changes;
-        *peer.index().slot(&mut self.links) = station.map(|station| Link { station, number });
+        *peer.index().slot(self.links) = station.map(|station| Link { station, number });
         let this = Peers::one(peer);
         for raised in &mut self.raised {
             *raised = raised.without(this);
@@ -341,7 +341,7 @@ impl<
 
     fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
         let link = Peer::<PEERS>::every().find_map(|peer| {
-            let reaches = self.reaches(peer.index().read(&self.links)?.station.address);
+            let reaches = self.reaches(peer.index().read(self.links)?.station.address);
             reaches.has(destination).then_some((peer, reaches))
         });
         let Some((peer, reaches)) = link else {
@@ -375,7 +375,7 @@ impl<
                 return Lent::None;
             };
             let index = grant.peer().index();
-            let Some(now) = index.read(&self.links).filter(|now| link == Some(*now)) else {
+            let Some(now) = index.read(self.links).filter(|now| link == Some(*now)) else {
                 // The link ended that it was lent for.
                 self.unused(grant);
                 continue;

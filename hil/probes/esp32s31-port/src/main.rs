@@ -6,6 +6,8 @@
 //! between an access point and its stations, how each chain settled, and a second start. See the README.
 
 #[cfg(target_arch = "riscv32")]
+mod ask;
+#[cfg(target_arch = "riscv32")]
 mod console;
 #[cfg(target_arch = "riscv32")]
 mod ends;
@@ -15,6 +17,10 @@ mod image;
 mod lines;
 #[cfg(target_arch = "riscv32")]
 mod memory;
+#[cfg(target_arch = "riscv32")]
+mod network;
+#[cfg(target_arch = "riscv32")]
+mod owner;
 #[cfg(target_arch = "riscv32")]
 #[path = "../../esp32s31-case-c-sender/src/radio.rs"]
 mod radio;

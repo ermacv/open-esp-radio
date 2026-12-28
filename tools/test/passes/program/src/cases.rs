@@ -195,13 +195,21 @@ impl Sends<ModelRoom, PEERS, MSDU> for Network {
         let of = grant.peer();
         let mine = self.held.iter().position(|(peer, _)| *peer == of);
         let answer = match mine.and_then(|at| self.held.remove(at)) {
-            Some((_, data)) => match grant.forward(data) {
-                Ok((length, _)) => {
-                    let more = self.held.iter().any(|(peer, _)| *peer == of);
-                    grant.written(length, if more { More::Yes } else { More::No })
-                }
-                Err(_) => panic!("the payload lies where the buffer wants it"),
-            },
+            Some((_, data)) => {
+                let Some(msdu) = data.msdus().next() else {
+                    panic!("one MSDU a unit");
+                };
+                let Ok(length) = Length::new(msdu.payload.len()) else {
+                    panic!("the payload fits");
+                };
+                let frame = grant.frame();
+                frame[..6].copy_from_slice(&msdu.destination.octets());
+                frame[6..12].copy_from_slice(&OWN);
+                frame[12..14].copy_from_slice(&msdu.ether_type.octets());
+                frame[14..14 + msdu.payload.len()].copy_from_slice(msdu.payload);
+                let more = self.held.iter().any(|(peer, _)| *peer == of);
+                grant.written(length, if more { More::Yes } else { More::No })
+            }
             None if self.own != 0 => {
                 self.own -= 1;
                 let frame = grant.frame();
