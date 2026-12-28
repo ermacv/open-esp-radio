@@ -708,6 +708,8 @@ fn session_future(
             ));
             // `Ready` is handed on, so `driven` is not polled after its end.
             core::future::poll_fn(|cx| {
+                // ORDERING: Relaxed: a count of the probe's own, written by the radio level's task and read on the
+                // same hart; it publishes nothing with it.
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
             })

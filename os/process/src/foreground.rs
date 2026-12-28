@@ -21,6 +21,8 @@ static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 /// Whether `signal` cancels this process now.
 pub(crate) fn cancels_now(signal: i32) -> bool {
+    // ORDERING: Relaxed, as at every use of the count: it orders nothing else. A signal that comes
+    // as a child begins or ends meets either count by any ordering.
     cancels(signal, RUNNING.load(Ordering::Relaxed))
 }
 
@@ -77,6 +79,7 @@ impl Child {
             return Err(crate::owned::SigchldIgnored.into());
         }
         let mut command = program.std_command()?;
+        // ORDERING: Relaxed: see `cancels_now`.
         RUNNING.fetch_add(1, Ordering::Relaxed);
         match command.spawn() {
             Ok(mut child) => {
@@ -89,6 +92,7 @@ impl Child {
                 })
             }
             Err(error) => {
+                // ORDERING: Relaxed: see `cancels_now`.
                 RUNNING.fetch_sub(1, Ordering::Relaxed);
                 Err(error.into())
             }
@@ -141,6 +145,7 @@ impl Child {
 
     fn ended(&mut self, ending: Ending) -> Ending {
         if let Life::Running = self.life {
+            // ORDERING: Relaxed: see `cancels_now`.
             RUNNING.fetch_sub(1, Ordering::Relaxed);
         }
         self.life = Life::Ended(ending);

@@ -73,6 +73,10 @@ impl AtomicWaker {
     /// at once: the caller then checks its input and may look again.
     #[expect(unsafe_code, reason = "the winning exchange holds the waker")]
     pub fn register(&self, waker: &Waker) {
+        // ORDERING: Acquire on success: the last holder of the cell gave it back with a Release
+        // store of `WAITING`, so its use of the waker is over before this one. Acquire on
+        // failure: `WAKING` was set by an AcqRel operation, so the caller, who is woken at once,
+        // sees what the waking side did before it.
         match self
             .state
             .compare_exchange(WAITING, REGISTERING, Acquire, Acquire)
@@ -83,6 +87,8 @@ impl AtomicWaker {
                 // state returns to `WAITING`: a wake only sets `WAKING` and
                 // leaves the waker alone while `REGISTERING` is set.
                 unsafe { self.store(waker) };
+                // ORDERING: Release: the stored waker is seen by the `take` that finds `WAITING`.
+                // Acquire, needed where it fails: as above, what the waking side did before.
                 if self
                     .state
                     .compare_exchange(REGISTERING, WAITING, AcqRel, Acquire)
@@ -94,6 +100,8 @@ impl AtomicWaker {
                     // have emptied it, and `waker` carries it.
                     // SAFETY: `REGISTERING` is still set, as above.
                     let stored = unsafe { self.take_stored() };
+                    // ORDERING: AcqRel: Release: the cell was emptied before the next holder
+                    // has it. Acquire: with a wake that came since the failure above.
                     self.state.swap(WAITING, AcqRel);
                     waker.wake_by_ref();
                     drop(stored);
@@ -117,11 +125,14 @@ impl AtomicWaker {
     /// progress this takes nothing and that registration wakes its task.
     #[expect(unsafe_code, reason = "the winning fetch holds the waker")]
     pub fn take(&self) -> Option<Waker> {
+        // ORDERING: AcqRel: Acquire: the waker that a registration stored before its Release of
+        // `WAITING`. Release: a registration that finds `WAKING` sees what the caller did before.
         match self.state.fetch_or(WAKING, AcqRel) {
             WAITING => {
                 // SAFETY: the fetch moved the state from `WAITING` to `WAKING`,
                 // so this context holds the cell until it clears `WAKING`.
                 let waker = unsafe { self.take_stored() };
+                // ORDERING: Release: the cell was emptied before the next holder has it.
                 self.state.fetch_and(!WAKING, Release);
                 waker
             }

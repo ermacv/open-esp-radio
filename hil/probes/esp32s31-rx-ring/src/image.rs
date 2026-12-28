@@ -222,6 +222,8 @@ pub fn radio_alarm(
     here: oer_soc_espressif_family_interrupt_table::Here<'_, RadioAlarm>,
 ) -> oer_soc_espressif_family_interrupt_table::Leaves {
     ALARMED_AT.set(oer_portable_machine_riscv::cycle32());
+    // ORDERING: Relaxed: the probe's diagnostic count, written and taken on one hart, a preemption
+    // apart; it publishes nothing with it.
     ALARMS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if alarm.part.acknowledge().came() {
         alarm.pend.from_handler(&here);
@@ -353,6 +355,8 @@ pub fn wifi_interrupt(
         &mut part.pend,
         here,
     );
+    // ORDERING: Relaxed: the probe's diagnostic count, written and taken on one hart, a preemption
+    // apart; it publishes nothing with it.
     MAC_ENTRIES.fetch_add(1, Relaxed);
     let left = oer_portable_machine_riscv::cycle32();
     MAC_LONGEST.with(left.since(entered.low()));
@@ -784,6 +788,8 @@ impl TakeInterrupts for service::Interrupts {
     /// The handler's entries and its longest run since the last take.
     fn take_record(&mut self) {
         use core::sync::atomic::Ordering::Relaxed;
+        // ORDERING: Relaxed, here and below: the handler that writes these runs on this hart, and
+        // nothing is published with them.
         self.entries = MAC_ENTRIES.swap(0, Relaxed);
         self.longest_cycles = MAC_LONGEST.take().count();
         self.with_receive = WITH_RECEIVE.swap(0, Relaxed);
@@ -1356,6 +1362,7 @@ async fn level_wait(
     let mut waits = heapless::Vec::new();
     let idle_before = idle_now();
     for _ in 0..usize::from(request.count).min(service::LEVEL_WAITS) {
+        // ORDERING: Relaxed, here and at the wait's end: the handler that counts runs on this hart.
         let alarms = ALARMS.load(Relaxed);
         // An alarm before this wait is none of its own.
         let _earlier = ALARMED_AT.take();
@@ -1978,6 +1985,8 @@ fn session_future(
             ));
             // `Ready` is handed on, so `driven` is not polled after its end.
             core::future::poll_fn(|cx| {
+                // ORDERING: Relaxed: a count of the probe's own, written by the radio level's task and read on the
+                // same hart; it publishes nothing with it.
                 POLLS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
                 driven.as_mut().poll(cx)
             })
