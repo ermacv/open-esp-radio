@@ -58,10 +58,7 @@ pub const PAIR: Pair<PhyChannelWidth> = Pair {
     models: super::as_written,
     run_ours,
     answered: &[],
-    differences: &[
-        "the channel's nibble is written first, behind each reset",
-        "the radio's initialization word is written last",
-    ],
+    differences: &["the channel's nibble is written first, behind each reset"],
     expected: super::Expected::Case(expected),
 };
 
@@ -100,15 +97,10 @@ fn run_ours<'c>(
     .map_err(|error| format!("{error:?}"))?
 }
 
-/// How ours differs from the vendor's steps on [`WORDS`]:
-///
-/// 1. **The channel's nibble is written first**, one change more. It is the PHY's, written as a
-///    channel is tuned; ours is tuned already when the block is reset, which clears it. So the
-///    word's later steps hold the nibble of `width`. SOURCE:
-///    `HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118`; the ROM's `phy_bb_cbw_chan_cfg` for the widths.
-/// 2. **The radio's initialization word is written last**, where `mac_txrx_init` writes it before
-///    `hal_he_init` comes to the others. The change is the same. SOURCE: the order of the
-///    two calls in `hal_init`, as run.
+/// How ours differs from the vendor's steps on [`WORDS`]: **the channel's nibble is written first**,
+/// one change more. It is the PHY's, written as a channel is tuned; ours is tuned already when the
+/// block is reset, which clears it. So the word's later steps hold the nibble of `width`. SOURCE:
+/// `HW_WIFIMAC_RESET_FOREIGN_WORDS_20261118`; the ROM's `phy_bb_cbw_chan_cfg` for the widths.
 fn expected(width: PhyChannelWidth, vendor: &[Step]) -> Vec<Step> {
     let nibble = match width {
         PhyChannelWidth::Mhz20 | PhyChannelWidth::Mhz40SecondaryAbove => 0,
@@ -130,9 +122,6 @@ fn expected(width: PhyChannelWidth, vendor: &[Step]) -> Vec<Step> {
     let found = of_the_words
         .iter()
         .find(|access| (access.region, access.offset) == (regions::wifi_mac::REGION, CHANNEL));
-    let (init, others): (Vec<Access>, Vec<Access>) = of_the_words
-        .iter()
-        .partition(|access| access.offset == INIT);
     let first = found.map(|found| {
         [
             *found,
@@ -145,14 +134,13 @@ fn expected(width: PhyChannelWidth, vendor: &[Step]) -> Vec<Step> {
     first
         .into_iter()
         .flatten()
-        .chain(others.iter().map(|access| {
+        .chain(of_the_words.iter().map(|access| {
             if (access.region, access.offset) == (regions::wifi_mac::REGION, CHANNEL) {
                 with_nibble(*access)
             } else {
                 *access
             }
         }))
-        .chain(init)
         .map(Step::Access)
         .collect()
 }
