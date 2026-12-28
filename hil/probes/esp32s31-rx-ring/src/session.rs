@@ -46,6 +46,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::Chip;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 
 /// What the owner asks of the session.
+#[derive(Clone)]
 pub(crate) enum Ask {
     /// A command of the host's that the session answers from what it read.
     Host(ReceiverCommand),
@@ -402,7 +403,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                     ask => kept.told(ask, reply, Refusal::NotUp),
                 }
             }
-            let (_needs, asked) = link.mac.next().await;
+            let asked = link.mac.next().await;
             // The PHY registered: its guard and the powered sensor end with the
             // block, the sensor after the PHY.
             let taken = {
@@ -420,7 +421,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                 // The registration's waits are kept whether it completed or failed.
                 book.registered();
                 let Ok(mut phy) = registered else {
-                    asked.answer(Err(NoRadio::Registration));
+                    asked.give(Err(NoRadio::Registration));
                     continue;
                 };
                 kept.stored
@@ -504,7 +505,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
                     if let Some(down) = down {
                         break (down, powered);
                     }
-                    asked = link.mac.next().await.1;
+                    asked = link.mac.next().await;
                     kept.stored.between = Some(Between {
                         went_down,
                         close_micros,
@@ -583,7 +584,7 @@ pub(crate) fn life<'a, N: QueueNotify>(
 }
 
 /// What a run waits for: the port's questions and its owner's.
-struct Ends<'l, N: 'static> {
+struct Ends<'l, N: QueueNotify + 'static> {
     link: &'l mut RunLink<N>,
     inbox: &'l mut Inbox,
 }

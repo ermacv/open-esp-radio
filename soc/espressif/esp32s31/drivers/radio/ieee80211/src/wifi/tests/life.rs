@@ -598,4 +598,39 @@ cases! {
         assert!(matches!(polled, Err(StartFailed { cause: StartFailure::Radio, .. })));
         life.rests_whole(EndsBy::Stop);
     };
+    // The session's future is dropped with a question of the port's. A start and a move end by it; the MAC
+    // stays the port's, which asks for its reset and for its home again. The next run is as the first.
+    a_question_let_go_is_never_waited_for: StationModel, "wifi_life_let_go", |stand, rights| {
+        let mut life = Life::new(&mut stand, rights);
+        let session = Rc::clone(&life.stand.session);
+        for (question, named) in [
+            (Question::Mac, StartFailure::Radio),
+            (Question::Channel, StartFailure::Channel),
+        ] {
+            session.lets_go.set(Some(question));
+            assert_eq!(life.fails(), named, "{question:?}");
+            life.rests_whole(EndsBy::FailedStart(named));
+        }
+        let running = life.runs();
+        session.lets_go.set(Some(Question::Channel));
+        let port = &mut life.stand.port;
+        let retuning = port.retune(running, numbered(1), NOW);
+        let Err(RetuneFailure { failed, cause }) = port.poll_retune(retuning, &mut cx(), NOW)
+        else {
+            panic!("nobody tunes");
+        };
+        assert_eq!(cause, RetuneCause::Channel);
+        life.stops(StopFrom::RetuneFailed(failed));
+        for question in [Question::Reset, Question::Home] {
+            let running = life.runs();
+            let came_home = session.went.borrow().len();
+            session.lets_go.set(Some(question));
+            life.stops(StopFrom::Running(running));
+            assert_eq!(session.lets_go.get(), None, "{question:?} was let go");
+            assert_eq!(session.went.borrow().len(), came_home + 1);
+            life.rests_whole(EndsBy::Stop);
+        }
+        let running = life.runs();
+        life.stops(StopFrom::Running(running));
+    };
 }

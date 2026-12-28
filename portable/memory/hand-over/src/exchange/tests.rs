@@ -2,6 +2,7 @@ extern crate std;
 
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Wake;
@@ -12,7 +13,7 @@ fn poll<F: core::future::Future>(future: core::pin::Pin<&mut F>) -> Poll<F::Outp
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
-/// The question and its reply, of an end that was asked.
+/// The reply to the question of an end that was asked.
 macro_rules! taken {
     ($end:expr) => {
         match poll(pin!($end.next())) {
@@ -22,7 +23,7 @@ macro_rules! taken {
     };
 }
 
-/// The answer and the asking end, of a question that was answered.
+/// What came of a question, and the asking end.
 macro_rules! given {
     ($asked:expr) => {
         match $asked.poll(&mut Context::from_waker(Waker::noop())) {
@@ -50,12 +51,12 @@ fn each_question_gets_its_own_answer_and_the_ends_come_back() {
         let Err(asked) = asked.poll(&mut Context::from_waker(Waker::noop())) else {
             panic!("nothing before the answer");
         };
-        let (taken, reply) = taken!(end);
-        assert_eq!(taken, question);
-        end = reply.answer(u16::from(question) * 10);
+        let reply = taken!(end);
+        assert_eq!(reply.question(), question);
+        end = reply.give(u16::from(question) * 10);
         let answer;
         (answer, asking) = given!(asked);
-        assert_eq!(answer, u16::from(question) * 10);
+        assert_eq!(answer, Ok(u16::from(question) * 10));
         assert!(poll(pin!(end.next())).is_pending(), "a question once");
     }
 }
@@ -67,14 +68,13 @@ fn a_question_asked_at_once_after_the_answer_is_the_next_one_taken() {
     let mut exchange = Exchange::<u8, u8>::new();
     let (asking, mut answering) = exchange.split();
     let asked = asking.ask(1);
-    let (_, reply) = taken!(answering);
-    let end = reply.answer(1);
+    let end = taken!(answering).give(1);
     let (_, asking) = given!(asked);
     let asked = asking.ask(2);
-    let (question, reply) = taken!(end);
-    assert_eq!(question, 2);
-    reply.answer(4);
-    assert_eq!(given!(asked).0, 4);
+    let reply = taken!(end);
+    assert_eq!(reply.question(), 2);
+    reply.give(4);
+    assert_eq!(given!(asked).0, Ok(4));
 }
 
 /// One value goes into the place that answers later, and the next question is
@@ -83,29 +83,29 @@ fn a_question_asked_at_once_after_the_answer_is_the_next_one_taken() {
 #[test]
 fn an_answer_given_in_a_later_body_gives_the_end_for_the_next_question() {
     type End<'e, 'q> = Reply<'e, 'q, u8, u16>;
-    async fn body<'e, 'q>(reply: End<'e, 'q>, answer: u16) -> (u8, End<'e, 'q>) {
-        reply.answer(answer).next().await
+    async fn body<'e, 'q>(reply: End<'e, 'q>, answer: u16) -> End<'e, 'q> {
+        reply.give(answer).next().await
     }
     let mut exchange = Exchange::<u8, u16>::new();
     let (asking, mut answering) = exchange.split();
     let mut asked = asking.ask(1);
-    let (question, mut reply) = taken!(answering);
-    assert_eq!(question, 1);
+    let mut reply = taken!(answering);
+    assert_eq!(reply.question(), 1);
     for question in [2, 3] {
         let answer = u16::from(question) * 10;
         let mut life = pin!(body(reply, answer));
         assert!(poll(life.as_mut()).is_pending(), "no question yet");
         let (given, asking) = given!(asked);
-        assert_eq!(given, answer);
+        assert_eq!(given, Ok(answer));
         asked = asking.ask(question);
-        let Poll::Ready((taken, owed)) = poll(life.as_mut()) else {
+        let Poll::Ready(owed) = poll(life.as_mut()) else {
             panic!("the next question was asked");
         };
-        assert_eq!(taken, question);
+        assert_eq!(owed.question(), question);
         reply = owed;
     }
-    reply.answer(40);
-    assert_eq!(given!(asked).0, 40);
+    reply.give(40);
+    assert_eq!(given!(asked).0, Ok(40));
 }
 
 /// An asker with a deadline waits beside it, and has its question whichever comes first.
@@ -119,14 +119,13 @@ fn an_answer_s_arrival_is_awaited_apart_from_its_take() {
     let Err(mut asked) = asked.try_answered() else {
         panic!("nothing before the answer");
     };
-    let (_, reply) = taken!(answering);
-    reply.answer(10);
+    taken!(answering).give(10);
     assert_eq!(poll(pin!(asked.arrived())), Poll::Ready(()));
     assert_eq!(poll(pin!(asked.arrived())), Poll::Ready(()));
     let Ok((answer, _asking)) = asked.try_answered() else {
         panic!("the question was answered");
     };
-    assert_eq!(answer, 10);
+    assert_eq!(answer, Ok(10));
 }
 
 /// A context without an executor looks for its question by itself.
@@ -136,13 +135,13 @@ fn a_question_is_taken_at_once_or_not_at_all() {
     let (asking, mut answering) = exchange.split();
     assert!(answering.try_next().is_none());
     let asked = asking.ask(1);
-    let Some((question, reply)) = answering.try_next() else {
+    let Some(reply) = answering.try_next() else {
         panic!("a question was asked");
     };
-    assert_eq!(question, 1);
-    let answering = reply.answer(10);
+    assert_eq!(reply.question(), 1);
+    let answering = reply.give(10);
     assert!(answering.try_next().is_none(), "a question once");
-    assert_eq!(given!(asked).0, 10);
+    assert_eq!(given!(asked).0, Ok(10));
 }
 
 /// A question that arrived lies in its place until it is taken.
@@ -154,7 +153,7 @@ fn a_question_s_arrival_is_awaited_apart_from_its_take() {
     let _asked = asking.ask(3);
     assert_eq!(poll(pin!(answering.arrived())), Poll::Ready(()));
     assert_eq!(poll(pin!(answering.arrived())), Poll::Ready(()));
-    assert_eq!(taken!(answering).0, 3);
+    assert_eq!(taken!(answering).question(), 3);
 }
 
 /// A wait for a question that is let go takes none, so that a task may wait for
@@ -168,7 +167,7 @@ fn a_wait_let_go_leaves_the_question_for_the_next() {
         assert!(poll(wait.as_mut()).is_pending());
         let _asked = asking.ask(5);
     }
-    assert_eq!(taken!(answering).0, 5);
+    assert_eq!(taken!(answering).question(), 5);
 }
 
 #[test]
@@ -191,13 +190,13 @@ fn each_end_is_woken_by_the_other_through_its_own_notify() {
     let Err(asked) = asked.poll(&mut Context::from_waker(&asker)) else {
         panic!("nothing before the answer");
     };
-    let Poll::Ready((question, reply)) = poll(next.as_mut()) else {
+    let Poll::Ready(reply) = poll(next.as_mut()) else {
         panic!("a question was asked");
     };
     assert_eq!(below.0.load(Ordering::SeqCst), 0);
-    reply.answer(question + 1);
+    reply.answer(|question| (question + 1, ()));
     assert_eq!(below.0.load(Ordering::SeqCst), 1, "answered");
-    assert_eq!(given!(asked).0, 8);
+    assert_eq!(given!(asked).0, Ok(8));
 }
 
 /// A pair of ends begins with nothing in work, whatever the last one left.
@@ -207,15 +206,107 @@ fn a_second_pair_of_ends_begins_with_nothing_in_work() {
     {
         let (asking, mut answering) = exchange.split();
         let asked = asking.ask(1);
-        taken!(answering).1.answer(2);
+        taken!(answering).give(2);
         let (_, asking) = given!(asked);
         let _asked = asking.ask(3);
     }
     let (asking, mut answering) = exchange.split();
     assert!(poll(pin!(answering.next())).is_pending());
     let asked = asking.ask(4);
-    let (question, reply) = taken!(answering);
-    assert_eq!(question, 4);
-    reply.answer(5);
-    assert_eq!(given!(asked).0, 5);
+    let reply = taken!(answering);
+    assert_eq!(reply.question(), 4);
+    reply.give(5);
+    assert_eq!(given!(asked).0, Ok(5));
+}
+
+/// An owner that goes with a question: neither `Copy` nor `Clone`.
+#[derive(Debug, Eq, PartialEq)]
+struct Owner(u8);
+
+/// The answering side keeps of a question what it wants, as it answers.
+#[test]
+fn what_is_kept_of_a_question_is_taken_with_its_answer() {
+    let mut exchange = Exchange::<Owner, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let asked = asking.ask(Owner(3));
+    let reply = taken!(answering);
+    assert_eq!(reply.look(|Owner(octet)| *octet), 3);
+    let (end, kept) = reply.answer(|owner| (owner.0 + 1, owner));
+    assert_eq!(kept, Owner(3));
+    assert!(end.try_next().is_none());
+    assert_eq!(given!(asked).0, Ok(4));
+}
+
+/// The task that answers is let go with a question in work, and is run anew over the same end: the
+/// asker is woken and has its question, with the owner in it. The new run sees no question before the
+/// asker took it back, and has the next one.
+#[test]
+fn a_reply_let_go_gives_the_question_back() {
+    async fn run(end: &mut Answering<'_, Owner, u8>) {
+        let reply = end.next().await;
+        core::future::pending::<()>().await;
+        reply.give(0);
+    }
+    let mut exchange = Exchange::<Owner, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let below = Arc::new(Woken(AtomicUsize::new(0)));
+    let waker = below.clone().into();
+    let mut first = Box::pin(run(&mut answering));
+    let asked = asking.ask(Owner(1));
+    assert!(poll(first.as_mut()).is_pending());
+    let Err(mut asked) = asked.poll(&mut Context::from_waker(&waker)) else {
+        panic!("the run has it");
+    };
+    drop(first);
+    assert_eq!(below.0.load(Ordering::SeqCst), 1, "told");
+    assert_eq!(poll(pin!(asked.arrived())), Poll::Ready(()));
+    assert!(answering.try_next().is_none(), "it is the asker's");
+    assert!(poll(pin!(answering.next())).is_pending());
+    let (came, asking) = given!(asked);
+    assert_eq!(came, Err(LetGo(Owner(1))));
+    assert!(answering.try_next().is_none());
+    let asked = asking.ask(Owner(2));
+    taken!(answering).answer(|owner| (owner.0, ()));
+    assert_eq!(given!(asked).0, Ok(2));
+}
+
+/// The answering end is gone: the question that lies there comes back, taken by a reply before or not,
+/// and so does each one after it, at once.
+#[test]
+fn an_end_that_is_gone_gives_every_question_back() {
+    for taken in [false, true] {
+        let mut exchange = Exchange::<Owner, u8>::new();
+        let (mut asking, mut answering) = exchange.split();
+        let mut asked = asking.ask(Owner(1));
+        if taken {
+            drop(taken!(answering));
+        }
+        drop(answering);
+        for question in 1..=3 {
+            let came;
+            (came, asking) = given!(asked);
+            assert_eq!(came, Err(LetGo(Owner(question))));
+            asked = asking.ask(Owner(question + 1));
+        }
+        drop(asked);
+        // The next pair of ends is as the first.
+        let (asking, mut answering) = exchange.split();
+        assert!(answering.try_next().is_none());
+        let asked = asking.ask(Owner(9));
+        taken!(answering).answer(|owner| (owner.0, ()));
+        assert_eq!(given!(asked).0, Ok(9));
+    }
+}
+
+/// An answer that was given before the end was gone is the answer.
+#[test]
+fn an_answer_outlives_its_end() {
+    let mut exchange = Exchange::<u8, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let asked = asking.ask(1);
+    taken!(answering).give(2);
+    drop(answering);
+    let (came, asking) = given!(asked);
+    assert_eq!(came, Ok(2));
+    assert_eq!(given!(asking.ask(3)).0, Err(LetGo(3)));
 }

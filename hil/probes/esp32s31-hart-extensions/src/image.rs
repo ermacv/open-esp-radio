@@ -180,10 +180,13 @@ fn second(hart: &mut OnHart1<'_, Second>, parts: Hart1Parts) -> Hart1Parts {
 /// Run every case that is asked for.
 fn answer(mut cases: Answering<'static, Asks, Record>, pend: &Pend) -> ! {
     loop {
-        if let Some((case, reply)) = cases.try_next() {
-            reply.answer(match case {
-                Asks::Case(case) => crate::cases::run(case, pend),
-                Asks::Read(register) => crate::cases::read(register),
+        if let Some(reply) = cases.try_next() {
+            reply.answer(|case| {
+                let record = match case {
+                    Asks::Case(case) => crate::cases::run(case, pend),
+                    Asks::Read(register) => crate::cases::read(register),
+                };
+                (record, ())
             });
         }
     }
@@ -288,8 +291,13 @@ impl Owner<'_> {
                 Some(Order::Case(case)) => Asks::Case(case),
             };
             asking = match self.answered(asking.ask(asks)).await {
-                Ok((record, asking)) => {
+                Ok((Some(record), asking)) => {
                     self.ran.ready().await.send(Ran::Done(record));
+                    asking
+                }
+                // It ran no case.
+                Ok((None, asking)) => {
+                    self.refuse().await;
                     asking
                 }
                 Err(held) => {
@@ -300,20 +308,21 @@ impl Owner<'_> {
         }
     }
 
-    /// Hart 1's record, or its case still in work after the bound.
+    /// Hart 1's record, none where it ran no case; or its case still in work after the bound.
     async fn answered(
         &self,
         mut asked: Asked<'static, Asks, Record>,
-    ) -> Result<(Record, Asking<'static, Asks, Record>), Asked<'static, Asks, Record>> {
+    ) -> Result<(Option<Record>, Asking<'static, Asks, Record>), Asked<'static, Asks, Record>> {
         for _ in 0..ANSWER_WAITS {
             asked = match asked.try_answered() {
-                Ok(given) => return Ok(given),
+                Ok((came, asking)) => return Ok((came.ok(), asking)),
                 Err(asked) => asked,
             };
             let next = self.timer.now().saturating_add(Duration::from_millis(1));
             self.timer.wait_until(next).await;
         }
-        asked.try_answered()
+        let (came, asking) = asked.try_answered()?;
+        Ok((came.ok(), asking))
     }
 
     /// Refuse every case while hart 1 is held in `asked`. The record that comes late is

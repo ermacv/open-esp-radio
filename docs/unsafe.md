@@ -274,7 +274,9 @@ write it.
 - `hand-over::queue`: a cell is written by its sender and read by its receiver,
   never both. The sender's proof is the receiver's cursor, loaded by `Acquire`,
   or, in a circulation, its ticket: there are as many as cells, so the cell a
-  ticket sends into has been read. Where both ends are in one context the cursors
+  ticket sends into has been read. A question of an exchange stays in its cell while
+  its reply lives, which reads it there; the word by which the answering end lets it go
+  makes the asker its reader. Where both ends are in one context the cursors
   are cells, and the queue is not `Sync`.
 
 ### Memory shared with the hardware: `portable/memory/dma` and the block

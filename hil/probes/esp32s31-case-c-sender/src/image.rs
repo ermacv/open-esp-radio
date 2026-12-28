@@ -19,6 +19,7 @@ use oer_hil_services_radio_pair::{self as service, Refusal, SenderCommand, Sende
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Arena, Handle};
+use oer_portable_memory_hand_over::exchange::LetGo;
 use oer_portable_memory_placement::{Next, Occupied, Place, Rights, pinned};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::Duration;
@@ -572,10 +573,19 @@ impl<'t> oer_hil_agent::serve::Run<Owner<'t>> for SenderCommand {
         };
         // One command is in work at a time by the console's borrow of the
         // owner.
-        match owner.commands.call(self).await {
+        match owner
+            .commands
+            .call(self)
+            .await
+            .map_err(|LetGo(())| Unanswered)?
+        {
             // The port at rest: the PHY goes down with the radio's release.
             Outcome::Answer(answer @ Answer::Stopped(service::Stopped::Stopped { .. })) => {
-                owner.release.call(Release).await;
+                owner
+                    .release
+                    .call(Release)
+                    .await
+                    .map_err(|LetGo(Release)| Unanswered)?;
                 Ok(Given::Lies(answer))
             }
             Outcome::Answer(answer) => Ok(Given::Lies(answer)),
@@ -1397,10 +1407,11 @@ async fn serving<'e, 'id>(
     )
     .await;
     sender.retire(&mut mac, timer);
-    questions
-        .home
-        .call(oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()))
-        .await;
+    crate::own_run::served(
+        &mut questions.home,
+        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::Home::Ended(mac.into()),
+    )
+    .await;
     let micros = timer.now().saturating_duration_since(began).record_micros();
     match stopped {
         Stop::Asked(id) => Left::Stopped(id, micros),

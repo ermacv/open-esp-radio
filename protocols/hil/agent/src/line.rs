@@ -7,7 +7,7 @@
 use core::future::poll_fn;
 use core::task::Poll;
 
-use oer_portable_memory_hand_over::exchange::{Asked, Asking};
+use oer_portable_memory_hand_over::exchange::{Asked, Asking, LetGo};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 
 /// The asking end, in the state it is in.
@@ -35,26 +35,30 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Line<'a, Q, A, N, M> {
 
     /// Asks `question` and waits for its answer. The answer of a call that was
     /// let go comes first and is dropped, so that no call takes another's.
-    pub async fn call(&mut self, question: Q) -> A {
-        self.answer().await;
+    ///
+    /// # Errors
+    ///
+    /// The worker let the question go: it is given back.
+    pub async fn call(&mut self, question: Q) -> Result<A, LetGo<Q>> {
+        self.came().await;
         if let Some(End::Free(end)) = self.end.take() {
             self.end = Some(End::Asked(end.ask(question)));
         }
         loop {
-            if let Some(answer) = self.answer().await {
-                return answer;
+            if let Some(came) = self.came().await {
+                return came;
             }
         }
     }
 
-    /// The answer of the question in work, and the end free again; `None` when
+    /// What came of the question in work, and the end free again; `None` when
     /// it is free already.
-    async fn answer(&mut self) -> Option<A> {
+    async fn came(&mut self) -> Option<Result<A, LetGo<Q>>> {
         poll_fn(|cx| match self.end.take() {
             Some(End::Asked(asked)) => match asked.poll(cx) {
-                Ok((answer, end)) => {
+                Ok((came, end)) => {
                     self.end = Some(End::Free(end));
-                    Poll::Ready(Some(answer))
+                    Poll::Ready(Some(came))
                 }
                 Err(asked) => {
                     self.end = Some(End::Asked(asked));

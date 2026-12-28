@@ -224,14 +224,38 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         if consumer == producer {
             return Err(AffineSpscTryReceiveError::Empty);
         }
-        let value = self.slot(consumer).with(|slot| {
+        Ok(self.take(consumer))
+    }
+
+    /// Lend the slot at the consumer's cursor `consumer` to `read`: the one reach of the
+    /// consumer into a cell.
+    fn published<V>(&self, consumer: Cursor<DEPTH>, read: impl FnOnce(&MaybeUninit<T>) -> V) -> V {
+        self.slot(consumer).with(|slot| {
             #[expect(
                 unsafe_code,
                 reason = "the single consumer owns this published SPSC slot"
             )]
             // SAFETY: only the consumer reaches a published slot, and the
-            // producer writes it again only after the cursor below moves on.
+            // producer writes it again only after the consumer's cursor moved
+            // on. The slot at `consumer` is published, by one of these proofs.
+            // - `try_receive` saw the producer's cursor behind it.
+            // - A reply (`exchange.rs`) was made by such a look, and lends the
+            //   answering end. The question that it is of stays in its cell
+            //   until the reply's own answer takes it: nobody else is the
+            //   consumer while it lives.
+            // An exchange's asker is the consumer of its questions' cell once
+            // the answering end wrote that it let the question go, or that it
+            // is gone: that end reaches the cell no more, before the asker
+            // wrote that it took the question back, or for good. The word that
+            // says whose turn it is carries the order between the two.
             let slot = unsafe { &*slot };
+            read(slot)
+        })
+    }
+
+    /// Take the value at the consumer's cursor `consumer`, whose slot is published.
+    fn take(&self, consumer: Cursor<DEPTH>) -> T {
+        let value = self.published(consumer, |slot| {
             #[expect(
                 unsafe_code,
                 reason = "the producer's Release cursor published this slot's value"
@@ -244,7 +268,26 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         });
         // The read of the slot above comes before it.
         self.consumer.publish(consumer.next().0);
-        Ok(value)
+        value
+    }
+
+    /// Take the next value, which is there by the caller's proof
+    /// ([`Self::published`]) and not by a look at the producer.
+    fn take_next(&self) -> T {
+        self.take(Cursor(self.consumer.own()))
+    }
+
+    /// Lend the next value to `look`, which is there by the same proof. It stays.
+    fn look_at_next<V>(&self, look: impl FnOnce(&T) -> V) -> V {
+        self.published(Cursor(self.consumer.own()), |slot| {
+            #[expect(
+                unsafe_code,
+                reason = "the producer's Release cursor published this slot's value"
+            )]
+            // SAFETY: the producer's Release cursor initialized this slot, and its
+            // value is moved out only by the consumer, which is here.
+            look(unsafe { slot.assume_init_ref() })
+        })
     }
 
     /// Drop every value still in the queue: no endpoint exists, the
@@ -390,6 +433,12 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
         self.queue.publish_next(value);
     }
 
+    /// Take back the value that was sent, if it is there still: the exchange's asker, whose turn it is
+    /// as the consumer ([`AffineSpscQueue::published`] has the argument).
+    pub(crate) fn take_back_in_turn(&self) -> Option<T> {
+        self.queue.try_receive().ok()
+    }
+
     pub fn len(&self) -> usize {
         self.queue.len()
     }
@@ -433,6 +482,17 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
     #[inline]
     pub fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
         self.queue.try_receive()
+    }
+
+    /// Take the value that is there, without asking whether it is: a reply's
+    /// ([`AffineSpscQueue::published`] has the argument).
+    pub(crate) fn receive_in_turn(&self) -> T {
+        self.queue.take_next()
+    }
+
+    /// Lend it to `look`, by the same argument. It stays.
+    pub(crate) fn look_in_turn<V>(&self, look: impl FnOnce(&T) -> V) -> V {
+        self.queue.look_at_next(look)
     }
 
     pub fn len(&self) -> usize {

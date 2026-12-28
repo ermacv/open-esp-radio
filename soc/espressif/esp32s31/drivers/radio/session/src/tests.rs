@@ -18,7 +18,7 @@ use oer_portable_machine_model::{
     Answers, AsWritten, JournalLog, Read, RunInstant, Unmarked, Write, first_difference,
 };
 use oer_portable_memory_hand_over::AtomicWaker;
-use oer_portable_memory_hand_over::exchange::{Asking, Exchange};
+use oer_portable_memory_hand_over::exchange::{Asking, Exchange, LetGo};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
@@ -385,8 +385,11 @@ struct PortAsk<Q: 'static, A: 'static>(Option<Asking<'static, Q, A, AtomicWaker,
 impl<Q, A> PortAsk<Q, A> {
     async fn call(&mut self, question: Q) -> A {
         let end = self.0.take().expect("one question at a time");
-        let (answer, end) = end.ask(question).answered().await;
+        let (came, end) = end.ask(question).answered().await;
         self.0 = Some(end);
+        let Ok(answer) = came else {
+            panic!("the session lives");
+        };
         answer
     }
 }
@@ -766,7 +769,7 @@ fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
         let (mut reset, mut home) = (PortAsk(Some(ends.reset)), PortAsk(Some(ends.home)));
         let (asks, let_go) = (Cell::new(false), Cell::new(false));
         let life = pin!(async {
-            let (NeedsMac, asked) = link.mac.next().await;
+            let asked = link.mac.next().await;
             let settle = || Hand::settle(rig);
             let mut powered = sensor.power_on_for_registration(settle, &rig.time);
             let settled = powered.settled(&rig.time).await;
@@ -822,6 +825,81 @@ fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
         });
         rig.drive(First::Port, life, port);
     });
+}
+
+/// The application lets the session's future go while the port waits for the registration, and runs
+/// the session anew over the same ends: the port is told that its question was let go, asks again, and
+/// has its run.
+#[test]
+fn a_session_let_go_in_a_registration_tells_the_port_and_is_run_anew() {
+    let rig = Rig::new();
+    with_phy_module(rig.log, rig.memories, |module, (mut sensor, mut supply)| {
+        let mut slot = core::mem::MaybeUninit::uninit();
+        let place = PhyPlace::over(&mut slot, module, &rig.time);
+        let link: &'static mut Link<AtomicWaker, Placed> =
+            Box::leak(Box::new(Link::new(AtomicWaker::new)));
+        let released: &'static mut Exchange<Release, ()> = Box::leak(Box::new(Exchange::new()));
+        let (ends, mut link) = link.split();
+        let (release, mut released) = released.split();
+        let mut asked = ends.mac.ask(NeedsMac);
+        {
+            let radio = Radio {
+                place: &mut *place,
+                sensor: TemperatureSensor::take(&mut sensor, &mut supply),
+                timer: &rig.time,
+            };
+            let first = pin!(session(
+                radio,
+                rig.wifi(),
+                &mut link,
+                &mut released,
+                &POLICY,
+                NoopPhyObserver,
+            ));
+            let soon = rig
+                .time
+                .deadline_after(Duration::from_micros(1))
+                .expect("a test's time");
+            rig.drive(First::Session, first, pin!(rig.time.wait_until(soon)));
+            assert!(!rig.log.entries().is_empty(), "it registers");
+        }
+        let (came, mac) = rig.alone(async {
+            asked.arrived().await;
+            asked.answered().await
+        });
+        assert!(matches!(came, Err(LetGo(NeedsMac))));
+        let mut port = Port {
+            rig,
+            mac: PortAsk(Some(mac)),
+            channel: PortAsk(Some(ends.channel)),
+            reset: PortAsk(Some(ends.reset)),
+            home: PortAsk(Some(ends.home)),
+            stop: ends.stop,
+            release: PortAsk(Some(release)),
+        };
+        let radio = Radio {
+            place,
+            sensor: TemperatureSensor::take(&mut sensor, &mut supply),
+            timer: &rig.time,
+        };
+        let second = pin!(session(
+            radio,
+            rig.wifi(),
+            &mut link,
+            &mut released,
+            &POLICY,
+            NoopPhyObserver,
+        ));
+        rig.drive(
+            First::Session,
+            second,
+            pin!(async {
+                port.run().await;
+                port.release.call(Release).await;
+            }),
+        );
+    })
+    .expect("each memory holds its block's window");
 }
 
 /// What a run of the test is served with.

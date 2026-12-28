@@ -40,6 +40,11 @@ nothing races it and nothing drops it. Whoever wants the radio back asks for it 
 `Release`, behind the port's stop. A port's installation ends and the next begins without
 the session's word: the MAC is at home then, and the registration stays.
 
+An application that lets the future go all the same leaves no port waiting for its MAC: a question
+that the session had in work goes back to the port, whose start fails, and a session that is run anew
+over the same ends of the link answers the next one. What the future owned went with it, `WifiOff`
+too.
+
 ## Tests
 
 They run the session over the real PHY, Wi-Fi's level and the devices' models on

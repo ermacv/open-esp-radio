@@ -53,7 +53,9 @@ impl Word for AtomicUsize {
 
     #[inline]
     fn own(&self) -> usize {
-        // ORDERING: Relaxed: a side reads its own cursor, which only it writes.
+        // ORDERING: Relaxed: a side reads its own cursor, which only it writes. The one cursor that
+        // changes its side, that of an exchange's questions, does so behind a word of the exchange,
+        // which orders the two.
         self.load(Ordering::Relaxed)
     }
     #[inline]

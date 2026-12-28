@@ -185,6 +185,7 @@ macro_rules! __service {
         $crate::__nothing_observes! { [$($om)* $($sm)*] $observer }
 
         /// The service's commands, with their requests.
+        #[derive(Clone)]
         $vis enum $commands {
             $($cv($cty),)*
         }

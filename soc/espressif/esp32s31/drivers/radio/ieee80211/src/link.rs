@@ -25,7 +25,7 @@
 
 use core::task::{Context, Poll};
 
-use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange};
+use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
@@ -37,8 +37,8 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::{Chip, MacPlace
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NeedsMac;
 
-/// Why the session has no MAC to lend: what of the PHY failed. The PHY is down
-/// after it; what was observed is in the PHY's record.
+/// Why the session has no MAC to lend. Where it is what of the PHY failed, the PHY is down
+/// after it, and what was observed is in the PHY's record.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoRadio {
     /// Its registration.
@@ -47,6 +47,8 @@ pub enum NoRadio {
     Wake,
     /// The tracking pass that was due before the run.
     Tracking,
+    /// The session's run was let go by the application while the port waited for it: nothing began.
+    LetGo,
 }
 
 /// The channel was not tuned. The PHY offers nothing more: the port ends the
@@ -178,8 +180,8 @@ impl<Q: Copy, A, N: QueueNotify> Question<Q, A, N> {
     }
 
     /// The answer to `question`, once it is there: the port's task is pended for it. It is asked where
-    /// it is not in work.
-    pub(crate) fn poll(&mut self, question: Q, cx: &mut Context<'_>) -> Poll<A> {
+    /// it is not in work. `None`: the session's run was let go with it.
+    pub(crate) fn poll(&mut self, question: Q, cx: &mut Context<'_>) -> Poll<Option<A>> {
         let asked = match core::mem::replace(&mut self.end, End::Taken) {
             End::Free(end) => end.ask(question),
             End::Asked(asked) => asked,
@@ -187,15 +189,41 @@ impl<Q: Copy, A, N: QueueNotify> Question<Q, A, N> {
             End::Taken => return Poll::Pending,
         };
         match asked.poll(cx) {
-            Ok((answer, end)) => {
+            Ok((came, end)) => {
                 self.end = End::Free(end);
-                Poll::Ready(answer)
+                Poll::Ready(came.ok())
             }
             Err(asked) => {
                 self.end = End::Asked(asked);
                 Poll::Pending
             }
         }
+    }
+}
+
+/// An answer, and the end that asks the next question.
+type Served<Q, A, N> = (A, Ask<Q, A, N>);
+
+/// The answer to a question that carries the MAC, once it is there. Let go with it, the session gives the
+/// MAC back, and it is asked for anew: nobody but the session resets it and has it home.
+///
+/// It is asked again once in a poll: the port runs above the session, which lets nothing go
+/// meanwhile. An end that is gone answers no more, and wakes nobody.
+///
+/// # Errors
+///
+/// No answer yet: the question is in work.
+pub(crate) fn poll_served<Q, A, N: QueueNotify>(
+    asked: InWork<Q, A, N>,
+    cx: &mut Context<'_>,
+) -> Result<Served<Q, A, N>, InWork<Q, A, N>> {
+    let (question, end) = match asked.poll(cx)? {
+        (Ok(answer), end) => return Ok((answer, end)),
+        (Err(LetGo(question)), end) => (question, end),
+    };
+    match end.ask(question).poll(cx)? {
+        (Ok(answer), end) => Ok((answer, end)),
+        (Err(LetGo(question)), end) => Err(end.ask(question)),
     }
 }
 
@@ -274,7 +302,7 @@ impl StopNeeded {
 }
 
 /// The session's ends of the link.
-pub struct SessionLink<N: 'static, M: MacPlacement + 'static = Chip> {
+pub struct SessionLink<N: QueueNotify + 'static, M: MacPlacement + 'static = Chip> {
     /// The port's question for its MAC.
     pub mac: Answers<NeedsMac, Lent<M>, N>,
     /// What the port asks while it has it.
@@ -282,7 +310,7 @@ pub struct SessionLink<N: 'static, M: MacPlacement + 'static = Chip> {
 }
 
 /// The session's ends of the link for one run.
-pub struct RunLink<N: 'static, M: MacPlacement + 'static = Chip> {
+pub struct RunLink<N: QueueNotify + 'static, M: MacPlacement + 'static = Chip> {
     /// A channel.
     pub channel: Answers<Ghz2_4Channel, Tuned, N>,
     /// A halted MAC.

@@ -2,7 +2,7 @@ use core::future::Future;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 
-use oer_portable_memory_hand_over::exchange::Exchange;
+use oer_portable_memory_hand_over::exchange::{Exchange, LetGo};
 
 use super::Line;
 
@@ -10,11 +10,11 @@ fn poll<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
-/// The question and its reply, of an end that was asked.
+/// The reply to the question of an end that was asked.
 macro_rules! taken {
     ($end:expr) => {
         match poll(pin!($end.next())) {
-            Poll::Ready(taken) => taken,
+            Poll::Ready(reply) => reply,
             Poll::Pending => panic!("a question was asked"),
         }
     };
@@ -28,9 +28,8 @@ fn a_line_asks_again_and_again() {
     for question in [3, 4] {
         let mut call = pin!(line.call(question));
         assert!(poll(call.as_mut()).is_pending());
-        let (taken, reply) = taken!(answering);
-        reply.answer(taken * 2);
-        assert_eq!(poll(call.as_mut()), Poll::Ready(question * 2));
+        taken!(answering).answer(|taken| (taken * 2, ()));
+        assert_eq!(poll(call.as_mut()), Poll::Ready(Ok(question * 2)));
     }
 }
 
@@ -45,19 +44,37 @@ fn a_call_let_go_leaves_its_answer_to_nobody() {
         assert!(poll(pin!(line.call(1))).is_pending());
         let mut end = &mut answering;
         if answered_before {
-            end = taken!(end).1.answer(10);
+            end = taken!(end).give(10);
         }
         let mut call = pin!(line.call(2));
         assert!(poll(call.as_mut()).is_pending());
         if !answered_before {
-            let (question, reply) = taken!(end);
-            assert_eq!(question, 1);
-            end = reply.answer(10);
+            let reply = taken!(end);
+            assert_eq!(reply.question(), 1);
+            end = reply.give(10);
             assert!(poll(call.as_mut()).is_pending(), "another's answer");
         }
-        let (question, reply) = taken!(end);
-        assert_eq!(question, 2);
-        reply.answer(20);
-        assert_eq!(poll(call.as_mut()), Poll::Ready(20));
+        let reply = taken!(end);
+        assert_eq!(reply.question(), 2);
+        reply.give(20);
+        assert_eq!(poll(call.as_mut()), Poll::Ready(Ok(20)));
     }
+}
+
+/// A question that the worker let go ends its call, and the line asks the next one.
+#[test]
+fn a_question_let_go_ends_its_call() {
+    let mut exchange = Exchange::<u8, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let mut line = Line::new(asking);
+    {
+        let mut call = pin!(line.call(1));
+        assert!(poll(call.as_mut()).is_pending());
+        drop(taken!(answering));
+        assert_eq!(poll(call.as_mut()), Poll::Ready(Err(LetGo(1))));
+    }
+    let mut call = pin!(line.call(2));
+    assert!(poll(call.as_mut()).is_pending());
+    taken!(answering).give(20);
+    assert_eq!(poll(call.as_mut()), Poll::Ready(Ok(20)));
 }

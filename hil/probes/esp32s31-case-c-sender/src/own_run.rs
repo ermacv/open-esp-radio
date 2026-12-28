@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_ip_espressif_wifi_mac_block::receive::{RxRing, RxRingParts, WalkerEdge, WalkerEnabled};
 use oer_ip_espressif_wifi_mac_block::transmit::Sends;
 use oer_portable_memory_dma::arena::Brand;
-use oer_portable_memory_hand_over::QueueNotify;
+use oer_portable_memory_hand_over::{QueueNotify, exchange::LetGo};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Clock as _;
 use oer_protocols_ieee80211_contracts_lower_mac::RegulatedChannel;
@@ -161,7 +161,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     let halted = run.halt(line, edge, &cycles);
-    let mac = questions.reset.call(halted).await;
+    let mac = served(&mut questions.reset, halted).await;
     let (parts, place) = mac.release_ring(ring);
     Stopped { mac, parts, place }
 }
@@ -178,6 +178,21 @@ pub(crate) struct Questions<N: 'static> {
 
 type Question<Q, A, N> =
     oer_hil_agent::line::Line<'static, Q, A, oer_portable_memory_hand_over::AtomicWaker, N>;
+
+/// The answer to a question that carries the MAC. The session's future was let go with it: it is asked
+/// again, since nobody else resets the MAC and has it home. This image's session lives as long as the
+/// image, so an end is always there.
+pub(crate) async fn served<Q, A, N: QueueNotify>(
+    line: &mut Question<Q, A, N>,
+    mut question: Q,
+) -> A {
+    loop {
+        match line.call(question).await {
+            Ok(answer) => return answer,
+            Err(LetGo(back)) => question = back,
+        }
+    }
+}
 
 /// How long a start waited for the session, in microseconds.
 #[derive(Clone, Copy)]
@@ -224,10 +239,12 @@ impl<N: QueueNotify> Questions<N> {
             .mac
             .call(NeedsMac)
             .await
+            .unwrap_or(Err(NoRadio::LetGo))
             .map_err(|failed| match failed {
                 NoRadio::Registration => (phase::REGISTER, 0),
                 NoRadio::Wake => (phase::WAKE, 0),
                 NoRadio::Tracking => (phase::MAINTAIN, 0),
+                NoRadio::LetGo => (phase::REGISTER, 1),
             })?;
         let lent = micros_between(began, timer.now());
         seen(&mac);
@@ -242,8 +259,8 @@ impl<N: QueueNotify> Questions<N> {
         {
             Ok(prepared) => prepared,
             Err((mac, why)) => {
-                let mac = self.reset.call(mac).await;
-                self.home.call(Home::NotReady(mac.into())).await;
+                let mac = served(&mut self.reset, mac).await;
+                served(&mut self.home, Home::NotReady(mac.into())).await;
                 return Err((
                     phase::MAC_COLD,
                     match why {
@@ -255,12 +272,12 @@ impl<N: QueueNotify> Questions<N> {
         };
         let began = timer.now();
         match self.channel.call(crate::channel::CHANNEL).await {
-            Ok(cap) => {
+            Ok(Ok(cap)) => {
                 cold.powers.tuned(cap);
             }
-            Err(TuneFailed) => {
-                let mac = self.reset.call(prepared.give_up()).await;
-                self.home.call(Home::Ended(mac.into())).await;
+            Ok(Err(TuneFailed)) | Err(LetGo(_)) => {
+                let mac = served(&mut self.reset, prepared.give_up()).await;
+                served(&mut self.home, Home::Ended(mac.into())).await;
                 return Err((phase::CHANNEL, 1));
             }
         }
