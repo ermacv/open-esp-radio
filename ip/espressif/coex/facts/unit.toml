@@ -1,0 +1,49 @@
+# How the words of the coexistence block divide among their owners, what the block asks of
+# the SoC around it, and the accesses no field's accessor expresses. A chip binds the
+# roles for its instance, and says which divisions of it have an owner.
+#
+# The block's seven timers are alike and each has one user of its own, so a user's timer
+# is a division. What a clock's selection gives the timers is the chip's to say.
+
+[inputs]
+clocks = ["function"]
+resets = ["block"]
+sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L176", "ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L267"]
+
+[[divisions]]
+name = "PolicyTimers"
+description = "Timers zero to four, by which the radios' schedule asks for the air."
+registers = ["CONFIGURATION0", "SECONDARY_TARGET0", "ENABLE_CONTROL0", "DISABLE_CONTROL0", "CONFIGURATION1", "SECONDARY_TARGET1", "ENABLE_CONTROL1", "DISABLE_CONTROL1", "CONFIGURATION2", "SECONDARY_TARGET2", "ENABLE_CONTROL2", "DISABLE_CONTROL2", "CONFIGURATION3", "SECONDARY_TARGET3", "ENABLE_CONTROL3", "DISABLE_CONTROL3", "CONFIGURATION4", "SECONDARY_TARGET4", "ENABLE_CONTROL4", "DISABLE_CONTROL4"]
+sources = ["BLOB_LIBCOEX_HW_TIMER"]
+
+[[divisions]]
+name = "GrantProtect"
+description = "Timer five, by which the PHY protects its calibration: a request to the arbiter by priority, never an acknowledgement."
+registers = ["CONFIGURATION5", "SECONDARY_TARGET5", "ENABLE_CONTROL5", "DISABLE_CONTROL5"]
+sources = ["BLOB_LIBCOEX_PHY_GRANT_PROTECT", "BLOB_LIBCOEX_HW_TIMER"]
+
+[[divisions]]
+name = "External"
+description = "The arbitration with a radio outside the chip, over its wires."
+registers = ["PTI", "CONTROL", "ENABLE_1", "ENABLE_MASK_0", "ENABLE_MASK_1"]
+sources = ["BLOB_LIBCOEX_EXTERNAL"]
+
+[undivided]
+registers = ["CONFIGURATION6", "SECONDARY_TARGET6", "ENABLE_CONTROL6", "DISABLE_CONTROL6", "FORCED_BLUETOOTH", "FORCED_IEEE802154"]
+reason = "No owner yet: timer six is the vendor's for a transmitted Null, and nothing of ours forces a radio by hand as the vendor's test code does."
+
+[[narrowings]]
+name = "set_primary_tick_image_low_bits"
+field = "CONFIGURATION%s.PRIMARY_TICK_IMAGE"
+value = "u32"
+arithmetic = "low-bits"
+description = "coex_hw_timer_set narrows the target tick to its low 24 bits before the store: the tick counter wraps at the field."
+sources = ["BLOB_LIBCOEX_HW_TIMER"]
+
+[[narrowings]]
+name = "set_secondary_tick_image_low_bits"
+field = "SECONDARY_TARGET%s.SECONDARY_TICK_IMAGE"
+value = "u32"
+arithmetic = "low-bits"
+description = "coex_hw_timer_set narrows the target tick to its low 24 bits before the store: the tick counter wraps at the field."
+sources = ["BLOB_LIBCOEX_HW_TIMER"]

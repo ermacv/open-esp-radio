@@ -27,7 +27,6 @@ types = [
     "types/clic.toml",
     "types/clint.toml",
     "types/cnnt-sys.toml",
-    "types/coex.toml",
     "types/cpll.toml",
     "types/dig-reg.toml",
     "types/efuse.toml",
@@ -70,6 +69,7 @@ types = [
 ]
 units = [
     "ip/espressif/aes",
+    "ip/espressif/coex",
     "ip/espressif/ecc",
     "ip/espressif/fe",
     "ip/espressif/modem-pwr",
@@ -369,11 +369,11 @@ resets = [
   { role = "block", field = "MODEM_LPCON.RST_CONF.RST_COEX", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L267"] },
 ]
 muxes = [
-  { role = "lp-osc-slow", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_OSC_SLOW", inputs = { 1 = "RC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L80"] },
-  { role = "lp-osc-fast", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_OSC_FAST", inputs = { 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L86"] },
-  { role = "lp-xtal", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_XTAL", inputs = { 1 = "XTAL" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L92"] },
-  { role = "lp-xtal32k", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L98"] },
-  { role = "32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L243", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L247", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L251"] },
+  { role = "function-osc-slow", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_OSC_SLOW", inputs = { 1 = "RC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L80"] },
+  { role = "function-osc-fast", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_OSC_FAST", inputs = { 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L86"] },
+  { role = "function-xtal", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_XTAL", inputs = { 1 = "XTAL" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L92"] },
+  { role = "function-xtal32k", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L98"] },
+  { role = "function-32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L243", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L247", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L251"] },
 ]
 
 [[instances]]

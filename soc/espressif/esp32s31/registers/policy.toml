@@ -791,29 +791,17 @@ description = "Shared coexistence arbitration register views owned by the radio 
 [[partitions.parts]]
 name = "CoexPolicyTimers"
 instance = "COEX"
-elements = [
-    { register = "CONFIGURATION%s", first = 0, count = 5 },
-    { register = "SECONDARY_TARGET%s", first = 0, count = 5 },
-    { register = "ENABLE_CONTROL%s", first = 0, count = 5 },
-    { register = "DISABLE_CONTROL%s", first = 0, count = 5 },
-]
-description = "Timers zero through four owned by coexistence policy."
+division = "PolicyTimers"
 
 [[partitions.parts]]
 name = "PhyGrantProtectTimer"
 instance = "COEX"
-elements = [
-    { register = "CONFIGURATION%s", first = 5, count = 1 },
-    { register = "SECONDARY_TARGET%s", first = 5, count = 1 },
-    { register = "ENABLE_CONTROL%s", first = 5, count = 1 },
-    { register = "DISABLE_CONTROL%s", first = 5, count = 1 },
-]
-description = "Timer five owned by PHY grant protection."
+division = "GrantProtect"
 
 [[partitions.parts]]
 name = "CoexExternal"
 instance = "COEX"
-registers = ["PTI", "CONTROL", "ENABLE_1", "ENABLE_MASK_0", "ENABLE_MASK_1"]
+division = "External"
 
 [[partitions.parts]]
 name = "PhyFecoexRecovered"
@@ -1192,11 +1180,6 @@ registers = ["BUSMON_CTRL0"]
 sources = ["ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
 
 [[unclaimed]]
-instance = "COEX"
-elements = [{ register = "CONFIGURATION%s", first = 6, count = 1 }, { register = "SECONDARY_TARGET%s", first = 6, count = 1 }, { register = "ENABLE_CONTROL%s", first = 6, count = 1 }, { register = "DISABLE_CONTROL%s", first = 6, count = 1 }]
-reason = "Coexistence timer six, the vendor's for a transmitted Null: no owner uses it."
-
-[[unclaimed]]
 instances = ["UART0", "SOC_ETM"]
 reason = "No owner yet."
 
@@ -1232,11 +1215,6 @@ reason = "Observed in vendor sources for bit-use coverage only: no transaction o
 [[unclaimed]]
 instance = "BT_MAC"
 registers = ["WORD_0018_OPAQUE", "WORD_0038_OPAQUE", "WORD_0048_OPAQUE", "WORD_006C_OPAQUE", "WORD_0088_OPAQUE", "WORD_00D0_OPAQUE", "WORD_00D4_OPAQUE", "WORD_022C_OPAQUE", "WORD_0230_OPAQUE", "WORD_026C_OPAQUE", "WORD_0270_OPAQUE", "WORD_0274_OPAQUE", "WORD_0278_OPAQUE", "WORD_0298_OPAQUE", "WORD_02AC_OPAQUE", "WORD_02B0_OPAQUE", "WORD_02B4_OPAQUE", "WORD_02B8_OPAQUE", "WORD_02BC_OPAQUE", "WORD_02C0_OPAQUE", "WORD_0380_OPAQUE", "WORD_03D8_OPAQUE", "WORD_03DC_OPAQUE", "WORD_03E0_OPAQUE", "WORD_03E4_OPAQUE", "WORD_03F4_OPAQUE", "WORD_03FC_OPAQUE", "WORD_0430_OPAQUE", "WORD_0434_OPAQUE", "WORD_0438_OPAQUE", "WORD_043C_OPAQUE", "WORD_0450_OPAQUE", "WORD_045C_OPAQUE", "WORD_0470_OPAQUE", "WORD_047C_OPAQUE", "WORD_04B0_OPAQUE", "WORD_04C4_OPAQUE", "WORD_04C8_OPAQUE", "WORD_04CC_OPAQUE", "WORD_0508_OPAQUE", "WORD_0510_OPAQUE", "WORD_0514_OPAQUE", "WORD_0518_OPAQUE", "WORD_0524_OPAQUE", "WORD_0528_OPAQUE", "WORD_0548_OPAQUE", "WORD_0980_OPAQUE", "WORD_098C_OPAQUE", "WORD_0994_OPAQUE", "WORD_0FFC_OPAQUE"]
-reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
-
-[[unclaimed]]
-instance = "COEX"
-registers = ["WORD_00B4_OPAQUE", "WORD_00B8_OPAQUE"]
 reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
 
 [[unclaimed]]
@@ -2523,22 +2501,6 @@ registers = ["AXI_PDMA_CTRL0"]
 # The places the vendor fits a number of its own into a field the hardware
 # does not ask it to fit: the candidates for a refusal in the steps that own
 # those values.
-
-[[vendor-narrowings]]
-name = "set_primary_tick_image_low_bits"
-field = "COEX.CONFIGURATION%s.PRIMARY_TICK_IMAGE"
-value = "u32"
-arithmetic = "low-bits"
-description = "coex_hw_timer_set narrows the target tick to its low 24 bits before the store: the tick counter wraps at the field."
-sources = ["BLOB_LIBCOEX_HW_TIMER"]
-
-[[vendor-narrowings]]
-name = "set_secondary_tick_image_low_bits"
-field = "COEX.SECONDARY_TARGET%s.SECONDARY_TICK_IMAGE"
-value = "u32"
-arithmetic = "low-bits"
-description = "coex_hw_timer_set narrows the target tick to its low 24 bits before the store: the tick counter wraps at the field."
-sources = ["BLOB_LIBCOEX_HW_TIMER"]
 
 [[vendor-narrowings]]
 name = "set_clk_coex_lp_div_num_low_bits"

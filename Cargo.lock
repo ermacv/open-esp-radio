@@ -2632,6 +2632,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-coex-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-ecc-block"
 version = "0.1.0"
 dependencies = [
@@ -4238,6 +4247,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-coex-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
@@ -4642,6 +4652,7 @@ dependencies = [
  "bytemuck",
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-coex-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-modem-pwr-block",

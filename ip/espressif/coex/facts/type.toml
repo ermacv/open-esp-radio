@@ -1,5 +1,5 @@
-# A block type of the curated ESP32-S31 register model: no vendor header
-# or SVD describes this block.
+# The registers of the coexistence block. No vendor header describes its words: each is known
+# from the vendor's binaries.
 
 [type]
 name = "COEX"
@@ -65,23 +65,33 @@ sources = ["BLOB_LIBCOEX_HW_TIMER", "BLOB_LIBCOEX_PHY_GRANT_PROTECT"]
 [review.entity."CONTROL.BITS_20_31_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_2010F4A0"]
 
-[review.entity."WORD_00B4_OPAQUE"]
-sources = ["S31_MMIO_USE_2010F4B4"]
+[review.entity."FORCED_BLUETOOTH"]
+sources = ["BLOB_S31_COEX_FORCED_RADIO_20261228", "S31_MMIO_USE_2010F4B4"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_00B4_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_2010F4B4", "S31_MMIO_DECLARED_2010F4B4"]
+[review.entity."FORCED_BLUETOOTH.FORCED"]
+sources = ["BLOB_S31_COEX_FORCED_RADIO_20261228", "S31_MMIO_DECLARED_2010F4B4"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_00B8_OPAQUE"]
-sources = ["S31_MMIO_USE_2010F4B8"]
+[review.entity."FORCED_BLUETOOTH.BITS_1_31_OPAQUE"]
+sources = ["BLOB_S31_COEX_FORCED_RADIO_20261228"]
 accuracy = "exact"
 completeness = "partial"
 
-[review.entity."WORD_00B8_OPAQUE.BITS_0_31_OPAQUE"]
-sources = ["S31_MMIO_USE_2010F4B8", "S31_MMIO_DECLARED_2010F4B8"]
+[review.entity."FORCED_IEEE802154"]
+sources = ["BLOB_S31_COEX_FORCED_RADIO_20261228", "S31_MMIO_USE_2010F4B8"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."FORCED_IEEE802154.FORCED"]
+sources = ["BLOB_S31_COEX_FORCED_RADIO_20261228", "S31_MMIO_DECLARED_2010F4B8"]
+accuracy = "exact"
+completeness = "partial"
+
+[review.entity."FORCED_IEEE802154.BITS_1_31_OPAQUE"]
+sources = ["BLOB_S31_COEX_FORCED_RADIO_20261228"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -286,26 +296,38 @@ value-range = { min = 0x0, max = 0x1, sources = ["BLOB_LIBCOEX_EXTERNAL"] }
 values = { dictionary = "EXTERNAL_COEX_ENABLE" }
 
 [[registers]]
-name = "WORD_00B4_OPAQUE"
+name = "FORCED_BLUETOOTH"
 offset = 0xb4
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "Bit zero stands while the vendor's test code forces Bluetooth's transmission or reception by hand. phy_force_txon_mode sets it where its mode is on and its second argument chooses the sixteen gains behind the first thirty-two, which are Bluetooth's; force_rx_gain sets it for the kind 1. Both clear it otherwise. What the arbiter does by it is not established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "FORCED"
+bits = "0"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "A forced radio of Bluetooth."
+
+[[registers.fields]]
+name = "BITS_1_31_OPAQUE"
+bits = "31:1"
+class = "plain"
+description = "Bits that every writer keeps."
 
 [[registers]]
-name = "WORD_00B8_OPAQUE"
+name = "FORCED_IEEE802154"
 offset = 0xb8
-description = "Aligned 32-bit bus view explicitly addressed by the cited vendor source. No reset or hardware write effect is established."
+description = "Bit zero stands while the vendor's test code forces IEEE 802.15.4 by hand: zb_tx holds it over its whole transmission and clears it behind it, and force_rx_gain sets it for the kind 2. What the arbiter does by it is not established."
 
 [[registers.fields]]
-name = "BITS_0_31_OPAQUE"
-bits = "31:0"
+name = "FORCED"
+bits = "0"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "A forced radio of IEEE 802.15.4."
+
+[[registers.fields]]
+name = "BITS_1_31_OPAQUE"
+bits = "31:1"
+class = "plain"
+description = "Bits that every writer keeps."
 
 [[registers]]
 name = "ENABLE_MASK_0"
