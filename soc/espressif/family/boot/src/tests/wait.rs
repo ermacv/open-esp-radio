@@ -7,7 +7,7 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::Duration;
 
 use super::Ticking;
-use crate::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
+use crate::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 
 const WAIT: BootWait = const {
     match BootWait::new("test-wait", Duration::from_micros(50)) {
@@ -292,4 +292,59 @@ fn a_one_tick_wait_begun_at_a_tick_s_end_gives_its_hardware_the_whole_tick() {
         "{} ns",
         clock.nanos.get() - started
     );
+}
+
+/// Over a journal each hold is one entry, of its bound and the tick that is added to it, the
+/// shortest one too; one that the deadline refuses has not begun and leaves none.
+#[test]
+fn a_hold_stands_in_a_journal_and_a_refused_one_does_not() {
+    use oer_portable_machine_model::{AsWritten, Entry, JournalLog, RunDuration};
+
+    for micros in [1, 50] {
+        let wait = BootWait::new("held", Duration::from_micros(micros)).expect("nonzero");
+        for (budget_micros, held) in [(1_000, true), (micros, false)] {
+            let log = JournalLog::<_, ()>::marked(AsWritten);
+            let clock = log.read_time();
+            let deadline = BootDeadline::<_, Boot>::start(&clock, budget(budget_micros));
+            log.mark(());
+            assert_eq!(
+                deadline.hold(wait).is_ok(),
+                held,
+                "{micros} {budget_micros}"
+            );
+            log.mark(());
+            // One look at the deadline is no wait.
+            let _looked = deadline.check("a stretch");
+            let spun = Entry::Spun(RunDuration::from_micros(micros + TICK.as_micros()));
+            let marked = [Entry::Mark(()), Entry::Mark(())];
+            let expected = if held {
+                std::vec![marked[0], spun, marked[1]]
+            } else {
+                marked.to_vec()
+            };
+            assert_eq!(log.entries(), expected, "{micros} {budget_micros}");
+        }
+    }
+}
+
+/// A poll looks at the clock once between two of its tries, so it stands by them alone, ready or
+/// run out.
+#[test]
+fn a_poll_whose_tries_stand_in_a_journal_adds_nothing_to_them() {
+    use oer_portable_machine_model::{AsWritten, Entry, JournalLog};
+
+    for ready_at in [1, 2, 5, u32::MAX] {
+        let log = JournalLog::<_, u32>::marked(AsWritten);
+        let clock = log.read_time();
+        let deadline = BootDeadline::<_, Boot>::start(&clock, budget(1_000));
+        let mut tries = 0;
+        let polled = deadline.poll(WAIT, || {
+            tries += 1;
+            log.mark(tries);
+            (tries >= ready_at).then_some(())
+        });
+        assert_eq!(polled.is_ok(), ready_at != u32::MAX);
+        let expected: std::vec::Vec<_> = (1..=tries).map(Entry::Mark).collect();
+        assert_eq!(log.entries(), expected);
+    }
 }

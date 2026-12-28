@@ -86,6 +86,9 @@ pub enum Time {
         bound: Option<RunDuration>,
         ended: Ended,
     },
+    /// Readings of a clock in a row, by the time they lasted: what they were to wait for is not
+    /// known, so it is compared as itself and is no hold.
+    Spun(RunDuration),
     /// A bounded poll whose end nothing told, by its bound.
     Unended(RunDuration),
     /// A mark no rule of the view places: shown, and compared as itself.
@@ -122,6 +125,10 @@ pub fn view(entries: &[Entry<Mark>]) -> Vec<Viewed> {
             }
             Entry::Asked(Asked::Wait(micros)) => {
                 viewed.push(time(at, Time::Timer(micros)));
+                at.saturating_add(1)
+            }
+            Entry::Spun(length) => {
+                viewed.push(time(at, Time::Spun(length)));
                 at.saturating_add(1)
             }
             // A fence orders accesses and asks nothing of time; the machine's
@@ -212,8 +219,9 @@ fn poll(
     let end = entries
         .get(start..)
         .and_then(|rest| {
-            rest.iter()
-                .position(|entry| matches!(entry, Entry::Mark(_) | Entry::Asked(_)))
+            rest.iter().position(|entry| {
+                matches!(entry, Entry::Mark(_) | Entry::Asked(_) | Entry::Spun(_))
+            })
         })
         .map(|offset| start.saturating_add(offset));
     let Some((end, reads, ready)) = end.and_then(|end| match entries.get(end) {

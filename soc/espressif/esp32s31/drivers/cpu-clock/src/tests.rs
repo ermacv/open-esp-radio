@@ -20,7 +20,7 @@ use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys::HpAliveSysPllClock, hp_sys_clkrst::HpSysClkrstBootClock,
     lp_aonclkrst::LpAonClkrstCpll, pmu::PmuActiveCkPower, pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 
 use super::{
     ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, RESET_DIVIDERS, RESET_ROOT, bring_up,
@@ -278,6 +278,29 @@ fn every_difference_runs_the_one_set_up_from_the_reset_clock() {
     }
 }
 
+/// The one hold stands between the calibration's start and its stop, which are writes of one
+/// word; the polls round it stand by their reads alone.
+#[test]
+fn the_calibration_s_settle_is_held_before_its_stop() {
+    let run = run(tree(Update::Completes, Calibration::Ends), Found::Loader);
+    assert_eq!(run.answered, Ok(ClockStart::SetUp));
+    let [(at, length)] = run.log.spun_at()[..] else {
+        panic!("one hold: {:?}", run.log.spun_at());
+    };
+    let wait = WAITS.calibration_settle.bound().as_micros() + TICK.as_micros();
+    assert_eq!(length.as_micros(), wait);
+    let accesses = run.log.accesses();
+    let (before, after) = accesses.split_at(at);
+    let write = |access: &&Access| access.direction == Direction::Write;
+    let started = before.iter().rfind(write).expect("the start");
+    let stopped = after.iter().find(write).expect("the stop");
+    assert_eq!(
+        (started.region, started.offset),
+        (stopped.region, stopped.offset)
+    );
+    assert_ne!(started.value, stopped.value);
+}
+
 #[test]
 fn a_calibration_that_never_ends_is_a_named_timeout_on_the_crystal() {
     let run = run(
@@ -290,6 +313,7 @@ fn a_calibration_that_never_ends_is_a_named_timeout_on_the_crystal() {
             "cpll-calibration"
         )))
     );
+    assert_eq!(run.log.spun_at(), [], "a poll is no hold");
     // The CPU stays on the reset clock: no PLL feeds it, and the
     // calibration is left running.
     let seen = run.log.answers().seen();

@@ -178,6 +178,30 @@ fn samples_that_follow_no_read_are_kept_as_themselves() {
     );
 }
 
+/// A clock read in a row is shown at its place as itself: nobody told what it waited for, so it is
+/// not taken for a hold of its length. It ends a poll whose end nothing told.
+#[test]
+fn a_clock_read_in_a_row_is_itself_and_no_hold() {
+    let spun = Planed::Time(Time::Spun(us(4)));
+    let record = [
+        write(8, 1),
+        Entry::Spun(us(4)),
+        Entry::Asked(Asked::Poll(us(20))),
+        Entry::Spun(us(4)),
+    ];
+    assert_eq!(
+        entries(&view(&record)),
+        [
+            accessed(write(8, 1)),
+            spun,
+            Planed::Time(Time::Unended(us(20))),
+            spun,
+        ]
+    );
+    assert!(same_ask(&spun, &spun));
+    assert!(!same_ask(&spun, &Planed::Time(Time::Hold(us(4)))));
+}
+
 #[test]
 fn places_of_different_lengths_are_not_the_same() {
     let hold = |micros| time(0, Time::Hold(us(micros)));

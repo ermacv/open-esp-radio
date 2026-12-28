@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_pac::{
     pvt::PvtLoop,
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 use std::vec::Vec;
 
 type Log = JournalLog<AsWritten, Unmarked>;
@@ -57,6 +57,11 @@ type Switch = (Region, u32, u32, fn(bool) -> Did);
 
 /// The changes of the switches that the writes make, in order.
 fn told(log: &Log) -> Vec<Did> {
+    told_by(log, usize::MAX)
+}
+
+/// The same of the first `count` accesses.
+fn told_by(log: &Log, count: usize) -> Vec<Did> {
     let mut words = std::collections::BTreeMap::new();
     let mut told = Vec::new();
     // The switches by region, offset and bit.
@@ -79,7 +84,7 @@ fn told(log: &Log) -> Vec<Did> {
         (regions::pvt::REGION, 0x64, 31, Did::Loop),
         (regions::pvt::REGION, 0x28, 9, Did::Pump),
     ];
-    for access in log.accesses() {
+    for access in log.accesses().into_iter().take(count) {
         for (region, offset, bit, did) in switches {
             if access.region == region && access.offset.get() == offset {
                 let on = access.value >> bit & 1 == 1;
@@ -183,6 +188,31 @@ fn the_loop_starts_in_the_vendor_s_order_and_stops_with_the_register_first() {
     assert_eq!(told[8..], STOP);
 }
 
+/// Each settle is held at its own step, for its own length and the step of the clock that a hold
+/// adds.
+#[test]
+fn each_settle_is_held_behind_its_step() {
+    let (log, answered) = run(10_000);
+    assert!(answered.is_ok());
+    let held: Vec<_> = log
+        .spun_at()
+        .into_iter()
+        .map(|(at, length)| (told_by(&log, at).last().copied(), length.as_micros()))
+        .collect();
+    let monitors = Some(Did::Gate("monitors", true));
+    let expected = [
+        (monitors, WAITS.settle),
+        // The loop is set up, which switches nothing.
+        (monitors, WAITS.settle),
+        (Some(Did::Loop(true)), WAITS.loop_start),
+        // The pump is set up.
+        (Some(Did::Loop(true)), WAITS.settle),
+        (Some(Did::Pump(true)), WAITS.started),
+    ]
+    .map(|(step, wait)| (step, (wait.bound().as_micros() + TICK.as_micros())));
+    assert_eq!(held, expected);
+}
+
 /// A program that hands the chip on leaves the loop running and the regulators to it.
 #[test]
 fn a_hand_off_leaves_the_loop_running_and_writes_nothing() {
@@ -244,14 +274,14 @@ fn the_register_s_code_is_given_to_the_loop_before_the_loop_drives() {
 /// register driving.
 #[test]
 fn a_start_that_the_deadline_ends_is_taken_down() {
-    for (budget, name, reached) in [
+    for (budget, name, reached, held) in [
         // Each settle's end lies just past the budget; the clock moves one microsecond a
         // reading.
-        (8, "voltage-settle", 5),
-        (18, "voltage-settle", 5),
-        (40, "voltage-loop", 6),
-        (60, "voltage-settle", 6),
-        (900, "voltage-started", 7),
+        (8, "voltage-settle", 5, 0),
+        (18, "voltage-settle", 5, 1),
+        (40, "voltage-loop", 6, 2),
+        (60, "voltage-settle", 6, 3),
+        (900, "voltage-started", 7, 4),
     ] {
         let (log, answered) = run(budget);
         assert_eq!(
@@ -259,6 +289,8 @@ fn a_start_that_the_deadline_ends_is_taken_down() {
             Err(WaitFailure::DeadlineExceeded(name)),
             "{budget}"
         );
+        // The settle that is refused is not begun.
+        assert_eq!(log.spun_at().len(), held, "{budget}");
         let told = told(&log);
         assert_eq!(told[1..=reached], START[..reached], "{budget}");
         // What was not switched on is not switched off.
