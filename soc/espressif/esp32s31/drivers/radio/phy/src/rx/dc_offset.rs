@@ -406,7 +406,7 @@ fn rx_dco_rounds<
 /// `phy_rxdc_est_min`. Up to eight DC/IQ estimates; an estimate below the power found so far is kept when no
 /// activity was seen or saturation was detected; the search ends below 36,
 /// or below 48 after three attempts, else after eight with the vendor's
-/// sentinel power.
+/// [`LeastPower::NoneQuiet`].
 ///
 /// # Errors
 ///
