@@ -273,7 +273,7 @@ pub fn configure_i2c_tx_rate<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn configure_watchdog<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_watchdog_control(|w| {
-        w.set_bits_0_15_opaque(0xaa).set_bit_30_opaque();
+        w.set_search_limit(0xaa).set_search_check_enable();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_baseband_watchdog_enable(|w| {
@@ -287,11 +287,11 @@ pub fn configure_watchdog<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
 pub fn configure_noise_floor_auto<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_control(|w| {
-        w.set_bit_23_opaque();
+        w.set_measure_enable();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_control(|w| {
-        w.set_bit_28_opaque();
+        w.set_measure_repeat();
     });
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_noise_floor_enable_0(|w| {
@@ -339,7 +339,7 @@ pub fn configure_channel_14_field<P: PhyPlacement>(
         crate::radio::phy::baseband::PhyChannel14Field::OtherChannel => U32::constant::<0x3>(),
     };
     bb.wifi_bb.modify_word_0400_opaque(|w| {
-        w.set_bits_13_14_opaque(image);
+        w.set_tx_11b_filter_select(image);
     });
 }
 
@@ -347,7 +347,7 @@ pub fn configure_channel_14_field<P: PhyPlacement>(
 pub fn initialize_baseband_prefix<P: PhyPlacement>(bb: &mut BasebandRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_REGISTER_INITIALIZATION, S31_ESP_PACS_SVD.
     bb.wifi_bb.modify_word_0400_opaque(|w| {
-        w.set_bits_13_14_opaque(U32::constant::<0x3>());
+        w.set_tx_11b_filter_select(U32::constant::<0x3>());
     });
 }
 

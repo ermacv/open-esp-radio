@@ -2507,6 +2507,12 @@ code = "f4ca28815625952b8111a11d1513c352da0d9da74eb3c954961ded354753cd2b"
 
 [[function]]
 artifact = "libnet80211"
+member = "ieee80211_ftm.o"
+symbol = "ftm_record_t2t3_cb"
+code = "25f77af3255fa3ae45c48c3f6140dd45c725a1444ae66890e00a265707b3e9b4"
+
+[[function]]
+artifact = "libnet80211"
 member = "ieee80211_he.o"
 symbol = "esp_wifi_enable_rx_stbc"
 code = "a891728f4806e098f51d53d5b9b19b5489eda2b69ec59c10f994b976187e3fcf"
@@ -2682,6 +2688,12 @@ code = "307a3585429ea4949f9443950caa131b0cc8262b31412544c3d325079726b913"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_ht.o"
+symbol = "ieee80211_add_htcap_body"
+code = "7757cbc8a70c01db3141480ea31e9cb3fbb9006dd34e69f65752349b4794805b"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
 symbol = "ieee80211_ampdu_reorder"
 code = "020290355294956d87b221d7e06a208d18a4295832e833cb818b33c2ff234eac"
 
@@ -2696,6 +2708,12 @@ artifact = "libnet80211"
 member = "ieee80211_ht.o"
 symbol = "ieee80211_ht_attach"
 code = "ef31115c0b6bbf5043e27f9af63e5a2652cab85769c522f96fb83562d9056ab1"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ht.o"
+symbol = "ieee80211_parse_htcap"
+code = "533e86211972ad87bdc7e4014328b8014def169bfb9288ac3beca42a2c8945ab"
 
 [[function]]
 artifact = "libnet80211"
@@ -3114,6 +3132,18 @@ code = "0f34c89d04d60f42378d749e92218c0a4c6ef437e1902cd28b24b4134e295cb9"
 [[function]]
 artifact = "libphy"
 member = "phy_api.o"
+symbol = "ant_dft_cfg"
+code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
+
+[[function]]
+artifact = "libphy"
+member = "phy_api.o"
+symbol = "ant_rx_cfg"
+code = "9c71d5ffcaed89cd5be1978f8326404f3789cfd5e85cc5f3216b2c4ef0cf5196"
+
+[[function]]
+artifact = "libphy"
+member = "phy_api.o"
 symbol = "bb_wdt_get_status"
 code = "3392de95fa3d24a1e4209cef121335c55bf491bd05e03e976a32067ced76dddb"
 
@@ -3128,6 +3158,12 @@ artifact = "libphy"
 member = "phy_api.o"
 symbol = "phy_change_channel"
 code = "44be690963c760ba331522fdb1b38011da855989949d27f9be02869dd70e10b6"
+
+[[function]]
+artifact = "libphy"
+member = "phy_api.o"
+symbol = "set_bb_wdg"
+code = "be7b9b2e5febaef3ef3f45b57489b02bd25fc0673a3c8be300be8a779b725bfc"
 
 [[function]]
 artifact = "libphy"
@@ -4310,6 +4346,12 @@ artifact = "libpp"
 member = "hal_mac.o"
 symbol = "hal_mac_enable_low_rate"
 code = "5336e4d76789e78d847257f289239474f1d7ce2c6639e147d9a9bd0f606a4609"
+
+[[function]]
+artifact = "libpp"
+member = "hal_mac.o"
+symbol = "hal_mac_ftm_get_t3"
+code = "07d5c1abb8a08524d00a53f7710f1c29688624337952627ce601c499a9562926"
 
 [[function]]
 artifact = "libpp"
@@ -6546,6 +6588,18 @@ code = "4c822cf265029481bb63c50dcbb5958b90f2f349473f49bcfd8241ac39cce534"
 [[function]]
 artifact = "libpp"
 member = "wdev.o"
+symbol = "wDev_ftm_record_t1t4"
+code = "ff93b993033fc9a510bb24231bb06a34e0f01b13fd12ae14eba2e9b6a83346d9"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
+symbol = "wDev_record_ftm_data_local"
+code = "c8ec831d7e64d24ba92a7430efcbcbfbbc236d6ef397819097cf7b316eb8722e"
+
+[[function]]
+artifact = "libpp"
+member = "wdev.o"
 symbol = "wdevProcessModemStateRxBeacon"
 code = "8ca4c01abde9c48041aac429b57511787f3fc3c92246cdbee3df5883ee9b9666"
 
@@ -6696,6 +6750,12 @@ code = "6c8aabbf688ea77deea0f77a9f8ee282a1d8b86c809ca545854a2259a6b0d631"
 [[function]]
 artifact = "librftest"
 member = "mac_common.o"
+symbol = "Plcp1AddrGet"
+code = "71bfb2eb66bf9c656cbfe2d61a09dfe08458c807b7eff2b8737cfa141f52c7d8"
+
+[[function]]
+artifact = "librftest"
+member = "mac_common.o"
 symbol = "adctrig"
 code = "7f6d0dd9d46925116b97eb69111bfd172f6e77adf0926d81603e5cfd45d3f730"
 
@@ -6734,6 +6794,12 @@ artifact = "librftest"
 member = "phy_test.o"
 symbol = "force_tx_seed"
 code = "407bf8f4e08bc866c2af33c6fcdc4cdb32546a7e82db3b65435b6f643eada918"
+
+[[function]]
+artifact = "librftest"
+member = "phy_test.o"
+symbol = "get_hetb_reg"
+code = "9bccbc80ce5eff5534a68d077739c6cf0cc1515f3a40e58f5d7e353b101962ec"
 
 [[function]]
 artifact = "librftest"
@@ -6818,6 +6884,12 @@ artifact = "librftest"
 member = "phy_test.o"
 symbol = "set_txdc_dig"
 code = "768f4549512ccc98f262fb8ccfced8d9819b17c259d92c8aca5caa549f3e017d"
+
+[[function]]
+artifact = "librftest"
+member = "rf_test.o"
+symbol = "esp_tx_func_org"
+code = "b8d4aa272ee3562d1aaf5c0b3b7c93eb25a9d9fab859cfecda85b40fc8ec8d13"
 
 [[function]]
 artifact = "librftest"
@@ -7376,6 +7448,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_btbb_wifi_bb_cfg2"
 code = "ec49b87d2625222fd7cae1043e9b176ae4aa96f21cb9a43d721f3dde7937773f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_chan14_mic_cfg"
+code = "b9b4a8158648fc1a0d1d4b487f9745f33b6ab9e8e5ed92d0ffa6b09f878820a8"
 
 [[function]]
 artifact = "rom"

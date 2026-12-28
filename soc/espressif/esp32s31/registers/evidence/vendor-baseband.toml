@@ -1,0 +1,45 @@
+# Reviewed register evidence: the Wi-Fi baseband's fields, by the ROM, the vendor's libraries and ESP-IDF.
+
+[[sources]]
+id = "ROM_REV0_PHY_SET_RX_SENSE_THRESHOLDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_set_rx_sense at 0x2f825422: with s its argument and n the noise floor of rom[]::phy_read_hw_noisefloor in quarters of a dB, t = 2 s - (n + 1) / 2, a halfword. 0x20107010 31:23 has t, 12 at least; 0x20107014 31:23 t, 2 at least; 0x20107044 7:0 t, -2 at least; 0x20107124 23:16 t, 32 at least; 0x2010701c 23:16 is 32 where t is 32 or less, and 1 else. An argument of zero gives the least of each."
+
+[[sources]]
+id = "BLOB_LIBRFTEST_BASEBAND_COMMANDS_20261228"
+description = "SOURCE: esp-phy-lib@cecd9b993c353e8c14f8f48f28a9e8aa9ab6ae83, esp32s31/librftest.a SHA-256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a, 2026-12-28. librftest[phy_test.o]::check_noise_floor clears bit 23 of 0x20107018, pulses bit 25, sets bit 23 and waits for bit 24; rom[]::phy_noise_floor_auto_set sets bits 28 and 23. librftest[phy_test.o]::set_dump_mode writes 0x201070b8 2:0. librftest[phy_test.o]::rx_spur_remove writes a frequency over 80 in two parts, 0x20107c14 12:0 and 0x20107c2c 9:7, and its second and third argument to 0x201071d4 18 and 17:10. librftest[phy_test.o]::force_tx_seed writes 0x20107400 7 and 6:0. The command dig_11b_filter_sel of librftest[wifi.o]::run_rftest_case writes 0x20107400 14:13. librftest[wifi.o]::remove_11b_4p8G_spur writes the same two fields and bit 19 in 0x20107418 and 0x20107414, and bit 0 of the latter."
+
+[[sources]]
+id = "ROM_REV0_PHY_BASEBAND_NAMES_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_disable_agc sets bit 29 of 0x20107030 and rom[]::phy_enable_agc clears it. libphy[phy_reg.o]::phy_set_rx_comp_new writes 0xed to 0x2010702c 7:0 and to 0x201070a0 31:24."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_SLEEP_PHY_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_hw_support/lowpower/port/esp32s31/sleep_phy.c, lines 32 and 33: FECOEX_AGC_CONF_REG is 0x20107030 and FECOEX_AGC_DIS its bit 29."
+
+[[sources]]
+id = "BLOB_C3_CHANNEL_FILTER_ARGUMENTS_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_wifi/lib/esp32c3/libpp.a SHA-256 f837af6bd215d854a1f47b306a6cce7b47ea45d026d3ba1fd8c29ece7aaf0348, 2026-12-28: its ic_csi_set_config hands channel_filter_en and ltf_merge_en of wifi_csi_config_t (components/esp_wifi/include/local/esp_wifi_types_native.h, lines 95 to 102) to phy_chan_filt_set as the first and the second argument. rom[]::phy_chan_filt_set of the ESP32-S31 (esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87) sets bit 22 of 0x20107904 and clears its bits 2:0 where the first is zero, and sets bit 13 of 0x20107074 where the second is; else it clears the bit. That the bits do on the S31 what they do on the C3 is taken by the function's name."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_PHY_ANTENNA_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_phy/include/esp_private/phy.h, line 188: ant_dft_cfg(bool default_ant); components/esp_phy/src/phy_common.c, lines 329 to 342: phy_ant_update makes the argument 0 of ESP_PHY_ANT_ANT0 and 1 of ESP_PHY_ANT_ANT1 of rx_ant_default, and hands rx_auto to ant_rx_cfg. rom[]::phy_ant_wifirx_cfg writes its first argument to bit 1 of 0x2010711c."
+
+[[sources]]
+id = "ROM_REV0_PHY_CHANNEL_FREQUENCY_WORDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_bb_cfo_cfg at 0x2f828322, of a band and a frequency f in MHz: for band 0 f * 2^22 / 80 to 0x20107430, 0x20107434 and 0x20107ce8 26:0, 5242880 / f to 0x20107438 and 0x20107cec 11:0, both rounded, and the band to 0x20107430 27 and 0x20107cec 12. rom[]::phy_nrx_freq_set writes (80 << (0x20107848 31:24)) / f to 0x20107848 23:0. rom[]::phy_freq_correct writes 2 d / 5 of its second argument to 0x20107898 9:0, and zero where its first is zero."
+
+[[sources]]
+id = "BLOB_LIBPP_CSI_CONFIGURATION_20261228"
+description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2026-12-28. libpp[if_hwctrl.o]::ic_csi_set_config hands bits 15:12 of its configuration, 1 and 0 to rom[]::phy_chan_dump_cfg, and 1 and bit 17 to rom[]::phy_lltf_mask_en. espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_wifi/include/esp_wifi_he_types.h, lines 46 to 63, calls the bits val_scale_cfg and lltf_bit_mode (0 : 12-bit, 1 : 8-bit). The first function writes its arguments to 0x2010790c 7:4, 0x20107c00 30 and 0x2010790c 11, the second to 0x2010790c 13 and 12."
+
+[[sources]]
+id = "ROM_REV0_PHY_SPUR_WORDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_spur_reg_write_one_tone at 0x2f829a5e, of a spur's number k and its frequency: the frequency to the low halfword of 0x20107c14 + 4 k and bit 13 there where it is not zero; the frequency over 32, rounded, to seven bits of 0x20107830 from bit 7 k on."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SET_BB_WDG_20261228"
+description = "SOURCE: espressif/esp-idf@4d59230ddff16327812782151ef0afef202dc6d7, components/esp_wifi/esp32s31/esp_adapter.c: set_bb_wdg(bool busy_chk, bool srch_chk, uint16_t max_busy, uint16_t max_srch, bool rst_en, bool int_en, bool clr). rom[]::phy_set_bb_wdg at 0x2f828486 writes its seven arguments in this order to 0x20107c3c 31, 30, 29:16, 15:0 and 0x20107c40 31, 30, 29."
+
+[[sources]]
+id = "ROM_REV0_PHY_CHANNEL_WIDTH_WORDS_20261228"
+description = "SOURCE: esp32s31_rev0_rom.elf SHA-256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, 2026-12-28. rom[]::phy_bb_cbw_chan_cfg at 0x2f828238, of a code whose high four bits are zero: 0x20104400 3:0 and 0x20107ce0 1:0 have the code less two, not under zero; 0x20107ce4 4:2 is 1 where the code is not zero, and 1:0 where it is 2 or more. High bits that are not zero, less one, are the position instead."

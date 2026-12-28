@@ -279,7 +279,7 @@ mod operations {
                 |bb| ops::configure_channel_14_field(bb, field),
                 |bb| {
                     bb.wifi_bb.modify_word_0400_opaque(|w| {
-                        w.set_bits_13_14_opaque(image);
+                        w.set_tx_11b_filter_select(image);
                     });
                 },
             );
@@ -299,7 +299,7 @@ mod operations {
             |bb| {
                 let w = &mut bb.wifi_bb;
                 w.modify_word_0400_opaque(|w| {
-                    w.set_bits_13_14_opaque(U32::constant::<0x3>());
+                    w.set_tx_11b_filter_select(U32::constant::<0x3>());
                 });
                 w.modify_word_0808_opaque(|w| {
                     w.set_bits_7_13_opaque(U32::constant::<0x60>());

@@ -56,7 +56,7 @@ pub fn update_baseband_registers<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 pub fn disable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
-        w.set_bit_29_opaque();
+        w.set_agc_disable();
     });
 }
 
@@ -65,7 +65,7 @@ pub fn enable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     use oer_soc_espressif_esp32s31_pac::wifi_bb::agc_shared_control::ForcedGainEnable;
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_antenna_control(|w| {
-        w.clear_bit_29_opaque();
+        w.clear_agc_disable();
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
@@ -81,11 +81,11 @@ pub fn enable<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
 pub fn configure_rx_compensation<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_agc_shared_control(|w| {
-        w.set_bits_0_7_opaque(0xed);
+        w.set_rx_compensation(0xed);
     });
     // SOURCE: ROM_REV0_PHY_AGC, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_rx_compensation_high_control(|w| {
-        w.set_bits_24_31_opaque(0xed);
+        w.set_rx_compensation(0xed);
     });
 }
 
@@ -180,7 +180,9 @@ pub fn initialize_registers<P: PhyPlacement>(
 pub fn configure_antenna<P: PhyPlacement>(agc: &mut AgcRegisters<P>) {
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
     agc.wifi_bb.modify_antenna_control_0(|w| {
-        w.set_bits_0_10_opaque(U32::constant::<0x0>())
+        w.set_bits_2_10_opaque(U32::constant::<0x0>())
+            .clear_rx_antenna_auto()
+            .clear_bit_0_opaque()
             .clear_bit_12_opaque();
     });
     // SOURCE: ROM_REV0_PHY_ANT_INIT, S31_ESP_PACS_SVD.
