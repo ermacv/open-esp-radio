@@ -3954,7 +3954,7 @@ sources = ["BLOB_LIBPP_HAL_RUNTIME_MMIO_LEAVES"]
 provenance = "observed"
 
 [review.entity."PRIMARY_BUSY_MICROS"]
-sources = ["HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227"]
+sources = ["HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227", "HW_WIFIMAC_PRIMARY_BUSY_HAS_OWN_FRAMES_20261228"]
 provenance = "observed"
 accuracy = "approximate"
 
@@ -12152,7 +12152,7 @@ class = "plain"
 [[registers]]
 name = "PRIMARY_BUSY_MICROS"
 offset = 0xe2c
-description = "Project-assigned name. How long the primary channel was busy, in microseconds, counted without end: two readings give the time between them. No library of the vendor's reads it. SOURCE: HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227."
+description = "Project-assigned name. How long the primary channel was busy, in microseconds, counted without end: two readings give the time between them. The board's own frames are in it. No library of the vendor's reads it. SOURCE: HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227, HW_WIFIMAC_PRIMARY_BUSY_HAS_OWN_FRAMES_20261228."
 
 [[registers.fields]]
 name = "VALUE"

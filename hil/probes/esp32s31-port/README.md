@@ -33,7 +33,8 @@ one rate and one transmission a frame; no backoff.
 the frames that the host asked for, each into a buffer that it is lent, and reads those that came where
 they lie, or in a place of its own where the engine copied one. It answers every buffer, with a frame or
 unused: a buffer without an answer holds its category for every peer of the radio. A relay's frames it
-keeps, six of a peer at the most, and copies on; it counts the most that waited.
+keeps, sixteen of a peer at the most, and copies on; it counts the most that waited. The first six wait
+where the hardware wrote them, the others in memory of its own, all in the order in which they came.
 
 A command of the host's is asked in parts (`src/owner.rs`): what of it is the radio's and what the
 network's (`src/ask.rs`, `network::Order`). The answers are put together on the console's root.
