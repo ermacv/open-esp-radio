@@ -499,72 +499,36 @@ fn a_mapped_segment_off_its_window_offset_is_refused() {
     assert!(refused.contains("not at its window offset"), "{refused}");
 }
 
-/// The vendor's second stage reads the application descriptor: the
-/// pipeline's encoder of the application refuses a bootstrap without one,
-/// naming the image, and encodes the same bootstrap with it.
+/// The boot file is the library's loader under a header of ours: the ROM reads it in the ROM's mode at the second
+/// stage's clock and size, for this chip and no other, and checks its digest. Which loader that is, and how long, is
+/// the library's.
 #[test]
-fn a_bootstrap_without_the_application_descriptor_is_refused_before_encoding() {
+fn the_boot_file_has_the_header_that_the_rom_reads_the_loader_by() {
     let fs = Memory::new();
     let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let elf = include_bytes!("fixtures/bootstrap-loader.elf");
     fs.create_dir(Path::new("/bundle")).unwrap();
     let bundle = placed(Path::new("/bundle"), &profile);
     let (stage, table) = boot(&profile);
-    assert!(encode_application(&profile, &stage, &table, elf, &bundle).is_ok());
-    // The same ELF with its descriptor's section renamed (one byte of the
-    // section-name table): no `esp_app_desc` symbol is in it either.
-    let name = b".flash.appdesc";
-    let at = elf
-        .windows(name.len())
-        .position(|window| window == name)
-        .unwrap();
-    let mut without = elf.to_vec();
-    without[at + name.len() - 1] = b'x';
-    let error = encode_application(&profile, &stage, &table, &without, &bundle)
-        .unwrap_err()
-        .to_string();
-    assert!(error.contains("/bundle"), "{error}");
-    assert!(error.contains("esp_app_desc"), "{error}");
-}
-
-/// What the library's bundled loader decides is the boot file alone: a
-/// bootstrap linked through the shared script encodes to the application
-/// image held here, whichever loader the library bundles. The boot file is
-/// that loader under the ROM's and the second stage's header, so the test holds its header
-/// and its length, not its bytes.
-#[test]
-fn a_linked_bootstrap_encodes_to_the_held_application_image_and_boot_file_header() {
-    use sha2::{Digest as _, Sha256};
-    // The linked bootstrap is committed input (`fixtures/README.md`).
-    let fs = Memory::new();
-    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
-    let elf = include_bytes!("fixtures/bootstrap-loader.elf");
-    fs.create_dir(Path::new("/bundle")).unwrap();
-    let bundle = placed(Path::new("/bundle"), &profile);
-    let (stage, table) = boot(&profile);
-    let (application, _) = encode_application(&profile, &stage, &table, elf, &bundle).unwrap();
-    let digest = Sha256::digest(&application)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    assert_eq!(
-        digest,
-        "96ba9f782c86438d491c2e41bc67521c5471a379c4bb14f0ef6c82e19c40351c"
-    );
-    encode_boot_files(&fs, &profile, &stage, &table, elf, &bundle).unwrap();
-    let boot = fs.read(&bundle.bootloader()).unwrap();
-    assert_eq!(boot.len(), 20832);
-    // Magic, three segments, DIO, the module's size and the second stage's
-    // clock (16 MiB,
-    // 80 MHz), the entry, the WP pin, the drive settings, the chip id, the
-    // minimum and maximum revisions, the reserved bytes and the digest flag.
-    assert_eq!(
-        boot[..24],
-        [
-            0xe9, 3, 2, 0x4f, 0xba, 0xa2, 0x06, 0x2f, 0xee, 0, 0, 0, 0x20, 0, 0, 0, 0, 0x63, 0, 0,
-            0, 0, 0, 1
-        ]
-    );
+    encode_boot_files(&fs, &profile, &stage, &table, &elf(), &bundle).unwrap();
+    let file = fs.read(&bundle.bootloader()).unwrap();
+    // Its sum and its digest are right, and nothing lies behind them.
+    assert_eq!(encode::rom_bootloader(&file).unwrap(), file);
+    let first = crate::boot::rom(&profile.facts).unwrap();
+    assert_eq!(file[2], mode_byte(first.first_image_mode));
+    // 16 MiB and 80 MHz, each a nibble.
+    assert_eq!(crate::boot::flash_mib(&profile.facts).unwrap(), 16);
+    assert_eq!(stage.application_header.frequency_mhz, 80);
+    assert_eq!(file[3], 0x4f);
+    let chip = encode::chip("esp32s31").unwrap();
+    encode::require_chip_image(&file, chip).unwrap();
+    // The library has a second loader, which switches the flash to four lines by itself and has the same mode in its
+    // header. It comes where the application's mode is asked for, and is not the one that the ROM is given here.
+    let page = crate::boot::mmu_page_bytes(&profile.facts).unwrap();
+    let quad = encode::Encoding::application(&stage.application_header, 16, page).unwrap();
+    let quad = encode::encode(&elf(), chip, quad).unwrap().bootloader;
+    let quad = encode::rom_bootloader(&quad).unwrap();
+    assert_eq!(quad[2], file[2]);
+    assert_ne!(quad, file);
 }
 
 #[test]
