@@ -48,22 +48,27 @@ fn counted(parent: Parent, root: &Path, text: &str) -> Result<Option<Vec<count::
 
 fn run(parent: Parent, cli: &Cli) -> Result<()> {
     let root = oer_build_repository_checkout::built_root();
-    let Some(now) = counted(parent, &root, &cli.case)? else {
-        return Err(format!("{} has no program of the passes", root.display()).into());
-    };
-    let before = match &cli.against {
-        Some(checkout) => {
-            let before = counted(parent, &std::path::absolute(checkout)?, &cli.case)?;
-            if before.is_none() {
-                println!(
-                    "{} has no program of the passes: nothing to compare with.\n",
-                    checkout.display()
-                );
-            }
-            before
-        }
-        None => None,
-    };
+    // The two know nothing of each other, and each is one long link.
+    let (now, before) = std::thread::scope(|scope| {
+        let other = cli.against.as_ref().map(|checkout| {
+            scope.spawn(move || counted(parent, &std::path::absolute(checkout)?, &cli.case))
+        });
+        let now = counted(parent, &root, &cli.case);
+        let before = other.map(|other| {
+            other
+                .join()
+                .unwrap_or_else(|_| Err("the count of the other checkout panicked".into()))
+        });
+        (now, before)
+    });
+    let now = now?.ok_or_else(|| format!("{} has no program of the passes", root.display()))?;
+    let before = before.transpose()?.flatten();
+    if let (Some(checkout), None) = (&cli.against, &before) {
+        println!(
+            "{} has no program of the passes: nothing to compare with.\n",
+            checkout.display()
+        );
+    }
     print!("{}", report::text(&now, before.as_deref(), cli.functions));
     Ok(())
 }
