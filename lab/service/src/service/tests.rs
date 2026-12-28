@@ -619,12 +619,21 @@ fn one_that_waits_is_told_who_has_the_board_and_when_that_changes() {
         granted.map(|_| (told, next))
     });
     service.wait_until(|status| !status.waiting.is_empty());
+    // The queue is looked at again, and nothing is another for the one that waits.
+    let mut beside = client(&service);
+    let air = LeaseRequest {
+        claims: vec![Claim::shared(oer_lab_records::claims::AIR)],
+        ..request("eve")
+    };
+    beside.acquire(air, &mut |_| {}).unwrap();
+    beside.release().into_result().unwrap();
     fake.recovery.close();
     let release = std::thread::spawn(move || holder.release().into_result());
     service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
     fake.recovery.open();
     release.join().unwrap().unwrap();
     let (told, _next) = next.join().unwrap().unwrap();
+    assert_eq!(told.len(), 2, "{told:?}");
     assert!(
         told[0].contains("ann uses ") && told[0].contains(" for `test`"),
         "{told:?}"
