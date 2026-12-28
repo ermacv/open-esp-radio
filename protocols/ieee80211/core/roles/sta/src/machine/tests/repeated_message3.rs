@@ -440,7 +440,11 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                         .any(|event| matches!(event, Seen::InstallPairwise(_)))
                 );
                 assert_eq!(world.groups(), [(1, material)]);
-                let State::Connected(connected) = &mut world.station.state else {
+                let State::Associated(Associated {
+                    link: Link::Connected(connected),
+                    ..
+                }) = &mut world.station.state
+                else {
                     panic!()
                 };
                 let rsn = connected.rsn.as_mut().unwrap();
