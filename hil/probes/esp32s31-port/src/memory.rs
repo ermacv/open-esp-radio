@@ -124,8 +124,6 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 impl Home for Lent {
     type Brand = PortBuffers;
     const SET: UncachedRef<HandleSet<PortBuffers>> = HOME.shared();
-    /// Nothing lends a unit here: a dropped loan is the port's at its next round.
-    fn came() {}
 }
 
 pub(crate) type Ring = RxRing<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;

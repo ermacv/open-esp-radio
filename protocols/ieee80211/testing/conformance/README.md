@@ -43,7 +43,8 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `the_receive_fact_stands_while_a_round_has_work` | The receive fact is a level: it stands while a unit lies before the rounds and a place is free, after a round that asked for another one too; a lent unit that comes home while nobody waits for it raises nothing, and the next round takes it |
 | `a_loan_that_frees_the_only_place_is_told` | With no staging place free, a lent unit that comes home raises the receive fact until a round took it |
 | `a_ring_that_stands_goes_on_as_a_loan_comes_home` | With every place lent and the ring full behind them, each loan that comes home has a round that is handed the next unit |
-| `a_loan_that_a_stop_waits_for_is_told` | Behind a stop each lent unit that comes home raises the receive fact, and the memory is home with the last |
+| `a_loan_that_nobody_waits_for_asks_nobody` | A lent unit that comes home while a place is free and nothing lies before the rounds asks nobody to run |
+| `a_loan_that_a_stop_waits_for_is_told` | Behind a stop each lent unit that comes home asks the task to run and raises the receive fact, and the memory is home with the last |
 | `the_transmit_fact_stands_until_the_settlement` | The transmit fact is a level: quiet while a chain is on the air, it stands from its end to its settlement |
 | `a_unit_is_in_one_place` | A unit taken in a round stays in its place, named by its handle; one not taken goes back at the close and its place takes another; a lent one comes home when the network drops it, and then every place is free |
 | `a_frame_of_several_buffers_is_handed_joined` | A frame over several of the ring's buffers is handed joined, whole and in its turn; with each of the few places for such units taken the next stays in the ring with all that is behind it, and comes as one is given back |

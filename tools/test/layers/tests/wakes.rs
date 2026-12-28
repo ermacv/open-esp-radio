@@ -106,6 +106,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("portable/memory/hand-over/src/waking.rs", 15),
         ("portable/memory/waker/src/lib.rs", 7),
         ("portable/memory/waker/src/model.rs", 3),
+        // Its waiter may interrupt who tells it: it registers only where nobody holds the cell.
+        ("portable/memory/waker/src/waiter.rs", 4),
     ]
     .into_iter()
     .map(|(path, count)| (String::from(path), count))

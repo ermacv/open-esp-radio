@@ -152,9 +152,6 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 impl Home for Lent {
     type Brand = Buffers;
     const SET: UncachedRef<HandleSet<Buffers>> = HOME.shared();
-    /// The port's next round takes it. The network tells of its room once it read all there was, the
-    /// controller that it read, and a level that waits for the last units looks by the clock.
-    fn came() {}
 }
 
 /// The ring, where its order lies.

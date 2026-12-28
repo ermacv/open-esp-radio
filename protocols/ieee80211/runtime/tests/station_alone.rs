@@ -55,8 +55,8 @@ use oer_protocols_ieee80211_runtime::station_alone::application::{
 };
 use oer_protocols_ieee80211_runtime::station_alone::level::{self, Around, Between, Up};
 use oer_protocols_ieee80211_testing_model::{
-    Loans, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
+    MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES, ModelBlock,
+    ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
 };
 use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
 use oer_protocols_ieee80211_testing_radios::network::{Air, BSSID, NETWORK_ON, Network, OWN};
@@ -258,7 +258,6 @@ async fn radio_level<T: Once>(
             async move |mint, _grant| {
                 let install: Install<'_, _> = mint.into_pools();
                 let mut port = Port::new(install.key, port_on(1));
-                port.set_loans(Loans::Silent);
                 let block = port.lend_block().expect("nobody has one yet");
                 assert!(blocks.try_send(block).is_ok(), "the last one was taken");
                 let mut behind = Keeps(&world.kept);
@@ -740,8 +739,8 @@ fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
     assert_eq!(shown.len(), 2);
 }
 
-/// The network behind the station may keep a unit after the link is gone, and lets go of it without a word. The
-/// release looks by itself, so the stop ends soon behind that, and no sooner.
+/// The network behind the station may keep a unit after the link is gone, and lets go of it without a word. That wakes
+/// the release, so the stop ends at once behind that, and no sooner.
 #[test]
 fn a_stop_waits_for_a_unit_that_is_let_go_without_a_word() {
     let (shown, _) = station_of::<Keeping>(By::Test, async |asks, clock, does| {
@@ -756,7 +755,7 @@ fn a_stop_waits_for_a_unit_that_is_let_go_without_a_word() {
         does(Does::LetsGo);
         let (ended, _) = stop.answered().await;
         assert_eq!(ended, Ok(()));
-        assert!(clock.now() <= lets_go.saturating_add(ms(5)));
+        assert_eq!(clock.now(), lets_go, "no clock moved it");
     });
     assert_eq!(shown.len(), 1);
 }

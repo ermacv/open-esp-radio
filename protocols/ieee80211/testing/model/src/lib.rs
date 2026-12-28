@@ -929,6 +929,8 @@ pub enum Fault {
     FactsOnce,
     /// The port wakes nobody.
     WakesNobody,
+    /// A loan that comes home wakes nobody, whoever waits for it.
+    LoansWakeNobody,
     /// What the port waits for by the clock never comes, and its instant stays named.
     DeadlineStays,
     /// The place that saw an anomaly goes on saying what it holds and does not give.
@@ -1139,15 +1141,6 @@ impl SignalMetadata for ModelMeta {
     }
 }
 
-/// What a lent unit does as it comes home. The port's receive fact is the same.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Loans {
-    /// It wakes who waits for the port.
-    Tell,
-    /// It wakes nobody, as over hardware whose way home has no waker.
-    Silent,
-}
-
 /// A unit lent to the network: its drop returns it to the model's ring.
 pub struct ModelLent {
     place: Index<PORT_PLACES>,
@@ -1262,7 +1255,8 @@ pub struct ModelPort<
     returns: Rc<Cell<PlaceSet>>,
     /// Whoever polled last.
     waits: Waits,
-    loans: Loans,
+    /// Who waits for a loan that comes home.
+    loans: Waits,
     /// What the next aggregate's BlockAck says.
     says: PeerSays,
     /// Every publication, in order.
@@ -1364,7 +1358,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             returns: Rc::new(Cell::new(PlaceSet::EMPTY)),
             out: Rc::new(Cell::new(PlaceSet::EMPTY)),
             waits: Waits::default(),
-            loans: Loans::Tell,
+            loans: Waits::default(),
             says: PeerSays::Received,
             published: Vec::new(),
             record: Vec::new(),
@@ -1391,6 +1385,13 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
             "a link or an interface is written of a radio that does not run: {:?}",
             self.phase,
         );
+    }
+
+    /// Whoever polls with `cx` waits for a loan, and the next that comes home wakes it.
+    fn waits_for_a_loan(&self, cx: &Context<'_>) {
+        if !self.has(Fault::LoansWakeNobody) {
+            self.loans.of(cx);
+        }
     }
 
     /// Whoever polls with `cx` is woken by what comes next.
@@ -2054,11 +2055,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
         self.clock = self.clock.max(now);
     }
 
-    /// Whether a unit lent from now on wakes who waits for the port, as it comes home.
-    pub const fn set_loans(&mut self, loans: Loans) {
-        self.loans = loans;
-    }
-
     /// The beacon's chains go on the hardware queue that `beacons` says, from now on.
     pub const fn set_beacons(&mut self, beacons: BeaconQueue) {
         self.beacons = beacons;
@@ -2425,6 +2421,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             out.any(|(_, of)| block || *of != LentFor::Block) && !self.has(Fault::LentForgotten);
         if lent || written {
             self.waits(cx);
+            self.waits_for_a_loan(cx);
             Poll::Pending
         } else {
             Poll::Ready(self.key.units_home())
@@ -2478,6 +2475,9 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> P
         // A loan that came home is waited for by a unit without a place, and by whoever waits for all
         // of a stopped radio's.
         let waited = self.free_places() == 0 || self.phase == Phase::Stopped;
+        if waited && self.returns.get().is_empty() {
+            self.waits_for_a_loan(cx);
+        }
         let signal = |stands| match stands {
             true => Signal::Raised,
             false => Signal::Quiet,
@@ -3348,10 +3348,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             octets: self.octets(held.buffer).to_vec(),
             _held: held,
             returns: Rc::clone(&self.returns),
-            waits: match self.loans {
-                Loans::Tell => self.waits.clone(),
-                Loans::Silent => Waits::default(),
-            },
+            waits: self.loans.clone(),
         }
     }
 

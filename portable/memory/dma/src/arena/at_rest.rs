@@ -8,13 +8,14 @@
 //! Any number of owners put, and any number take, on any level and any hart. It wakes nobody: who
 //! puts a handle that somebody waits for says so by its own means.
 
-use core::{marker::PhantomData, sync::atomic::Ordering};
+use core::{marker::PhantomData, sync::atomic::Ordering, task::Waker};
 
 #[cfg(not(feature = "loom"))]
 use core::sync::atomic::AtomicU32;
 #[cfg(feature = "loom")]
 use loom::sync::atomic::AtomicU32;
 
+use oer_portable_memory_waker::Waiter;
 use oer_portable_values_bounded::Index;
 
 use super::{Brand, Handle, MAX_BUFFERS};
@@ -35,6 +36,7 @@ const _: () = {
 /// handle and [`pick`](Self::pick) makes one of the bit that it cleared itself.
 pub struct HandleSet<B: Brand> {
     words: [AtomicU32; WORDS],
+    waiter: Waiter,
     brand: PhantomData<fn() -> B>,
 }
 
@@ -44,6 +46,7 @@ impl<B: Brand> HandleSet<B> {
     pub const fn new() -> Self {
         Self {
             words: [const { AtomicU32::new(0) }; WORDS],
+            waiter: Waiter::new(),
             brand: PhantomData,
         }
     }
@@ -53,6 +56,7 @@ impl<B: Brand> HandleSet<B> {
     pub fn new() -> Self {
         Self {
             words: core::array::from_fn(|_| AtomicU32::new(0)),
+            waiter: Waiter::new(),
             brand: PhantomData,
         }
     }
@@ -90,6 +94,18 @@ impl<B: Brand> HandleSet<B> {
             }
         }
         None
+    }
+
+    /// One task waits for a handle that comes to rest here from now on, and `waker` wakes it, once. It looks
+    /// again behind this: a handle that came before is not told.
+    pub fn wait(&self, waker: &Waker) {
+        self.waiter.wait(waker);
+    }
+
+    /// A handle came to rest, by a [`put`](Self::put) before this: who waits is woken. Where nobody does, this
+    /// reads one word.
+    pub(super) fn tell(&self) {
+        self.waiter.tell();
     }
 
     /// How many rest here now: a figure for a record, stale as it is read.
