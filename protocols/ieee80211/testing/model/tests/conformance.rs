@@ -564,7 +564,7 @@ fn a_loan_that_nobody_waits_for_asks_nobody() {
 }
 
 #[test]
-#[should_panic(expected = "who waits is asked to run")]
+#[should_panic(expected = "who asked for the memory is asked to run")]
 fn a_loan_that_a_stop_waits_for_fails_when_loans_wake_nobody() {
     installed(|mut model, rights| {
         model.port.fault(Fault::LoansWakeNobody);
