@@ -678,7 +678,10 @@ pub fn compare(
             &ours_log,
             memories,
             || registration::settle_the_sensor(&counter),
-            |hardware| match to_end(registration::ours(&counter, hardware, &mut state), POLLS) {
+            |_power_on, hardware| match to_end(
+                registration::ours(&counter, hardware, &mut state),
+                POLLS,
+            ) {
                 Some(Ok(tuned)) => {
                     registered = ours_log.entries().len();
                     match family.before(&counter, hardware, &mut state) {
