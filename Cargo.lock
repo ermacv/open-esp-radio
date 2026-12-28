@@ -3093,6 +3093,7 @@ dependencies = [
 name = "oer-portable-machine-mmio"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-portable-machine-riscv",
  "oer-portable-values-bounded",
  "oer-tools-test-ui-cases",
