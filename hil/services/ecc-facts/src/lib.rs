@@ -47,6 +47,8 @@ oer_protocols_host_link_wire::messages! {
     topic Hashed = "ecc-facts/hashed";
     endpoint Compress = "ecc-facts/compress" => Compressed;
     topic Compressed = "ecc-facts/compressed";
+    endpoint Step = "ecc-facts/step" => Stepped;
+    topic Stepped = "ecc-facts/stepped";
 }
 
 /// The words around the accelerator as they lay before the image's first
@@ -392,6 +394,33 @@ pub struct Compressed {
     pub state: [u32; 8],
 }
 
+/// The rounds of a password's key by the SHA accelerator: each hashes the words of the round before
+/// behind `inner`, and what comes behind `outer`. Of a block the first five words alone are
+/// written; its `tail` is written once, before the first round. Of a state five words are, and
+/// its others hold ones before the first round.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Step {
+    pub source: Source,
+    pub rounds: u16,
+    pub inner: [u32; 5],
+    pub outer: [u32; 5],
+    pub first: [u32; 5],
+    pub tail: [u32; 11],
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stepped {
+    Ended {
+        /// Of one round.
+        cycles: Least,
+        /// The words of the last round.
+        last: [u32; 5],
+        /// Whether the block lay as it was written behind the last calculation.
+        message_stays: bool,
+    },
+    Late,
+}
+
 oer_protocols_host_link_device::service! {
     /// The ECC facts' requests: each is a command the image's owner of the
     /// accelerators runs.
@@ -405,6 +434,7 @@ oer_protocols_host_link_device::service! {
         Encrypt(Encrypt) => command encrypt,
         Hash(Hash) => command hash,
         Compress(Compress) => command compress,
+        Step(Step) => command step,
     }
 }
 

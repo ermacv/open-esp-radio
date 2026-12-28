@@ -29,7 +29,7 @@ use oer_build_chip_facts::sections::{
 use oer_build_chip_facts::stacks::{Stack, Symbol as StackSymbol, size_variable, symbol};
 use oer_build_chip_facts::{
     Attributes, Facts, HeaderWord, Region as Bounds, RegionAccess, RegionKind, RegionName, Result,
-    RuntimeRegion, Vectors, Widths,
+    RuntimeRegion, StandardSection, Vectors, Widths,
 };
 use oer_build_link_script::{
     Access, Assert, Contents, Directive, Entry, Expr, Item, Kind, Place, Range, Region,
@@ -71,19 +71,35 @@ pub(crate) fn refused(error: oer_build_link_script::Error) -> oer_build_chip_fac
 /// link rows, and the files they are read from: of an image that names no
 /// region for a task stack.
 pub fn tracked(id: &str) -> Result<(Scripts, Vec<String>)> {
-    tracked_with(id, |_| Ok(None))
+    tracked_with(id, |_| Ok(None), |_| Ok(None))
 }
 
-/// The same for an image whose word of the region of a hart's task stack is `region`'s.
+/// The same for an image whose word of the region of a hart's task stack is `stack`'s, and of a
+/// standard section's `section`'s.
 pub fn tracked_with(
     id: &str,
-    region: impl Fn(u32) -> Result<Option<RuntimeRegion>>,
+    stack: impl Fn(u32) -> Result<Option<RuntimeRegion>>,
+    section: impl Fn(StandardSection) -> Result<Option<RuntimeRegion>>,
 ) -> Result<(Scripts, Vec<String>)> {
     let (facts, files) = oer_build_chip_facts::tracked::facts(id)?;
-    let rows = oer_build_chip_facts::sections::family()?;
+    let chip = facts
+        .memory
+        .as_ref()
+        .ok_or("a chip's scripts need `[memory]`")?
+        .sections;
+    let mut image = Vec::new();
+    for standard in StandardSection::ALL {
+        image.push((standard, section(standard)?));
+    }
+    let rows = oer_build_chip_facts::sections::family()?.placed(&chip.with(|wanted| {
+        image
+            .iter()
+            .find(|(section, _)| *section == wanted)
+            .and_then(|(_, region)| *region)
+    }));
     let mut vectors = Vectors::of(&facts)?;
     for hart in 0..vectors.harts {
-        if let Some(region) = region(hart)? {
+        if let Some(region) = stack(hart)? {
             vectors.stack_regions.insert(hart, region);
         }
     }
@@ -332,6 +348,9 @@ pub(crate) fn region_name(rows: &Layout, image: SectionImage, region: LinkRegion
         (SectionImage::Bootstrap, LinkRegion::Psram) => &names.psram,
         (SectionImage::Bootstrap, LinkRegion::FlashXip) => &names.flash_xip,
         (SectionImage::Bootstrap, LinkRegion::RomStood) => &names.rom_stood,
+        (_, LinkRegion::Standard(section)) => {
+            return Err(format!("the rows place no `{}`", section.name()).into());
+        }
         (SectionImage::Runtime, LinkRegion::FlashXip | LinkRegion::RomStood) => {
             return Err(format!("the {image:?} image has no `{region:?}` region").into());
         }
@@ -379,7 +398,19 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
         .ok_or("the stage-two header needs `[staged]`")?;
     let stage_two = &staged.stage_two;
     let [image_start, payload_end] = chip.bounds(SectionImage::Runtime, "image")?;
-    let [bss_start, bss_end] = chip.bounds(SectionImage::Runtime, "bss")?;
+    // The bootstrap clears the BSS that lies with the payload: one elsewhere is the
+    // runtime's entry's alone, and may lie where the bootstrap runs.
+    let row = chip
+        .rows
+        .link
+        .outputs_of(SectionImage::Runtime)
+        .find(|row| row.name == ".bss")
+        .ok_or("the runtime has a `.bss`")?;
+    let [bss_start, bss_end] = if Some(row.region) == chip.rows.link.runtime.load {
+        chip.bounds(SectionImage::Runtime, "bss")?
+    } else {
+        &[payload_end.clone(), payload_end.clone()]
+    };
     let [text_start, text_end] = chip.bounds(SectionImage::Runtime, "text")?;
     let symbols = &chip.rows.link.symbols;
     let header = |fact: &str| family(format!("`[staged.stage-two]`: {fact}"));
@@ -1315,10 +1346,13 @@ mod tests {
         let (facts, _) = tracked::facts("esp32s31").unwrap();
         let (layout, _) = StagedLayout::tracked("esp32s31").unwrap();
         let vectors = Vectors::of(&facts).unwrap();
+        let rows = oer_build_chip_facts::sections::family()
+            .unwrap()
+            .placed(&facts.memory.as_ref().unwrap().sections);
         Inputs {
             facts,
             layout,
-            rows: oer_build_chip_facts::sections::family().unwrap(),
+            rows,
             vectors,
         }
     }
@@ -1549,6 +1583,30 @@ mod tests {
             row(&mut inputs.rows, SectionImage::Runtime, name).region = LinkRegion::Sram;
             scripts_of(&inputs).unwrap();
         }
+    }
+
+    /// The bootstrap clears what the header names as the BSS: where it lies elsewhere than the
+    /// payload, over the bootstrap itself among other places, the header names none.
+    #[test]
+    fn the_header_names_no_bss_that_does_not_lie_with_the_payload() {
+        let words = |region| {
+            let mut inputs = inputs();
+            row(&mut inputs.rows, SectionImage::Runtime, ".bss").region = region;
+            let runtime = scripts_of(&inputs).unwrap().runtime;
+            let named = |symbol: &str| {
+                runtime
+                    .lines()
+                    .filter(|line| line.trim() == format!("LONG({symbol});"))
+                    .count()
+            };
+            [
+                named("__runtime_payload_end"),
+                named("__runtime_bss_start"),
+                named("__runtime_bss_end"),
+            ]
+        };
+        assert_eq!(words(LinkRegion::Psram), [1, 1, 1]);
+        assert_eq!(words(LinkRegion::Sram), [3, 0, 0]);
     }
 
     #[test]

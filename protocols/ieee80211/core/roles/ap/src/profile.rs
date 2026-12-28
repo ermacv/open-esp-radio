@@ -7,7 +7,7 @@ use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 
-use crate::security_policy::ApSecurityPolicy;
+use crate::security_policy::{ApSecurityPolicy, RsnOverriding};
 
 /// How the network protects its links. Secrets erase themselves on drop.
 ///
@@ -26,6 +26,8 @@ pub enum ApSecurity {
         credential: SaeCredential,
         /// What a client that came by SAE is told of the whole network.
         transition: PersonalTransition,
+        /// How the network shows both.
+        overriding: RsnOverriding,
     },
     /// The password and its token for the network's name, derived with it.
     Wpa3 {
@@ -41,7 +43,7 @@ impl ApSecurity {
         match self {
             Self::Open => ApSecurityPolicy::Open,
             Self::Wpa2 { .. } => ApSecurityPolicy::Wpa2,
-            Self::Wpa2AndWpa3 { .. } => ApSecurityPolicy::Wpa2AndWpa3,
+            Self::Wpa2AndWpa3 { overriding, .. } => ApSecurityPolicy::Wpa2AndWpa3(*overriding),
             Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }

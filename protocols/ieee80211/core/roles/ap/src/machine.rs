@@ -58,7 +58,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame,
-    authenticator::{Message3, Message3Material},
+    authenticator::{Message3, Message3Material, ReadsOverriding},
     frames::{RSN_PLAIN_KEY_DATA_CAPACITY, RsnGtk, RsnIgtk, RsnPlainKeyData},
     pmksa::PmksaCache,
     sae::responder::{
@@ -101,7 +101,7 @@ use oer_protocols_ieee80211_wire::security::transition::{
     PersonalTransition, TRANSITION_DISABLE_KDE_LEN,
 };
 use oer_protocols_ieee80211_wire::security::{
-    BssSecurityElements, LinkProtection, LinkSecurity, RSNE_CAPACITY, RSNXE_CAPACITY, SaePwe,
+    BssSecurityElements, LinkProtection, LinkSecurity, SaePwe,
 };
 use oer_protocols_ieee80211_wire::sequence::{SequenceControl, SequenceNumber};
 use oer_protocols_ieee80211_wire::ssid::Ssid;
@@ -116,7 +116,7 @@ use crate::client::{
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ClientAgreements};
 use crate::profile::{ApClientLimit, ApProfile, ApSecurity, ApServes};
-use crate::security_policy::ApSecurityPolicy;
+use crate::security_policy::{ApSecurityPolicy, LONGEST_ELEMENTS};
 
 mod admission;
 mod courier;
@@ -143,14 +143,10 @@ pub const AP_FRAME_CAPACITY: usize = {
     /// The octets the key wrap adds (RFC 3394).
     const WRAP_LEN: usize = 8;
     /// What the key data is padded to (IEEE Std 802.11-2024, 12.7.2).
-    const PADDING: usize = 8;
-    if RSNE_CAPACITY
-        + RSNXE_CAPACITY
-        + GTK_KDE_LEN
-        + IGTK_KDE_LEN
-        + TRANSITION_DISABLE_KDE_LEN
-        + PADDING
-        > RSN_PLAIN_KEY_DATA_CAPACITY
+    const BLOCK: usize = 8;
+    let key_data = LONGEST_ELEMENTS + GTK_KDE_LEN + IGTK_KDE_LEN + TRANSITION_DISABLE_KDE_LEN;
+    // A place of whole blocks has room for the padding of what fits it.
+    if !RSN_PLAIN_KEY_DATA_CAPACITY.is_multiple_of(BLOCK) || key_data > RSN_PLAIN_KEY_DATA_CAPACITY
     {
         panic!("the longest key data fits its place");
     }
@@ -866,8 +862,10 @@ impl<
                     pmk,
                     credential,
                     transition,
+                    overriding,
                 } => Security::Wpa2AndWpa3 {
                     transition: *transition,
+                    overriding: *overriding,
                     pmk: pmk.duplicate(),
                     credential: credential.duplicate(),
                     run: Run::Idle,
@@ -2184,8 +2182,14 @@ fn write_message3<'p, E: Aes128Engine>(
     aes: &mut E,
 ) -> Option<&'p mut [u8]> {
     let key_data = RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::build(
-        elements.rsne(),
-        elements.rsnxe(),
+        [
+            elements.rsne(),
+            elements.rsnxe(),
+            match message.reads_overriding() {
+                ReadsOverriding::Yes => elements.overriding(),
+                ReadsOverriding::No => &[],
+            },
+        ],
         told.gtk,
         told.igtk,
         told.transition,

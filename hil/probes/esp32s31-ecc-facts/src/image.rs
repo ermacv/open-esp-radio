@@ -205,6 +205,10 @@ impl service::Commander for Owner<'_> {
         self.0.hash(&request)
     }
 
+    async fn step(&mut self, request: service::Step) -> service::Stepped {
+        self.0.step(&request)
+    }
+
     async fn compress(&mut self, request: service::Compress) -> service::Compressed {
         crate::hashes::compress(&request, || self.0.sample())
     }

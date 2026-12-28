@@ -17,6 +17,101 @@ const RSN_SELECTION: u8 = 0x2c;
 /// What a station that reads these elements ends its SNonce with (15.3).
 pub const SNONCE_COOKIE: [u8; 6] = [0x50, 0x6f, 0x9a, 0, 0, 0x29];
 
+/// Whether `nonce`, a station's, says that it reads these elements: an access point says all of its own in
+/// Message 3 to such a one, and to no other (15.3).
+pub fn is_reader(nonce: &crate::eapol::Nonce) -> bool {
+    nonce.octets().ends_with(&SNONCE_COOKIE)
+}
+
+/// The octets of an RSNE Override element of one pairwise cipher, one AKM and a group management cipher.
+pub const RSNE_OVERRIDE_LEN: usize = super::rsn::RSN_GROUP_MANAGEMENT_ELEMENT_LEN + 4;
+/// The octets of an RSNXE Override element of one octet of capabilities.
+pub const RSNXE_OVERRIDE_LEN: usize = 7;
+
+/// The RSNE Override element that says what the RSN element `rsne` does and, behind it, the RSNXE Override
+/// element of the first octet of `capabilities`.
+pub const fn overriding_elements(
+    rsne: [u8; super::rsn::RSN_GROUP_MANAGEMENT_ELEMENT_LEN],
+    capabilities: super::rsn::RsnExtendedCapabilities,
+) -> [u8; super::OVERRIDING_CAPACITY] {
+    const VENDOR: u8 = ElementId::VENDOR_SPECIFIC.value();
+    const RSNE_BODY: u8 = crate::encoding::octet::<{ RSNE_OVERRIDE_LEN - 2 }>();
+    const RSNXE_BODY: u8 = crate::encoding::octet::<{ RSNXE_OVERRIDE_LEN - 2 }>();
+    let [o0, o1, o2] = OUI;
+    let [
+        _,
+        _,
+        a0,
+        a1,
+        a2,
+        a3,
+        a4,
+        a5,
+        a6,
+        a7,
+        a8,
+        a9,
+        b0,
+        b1,
+        b2,
+        b3,
+        b4,
+        b5,
+        b6,
+        b7,
+        b8,
+        b9,
+        c0,
+        c1,
+        c2,
+        c3,
+        c4,
+        c5,
+    ] = rsne;
+    let [first, _] = capabilities.to_bytes();
+    [
+        VENDOR,
+        RSNE_BODY,
+        o0,
+        o1,
+        o2,
+        RSNE_OVERRIDE,
+        a0,
+        a1,
+        a2,
+        a3,
+        a4,
+        a5,
+        a6,
+        a7,
+        a8,
+        a9,
+        b0,
+        b1,
+        b2,
+        b3,
+        b4,
+        b5,
+        b6,
+        b7,
+        b8,
+        b9,
+        c0,
+        c1,
+        c2,
+        c3,
+        c4,
+        c5,
+        VENDOR,
+        RSNXE_BODY,
+        o0,
+        o1,
+        o2,
+        RSNXE_OVERRIDE,
+        first,
+    ]
+}
+
 /// The octets of an RSN Selection element.
 pub const RSN_SELECTION_LEN: usize = 7;
 
@@ -29,6 +124,20 @@ pub enum RsnVariant {
 }
 
 impl RsnVariant {
+    /// Whether the complete element `bytes` is an RSN Selection element, whatever it names.
+    pub const fn is_selection(bytes: &[u8]) -> bool {
+        matches!(bytes, [id, _, 0x50, 0x6f, 0x9a, RSN_SELECTION, ..]
+            if *id == ElementId::VENDOR_SPECIFIC.value())
+    }
+
+    /// The variant that the RSN Selection element `bytes` names; `None` of any other element, of a
+    /// variant that nobody defined and of another length.
+    pub fn selected(bytes: &[u8]) -> Option<Self> {
+        [Self::Rsne, Self::RsneOverride, Self::RsneOverride2]
+            .into_iter()
+            .find(|variant| variant.selection() == bytes)
+    }
+
     /// The RSN Selection element that names it.
     pub const fn selection(self) -> [u8; RSN_SELECTION_LEN] {
         const BODY_LEN: u8 = crate::encoding::octet::<{ RSN_SELECTION_LEN - 2 }>();
@@ -150,6 +259,14 @@ mod tests {
                 variant.selection(),
                 [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2c, octet]
             );
+            assert!(RsnVariant::is_selection(&variant.selection()));
+            assert_eq!(RsnVariant::selected(&variant.selection()), Some(variant));
         }
+        let unknown = [0xdd, 5, 0x50, 0x6f, 0x9a, 0x2c, 3];
+        assert!(RsnVariant::is_selection(&unknown));
+        assert_eq!(RsnVariant::selected(&unknown), None);
+        assert!(!RsnVariant::is_selection(&[
+            0xdd, 5, 0x50, 0x6f, 0x9a, 0x2b, 1
+        ]));
     }
 }

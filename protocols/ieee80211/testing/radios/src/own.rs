@@ -44,6 +44,7 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, ApDrop, ClientPermits,
 };
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
+use oer_protocols_ieee80211_core_roles_ap::security_policy::RsnOverriding;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -439,6 +440,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                         pmk: Pmk::from_bytes(PMK),
                                                     },
                                                     is @ (Network::Wpa2AndWpa3
+                                                    | Network::Overridden
                                                     | Network::TransitionOver) => {
                                                         ApSecurity::Wpa2AndWpa3 {
                                                             pmk: Pmk::from_bytes(PMK),
@@ -449,6 +451,12 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                                 PersonalTransition::Over
                                                             } else {
                                                                 PersonalTransition::Unsaid
+                                                            },
+                                                            overriding: if is == Network::Overridden
+                                                            {
+                                                                RsnOverriding::With
+                                                            } else {
+                                                                RsnOverriding::Without
                                                             },
                                                         }
                                                     }

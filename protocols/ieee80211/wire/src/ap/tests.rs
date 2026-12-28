@@ -554,6 +554,7 @@ fn association_retains_the_common_advertised_legacy_rates() {
                 ]),
                 rsn_ie: crate::scan::ElementOccurrence::Once(&association[39..42]),
                 rsnxe: crate::scan::ElementOccurrence::Absent,
+                rsn_selection: crate::scan::ElementOccurrence::Absent,
                 legacy_wpa: crate::scan::ElementPresence::Absent,
                 information_elements: crate::scan::ElementList::Complete,
             },

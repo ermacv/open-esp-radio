@@ -23,8 +23,8 @@ use super::client_of;
 use crate::client::{Answer, Authenticated, Client, Peer, Place, Proof, Ready, Start};
 use crate::profile::ApClientLimit;
 use crate::security_policy::{
-    NotOffered, PersonalRequest, PskRequest, SaeRequest, admit_open, admit_personal, admit_psk,
-    admit_sae,
+    NotOffered, PersonalRequest, PskRequest, RsnOverriding, SaeRequest, admit_open, admit_personal,
+    admit_psk, admit_sae,
 };
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::security::rsn::Akm;
@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_wire::security::rsn::Akm;
 pub(super) enum Admission<'m, 'r, const EXCHANGES: usize> {
     Open,
     Wpa2(&'m Pmk),
-    Wpa2AndWpa3(&'m Pmk, SaeAdmission<'m, 'r, EXCHANGES>),
+    Wpa2AndWpa3((&'m Pmk, RsnOverriding), SaeAdmission<'m, 'r, EXCHANGES>),
     Wpa3(SaeAdmission<'m, 'r, EXCHANGES>),
 }
 
@@ -57,7 +57,9 @@ impl<'m, 'r, const EXCHANGES: usize> Admission<'m, 'r, EXCHANGES> {
     /// of it: as many others as the cache holds proved themselves since.
     pub(super) fn pmk(&self, akm: Akm, address: IndividualAddress) -> Option<&Pmk> {
         match (self, akm) {
-            (Self::Wpa2(pmk) | Self::Wpa2AndWpa3(pmk, _), Akm::Psk | Akm::PskSha256) => Some(pmk),
+            (Self::Wpa2(pmk) | Self::Wpa2AndWpa3((pmk, _), _), Akm::Psk | Akm::PskSha256) => {
+                Some(pmk)
+            }
             (Self::Wpa2AndWpa3(_, sae) | Self::Wpa3(sae), Akm::Sae) => {
                 sae.pmksa.of(address).map(Pmksa::pmk)
             }
@@ -211,8 +213,8 @@ pub(super) fn admit<'a, const EXCHANGES: usize>(
         Admission::Wpa2(pmk) => admit_psk(security)
             .map(|request| by_psk(pmk, request))
             .map_err(not_offered),
-        Admission::Wpa2AndWpa3(pmk, sae) => {
-            match admit_personal(security).map_err(not_offered)? {
+        Admission::Wpa2AndWpa3((pmk, overriding), sae) => {
+            match admit_personal(security, *overriding).map_err(not_offered)? {
                 // A client that proved itself by SAE and asks for the pre-shared key is refused with
                 // status 43. It is a rule of ours: no clause of IEEE Std 802.11-2024 names the
                 // case: who proved the better one has no reason to ask for less, and the request is

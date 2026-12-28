@@ -49,7 +49,8 @@ mod tests;
 /// them the least significant (`ESP_IDF_4D80C1B2_S31_SHA_REG_H`).
 pub type BlockWords = [u32; 16];
 /// The state of a hash of blocks of 512 bits, in the same order: its octets are
-/// the digest's behind the last block. SHA-1 has the first five words.
+/// the digest's behind the last block. SHA-1 has the first five words and reads no other
+/// (`HW726_S31_SHA_ROUNDS_20261228`).
 pub type StateWords = [u32; 8];
 
 const _: () = if registers::m::COUNT < 16 || registers::h::COUNT < 8 {
@@ -98,17 +99,28 @@ impl<P: Placement> Accelerator<P> {
         });
     }
 
-    /// Write the block to hash. It may be written while the one before it is hashed
-    /// (`TRM_S31_V02_SHA`).
-    pub fn write_block(&mut self, words: &BlockWords) {
+    /// Write the first `N` words of the block to hash; the others stay as they lie, behind a
+    /// calculation too (`HW726_S31_SHA_ROUNDS_20261228`). It may be
+    /// written while the one before it is hashed (`TRM_S31_V02_SHA`).
+    pub fn write_block<const N: usize>(&mut self, words: &[u32; N]) {
+        const {
+            if N > 16 {
+                panic!("a block has sixteen words");
+            }
+        }
         for (index, value) in Index::every().zip(words) {
             self.words
                 .store_m(index, registers::m::Whole { data: *value });
         }
     }
 
-    /// Write the state that [`Self::resume`] goes on from.
-    pub fn write_state(&mut self, words: &StateWords) {
+    /// Write the first `N` words of the state that [`Self::resume`] goes on from.
+    pub fn write_state<const N: usize>(&mut self, words: &[u32; N]) {
+        const {
+            if N > 8 {
+                panic!("a state has eight words");
+            }
+        }
         for (index, value) in Index::every().zip(words) {
             self.words
                 .store_h(index, registers::h::Whole { data: *value });
@@ -131,9 +143,15 @@ impl<P: Placement> Accelerator<P> {
         self.words.read_busy().state()
     }
 
-    /// The state behind the block, once [`Self::state`] is [`State::Idle`].
-    pub fn read_state(&self) -> StateWords {
-        let mut state = StateWords::default();
+    /// The first `N` words of the state behind the block, once [`Self::state`] is
+    /// [`State::Idle`].
+    pub fn read_state<const N: usize>(&self) -> [u32; N] {
+        const {
+            if N > 8 {
+                panic!("a state has eight words");
+            }
+        }
+        let mut state = [0; N];
         for (value, index) in state.iter_mut().zip(Index::every()) {
             *value = self.words.read_h(index).data();
         }

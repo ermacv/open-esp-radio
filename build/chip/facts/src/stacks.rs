@@ -106,12 +106,29 @@ pub fn region_environment(hart: impl Display) -> String {
     format!("{ENVIRONMENT}{HART}{hart}{REGION}")
 }
 
-/// Whether `key` is the environment variable of some hart's stack: its size
-/// ([`size_environment`]) or its region ([`region_environment`]).
-pub fn is_stack_environment(key: &str) -> bool {
+/// The environment variable by which an image names the region of its
+/// `section` to the link, by [`crate::RuntimeRegion::name`]; unset, it lies
+/// where the chip says (`[memory] sections`).
+pub fn section_environment(section: crate::StandardSection) -> String {
+    format!(
+        "{ENVIRONMENT}SECTION_{}{REGION}",
+        section.name().to_uppercase()
+    )
+}
+
+/// Whether `key` is an environment variable of an image's layout: of some hart's
+/// stack its size ([`size_environment`]) or its region ([`region_environment`]), or the
+/// region of a section ([`section_environment`]).
+pub fn is_layout_environment(key: &str) -> bool {
     let Some(variable) = key.strip_prefix(ENVIRONMENT) else {
         return false;
     };
+    if crate::StandardSection::ALL
+        .into_iter()
+        .any(|section| section_environment(section) == key)
+    {
+        return true;
+    }
     let hart = |hart: &str| !hart.is_empty() && hart.bytes().all(|c| c.is_ascii_digit());
     if variable
         .strip_prefix(HART)
@@ -192,14 +209,16 @@ mod tests {
 
     #[test]
     fn only_a_stack_s_size_is_a_size_environment() {
-        assert!(is_stack_environment("OPEN_RADIO_STACK_HART1_BYTES"));
-        assert!(is_stack_environment("OPEN_RADIO_ISR_STACK_HART12_BYTES"));
-        assert!(is_stack_environment(&region_environment(1)));
-        assert!(!is_stack_environment("OPEN_RADIO_STACK_HART_REGION"));
-        assert!(!is_stack_environment("OPEN_RADIO_STACK_GUARDS"));
-        assert!(!is_stack_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
-        assert!(!is_stack_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
-        assert!(!is_stack_environment("OPEN_RADIO_LAYOUT_SEED"));
+        assert!(is_layout_environment("OPEN_RADIO_STACK_HART1_BYTES"));
+        assert!(is_layout_environment("OPEN_RADIO_ISR_STACK_HART12_BYTES"));
+        assert!(is_layout_environment(&region_environment(1)));
+        assert!(!is_layout_environment("OPEN_RADIO_STACK_HART_REGION"));
+        assert!(is_layout_environment("OPEN_RADIO_SECTION_BSS_REGION"));
+        assert!(!is_layout_environment("OPEN_RADIO_SECTION_REGION"));
+        assert!(!is_layout_environment("OPEN_RADIO_STACK_GUARDS"));
+        assert!(!is_layout_environment("OPEN_RADIO_ISR_STACK_HART_BYTES"));
+        assert!(!is_layout_environment("OPEN_RADIO_STACK_HARTX_BYTES"));
+        assert!(!is_layout_environment("OPEN_RADIO_LAYOUT_SEED"));
     }
 
     #[test]

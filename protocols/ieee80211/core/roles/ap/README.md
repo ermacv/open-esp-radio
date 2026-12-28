@@ -139,6 +139,18 @@ that names several is refused. What is said above of SAE holds for one that join
 | came by Open System | by a PMKSA of the cache that it names, else refused with status 53 | joins |
 | is authorized | is asked first whether it holds its association, where that protects its management frames | the same |
 
+**How it shows both is the profile's** (`RsnOverriding`). `With` is the compatibility mode (2.4 and 15 there), for stations
+that stumble over an RSN element with more than they know:
+
+- The RSN element says PSK alone, without MFPC, and SAE stands in an RSNE Override element behind all others, with an
+  RSNXE Override that says hash to element. There is no RSNXE, in the association response neither.
+- A request is measured by the element that it names (RSN Selection), and Message 2 has to name the same. One that names
+  none asks for a pre-shared key, or for SAE, of which it knows from elsewhere. It has not heard of hash to element,
+  so its hunting and pecking is taken.
+- A client by the pre-shared key has no protected management frames there, whatever it is able to: the element that it
+  took says none.
+- Message 3 has the overriding elements for a client whose SNonce says that it reads them, and for no other.
+
 The profile of a network that has SAE says too whether the transition to it is over (`PersonalTransition`, section 9
 there): `Over` goes in Message 3 to who came by SAE, whose stations then join no access point of this name by a
 pre-shared key. Whether each of them has WPA3 the application knows alone, so nothing here says it by itself.
@@ -147,13 +159,14 @@ pre-shared key. Whether each of them has WPA3 the application knows alone, so no
 
 ## Protected management frames
 
-Whether an association protects them is the client's fact, held from its start: the access point is able to in every
-network that protects its links, so the client's own element decides (IEEE Std 802.11-2024, 12.6.3).
+Whether an association protects them is the client's fact, held from its start: the access point is able to where
+the element that the client took says so, and then the client's own element decides (IEEE Std 802.11-2024, 12.6.3).
 
 | Network | It says | A client that is able to | One that is not |
 | --- | --- | --- | --- |
 | WPA2 | MFPC, BIP-CMAC-128 | protects them | joins without |
 | WPA2 and WPA3 | MFPC, BIP-CMAC-128 | protects them | joins without by the pre-shared key; by SAE is refused |
+| WPA2 and WPA3, overriding | none in the RSN element; MFPC and MFPR, BIP-CMAC-128 beside it | protects them by SAE; joins without by the pre-shared key | the same; by SAE is refused |
 | WPA3 | MFPC and MFPR, BIP-CMAC-128 | protects them | is refused |
 
 - Such a client's Deauthentication, Disassociation and SA Query are protected under its

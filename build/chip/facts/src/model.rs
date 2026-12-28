@@ -472,10 +472,36 @@ impl RuntimeRegion {
     }
 }
 
-/// The region each of the runtime's standard sections lies in: a fact of the
-/// chip, as its stacks' region is. No section is bound to a memory by its
-/// name; the runtime's linker script places each where this says, which a
-/// test of this crate holds.
+/// One of the runtime's four sections whose region is a choice.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StandardSection {
+    Text,
+    Rodata,
+    Data,
+    Bss,
+}
+
+impl StandardSection {
+    pub const ALL: [Self; 4] = [Self::Text, Self::Rodata, Self::Data, Self::Bss];
+
+    /// Its name in the facts and in an image's manifest; its output section
+    /// has a dot before it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Text => "text",
+            Self::Rodata => "rodata",
+            Self::Data => "data",
+            Self::Bss => "bss",
+        }
+    }
+}
+
+/// The region each of the runtime's standard sections lies in as the program
+/// runs: a fact of the chip, as its stacks' region is, for an image that says
+/// no other. No section is bound to a memory by its name: the rows of the
+/// runtime's link and the placement's rules name the section and take its
+/// region from here.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StandardSections {
@@ -486,14 +512,26 @@ pub struct StandardSections {
 }
 
 impl StandardSections {
-    /// Each standard output section with its region.
-    pub const fn each(&self) -> [(&'static str, RuntimeRegion); 4] {
-        [
-            (".text", self.text),
-            (".rodata", self.rodata),
-            (".data", self.data),
-            (".bss", self.bss),
-        ]
+    /// The region of `section`.
+    pub const fn of(&self, section: StandardSection) -> RuntimeRegion {
+        match section {
+            StandardSection::Text => self.text,
+            StandardSection::Rodata => self.rodata,
+            StandardSection::Data => self.data,
+            StandardSection::Bss => self.bss,
+        }
+    }
+
+    /// These with the image's word in place of the chip's where `image` has one.
+    #[must_use]
+    pub fn with(self, image: impl Fn(StandardSection) -> Option<RuntimeRegion>) -> Self {
+        let of = |section| image(section).unwrap_or_else(|| self.of(section));
+        Self {
+            text: of(StandardSection::Text),
+            rodata: of(StandardSection::Rodata),
+            data: of(StandardSection::Data),
+            bss: of(StandardSection::Bss),
+        }
     }
 }
 
@@ -1175,6 +1213,10 @@ pub struct RangeRule {
     pub region: RegionName,
     /// The hart a per-hart rule stands for; `None` for an image-wide one.
     pub hart: Option<u32>,
+    /// The section the range is of, whose region is the image's word or the
+    /// chip's (`[memory] sections`); `None` for a range whose region is the
+    /// rule's own.
+    pub standard: Option<StandardSection>,
     /// The range's exact size, where the chip's stack policy or the image
     /// gives one: no facts file states it. A range sized at link time has
     /// none, and its region limits it.

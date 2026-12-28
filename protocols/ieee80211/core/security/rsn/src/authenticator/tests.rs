@@ -85,7 +85,13 @@ fn group_packet_number(value: u64) -> CcmpPacketNumber {
 
 fn key_data() -> RsnPlainKeyData {
     let gtk = RsnGtk::new(GroupKeyId::new(1).unwrap(), &[0x55; 16]);
-    RsnPlainKeyData::build(&AP_RSN, &[], &gtk, None, PersonalTransition::Unsaid).unwrap()
+    RsnPlainKeyData::build(
+        [&AP_RSN[..], &[], &[]],
+        &gtk,
+        None,
+        PersonalTransition::Unsaid,
+    )
+    .unwrap()
 }
 
 fn material(key_data: &RsnPlainKeyData, packet_number: u64) -> Message3Material<'_, 128> {

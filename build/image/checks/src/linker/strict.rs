@@ -40,6 +40,9 @@ pub struct Spec {
     /// resolve the stack policy (`StackPolicy::for_image`).
     #[serde(default)]
     pub harts: Vec<oer_build_chip_profile::image_harts::ImageHart>,
+    /// Where the image says that its sections lie.
+    #[serde(default)]
+    pub sections: oer_build_chip_profile::image_sections::ImageSections,
     /// The highest hot level the image takes (`hot`); absent, none.
     #[serde(default)]
     pub hot: Option<super::hot::Level>,
@@ -78,7 +81,8 @@ impl Spec {
             &self.stack_policy,
             inputs,
         )?
-        .for_image(&self.harts)?;
+        .for_image(&self.harts)?
+        .with_image_sections(self.sections);
         let profile = policy.runtime_profile(&profile)?;
         // Compiler facts are an input of the link: the list the wrapper
         // wrote beside this link's output names every crate's facts.

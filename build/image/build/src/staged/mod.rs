@@ -19,6 +19,7 @@ use oer_build_chip_boot_chain::{
 };
 use oer_build_chip_profile::{
     image_harts::ImageHart,
+    image_sections::ImageSections,
     policy::{StackPaint, StackPolicy},
 };
 use oer_build_image_bundle::{Content, ImageBundle, Staged, files};
@@ -43,6 +44,7 @@ pub(crate) struct CompileInput<'a> {
     /// The chip's frame coverage reviews, rendered from its facts.
     reviews: &'a oer_build_image_checks::stack::CoveragePolicy,
     harts: &'a [ImageHart],
+    sections: ImageSections,
     /// The trap entries the image installs in place of the chip's.
     installed: &'a [oer_build_image_checks::roots::InstalledTrap],
     /// The probe's functions that wait on a word behind the data cache on purpose.
@@ -103,6 +105,8 @@ pub(crate) struct Declared<'a> {
     pub(crate) harts: &'a [ImageHart],
     /// Whether its start paints them.
     pub(crate) paint: StackPaint,
+    /// Where it says that its sections lie.
+    pub(crate) sections: ImageSections,
     /// The trap entries the image installs in place of the chip's.
     pub(crate) installed: &'a [oer_build_image_checks::roots::InstalledTrap],
     /// The probe's functions that wait on a word behind the data cache on purpose.
@@ -136,6 +140,7 @@ pub(crate) fn build<H: Hold>(
         instrumentation,
         harts,
         paint,
+        sections,
         installed,
         cached_polls,
         reviews: own_reviews,
@@ -178,7 +183,8 @@ pub(crate) fn build<H: Hold>(
     // with what the image says of its stacks.
     let policy = StackPolicy::load(fs, &root.join(&spec.stack_policy))?
         .for_image(harts)?
-        .with_image_paint(paint);
+        .with_image_paint(paint)
+        .with_image_sections(sections);
     let reviews =
         oer_build_image_checks::stack::CoveragePolicy::of_image(&profile.facts.id, own_reviews)?;
     let Compiled {
@@ -196,6 +202,7 @@ pub(crate) fn build<H: Hold>(
             policy: &policy,
             reviews: &reviews,
             harts,
+            sections,
             installed,
             cached_polls,
             own_reviews,

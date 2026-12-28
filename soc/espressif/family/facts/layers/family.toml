@@ -454,8 +454,9 @@ begins = 1
 reason = "what a text's number stands for, which the host's table is made of"
 
 # The output sections of each image in its script's order. `region` is a
-# `[memory]` region (`stacks` the one `[memory] stacks` names) as the image
-# sees it: the runtime's `psram` is stage two's (`runtime-psram`), the
+# `[memory]` region as the image
+# sees it, or `{ standard = … }`, the one the image or the chip (`[memory] sections`) says for
+# the section: the runtime's `psram` is stage two's (`runtime-psram`), the
 # bootstrap's `sram` its own (the second stage's `application-sram-end`) and its
 # `flash-xip` the window after the image segment's header. `requires` names
 # a `[[link.requirements]]` row; `align` names the owners' alignments of its
@@ -654,7 +655,7 @@ inputs = [[".dma.bss", ".dma.bss.*"]]
 image = "runtime"
 name = ".text"
 span = "text"
-region = "psram"
+region = { standard = "text" }
 requires = "code"
 inputs = [
     [".text._start"],
@@ -668,7 +669,7 @@ inputs = [
 [[link.outputs]]
 image = "runtime"
 name = ".rodata"
-region = "psram"
+region = { standard = "rodata" }
 requires = "constants"
 body = "texts-name"
 inputs = [
@@ -682,7 +683,7 @@ inputs = [
 image = "runtime"
 name = ".data"
 span = "data"
-region = "psram"
+region = { standard = "data" }
 requires = "data"
 inputs = [
     { mark = "__global_pointer$", offset = 0x800 },
@@ -724,7 +725,7 @@ body = "task-stacks"
 image = "runtime"
 name = ".bss"
 span = "bss"
-region = "psram"
+region = { standard = "bss" }
 requires = "data"
 inputs = [[".sbss", ".sbss.*"], [".bss", ".bss.*"], ["COMMON"]]
 
@@ -926,7 +927,10 @@ name = "psram-code-psram-data"
 image = { span = ["image"], origin = "runtime-psram" }
 entry = { symbol = "_runtime_start", span = ["text"] }
 range = [
-    { span = ["data", "bss"], region = "psram" },
+    # A standard section's region is the image's word, or the chip's
+    # (`[memory] sections`).
+    { span = ["data"], standard = "data" },
+    { span = ["bss"], standard = "bss" },
     { span = ["isr"], region = "sram" },
     { span = ["critical_data", "critical_bss"], region = "sram" },
     { span = ["dma_bss"], region = "sram" },

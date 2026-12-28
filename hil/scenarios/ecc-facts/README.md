@@ -22,6 +22,7 @@ with the `aes` crate, the hashes with `sha1` and `sha2`. The operands are random
 | `aes` | 256 AES-128 blocks from both sources | the last block the host's |
 | `hashes` | 256 blocks of SHA-1 and of SHA-256 from both sources at the four protection levels, a block of the other hash between every two | both states the host's |
 | `hashes-in-software` | the same by the crates on the hart | the state the host's |
+| `rounds-of-a-key` | 256 rounds of a password's key from both sources: of a block the digest's five words written alone, of a state five | the last words the host's, which they are only where the rest of the block stays |
 
 Every answer is a measure of the results file. Times are the hart's cycles;
 `cycles-a-micro` converts them. A whole run takes some three minutes.

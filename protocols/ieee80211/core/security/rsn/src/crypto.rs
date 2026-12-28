@@ -5,7 +5,9 @@ use hmac::{Hmac, Mac};
 use oer_portable_crypto_contracts_engine::Aes128Key;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_wire::{eapol::KeyDataElements, element::ElementId};
+use oer_protocols_ieee80211_wire::{
+    eapol::KeyDataElements, element::ElementId, security::overriding::RsnVariant,
+};
 use sha1::Sha1;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
@@ -61,8 +63,8 @@ pub struct Pmk([u8; 32]);
 pub struct AssociationSecurityBinding([u8; 16]);
 
 impl AssociationSecurityBinding {
-    /// Whether Message 2's `key_data` carries the association's RSN element and
-    /// RSNXE, each octet of them. They may come in any order (IEEE Std 802.11-2024, 12.7.6.1).
+    /// Whether Message 2's `key_data` carries the association's RSN element,
+    /// RSNXE and RSN Selection element, each octet of them, and none that it had not. They may come in any order (IEEE Std 802.11-2024, 12.7.6.1).
     /// What else a station puts there
     /// is passed over, as whoever reads Key Data ignores what it does not understand
     /// (IEEE Std 802.11-2024, 12.7.2).
@@ -78,7 +80,7 @@ impl AssociationSecurityBinding {
     }
 }
 
-/// Every RSN element of `key_data` and then every RSNXE, the order in which the association's
+/// Every RSN element of `key_data`, then every RSNXE and then every RSN Selection element, the order in which the association's
 /// are bound ([`Pmk::bind_association_security_ies`]).
 fn security_ies(key_data: &[u8]) -> impl Iterator<Item = &[u8]> {
     let of = |wanted: ElementId| {
@@ -90,7 +92,12 @@ fn security_ies(key_data: &[u8]) -> impl Iterator<Item = &[u8]> {
                     .is_some_and(|id| ElementId::new(*id) == wanted)
             })
     };
-    of(ElementId::RSN).chain(of(ElementId::RSNX))
+    let selection = KeyDataElements::new(key_data)
+        .filter_map(Result::ok)
+        .filter(|element| RsnVariant::is_selection(element));
+    of(ElementId::RSN)
+        .chain(of(ElementId::RSNX))
+        .chain(selection)
 }
 
 impl Pmk {
