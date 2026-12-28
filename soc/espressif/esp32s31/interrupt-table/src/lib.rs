@@ -34,6 +34,14 @@ pub type HartAlarm1 = oer_soc_espressif_family_platform_executor::HartAlarm<
     Alarm1Token,
 >;
 
+/// What hart 0 runs its roots by, over this table.
+pub type Runner<'w> = oer_soc_espressif_esp32s31_composition::start::Runner<
+    'w,
+    InterruptTable,
+    AppAlarmToken,
+    WakeToken,
+>;
+
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
     contexts { app: 1; radio_executor: 2; radio: 4; }

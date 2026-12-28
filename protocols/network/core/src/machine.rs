@@ -2991,7 +2991,9 @@ impl<
         let mut ended = Protection::NoneHeld;
         for socket in &mut self.sockets {
             let mut next = socket.places.first_running();
-            while let Some(number) = next {
+            // The chain holds each place once: its length is a bound the loop has of its own.
+            for _ in 0..CREDITS {
+                let Some(number) = next else { break };
                 let (place, behind) = socket.places.running_at(number);
                 next = behind;
                 let Some(run) = place.run() else { continue };

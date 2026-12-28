@@ -1,0 +1,158 @@
+//! The network of the stand's router, and the laptop's ear beside it.
+
+use std::io::Read as _;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
+use std::time::Duration;
+
+use oer_hil_host_air::{Joining, joining};
+use oer_hil_host_harness::{Cx, Failure, Need, Operating, Operation};
+use oer_lab_records::{
+    claims::spectrum::{self, Emits},
+    laptop::LaptopOperation,
+    readiness::{LAPTOP, ROUTER},
+    router::{
+        CAPTURE_OCTETS, CaptureWidth, RouterChannelWidth, RouterCoexistence, RouterFormat,
+        RouterOperation, RouterSecurity,
+    },
+};
+use oer_protocols_ieee802_wire::Eui48;
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
+
+/// The router's channel, 20 MHz wide.
+pub const CHANNEL: u8 = 13;
+const ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20) {
+    Ok(channel) => channel,
+    Err(_) => panic!("channel 13 is one of 2.4 GHz"),
+};
+pub const NEEDS: [Need; 3] = [
+    Need::Exclusive(ROUTER),
+    Need::Exclusive(LAPTOP),
+    Need::Air {
+        channel: ON,
+        need: spectrum::Need::Strict,
+        emits: Emits::Normal,
+    },
+];
+
+/// How long the router may take to serve another network, and the laptop to listen and to end.
+const SERVED: Duration = Duration::from_secs(120);
+const READY: Duration = Duration::from_secs(30);
+const END: Duration = Duration::from_secs(40);
+
+/// A network of the router's, its name and its passphrase drawn for the case. Neither is printed or kept.
+pub struct Network {
+    name: String,
+    passphrase: String,
+    another: String,
+}
+
+impl Network {
+    /// The router serves a fresh one, 20 MHz of HT, joined by `security`.
+    pub fn served(cx: &mut Cx<'_>, security: RouterSecurity) -> Result<Self, Failure> {
+        let network = Self {
+            name: format!("oer-station-{}", random(4)?),
+            passphrase: random(16)?,
+            another: random(16)?,
+        };
+        cx.operate(
+            "network",
+            Operation::Router {
+                request: RouterOperation::ApplyStationProfile {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    format: RouterFormat::Ht(RouterChannelWidth::Mhz20),
+                    security,
+                    coexistence: RouterCoexistence::Ignored,
+                    forward_host: Some(this_host()?),
+                },
+            },
+        )?
+        .finished(SERVED)?;
+        Ok(network)
+    }
+
+    /// Every how many seconds the router renews its group key.
+    pub fn renews_its_group_key(&self, cx: &mut Cx<'_>) -> Result<Option<u64>, Failure> {
+        let given = cx
+            .operate(
+                "group-rekey",
+                Operation::Router {
+                    request: RouterOperation::GroupRekeySeconds,
+                },
+            )?
+            .finished(READY)?;
+        Ok(given.result.as_u64())
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn passphrase(&self) -> &str {
+        &self.passphrase
+    }
+
+    /// A passphrase that is not the network's.
+    pub fn another(&self) -> &str {
+        &self.another
+    }
+}
+
+/// The laptop, listening on the network's channel.
+pub struct Listens(Operating);
+
+impl Listens {
+    pub fn begins(cx: &mut Cx<'_>) -> Result<Self, Failure> {
+        let listening = cx.operate(
+            "air.pcap",
+            Operation::Laptop {
+                request: LaptopOperation::Listen {
+                    channel: CHANNEL,
+                    width: CaptureWidth::Ht20,
+                    octets: CAPTURE_OCTETS,
+                },
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// It ends: what it heard of the joinings of `station`.
+    pub fn ends(self, station: Eui48) -> Result<Joining, Failure> {
+        let given = self.0.end(END)?;
+        let octets = std::fs::read(&given.file)
+            .map_err(|error| Failure::Incomplete(format!("{}: {error}", given.file.display())))?;
+        joining(&octets, station)
+            .map_err(|error| Failure::Incomplete(format!("the capture: {error}")))
+    }
+}
+
+/// `octets` of the host's random source, as hexadecimal digits.
+fn random(octets: usize) -> Result<String, Failure> {
+    let mut drawn = vec![0; octets];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut drawn))
+        .map_err(|error| Failure::Incomplete(format!("the host's random source: {error}")))?;
+    Ok(drawn.iter().map(|octet| format!("{octet:02x}")).collect())
+}
+
+/// The address from which this host reaches the router's stations.
+fn this_host() -> Result<Ipv4Addr, Failure> {
+    let of = || -> std::io::Result<SocketAddr> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        // A socket for datagrams sends nothing as it is connected.
+        socket.connect((ROUTER_OF_STATIONS, 9))?;
+        socket.local_addr()
+    };
+    match of() {
+        Ok(SocketAddr::V4(own)) => Ok(*own.ip()),
+        Ok(SocketAddr::V6(_)) => Err(Failure::Incomplete("no IPv4 way to the router".to_owned())),
+        Err(error) => Err(Failure::Incomplete(format!(
+            "the way to the router: {error}"
+        ))),
+    }
+}
+
+/// The router's own address in its station network (`lab/router/README.md`).
+const ROUTER_OF_STATIONS: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);

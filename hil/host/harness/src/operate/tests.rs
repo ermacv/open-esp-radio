@@ -70,6 +70,27 @@ fn an_operation_that_says_nothing_or_ends_first_is_not_ready() {
     }
 }
 
+/// One that ends by itself is waited for, and nobody stops it.
+#[test]
+fn an_operation_that_ends_by_itself_gives_what_it_gave() {
+    for (after, expected) in [
+        (After::Itself(Ok(7)), Ok(serde_json::json!(7))),
+        (After::Itself(Err("no radio")), Err("failed: no radio")),
+        (After::Stopped(Ok(7)), Err("did not end within")),
+    ] {
+        let equipment = FakeEquipment::new(vec![(vec![Event::Ready], after)]);
+        let (operating, _left) = begin(&equipment);
+        match (operating.finished(LIMIT), expected) {
+            (Ok(given), Ok(result)) => assert_eq!(given.result, result),
+            (Err(why), Err(expected)) => {
+                let why = reason(why);
+                assert!(why.contains(expected), "{why}");
+            }
+            (given, expected) => panic!("{given:?}, not {expected:?}"),
+        }
+    }
+}
+
 #[test]
 fn octets_that_are_missing_stop_the_operation_and_fail_it() {
     let events = |lost| vec![Event::Ready, output(b"head"), lost, output(b"tail")];

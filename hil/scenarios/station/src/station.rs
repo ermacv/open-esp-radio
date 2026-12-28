@@ -1,0 +1,75 @@
+//! What the scenario asks of the station.
+
+use std::net::Ipv4Addr;
+use std::time::{Duration, Instant};
+
+use oer_hil_host_harness::{Cx, Failure};
+use serde_json::json;
+
+use oer_hil_services_station::{
+    Connect, Connected, Linked, NameNetwork, Named, Read, Security, Stands,
+};
+
+use crate::network::Network;
+
+/// An answer that waits for no frame of the air, or for a few.
+pub const ANSWER: Duration = Duration::from_secs(10);
+/// How often the station is read while an address is awaited.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// Name `network`, joined by `security` with `password`: how long the secret took, in microseconds.
+pub fn names(
+    cx: &mut Cx<'_>,
+    network: &Network,
+    security: Security,
+    password: &str,
+) -> Result<u32, Failure> {
+    let long = |_| Failure::Incomplete("a name or a password is too long".to_owned());
+    let asked = NameNetwork {
+        name: heapless::Vec::from_slice(network.name().as_bytes()).map_err(long)?,
+        password: heapless::Vec::from_slice(password.as_bytes()).map_err(long)?,
+        security,
+    };
+    match cx.call(asked, ANSWER)? {
+        Named::Taken { secret_us } => Ok(secret_us),
+        other => Err(Failure::Fail(format!(
+            "the network was not taken: {other:?}"
+        ))),
+    }
+}
+
+/// Connect, within `limit`.
+pub fn joins(cx: &mut Cx<'_>, limit: Duration) -> Result<Linked, Failure> {
+    match cx.call(Connect, limit)? {
+        Connected::Linked(linked) => Ok(linked),
+        other => Err(Failure::Fail(format!(
+            "the station did not join: {other:?}"
+        ))),
+    }
+}
+
+pub fn stands(cx: &mut Cx<'_>) -> Result<Stands, Failure> {
+    cx.call(Read, ANSWER)
+}
+
+/// The address behind the link that stands now, within `limit`.
+pub fn leases(cx: &mut Cx<'_>, limit: Duration) -> Result<Ipv4Addr, Failure> {
+    let begun = Instant::now();
+    loop {
+        let now = stands(cx)?;
+        if let Some(address) = now.address {
+            // A lease outlives its link, and is asked for again behind the next one: only the first one's
+            // time says anything.
+            let took = now.leased_us.checked_sub(now.linked_us);
+            cx.measure(
+                "link-to-a-lease",
+                took.map_or(json!("kept"), |us| json!({ "us": us })),
+            );
+            return Ok(address.into());
+        }
+        if begun.elapsed() > limit {
+            return Err(Failure::Fail(format!("no address came: {now:?}")));
+        }
+        std::thread::sleep(LOOK);
+    }
+}

@@ -1,0 +1,265 @@
+#![no_std]
+#![forbid(unsafe_code)]
+//! The HIL station service: what a host asks of a Wi-Fi station of the device. It names the network with its
+//! password, connects and disconnects it, ends the radio, and reads where the station stands, the address
+//! behind it and what the radio refused of what it received.
+//!
+//! The messages are shared by the image, which serves them through [`Request`], and the host scenario.
+
+use postcard_schema::Schema;
+use serde::{Deserialize, Serialize};
+
+/// The longest name of a network, and the longest password.
+pub const NAME: usize = 32;
+pub const PASSWORD: usize = 63;
+
+oer_protocols_host_link_wire::messages! {
+    endpoint NameNetwork = "station/name-network" => Named;
+    topic Named = "station/named";
+    endpoint Connect = "station/connect" => Connected;
+    topic Connected = "station/connected";
+    endpoint Disconnect = "station/disconnect" => Disconnected;
+    topic Disconnected = "station/disconnected";
+    endpoint EndRadio = "station/end-radio" => RadioEnded;
+    topic RadioEnded = "station/radio-ended";
+    endpoint Read = "station/read" => Stands;
+    topic Stands = "station/stands";
+    endpoint ReadRefused = "station/read-refused" => Refused;
+    topic Refused = "station/refused";
+}
+
+/// The network of the next [`Connect`]. Its secret is made of the password before the answer. The password
+/// goes over the console of the stand alone, and the device keeps none.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct NameNetwork {
+    pub name: heapless::Vec<u8, NAME>,
+    pub password: heapless::Vec<u8, PASSWORD>,
+    pub security: Security,
+}
+
+/// By what the network is joined.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Security {
+    /// By the pre-shared key alone.
+    Wpa2,
+    /// By SAE alone.
+    Wpa3,
+}
+
+/// The answer to [`NameNetwork`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Named {
+    Taken {
+        /// How long the secret took.
+        secret_us: u32,
+    },
+    /// The name or the password has a length that none has.
+    Unfit,
+    /// No secret came of the password.
+    NoSecret,
+    /// The station takes no network now.
+    Refused,
+}
+
+/// Link the station to the network, and answer as a link stands or none comes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Connect;
+
+/// The answer to [`Connect`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Connected {
+    Linked(Linked),
+    GivenUp(Why),
+    /// It knows no network: none was named since the radio began.
+    NoNetwork,
+    /// It was not taken: a link stands, or the controller is gone.
+    Refused,
+    /// Another command took its place.
+    Replaced,
+}
+
+/// A link that stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Linked {
+    pub channel: u8,
+    pub protection: Protection,
+}
+
+/// How it is protected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Protection {
+    Open,
+    Rsn { akm: Akm, management: Management },
+}
+
+/// By which its keys were made (IEEE Std 802.11-2024, Table 9-190).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Akm {
+    Psk,
+    PskSha256,
+    Sae,
+}
+
+/// Whether its robust management frames are protected.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Management {
+    Protected,
+    Unprotected,
+}
+
+/// Why there is no link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Why {
+    /// Nobody of that name answered.
+    NotFound,
+    /// The four-way handshake failed: so a wrong password of WPA2 ends.
+    Handshake,
+    /// The SAE exchange failed: so a wrong password of WPA3 ends.
+    Sae,
+    Authentication,
+    Association,
+    /// The access point sent the station away.
+    AccessPoint {
+        reason: u16,
+    },
+    /// The access point was heard no more.
+    Lost,
+    /// The radio did not start, or failed.
+    Radio,
+    /// The application asked for it.
+    Requested,
+    Other,
+}
+
+/// End the link and the Connect.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Disconnect;
+
+/// The answer to [`Disconnect`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Disconnected {
+    Done,
+    /// The controller is gone.
+    Unserved,
+}
+
+/// End the installation, and take down all that is under it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct EndRadio;
+
+/// The answer to [`EndRadio`], once all is down.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RadioEnded {
+    Done,
+    Unserved,
+}
+
+/// Read where the station and the network behind it stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Read;
+
+/// The answer to [`Read`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Stands {
+    /// The station's own address on the air.
+    pub own: [u8; 6],
+    pub link: LinkStands,
+    /// How often a link that stood was over.
+    pub interrupted: u32,
+    /// The IPv4 address in use.
+    pub address: Option<[u8; 4]>,
+    /// When the link and the address came last, on the device's clock.
+    pub linked_us: u64,
+    pub leased_us: u64,
+    pub now_us: u64,
+}
+
+/// The link.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum LinkStands {
+    None,
+    Linked(Linked),
+    /// It is over, and another is sought.
+    Interrupted(Why),
+    GivenUp(Why),
+}
+
+/// Ask the radio what it refused of what it received, since the installation began.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadRefused;
+
+/// The answer to [`ReadRefused`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Refused {
+    Counted(Counts),
+    /// No data flows now.
+    NoData,
+    Unserved,
+}
+
+/// The units refused, by reason; each count saturates.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Counts {
+    /// The network had no room, and to keep the unit would have taken the last free place.
+    pub no_place_to_wait: u16,
+    /// It cannot be lent, and there was no room for its copy at once.
+    pub no_room_at_once: u16,
+    /// It waited for the network too long.
+    pub late: u16,
+    /// A fragment, or an MSDU of fragments, that came to nothing.
+    pub fragment: u16,
+    pub link_held: u16,
+    pub no_link: u16,
+    pub foreign: u16,
+    pub unverified: u16,
+    pub no_key: u16,
+    pub earlier_key: u16,
+    pub replayed: u16,
+    pub duplicate: u16,
+    pub own: u16,
+    pub aggregated_eapol: u16,
+    pub undecapsulable: u16,
+    pub amsdu_addresses: u16,
+    pub no_agreement: u16,
+    pub reorder: u16,
+}
+
+impl Counts {
+    /// Those lost for want of room at the network: the MAC had acknowledged each.
+    #[must_use]
+    pub fn for_want_of_room(&self) -> u32 {
+        [self.no_place_to_wait, self.no_room_at_once, self.late]
+            .into_iter()
+            .fold(0, |all, lost| u32::from(lost).saturating_add(all))
+    }
+}
+
+oer_protocols_host_link_device::service! {
+    /// The station service's requests.
+    pub enum Request (observer = Observer, commands = Command, commander = Commander) {
+        NameNetwork(NameNetwork) => command name_network,
+        Connect(Connect) => command connect,
+        Disconnect(Disconnect) => command disconnect,
+        EndRadio(EndRadio) => command end_radio,
+        Read(Read) => observe read,
+        ReadRefused(ReadRefused) => command read_refused,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Counts;
+
+    #[test]
+    fn what_was_lost_for_want_of_room_is_told_from_what_was_refused_otherwise() {
+        let counts = Counts {
+            no_place_to_wait: 1,
+            no_room_at_once: 20,
+            late: 300,
+            foreign: 4_000,
+            fragment: 5,
+            ..Counts::default()
+        };
+        assert_eq!(counts.for_want_of_room(), 321);
+    }
+}

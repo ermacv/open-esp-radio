@@ -216,23 +216,27 @@ impl Asker<'_> {
     /// # Errors
     ///
     /// There is none, and why.
-    pub async fn secret(&mut self, network: Network) -> Answer {
-        // What an earlier call let go is erased by the task, or here if it was answered meanwhile.
-        poll_fn(|cx| {
-            // Both are looked at, for each wakes this task.
-            match [self.network.rests(cx), self.let_go.rests(cx)] {
-                [true, true] => Poll::Ready(()),
-                [true | false, true | false] => Poll::Pending,
-            }
-        })
-        .await;
-        self.network.ask(network);
-        let waits = Waits(self);
-        poll_fn(|cx| match waits.0.network.came(cx) {
-            Some(came) => Poll::Ready(came.unwrap_or(Err(NoSecret::Unserved))),
-            None => Poll::Pending,
-        })
-        .await
+    pub fn secret(&mut self, network: Network) -> impl Future<Output = Answer> {
+        // Apart from the call, which keeps nothing of its own: the password lies in the future once.
+        let asker = self;
+        async move {
+            // What an earlier call let go is erased by the task, or here if it was answered meanwhile.
+            poll_fn(|cx| {
+                // Both are looked at, for each wakes this task.
+                match [asker.network.rests(cx), asker.let_go.rests(cx)] {
+                    [true, true] => Poll::Ready(()),
+                    [true | false, true | false] => Poll::Pending,
+                }
+            })
+            .await;
+            asker.network.ask(network);
+            let waits = Waits(asker);
+            poll_fn(|cx| match waits.0.network.came(cx) {
+                Some(came) => Poll::Ready(came.unwrap_or(Err(NoSecret::Unserved))),
+                None => Poll::Pending,
+            })
+            .await
+        }
     }
 }
 

@@ -216,6 +216,23 @@ impl Operating {
         }
     }
 
+    /// Wait up to `limit` for what an operation gave that ends by itself.
+    ///
+    /// # Errors
+    /// It failed, or did not end: the case is incomplete.
+    pub fn finished(self, limit: Duration) -> Result<Operated, Failure> {
+        let deadline = self.clock.now().saturating_add(span(limit));
+        loop {
+            let left = deadline.saturating_duration_since(self.clock.now());
+            match self.word(Duration::from_micros(left.as_micros()), "did not end")? {
+                Word::Ready => {}
+                Word::Ended(ended) => {
+                    return ended.map_err(|error| self.incomplete(&format!("failed: {error}")));
+                }
+            }
+        }
+    }
+
     /// Stop the operation and wait up to `limit` for what it gave.
     ///
     /// # Errors

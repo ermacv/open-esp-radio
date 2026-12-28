@@ -9,7 +9,7 @@ use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_memory_dma::arena::{Arena, Brand, Fresh, HandleSet, Home, Loan};
 use oer_portable_memory_dma::placed::Placed;
-use oer_portable_memory_hand_over::exchange::Exchange;
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, QueueNotify, WakingSpscQueue};
 use oer_portable_memory_placement::{Ground, Next, Rights, UncachedRef, zeroed::zeroed};
 use oer_portable_values_bounded::Set;
@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     MpduOctets, PhyFormat, RateSupport, StationChannel, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf,
+    EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf, RxRefusals,
     STATION_COMMANDS, StationLayout, StationWord,
 };
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
@@ -325,6 +325,15 @@ impl Composed for Station {
     type OfUnits = OfUnits;
 }
 
+/// What the engine refused of what was received, by its reasons and since the installation began. `None` while
+/// no data flows.
+pub type Refusals = Option<RxRefusals>;
+type RefusedDesk<T> = Exchange<(), Refusals, <T as Table>::Notify, AtomicWaker>;
+pub(crate) type RefusedAnswers<T> =
+    Answering<'static, (), Refusals, <T as Table>::Notify, AtomicWaker>;
+/// The application's end that asks it.
+pub type RefusedAsks<T> = Asking<'static, (), Refusals, <T as Table>::Notify, AtomicWaker>;
+
 pub(crate) type RadioLane = Circulation<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>;
 pub(crate) type StationLane =
     Circulation<StationWord<OwnFrame, Caps>, EndWord<OwnFrame, Caps>, STATION_COMMANDS>;
@@ -355,6 +364,7 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) facts: MaybeUninit<LinkFacts<Caps>>,
     pub(crate) net: MaybeUninit<NetLanes<T>>,
     pub(crate) marks: Marks<PEERS>,
+    pub(crate) refused: MaybeUninit<RefusedDesk<T>>,
     pub(crate) net_radio: MaybeUninit<NetRadio<T>>,
     pub(crate) net_port: MaybeUninit<NetPort<T>>,
     pub(crate) radio_lane: RadioLane,
@@ -364,6 +374,7 @@ pub struct Places<T: Table, const ENGINE: usize> {
     pub(crate) desk: Desk<Caps>,
     pub(crate) curve: Exchange<Question<StationAsker>, Completion<StationAsker>>,
     pub(crate) secret: secret::Desk,
+    pub(crate) making: MaybeUninit<secret::Making<'static>>,
     pub(crate) token: Exchange<Question<TokenAsker>, Completion<TokenAsker>>,
     pub(crate) down: Exchange<Release, ()>,
     /// Tells the controller's task of what goes up its lanes.
@@ -390,6 +401,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             facts: MaybeUninit::uninit(),
             net: MaybeUninit::uninit(),
             marks: Marks::new(),
+            refused: MaybeUninit::uninit(),
             net_radio: MaybeUninit::uninit(),
             net_port: MaybeUninit::uninit(),
             radio_lane: Circulation::new(),
@@ -399,6 +411,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             desk: Desk::new(),
             curve: Exchange::new(),
             secret: secret::Desk::new(),
+            making: MaybeUninit::uninit(),
             token: Exchange::new(),
             down: Exchange::new(),
             told: AtomicWaker::new(),

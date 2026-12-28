@@ -178,6 +178,8 @@ pub struct Station {
     pub asks: radio::Asks,
     /// The application's end for the secret of a network.
     pub secrets: radio::Asker<'static>,
+    /// The application's end for what the engine refused of what it received.
+    pub refused: radio::RefusedAsks<Table>,
     /// The port of the network behind the station.
     pub net: &'static mut radio::NetPort<Table>,
 }
@@ -297,6 +299,7 @@ pub fn start(
         curve,
         asks,
         secrets,
+        refused,
         net,
     } = made;
 
@@ -332,6 +335,7 @@ pub fn start(
         },
         asks,
         secrets,
+        refused,
         net,
     };
     Ok((station, rights))

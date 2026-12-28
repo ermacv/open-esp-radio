@@ -10,7 +10,7 @@ use oer_ip_espressif_wifi_mac_block::transmit::TxRoom;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine as CurveEngine, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
-use oer_portable_memory_hand_over::exchange::Answering;
+use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Grant};
 use oer_portable_memory_placement::{Ground, Occupied, Rights, Uncached as Lies, pinned};
 use oer_portable_time_contracts_clock::Timer;
@@ -61,11 +61,11 @@ use oer_soc_espressif_esp32s31_hal::system::root::RadioHardware;
 use oer_soc_espressif_family_radio_ieee80211_policy::station::association;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::Book;
 
-use crate::level::{Lanes, Start};
+use crate::level::{Lanes, Refused, Start};
 use crate::memory::{
     ARBITER, BUFFERS, Between, CONTROLLER, Caps, Dma, GROUPS, LONGEST_RECEIVED, MACHINE, NetPort,
-    OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places, RECEIVE_BUFFERS, RING, Ring,
-    STAGING, Stages, Station, Table, UNITS, WINDOW,
+    OfImage, OfPlaces, OfRadio, OfStation, OfUnits, On, Places, RECEIVE_BUFFERS, RING, RefusedAsks,
+    Ring, STAGING, Stages, Station, Table, UNITS, WINDOW,
 };
 use crate::network::Net;
 use crate::parts::{self, Identity, SessionParts};
@@ -192,6 +192,8 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub asks: Asks,
     /// The application's end for the secret of a network.
     pub secrets: Asker<'static>,
+    /// The application's end for what the engine refused of what it received.
+    pub refused: RefusedAsks<T>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
 }
@@ -329,6 +331,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     let (ask_token, token) = places.token.split();
     let (ask_down, release) = places.down.split();
     let told: &'static AtomicWaker = &places.told;
+    let desk = places
+        .refused
+        .write(Exchange::with_notifies(notify(), AtomicWaker::new()));
+    let (refused, refused_answers) = desk.split();
 
     Ok(Made {
         level: Start {
@@ -352,6 +358,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 blocks: block,
                 told,
             },
+            refused: Refused(refused_answers),
             notify: notify(),
             identity,
             cap: settings.power_cap,
@@ -385,6 +392,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 blocks,
                 answers,
                 secrets: (secret_answers, ask_token),
+                making: &mut places.making,
                 rounds: ROUNDS_A_TURN,
                 down: Release,
             },
@@ -401,6 +409,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         curve: (curve, (token, ())),
         asks,
         secrets,
+        refused,
         net,
     })
 }

@@ -230,5 +230,9 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/images/network-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/network-two-harts", classes = ["rust-panic"], stays = "language" }
 "hil/images/network-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/network-two-harts", classes = ["unexpected-hardware"], stays = "start" }
 
+# hil/images/station/src/start.rs
+"hil/images/station/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station", classes = ["rust-panic"], stays = "language" }
+"hil/images/station/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station", classes = ["unexpected-hardware"], stays = "start" }
+
 [nonterminal]
 "soc/espressif/esp32s31/hal/src/radio/ieee80211/client.rs:crate::radio::ieee80211::client::impl WifiOn <'_ , R >::reset_halted:reset-method:reset:1" = "the MAC's own reset, by the line its owner lends"

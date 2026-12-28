@@ -12,11 +12,13 @@
 //! (`oer-protocols-ieee80211-wire`), and no equipment, address or scenario: the run gives them.
 
 mod block_ack;
+mod joining;
 mod pcap;
 mod radiotap;
 mod sequence;
 mod tally;
 
+pub use joining::{Joining, Ways, joining};
 pub use pcap::Refusal;
 pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};
 

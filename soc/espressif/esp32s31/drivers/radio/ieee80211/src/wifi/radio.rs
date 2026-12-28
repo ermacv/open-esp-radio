@@ -791,7 +791,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         }
     }
 
-    /// Its loans and its rooms come home by a pend of the port's line.
+    /// Its rooms come home by the engine, which takes the network's answers; the loan that comes home next wakes
+    /// `cx`.
     fn poll_units_home(&mut self, cx: &mut Context<'_>) -> Poll<UnitsHome<'id>> {
         if let Some(units) = self.units_home() {
             return Poll::Ready(units);

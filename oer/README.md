@@ -57,8 +57,8 @@ its images. A failure of a start that said so is no failure of a row. At the sec
 its own record behind another, the fourth, the eighth and so on, the whole chip is reset and
 leaves USB for a moment.
 
-Five images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md),
-[`hil-aes`](../hil/images/aes/README.md), [`hil-network`](../hil/images/network/README.md) and
+Six images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md),
+[`hil-aes`](../hil/images/aes/README.md), [`hil-station`](../hil/images/station/README.md), [`hil-network`](../hil/images/network/README.md) and
 [`hil-network-two-harts`](../hil/images/network-two-harts/README.md).
 
 ## A second hart
