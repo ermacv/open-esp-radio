@@ -146,9 +146,13 @@ pub struct BusClocked<'m, P: Placement> {
 }
 
 /// What a configuration asks of what lies beside the MAC, each answered where it stands in the
-/// vendor's order: two answers of the platform, and two writes of other blocks' words, which this
+/// vendor's order: an answer of the platform, and two writes of other blocks' words, which this
 /// unit does not name.
 pub trait Beside<P: Placement> {
+    /// The coexistence's priorities, which the vendor asks of its system: entries of a table that
+    /// no code changes.
+    const PRIORITIES: ColdPriorities;
+
     /// The slot of the MAC's delay, by a random number: the vendor has it of its system's `_random`,
     /// in the on-chip branch of `hal_he_set_mac_delay`.
     fn delay(&mut self) -> DelaySlot;
@@ -157,8 +161,6 @@ pub trait Beside<P: Placement> {
     fn low_rate_off(&mut self, bus: BusClocked<'_, P>);
     /// The MAC's timer follows the slow clock: `hal_timer_update_by_rtc`.
     fn follow_slow_clock(&mut self);
-    /// The coexistence's priorities.
-    fn priorities(&mut self) -> ColdPriorities;
 }
 
 /// A MAC whose core is open: what a receive ring is published over.
@@ -287,10 +289,10 @@ impl<P: Placement> Ready<P> {
     /// `mac_txrx_init` and `mac_last_rxbuf_init`. It stops before a descriptor base is published,
     /// which is the ring's cold publication's, and leaves the core held: its opening is
     /// [`Prepared::open`]'s. The interrupt banks stay closed until the run opens them.
-    pub fn configure(
+    pub fn configure<B: Beside<P>>(
         self,
         walker: &mut ReceiveWalker<P>,
-        beside: &mut impl Beside<P>,
+        beside: &mut B,
         addresses: Addresses,
     ) -> Prepared<P> {
         let Self(mut mac) = self;
@@ -344,7 +346,7 @@ impl<P: Placement> Ready<P> {
         beside.follow_slow_clock();
 
         // Complete seventeen-edge COEX/PTI tail.
-        mac.init_priorities(beside.priorities());
+        mac.init_priorities(B::PRIORITIES);
 
         // The IRQ suffix of `hal_enable_mac`, the bank's enable, is the run's
         // (`Mac::open_interrupts`); the core-enable edge is the opening's.

@@ -8,7 +8,9 @@
 //! its members as code, two or three instructions each, and the machine runs
 //! them as it runs the vendor's. A member the pair does not give is zero, so a
 //! call of it stops the run. Ours is answered the same by the platform its
-//! preparation asks. Every answer is another number, so that an exchange shows.
+//! preparation asks, and the coexistence's priorities are both sides' of the vendor's table, where
+//! the four events of the start have four. Every answer is another number, so that an exchange
+//! shows.
 //!
 //! The library's installer of the ROM's table runs first
 //! ([`super::MAC_INSTALLER`]).
@@ -21,10 +23,9 @@ use oer_ip_espressif_wifi_mac_model::words;
 use oer_portable_machine_model::{Access, Direction, JournalLog, Region, Width};
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_hal::radio::coex::CoexPti;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::ResetMac;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::init::{
-    MacCoexEvent, MacCoexPti, MacCoexPtiSource, MacColdStartConfig, MacDelayEntropy, Started,
+    MacColdStartConfig, MacDelayEntropy, Started,
 };
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::journal::with_mac_parts;
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
@@ -113,6 +114,8 @@ const MEMBERS: Address<Space> = Address::new(0xfffb_0000);
 const ALLOCATED: Address<Space> = Address::new(0xfffa_0000);
 const EMPTY: Address<Space> = Address::new(0xfff9_0000);
 const MEMBER_BYTES: u32 = 16;
+/// The coexistence's table of priorities, which the vendor's system reads an event's from.
+const PRIORITIES: Address<Space> = Address::new(0xffff_0000);
 
 /// The code the pair gives, each piece at its place after [`MEMBERS`].
 #[derive(Clone, Copy)]
@@ -158,9 +161,17 @@ impl Member {
             Self::CallocInternal => {
                 [&(ALLOCATED.get() | 0x537).to_le_bytes()[..], &RETURN].concat()
             }
-            // `sb a0, 0(a1)`: a priority is its event's number, stored where
-            // the caller points; `c.li a0, 0`.
-            Self::CoexPtiGet => [&0x00a5_8023_u32.to_le_bytes()[..], &answer(0), &RETURN].concat(),
+            // `c.lui a2, PRIORITIES; c.add a0, a2; lbu a0, 0(a0); sb a0, 0(a1)`: the event's
+            // entry of the table, stored where the caller points; `c.li a0, 0`.
+            Self::CoexPtiGet => [
+                &0x7641_u16.to_le_bytes()[..],
+                &0x9532_u16.to_le_bytes(),
+                &0x0005_4503_u32.to_le_bytes(),
+                &0x00a5_8023_u32.to_le_bytes(),
+                &answer(0),
+                &RETURN,
+            ]
+            .concat(),
             // `c.addi a0, 1; sb a0, 0(a1); addi a0, a0, 32; sb a0, 1(a1)`.
             Self::PhyGetMaxPwr => [
                 &0x0505_u16.to_le_bytes()[..],
@@ -204,7 +215,7 @@ const CALLED: [(usize, Member); 5] = [
     (0x1a8, Member::CoexPtiGet),
 ];
 
-/// The structures: the table, the members' code, and the two memories.
+/// The structures: the table, the members' code, the two memories, and the priorities.
 pub(super) fn operating_system() -> Vec<Segment> {
     let mut table = vec![0_u8; TABLE_BYTES];
     for (offset, member) in CALLED {
@@ -218,32 +229,20 @@ pub(super) fn operating_system() -> Vec<Segment> {
         Segment::new(MEMBERS, Contents::Code(code)),
         Segment::new(ALLOCATED, Contents::Data(vec![0; 0x800])),
         Segment::new(EMPTY, Contents::ReadOnly(vec![0; 0x100])),
+        Segment::new(
+            PRIORITIES,
+            Contents::ReadOnly(
+                oer_soc_espressif_family_radio_coex::PRIORITIES
+                    .map(|priority| priority.index().to_u8())
+                    .to_vec(),
+            ),
+        ),
     ]
 }
 
-/// The priority `EVENT`: an event's own number.
-const fn priority<const EVENT: u8>() -> CoexPti {
-    const {
-        match CoexPti::new(EVENT) {
-            Some(priority) => priority,
-            None => panic!("a priority has four bits"),
-        }
-    }
-}
-
-/// Ours with the same answers.
+/// Ours with the same answer.
 struct Platform;
 
-impl MacCoexPtiSource for Platform {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        MacCoexPti::from(match event {
-            MacCoexEvent::Event1 => priority::<1>(),
-            MacCoexEvent::Event3 => priority::<3>(),
-            MacCoexEvent::Event10 => priority::<10>(),
-            MacCoexEvent::Event15 => priority::<15>(),
-        })
-    }
-}
 impl MacDelayEntropy for Platform {
     fn mac_delay_random(&mut self) -> u32 {
         RANDOM.into()

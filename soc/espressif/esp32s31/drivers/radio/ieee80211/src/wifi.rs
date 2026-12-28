@@ -63,7 +63,7 @@ use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::{
     client::{OpenMac, ResetMac},
-    init::{MacColdSources, MacColdStartConfig},
+    init::{MacColdStartConfig, MacDelayEntropy},
     registers::MacPlacement,
 };
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
@@ -546,7 +546,7 @@ pub trait PortTypes {
     /// What the session pends the port's task by.
     type Notify: QueueNotify + 'static;
     /// What a cold start of the MAC asks of the platform.
-    type Platform: MacColdSources;
+    type Platform: MacDelayEntropy;
     /// The powers that the PHY is calibrated for.
     type Targets: PowerTargets;
     /// The line of the MAC's handler, closed.

@@ -3509,7 +3509,6 @@ dependencies = [
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-security",
  "oer-protocols-ieee80211-wire",
- "oer-protocols-radio-contracts-coex",
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
  "oer-tools-test-ui-cases",
@@ -3895,10 +3894,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-protocols-radio-contracts-coex"
-version = "0.1.0"
-
-[[package]]
 name = "oer-protocols-radio-contracts-installation"
 version = "0.1.0"
 dependencies = [
@@ -4214,6 +4209,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-phy",
  "oer-tools-test-ui-cases",
 ]
@@ -5151,6 +5147,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-radio-coex",
  "oer-soc-espressif-family-radio-ieee80211-policy",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
 ]

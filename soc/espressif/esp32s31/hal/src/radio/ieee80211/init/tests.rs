@@ -34,11 +34,6 @@ assert_not_impl_any!(WalkerEdge<()>: Clone, Copy, Default);
 /// A platform that answers the same of everything.
 struct Sources;
 
-impl MacCoexPtiSource for Sources {
-    fn mac_coex_pti(&mut self, event: MacCoexEvent) -> MacCoexPti {
-        MacCoexPti::from(crate::radio::coex::CoexPtiTable::VENDOR.pti(event.coex_event()))
-    }
-}
 impl MacDelayEntropy for Sources {
     fn mac_delay_random(&mut self) -> u32 {
         3

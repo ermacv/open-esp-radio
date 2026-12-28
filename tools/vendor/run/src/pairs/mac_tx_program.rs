@@ -10,8 +10,9 @@
 //! `mac_tx_set_len`, `mac_tx_set_txop_q` and `mac_tx_set_pti` on
 //! `pin:esp32s31/libpp`.
 //!
-//! **The operating system** is `mac-start`'s: the coexistence answers the
-//! packet's priority with its event's number, one, and the log's calls return.
+//! **The operating system** is `mac-start`'s: the coexistence answers with the vendor's table, and
+//! the log's calls return. The scheduler's priority is the lesser of the packet's, six here, and of
+//! event one's, which is five.
 //!
 //! What the vendor's function cannot be asked for: a control frame's rate apart
 //! from the data's (it takes 24 Mb/s for each of these), and a spatial reuse
@@ -466,7 +467,7 @@ pub(super) fn program_within(case: Case, timeout: U16<11>) -> Result<Program, St
         Ok::<_, String>(MacTxQueueSettings {
             timeout: MacTxTimeout::time_units(timeout),
             // The lesser of the packet's six and the coexistence's one.
-            scheduler_priority: Pti::from_bits(U32::constant::<1>()),
+            scheduler_priority: Pti::from_bits(U32::constant::<5>()),
             packet_priority: Pti::from_bits(U32::constant::<6>()),
             priority_count: MacTxPtiCount::from_bits(
                 U32::new(PRIORITY_COUNT.into()).map_err(|_| "the count")?,

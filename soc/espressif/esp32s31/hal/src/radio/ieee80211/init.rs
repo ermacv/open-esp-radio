@@ -2,17 +2,13 @@
 //! ([`AtReset::start`], [`Starting::look`], [`Ready::configure`]), with what this chip answers where
 //! it asks beside the MAC.
 
-mod cold;
-
 use crate::radio::ieee80211::client::{PreparedMac, ReadyMac, StartingMac};
 use crate::radio::ieee80211::registers::{MacPlacement, RadioAccess, WifiBus, WifiRxDmaRegisters};
 use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 use oer_ip_espressif_wifi_bb_block::registers::dictionaries::LowRate;
 use oer_ip_espressif_wifi_mac_block::{
-    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Ready, Starting,
+    Addresses, AtReset, Beside, BusClocked, ColdPriorities, DelaySlot, Look, Pti, Ready, Starting,
 };
-
-pub use self::cold::coex::{MacCoexEvent, MacCoexPti, MacCoexPtiSource, query_cold_priorities};
 
 /// Platform entropy used by the on-chip branch of `hal_he_set_mac_delay`.
 ///
@@ -31,10 +27,39 @@ pub struct MacColdStartConfig {
     pub slow_clock: SlowClockPeriod,
 }
 
-/// What the platform answers a cold preparation.
-pub trait MacColdSources: MacCoexPtiSource + MacDelayEntropy {}
+/// The priority that the vendor's table gives event `EVENT`, as the MAC's fields hold it.
+const fn pti<const EVENT: usize>() -> Pti {
+    const {
+        let priority = oer_soc_espressif_family_radio_coex::priority::<EVENT>();
+        match Pti::new(priority.index().to_u32()) {
+            Some(pti) => pti,
+            None => panic!("a priority of the table has the field's four bits"),
+        }
+    }
+}
 
-impl<S: MacCoexPtiSource + MacDelayEntropy> MacColdSources for S {}
+/// The priorities of a cold MAC: the entries of the vendor's table that he asks of his system, each
+/// by its event's number. A build with Wi-Fi alone needs them too: the acknowledgement's, event
+/// three, goes to the MAC's scheduler, where a zero lets a pending ordinary queue outrank the
+/// response to a frame.
+///
+/// SOURCE: complete `libpp.a[hal_mac.o,hal_coex.o]::{hal_init,hal_set_rx_ack_pti,
+/// hal_set_wifi_default_pti,hal_set_ofdma_sequence_pti}`; `BLOB_LIBCOEX_PTI_TABLE`.
+const COLD_PRIORITIES: ColdPriorities = ColdPriorities {
+    receive_ack: pti::<3>(),
+    default: pti::<15>(),
+    trigger_based: [
+        pti::<1>(),
+        pti::<3>(),
+        pti::<3>(),
+        pti::<3>(),
+        pti::<1>(),
+        pti::<1>(),
+        pti::<1>(),
+    ],
+    beamforming: [pti::<1>(), pti::<3>(), pti::<3>()],
+    multi_target: [pti::<10>(), pti::<10>()],
+};
 
 /// What the MAC answered to one look at its ready edge.
 #[must_use = "a MAC that was asked to start goes on, or home by its block's reset"]
@@ -68,7 +93,7 @@ impl<M: MacPlacement> RadioAccess<M, Starting<M::Mac>> {
     }
 }
 
-/// What the MAC's configuration asks of what lies beside it, of this chip: the platform's answers,
+/// What the MAC's configuration asks of what lies beside it, of this chip: the platform's answer,
 /// and Wi-Fi's words of the baseband and of the MAC's timers.
 struct Around<'c, M: MacPlacement, S> {
     beside: &'c mut RadioAccess<M, ()>,
@@ -76,7 +101,9 @@ struct Around<'c, M: MacPlacement, S> {
     slow_clock: SlowClockPeriod,
 }
 
-impl<M: MacPlacement, S: MacColdSources> Beside<M::Mac> for Around<'_, M, S> {
+impl<M: MacPlacement, S: MacDelayEntropy> Beside<M::Mac> for Around<'_, M, S> {
+    const PRIORITIES: ColdPriorities = COLD_PRIORITIES;
+
     fn delay(&mut self) -> DelaySlot {
         DelaySlot::from_random(self.platform.mac_delay_random())
     }
@@ -91,16 +118,13 @@ impl<M: MacPlacement, S: MacColdSources> Beside<M::Mac> for Around<'_, M, S> {
             .power
             .start_timer_update_by_slow_clock(self.slow_clock);
     }
-    fn priorities(&mut self) -> ColdPriorities {
-        query_cold_priorities(self.platform)
-    }
 }
 
 impl<M: MacPlacement> RadioAccess<M, Ready<M::Mac>> {
     /// The last part: the role-neutral configuration of the MAC, one stretch without a wait
-    /// ([`Ready::configure`], whose order it is). `platform` answers what the platform gives,
+    /// ([`Ready::configure`], whose order it is). `platform` gives the random number of the delay,
     /// `walker` is the receive walker's registers.
-    pub fn configure<S: MacColdSources>(
+    pub fn configure<S: MacDelayEntropy>(
         self,
         walker: &mut WifiRxDmaRegisters<M>,
         platform: &mut S,

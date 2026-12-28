@@ -51,13 +51,8 @@ pub trait PhyGrantProtectPort {
 /// The request's priority: event 48's in the vendor's table.
 ///
 /// SOURCE(esp32s31): BLOB_LIBCOEX_PHY_GRANT_PROTECT.
-const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority = {
-    use oer_soc_espressif_esp32s31_hal::radio::coex::{CoexEventId, CoexPtiTable};
-    match CoexEventId::new(48) {
-        Some(event) => CoexPtiTable::VENDOR.pti(event).index(),
-        None => panic!("event 48 is a coexistence event"),
-    }
-};
+const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority =
+    oer_soc_espressif_family_radio_coex::priority::<48>().index();
 
 /// The coexistence's arbiter, as the pass's guard lends it: the block's timer five, its clock held
 /// ([`Protecting`](oer_soc_espressif_esp32s31_hal::radio::domain::Protecting)).
