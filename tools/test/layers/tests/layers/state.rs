@@ -810,7 +810,7 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
     ),
     (
         "protocols/ieee80211/core/datapath/src/engine/receive/pressure.rs::Slots.behind",
-        "738/6",
+        "757/6",
     ),
     (
         "protocols/ieee80211/core/datapath/src/engine/senders.rs::Sender.windows",
@@ -841,10 +841,6 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
         "correct: what a rate is replaced by, absent for one that goes as it is; made once",
     ),
     ("protocols/network/core/src/echo.rs::Echoes.owed", SET),
-    (
-        "protocols/network/core/src/loans.rs::Loans.credits",
-        "738/6",
-    ),
     (
         "protocols/network/runtime/src/service.rs::Bound.commands",
         SET,
