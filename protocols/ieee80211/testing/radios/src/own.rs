@@ -10,7 +10,6 @@ use core::pin::pin;
 use core::task::{Context, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
-use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
@@ -69,6 +68,7 @@ use crate::both::{
     ACCESS_POINT, CLIENTS, Lanes, MCS7, OWN_SSID, On, Tickets, access_point_configuration,
     channels, home, own_asks, own_ends, own_refused, own_told,
 };
+use crate::curve::{Curve, Owner};
 use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, Network, PMK, SSID, credential};
 use crate::rules::{Asks, EndOf};
@@ -113,7 +113,7 @@ struct Application<'id, T, P> {
     stop: Option<Permission<'id, kind::Stop>>,
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
-    computed: Option<Completion<ResponderAsker>>,
+    curve: Curve<ResponderAsker>,
     retired: Option<Retired<'id, T, P>>,
 }
 
@@ -160,11 +160,11 @@ impl<'r, 'id, 'b, 'c, 'q, 'w, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T, I
     fn dropped(&mut self, _: ApDrop) {}
     fn compute(&mut self, operation: Operation<'_, ResponderAsker>) {
         self.log.computed = true;
-        self.computed = Some(run(operation));
+        self.curve.compute(operation);
     }
     fn completion(&mut self) -> Option<Completion<ResponderAsker>> {
         self.log.computed = false;
-        self.computed.take()
+        self.curve.completion()
     }
     fn retired(
         &mut self,
@@ -198,6 +198,11 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
 
 /// The same of a radio that may be on one air with another.
 pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
+    lives_with(plan, behind, Owner::Lives).await
+}
+
+/// The same, and what becomes of its curve engine's owner.
+pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owner) -> Shown {
     let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut bss_lane = Circulation::<
         BssWord<ModelBlock, ModelCaps, CLIENTS>,
@@ -410,7 +415,7 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                             stop: Some(roles.stop),
                                             shutdown: Some(shutdown),
                                             log: Log::new(),
-                                            computed: None,
+                                            curve: Curve::new(owner),
                                             retired: None,
                                         };
                                         controller

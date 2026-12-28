@@ -13,7 +13,6 @@ use core::pin::pin;
 use core::task::{Context, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
-use oer_portable_crypto_software_curve::run;
 use oer_portable_memory_hand_over::{Circulation, Ends, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
@@ -88,6 +87,7 @@ use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
+use crate::curve::{Curve, Owner};
 use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
 use crate::network::{Air, NETWORK_ON, Network, OWN};
 use crate::rules::{Asks, EndOf};
@@ -249,7 +249,8 @@ struct Application<'id, T, P> {
     stop: Option<Permission<'id, kind::Stop>>,
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
-    computed: Option<Of<Completion<StationAsker>, Completion<ResponderAsker>>>,
+    /// The engine of the station's role, and that of the access point's.
+    curve: (Curve<StationAsker>, Curve<ResponderAsker>),
     retired: Option<Retired<'id, T, P>>,
 }
 
@@ -426,14 +427,19 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
         operation: Of<Operation<'_, StationAsker>, Operation<'_, ResponderAsker>>,
     ) {
         self.log.computed = true;
-        self.computed = Some(match operation {
-            Of::Station(operation) => Of::Station(run(operation)),
-            Of::AccessPoint(operation) => Of::AccessPoint(run(operation)),
-        });
+        let (station, access_point) = &mut self.curve;
+        match operation {
+            Of::Station(operation) => station.compute(operation),
+            Of::AccessPoint(operation) => access_point.compute(operation),
+        }
     }
     fn completion(&mut self) -> Option<Of<Completion<StationAsker>, Completion<ResponderAsker>>> {
-        self.log.computed = false;
-        self.computed.take()
+        let (station, access_point) = &mut self.curve;
+        let station = station.completion().map(Of::Station);
+        let came = station.or_else(|| access_point.completion().map(Of::AccessPoint));
+        // The other's may be there still.
+        self.log.computed = came.is_some();
+        came
     }
     fn retired(
         &mut self,
@@ -478,6 +484,11 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
 
 /// The same of a radio that may be on one air with another.
 pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
+    lives_with(plan, behind, Owner::Lives).await
+}
+
+/// The same, and what becomes of its curve engines' owner.
+pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owner) -> Shown {
     let mut radio_lane = Circulation::<RadioWord<PortOn>, RadioEndWord, RADIO_TICKETS>::new();
     let mut station_lane = Circulation::<
         StationWord<ModelBlock, ModelCaps>,
@@ -746,7 +757,7 @@ pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
                                                 stop: Some(roles.access_point.stop),
                                                 shutdown: Some(shutdown),
                                                 log: Log::new(),
-                                                computed: None,
+                                                curve: (Curve::new(owner), Curve::new(owner)),
                                                 retired: None,
                                             };
                                             controller
