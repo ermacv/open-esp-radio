@@ -74,6 +74,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 let ran = timer.now().checked_duration_since(since);
                 let seconds = ran.map_or(0, Duration::whole_secs);
                 log!(lane, Info, "running for {} s", seconds);
+                // Where `cargo fw run` ends; the program goes on.
+                if seconds == 3 {
+                    log!(lane, Info, "OER-RESULT: pass it runs");
+                }
                 if let Some(next) = timer.now().checked_add(Duration::from_secs(1)) {
                     timer.wait_until(next).await;
                 }
