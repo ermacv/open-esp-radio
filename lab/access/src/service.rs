@@ -10,11 +10,17 @@ use oer_lab_client::{
     protocol::{LEASE_ENV, LeaseRequest, Operation},
 };
 use oer_lab_model::{BoardRole, Stand};
-use oer_lab_records::{claims::Claim, journal::ImageIdentity, readiness::Readiness};
+use oer_lab_records::{
+    claims::Claim,
+    journal::ImageIdentity,
+    maintenance::{Maintenance, STAND_SERVICE},
+    readiness::Readiness,
+    status::{Status, format_duration},
+};
 
 use crate::{
     Beside, Program, Result,
-    select::{Listed, Uses, select},
+    select::{Listed, Now, Uses, select},
 };
 
 /// The stand file, which a laboratory has.
@@ -27,19 +33,22 @@ pub(crate) fn boards(program: &Program) -> Result<Vec<Listed>> {
     let stand = stand()?;
     let mut client = Client::open(program.parent, &program.command)?;
     // Inside a lease its boards are this command's own.
-    let resources = match std::env::var_os(LEASE_ENV) {
-        Some(_) => Vec::new(),
-        None => client.report()?.resources,
+    let report = match std::env::var_os(LEASE_ENV) {
+        Some(_) => None,
+        None => Some(client.report()?),
     };
+    // A list needs no owner: without one, all that somebody keeps is out of service.
+    let owner = oer_lab_client::owner::from_environment()
+        .map(|owner| owner.to_string())
+        .unwrap_or_default();
     let mut boards = Vec::new();
     for board in client.inventory()? {
         if let Some(warning) = &board.warning {
             eprintln!("warning: {warning}");
         }
-        let resource = format!("board:{}", board.mac);
-        let free = !resources
-            .iter()
-            .any(|(name, now)| *name == resource && !matches!(now, Readiness::Ready { .. }));
+        let now = report
+            .as_ref()
+            .map_or(Now::Free, |report| now(report, &board.mac, &owner));
         boards.push(Listed {
             chip: stand
                 .board_by_mac(&board.mac)
@@ -47,21 +56,60 @@ pub(crate) fn boards(program: &Program) -> Result<Vec<Listed>> {
             id: board.id,
             mac: DeviceId::parse(&board.mac)?,
             port: board.tty,
-            free,
+            now,
         });
     }
     Ok(boards)
 }
 
+/// What the board `mac` does now as `report` has it, for a request of `owner`.
+fn now(report: &Status, mac: &str, owner: &str) -> Now {
+    let kept = |entry: &&Maintenance| {
+        entry.owner != owner && (entry.mac == mac || entry.mac == STAND_SERVICE)
+    };
+    if let Some(kept) = report.maintenance.iter().find(kept) {
+        return Now::OutOfService(format!("{} keeps it: {}", kept.owner, kept.reason));
+    }
+    let resource = format!("board:{mac}");
+    let found = report.resources.iter().find(|(name, _)| *name == resource);
+    let Some((_, readiness)) = found else {
+        return Now::Free;
+    };
+    match readiness {
+        Readiness::Ready { .. } => Now::Free,
+        Readiness::InUse { lease, .. } => {
+            let holder = report.holders.iter().find(|holder| holder.id == *lease);
+            Now::Used(holder.map_or_else(
+                || "somebody who lets it go now".to_owned(),
+                |holder| {
+                    format!(
+                        "{} for `{}`, {} of about {}",
+                        holder.owner,
+                        holder.work,
+                        format_duration(holder.elapsed),
+                        format_duration(holder.estimate)
+                    )
+                },
+            ))
+        }
+        Readiness::Recovering { .. } => {
+            Now::Used("the laboratory, which resets it after its last use".to_owned())
+        }
+        Readiness::Unavailable { reason, .. } => Now::OutOfService(reason.clone()),
+    }
+}
+
 /// The board that `named` names in the stand file, on USB or not: the service may bring it back. Any other name,
 /// and none, is looked for among the attached ones.
 pub(crate) fn board(program: &Program, named: Option<&str>, uses: Uses) -> Result<Listed> {
+    // Whom it is lent to is asked before a build of minutes too.
+    oer_lab_client::owner::from_environment()?;
     let stand = stand()?;
     let Some(entry) = named.and_then(|name| stand.board(name)) else {
-        return Ok(select(&boards(program)?, named, uses)?);
+        return Ok(select(&boards(program)?, named, uses, &program.command)?);
     };
     if !uses.takes(Some(&entry.chip)) {
-        return Err(format!("board {}: {}", entry.id, uses.refuses(&entry.chip)).into());
+        return Err(uses.refuses(&entry.id, &entry.chip).into());
     }
     listed(entry)
 }
@@ -105,7 +153,7 @@ fn listed(entry: &oer_lab_model::Board) -> Result<Listed> {
         mac: entry.device_id()?,
         chip: Some(entry.chip.clone()),
         port: None,
-        free: true,
+        now: Now::Free,
     })
 }
 

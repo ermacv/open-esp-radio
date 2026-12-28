@@ -16,8 +16,8 @@ use oer_lab_records::{
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
-        EchoCount, ManagementProtection, RouterBeacons, RouterChannelWidth, RouterCoexistence,
-        RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
+        EchoCount, ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat,
+        RouterOperation, RouterSecurity, RsnOverriding,
     },
 };
 
@@ -258,7 +258,6 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
                     .map_or(RouterCoexistence::Ignored, |scan_seconds| {
                         RouterCoexistence::Heeded { scan_seconds }
                     }),
-                beacons: RouterBeacons::Protected,
                 forward_host: None,
             },
         )?;

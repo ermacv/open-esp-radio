@@ -274,7 +274,7 @@ fn the_stand_s_report_names_every_part() {
 #[test]
 fn a_laptop_operation_keeps_its_form() {
     use oer_lab_records::laptop::{
-        LaptopCoexistence, LaptopNetwork, LaptopOperation, LaptopServed,
+        LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopOperation, LaptopServed,
     };
     let serve = |network| LaptopOperation::Serve {
         ssid: "s".to_owned(),
@@ -290,10 +290,11 @@ fn a_laptop_operation_keeps_its_form() {
         width: RouterChannelWidth::Mhz40Below,
         security: RouterSecurity::Wpa3,
         coexistence: LaptopCoexistence::HeededUnscanned { scan_seconds: 30 },
+        beacons: LaptopBeacons::Protected,
     });
     form(
         &wide,
-        r#"{"laptop":"serve","ssid":"s","passphrase":"a-secret","channel":9,"network":{"ht":{"width":"mhz40-below","security":"wpa3","coexistence":{"heeded-unscanned":{"scan_seconds":30}}}}}"#,
+        r#"{"laptop":"serve","ssid":"s","passphrase":"a-secret","channel":9,"network":{"ht":{"width":"mhz40-below","security":"wpa3","coexistence":{"heeded-unscanned":{"scan_seconds":30}},"beacons":"protected"}}}"#,
     );
     assert!(!format!("{wide:?}").contains("a-secret"));
     form(
@@ -369,7 +370,6 @@ fn a_phone_operation_and_its_results_keep_their_forms() {
 
 #[test]
 fn a_router_operation_is_tagged_by_its_name() {
-    use oer_lab_records::router::RouterBeacons;
     let mac = || "02:00:00:00:00:01".to_owned();
     let address = Ipv4Addr::new(10, 0, 0, 1);
     for (operation, json) in [
@@ -381,10 +381,9 @@ fn a_router_operation_is_tagged_by_its_name() {
                 format: RouterFormat::Ht(RouterChannelWidth::Mhz40Below),
                 security: RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
                 coexistence: RouterCoexistence::Heeded { scan_seconds: 30 },
-                beacons: RouterBeacons::Protected,
                 forward_host: Some(address),
             },
-            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":"without"},"coexistence":{"heeded":{"scan_seconds":30}},"beacons":"protected","forward_host":"10.0.0.1"}"#,
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":"without"},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
         ),
         (
             RouterOperation::VerifyObservationTools,

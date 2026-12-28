@@ -12,7 +12,7 @@ use oer_hil_services_station::{
     Akm, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands, Linked,
     Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security, Why,
 };
-use oer_lab_records::router::{ManagementProtection, RouterBeacons, RouterSecurity};
+use oer_lab_records::router::{ManagementProtection, RouterSecurity};
 use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::network::Network;
 use crate::station::{ANSWER, joins, leases, names, stands};
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
     Case {
         name: "wpa2",
         run: wpa2,
@@ -40,6 +40,10 @@ const CASES: [Case; 5] = [
     Case {
         name: "five-minutes",
         run: five_minutes,
+    },
+    Case {
+        name: "protected-beacons",
+        run: protected_beacons,
     },
 ];
 
@@ -86,7 +90,7 @@ fn joined_by(
     security: Security,
     is_wrong: impl Fn(Why) -> bool,
 ) -> Result<(), Failure> {
-    let network = Network::served(cx, network, RouterBeacons::Protected)?;
+    let network = Network::served(cx, network)?;
     names(cx, &network, security, network.another())?;
     let wrong = cx.call(Connect, GIVES_UP)?;
     cx.measure("wrong-password", json!(format!("{wrong:?}")));
@@ -155,7 +159,7 @@ fn joined_by(
 
 /// An address, echoes of the router and of this host, and a stream there and back.
 fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (_network, _) = in_a_network(cx, RouterBeacons::Open)?;
+    let (_network, _) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
     let answered = traffic::pings(cx, "pings", address)?;
     let datagrams = traffic::datagrams(address)?;
@@ -184,7 +188,7 @@ fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// A link that ends and is made again; then the radio's end, and its second start.
 fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (network, first) = in_a_network(cx, RouterBeacons::Protected)?;
+    let (network, first) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
     leaves(cx)?;
     check(
@@ -213,10 +217,8 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
 ///
 /// An access point ends the link of a station that does not answer a group key handshake
 /// (IEEE Std 802.11-2024, 12.7.7.4), so a link that stands has answered each.
-/// Its beacons are protected by a key that is renewed with it, and none that the station does not verify holds a link:
-/// so the key of each renewal is the network's.
 fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (network, _) = in_a_network(cx, RouterBeacons::Protected)?;
+    let (network, _) = in_a_network(cx)?;
     let rekeys = network.renews_its_group_key(cx)?;
     check(
         rekeys == Some(REKEYS),
@@ -247,9 +249,40 @@ fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ends(cx)
 }
 
-/// The station in a fresh network of WPA3, with such `beacons`.
-fn in_a_network(cx: &mut Cx<'_>, beacons: RouterBeacons) -> Result<(Network, Linked), Failure> {
-    let network = Network::served(cx, RouterSecurity::Wpa3, beacons)?;
+/// The laptop's network, which protects its beacons and renews their key three times while the laptop pings the
+/// station a hundred times.
+///
+/// The station drops a beacon that its key does not prove, and a link without one that does ends behind a
+/// silence of 6 s and five probes. So one that stands has read the network's beacons under each of the keys.
+fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, serves) = Network::of_the_laptop(cx)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    let linked = joins(cx, LINK)?;
+    let address = leases(cx, LINK)?;
+    let before = stands(cx)?;
+    let answered = traffic::of_the_laptop(cx, address)?;
+    let now = stands(cx)?;
+    cx.measure(
+        "protected-beacons",
+        json!({
+            "protection": format!("{:?}", linked.protection),
+            "answered": answered,
+            "link": format!("{:?}", now.link),
+        }),
+    );
+    check(
+        now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
+        format!("the link fell: {now:?}"),
+    )?;
+    check(answered >= 95, format!("{answered} of 100 pings came back"))?;
+    leaves(cx)?;
+    serves.end(ANSWER)?;
+    Ok(())
+}
+
+/// The station in a fresh network of WPA2 and WPA3, by WPA3.
+fn in_a_network(cx: &mut Cx<'_>) -> Result<(Network, Linked), Failure> {
+    let network = Network::served(cx, RouterSecurity::Wpa3)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
     let linked = joins(cx, LINK)?;
     Ok((network, linked))

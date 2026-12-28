@@ -422,9 +422,11 @@ impl Scheduler {
         granted
     }
 
-    /// Whether every stateful resource ticket `id` holds is ready and, when
-    /// it uses the air, what every other stateful resource of the stand may
-    /// put on the air is known.
+    /// The stand's stateful resources.
+    pub(crate) fn stand(&self) -> &[String] {
+        &self.stand
+    }
+
     /// What keeps the waiting ticket `id` from any grant until someone
     /// returns it: each unavailable resource it claims, and with the air
     /// each one that may radiate unknown to the stand, with its reason.
@@ -447,6 +449,9 @@ impl Scheduler {
             .collect()
     }
 
+    /// Whether every stateful resource ticket `id` holds is ready and, when
+    /// it uses the air, what every other stateful resource of the stand may
+    /// put on the air is known.
     fn ready(&self, id: u64) -> bool {
         let Some(ticket) = self.state.queue.iter().find(|ticket| ticket.id == id) else {
             return false;

@@ -48,8 +48,8 @@ use oer_lab_capture::{
     quote,
 };
 use oer_lab_records::router::{
-    ManagementProtection, RouterBeacons, RouterChannelWidth, RouterCoexistence, RouterFormat,
-    RouterSecurity, RsnOverriding, STATION_BSSID,
+    ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterSecurity,
+    RsnOverriding,
 };
 use oer_protocols_ieee80211_wire::channel::Frequency;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
@@ -71,7 +71,7 @@ pub const SETTLE_PAUSE: Duration = Duration::from_secs(2);
 /// The options of the wireless configuration that leave the router; every
 /// other one (`key`, `sae_password`, `auth_secret`, `wpa_psk_file`, …) stays
 /// there.
-pub const ALLOWED_OPTIONS: [&str; 21] = [
+pub const ALLOWED_OPTIONS: [&str; 19] = [
     "device",
     "mode",
     "disabled",
@@ -91,8 +91,6 @@ pub const ALLOWED_OPTIONS: [&str; 21] = [
     "rsn_override",
     "ht_coex",
     "noscan",
-    "beacon_prot",
-    "macaddr",
 ];
 /// The section types whose lines leave the router.
 pub const ALLOWED_TYPES: [&str; 2] = ["wifi-device", "wifi-iface"];
@@ -148,7 +146,6 @@ enum Security {
         joined: RouterSecurity,
         passphrase: Zeroizing<String>,
         coexistence: RouterCoexistence,
-        beacons: RouterBeacons,
     },
 }
 
@@ -158,7 +155,6 @@ pub struct Station<'a> {
     pub passphrase: &'a str,
     pub security: RouterSecurity,
     pub coexistence: RouterCoexistence,
-    pub beacons: RouterBeacons,
 }
 
 /// What OpenWrt and its `hostapd` call a [`RouterSecurity`].
@@ -292,7 +288,6 @@ impl Profile {
             passphrase,
             security,
             coexistence,
-            beacons,
         } = *station;
         if let RouterCoexistence::Heeded { scan_seconds } = coexistence
             && !SCAN_SECONDS.contains(&scan_seconds)
@@ -313,7 +308,6 @@ impl Profile {
             joined: security,
             passphrase: Zeroizing::new(passphrase.to_owned()),
             coexistence,
-            beacons,
         };
         Ok(profile)
     }
@@ -398,7 +392,6 @@ impl Profile {
             Security::Station {
                 joined,
                 coexistence,
-                beacons,
                 ..
             } => {
                 let words = words(*joined);
@@ -421,8 +414,6 @@ impl Profile {
                         ))?
                     ));
                 }
-                steps.push(set(&self.ap_section, "beacon_prot", protecting(*beacons))?);
-                steps.push(set(&self.ap_section, "macaddr", STATION_BSSID)?);
                 steps.push(set(
                     &self.ap_section,
                     "wpa_group_rekey",
@@ -473,16 +464,6 @@ impl Profile {
 
 /// `hostapd`'s word for the seconds between two scans, for which OpenWrt has no setting.
 const SCAN_INTERVAL: &str = "obss_interval";
-
-/// `beacon_prot`, which OpenWrt sets where nobody does.
-///
-/// SOURCE: OpenWrt 25.12, `package/network/config/wifi-scripts/files-ucode/usr/share/ucode/wifi/ap.uc`.
-const fn protecting(beacons: RouterBeacons) -> &'static str {
-    match beacons {
-        RouterBeacons::Open => "0",
-        RouterBeacons::Protected => "1",
-    }
-}
 
 /// `ht_coex` and `noscan`. With `noscan` this `hostapd` reads no report of a station, whatever `ht_coex` says,
 /// and does not look for others itself before it is 40 MHz wide.
@@ -579,13 +560,12 @@ const RADIO_LINES: [&str; 6] = [
     "noscan",
     SCAN_INTERVAL,
 ];
-const NETWORK_LINES: [&str; 6] = [
+const NETWORK_LINES: [&str; 5] = [
     "wpa",
     "wpa_key_mgmt",
     "wpa_pairwise",
     "ieee80211w",
     "rsn_override_key_mgmt",
-    "beacon_prot",
 ];
 
 /// Hold what the router runs against `profile`: OpenWrt makes the program's file of the settings, by
@@ -597,7 +577,6 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
     let Security::Station {
         joined,
         coexistence,
-        beacons,
         ..
     } = profile.security
     else {
@@ -677,10 +656,6 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
     }
     if line("rsn_override_key_mgmt").is_some() != (words.overriding == "1") {
         return Err("the router's network differs from the profile in RSN overriding".to_owned());
-    }
-    // Without protected management frames the program has no line of it.
-    if words.protection != "0" && line("beacon_prot").unwrap_or("0") != protecting(beacons) {
-        return Err("the router's network differs from the profile in its beacons".to_owned());
     }
     Ok(())
 }
@@ -1196,14 +1171,8 @@ impl Wireless {
 
     /// Step 2: the sections fit the profile; the radio.
     fn check_before(&self, profile: &Profile) -> Result<&Section> {
-        let (radio, ap) = self.sections(profile)?;
+        let (radio, _) = self.sections(profile)?;
         self.refuse_others(profile)?;
-        if ap.option("macaddr").is_some_and(|is| is != STATION_BSSID) {
-            return Err(format!(
-                "the router's {} has an address that is not ours: look at it there",
-                ap.name
-            ));
-        }
         Ok(radio)
     }
 
@@ -1237,7 +1206,6 @@ impl Wireless {
         if let Security::Station {
             joined,
             coexistence,
-            beacons,
             ..
         } = profile.security
         {
@@ -1249,8 +1217,6 @@ impl Wireless {
                 (ap, "ieee80211r", "0"),
                 (ap, "ieee80211w", words.protection),
                 (ap, "rsn_override", words.overriding),
-                (ap, "beacon_prot", protecting(beacons)),
-                (ap, "macaddr", STATION_BSSID),
                 (ap, "wpa_group_rekey", rekey.as_str()),
                 (radio, "ieee80211ax", profile.channel.ieee80211ax()),
                 (radio, "ht_coex", heeds),

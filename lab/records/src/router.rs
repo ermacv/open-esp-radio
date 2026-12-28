@@ -177,20 +177,6 @@ pub struct CaptureReport {
     pub diagnostics: String,
 }
 
-/// Whether the router's network protects its beacons.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RouterBeacons {
-    Open,
-    /// By a key that each station gets that protects its management frames (IEEE Std 802.11-2024, 11.52): what
-    /// OpenWrt does where nobody says otherwise. A network without such stations has none of it.
-    Protected,
-}
-
-/// The address of the router's station network, a local one of nobody's device: what is kept of the air shows no
-/// other, also where a MIC covers it.
-pub const STATION_BSSID: &str = "02:00:00:00:00:0d";
-
 /// One operation on the lab router.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "router", rename_all = "kebab-case", deny_unknown_fields)]
@@ -209,7 +195,6 @@ pub enum RouterOperation {
         format: RouterFormat,
         security: RouterSecurity,
         coexistence: RouterCoexistence,
-        beacons: RouterBeacons,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
     },

@@ -16,7 +16,7 @@ use crate::{
 
 /// The waiting tickets served before `ticket` that conflict with it, in
 /// service order.
-fn ahead<'a>(state: &'a State, ticket: &Ticket) -> Vec<&'a Ticket> {
+pub(crate) fn ahead<'a>(state: &'a State, ticket: &Ticket) -> Vec<&'a Ticket> {
     let mut ahead = state
         .queue
         .iter()

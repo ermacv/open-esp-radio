@@ -354,7 +354,7 @@ fn a_client_of_protocol_5_is_refused_at_its_hello_before_any_operation() {
     // greets with protocol 5 and sends its requests at once: the service
     // refuses the hello and ends the connection, so nothing after it is
     // served.
-    assert_eq!(PROTOCOL, 17);
+    assert_eq!(PROTOCOL, 19);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -468,7 +468,7 @@ fn a_flash_of_this_protocol_reaches_the_drivers_as_its_client_sent_it() {
     // A flash names no way to the board: the service hands the request of a
     // client of this protocol to its drivers unchanged, which write over
     // USB, and answers what they answered.
-    assert_eq!(PROTOCOL, 17);
+    assert_eq!(PROTOCOL, 19);
     let fs = Arc::new(Memory::new());
     let fake = Fake::new();
     let service = open(&fs, &fake);
@@ -595,6 +595,50 @@ fn a_failed_recovery_holds_the_board_until_a_person_returns_it() {
     assert!(person.return_resource("board:unknown").is_err());
     person.return_resource(&board(A)).unwrap();
     let _next = next.join().unwrap().unwrap();
+}
+
+/// One that waits is told who has the board and for which command, and told again as that changes.
+#[test]
+fn one_that_waits_is_told_who_has_the_board_and_when_that_changes() {
+    let fs = Arc::new(Memory::new());
+    let fake = Fake::new();
+    let service = open(&fs, &fake);
+    service.wait_until(ready);
+    let mut holder = client(&service);
+    // Granted at once: nothing is said.
+    let mut silent = Vec::new();
+    let mut say = |message: &str| silent.push(message.to_owned());
+    holder.acquire(request("ann"), &mut say).unwrap();
+    assert!(silent.is_empty(), "{silent:?}");
+
+    let waiter = service.clone();
+    let next = std::thread::spawn(move || {
+        let mut next = client(&waiter);
+        let mut told = Vec::new();
+        let granted = next.acquire(request("bob"), &mut |message| told.push(message.to_owned()));
+        granted.map(|_| (told, next))
+    });
+    service.wait_until(|status| !status.waiting.is_empty());
+    // The queue is looked at again, and nothing is another for the one that waits.
+    let mut beside = client(&service);
+    let air = LeaseRequest {
+        claims: vec![Claim::shared(oer_lab_records::claims::AIR)],
+        ..request("eve")
+    };
+    beside.acquire(air, &mut |_| {}).unwrap();
+    beside.release().into_result().unwrap();
+    fake.recovery.close();
+    let release = std::thread::spawn(move || holder.release().into_result());
+    service.wait_until(|status| status.holders.is_empty() && !status.recovering.is_empty());
+    fake.recovery.open();
+    release.join().unwrap().unwrap();
+    let (told, _next) = next.join().unwrap().unwrap();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        told[0].contains("ann uses ") && told[0].contains(" for `test`"),
+        "{told:?}"
+    );
+    assert!(told[1].contains("brings"), "{told:?}");
 }
 
 #[test]

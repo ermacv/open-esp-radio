@@ -111,7 +111,6 @@ pub(crate) fn run(
             format,
             security,
             coexistence,
-            beacons,
             forward_host,
         } => {
             if !router.channels.contains(channel) {
@@ -131,7 +130,6 @@ pub(crate) fn run(
                     passphrase,
                     security: *security,
                     coexistence: *coexistence,
-                    beacons: *beacons,
                 },
             )?;
             router::admit(&mut router.ssh, &router.radio, channel, &router.phys)?;

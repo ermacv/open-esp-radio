@@ -9,9 +9,10 @@ router.
 | --- | --- |
 | `wpa2` | A wrong password ends as one: a failed handshake, or the access point's farewell with reason 2 or 15. The right one links, by a pre-shared key, with management frames protected. The ear heard an open handshake |
 | `wpa3` | The same by SAE, whose wrong password ends the SAE exchange |
-| `traffic` | In a network whose beacons are open, as they are in no other case: an address; 9 of 10 pings of the router and 9 of 10 datagrams of this host come back; 64 KiB go over TCP and come back whole |
+| `traffic` | An address; 9 of 10 pings of the router and 9 of 10 datagrams of this host come back; 64 KiB go over TCP and come back whole |
 | `again` | A disconnect and a connect give the same link, and the same behind the radio's end and its second start, with the same address |
-| `five-minutes` | The router renews its group key and the key of its beacons every 30 s, which a station has to answer to keep its link; a link whose beacons do not verify ends within its silence of 6 s and five probes. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
+| `five-minutes` | The router renews its group key every 30 s, which a station has to answer to keep its link. Ten datagrams a second go to the device and come back: the link never falls, no more than 30 of 3 000 are missing, and at the end the radio is down within 5 s, which it is once every buffer is home |
+| `protected-beacons` | The laptop serves a network of WPA3 that protects its beacons and renews their key every 30 s, and pings the device 100 times, once a second: 95 come back, and the link never falls. A link whose beacons do not verify ends within some 9 s, so each key is the network's |
 
 Read out and not judged: how long a secret takes, the time from the link to the first lease, the round trips, and what the radio
 refused of what it received, by reason, with what it lost for want of room at the network. A frame that cannot be

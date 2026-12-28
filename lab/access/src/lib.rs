@@ -35,7 +35,7 @@ use oer_lab_client::client::{Client, Running};
 pub use choice::Asked;
 use choice::{Choice, Laboratory, Lease};
 use console::Console;
-pub use select::{Listed, Uses, table};
+pub use select::{Listed, Now, Uses, table};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -75,10 +75,7 @@ pub struct Board {
 impl Board {
     /// Its name for a person: the stand file's, or its MAC.
     pub fn name(&self) -> &str {
-        self.listed
-            .id
-            .as_deref()
-            .unwrap_or_else(|| self.listed.mac.as_str())
+        self.listed.name()
     }
 }
 
@@ -116,7 +113,9 @@ impl Way {
     /// There is none, or several.
     pub fn board(&self, named: Option<&str>, uses: Uses) -> Result<Board> {
         let listed = match self.choice {
-            Choice::Direct(_) => select::select(&direct::boards()?, named, uses)?,
+            Choice::Direct(_) => {
+                select::select(&direct::boards()?, named, uses, &self.program.command)?
+            }
             Choice::Service => service::board(&self.program, named, uses)?,
         };
         Ok(Board { listed, uses })
@@ -130,7 +129,9 @@ impl Way {
     pub fn device(&self, named: Option<&str>, chips: &'static [&'static str]) -> Result<Board> {
         let uses = Uses::Changes(chips);
         let listed = match self.choice {
-            Choice::Direct(_) => select::select(&direct::boards()?, named, uses)?,
+            Choice::Direct(_) => {
+                select::select(&direct::boards()?, named, uses, &self.program.command)?
+            }
             Choice::Service => service::device(&self.program, named, chips)?,
         };
         Ok(Board { listed, uses })
@@ -181,6 +182,12 @@ impl Way {
     }
 
     fn holding(&self, boards: &[&Board], beside: &Beside) -> Result<Holding> {
+        let names = boards.iter().map(|board| board.name());
+        eprintln!(
+            "{}: taking {}",
+            self.program.name,
+            names.collect::<Vec<_>>().join(", ")
+        );
         let laboratory = match self.choice {
             Choice::Direct(laboratory) => laboratory,
             Choice::Service => {

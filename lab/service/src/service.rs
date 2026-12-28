@@ -384,6 +384,8 @@ struct Inner {
     /// The connection waiting for each ticket, and whether its work is
     /// divisible.
     tickets: BTreeMap<u64, (u64, bool)>,
+    /// What each waiting ticket's client was last told that it waits for.
+    told: BTreeMap<u64, Vec<String>>,
     /// The owner and reason of each waiting maintenance ticket.
     maintenance: BTreeMap<u64, (String, String)>,
     leases: BTreeMap<u64, Lease>,
@@ -555,6 +557,7 @@ impl Service {
                 inner: Mutex::new(Inner {
                     scheduler,
                     tickets: BTreeMap::new(),
+                    told: BTreeMap::new(),
                     maintenance: BTreeMap::new(),
                     leases: BTreeMap::new(),
                     connections: BTreeMap::new(),
@@ -1049,18 +1052,6 @@ impl Service {
         if let Some(maintenance) = maintenance {
             inner.maintenance.insert(ticket, maintenance);
         }
-        let blocked = inner.scheduler.blocked_by(ticket);
-        outbox.push(&Reply::Waiting {
-            ticket,
-            message: if blocked.is_empty() {
-                format!("queued as #{ticket}")
-            } else {
-                format!(
-                    "queued as #{ticket}, waiting for {}: `cargo stand devices release` returns it",
-                    blocked.join(", ")
-                )
-            },
-        });
         self.pump(&mut inner);
     }
 
@@ -1581,7 +1572,48 @@ impl Service {
                 );
             }
         }
+        self.tell(inner);
         self.shared.changed.notify_all();
+    }
+
+    /// Tell each client whose request waits what it waits for, and again whenever that is another.
+    fn tell(&self, inner: &mut Inner) {
+        let Inner {
+            tickets,
+            told,
+            scheduler,
+            connections,
+            ..
+        } = inner;
+        told.retain(|ticket, _| tickets.contains_key(ticket));
+        if tickets.is_empty() {
+            return;
+        }
+        // A name is for the reader alone: without the stand file a board is its MAC.
+        let stand = self.shared.arbiter.stand().ok();
+        let name = |resource: &str| {
+            let mac = resource.strip_prefix("board:");
+            let id = mac.and_then(|mac| stand.as_ref()?.board_by_mac(mac));
+            id.map_or_else(
+                || mac.unwrap_or(resource).to_owned(),
+                |board| board.id.clone(),
+            )
+        };
+        for (ticket, (connection, _)) in &*tickets {
+            let waits = scheduler.waits_for(*ticket, &name);
+            let what = waits.iter().map(|wait| wait.what.clone()).collect();
+            if waits.is_empty() || told.get(ticket) == Some(&what) {
+                continue;
+            }
+            if let Some(outbox) = connections.get(connection) {
+                let waits = waits.iter().map(ToString::to_string).collect::<Vec<_>>();
+                outbox.push(&Reply::Waiting {
+                    ticket: *ticket,
+                    message: format!("waiting: {}", waits.join("; ")),
+                });
+            }
+            told.insert(*ticket, what);
+        }
     }
 
     /// Hold `resource`, if it is a board that is not held yet, for `by`: from here to the end of its recovery

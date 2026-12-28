@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 /// operation. A change of the service's state schema changes it too, and one of what an
 /// operation's request means or its result holds, the manifest of a flashed bundle among it: a service of another tree that is busy goes on
 /// serving every client of its protocol.
-pub const PROTOCOL: u32 = 17;
+pub const PROTOCOL: u32 = 19;
 /// The token a command runs under: its client joins the lease the token
 /// belongs to, for no more than the token allows, instead of queueing.
 pub const LEASE_ENV: &str = "OER_LAB_LEASE";
@@ -352,7 +352,8 @@ pub enum Reply {
     Begun {
         message: String,
     },
-    /// The lease request waits as ticket `ticket`.
+    /// The lease request waits as ticket `ticket`: for whom, and for which command. Said again when that is
+    /// another; never said of a request that is granted at once.
     Waiting {
         ticket: u64,
         message: String,

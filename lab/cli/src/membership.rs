@@ -20,7 +20,7 @@ use oer_lab_records::{
     },
     laptop::{LaptopOperation, SERVED_ADDRESS},
     readiness::{LAPTOP, ROUTER},
-    router::{EchoCount, RouterBeacons, RouterCoexistence, RouterOperation, RouterSecurity},
+    router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity},
     station::{
         ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationProfile,
         StationSecurity,
@@ -142,7 +142,6 @@ pub(crate) fn check(
                         format: args.format.on(channel),
                         security: args.security.is(),
                         coexistence: RouterCoexistence::Ignored,
-                        beacons: RouterBeacons::Protected,
                         forward_host: None,
                     },
                 },

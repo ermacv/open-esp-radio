@@ -12,7 +12,10 @@ use std::time::Duration;
 
 use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned};
 use oer_lab_capture::{Machine, quote};
-use oer_lab_records::laptop::{LaptopCoexistence, LaptopNetwork, LaptopServed, SERVED_ADDRESS};
+use oer_lab_records::laptop::{
+    LaptopBeacons, LaptopCoexistence, LaptopNetwork, LaptopServed, PROTECTED_BSSID,
+    PROTECTED_REKEY_SECONDS, SERVED_ADDRESS,
+};
 use oer_lab_records::router::{
     ManagementProtection, RouterChannelWidth, RouterSecurity, RsnOverriding,
 };
@@ -83,6 +86,14 @@ impl Served {
         {
             return Err("the passphrase must be 8 to 63 printable ASCII bytes".to_owned());
         }
+        if let LaptopNetwork::Ht {
+            security: RouterSecurity::Wpa2(ManagementProtection::Off),
+            beacons: LaptopBeacons::Protected,
+            ..
+        } = network
+        {
+            return Err("beacons are protected where management frames are".to_owned());
+        }
         if country.len() != 2 || !country.bytes().all(|byte| byte.is_ascii_uppercase()) {
             return Err("the country is not two uppercase letters".to_owned());
         }
@@ -148,8 +159,13 @@ impl Served {
             LaptopNetwork::Ht {
                 security,
                 coexistence,
+                beacons,
                 ..
             } => {
+                if beacons == LaptopBeacons::Protected {
+                    say("beacon_prot=1");
+                    say(&format!("wpa_group_rekey={PROTECTED_REKEY_SECONDS}"));
+                }
                 say("hw_mode=g");
                 say("ieee80211n=1");
                 say("wmm_enabled=1");
@@ -348,12 +364,20 @@ impl<M: Machine> Radio<M> {
         format!(
             "set -e\n{phy}\numask 077\nrm -rf {state}/served\nmkdir {state}/served\n\
              cat > {state}/served/hostapd.conf <<'OER_HOSTAPD'\n{file}OER_HOSTAPD\n\
-             iw phy \"$phy\" interface add {interface} type managed addr \"$(cat /sys/class/ieee80211/\"$phy\"/macaddress)\"\n\
+             iw phy \"$phy\" interface add {interface} type managed addr {address}\n\
              exec stdbuf -oL {hostapd} {state}/served/hostapd.conf\n",
             phy = self.phy(),
             state = self.state,
             file = served.configuration(&self.interface),
             interface = self.interface,
+            address = match served.network {
+                LaptopNetwork::Ht {
+                    beacons: LaptopBeacons::Protected,
+                    ..
+                } => PROTECTED_BSSID,
+                LaptopNetwork::Ht { .. } | LaptopNetwork::Dsss =>
+                    "\"$(cat /sys/class/ieee80211/\"$phy\"/macaddress)\"",
+            },
         )
     }
 
