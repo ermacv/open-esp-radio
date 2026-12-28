@@ -32,8 +32,8 @@ mod transactions;
 
 pub use error::{Error, ErrorKind};
 pub use source::{
-    Elements, FieldOrModify, FixedRegisterImage, Part, Partition, PartitionImageRead, PolicyFile,
-    RecordWord, Triggers, Unclaimed, WholeWordBits, ZeroBasedFieldWrite,
+    Elements, FieldOrModify, FixedRegisterImage, Part, Partition, PolicyFile, RecordWord, Triggers,
+    Unclaimed, WholeWordBits, ZeroBasedFieldWrite,
 };
 
 /// One part: its partition's position in the file and its own in the

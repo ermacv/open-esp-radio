@@ -22,8 +22,6 @@ pub struct PolicyFile {
     #[serde(default)]
     pub record_words: Vec<RecordWord>,
     #[serde(default)]
-    pub partition_image_reads: Vec<PartitionImageRead>,
-    #[serde(default)]
     pub zero_based_field_writes: Vec<ZeroBasedFieldWrite>,
     #[serde(default)]
     pub fixed_register_images: Vec<FixedRegisterImage>,
@@ -159,15 +157,6 @@ pub struct RecordWord {
     pub register: String,
     /// Which record keeps the word, and why the fields do not suffice.
     pub reason: String,
-    pub sources: Vec<String>,
-}
-
-/// Every readable word of one partition, by index.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct PartitionImageRead {
-    pub name: String,
-    pub partition: String,
     pub sources: Vec<String>,
 }
 

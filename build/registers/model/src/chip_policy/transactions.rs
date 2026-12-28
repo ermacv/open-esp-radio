@@ -762,37 +762,6 @@ impl<'a, 'm: 'a> Checker<'a, 'm> {
             // Some owner reads the word: the method is of its read value.
             self.owner(entity, target, None)?;
         }
-        for read in &file.partition_image_reads {
-            let entity = read.name.as_str();
-            self.begin(entity, &read.sources)?;
-            let partition = file
-                .partitions
-                .iter()
-                .position(|partition| partition.name == read.partition)
-                .ok_or_else(|| {
-                    self.error(
-                        entity,
-                        ErrorKind::Transaction(format!(
-                            "partition {} is not declared",
-                            read.partition
-                        )),
-                    )
-                })?;
-            for words in self.coverage.partition(partition) {
-                for word in words.whole.iter().filter_map(|word| self.index.word(*word)) {
-                    let readable = word.fields().iter().any(|field| field.class.readable());
-                    if readable && !word.reads_freely() {
-                        return Err(self.error(
-                            entity,
-                            ErrorKind::Register(format!(
-                                "{} is a readable word of the image without a side-effect-free read",
-                                word.identity()
-                            )),
-                        ));
-                    }
-                }
-            }
-        }
         Ok(())
     }
 

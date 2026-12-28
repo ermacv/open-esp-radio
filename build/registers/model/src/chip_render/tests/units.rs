@@ -594,19 +594,6 @@ fn no_row_of_the_policy_describes_a_unit_s_word() {
     }
 }
 
-/// An image of a partition is of the chip's own words: a part that is a unit's
-/// division has none in it.
-#[test]
-fn an_image_of_a_partition_passes_over_a_unit_s_division() {
-    let row = "[[partition-image-reads]]\nname = \"pulse_image\"\npartition = \"PulsePeripherals\"\nsources = [\"SRC_DRIVER\"]\n";
-    let rust = with_unit(&[(
-        "\n[[partitions]]\nname = \"PulsePeripherals\"",
-        &format!("\n{row}\n[[partitions]]\nname = \"PulsePeripherals\""),
-    )])
-    .expect("the chip renders");
-    assert!(!rust.contains("fn pulse_image"), "{rust}");
-}
-
 /// `form` stated in the unit's facts.
 fn with_form(form: &str) -> (&'static str, String) {
     (
