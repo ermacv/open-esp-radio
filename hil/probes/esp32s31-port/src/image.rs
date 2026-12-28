@@ -98,6 +98,9 @@ pub(crate) type WifiPart =
 
 /// The timer's handler: its alarm acknowledged, the radio's task pended.
 pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarm>) -> Leaves {
+    if let Some(of) = oer_protocols_ieee80211_core_datapath::engine::WHY.get(30) {
+        of.fetch_add(1, Ordering::Relaxed);
+    }
     if alarm.part.acknowledge().came() {
         alarm.pend.from_handler(&here);
     }
