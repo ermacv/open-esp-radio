@@ -16,6 +16,8 @@ use crate::{
     calibration::estimator::{QuarterDb, SixteenthDb},
     fault::PhyFault,
     tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation, phy_tx_power_db},
+    tx::gain::GainAdjustment,
+    tx::power_detector::REFERENCE_CONTROLS,
 };
 use oer_ip_espressif_wifi_mac_block::{
     TX_POWER_ENTRY_COUNT, TxPowerEntry, TxPowerIndex, TxPowerPair,
@@ -367,13 +369,82 @@ pub struct PhyTxPowerParameters {
     pub reference_codes: [i16; 2],
 }
 
+/// The transmit gain's calibration curve: what each channel's gain lies off by, measured on
+/// channels 1, 6 and 11. Between two points it is a line; past channel 11 there is no point, and
+/// 12 to 14 take channel 11's plus [`Self::PAST_CHANNEL_11`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GainCurve {
+    pub channel_1: i8,
+    pub channel_6: i8,
+    pub channel_11: i8,
+}
+
+impl GainCurve {
+    /// What channels 12 to 14 add to channel 11's point.
+    ///
+    /// SOURCE(esp32s31): rev0 ROM `phy_set_chan_cal_interp`.
+    const PAST_CHANNEL_11: i32 = 2;
+
+    /// The curve through the points of channels 1, 6 and 11, in order.
+    pub(crate) const fn of([channel_1, channel_6, channel_11]: [i8; 3]) -> Self {
+        Self {
+            channel_1,
+            channel_6,
+            channel_11,
+        }
+    }
+
+    /// The points of channels 1, 6 and 11, in order.
+    pub const fn points(self) -> [i8; 3] {
+        [self.channel_1, self.channel_6, self.channel_11]
+    }
+
+    /// The curve at `channel`, by the ROM's 32-bit arithmetic: bytes and a channel's difference,
+    /// no wrap.
+    pub(crate) const fn at(self, channel: crate::channel::ChannelNumber) -> i8 {
+        let step = channel.number().wrapping_sub(1);
+        let value = if step <= 5 {
+            line(self.channel_1, self.channel_6, step)
+        } else if step <= 10 {
+            line(self.channel_6, self.channel_11, step.wrapping_sub(5))
+        } else {
+            (self.channel_11 as i32).wrapping_add(Self::PAST_CHANNEL_11)
+        };
+        // The ROM's byte store of its 32-bit interpolation.
+        crate::calibration::math::low_i8(value)
+    }
+}
+
+/// The point `fifths` of the way from `low` to `high`, the ROM's division toward zero.
+const fn line(low: i8, high: i8, fifths: u16) -> i32 {
+    let (low, high) = (low as i32, high as i32);
+    (high.wrapping_sub(low).wrapping_mul(fifths as i32) / 5).wrapping_add(low)
+}
+
+/// What the TX power's points moved the attenuation by, on channels 1, 6 and 11 in order: the
+/// curve before its own adjustments. No calculation reads it; the vendor keeps it behind the
+/// curve, and the calibration's report has it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CurveCorrections([i8; 3]);
+
+impl CurveCorrections {
+    pub(crate) const fn of(points: [i8; 3]) -> Self {
+        Self(points)
+    }
+
+    /// The corrections of channels 1, 6 and 11, in order.
+    pub const fn points(self) -> [i8; 3] {
+        self.0
+    }
+}
+
 /// The TX power's place, twelve bytes: written whole by [`tx_power`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PhyTxPowerOutcome {
     pub reference_codes: [i16; 2],
-    pub power_curve: [i8; 3],
-    pub point_corrections: [i8; 3],
-    pub power_adjustment: i8,
+    pub power_curve: GainCurve,
+    pub point_corrections: CurveCorrections,
+    pub power_adjustment: GainAdjustment,
     pub final_attenuation: ToneAttenuation,
 }
 
@@ -382,9 +453,9 @@ impl PhyTxPowerOutcome {
     /// data, but the attenuation the calibration starts from.
     pub const UNMEASURED: Self = Self {
         reference_codes: [0; 2],
-        power_curve: [0; 3],
-        point_corrections: [0; 3],
-        power_adjustment: 0,
+        power_curve: GainCurve::of([0; 3]),
+        point_corrections: CurveCorrections::of([0; 3]),
+        power_adjustment: GainAdjustment::new(0),
         final_attenuation: crate::tx::calibration::INITIAL_ATTENUATION,
     };
 }
@@ -467,10 +538,6 @@ impl PhyTxPowerMode {
         }
     }
 }
-
-/// The SAR's reference control before each reference measurement and
-/// after the last.
-const REFERENCE_CONTROLS: [u16; 3] = [0, 0x5555, 0xaaaa];
 
 /// The four tone conversions of a reference code.
 const FOUR_SAMPLES: core::num::NonZeroU8 = match core::num::NonZeroU8::new(4) {
@@ -642,17 +709,17 @@ pub(crate) fn tx_power<
     // The first point outside the mode's accepted range shifts every
     // point and the adjustment by its distance from the mode's centre.
     let shift = shift_of(mode, points.power_curve[0]);
-    let power_curve = points.power_curve.map(|point| point.wrapping_sub(shift));
+    let power_curve = GainCurve::of(points.power_curve.map(|point| point.wrapping_sub(shift)));
     // The ROM's byte store of the adjustment.
-    let power_adjustment = crate::calibration::math::low_i8(i32::from(
+    let power_adjustment = GainAdjustment::new(crate::calibration::math::low_i8(i32::from(
         56_i16
             .wrapping_sub(i16::from(TARGET_ADJUSTMENT))
             .wrapping_add(i16::from(shift)),
-    ));
+    )));
     *place = PhyTxPowerOutcome {
         reference_codes: points.reference_codes,
         power_curve,
-        point_corrections: points.point_corrections,
+        point_corrections: CurveCorrections::of(points.point_corrections),
         power_adjustment,
         final_attenuation: points.attenuation,
     };

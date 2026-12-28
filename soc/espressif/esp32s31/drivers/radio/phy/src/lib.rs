@@ -160,7 +160,8 @@ pub use target_port::{
 pub use tx::calibration::{PhyTxCalibrationParameters, ToneAttenuation};
 pub use tx::dc_offset::{PhyTxDcMode, TxDc, tx_dc};
 pub use tx::dc_power_detector::{PhyTxDcPwdetSearchRequest, tx_dc_pwdet_search};
-pub use tx::power::PhyTxTargetPowerProfile;
+pub use tx::gain::GainAdjustment;
+pub use tx::power::{CurveCorrections, GainCurve, PhyTxTargetPowerProfile};
 pub use tx::sar::Unwatched;
 pub use {
     analog::{

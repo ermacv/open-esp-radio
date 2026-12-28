@@ -36,7 +36,7 @@ use core::convert::Infallible;
 
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::{PhyInitializationAccess, SharedPhyAccess, SharedPhyContext},
-    types::{BasebandMode, PhyBbpllCalibration, PhyForcedDigitalGain, PhyGainMemoryEntry},
+    types::{BasebandMode, PhyBbpllCalibration, PhyForcedDigitalGain},
 };
 
 use super::{ObserverSlot, PhyGrantProtectPort, PhyObserver};
@@ -384,27 +384,17 @@ fn publish_wifi_gain<R: SharedPhyContext>(
     registers: &mut R,
     state: &PhyState,
     frequency: crate::analog::rfpll::TableFrequency,
-    gain_base: i8,
+    gain_base: crate::tx::gain::GainBase,
 ) {
     let mut generator = state.tracking_gain_generator(frequency, gain_base);
     let base =
         oer_soc_espressif_esp32s31_hal::radio::phy::memory::read_table_memory_base_index(registers);
     for entry in 0..32u8 {
-        let crate::channel::WifiTxGain { value, row } =
-            crate::channel::next_wifi_tx_gain(&mut generator);
-        // The quartet of the general seed view: Wi-Fi's middle table holds
-        // the three rows both pinned profiles select, and no other.
-        let (seed, config) = state.tracking_gain_seed(row);
+        let gain = crate::channel::next_wifi_tx_gain(&mut generator);
+        let (seed, config) = state.tracking_gain_seed(gain.baseband);
         oer_soc_espressif_esp32s31_hal::radio::phy::memory::program_gain_memory_entry(
             registers,
-            PhyGainMemoryEntry::transmit(
-                base.wrapping_add(entry),
-                value.gain_72,
-                value.gain_64,
-                value.gain_32,
-                seed,
-                config,
-            ),
+            crate::hardware::tx_gain_memory_entry(base.wrapping_add(entry), gain, seed, config),
         );
     }
 }

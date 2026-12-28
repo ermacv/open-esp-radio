@@ -7,19 +7,19 @@ use super::{
 fn rx_gain_generator_reproduces_both_cold_parent_tables() {
     let wifi = *crate::rx::gain::generated_table(PhyRxGainBank::Wifi);
     assert_eq!(wifi.last.get(), 71);
-    assert_eq!(wifi.words[0], 0x0004_0003);
-    assert_eq!(wifi.words[70], 0x0007_f3c4);
-    assert_eq!(wifi.words[71], 0x0007_f3c5);
-    assert_ne!(wifi.words[70], 0);
-    assert_ne!(wifi.words[71], 0);
-    assert_eq!(wifi.words[72], 0);
+    assert_eq!(wifi.words[0].get(), 0x0004_0003);
+    assert_eq!(wifi.words[70].get(), 0x0007_f3c4);
+    assert_eq!(wifi.words[71].get(), 0x0007_f3c5);
+    assert_ne!(wifi.words[70].get(), 0);
+    assert_ne!(wifi.words[71].get(), 0);
+    assert_eq!(wifi.words[72].get(), 0);
 
     let shared = *crate::rx::gain::generated_table(PhyRxGainBank::Shared);
     assert_eq!(shared.last.get(), 75);
-    assert_eq!(shared.words[0], 0x0004_0000);
-    assert_eq!(shared.words[74], 0x0007_f380);
-    assert_eq!(shared.words[75], 0x0007_f381);
-    assert_eq!(shared.words[76], 0);
+    assert_eq!(shared.words[0].get(), 0x0004_0000);
+    assert_eq!(shared.words[74].get(), 0x0007_f380);
+    assert_eq!(shared.words[75].get(), 0x0007_f381);
+    assert_eq!(shared.words[76].get(), 0);
 }
 
 #[test]
@@ -41,7 +41,15 @@ fn rx_gain_memory_entry_uses_only_copied_owner_state() {
             &table,
             super::PhyRxGainEntry::FIRST
         ),
-        PhyGainMemoryEntry::generated_receive(0, [11, 22], [3, 4], 5, table.words[0], 7, 0xbf,)
+        PhyGainMemoryEntry::generated_receive(
+            0,
+            [11, 22],
+            [3, 4],
+            5,
+            table.words[0].get(),
+            7,
+            0xbf,
+        )
     );
 }
 
@@ -62,7 +70,7 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
         while let Some(at) = entry
             && at <= table.last
         {
-            let base = u16::try_from(at.read(&table.words) >> 12).unwrap();
+            let word = at.read(&table.words).get() >> 12;
             let recorded = match at.read(&table.sources) {
                 super::PhyRxGainSource::Wifi(source) => {
                     source.read(&super::PHY_RX_GAIN_BASE_BANK_0)
@@ -71,7 +79,7 @@ fn every_generated_word_records_the_base_gain_it_came_from() {
                     source.read(&super::PHY_RX_GAIN_BASE_BANK_1)
                 }
             };
-            assert_eq!(recorded, base);
+            assert_eq!(recorded.encoded(0, 0).get() >> 12, word);
             entry = at.next();
         }
     }
@@ -97,7 +105,7 @@ fn each_entry_takes_the_fine_pair_of_its_population() {
         let table = *crate::rx::gain::generated_table(bank);
         let mut entry = super::PhyRxGainEntry::FIRST;
         loop {
-            let population = ((entry.read(&table.words) >> 4) & 0x3f).count_ones() as usize;
+            let population = ((entry.read(&table.words).get() >> 4) & 0x3f).count_ones() as usize;
             let code = population.min(FINE_CODES - 1);
             // A Wi-Fi entry sees its own code's pair in every place; a
             // shared one sees no fine pair at all.

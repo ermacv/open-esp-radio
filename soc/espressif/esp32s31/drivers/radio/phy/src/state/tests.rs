@@ -121,13 +121,13 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
             current_temperature: Temperature::from_celsius(25),
             reference_temperature: Temperature::from_celsius(0),
             previous_tracking_temperature: Temperature::from_celsius(0),
-            previous_tracking_gain_base: 0,
-            wifi_gain_base: 0,
+            previous_tracking_gain_base: GainBase::new(0),
+            wifi_gain_base: GainBase::new(0),
         }
     );
 
-    state.set_tx_power_tracking(5);
-    assert_eq!(state.wifi_tx_gain_base(), 5);
+    state.set_tx_power_tracking(GainBase::new(5));
+    assert_eq!(state.wifi_tx_gain_base(), GainBase::new(5));
     assert_eq!(state.config, immutable_config);
     assert_eq!(
         state.tx_power_tracking_parameters(),
@@ -135,47 +135,35 @@ fn the_tracking_s_gain_base_is_written_with_its_temperature() {
             current_temperature: Temperature::from_celsius(25),
             reference_temperature: Temperature::from_celsius(0),
             previous_tracking_temperature: Temperature::from_celsius(25),
-            previous_tracking_gain_base: 5,
-            wifi_gain_base: 5,
+            previous_tracking_gain_base: GainBase::new(5),
+            wifi_gain_base: GainBase::new(5),
         }
     );
 }
 
+/// The tracking's gain image: the gains at its base, the state's rows as their seed, TX IQ's word
+/// beside them.
 #[test]
-fn tracking_gain_regeneration_uses_live_typed_state() {
-    let state = PhyState::new(PhyConfig::production());
-    let mut wifi = crate::channel::calculate_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
-        state.tx_results(),
-        crate::analog::rfpll::table_frequency!(11),
-        5,
-    ));
-    wifi.seed = crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows());
-    wifi.config = state.tx_results().iq().coefficient[0];
-    assert_eq!(
-        state.wifi_tracking_gain_image(crate::analog::rfpll::table_frequency!(11), 5),
-        wifi
-    );
-}
-
-#[test]
-fn calibration_gain_regeneration_uses_pending_txdc_seed_before_state_commit() {
-    let state = PhyState::new(PhyConfig::production());
-    let pending = PhyTxDcPwdetOutcome {
-        dco: [[0x1234; 4]; 3],
+fn the_tracking_gain_image_is_of_the_state_s_places() {
+    let mut state = PhyState::new(PhyConfig::production());
+    let rows = [[0x1234; 4]; 3];
+    state.apply_tx_dc_pwdet_outcome(PhyTxDcPwdetOutcome {
+        dco: rows,
         total_measurements: 144,
-    };
-    let expected_seed = [0x1234_1234; 6];
-
-    assert_ne!(
-        crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows()),
-        expected_seed
-    );
-    assert_eq!(
-        state
-            .wifi_calibration_gain_image(crate::analog::rfpll::table_frequency!(11), pending)
-            .seed,
-        expected_seed
-    );
+    });
+    for (channel, base) in [
+        (crate::analog::rfpll::table_frequency!(11), GainBase::new(5)),
+        (
+            crate::analog::rfpll::table_frequency!(13),
+            GainBase::new(127),
+        ),
+    ] {
+        let image = state.wifi_tracking_gain_image(channel, base);
+        let request = crate::channel::wifi_tx_gain_request(state.tx_results(), channel, base);
+        assert_eq!(image.gains, crate::channel::calculate_wifi_tx_gain(request));
+        assert_eq!(image.seed, rows);
+        assert_eq!(image.config, state.tx_results().iq().coefficient[0]);
+    }
 }
 
 #[test]
@@ -372,23 +360,6 @@ fn the_cold_results_reach_the_wake_and_the_snapshot() {
     assert_eq!(common.filter_dcap, [33, 12, 14, 11, 16]);
     assert_eq!(common.i2c_frequency_parameter, 0x5a);
     assert_eq!(common.xtal_duty, [0x2a, 0x35, 0x36]);
-}
-
-#[test]
-fn the_tracking_gain_image_takes_its_base_unadjusted() {
-    let state = PhyState::new(PhyConfig::production());
-    let mut expected =
-        crate::channel::calculate_wifi_tx_gain(crate::channel::wifi_tx_gain_request(
-            state.tx_results(),
-            crate::analog::rfpll::table_frequency!(13),
-            127,
-        ));
-    expected.seed = crate::channel::packed_seed(&state.tx_results().dc().power_detector_rows());
-    expected.config = state.tx_results().iq().coefficient[0];
-    assert_eq!(
-        state.wifi_tracking_gain_image(crate::analog::rfpll::table_frequency!(13), 127),
-        expected
-    );
 }
 
 #[test]

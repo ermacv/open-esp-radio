@@ -443,9 +443,9 @@ mod tx_power {
             result,
             Ok(PhyTxPowerOutcome {
                 reference_codes: REFERENCE_CODES,
-                power_curve: [12, 14, 14],
-                point_corrections: [-12, -12, -10],
-                power_adjustment: 32,
+                power_curve: crate::GainCurve::of([12, 14, 14]),
+                point_corrections: crate::CurveCorrections::of([-12, -12, -10]),
+                power_adjustment: crate::GainAdjustment::new(32),
                 final_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(42),
             }),
         );
@@ -465,9 +465,9 @@ mod tx_power {
             result,
             Ok(PhyTxPowerOutcome {
                 reference_codes: REFERENCE_CODES,
-                power_curve: [10, 12, 12],
-                point_corrections: [32, 32, 34],
-                power_adjustment: 78,
+                power_curve: crate::GainCurve::of([10, 12, 12]),
+                point_corrections: crate::CurveCorrections::of([32, 32, 34]),
+                power_adjustment: crate::GainAdjustment::new(78),
                 final_attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(42),
             })
         );

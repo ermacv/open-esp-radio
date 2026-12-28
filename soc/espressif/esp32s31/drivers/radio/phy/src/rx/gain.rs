@@ -22,8 +22,9 @@ use crate::{
             Convergence, Correction, DcLevel, FINE_CODES, FinePosition, PhyRxDcCalibrationOutcome,
             PhyRxDcCalibrationPolicyState, PhyRxDcCalibrationRequest, PhyRxDcCalibrationStage,
             PhyRxGainDcBank, PhyRxGainDcParameters, PhyRxGainDcQuality, PhyRxGainTables, RX_OFF,
-            RX_ON, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN, calibration_path,
-            calibration_threshold, fine_code, set_rx_gain, shared_mixer_dgain_transaction,
+            RX_ON, ReceiveGainWord, Round, SHARED_CALIBRATION_GAIN, WIFI_CALIBRATION_GAIN,
+            calibration_path, calibration_threshold, fine_code, set_rx_gain,
+            shared_mixer_dgain_transaction,
         },
     },
     scope::{Level, within},
@@ -303,7 +304,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
         &mut self,
         registers: &mut R,
         record: &mut PhyRecord,
-        gains: &[u16; N],
+        gains: &[ReceiveGainWord; N],
         index_dc: &mut [[u16; 2]; N],
         fine_dc: &mut [[u16; 2]; FINE_CODES],
     ) -> Result<(), PhyFault> {
@@ -317,7 +318,7 @@ impl<K: SettleCounter + WaitTally + ?Sized> Search<'_, K> {
             } else {
                 [DCO_UNSET; 2]
             };
-            let encoded = u32::from(gain.read(gains)) << 12;
+            let encoded = gain.read(gains).encoded(0, 0);
             let mut commands = [
                 ForceTest::new(PbusPoint::new(Selector::DcoA, PbusPath::First), DCO_UNSET),
                 ForceTest::new(PbusPoint::new(Selector::DcoB, PbusPath::First), DCO_UNSET),

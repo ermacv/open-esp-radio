@@ -858,7 +858,11 @@ fn found(attenuation: u8, baseband: u8, dco: [u32; 2]) -> PhyRxIqGainOutcome {
         attenuation: crate::tx::calibration::ToneAttenuation::from_quarters(
             attenuation.cast_signed(),
         ),
-        baseband_gain: baseband,
+        baseband_gain: if baseband == 0 {
+            crate::rx::iq::LoopbackGain::Zero
+        } else {
+            crate::rx::iq::LoopbackGain::Raised
+        },
         dco_configuration: dco,
         rf_attempts: 2,
     }
