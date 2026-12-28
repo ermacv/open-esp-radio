@@ -45,6 +45,8 @@ where
             return None;
         }
     };
+    // ORDERING: Relaxed, here and below: the count is written by the level that this task pends, on
+    // the same hart, and publishes nothing with it.
     let before = polls.load(Relaxed);
     // The line is still enabled: the entry finds the place ended.
     pend(hart);

@@ -275,10 +275,14 @@ fn review_sae_selection_transmits_a_wire_commit() {
 
 #[test]
 fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
-    for transition in [Transition::SaeOnly, Transition::WithPsk] {
+    let profiles = [(personal as fn() -> StaSecurity, false), (sae_alone, true)];
+    for (transition, (profile, required)) in [Transition::SaeOnly, Transition::WithPsk]
+        .into_iter()
+        .flat_map(|transition| profiles.map(|profile| (transition, profile)))
+    {
         for pwe in [SaePwe::HuntingAndPecking, SaePwe::HashToElement] {
             installed(|mint| {
-                let mut world = World::with_security(mint, 3, personal());
+                let mut world = World::with_security(mint, 3, profile());
                 let beacon = advertised(transition, pwe);
                 begin(&mut world, &beacon, 0, 91);
                 let keys = authenticate(&mut world, pwe, 30);
@@ -294,6 +298,10 @@ fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
                         0, 0x0f, 0xac, 2
                     ])
                 ));
+                let capabilities = rsn.capabilities().unwrap();
+                assert!(capabilities.mfpc());
+                // A station that takes SAE alone asks for the protection.
+                assert_eq!(capabilities.mfpr(), required);
                 let pmk = keys.pmk.duplicate();
                 finish_handshake(&mut world, &beacon, Akm::Sae, &pmk, 32);
                 world.command(at(40), 92, StaCommand::Disconnect).unwrap();
@@ -313,6 +321,31 @@ fn wire_peer_connects_sae_only_transition_and_resumes_pmksa() {
                 finish_handshake(&mut world, &beacon, Akm::Sae, &pmk, 131);
             });
         }
+    }
+}
+
+/// A station that takes SAE alone joins no network of its name that has a pre-shared key and nothing
+/// else, where the one that takes both does.
+#[test]
+fn a_station_of_sae_alone_leaves_a_network_of_a_pre_shared_key() {
+    for (profile, joins) in [(personal as fn() -> StaSecurity, true), (sae_alone, false)] {
+        installed(|mint| {
+            let mut world = World::with_security(mint, 3, profile());
+            let sent = world.frames.len();
+            begin(&mut world, &wpa2_beacon(), 0, 91);
+            assert_eq!(matches!(world.station.state, State::Join(_)), joins);
+            let spoke = world.frames[sent..].iter().any(|frame| frame[0] == 0xb0);
+            assert_eq!(spoke, joins, "an Authentication frame goes");
+            let not_found = world.take().iter().any(|event| {
+                matches!(
+                    event,
+                    Seen::Notify(StaNotice::Disconnected(
+                        StaDisconnectReason::NotFound { .. }
+                    ))
+                )
+            });
+            assert_eq!(not_found, !joins);
+        });
     }
 }
 

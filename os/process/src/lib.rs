@@ -56,6 +56,7 @@ fn cancellation() -> &'static Arc<AtomicBool> {
     CANCELLED.get_or_init(|| Arc::new(AtomicBool::new(false)))
 }
 pub fn cancellation_requested() -> bool {
+    // ORDERING: Relaxed: the flag is set once, never cleared, and publishes nothing with it.
     cancellation().load(Ordering::Relaxed) && !cancellation::in_cleanup()
 }
 
@@ -94,6 +95,8 @@ pub fn install_signal_handlers() -> Result<SignalGuard> {
                     if !foreground::cancels_now(signal) {
                         continue;
                     }
+                    // ORDERING: Relaxed: as in `cancellation_requested`; whom the notification below
+                    // wakes is ordered by its own means.
                     cancellation().store(true, Ordering::Relaxed);
                     notification::notify();
                 }

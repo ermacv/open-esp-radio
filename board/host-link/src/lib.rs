@@ -62,7 +62,7 @@ mod transport;
 mod worker;
 
 pub use beside::REOPENED;
-pub use chain::{Chain, End as ChainEnd, Instructions, Kept, Step, Trapped};
+pub use chain::{Chain, End as ChainEnd, Instructions, Kept, Step, Trapped, calls};
 pub use console::{Came, Console, Noted};
 pub use error::{CallError, LinkError, NotSent};
 pub use functions::{Function, Functions, Holder, holder};
@@ -727,6 +727,8 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        // ORDERING: Release: with the worker's Acquire. The flag carries nothing but itself, and the
+        // wake behind it has the worker look at it again.
         self.stop.store(true, Ordering::Release);
         let _ = self.wake.wake();
         if let Some(worker) = self.worker.take() {

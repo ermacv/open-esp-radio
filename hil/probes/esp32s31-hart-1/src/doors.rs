@@ -295,6 +295,8 @@ impl<const H: u8, D: Lowered> Bell<H, D> {
         fence_o_rw();
         let side = side::<H>();
         let number = side.number.load(SeqCst);
+        // ORDERING: Relaxed: the other hart reads it once it has read `taken`, whose store below is
+        // `SeqCst` and follows it.
         side.at.store(at, Relaxed);
         side.entries.fetch_add(1, SeqCst);
         side.taken.store(number, SeqCst);

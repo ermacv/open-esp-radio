@@ -34,13 +34,13 @@ fn wpa2(rsn_ie: &[u8]) -> bool {
 
 #[test]
 fn the_personal_profile_advertises_its_recorded_element() {
-    assert_eq!(AP_WPA2_PERSONAL_RSN_ELEMENT, PSK);
-    assert_eq!(AP_WPA3_PERSONAL_RSN_ELEMENT, SAE);
+    assert_eq!(AP_WPA2_RSN_ELEMENT, PSK);
+    assert_eq!(AP_WPA3_RSN_ELEMENT, SAE);
     assert_eq!(AP_SAE_H2E_RSNX_ELEMENT.as_bytes(), [244, 1, 0x20]);
     for policy in [
         ApSecurityPolicy::Open,
-        ApSecurityPolicy::Wpa2Personal,
-        ApSecurityPolicy::Wpa3Personal,
+        ApSecurityPolicy::Wpa2,
+        ApSecurityPolicy::Wpa3,
     ] {
         assert_eq!(
             policy.advertisement().link_protection(),

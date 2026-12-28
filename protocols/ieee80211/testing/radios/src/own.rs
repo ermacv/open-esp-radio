@@ -431,10 +431,10 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                 ssid: Ssid::new(name).unwrap(),
                                                 security: match plan.network {
                                                     Network::Open => ApSecurity::Open,
-                                                    Network::Wpa2 => ApSecurity::Wpa2Personal {
+                                                    Network::Wpa2 => ApSecurity::Wpa2 {
                                                         pmk: Pmk::from_bytes(PMK),
                                                     },
-                                                    Network::Wpa3 => ApSecurity::Wpa3Personal {
+                                                    Network::Wpa3 => ApSecurity::Wpa3 {
                                                         credential: credential(),
                                                     },
                                                 },

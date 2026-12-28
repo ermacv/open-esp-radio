@@ -3,13 +3,13 @@
 use oer_ip_espressif_systimer_access_order::{CounterLatch as _, count};
 use oer_protocols_host_link_device::lanes::stamp;
 use oer_protocols_host_link_line::{EarlyLine, Line};
-use oer_protocols_host_link_wire::{Before, Level, Stage, Stamp, Table, Turn};
+use oer_protocols_host_link_wire::{Before, CrashStack, Level, Stage, Stamp, Table, Turn};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer::SystimerCounter, usb_serial_jtag::EarlyConsole},
     system::root::Hardware,
 };
 use oer_soc_espressif_family_contracts_layout::texts;
-use oer_soc_espressif_family_contracts_platform::{EarlyFrames as _, EarlyLog, Written};
+use oer_soc_espressif_family_contracts_platform::{EarlyFrames as _, EarlyLog, EndLog, Written};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_platform_runtime::starts;
 
@@ -68,6 +68,12 @@ impl EarlyLog for Booting<'_> {
     fn line(&mut self, line: &EarlyLine) -> Written {
         let at = self.now();
         self.console.line(program(), at, line)
+    }
+}
+
+impl EndLog for Booting<'_> {
+    fn crash_stack(&mut self, stack: &CrashStack<'_>) -> Written {
+        self.console.crash_stack(program(), stack)
     }
 }
 

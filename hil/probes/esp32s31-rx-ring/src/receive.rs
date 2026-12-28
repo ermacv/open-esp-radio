@@ -94,6 +94,7 @@ static MOST_TAKEN: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32
 /// The fewest places of the ring that held no completed unit at a service's
 /// start since the last call, and the count begun anew.
 pub(crate) fn least_free() -> u8 {
+    // ORDERING: Relaxed: the keeper writes it on this hart, and nothing is published with it.
     let most = MOST_TAKEN.swap(0, core::sync::atomic::Ordering::Relaxed);
     let ring = u32::try_from(RING).unwrap_or(u32::MAX);
     u8::try_from(ring.saturating_sub(most)).unwrap_or(u8::MAX)
@@ -166,6 +167,7 @@ impl port::KeeperRing for Stamped {
         let began = oer_portable_machine_riscv::cycle32();
         let spares = ends.spares.resting();
         let service = self.ring.serve(ends);
+        // ORDERING: Relaxed: see `least_free`, which takes it on this hart.
         MOST_TAKEN.fetch_max(
             service.served.rebound.saturating_add(service.served.joined),
             core::sync::atomic::Ordering::Relaxed,

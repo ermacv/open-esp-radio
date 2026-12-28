@@ -1,5 +1,7 @@
 use oer_protocols_host_link_line::{Description, Entry};
-use oer_protocols_host_link_wire::{Head, LaneNames, PLACE, Stage, Table, Turn, write_sent};
+use oer_protocols_host_link_wire::{
+    CrashStack, Head, LaneNames, PLACE, Stage, Table, Turn, write_sent,
+};
 
 use oer_protocols_host_link_wire::Log;
 
@@ -25,6 +27,11 @@ fn entries() -> Vec<(Text, Entry<'static>)> {
 /// What the reader makes of `sent`, each the next frame of the start 1 but where a number is
 /// given, by a table of the name `name`.
 fn read(name: Table, sent: &[(u16, Sent<'_>)]) -> Vec<String> {
+    read_with(&[], name, sent)
+}
+
+/// As [`read`], with the functions of `images` at hand.
+fn read_with(images: &[Functions], name: Table, sent: &[(u16, Sent<'_>)]) -> Vec<String> {
     let entries = entries();
     let held = Held {
         texts: &[Texts {
@@ -32,7 +39,7 @@ fn read(name: Table, sent: &[(u16, Sent<'_>)]) -> Vec<String> {
             entries: &entries,
         }],
         looked: "a/texts.json",
-        functions: &[],
+        functions: images,
     };
     let (mut console, mut naming) = (Console::default(), Naming::default());
     let mut lines = Vec::new();
@@ -88,6 +95,31 @@ fn a_line_is_shown_under_its_lane_with_what_was_lost_before_it() {
             "2 frames did not come",
             "             work     7 lines lost",
         ]
+    );
+}
+
+/// The chain of an exception is told by the ELF at hand, and without one the addresses are.
+#[test]
+fn what_an_exception_left_is_told_as_the_chain_of_its_calls() {
+    let program = crate::chain::tests::program();
+    let (addresses, words) = crate::chain::tests::whole();
+    let [mepc, ra, sp] = crate::chain::tests::REGISTERS;
+    let stack = Sent::CrashStack(CrashStack::new(6, [mepc, ra, sp], &addresses, &words));
+    assert_eq!(
+        read_with(&[program], NAME, &[(0, hello()), (1, stack)])[1..],
+        [[
+            "             start          called from 0x5000010c: runtime stores+0xc",
+            "             start          called from 0x50000208: runtime pushes+0x8",
+            "             start          called from 0x50000408: runtime _runtime_isr_h0_l17+0x8",
+            "             start          interrupted 0x50000604: runtime task+0x4",
+            "             start          the chain is whole; 0 addresses are of older calls",
+        ]
+        .join("\n")]
+    );
+    let bare = &read(NAME, &[(0, hello()), (1, stack)])[1];
+    assert!(
+        bare.starts_with("             start          3 addresses of code on its stack: sp+0x"),
+        "{bare}"
     );
 }
 

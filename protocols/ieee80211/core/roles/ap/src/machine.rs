@@ -848,11 +848,11 @@ impl<
             },
             match &profile.security {
                 ApSecurity::Open => Security::Open(Run::Idle),
-                ApSecurity::Wpa2Personal { pmk } => Security::Wpa2 {
+                ApSecurity::Wpa2 { pmk } => Security::Wpa2 {
                     pmk: pmk.duplicate(),
                     run: Run::Idle,
                 },
-                ApSecurity::Wpa3Personal { credential } => Security::Wpa3 {
+                ApSecurity::Wpa3 { credential } => Security::Wpa3 {
                     credential: credential.duplicate(),
                     run: Run::Idle,
                 },
@@ -909,6 +909,12 @@ impl<
         if matches!(self.courier, Courier::Empty) {
             return Err(ApStartRefused::NoPermits);
         }
+        // DEPARTURE: at 40 MHz in 2.4 GHz IEEE Std 802.11-2024, 11.15.3.2 has an access point scan for overlapping
+        // networks before it starts, and 11.15.12 has it go to 20 MHz while it serves, when a client or a neighbour
+        // says that it does not bear 40 MHz or asks for 20, or when an overlapping network is heard or reported.
+        // Ours does neither: the width is the profile's, and it neither listens around itself nor reads such
+        // reports. A network whose neighbours are not known is 20 MHz wide by its profile. The owner's word,
+        // 2026-12-28.
         let air = Air {
             channel: channel.says(),
             interval,

@@ -362,13 +362,13 @@ fn credential() -> SaeCredential {
 
 /// A WPA3 network.
 fn wpa3() -> ApSecurity {
-    ApSecurity::Wpa3Personal {
+    ApSecurity::Wpa3 {
         credential: credential(),
     }
 }
 
 const fn wpa2() -> ApSecurity {
-    ApSecurity::Wpa2Personal {
+    ApSecurity::Wpa2 {
         pmk: Pmk::from_bytes(PMK),
     }
 }

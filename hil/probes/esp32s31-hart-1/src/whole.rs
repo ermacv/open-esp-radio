@@ -359,6 +359,7 @@ pub fn found(cycles: Ticks<HartCycles, u64>) -> Wrote {
         read: part.read.load(Relaxed),
         due: part.due.load(Relaxed),
     });
+    // ORDERING: Relaxed: as above.
     let own = |part: &Part| part.own.load(Relaxed);
     Wrote {
         begin,

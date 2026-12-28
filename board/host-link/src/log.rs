@@ -4,12 +4,14 @@
 
 use std::fmt::Write;
 
+use oer_portable_values_address_space::{Address, Offset};
 use oer_protocols_host_link_line::{Bare, NoTexts, Texts, Unreadable, Value, texts_of};
 use oer_protocols_host_link_wire::{
     Arrival, BodyError, Hello, Image, Lane, LaneSaid, Level, Lost, Sent, Speaker, Speaking, Stamp,
     Text,
 };
 
+use crate::chain::{Kept, Trapped, calls};
 use crate::functions::{Functions, holder};
 
 /// What is known of the program whose lines are read.
@@ -42,6 +44,20 @@ impl Program {
             Sent::Lost(Lost { lane, lines }) => What::Lost {
                 lane: self.lane(*lane),
                 lines: *lines,
+            },
+            Sent::CrashStack(stack) => What::CrashStack {
+                trapped: Trapped {
+                    mepc: Address::new(stack.mepc),
+                    ra: Address::new(stack.ra),
+                    sp: Address::new(stack.sp),
+                },
+                kept: stack
+                    .found()
+                    .map(|(words, address)| Kept {
+                        above: Offset::new(u32::from(words).saturating_mul(4)),
+                        address: Address::new(address),
+                    })
+                    .collect(),
             },
             Sent::Stage(_) | Sent::Answer(_) | Sent::Refusal(_) | Sent::Event(_) => return None,
         };
@@ -86,6 +102,11 @@ pub(crate) enum What {
     Lost {
         lane: Named,
         lines: u32,
+    },
+    /// What an exception left on its stack.
+    CrashStack {
+        trapped: Trapped,
+        kept: Vec<Kept>,
     },
     /// So many frames did not come.
     Missed(u16),
@@ -210,13 +231,15 @@ impl Heard {
                 },
                 Err(_) => (Voice::Reader, self.show(held)),
             },
-            What::Hello(_) | What::Lost { .. } | What::Missed(_) | What::Empty(_) => {
-                (Voice::Reader, self.show(held))
-            }
+            What::Hello(_)
+            | What::Lost { .. }
+            | What::CrashStack { .. }
+            | What::Missed(_)
+            | What::Empty(_) => (Voice::Reader, self.show(held)),
         }
     }
 
-    /// The line of text that it is, by the tables `held`.
+    /// The line of text that it is, by the tables `held`; of a chain of calls a line each.
     pub fn show(&self, held: &Held<'_, '_>) -> String {
         match &self.what {
             What::Text(text) => text.clone(),
@@ -230,6 +253,7 @@ impl Heard {
             What::Lost { lane, lines } => {
                 format!("{:>12} {} {lines} lines lost", "", self.lane(lane, held))
             }
+            What::CrashStack { trapped, kept } => crash(held, *trapped, kept),
             What::Missed(1) => "1 frame did not come".to_owned(),
             What::Missed(missed) => format!("{missed} frames did not come"),
             What::Empty(error) => format!("a frame that says nothing: {error:?}"),
@@ -376,6 +400,30 @@ impl Heard {
             Ok(Err(_)) | Err(_) => format!("text {}", name.number()),
         }
     }
+}
+
+/// The chain of calls that ended in `trapped`, a line each under the exception's own; the addresses
+/// alone where no image at hand tells it.
+fn crash(held: &Held<'_, '_>, trapped: Trapped, kept: &[Kept]) -> String {
+    let lines = calls(held.functions, trapped, kept).map_or_else(
+        || {
+            let addresses: Vec<String> = kept
+                .iter()
+                .map(|Kept { above, address }| format!("sp+{:#x} {address:#010x}", above.get()))
+                .collect();
+            vec![format!(
+                "{} addresses of code on its stack: {}",
+                kept.len(),
+                addresses.join(", ")
+            )]
+        },
+        |(_, lines)| lines,
+    );
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|line| format!("{:>12} {:<14} {line}", "", "start"))
+        .collect();
+    lines.join("\n")
 }
 
 /// The name of `lane` among `lanes`, the program's in their order.

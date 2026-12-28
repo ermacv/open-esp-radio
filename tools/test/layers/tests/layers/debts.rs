@@ -7,7 +7,7 @@ use crate::source::{
     AttributeFinder, Finder, Seen, by_file, count_differences, group_at, ident_at, path_owner,
     punct_at, scan_hits, walk_file,
 };
-use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_SLOTS};
+use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_ROWS, OPTION_SLOTS};
 use crate::tree::{TREE, tree};
 use oer_os_files::Memory;
 use oer_tools_test_layers::is_a_request;
@@ -757,7 +757,7 @@ fn the_rule_lists_name_their_removers() {
             assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
         }
     }
-    for (entry, why) in OPTION_SLOTS {
+    for (entry, why) in OPTION_SLOTS.iter().chain(OPTION_ROWS) {
         assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
     }
     for (entry, .., why) in DEFERRED_BOOL_LINTS {

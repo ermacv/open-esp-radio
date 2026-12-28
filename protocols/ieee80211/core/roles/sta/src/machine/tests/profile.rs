@@ -13,7 +13,7 @@ fn open_profile(ssid: &[u8]) -> StaProfile<Caps> {
 fn wpa2_profile(ssid: &[u8], pmk: [u8; 32]) -> StaProfile<Caps> {
     StaProfile {
         ssid: heapless::Vec::from_slice(ssid).unwrap(),
-        security: StaSecurity::Wpa2Personal {
+        security: StaSecurity::Wpa2 {
             pmk: Pmk::from_bytes(pmk),
         },
         phy: request(PHY_NON_HT, Width::Mhz20),
@@ -61,7 +61,7 @@ fn a_profile_is_refused_while_connecting_or_connected_and_comes_back_whole() {
         assert_eq!(refused.profile.ssid.as_slice(), b"other");
         assert!(matches!(
             &refused.profile.security,
-            StaSecurity::Wpa2Personal { .. }
+            StaSecurity::Wpa2 { .. }
         ));
         world.advance();
         world.receive(at(13), &beacon());
@@ -91,7 +91,7 @@ fn after_a_disconnect_a_new_profile_names_the_next_network() {
             .station
             .set_profile(wpa2_profile(b"protected", [3; 32]))
             .unwrap();
-        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2Psk));
+        assert_eq!(world.station.policy(), Some(StaSecurityPolicy::Wpa2));
         assert_eq!(world.station.profile.as_ref().unwrap().ssid, b"protected");
         // The open network's beacon no longer names the profile's network.
         let seen = scan_beacon(&mut world, 100);
@@ -184,7 +184,7 @@ fn a_printed_secret_names_itself_alone() {
         let refused = world
             .station
             .set_profile(StaProfile {
-                security: StaSecurity::Wpa2Personal {
+                security: StaSecurity::Wpa2 {
                     pmk: Pmk::from_bytes([0xa7; 32]),
                 },
                 ..open_profile(b"secret")
@@ -194,7 +194,7 @@ fn a_printed_secret_names_itself_alone() {
         for word in [
             "StaProfileRefused",
             "StaProfile",
-            "Wpa2Psk",
+            "policy: Wpa2,",
             "Transitioning",
         ] {
             assert!(printed.contains(word), "{printed}");

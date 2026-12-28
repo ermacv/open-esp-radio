@@ -303,10 +303,10 @@ pub trait ReceivePort<'id>: PortBase<'id> {
     /// Open a round: take every buffer that came home, and free a lent unit's place for each that
     /// has one; how many were freed.
     fn round_open(&mut self, seal: &Sealed, now: Instant) -> usize;
-    /// Service the ring once: the places it staged into, in ring order. What a
+    /// Service the ring once, the places it staged into written in `staged`, in ring order. What a
     /// unit's metadata says of its key is said of the keys installed now
     /// ([`RxCryptoStatus`](crate::RxCryptoStatus)).
-    fn round_service(&mut self, seal: &Sealed) -> StagedPlaces;
+    fn round_service(&mut self, seal: &Sealed, staged: &mut StagedPlaces);
     /// Take the unit staged at `place`: its head and evidence stay there. `None`: no unit is
     /// staged there.
     fn round_take(&mut self, seal: &Sealed, place: Index<PLACES>) -> Option<Taken<Self::Held>>;
@@ -337,6 +337,12 @@ impl PlaceSet {
     #[must_use]
     pub const fn with(self, place: Index<PLACES>) -> Self {
         Self(self.0 | bit(place))
+    }
+
+    /// The places of either.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
     }
 
     /// The set less `place`.
@@ -371,35 +377,51 @@ const fn bit(place: Index<PLACES>) -> u64 {
     1 << place.get()
 }
 
-/// The places one service of the ring staged into, in ring order, each once.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// The places one service of the ring staged into, in ring order, each once. It lies in its round,
+/// and the port writes it there.
+#[derive(Debug, Eq, PartialEq)]
 pub struct StagedPlaces {
-    order: [Index<PLACES>; PLACES],
-    len: u8,
+    /// An octet each: a place is one of [`PLACES`].
+    order: [u8; PLACES],
+    all: PlaceSet,
 }
 
 impl StagedPlaces {
     /// No place.
     pub const EMPTY: Self = Self {
-        order: [Index::FIRST; PLACES],
-        len: 0,
+        order: [0; PLACES],
+        all: PlaceSet::EMPTY,
     };
 
     /// One more place, in ring order. A place that is among them stays where
     /// it is: a service stages one unit into a place. So there is room for
     /// every place, and none is refused.
     pub fn push(&mut self, place: Index<PLACES>) {
-        if self.places().contains(&place) {
+        if self.all.has(place) {
             return;
         }
         // Fewer places than there are came before this one.
-        *Index::residue(usize::from(self.len)).slot(&mut self.order) = place;
-        self.len = self.len.saturating_add(1);
+        *Index::<PLACES>::residue(self.all.len()).slot(&mut self.order) = place.to_u8();
+        self.all = self.all.with(place);
     }
 
-    /// The places.
-    pub fn places(&self) -> &[Index<PLACES>] {
-        self.order.get(..usize::from(self.len)).unwrap_or(&[])
+    /// How many there are.
+    pub const fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    /// Whether there is none.
+    pub const fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// The one that `before` came before; `None`: no more came.
+    pub fn at(&self, before: u8) -> Option<Index<PLACES>> {
+        match Index::<PLACES>::new(before.into()) {
+            Ok(at) if at.get() < self.len() => Some(Index::residue(at.read(&self.order).into())),
+            // Behind the last.
+            Ok(_) | Err(_) => None,
+        }
     }
 }
 
@@ -465,15 +487,17 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             back,
             ..
         } = self;
-        let staged = staged.get_or_insert_with(|| {
-            let staged = port.round_service(seal);
-            for place in staged.places() {
+        let staged = match staged {
+            Some(staged) => staged,
+            None => {
+                let staged = staged.insert(StagedPlaces::EMPTY);
+                port.round_service(seal, staged);
                 // One not asked for goes back at the close.
-                *back = back.with(*place);
+                *back = back.union(staged.all);
+                staged
             }
-            staged
-        });
-        let place = *staged.places().get(usize::from(*next))?;
+        };
+        let place = staged.at(*next)?;
         *next = next.saturating_add(1);
         let taken = port.round_take(seal, place)?;
         *back = back.without(place);

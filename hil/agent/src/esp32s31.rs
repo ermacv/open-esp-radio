@@ -99,7 +99,7 @@ impl Boot for Observed<'_> {
     fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
         let mut told = CrashStack::default();
         crash_stack::last(|found| {
-            // The chip keeps no more than the protocol takes, which is checked as the program is built.
+            // The chip keeps no more than the protocol takes, which its runtime checks as it is built.
             let _taken = told.found.push(FoundAddress {
                 words: found.words,
                 address: found.address,
@@ -108,12 +108,6 @@ impl Boot for Observed<'_> {
         told
     }
 }
-
-const _: () = const {
-    if crash_stack::ADDRESSES > oer_protocols_hil_protocol::CRASH_ADDRESSES {
-        panic!("the protocol takes every address that the chip keeps of a stack");
-    }
-};
 
 /// Where a hart stood, as the evidence says it.
 fn told(stood: stood::Stood) -> Stood {

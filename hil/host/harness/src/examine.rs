@@ -7,12 +7,10 @@
 //! instructions the calls that an exception ended ([`chain`]), and the texts of the image the step that refused in its
 //! bootstrap ([`refused_by`]).
 
-use oer_board_host_link::{ChainEnd, Functions, Kept, Trapped, holder};
+use oer_board_host_link::{ChainEnd, Functions, Kept, Trapped, calls, holder};
 use oer_build_image_bundle::texts::Texts;
 use oer_portable_values_address_space::{Address, Offset};
-use oer_protocols_hil_protocol::{
-    BootEvidence, CRASH_ADDRESSES, CrashStack, End, FoundAddress, Stood,
-};
+use oer_protocols_hil_protocol::{BootEvidence, CrashStack, End, FoundAddress, Stood};
 use oer_protocols_host_link_line::{Code, Entry};
 
 /// The registers of a hart named after the function that holds them.
@@ -143,12 +141,9 @@ pub(crate) fn chain(
             address: Address::new(*address),
         })
         .collect();
-    images.iter().find_map(|image| {
-        let chain = image.chain(trapped, &kept, CRASH_ADDRESSES)?;
-        Some(CrashChain {
-            whole: chain.end == ChainEnd::Whole,
-            lines: image.told(&chain),
-        })
+    calls(images, trapped, &kept).map(|(chain, lines)| CrashChain {
+        whole: chain.end == ChainEnd::Whole,
+        lines,
     })
 }
 

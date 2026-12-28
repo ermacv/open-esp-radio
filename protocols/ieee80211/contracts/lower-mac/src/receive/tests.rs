@@ -26,7 +26,7 @@ fn a_header_is_the_frame_s_fields_and_the_offset_of_its_body() {
 #[test]
 fn a_service_lists_every_place_once() {
     let mut staged = StagedPlaces::EMPTY;
-    assert!(staged.places().is_empty());
+    assert!(staged.is_empty());
     let mut order: std::vec::Vec<_> = Index::<PLACES>::every().rev().collect();
     for place in &order {
         staged.push(*place);
@@ -34,5 +34,10 @@ fn a_service_lists_every_place_once() {
     staged.push(Index::FIRST);
     staged.push(order.remove(7));
     let places = Index::<PLACES>::every().rev();
-    assert!(staged.places().iter().copied().eq(places));
+    assert_eq!(staged.len(), PLACES);
+    assert!(
+        (0..=u8::MAX)
+            .map_while(|before| staged.at(before))
+            .eq(places)
+    );
 }

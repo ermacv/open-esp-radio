@@ -25,6 +25,7 @@ static VALUES: [core::sync::atomic::AtomicU32; KNOBS] =
 #[cfg(oer_trace)]
 #[inline]
 pub fn value(knob: Knob, default: u32) -> u32 {
+    // ORDERING: Relaxed: each word is a constant of its own and publishes nothing with it.
     match VALUES
         .get(knob as usize)
         .map(|value| value.load(core::sync::atomic::Ordering::Relaxed))
@@ -45,6 +46,7 @@ pub const fn value(_knob: Knob, default: u32) -> u32 {
 #[cfg(oer_trace)]
 pub fn set(values: [u32; KNOBS]) {
     for (knob, value) in VALUES.iter().zip(values) {
+        // ORDERING: Relaxed: see `value`.
         knob.store(value, core::sync::atomic::Ordering::Relaxed);
     }
 }

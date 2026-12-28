@@ -65,6 +65,7 @@ fn serve(
     let mut writable_interest = false;
     let mut readable = false;
     loop {
+        // ORDERING: Acquire: with the Release of the link's end; the worker reads the flag alone.
         if stop.load(Ordering::Acquire) {
             return Ok(());
         }

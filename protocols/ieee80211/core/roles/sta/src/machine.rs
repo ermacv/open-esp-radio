@@ -274,12 +274,15 @@ impl<K> core::fmt::Debug for StaProfileRefused<K> {
 pub enum StaSecurity {
     /// An open network.
     Open,
-    /// Personal credentials: the password with its token for the network's
-    /// name supports SAE, the PMK supports PSK, and both are derived before
-    /// the profile is given. Selection prefers SAE whenever the BSS offers it.
-    Personal { credential: SaeCredential, pmk: Pmk },
-    /// A WPA2 PSK without a retained password or SAE upgrade.
-    Wpa2Personal { pmk: Pmk },
+    /// By the pre-shared key alone: SAE is never taken.
+    Wpa2 { pmk: Pmk },
+    /// By either: the password with its token for the network's name is SAE's, the PMK is the
+    /// pre-shared key's, and both are derived before the profile is given. SAE is taken wherever the
+    /// access point offers it.
+    Wpa2AndWpa3 { credential: SaeCredential, pmk: Pmk },
+    /// By SAE alone, over protected management frames: an access point that has only a pre-shared key
+    /// is not joined.
+    Wpa3 { credential: SaeCredential },
 }
 
 impl StaSecurity {
@@ -287,8 +290,9 @@ impl StaSecurity {
     pub const fn policy(&self) -> StaSecurityPolicy {
         match self {
             Self::Open => StaSecurityPolicy::Open,
-            Self::Personal { .. } => StaSecurityPolicy::Wpa2Personal,
-            Self::Wpa2Personal { .. } => StaSecurityPolicy::Wpa2Psk,
+            Self::Wpa2 { .. } => StaSecurityPolicy::Wpa2,
+            Self::Wpa2AndWpa3 { .. } => StaSecurityPolicy::Wpa2AndWpa3,
+            Self::Wpa3 { .. } => StaSecurityPolicy::Wpa3,
         }
     }
 }
@@ -3909,32 +3913,39 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     ) -> Result<JoinStep<T::RxMeta, C>, StaDisconnectReason> {
         let bssid = join.access_point.bssid;
         let profile = self.profile;
-        let key = match &profile.security {
-            StaSecurity::Open => AssociationKey::Open,
-            StaSecurity::Wpa2Personal { pmk } => AssociationKey::Protected(pmk.duplicate()),
-            StaSecurity::Personal { credential, pmk } => {
-                if let AssociationSecurity::Rsn(RsnAssociation {
-                    akm: AssociationAkm::Sae(pwe),
-                    ..
-                }) = join.rsn.security()
-                {
-                    if let Some(cached) = self.pmksa.resume(bssid, &profile.ssid) {
-                        join.rsn = join
-                            .rsn
-                            .with_pmkid(cached.pmkid())
-                            .ok_or(StaDisconnectReason::AuthenticationFailed)?;
-                        AssociationKey::Protected(cached.pmk().duplicate())
-                    } else {
-                        return Ok(JoinStep::Sae(StaSaeAuthentication::new(
-                            self.config.address,
-                            bssid,
-                            credential,
-                            pwe,
-                        )));
-                    }
-                } else {
-                    AssociationKey::Protected(pmk.duplicate())
-                }
+        let sae = match join.rsn.security() {
+            AssociationSecurity::Rsn(RsnAssociation {
+                akm: AssociationAkm::Sae(pwe),
+                ..
+            }) => Some(pwe),
+            AssociationSecurity::Rsn(_) | AssociationSecurity::Open => None,
+        };
+        let key = match (&profile.security, sae) {
+            (StaSecurity::Open, _) => AssociationKey::Open,
+            (StaSecurity::Wpa2 { pmk }, _) | (StaSecurity::Wpa2AndWpa3 { pmk, .. }, None) => {
+                AssociationKey::Protected(pmk.duplicate())
+            }
+            (
+                StaSecurity::Wpa2AndWpa3 { credential, .. } | StaSecurity::Wpa3 { credential },
+                Some(pwe),
+            ) => {
+                let Some(cached) = self.pmksa.resume(bssid, &profile.ssid) else {
+                    return Ok(JoinStep::Sae(StaSaeAuthentication::new(
+                        self.config.address,
+                        bssid,
+                        credential,
+                        pwe,
+                    )));
+                };
+                join.rsn = join
+                    .rsn
+                    .with_pmkid(cached.pmkid())
+                    .ok_or(StaDisconnectReason::AuthenticationFailed)?;
+                AssociationKey::Protected(cached.pmk().duplicate())
+            }
+            // The profile's own policy chose this access point, and it takes none without SAE.
+            (StaSecurity::Wpa3 { .. }, None) => {
+                return Err(StaDisconnectReason::AuthenticationFailed);
             }
         };
         Ok(JoinStep::Authenticate(

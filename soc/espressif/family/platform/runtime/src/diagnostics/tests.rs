@@ -1,4 +1,6 @@
 use oer_protocols_host_link_line::Bare;
+use oer_protocols_host_link_wire::CrashStack;
+use oer_soc_espressif_family_contracts_platform::EndLog;
 
 use super::*;
 use crate::panic::{PanicDetails, previous_panic, tests::record};
@@ -16,6 +18,18 @@ impl EarlyLog for Console {
         }
         self.said
             .push(Bare::new(line.values()).unwrap().to_string());
+        Written::Whole
+    }
+}
+
+impl EndLog for Console {
+    /// The start and how many addresses are said of its stack.
+    fn crash_stack(&mut self, stack: &CrashStack<'_>) -> Written {
+        if self.said.len() == self.room {
+            return Written::Cut;
+        }
+        self.said
+            .push(format!("{}: {}", stack.start, stack.found().count()));
         Written::Whole
     }
 }

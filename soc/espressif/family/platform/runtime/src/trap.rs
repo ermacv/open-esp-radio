@@ -69,7 +69,8 @@ use crate::panic::Kept;
 use crate::starts::Start;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
 use oer_portable_values_address_space::Address;
-use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
+use oer_protocols_host_link_line::{Code, Hex, early_line};
+use oer_soc_espressif_family_contracts_platform::Written;
 
 /// Numeric reason in the CPU-exception namespace.
 const CPU_EXCEPTION: u32 = 1;
@@ -219,30 +220,27 @@ pub(crate) fn previous_exception(view: &View<'_>) -> Option<PreviousException> {
     })
 }
 
-/// Say the exception of a record with the start it ended.
+/// Say the exception of a record with the start it ended, and what it left on its stack.
 pub(crate) fn report_exception(
     view: View<'_>,
-    early: &mut impl oer_soc_espressif_family_contracts_platform::EarlyLog,
+    early: &mut impl oer_soc_espressif_family_contracts_platform::EndLog,
 ) -> Result<(), Kept> {
     if view.reason != CPU_EXCEPTION || view.class != Class::CpuException {
         return Err(Kept::Other);
     }
-    let [ra, .., mepc, mcause, _, _, mtval, mscratch, failed] = view
+    let [ra, .., sp, mepc, mcause, _, _, mtval, mscratch, failed] = view
         .decode::<[u32; EXCEPTION_WORDS]>(Domain::CpuException)
         .map_err(|_| Kept::Other)?;
-    let mut say = |line: &EarlyLine| match early.line(line).is_whole() {
-        true => Ok(()),
-        false => Err(Kept::Refused),
-    };
+    let whole = |written: Written| written.is_whole().then_some(()).ok_or(Kept::Refused);
     if failed != EXACT {
-        say(&early_line!(
+        whole(early.line(&early_line!(
             Error,
             "start {} had an access refused that was made at {}: the hart was told of it only at mepc",
             view.start,
             Code::At(failed)
-        ))?;
+        )))?;
     }
-    say(&early_line!(
+    whole(early.line(&early_line!(
         Error,
         "start {} ended by an exception on hart {}: mcause={} mepc={} mtval={} ra={} mscratch={}",
         view.start,
@@ -252,7 +250,12 @@ pub(crate) fn report_exception(
         Hex(mtval),
         Code::Return(ra),
         Hex(mscratch)
-    ))
+    )))?;
+    crate::crash_stack::of(view.start, |kept| {
+        kept.map_or(Ok(()), |kept| {
+            whole(early.crash_stack(&kept.said([mepc, ra, sp])))
+        })
+    })
 }
 
 #[cfg(test)]

@@ -100,7 +100,12 @@ impl Speaking {
                     table: hello.table,
                 });
             }
-            Sent::Answer(_) | Sent::Refusal(_) | Sent::Log(_) | Sent::Lost(_) | Sent::Event(_) => {}
+            Sent::Answer(_)
+            | Sent::Refusal(_)
+            | Sent::Log(_)
+            | Sent::Lost(_)
+            | Sent::Event(_)
+            | Sent::CrashStack(_) => {}
         }
     }
 }
