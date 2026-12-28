@@ -286,6 +286,15 @@ fn a_constant_that_keeps_the_loop_or_that_a_way_round_misses_ends_nothing() {
         branch(EQUAL, A2, 0, 4, 0),
     ];
     assert_eq!(polls_of(&kept), [(0, LoadAddress::Unread, Turns::Wait)]);
+    // Whichever of the two is written last.
+    let kept = [
+        load(A0, 0, A1),
+        add(A2, 0, 0),
+        branch(NOT_EQUAL, A0, 0, 2, 4),
+        add(A2, 0, 1),
+        branch(EQUAL, A2, 0, 4, 0),
+    ];
+    assert_eq!(polls_of(&kept), [(0, LoadAddress::Unread, Turns::Wait)]);
     let missed = [
         load(A0, 0, A1),
         branch(NOT_EQUAL, A0, 0, 1, 3),
@@ -366,6 +375,14 @@ fn a_bound_from_before_the_loop_ends_it_only_where_it_is_known_and_reached() {
         let words = two_turns(bound, out, A3);
         assert_eq!(polls_of(&words), own_stack(Turns::Wait), "{why}");
     }
+    // One way to the loop sets it and the other brings the caller's.
+    let mut one_way = vec![branch(EQUAL, A0, 0, 0, 2)];
+    one_way.extend(two_turns(add(A3, 0, 2), out, A3));
+    let turns: Vec<_> = polls_of(&one_way)
+        .into_iter()
+        .map(|(_, _, turns)| turns)
+        .collect();
+    assert_eq!(turns, [Turns::Wait; 2]);
     // A call before the loop keeps a saved register and no other.
     for (register, turns) in [(S1, Turns::Count), (A3, Turns::Wait)] {
         let mut words = vec![add(register, 0, 2)];
