@@ -29,6 +29,7 @@ use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterPolicy, StationPlaces
 use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointFailure, AccessPointRefusal,
 };
+use oer_protocols_ieee80211_core_controller::failing::{IsDown, RadioPolicy, RadioPolicyValues};
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{
@@ -169,6 +170,23 @@ pub const fn retry(attempts: Attempts) -> RetryPolicy {
     }
 }
 
+/// Of a radio whose failures are the roles' alone: more in a row than any test makes, without a pause.
+pub static STEADY: RadioPolicy = failing(NonZeroU8::MAX, Duration::ZERO, NonZeroU8::MAX);
+
+/// Of a radio that is off behind `most` failures in a row, `pause` apart, and is taken down from the one numbered
+/// `down_from` on. A run of a second ends the row.
+pub const fn failing(most: NonZeroU8, pause: Duration, down_from: NonZeroU8) -> RadioPolicy {
+    match RadioPolicy::new(RadioPolicyValues {
+        most,
+        pause,
+        down_from,
+        quiet: NonZeroDuration::constant::<1_000_000>(),
+    }) {
+        Ok(policy) => policy,
+        Err(_) => panic!("the values are a policy"),
+    }
+}
+
 /// The pause behind a link that stood.
 pub const BEHIND_A_LINK: Duration = Duration::from_millis(30);
 
@@ -243,6 +261,8 @@ pub enum Told {
     Down,
     Refused(StationRefusal),
     Retired,
+    /// Not the application, but the owner of what is under the port: it was to take that down.
+    TakesDown,
     /// Of our own network.
     Own(Own),
 }
@@ -270,6 +290,7 @@ pub struct Plan<'p> {
     pub by: By,
     pub script: &'p [Do],
     pub policy: &'static RetryPolicy,
+    pub radio: &'static RadioPolicy,
     /// What the level does at the cuts of these numbers, beside all that it does behind each turn.
     pub cuts: &'p [(usize, Act)],
     pub pace: Pace,
@@ -483,6 +504,8 @@ pub(crate) struct Log {
     pub now: Instant,
     /// The curve engine has an answer, which nobody will tell of again.
     pub computed: bool,
+    /// What is under the port is down, which nobody will tell of again.
+    pub down: Option<IsDown>,
 }
 
 impl Log {
@@ -493,7 +516,13 @@ impl Log {
             at: Vec::new(),
             now: BEGINS,
             computed: false,
+            down: None,
         }
+    }
+
+    pub fn take_down(&mut self) {
+        self.tells(Told::TakesDown);
+        assert!(self.down.replace(IsDown).is_none(), "it is asked once");
     }
 
     pub fn tells(&mut self, told: Told) {
@@ -650,6 +679,12 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
     }
     fn completion(&mut self) -> Option<Completion<StationAsker>> {
         None
+    }
+    fn take_down(&mut self) {
+        self.log.take_down();
+    }
+    fn is_down(&mut self) -> Option<IsDown> {
+        self.log.down.take()
     }
     fn retired(&mut self, retired: Retired<'id, T, StationLeft<Types<'id, 's, B>, ModelCaps>>) {
         assert!(self.retired.replace(retired).is_none(), "it ends once");
@@ -820,6 +855,7 @@ where
                     && !turned.again.is_raised()
                     && application.log().asks.is_empty()
                     && !application.log().computed
+                    && application.log().down.is_none()
                 {
                     rules.rest(level.stands().on);
                     break;
@@ -935,6 +971,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                     arbiter,
                                     roles,
                                     RadioTickets::of(radio.tickets),
+                                    plan.radio,
                                 );
                             let mut radio_up = radio::ControllerEnd {
                                 commands: radio.send,

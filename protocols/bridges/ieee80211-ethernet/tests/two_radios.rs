@@ -30,7 +30,7 @@ use oer_protocols_ieee80211_testing_radios::engine::{Behind, MSDU};
 use oer_protocols_ieee80211_testing_radios::ether::{self, End, Trouble, Went};
 use oer_protocols_ieee80211_testing_radios::network::{Network, OWN};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Own, Pace, Plan, Shown, Told, retry,
+    By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_ieee80211_wire::data::MsduParts;
@@ -423,6 +423,7 @@ fn meets(
         by: By::Engine,
         script,
         policy: &POLICY,
+        radio: &STEADY,
         cuts: &[],
         pace: Pace::Whole,
         network: network_is,

@@ -32,6 +32,7 @@ use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::channel::Channel;
 
 use crate::access_point::Beside;
+use crate::failing::RadioFailure;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
@@ -109,6 +110,8 @@ pub struct Link {
 pub enum StationFailure {
     /// The radio did not start.
     Radio(NotStarted),
+    /// The radio failed so often that it is off; the last time so. The next Connect makes its whole start.
+    RadioOff(RadioFailure),
     /// What the station's machine said. A run that ended by itself is
     /// [`StaDisconnectReason::Arbiter`]`(`[`LeaveReason::PortFailed`]`)`.
     Station(StaDisconnectReason),
@@ -293,10 +296,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
     }
 
     /// What a finished machine owes of its run, one at a time.
-    fn over(&mut self, now: Instant) -> bool {
+    fn over(&mut self, now: Instant, on: On) -> bool {
         match self.machine.poll_output() {
             Some(StaFinalOutput::CommandCompleted(terminal)) => self.side.completed(terminal),
-            Some(StaFinalOutput::Notify(notice)) => self.side.noticed(now, notice),
+            Some(StaFinalOutput::Notify(notice)) => self.side.noticed(now, on, notice),
             Some(StaFinalOutput::Permits(permits)) => self.side.life = Life::Rests(permits),
             None => return false,
         }
@@ -325,7 +328,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
         match (&self.side.stands, self.side.wish) {
             (Stands::Joins | Stands::Linked(_), Wish::Down) => self.asks_to_leave(now),
             (Stands::Idle(_), Wish::Up { at: Tries::Now, .. }) => {
-                self.asks_to_join(now);
+                self.asks_to_join(now, on);
                 true
             }
             (Stands::Linked(_), Wish::Up { .. }) if self.side.scan.awaits() => {
@@ -343,7 +346,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
         }
     }
 
-    fn asks_to_join(&mut self, now: Instant) {
+    fn asks_to_join(&mut self, now: Instant, on: On) {
         let Stands::Idle(credit) = core::mem::replace(&mut self.side.stands, Stands::Out) else {
             return;
         };
@@ -355,8 +358,12 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
                     return;
                 };
                 self.side.stands = Stands::Idle(credit);
-                self.side
-                    .failed(now, StationFailure::NotTaken(refused.reason), Was::Attempt);
+                self.side.failed(
+                    now,
+                    on,
+                    StationFailure::NotTaken(refused.reason),
+                    Was::Attempt,
+                );
                 return;
             }
         };
@@ -400,21 +407,27 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
 
 impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
     /// An attempt failed, or the link that stood is over.
-    fn failed(&mut self, now: Instant, why: StationFailure, was: Was) {
+    fn failed(&mut self, now: Instant, on: On, why: StationFailure, was: Was) {
         let own = match was {
             Was::Attempt => None,
             Was::Link => Some(self.policy.behind_a_link),
         };
-        match self.wish.failed(now, self.policy.retry, own) {
+        match self.wish.failed(now, on, self.policy.retry, own) {
             Failed::Again(again) if was == Was::Link => {
                 self.owes = Owes::Tells(News::Interrupted { why, again });
             }
             Failed::Again(_) => {}
-            Failed::GivenUp if self.connect.awaits() => {
-                self.connect.ends(Connected::GivenUp(why));
-            }
-            Failed::GivenUp => self.owes = Owes::Tells(News::Down { why }),
+            Failed::GivenUp => self.given_up(why),
             Failed::Counted => {}
+        }
+    }
+
+    /// Nobody wants the station any more, and that is told: as the end of a Connect that waits, or by itself.
+    fn given_up(&mut self, why: StationFailure) {
+        if self.connect.awaits() {
+            self.connect.ends(Connected::GivenUp(why));
+        } else {
+            self.owes = Owes::Tells(News::Down { why });
         }
     }
 
@@ -469,7 +482,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
     }
 
     /// The machine said what became of its network.
-    fn noticed(&mut self, now: Instant, notice: StaNotice) {
+    fn noticed(&mut self, now: Instant, on: On, notice: StaNotice) {
         // The end of the Connect says it, behind this.
         let StaNotice::Disconnected(why) = notice else {
             return;
@@ -490,7 +503,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
         };
         // What the application asked for is no failure, though it may want another link by now.
         if why != StaDisconnectReason::Requested {
-            self.failed(now, StationFailure::Station(why), was);
+            self.failed(now, on, StationFailure::Station(why), was);
         }
     }
 
@@ -683,14 +696,23 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             .min()
     }
 
-    fn not_started(&mut self, now: Instant, why: NotStarted) {
+    fn not_started(&mut self, now: Instant, on: On, why: NotStarted) {
         self.side
-            .failed(now, StationFailure::Radio(why), Was::Attempt);
+            .failed(now, on, StationFailure::Radio(why), Was::Attempt);
+    }
+
+    fn radio_off(&mut self, why: RadioFailure) {
+        if self.side.wish == Wish::Down {
+            return;
+        }
+        self.side.wish = Wish::Down;
+        self.side.given_up(StationFailure::RadioOff(why));
     }
 
     fn run_over(
         &mut self,
         now: Instant,
+        on: On,
         by: ArbiterEnd,
         arbiter: &mut Arbiter<'id, C, T::ArbiterPath>,
     ) {
@@ -703,7 +725,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         // One that was to join by this run lost its attempt with it. Any other says so by itself.
         if by == ArbiterEnd::PortFailed && matches!(self.side.stands, Stands::Idle(_)) {
             self.side
-                .failed(now, StationFailure::Station(why), Was::Attempt);
+                .failed(now, on, StationFailure::Station(why), Was::Attempt);
         }
     }
 
@@ -753,7 +775,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             return Step::Tells(told);
         }
         if let Life::Ends = self.side.life {
-            return if self.over(now) {
+            return if self.over(now, on) {
                 Step::Again
             } else {
                 Step::Rests
@@ -774,7 +796,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             // The link's facts go to the engine with the link itself.
             Some(StaAction::Associated(_)) => Step::Again,
             Some(StaAction::Notify(notice)) => {
-                side.noticed(now, notice);
+                side.noticed(now, on, notice);
                 Step::Again
             }
             Some(StaAction::CommandCompleted(terminal)) => {

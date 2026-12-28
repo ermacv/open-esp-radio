@@ -6,12 +6,13 @@
 //! the test's: an access point on one channel, open or with WPA2. What is real in both is the order in which a
 //! turn reads, the lanes and all that the controller is made of.
 
-use core::num::NonZeroU16;
+use core::num::{NonZeroU8, NonZeroU16};
 
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointFailure, AccessPointRefusal,
 };
+use oer_protocols_ieee80211_core_controller::failing::{RadioFailure, RadioPolicy};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{StationFailure, StationRefusal};
 use oer_protocols_ieee80211_core_installation::keeper::NotStarted;
@@ -24,7 +25,8 @@ use oer_protocols_ieee80211_testing_radios::network::{NETWORK_ON, Network, REPEA
 use oer_protocols_ieee80211_testing_radios::own;
 use oer_protocols_ieee80211_testing_radios::rules::Seen;
 use oer_protocols_ieee80211_testing_radios::stand::{
-    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, Shown, Told, ms, retry, shows,
+    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, failing, ms, retry,
+    shows,
 };
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
@@ -43,11 +45,17 @@ static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
 /// What `script` shows by `policy`, the level doing all of its work behind each turn: over both levels the
 /// same.
 fn runs(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
+    runs_on(&STEADY, policy, script)
+}
+
+/// The same of a radio that is tried again by `radio`.
+fn runs_on(radio: &'static RadioPolicy, policy: &'static RetryPolicy, script: &[Do]) -> Shown {
     let shows = |by| {
         shows(&Plan {
             by,
             script,
             policy,
+            radio,
             cuts: &[],
             pace: Pace::Whole,
             network: Network::Open,
@@ -173,6 +181,129 @@ fn a_start_that_fails_spends_an_attempt() {
         panic!("{:?}", shown.told);
     };
     assert_eq!(shown.runs.len(), 2);
+}
+
+/// Off behind the third failure in a row, half a second apart, and taken down from the second on.
+static THRICE: RadioPolicy = failing(
+    NonZeroU8::new(3).unwrap(),
+    ms(500),
+    NonZeroU8::new(2).unwrap(),
+);
+
+/// A radio that never starts is off behind its own last failure, though its station's attempts have no end. The
+/// cause is told once, all under the port is taken down, and nothing is tried any more. The next Connect makes the
+/// whole start.
+#[test]
+fn a_radio_that_keeps_failing_is_off_until_the_next_connect() {
+    let script = [
+        Do::StartsFail(3),
+        Do::Connect,
+        Do::Waits(20_000),
+        Do::Connect,
+    ];
+    let shown = runs_on(&THRICE, &ENDLESS, &script);
+    let [Told::TakesDown, off, down, Told::Linked] = shown.told[..] else {
+        panic!("{:?}", shown.told);
+    };
+    let mut ends = [off, down];
+    ends.sort_by_key(|end| *end == Told::TakesDown);
+    let [
+        Told::GivenUp(StationFailure::RadioOff(RadioFailure::Start(NotStarted::Unreached(_)))),
+        Told::TakesDown,
+    ] = ends
+    else {
+        panic!("{ends:?}");
+    };
+    assert_eq!(shown.at[..3], [ms(500), ms(1_000), ms(1_000)]);
+    assert_eq!(shown.runs.len(), 4);
+}
+
+/// A run that ends by itself is such a failure, and a halt that was asked for is none: it ends the row. A station
+/// waits for the radio's pause where that is the longer one.
+#[test]
+fn a_run_that_was_halted_is_no_failure_of_the_radio() {
+    let interrupted = Told::Interrupted { after: ms(500) };
+    let script = [Do::Connect, Do::Stops];
+    let shown = runs_on(&THRICE, &ENDLESS, &script);
+    assert_eq!(shown.told, [Told::Linked, interrupted, Told::LinkedAgain]);
+    let fails = [Do::StartsFail(2), Do::Connect];
+    let whole = [Told::TakesDown, Told::Linked];
+    assert_eq!(runs_on(&THRICE, &ENDLESS, &fails).told, whole);
+    // The third in a row but for the halt between them.
+    let script = [&fails[..], &[Do::Disconnect], &fails[..]].concat();
+    let shown = runs_on(&THRICE, &ENDLESS, &script);
+    assert_eq!(
+        shown.told,
+        [&whole[..], &[Told::Disconnected], &whole[..]].concat()
+    );
+}
+
+/// The radio's pause holds a new Connect too, though that one has every attempt of its station's again.
+#[test]
+fn a_new_connect_waits_for_the_radios_pause() {
+    static SLOW: RadioPolicy = failing(NonZeroU8::MAX, ms(3_000), NonZeroU8::MAX);
+    let script = [
+        Do::StartsFail(1),
+        Do::Connect,
+        Do::Disconnect,
+        Do::Connect,
+        Do::Waits(5_000),
+    ];
+    let shown = runs_on(&SLOW, &ENDLESS, &script);
+    let told = [Told::Replaced, Told::Disconnected, Told::Linked];
+    assert_eq!(shown.told, told);
+    assert!(shown.at[1].is_shorter_than(ms(3_000)));
+    assert!(!shown.at[2].is_shorter_than(ms(3_000)), "{:?}", shown.at);
+}
+
+/// Both roles are given up with the radio, and each says so by its own end: one that ran, one that waited, and one that
+/// never came to be tried. The next command of each brings it up.
+#[test]
+fn a_radio_that_is_off_gives_up_both_roles() {
+    let script = [Do::StartsFail(3), Do::Both, Do::Both];
+    let shown = both_show_on(&THRICE, &ENDLESS, &script);
+    let Some(why) = shown.told.iter().find_map(|told| match told {
+        Told::GivenUp(StationFailure::RadioOff(why)) => Some(*why),
+        _ => None,
+    }) else {
+        panic!("{:?}", shown.told);
+    };
+    let ends = [
+        Told::GivenUp(StationFailure::RadioOff(why)),
+        Told::Own(Own::GivenUp(AccessPointFailure::RadioOff(why))),
+    ];
+    let down = |told: &&Told| **told == Told::TakesDown;
+    assert_eq!(shown.told.iter().filter(down).count(), 2);
+    let told: Vec<_> = shown.told.iter().filter(|told| !down(told)).collect();
+    let up = [Told::Linked, Told::Own(Own::Serves(NETWORK_ON))];
+    assert_eq!(told, ends.iter().chain(&up).collect::<Vec<_>>());
+    // Of two that ran.
+    static ONCE: RadioPolicy = failing(NonZeroU8::MIN, Duration::ZERO, NonZeroU8::MIN);
+    let shown = both_show_on(&ONCE, &ENDLESS, &[Do::Both, Do::Stops]);
+    assert_eq!(shown.told[2..].len(), 3, "{:?}", shown.told);
+    for told in [Told::TakesDown, Told::Down, Told::Own(Own::Down)] {
+        assert!(shown.told.contains(&told), "{told:?}: {:?}", shown.told);
+    }
+    assert!(!shown.on && !shown.linked && !shown.serves);
+}
+
+/// A shutdown comes to its end in every place of a radio that fails, its taking down among them.
+#[test]
+fn a_radio_that_fails_is_shut_down() {
+    for fails in 1..=3 {
+        for waits in [0, 499, 501, 1_100] {
+            let script = [
+                Do::StartsFail(fails),
+                Do::Waits(0),
+                Do::Connect,
+                Do::Waits(waits),
+                Do::ShutDown,
+            ];
+            let shown = runs_on(&THRICE, &ENDLESS, &script);
+            assert_eq!(shown.told.last(), Some(&Told::Retired), "{fails} {waits}");
+            assert!(!shown.on);
+        }
+    }
 }
 
 /// A disconnect ends the attempts, in a pause between two of them as well as under one, and the link
@@ -302,6 +433,7 @@ fn holds(script: &[Do], (by, network, pace): (By, Network, Pace), cuts: &[(usize
         by,
         script,
         policy: if gone { &ENDLESS } else { &ENOUGH },
+        radio: &STEADY,
         cuts,
         pace,
         network,
@@ -443,6 +575,7 @@ fn a_message1_in_front_of_the_link_is_the_only_one() {
             by: By::Engine,
             script: &[Do::Connect],
             policy: &TWICE,
+            radio: &STEADY,
             cuts: &[],
             pace: Pace::Whole,
             network: Network::Wpa2,
@@ -460,10 +593,16 @@ fn a_message1_in_front_of_the_link_is_the_only_one() {
 
 /// What `script` shows of both roles by `policy`.
 fn both_show(policy: &'static RetryPolicy, script: &[Do]) -> Shown {
+    both_show_on(&STEADY, policy, script)
+}
+
+/// The same of a radio that is tried again by `radio`.
+fn both_show_on(radio: &'static RadioPolicy, policy: &'static RetryPolicy, script: &[Do]) -> Shown {
     both::shows(&Plan {
         by: By::Engine,
         script,
         policy,
+        radio,
         cuts: &[],
         pace: Pace::Whole,
         network: Network::Open,
@@ -575,6 +714,7 @@ fn own_shows(script: &[Do]) -> Shown {
         by: By::Engine,
         script,
         policy: &TWICE,
+        radio: &STEADY,
         cuts: &[],
         pace: Pace::Whole,
         network: Network::Open,
@@ -681,6 +821,7 @@ fn every_place_over_both_comes_to_rest() {
                     } else {
                         &ENOUGH
                     },
+                    radio: &STEADY,
                     cuts,
                     pace,
                     network: Network::Open,
@@ -729,6 +870,7 @@ fn every_move_that_comes_to_nothing_comes_to_rest() {
                         by,
                         script,
                         policy: &ENOUGH,
+                        radio: &STEADY,
                         cuts,
                         pace,
                         network,
@@ -797,6 +939,7 @@ fn talking(
             by: By::Engine,
             script,
             policy,
+            radio: &STEADY,
             cuts: &[],
             pace: Pace::Whole,
             network,
@@ -976,6 +1119,7 @@ fn our_network_gives_way_to_a_station_that_lost_its_own() {
         by: By::Engine,
         script,
         policy: &ENDLESS,
+        radio: &STEADY,
         cuts: &[],
         pace: Pace::Whole,
         network: Network::Open,
