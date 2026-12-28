@@ -3,7 +3,7 @@
 //! No old-layout decoder is provided. Integrity detects damaged bytes; it does
 //! not guarantee retention or an atomic commit across a loss of power.
 //!
-//! A record is written where it lies ([`Record::write_in`]): its 320 octets never stand on
+//! A record is written where it lies ([`Record::write_in`]): its 192 octets never stand on
 //! the stack of the path that fails, and its size is checked as the program is built. What
 //! is read after it, a **supplement** ([`Whole::supplement`]), lies in the octets of the
 //! same payload past the committed ones, with a mark and a sum of its own: a path that ends
@@ -11,12 +11,14 @@
 
 use core::ops::DerefMut;
 
-/// The octets of observation one record holds.
-pub const PAYLOAD_BYTES: usize = 280;
-pub const VERSION: u32 = 3;
-/// No hart sample was supplied by a pure payload encoder. InvalidHart records
-/// instead retain their exact observed value, including this bit pattern.
-pub const UNKNOWN_HART: u32 = u32::MAX;
+use oer_portable_values_bounded::Length;
+
+/// The octets of observation one record holds: an exception's words and beside them what the
+/// chip reads after it, the largest of all. A panic's takes 140. Whatever is larger does not
+/// build.
+pub const PAYLOAD_BYTES: usize = 152;
+type PayloadLength = Length<PAYLOAD_BYTES>;
+pub const VERSION: u32 = 4;
 const COMPLETE: u32 = u32::from_le_bytes(*b"OERF");
 /// The mark of a whole supplement.
 const SUPPLEMENT: u32 = u32::from_le_bytes(*b"OERS");
@@ -80,6 +82,33 @@ pub enum Error {
     Domain,
 }
 
+/// The number by which a hart names itself (`mhartid`). A path that fails may read one that no
+/// hart of the chip has, and records it as it is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HartId(u32);
+
+impl HartId {
+    pub const fn new(raw: u32) -> Self {
+        Self(raw)
+    }
+
+    /// The running hart's.
+    #[cfg(target_arch = "riscv32")]
+    pub fn running() -> Self {
+        Self(oer_portable_machine_riscv::hart_id() as u32)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// In one octet, for who has no room for more: 255 for every number past it, which no hart of
+    /// a chip has.
+    pub fn octet(self) -> u8 {
+        u8::try_from(self.0).unwrap_or(u8::MAX)
+    }
+}
+
 /// What a record says of itself, before what it observed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Head {
@@ -87,7 +116,7 @@ pub struct Head {
     pub domain: Domain,
     /// Its number in the domain.
     pub reason: u32,
-    pub hart: u32,
+    pub hart: HartId,
     pub context: u32,
     /// The number of the start it is made in; zero where none is known. A boot that finds
     /// it tells by the number whether it is of the start just before, or of an older one
@@ -114,8 +143,8 @@ pub struct Record {
 }
 
 const _: () = const {
-    if core::mem::size_of::<Record>() != 320 {
-        panic!("fault envelope layout must match version three");
+    if core::mem::size_of::<Record>() != 192 {
+        panic!("fault envelope layout must match version four");
     }
 };
 
@@ -139,17 +168,20 @@ impl Record {
     /// last, after every octet and their sum.
     #[optimize(size)]
     pub fn write_in<T: bytemuck::Pod>(&mut self, head: Head, lay: impl FnOnce(&mut T)) {
-        const {
-            if size_of::<T>() > PAYLOAD_BYTES {
-                panic!("a record fits the shared envelope");
+        let length = const {
+            match PayloadLength::new(size_of::<T>()) {
+                Ok(length) => length,
+                Err(_) => panic!("a record fits the shared envelope"),
             }
+        };
+        const {
             if !core::mem::offset_of!(Self, payload).is_multiple_of(align_of::<T>())
                 || align_of::<T>() > align_of::<Self>()
             {
                 panic!("a record's payload lies on its value's alignment");
             }
         }
-        self.fill(head, size_of::<T>(), |payload| {
+        self.fill(head, length, |payload| {
             // The checks above are that its octets are there and aligned.
             if let Some(value) = payload
                 .get_mut(..size_of::<T>())
@@ -169,21 +201,27 @@ impl Record {
             }
         }
         let text = text.as_str().as_bytes();
-        self.fill(head, text.len(), |payload| put(payload, text));
+        self.fill(head, Length::clamped(text.len()), |payload| {
+            put(payload, text)
+        });
     }
 
-    /// Write a record of the `length` octets, no more than a payload, that `lay` lays over
-    /// zeros.
+    /// Write a record of the `length` octets that `lay` lays over zeros.
     #[optimize(size)]
-    fn fill(&mut self, head: Head, length: usize, lay: impl FnOnce(&mut [u8; PAYLOAD_BYTES])) {
+    fn fill(
+        &mut self,
+        head: Head,
+        length: PayloadLength,
+        lay: impl FnOnce(&mut [u8; PAYLOAD_BYTES]),
+    ) {
         self.complete = 0;
         core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
         self.version = VERSION;
-        self.length = length as u32;
+        self.length = length.get() as u32;
         self.class = head.class as u32;
         self.domain = head.domain as u32;
         self.reason = head.reason;
-        self.hart = head.hart;
+        self.hart = head.hart.get();
         self.context = head.context;
         self.made_in = head.start;
         // The octets past the record's are zero, so no earlier supplement is this record's.
@@ -221,10 +259,8 @@ impl Record {
             return Err(Error::UnknownVersion(self.version));
         }
         let length = usize::try_from(self.length).map_err(|_| Error::Payload)?;
-        let payload = self
-            .payload
-            .get(..length)
-            .ok_or(Error::Overflow { length })?;
+        let length = PayloadLength::new(length).map_err(|_| Error::Overflow { length })?;
+        let payload = length.prefix(&self.payload);
         let class = Class::from_code(self.class)?;
         if self.checksum != self.sum() {
             return Err(Error::Corrupt);
@@ -233,11 +269,14 @@ impl Record {
             class,
             domain: self.domain,
             reason: self.reason,
-            hart: self.hart,
+            hart: HartId::new(self.hart),
             context: self.context,
             start: self.made_in,
             payload,
-            supplement: self.payload.get(beside(length)..).and_then(supplement_of),
+            supplement: self
+                .payload
+                .get(beside(length).get()..)
+                .and_then(supplement_of),
         })
     }
 
@@ -267,12 +306,13 @@ impl<R: DerefMut<Target = Record>, const WORDS: usize> Whole<R, WORDS> {
     /// Write a record of `words` into `record`, as [`Record::write_in`].
     #[optimize(size)]
     pub fn write(mut record: R, head: Head, words: &[u32; WORDS]) -> Self {
-        const {
-            if size_of::<[u32; WORDS]>() > PAYLOAD_BYTES {
-                panic!("a record fits the shared envelope");
+        let length = const {
+            match PayloadLength::new(size_of::<[u32; WORDS]>()) {
+                Ok(length) => length,
+                Err(_) => panic!("a record fits the shared envelope"),
             }
-        }
-        record.fill(head, size_of::<[u32; WORDS]>(), |payload| {
+        };
+        record.fill(head, length, |payload| {
             put(payload, bytemuck::cast_slice(words));
         });
         Self { record }
@@ -330,9 +370,10 @@ fn put(octets: &mut [u8], from: &[u8]) {
     }
 }
 
-/// Where a supplement begins beside a record of `length` octets: at the next word.
-const fn beside(length: usize) -> usize {
-    length.saturating_add(3) & !3
+/// Where a supplement begins beside a record of `length` octets: at the next word, of which the
+/// payload has whole ones.
+const fn beside(length: PayloadLength) -> PayloadLength {
+    PayloadLength::clamped(length.get().saturating_add(3) & !3)
 }
 
 /// The supplement in `rest`, if one was written whole.
@@ -359,7 +400,7 @@ pub struct View<'a> {
     pub class: Class,
     pub domain: u32,
     pub reason: u32,
-    pub hart: u32,
+    pub hart: HartId,
     pub context: u32,
     /// The number of the start it was made in; zero where none was known.
     pub start: u32,
@@ -385,7 +426,7 @@ mod tests {
         class: Class::RustPanic,
         domain: Domain::Panic,
         reason: 1,
-        hart: 0,
+        hart: HartId::new(0),
         context: 0,
         start: 0,
     };
@@ -430,7 +471,7 @@ mod tests {
             class: Class::UnexpectedHardware,
             domain: Domain::Runtime,
             reason: 11,
-            hart: u32::MAX,
+            hart: HartId::new(u32::MAX),
             context: 3,
             start: 0,
         };

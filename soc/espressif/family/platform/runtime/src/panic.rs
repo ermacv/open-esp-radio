@@ -10,7 +10,7 @@ use oer_soc_espressif_family_contracts_platform::{EarlyLog, Written};
 const INVALID_HART: u32 = 2;
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::fault_record::{Class, Head};
-use crate::fault_record::{Domain, Record, ReportError, View};
+use crate::fault_record::{Domain, HartId, Record, ReportError, View};
 use crate::{
     adoption::Refused,
     trap::{PreviousException, previous_exception},
@@ -35,7 +35,7 @@ pub(crate) struct PanicDetails<'a> {
 pub struct PanicRecord {
     /// The start it ended; none where its number was not known.
     pub start: Option<Start>,
-    pub hart: u8,
+    pub hart: HartId,
     /// The panic ran on the hart's interrupt stack.
     pub in_interrupt: bool,
     /// `mepc` when [`Self::in_interrupt`]: the interrupted instruction.
@@ -157,7 +157,7 @@ pub fn peek_previous() -> Option<PanicRecord> {
 pub struct PreviousFault {
     pub reason: FaultReason,
     /// The hart that recorded it.
-    pub hart: u32,
+    pub hart: HartId,
     /// Its four observation words.
     pub observations: [u32; 4],
 }
@@ -185,7 +185,7 @@ fn decode_panic(start: Option<Start>, p: Payload) -> Option<PanicRecord> {
     }
     Some(PanicRecord {
         start,
-        hart: u8::try_from(p.hart).ok()?,
+        hart: HartId::new(p.hart),
         in_interrupt: p.in_interrupt != 0,
         interrupted_pc: (p.in_interrupt != 0).then_some(p.interrupted),
         line: p.line,
@@ -299,7 +299,7 @@ fn ended(view: &View<'_>) -> Option<EarlyLine> {
             Error,
             "start {} ended on hart {}, which the chip does not have",
             view.start,
-            view.hart
+            view.hart.get()
         )
     } else if is(Domain::Boot) {
         early_line!(Error, "start {} did not come up: {}", view.start, reason)
@@ -319,7 +319,7 @@ fn ended(view: &View<'_>) -> Option<EarlyLine> {
             "start {} ended by the fault {} on hart {}: {} {} {} {}",
             view.start,
             FaultReason::from_code(view.reason)?.text(),
-            view.hart,
+            view.hart.get(),
             Hex(a),
             Hex(b),
             Hex(c),
@@ -345,7 +345,7 @@ const fn invalid_hart(raw: u32) -> Head {
         class: Class::HardwareImpossible,
         domain: Domain::InvalidHart,
         reason: INVALID_HART,
-        hart: raw,
+        hart: HartId::new(raw),
         context: 0,
         start: 0,
     }
@@ -353,7 +353,7 @@ const fn invalid_hart(raw: u32) -> Head {
 
 /// The head of a named fault's record.
 #[cfg(any(test, target_arch = "riscv32"))]
-const fn named(reason: FaultReason, hart: u32) -> Head {
+const fn named(reason: FaultReason, hart: HartId) -> Head {
     Head {
         class: reason.class(),
         domain: Domain::Runtime,
@@ -370,14 +370,14 @@ pub fn reset_fault<P: oer_soc_espressif_family_contracts_platform::Platform>(
     observations: [u32; 4],
 ) -> ! {
     crate::fatal::reset_recording::<P, _>(|claim, _| {
-        let head = named(reason, oer_portable_machine_riscv::hart_id() as u32);
+        let head = named(reason, HartId::running());
         claim.record(&SLOT, head, &observations)
     })
 }
 
 /// The head of a panic's record.
 #[cfg(any(test, target_arch = "riscv32"))]
-const fn panicked(hart: u32, interrupted: Option<u32>) -> Head {
+const fn panicked(hart: HartId, interrupted: Option<u32>) -> Head {
     Head {
         class: Class::RustPanic,
         domain: Domain::Panic,
@@ -391,10 +391,10 @@ const fn panicked(hart: u32, interrupted: Option<u32>) -> Head {
 /// Fill a panic's record in place, over zeros. `interrupted` is the instruction an
 /// interrupt's handler that panicked had interrupted.
 #[cfg(any(test, target_arch = "riscv32"))]
-fn lay(payload: &mut Payload, hart: u32, interrupted: Option<u32>, details: &PanicDetails<'_>) {
+fn lay(payload: &mut Payload, hart: HartId, interrupted: Option<u32>, details: &PanicDetails<'_>) {
     let file = file_tail(details.file);
     let message = details.message.map(message_head);
-    payload.hart = hart;
+    payload.hart = hart.get();
     payload.in_interrupt = u32::from(interrupted.is_some());
     payload.interrupted = interrupted.unwrap_or(0);
     payload.line = details.line;
@@ -422,14 +422,17 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
         oer_portable_machine_riscv::disable_interrupts,
         || {
             let claim = retained_fault::claim()?;
-            let hart = oer_portable_machine_riscv::hart_id();
-            if oer_soc_espressif_family_contracts_platform::Hart::new(hart as u32).is_err() {
+            let Ok(hart) = oer_soc_espressif_family_contracts_platform::Hart::new(
+                oer_portable_machine_riscv::hart_id() as u32,
+            ) else {
                 // The reset's path records it.
                 return Ok((claim, None));
-            }
+            };
             let in_interrupt = crate::stacks::on_interrupt_stack(
                 hart,
-                oer_portable_machine_riscv::stack_pointer(),
+                oer_portable_values_address_space::Address::new(
+                    oer_portable_machine_riscv::stack_pointer() as u32,
+                ),
             );
             let details = if in_interrupt {
                 PanicDetails {
@@ -450,7 +453,7 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(
                 }
             };
             let interrupted = in_interrupt.then(|| oer_portable_machine_riscv::read_mepc() as u32);
-            let hart = hart as u32;
+            let hart = HartId::running();
             let recorded = claim.record_by(&SLOT, panicked(hart, interrupted), |slot, head| {
                 slot.write_in(head, |payload| lay(payload, hart, interrupted, &details));
             });
@@ -493,6 +496,7 @@ pub(crate) mod tests {
 
     /// The record of a panic of `hart` outside an interrupt, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32, details: &PanicDetails<'_>) -> Record {
+        let hart = HartId::new(hart);
         let mut slot = Record::EMPTY;
         let head = Head {
             start,
@@ -504,14 +508,14 @@ pub(crate) mod tests {
 
     fn committed(reason: FaultReason, observations: [u32; 4]) -> Record {
         let mut slot = Record::EMPTY;
-        let _ = Whole::write(&mut slot, named(reason, 0), &observations);
+        let _ = Whole::write(&mut slot, named(reason, HartId::new(0)), &observations);
         slot
     }
 
     fn panicked(interrupted: Option<u32>, details: &PanicDetails<'_>) -> Record {
         let mut slot = Record::EMPTY;
-        slot.write_in(super::panicked(0, interrupted), |payload| {
-            lay(payload, 0, interrupted, details);
+        slot.write_in(super::panicked(HartId::new(0), interrupted), |payload| {
+            lay(payload, HartId::new(0), interrupted, details);
         });
         slot
     }
@@ -589,7 +593,10 @@ pub(crate) mod tests {
             };
             let told =
                 report_fault_early(&mut slot, &mut Lines(&line), |early, exception, read| {
-                    assert_eq!((exception.hart, exception.start), (1, Start::new(7)));
+                    assert_eq!(
+                        (exception.hart, exception.start),
+                        (HartId::new(1), Start::new(7))
+                    );
                     assert_eq!(read, READ);
                     (0..OF_CHIP)
                         .all(|_| early.line(&early_line!(Info, "")).is_whole())
@@ -632,7 +639,7 @@ pub(crate) mod tests {
             peek_previous_fault(),
             Some(PreviousFault {
                 reason: FaultReason::SecondaryLaunch,
-                hart: 0,
+                hart: HartId::new(0),
                 observations: [1, 0, 0, 0],
             })
         );
@@ -648,9 +655,9 @@ pub(crate) mod tests {
         assert_eq!(view.class, Class::HardwareImpossible);
         assert_eq!(view.domain, Domain::InvalidHart as u32);
         assert_eq!(view.reason, INVALID_HART);
-        assert_eq!(view.hart, u32::MAX);
+        assert_eq!(view.hart, HartId::new(u32::MAX));
         assert!(record.report(|_| Err(())).is_err());
-        assert_eq!(record.peek().unwrap().hart, u32::MAX);
+        assert_eq!(record.peek().unwrap().hart, HartId::new(u32::MAX));
         record.report(|_| Ok::<_, ()>(())).unwrap();
         assert!(record.peek().is_err());
     }

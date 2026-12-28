@@ -192,7 +192,7 @@ fn end() -> End<Trapped> {
 fn stood(lockup: impl Fn(Hart) -> Lockup) -> [Stood; HARTS] {
     let counters = starts::stood();
     let runs = oer_soc_espressif_family_contracts_platform::Hart::ALL
-        .map(|hart| isr_stack_bytes(hart) > 0);
+        .map(|hart| isr_stack_bytes(hart).get() > 0);
     Hart::ALL.map(|hart| {
         if *hart.at(&runs) {
             Stood::of(*hart.at(&counters), lockup(hart))

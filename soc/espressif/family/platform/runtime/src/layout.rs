@@ -55,10 +55,6 @@ pub struct Sections {
     pub isr: Range<usize>,
     /// The whole of the memory an engine reads and writes by itself, and nothing else.
     pub dma: Range<usize>,
-    /// Each hart's SRAM interrupt stack.
-    pub isr_stacks: [Range<usize>; oer_soc_espressif_family_contracts_platform::HARTS],
-    /// Each hart's PSRAM task stack; an unused range is empty.
-    pub stacks: [Range<usize>; oer_soc_espressif_family_contracts_platform::HARTS],
 }
 
 fn range(start: *const [u8; 0], end: *const [u8; 0]) -> Range<usize> {
@@ -75,8 +71,6 @@ pub fn sections() -> Sections {
         bss: spans.bss,
         isr: spans.isr,
         dma: spans.dma,
-        isr_stacks: stack_symbols().map(|stack| stack.irq),
-        stacks: stack_symbols().map(|stack| stack.task),
     }
 }
 

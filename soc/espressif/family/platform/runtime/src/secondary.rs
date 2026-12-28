@@ -502,20 +502,12 @@ where
     }
     #[cfg(stack_guard)]
     {
-        let stacks = crate::layout::stack_symbols();
-        match stacks
-            .get(usize::from(H))
-            .map(|stack| crate::stacks::guard_stack(stack.task_guard.clone()))
-        {
-            Some(Ok(())) => {}
-            Some(Err(error)) => {
-                HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
-                crate::halt()
-            }
-            None => {
-                HANDSHAKE.report_fault(EarlyKind::InterruptStack, 0, 0, u32::from(H));
-                crate::halt()
-            }
+        let guarded = oer_soc_espressif_family_contracts_platform::Hart::new(u32::from(H))
+            .map_err(|_| crate::BootError::NoInterruptStack)
+            .and_then(crate::stacks::guard_stack);
+        if let Err(error) = guarded {
+            HANDSHAKE.report_fault(EarlyKind::InterruptStack, boot_error_code(error), 0, 0);
+            crate::halt()
         }
     }
     // ORDERING: Release, stronger than it needs: the boot hart reads nothing after it but
@@ -541,7 +533,7 @@ where
 )]
 const fn boot_error_code(error: crate::BootError) -> u32 {
     match error {
-        crate::BootError::NoInterruptStack { .. } => 2,
+        crate::BootError::NoInterruptStack => 2,
         crate::BootError::InvalidStackGuard { .. } => 3,
     }
 }

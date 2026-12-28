@@ -169,8 +169,8 @@ at once and records nothing. The winning claim stands until the reset.
 Every staged fault slot uses `fault_record::Record`, layout version 3:
 nine numeric header words (completion, version, payload length, registry class,
 domain, reason, captured hart or an unavailable sentinel, context, and the number of the
-start it was made in), 280
-payload bytes and a checksum, 320 bytes in total. It is written where it lies, its mark
+start it was made in), 152
+payload bytes and a checksum, 192 bytes in total. It is written where it lies, its mark
 last; unsupported versions, oversized payloads and corrupt records return typed errors. A
 supplement lies in the payload's octets past the record's own, with a mark and a sum of its
 own: it is read whole or is absent, and the record is whole either way. There is no

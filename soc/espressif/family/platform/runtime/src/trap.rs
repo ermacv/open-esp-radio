@@ -62,47 +62,13 @@ pub const MAX_EXCEPTION_FRAMES: u32 = oer_soc_espressif_family_contracts_platfor
 #[cfg(chip_vectors)]
 pub const VECTORS: usize = crate::interrupts::LINES.count as usize;
 
-/// The current hart's trap CSRs.
-#[derive(Clone, Copy, Debug)]
-pub struct TrapRegisters {
-    pub hart: usize,
-    pub mcause: usize,
-    pub mepc: usize,
-    pub mtval: usize,
-    pub mscratch: usize,
-    pub mtvec: usize,
-    pub mtvt: usize,
-}
-
-#[cfg(target_arch = "riscv32")]
-impl TrapRegisters {
-    /// Read the current hart's trap CSRs.
-    #[inline(always)]
-    pub fn read() -> Self {
-        let hart = oer_portable_machine_riscv::hart_id();
-        let mcause = oer_portable_machine_riscv::read_mcause();
-        let mepc = oer_portable_machine_riscv::read_mepc();
-        let mtval = oer_portable_machine_riscv::read_mtval();
-        let mscratch = oer_portable_machine_riscv::read_mscratch();
-        let mtvec = oer_portable_machine_riscv::read_mtvec();
-        let mtvt = oer_portable_machine_riscv::read_mtvt();
-        Self {
-            hart,
-            mcause,
-            mepc,
-            mtval,
-            mscratch,
-            mtvec,
-            mtvt,
-        }
-    }
-}
-
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
 use crate::fault_record::Head;
-use crate::fault_record::{Class, Domain, View};
+use crate::fault_record::{Class, Domain, HartId, View};
 use crate::panic::Kept;
 use crate::starts::Start;
+#[cfg(all(target_arch = "riscv32", chip_vectors))]
+use oer_portable_values_address_space::Address;
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 
 /// Numeric reason in the CPU-exception namespace.
@@ -117,7 +83,7 @@ const EXACT: u32 = 0;
 #[cfg(any(test, all(target_arch = "riscv32", chip_vectors)))]
 fn exception_record(
     frame: &TrapFrame,
-    hart: u32,
+    hart: HartId,
     mscratch: u32,
     failed_access: Option<u32>,
 ) -> (Head, [u32; EXCEPTION_WORDS]) {
@@ -186,17 +152,17 @@ pub fn handle<P: oer_soc_espressif_family_contracts_platform::Platform>(frame: &
         let mut recorded = {
             let (head, words) = exception_record(
                 frame,
-                oer_portable_machine_riscv::hart_id() as u32,
+                HartId::running(),
                 oer_portable_machine_riscv::read_mscratch() as u32,
                 P::failed_access(frame.mcause),
             );
             claim.record(&crate::panic::SLOT, head, &words)
         };
-        crate::crash_stack::keep(
-            oer_portable_machine_riscv::hart_id(),
-            frame.sp as usize,
-            claim.start(),
-        );
+        if let Ok(hart) = oer_soc_espressif_family_contracts_platform::Hart::new(
+            oer_portable_machine_riscv::hart_id() as u32,
+        ) {
+            crate::crash_stack::keep(hart, Address::new(frame.sp), claim.start());
+        }
         crate::fatal::reset_claimed_with::<P, _>(fatal, &claim, |_, stop| {
             recorded.supplement(&P::observe(stop));
             recorded
@@ -218,7 +184,7 @@ pub fn peek_previous<R>(read: impl FnOnce(&PreviousException, Option<&[u8]>) -> 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PreviousException {
     /// The hart that trapped.
-    pub hart: u32,
+    pub hart: HartId,
     pub mcause: u32,
     pub mepc: u32,
     pub mtval: u32,
@@ -280,7 +246,7 @@ pub(crate) fn report_exception(
         Error,
         "start {} ended by an exception on hart {}: mcause={} mepc={} mtval={} ra={} mscratch={}",
         view.start,
-        view.hart,
+        view.hart.get(),
         Hex(mcause),
         Code::At(mepc),
         Hex(mtval),
@@ -296,14 +262,14 @@ pub(crate) mod tests {
     use crate::fault_record::{Record, Whole};
     /// The record of `frame()` on `hart`, made in start `start`.
     pub(crate) fn record(hart: u32, start: u32) -> Record {
-        let (_, words) = exception_record(&frame(), hart, 0x4ff12340, None);
+        let (_, words) = exception_record(&frame(), HartId::new(hart), 0x4ff12340, None);
         let mut record = Record::EMPTY;
         let _ = Whole::write(&mut record, head(hart, start), &words);
         record
     }
     /// Its head.
     pub(crate) fn head(hart: u32, start: u32) -> Head {
-        let (head, _) = exception_record(&frame(), hart, 0, None);
+        let (head, _) = exception_record(&frame(), HartId::new(hart), 0, None);
         Head { start, ..head }
     }
     pub(crate) fn frame() -> TrapFrame {
@@ -341,7 +307,7 @@ pub(crate) mod tests {
         let view = record.peek().unwrap();
         assert_eq!(
             (view.class, view.hart, view.context),
-            (Class::CpuException, 1, 1)
+            (Class::CpuException, HartId::new(1), 1)
         );
         let words = view
             .decode::<[u32; EXCEPTION_WORDS]>(Domain::CpuException)
@@ -375,7 +341,7 @@ pub(crate) mod tests {
     /// exception's; a refused line keeps both.
     #[test]
     fn a_late_told_access_is_told_by_its_own_instruction() {
-        let (head, words) = exception_record(&frame(), 0, 0, Some(0x4fdf_fff0));
+        let (head, words) = exception_record(&frame(), HartId::new(0), 0, Some(0x4fdf_fff0));
         let mut record = Record::EMPTY;
         let _ = Whole::write(&mut record, Head { start: 3, ..head }, &words);
         let told = previous_exception(&record.peek().unwrap()).unwrap();
@@ -401,7 +367,7 @@ pub(crate) mod tests {
         assert_eq!(
             previous_exception(&record.peek().unwrap()),
             Some(PreviousException {
-                hart: 1,
+                hart: HartId::new(1),
                 mcause: frame.mcause,
                 mepc: frame.mepc,
                 mtval: frame.mtval,
@@ -419,7 +385,7 @@ pub(crate) mod tests {
             class: Class::RustPanic,
             domain: Domain::Panic,
             reason: 1,
-            hart: 0,
+            hart: HartId::new(0),
             context: 0,
             start: 0,
         };
