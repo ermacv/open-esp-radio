@@ -112,7 +112,12 @@
       "check"
     ],
     "subcommands": [],
-    "flags": [],
+    "flags": [
+      "--security",
+      "--format",
+      "--coexist",
+      "--restart"
+    ],
     "forwards": false
   },
   {

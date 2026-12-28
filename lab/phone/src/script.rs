@@ -95,7 +95,8 @@ pub const SETTINGS: &str = "input keyevent KEYCODE_WAKEUP </dev/null\n\
 const PACKAGES: &str = "com\\.android\\.settings|com\\.oplus\\.wirelesssettings";
 
 /// What of the Wi-Fi settings is on the screen: `elsewhere`, or `settings` and a
-/// line for each thing sought: `row`, the network `name`; `key`, where its
+/// line for each thing sought: `row`, the network `name`; `named`, any text with that name in it,
+/// which is how a dialog says whose it is; `key`, where its
 /// passphrase goes; `join`, the dialog's button; `list`, what scrolls: each with
 /// its bounds. The screen is lit first: it goes dark by itself, and the shell may not
 /// change the setting that would keep it lit. The screen's own text is a file on the phone for that long, and
@@ -107,6 +108,12 @@ pub fn look(Name(name): &Name) -> String {
              | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/{what} \\1/p'\n"
         )
     };
+    // Not beside another letter of a name: `oer-1` is not in `oer-12`. Anywhere in the node: a text that has a
+    // quotation mark in it, as `Password for "NAME"`, stands between apostrophes.
+    let named = format!(
+        "tr '>' '\\n' <\"$f\" | grep -E '[^A-Za-z0-9_-]{name}[^A-Za-z0-9_-]' \
+         | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/named \\1/p'\n"
+    );
     format!(
         "input keyevent KEYCODE_WAKEUP </dev/null\n\
          f=/data/local/tmp/oer-screen.xml\n\
@@ -114,9 +121,10 @@ pub fn look(Name(name): &Name) -> String {
          uiautomator dump \"$f\" </dev/null >/dev/null 2>&1 || exit 4\n\
          grep -q -E 'package=\"({PACKAGES})\"' \"$f\" || {{ echo elsewhere; exit 0; }}\n\
          echo settings\n\
-         {}{}{}{}\
+         {}{}{}{}{}\
          exit 0\n",
         find("row", &format!(" text=\"{name}\"")),
+        named,
         find("key", " password=\"true\""),
         find("join", " resource-id=\"android:id/button1\""),
         find("list", " scrollable=\"true\""),
@@ -138,6 +146,8 @@ pub fn draw(from: Spot, to: Spot) -> String {
 pub fn typed(Passphrase(passphrase): &Passphrase) -> String {
     format!("input text {passphrase} </dev/null\n")
 }
+
+pub const BACK: &str = "input keyevent KEYCODE_BACK </dev/null\n";
 
 pub const ENTER: &str = "input keyevent KEYCODE_ENTER </dev/null\n";
 
@@ -206,7 +216,7 @@ mod tests {
                 "{line}"
             );
         }
-        assert_eq!(look.matches("<\"$f\"").count(), 4);
+        assert_eq!(look.matches("<\"$f\"").count(), 5);
         assert!(!look.contains("cat ") && look.contains("trap 'rm -f \"$f\"' EXIT"));
         let state = state(&[name]);
         assert!(!state.contains("MAC") && !state.contains("BSSID"));
@@ -232,6 +242,7 @@ mod tests {
             draw(spot, spot),
             typed(&Passphrase::new("12345678").unwrap()),
             ENTER.to_owned(),
+            BACK.to_owned(),
             saved(&name),
             forget(7),
             ping(Ipv4Addr::LOCALHOST, EchoCount::Ten),

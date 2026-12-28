@@ -84,7 +84,7 @@ pub enum PhoneSecurity {
 #[serde(deny_unknown_fields)]
 pub struct PhoneJoined {
     pub link: PhoneLink,
-    /// From the tap on the network until the phone had its address.
+    /// From the last tap on the network until the phone had its address.
     pub took_ms: u64,
 }
 

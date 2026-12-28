@@ -135,14 +135,15 @@ and the host refuses any line outside the allowlist. In order:
 2. The wireless configuration: only `wifi-device` and `wifi-iface` section
    lines and the options `device`, `mode`, `disabled`, `hidden`, `ssid`,
    `band`, `hwmode`, `channel`, `htmode`, `beacon_int`, `country`, `encryption`,
-   `ieee80211ax`, `ieee80211r`, `ieee80211w`, `wpa_group_rekey`. `<radio>`
+   `ieee80211ax`, `ieee80211r`, `ieee80211w`, `wpa_group_rekey`, `rsn_override`, `ht_coex`,
+   `noscan`. `<radio>`
    must be a 2.4 GHz `wifi-device` (`band='2g'`, or `hwmode` `11b`/`11g`),
    `<ap_section>` a `wifi-iface` of it in mode `ap`, and no other enabled
    `wifi-iface` of the radio may carry the stand's SSID (the refusal names
    those sections only).
 
    ```sh
-   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey)='
+   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey|rsn_override|ht_coex|noscan)='
    ```
 
 3. The regulatory domain of the radio's UCI `country`, set and looked for
@@ -160,9 +161,8 @@ and the host refuses any line outside the allowlist. In order:
    phy=$(ubus call iwinfo phyname '{"section":"<radio>"}' | jsonfilter -e '@.phyname') && test -n "$phy" && info=$(iw phy "$phy" info) && printf '%s\n' "$info" | grep -E '^[[:space:]]*\* [0-9]+(\.[0-9]+)? MHz \['
    ```
 
-4. The profile: the stand's channel at the profile's width (`HT20`, or for
-   40 MHz `HT40-`, the secondary channel below, on channels 5 to 13 and
-   `HT40+` on 1 to 4), a 100 TU beacon interval, the radio enabled; the stand's SSID on the AP section, enabled, not
+4. The profile: the stand's channel in the profile's mode (`NOHT`, `HT20`, `HT40-`,
+   `HT40+`, `HE20`, `HE40`), a 100 TU beacon interval, the radio enabled; the stand's SSID on the AP section, enabled, not
    hidden. The lower-MAC profile leaves encryption unchanged. Keys are write-only: WPA2 station sets its generated
    passphrase through the script on stdin; no configuration read returns it.
 
@@ -175,7 +175,7 @@ and the host refuses any line outside the allowlist. In order:
    `wifi-iface` of the radio.
 
    ```sh
-   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey)='
+   config=$(uci show wireless) && printf '%s\n' "$config" | grep -E '^wireless\.[^.=]+=(wifi-device|wifi-iface)$|^wireless\.[^.=]+\.(device|mode|disabled|hidden|ssid|band|hwmode|channel|htmode|beacon_int|country|encryption|ieee80211ax|ieee80211r|ieee80211w|wpa_group_rekey|rsn_override|ht_coex|noscan)='
    ```
 
 6. The AP interface, up to 16 times 2 s apart (30 s), until it is an AP on
@@ -218,8 +218,8 @@ wireless radio/BSS. These are the complete settings it owns:
 | `firewall.oer_station_ping` | Accept IPv4 echo requests from station only to `10.231.0.1` |
 | `firewall.oer_station_out`, `firewall.oer_station_in` | Reject all forwarding out of and into station, placed first among configured rules |
 | `firewall.oer_station_host_out`, `firewall.oer_station_host_in` | Only when the run names a host (`forward_host`): accept IPv4 UDP, TCP and ICMP from station to that host and back, placed before the rejections |
-| Selected radio | Stand channel at the run's width (HT20 or HT40 with HE disabled, or HE20 with `ieee80211ax=1`), beacon interval 100 TU, enabled |
-| Selected BSS | Generated SSID, enabled, visible, WPA2-CCMP encryption, station network, client isolation enabled |
+| Selected radio | Stand channel in the run's mode (`htmode`, `ieee80211ax`), `ht_coex`, `noscan` and one line of `hostapd_options`, beacon interval 100 TU, enabled |
+| Selected BSS | Generated SSID, enabled, visible, the run's security with CCMP, station network, client isolation enabled |
 
 There are no forwarding sections, NAT, LAN/WAN bridge ports or external DNS
 service in the station configuration. The firewall is validated and reloaded before
@@ -244,21 +244,39 @@ serving DHCP, so it fails while the server is stopped.
 The DHCP instance uses OpenWrt's [per-instance DHCP
 configuration](https://openwrt.org/docs/guide-user/base-system/dhcp_configuration#multiple_dhcpdns_serverforwarder_instances).
 
-## WPA2 station WPA2 station
+## The station profile
 
-`router::Profile::station_wpa2` uses the isolated station network above and sets
-only the selected BSS to `encryption=psk2+ccmp`, `ieee80211r=0` and
-`ieee80211w=0`: WPA2-Personal with CCMP, no SAE/transition, FT or PMF. The
-radio runs the width the run asks for (`RouterOperation::ApplyStationProfile`'s
-`width`: HT20, or HT40 for the load scenario) with HE disabled, or the HE20
-station profile (`htmode=HE20`, `ieee80211ax=1`, both verified after the
-commit; the AP interface at 20 MHz). The lower-MAC profile leaves
-`ieee80211ax` as it is. A radio whose
-20/40 MHz coexistence scan finds an overlapping BSS may stay at 20 MHz; the
-interface check of step 6 refuses the run. It sets `wpa_group_rekey=30` seconds
-for the run's GTK-change gate. These lab settings are committed without
-restoration. The [OpenWrt wireless options](https://openwrt.org/docs/guide-user/network/wifi/basic)
-define the encryption and PMF values.
+`router::Profile::station` uses the isolated station network above and sets only the
+selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
+
+- **Format and width**: no HT, HT or HE; 20 MHz, or 40 with the secondary above or below. OpenWrt chooses
+  the side of an HE network by itself, above on channels 1 to 6; the other one is refused.
+- **Security**, always CCMP, without FT:
+
+  | `RouterSecurity` | `encryption` | `ieee80211w` | `rsn_override` |
+  | --- | --- | --- | --- |
+  | `Wpa2(Off)`, `(Offered)`, `(Required)` | `psk2+ccmp` | 0, 1, 2 | 0 |
+  | `Wpa3` | `sae+ccmp` | 2 | 0 |
+  | `Wpa2AndWpa3(Without)` | `sae-mixed+ccmp` | 1 | 0 |
+  | `Wpa2AndWpa3(With)` | `sae-mixed+ccmp` | 1 | 1, OpenWrt's own default |
+
+- **Others on its channels** (`RouterCoexistence`): `Ignored` is `ht_coex=0` and `noscan=1`, for figures of throughput.
+  `Heeded` is `ht_coex=1`, `noscan=0`, without which this `hostapd` reads no report, and the seconds between two
+  scans, for which OpenWrt has no setting: they go into `hostapd_options` as `obss_interval=N`.
+- `wpa_group_rekey=30` for the run's GTK-change gate.
+
+Before anything is set, `router::admit` refuses a mode that the stand file's `phys` (`legacy`, `ht20`, `ht40`, `he20`,
+`he40`) or the radio does not have, and a radio whose `hostapd_options` hold a line that is not our `obss_interval`: one of
+ours is what a cut run left. The end state after a lease takes ours away and leaves another's.
+
+After the interface is up, `router::runs` holds the running program's file against the profile, since OpenWrt makes it by
+rules of its own: the lines of the format, the width, the security and the neighbours, and no others, leave the router.
+
+`StopAccessPoint` takes the radio down (`wifi down`; `hostapd` tells the stations) and `StartAccessPoint` brings the
+applied network up again as it was. Both end once the interface shows it.
+
+These lab settings are committed without restoration. The [OpenWrt wireless
+options](https://openwrt.org/docs/guide-user/network/wifi/basic) define the encryption and PMF values.
 
 Generate both SSID and passphrase for each run with `credentials::ssid`
 and `credentials::passphrase`. The passphrase must be 8–63 printable ASCII
@@ -267,7 +285,7 @@ then in a quoted heredoc to `uci batch` on stdin. Neither the local SSH
 command nor the remote UCI command receives the key in argv. Shell tracing
 is disabled. The batch must succeed with empty diagnostics, since UCI batch
 mode does not propagate individual command failures; diagnostics are forwarded
-to stderr on failure. WPA2 station records each router command, exit code or terminating
+to stderr on failure. A station run records each router command, exit code or terminating
 signal, stderr and transport/read error through `ssh::CommandLog`. The run's
 generated SSID/passphrase, SSH target, AP interface and station MAC are redacted
 before recording. Configuration stdout is never logged. The profile,

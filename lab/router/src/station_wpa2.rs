@@ -1,5 +1,5 @@
 //! Router actions for WPA2-Personal station runs. Credentials are write-only
-//! through [`crate::router::Profile::station_wpa2`]; command evidence uses SSH redaction.
+//! through [`crate::router::Profile::station`]; command evidence uses SSH redaction.
 
 use std::time::Duration;
 
@@ -26,36 +26,6 @@ pub fn verify_observation_tools(remote: &mut dyn Remote) -> Result<()> {
                 |_| "WPA2 station requires native ip neigh and tcpdump on the managed router",
             )?,
     );
-    Ok(())
-}
-
-/// Check the running BSS, filtering every value on the router before it
-/// reaches stdout. Configuration keys and passphrases are never read back.
-pub fn verify_runtime(remote: &mut dyn Remote, radio: &str, interface: &str) -> Result<()> {
-    if !token(radio) || !token(interface) {
-        return Err("invalid WPA2 station runtime profile selection".to_owned());
-    }
-    let script = format!(
-        "set +x\nset -e\nphy=$(ubus call iwinfo phyname {} | jsonfilter -e '@.phyname')\n\
-        case \"$phy\" in phy[0-9]*) ;; *) exit 1;; esac\n\
-        awk -F= -v iface={} '\n\
-        $1==\"interface\" || $1==\"bss\" {{selected=($2==iface); if(selected) found++}}\n\
-        $1==\"ieee80211n\" {{n=$2}}\n$1==\"ieee80211ax\" {{ax=$2}}\n\
-        $1==\"ht_capab\" {{wide=($2 ~ /HT40/)}}\n\
-        selected && $1==\"wpa\" {{wpa=$2}}\n\
-        selected && $1==\"wpa_key_mgmt\" {{psk=($2==\"WPA-PSK\")}}\n\
-        selected && $1==\"wpa_pairwise\" {{ccmp=($2==\"CCMP\")}}\n\
-        selected && $1==\"ieee80211w\" {{pmf=$2}}\n\
-        END {{printf \"%d %d %d %d %d %d %d %d\\n\",found,n,ax,wide,wpa,psk,ccmp,pmf}}' \"/var/run/hostapd-$phy.conf\"",
-        quote(&format!("{{\"section\":\"{radio}\"}}"))?,
-        quote(interface)?
-    );
-    let output = remote
-        .run(&script)
-        .map_err(|_| "WPA2 station runtime profile verification failed")?;
-    if output.trim() != "1 1 0 0 2 1 1 0" {
-        return Err("running BSS is not WPA2-PSK/CCMP HT20 with HE and PMF disabled".to_owned());
-    }
     Ok(())
 }
 
@@ -232,25 +202,6 @@ mod tests {
                 .contains("secret-passphrase")
         );
         assert!(!remote.scripts[0].contains("wpa_passphrase"));
-    }
-
-    #[test]
-    fn runtime_profile_is_numeric_only_and_never_returns_keys_or_diagnostics() {
-        let mut remote = Scripted {
-            answer: Ok("1 1 0 0 2 1 1 0\n".to_owned()),
-            scripts: Vec::new(),
-        };
-        verify_runtime(&mut remote, "radio1", "phy1-ap0").expect("WPA2 runtime");
-        assert!(remote.scripts[0].contains("wpa_pairwise"));
-        assert!(!remote.scripts[0].contains("wpa_passphrase"));
-        remote.answer = Ok("1 1 0 0 2 1 0 0".to_owned());
-        assert!(verify_runtime(&mut remote, "radio1", "phy1-ap0").is_err());
-        remote.answer = Err("secret-passphrase PMK PTK GTK".to_owned());
-        assert!(
-            !verify_runtime(&mut remote, "radio1", "phy1-ap0")
-                .expect_err("remote failure")
-                .contains("secret-passphrase")
-        );
     }
 
     #[test]

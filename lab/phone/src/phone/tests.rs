@@ -18,6 +18,11 @@ struct Played {
     below: u32,
     /// The dialog that asks for the passphrase is open.
     asks: bool,
+    /// How many of the next taps meet another's row, whose dialog opens.
+    strays: u32,
+    anothers: bool,
+    /// Our network was saved before.
+    knows: bool,
     typed: Option<String>,
     /// The passphrase that the network takes.
     takes: Option<&'static str>,
@@ -54,8 +59,10 @@ impl Shell for Fake {
         } else if script.contains("uiautomator dump") {
             if played.locked {
                 "elsewhere\n".to_owned()
+            } else if played.anothers {
+                "settings\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n".to_owned()
             } else if played.asks {
-                "settings\nrow [40,900][1000,960]\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n"
+                "settings\nnamed [40,900][1000,960]\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n"
                     .to_owned()
             } else if played.below == 0 {
                 "settings\nrow [40,1000][1000,1100]\nlist [0,300][1080,2300]\n".to_owned()
@@ -66,14 +73,25 @@ impl Shell for Fake {
             played.below = played.below.saturating_sub(1);
             String::new()
         } else if first("input tap 520 1050") {
-            if !played.asks {
+            if played.strays > 0 {
+                played.strays -= 1;
+                played.anothers = true;
+            } else if played.knows {
+                (played.joined, played.saved) = (Some(NUMBER), vec![NUMBER]);
+            } else if !played.asks {
                 played.asks = played.takes.is_some();
                 if played.takes.is_none() {
                     (played.joined, played.saved) = (Some(NUMBER), vec![NUMBER]);
                 }
+            } else {
+                // The dialog is there already.
             }
             String::new()
+        } else if first("input keyevent KEYCODE_BACK") {
+            played.anothers = false;
+            String::new()
         } else if first("input text ") {
+            assert!(!played.anothers, "a passphrase of ours in another's dialog");
             played.typed = script.split(' ').nth(2).map(str::to_owned);
             String::new()
         } else if first("input tap 900 1250") {
@@ -159,6 +177,36 @@ fn the_phone_joins_as_a_person_does_and_forgets() {
     assert!(bench.fake.0.borrow().saved.is_empty());
     bench.phone().settle().unwrap();
     assert!(bench.ledger().read().unwrap().is_nothing());
+}
+
+/// The list moved between the look and the tap. The other one's dialog is closed, nothing is typed into it, and
+/// ours is tapped anew.
+#[test]
+fn a_tap_that_met_another_s_row_types_nothing_there() {
+    for strays in 0..4 {
+        let bench = Bench::new(Played {
+            strays,
+            ..takes_our_key()
+        });
+        assert_eq!(bench.joins().is_ok(), strays < 3, "{strays}");
+        assert_eq!(bench.fake.0.borrow().typed.is_some(), strays < 3);
+    }
+}
+
+#[test]
+fn a_network_that_the_phone_knows_asks_for_nothing_and_is_tapped_once() {
+    let bench = Bench::new(Played {
+        knows: true,
+        ..takes_our_key()
+    });
+    bench.joins().unwrap();
+    let played = bench.fake.0.borrow();
+    assert_eq!(played.typed, None);
+    let taps = played
+        .ran
+        .iter()
+        .filter(|script| script.starts_with("input tap"));
+    assert_eq!(taps.count(), 1);
 }
 
 #[test]

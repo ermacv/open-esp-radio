@@ -30,7 +30,8 @@
 //!    its secondary's side), with the stand's SSID; its `addr` is the
 //!    stand's BSSID.
 //!
-//! The lower-MAC HIL profile leaves encryption unchanged. WPA2 station sets WPA2-PSK/CCMP without PMF and a short GTK rekey interval.
+//! The lower-MAC HIL profile leaves encryption unchanged. A station profile sets its security with CCMP, a short
+//! GTK rekey interval and whether others on the channel are heeded; [`admit`] comes before it and [`runs`] after.
 //! Keys are write-only: the generated passphrase reaches `uci batch` on
 //! stdin, never an argument list, and secret buffers are zeroized. Every
 //! read is filtered there by an allowlist, and the host refuses any line
@@ -42,6 +43,10 @@
 
 use std::{fmt, time::Duration};
 
+use oer_lab_records::router::{
+    ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat, RouterSecurity,
+    RsnOverriding,
+};
 use oer_protocols_ieee80211_wire::channel::Frequency;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_regulatory::Country;
@@ -66,7 +71,7 @@ pub const SETTLE_PAUSE: Duration = Duration::from_secs(2);
 /// The options of the wireless configuration that leave the router; every
 /// other one (`key`, `sae_password`, `auth_secret`, `wpa_psk_file`, …) stays
 /// there.
-pub const ALLOWED_OPTIONS: [&str; 16] = [
+pub const ALLOWED_OPTIONS: [&str; 19] = [
     "device",
     "mode",
     "disabled",
@@ -83,6 +88,9 @@ pub const ALLOWED_OPTIONS: [&str; 16] = [
     "ieee80211r",
     "ieee80211w",
     "wpa_group_rekey",
+    "rsn_override",
+    "ht_coex",
+    "noscan",
 ];
 /// The section types whose lines leave the router.
 pub const ALLOWED_TYPES: [&str; 2] = ["wifi-device", "wifi-iface"];
@@ -141,10 +149,68 @@ pub fn show_script() -> String {
 
 enum Security {
     Unchanged,
-    Wpa2(Zeroizing<String>),
+    Station {
+        joined: RouterSecurity,
+        passphrase: Zeroizing<String>,
+        coexistence: RouterCoexistence,
+    },
 }
 
-/// A run's wireless profile; WPA2 station uses the isolated station network.
+/// What a station profile's network is, beside its channel.
+pub struct Station<'a> {
+    pub ssid: &'a str,
+    pub passphrase: &'a str,
+    pub security: RouterSecurity,
+    pub coexistence: RouterCoexistence,
+}
+
+/// What OpenWrt and its `hostapd` call a [`RouterSecurity`].
+struct Words {
+    /// `encryption`.
+    encryption: &'static str,
+    /// `ieee80211w`: none, offered or required.
+    protection: &'static str,
+    /// `rsn_override`.
+    overriding: &'static str,
+    /// What the running network offers to authenticate by, in any order.
+    ///
+    /// SOURCE: OpenWrt 25.12.5, `/usr/share/ucode/wifi/iface.uc`, `wpa_key_mgmt`.
+    offers: &'static [&'static str],
+}
+
+const fn words(security: RouterSecurity) -> Words {
+    use ManagementProtection::{Off, Offered, Required};
+    const PSK: &[&str] = &["WPA-PSK"];
+    const PSK_PROTECTED: &[&str] = &["WPA-PSK", "WPA-PSK-SHA256"];
+    let (encryption, protection, overriding, offers) = match security {
+        RouterSecurity::Wpa2(Off) => ("psk2+ccmp", "0", "0", PSK),
+        RouterSecurity::Wpa2(Offered) => ("psk2+ccmp", "1", "0", PSK_PROTECTED),
+        RouterSecurity::Wpa2(Required) => ("psk2+ccmp", "2", "0", PSK_PROTECTED),
+        RouterSecurity::Wpa3 => ("sae+ccmp", "2", "0", &["SAE"] as &[&str]),
+        RouterSecurity::Wpa2AndWpa3(overriding) => (
+            "sae-mixed+ccmp",
+            "1",
+            match overriding {
+                RsnOverriding::Without => "0",
+                RsnOverriding::With => "1",
+            },
+            &["SAE", "WPA-PSK", "WPA-PSK-SHA256"] as &[&str],
+        ),
+    };
+    Words {
+        encryption,
+        protection,
+        overriding,
+        offers,
+    }
+}
+
+/// The seconds between two scans that a network asks of its stations.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.57, "BSS Channel Width Trigger Scan Interval": 10 to 900.
+const SCAN_SECONDS: core::ops::RangeInclusive<u16> = 10..=900;
+
+/// A run's wireless profile; a station profile uses the isolated station network.
 pub struct Profile {
     radio: String,
     ap_section: String,
@@ -214,24 +280,42 @@ impl Profile {
         })
     }
 
-    /// WPA2 station's WPA2-Personal/CCMP profile, with PMF disabled.
+    /// A station profile: `station` on the isolated network, with CCMP.
     /// Callers generate the SSID and passphrase with [`crate::credentials`]
     /// for each run. The passphrase is write-only and zeroized on drop.
-    pub fn station_wpa2(
+    pub fn station(
         radio: &str,
         ap_section: &str,
         interface: &str,
         channel: StationChannel,
-        ssid: &str,
-        passphrase: &str,
+        station: &Station<'_>,
     ) -> Result<Self> {
+        let Station {
+            ssid,
+            passphrase,
+            security,
+            coexistence,
+        } = *station;
+        if let RouterCoexistence::Heeded { scan_seconds } = coexistence
+            && !SCAN_SECONDS.contains(&scan_seconds)
+        {
+            return Err(format!(
+                "a network asks its stations for a scan every {} to {} s, not {scan_seconds}",
+                SCAN_SECONDS.start(),
+                SCAN_SECONDS.end()
+            ));
+        }
         if !(8..=63).contains(&passphrase.len())
             || !passphrase.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
         {
-            return Err("the WPA2 passphrase must be 8 to 63 printable ASCII bytes".to_owned());
+            return Err("the passphrase must be 8 to 63 printable ASCII bytes".to_owned());
         }
         let mut profile = Self::new(radio, ap_section, interface, channel, ssid)?;
-        profile.security = Security::Wpa2(Zeroizing::new(passphrase.to_owned()));
+        profile.security = Security::Station {
+            joined: security,
+            passphrase: Zeroizing::new(passphrase.to_owned()),
+            coexistence,
+        };
         Ok(profile)
     }
 
@@ -249,6 +333,17 @@ impl Profile {
     /// Its primary channel's number.
     fn primary(&self) -> u8 {
         self.channel.channel().primary()
+    }
+
+    /// Whether others on its channels are heeded.
+    fn heeds(&self) -> bool {
+        matches!(
+            self.security,
+            Security::Station {
+                coexistence: RouterCoexistence::Heeded { .. },
+                ..
+            }
+        )
     }
 
     fn station_network(&self) -> bool {
@@ -301,10 +396,31 @@ impl Profile {
         ]);
         match &self.security {
             Security::Unchanged => {}
-            Security::Wpa2(_) => {
-                steps.push(set(&self.ap_section, "encryption", "psk2+ccmp")?);
+            Security::Station {
+                joined,
+                coexistence,
+                ..
+            } => {
+                let words = words(*joined);
+                steps.push(set(&self.ap_section, "encryption", words.encryption)?);
                 steps.push(set(&self.ap_section, "ieee80211r", "0")?);
-                steps.push(set(&self.ap_section, "ieee80211w", "0")?);
+                steps.push(set(&self.ap_section, "ieee80211w", words.protection)?);
+                steps.push(set(&self.ap_section, "rsn_override", words.overriding)?);
+                let options = quote(&format!("wireless.{}.hostapd_options", self.radio))?;
+                // Only a line of ours can lie there: `admit` refused any other.
+                steps.push(format!("{{ uci -q delete {options} || true; }}"));
+                let (heeds, forced) = coexisting(*coexistence);
+                steps.push(set(&self.radio, "ht_coex", heeds)?);
+                steps.push(set(&self.radio, "noscan", forced)?);
+                if let RouterCoexistence::Heeded { scan_seconds } = coexistence {
+                    steps.push(format!(
+                        "uci add_list {}",
+                        quote(&format!(
+                            "wireless.{}.hostapd_options={SCAN_INTERVAL}={scan_seconds}",
+                            self.radio
+                        ))?
+                    ));
+                }
                 steps.push(set(
                     &self.ap_section,
                     "wpa_group_rekey",
@@ -331,7 +447,7 @@ impl Profile {
             steps.push("wifi reload".to_owned());
         }
         let settings = Zeroizing::new(steps.join(" && "));
-        if let Security::Wpa2(passphrase) = &self.security {
+        if let Security::Station { passphrase, .. } = &self.security {
             let key = Zeroizing::new(quote(passphrase)?);
             // A heredoc feeds libuci's batch parser directly. Even on the
             // router, no process gets the key in argv. Printable ASCII
@@ -351,15 +467,281 @@ impl Profile {
             Ok(settings)
         }
     }
+}
 
-    /// Step 6: the AP interface, filtered on the router to the lines read.
-    fn iw_script(&self) -> Result<String> {
-        Ok(format!(
-            "info=$(iw dev {} info) && printf '%s\\n' \"$info\" | grep -E \
-             '^[[:space:]]*(addr|ssid|type|channel) '",
-            quote(&self.interface)?
-        ))
+/// `hostapd`'s word for the seconds between two scans, for which OpenWrt has no setting.
+const SCAN_INTERVAL: &str = "obss_interval";
+
+/// `ht_coex` and `noscan`. With `noscan` this `hostapd` reads no report of a station, whatever `ht_coex` says,
+/// and does not look for others itself before it is 40 MHz wide.
+///
+/// SOURCE: `lab/linux-net/hostapd/300-noscan.patch`, OpenWrt's, `hostapd_2040_coex_action`.
+const fn coexisting(coexistence: RouterCoexistence) -> (&'static str, &'static str) {
+    match coexistence {
+        RouterCoexistence::Ignored => ("0", "1"),
+        RouterCoexistence::Heeded { .. } => ("1", "0"),
     }
+}
+
+/// Shell that sets `whose` to who wrote the radio's `hostapd_options`: `nobody`, `us` where each line is our
+/// `obss_interval`, or `another`. The lines themselves stay on the router.
+fn whose_options(radio: &str) -> Result<String> {
+    Ok(format!(
+        "set -f\nwhose=nobody\nfor line in $(uci -q get {}); do\ncase \"$line\" in\n\
+         {SCAN_INTERVAL}=|{SCAN_INTERVAL}=*[!0-9]*) whose=another;;\n\
+         {SCAN_INTERVAL}=*) test \"$whose\" = another || whose=us;;\n\
+         *) whose=another;;\nesac\ndone\nset +f\n",
+        quote(&format!("wireless.{radio}.hostapd_options"))?
+    ))
+}
+
+/// Whether the router can run `channel`'s mode, before anything of it is changed: the stand file's
+/// `phys` name it, the radio offers it, and nobody else's lines lie where our `obss_interval` goes.
+///
+/// # Errors
+/// Which of them it is.
+pub fn admit(
+    remote: &mut dyn Remote,
+    radio: &str,
+    channel: StationChannel,
+    phys: &[String],
+) -> Result<()> {
+    if !section_name(radio) {
+        return Err("[router].radio is no named UCI section (letters, digits and `_`)".to_owned());
+    }
+    let (word, mode) = channel.mode();
+    if !phys.iter().any(|phy| phy == word) {
+        return Err(format!("the stand file's [router].phys have no `{word}`"));
+    }
+    let answer = remote
+        .run(&format!(
+            "set -e\n{}echo \"$whose\"\nubus call iwinfo info {} | jsonfilter -e '@.htmodes[*]'\n",
+            whose_options(radio)?,
+            quote(&format!("{{\"device\":\"{radio}\"}}"))?
+        ))
+        .map_err(|_| "the router did not say what its radio offers".to_owned())?;
+    let mut lines = answer.lines().map(str::trim);
+    match lines.next() {
+        Some("nobody" | "us") => {}
+        Some("another") => {
+            return Err(format!(
+                "the router's {radio}.hostapd_options hold lines that are not ours: look at them there"
+            ));
+        }
+        Some(_) | None => {
+            return Err(
+                "the router's answer on its hostapd_options is of no known form".to_owned(),
+            );
+        }
+    }
+    match mode {
+        Some(mode) if !lines.any(|offered| offered == mode) => {
+            Err(format!("the router's radio does not offer {mode}"))
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
+/// The end state's settings: the AP section `ap_section` off, and no `obss_interval` of ours left on `radio`, which a
+/// run that was cut leaves there. Another's lines stay.
+///
+/// # Errors
+/// A name is no word of the remote shell.
+pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
+    Ok(format!(
+        "set -e\n{}if test \"$whose\" = us; then uci delete {}; fi\n\
+         uci set {}\nuci commit wireless\nwifi reload\n",
+        whose_options(radio)?,
+        quote(&format!("wireless.{radio}.hostapd_options"))?,
+        quote(&format!("wireless.{ap_section}.disabled=1"))?
+    ))
+}
+
+/// The lines of the running program's file that say what the network is; each is ours to see, and the
+/// others, credentials among them, stay on the router.
+const RADIO_LINES: [&str; 6] = [
+    "ieee80211n",
+    "ieee80211ax",
+    "ht_capab",
+    "ht_coex",
+    "noscan",
+    SCAN_INTERVAL,
+];
+const NETWORK_LINES: [&str; 5] = [
+    "wpa",
+    "wpa_key_mgmt",
+    "wpa_pairwise",
+    "ieee80211w",
+    "rsn_override_key_mgmt",
+];
+
+/// Hold what the router runs against `profile`: OpenWrt makes the program's file of the settings, by
+/// rules of its own.
+///
+/// # Errors
+/// The first line that differs, by its name and what it says.
+pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
+    let Security::Station {
+        joined,
+        coexistence,
+        ..
+    } = profile.security
+    else {
+        return Ok(());
+    };
+    let script = format!(
+        "set +x\nset -e\nphy=$(ubus call iwinfo phyname {} | jsonfilter -e '@.phyname')\n\
+         case \"$phy\" in phy[0-9]*) ;; *) exit 1;; esac\n\
+         awk -F= -v iface={} '\n\
+         $1==\"interface\" || $1==\"bss\" {{selected=($2==iface); if(selected) print \"found=1\"}}\n\
+         $1 ~ /^({})$/ {{print}}\nselected && $1 ~ /^({})$/ {{print}}' \
+         \"/var/run/hostapd-$phy.conf\"",
+        quote(&format!("{{\"section\":\"{}\"}}", profile.radio))?,
+        quote(&profile.interface)?,
+        RADIO_LINES.join("|"),
+        NETWORK_LINES.join("|"),
+    );
+    let answer = remote
+        .run(&script)
+        .map_err(|_| "the router did not say what it runs".to_owned())?;
+    let mut lines = Vec::new();
+    for line in answer.lines() {
+        let known = |name: &str| {
+            name == "found" || RADIO_LINES.contains(&name) || NETWORK_LINES.contains(&name)
+        };
+        match line.split_once('=') {
+            Some((name, value)) if known(name) => lines.push((name, value.trim())),
+            Some(_) | None => {
+                return Err("the router's answer on what it runs is of no known form".to_owned());
+            }
+        }
+    }
+    let line = |name: &str| {
+        let mut found = lines.iter().filter(|(line, _)| *line == name);
+        found.next_back().map(|(_, value)| *value)
+    };
+    if line("found").is_none() {
+        return Err("the router runs no such access point".to_owned());
+    }
+    let words = words(joined);
+    let (heeds, forced) = coexisting(coexistence);
+    let interval = match coexistence {
+        RouterCoexistence::Ignored => "0".to_owned(),
+        RouterCoexistence::Heeded { scan_seconds } => scan_seconds.to_string(),
+    };
+    // A line that is not there is the program's default, 0.
+    for (name, wanted) in [
+        ("ieee80211n", profile.channel.ieee80211n()),
+        ("ieee80211ax", profile.channel.ieee80211ax()),
+        ("ht_coex", heeds),
+        ("noscan", forced),
+        (SCAN_INTERVAL, interval.as_str()),
+        ("wpa", "2"),
+        ("wpa_pairwise", "CCMP"),
+        ("ieee80211w", words.protection),
+    ] {
+        let runs = line(name).unwrap_or("0");
+        // `ht_coex` is written with the words of HT, which a network without it has none of.
+        let of_ht = name == "ht_coex" && line("ieee80211n").unwrap_or("0") == "0";
+        if runs != wanted && !of_ht {
+            return Err(format!(
+                "the router runs {name}={runs}, not the profile's {wanted}"
+            ));
+        }
+    }
+    let mut offered = line("wpa_key_mgmt")
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    offered.sort_unstable();
+    if offered != words.offers {
+        return Err(format!(
+            "the router's network is joined by {}, not by {}",
+            offered.join(" "),
+            words.offers.join(" ")
+        ));
+    }
+    if line("rsn_override_key_mgmt").is_some() != (words.overriding == "1") {
+        return Err("the router's network differs from the profile in RSN overriding".to_owned());
+    }
+    Ok(())
+}
+
+/// Take the radio `radio` down, its settings unchanged, and wait until `interface` is gone. `hostapd` tells the
+/// stations.
+///
+/// # Errors
+/// The interface is still there.
+pub fn stop(remote: &mut dyn Remote, radio: &str, interface: &str) -> Result<()> {
+    let gone = format!(
+        "if iw dev {} info >/dev/null 2>&1; then echo there; else echo gone; fi",
+        quote(interface)?
+    );
+    remote
+        .run(&format!("wifi down {}", quote(radio)?))
+        .map_err(step("taking the radio down"))?;
+    for _ in 0..SETTLE_ATTEMPTS {
+        if remote
+            .run(&gone)
+            .map_err(step("looking for the AP interface"))?
+            .trim()
+            == "gone"
+        {
+            return Ok(());
+        }
+        remote.pause(SETTLE_PAUSE);
+    }
+    Err("the router's access point did not stop".to_owned())
+}
+
+/// Bring it up again, and wait until `interface` is an access point on the channel of the settings.
+///
+/// # Errors
+/// No profile is applied, or it did not come.
+pub fn start(
+    remote: &mut dyn Remote,
+    radio: &str,
+    ap_section: &str,
+    interface: &str,
+) -> Result<()> {
+    let applied = remote
+        .run(&format!(
+            "echo \"$(uci -q get {}) $(uci -q get {})\"",
+            quote(&format!("wireless.{ap_section}.disabled"))?,
+            quote(&format!("wireless.{radio}.channel"))?
+        ))
+        .map_err(step("reading the applied profile"))?;
+    let Some(("0", channel)) = applied.trim().split_once(' ') else {
+        return Err("no station profile is applied: there is nothing to start".to_owned());
+    };
+    let channel = channel
+        .parse::<u8>()
+        .map_err(|_| "the applied profile's channel is no number".to_owned())?;
+    remote
+        .run(&format!("wifi up {}", quote(radio)?))
+        .map_err(step("bringing the radio up"))?;
+    let script = iw_script(interface)?;
+    for _ in 0..SETTLE_ATTEMPTS {
+        // An interface that is not there yet is no answer, and is asked for again.
+        if let Ok(text) = remote.run(&script)
+            && let Ok(info) = parse_iw_info(&text, "")
+            && info.ap
+            && info.on.channel().primary() == channel
+        {
+            return Ok(());
+        }
+        remote.pause(SETTLE_PAUSE);
+    }
+    Err("the router's access point did not start".to_owned())
+}
+
+/// Step 6: the AP interface, filtered on the router to the lines read.
+fn iw_script(interface: &str) -> Result<String> {
+    Ok(format!(
+        "info=$(iw dev {} info) && printf '%s\\n' \"$info\" | grep -E \
+         '^[[:space:]]*(addr|ssid|type|channel) '",
+        quote(interface)?
+    ))
 }
 
 /// The country whose letters [`plan`] shows as `<country>`: one no country has.
@@ -375,7 +757,7 @@ pub fn plan() -> Result<Vec<String>> {
         radio: "<radio>".to_owned(),
         ap_section: "<ap_section>".to_owned(),
         interface: "<wireless_interface>".to_owned(),
-        channel: StationChannel::ht20(1)?,
+        channel: StationChannel::new(1, RouterFormat::Ht(RouterChannelWidth::Mhz20))?,
         ssid: Zeroizing::new("<ssid>".to_owned()),
         security: Security::Unchanged,
         group_rekey: crate::station_wpa2::GROUP_REKEY,
@@ -390,7 +772,7 @@ pub fn plan() -> Result<Vec<String>> {
             .apply_script()?
             .replace("channel=1", "channel=<channel>"),
         show_script(),
-        profile.iw_script()?,
+        iw_script(&profile.interface)?,
     ])
 }
 
@@ -408,9 +790,9 @@ impl Applied {
     /// The one line that may be shown of it.
     pub fn describe(&self) -> String {
         format!(
-            "the stand AP {} is on channel {}",
+            "the stand AP {} is on {}",
             self.bssid,
-            self.channel.primary()
+            crate::channel::describe(self.channel)
         )
     }
 }
@@ -420,12 +802,12 @@ impl Applied {
 /// same.
 pub fn apply(remote: &mut dyn Remote, profile: &Profile) -> Result<Applied> {
     let result = apply_inner(remote, profile);
-    if matches!(profile.security, Security::Wpa2(_)) {
+    if matches!(profile.security, Security::Station { .. }) {
         // A Remote implementation or a corrupt answer may echo its input.
         // No raw error from a credential-setting run crosses this boundary.
         result.map_err(|error| {
             let _hidden = Zeroizing::new(error);
-            "router: applying or verifying the WPA2 station profile failed".to_owned()
+            "router: applying or verifying the station profile failed".to_owned()
         })
     } else {
         result
@@ -497,7 +879,7 @@ fn step(what: &str) -> impl FnOnce(String) -> String + '_ {
 
 /// Step 6: the AP interface until it runs the profile.
 fn settle(remote: &mut dyn Remote, profile: &Profile, country: Country) -> Result<Applied> {
-    let script = profile.iw_script()?;
+    let script = iw_script(&profile.interface)?;
     let mut last = String::new();
     for attempt in 0..SETTLE_ATTEMPTS {
         if attempt > 0 {
@@ -508,7 +890,7 @@ fn settle(remote: &mut dyn Remote, profile: &Profile, country: Country) -> Resul
             Err(error) => Err(error),
         };
         match info {
-            Ok(info) => match info.mismatch(profile.channel) {
+            Ok(info) => match info.mismatch(profile.channel, profile.heeds()) {
                 None => {
                     return Ok(Applied {
                         bssid: info.bssid,
@@ -828,22 +1210,32 @@ impl Wireless {
                 ap.name
             ));
         }
-        if matches!(profile.security, Security::Wpa2(_))
-            && (ap.option("encryption") != Some("psk2+ccmp")
-                || ap.option("ieee80211r") != Some("0")
-                || ap.option("ieee80211w") != Some("0")
-                || ap.option("wpa_group_rekey")
-                    != Some(profile.group_rekey.as_secs().to_string().as_str())
-                || radio.option("ieee80211ax") != Some(profile.channel.ieee80211ax()))
+        if let Security::Station {
+            joined,
+            coexistence,
+            ..
+        } = profile.security
         {
-            return Err(format!(
-                "the committed WPA2 station profile is not WPA2/CCMP with FT and PMF disabled, \
-                 HE {} and the run's GTK rekey interval",
-                match profile.channel.ieee80211ax() {
-                    "1" => "enabled",
-                    _ => "disabled",
+            let words = words(joined);
+            let (heeds, forced) = coexisting(coexistence);
+            let rekey = profile.group_rekey.as_secs().to_string();
+            for (section, option, wanted) in [
+                (ap, "encryption", words.encryption),
+                (ap, "ieee80211r", "0"),
+                (ap, "ieee80211w", words.protection),
+                (ap, "rsn_override", words.overriding),
+                (ap, "wpa_group_rekey", rekey.as_str()),
+                (radio, "ieee80211ax", profile.channel.ieee80211ax()),
+                (radio, "ht_coex", heeds),
+                (radio, "noscan", forced),
+            ] {
+                if section.option(option) != Some(wanted) {
+                    return Err(format!(
+                        "the committed {}.{option} is not the station profile's",
+                        section.name
+                    ));
                 }
-            ));
+            }
         }
         self.refuse_others(profile)
     }
@@ -921,8 +1313,14 @@ pub struct IwInfo {
 
 impl IwInfo {
     /// Why it is not yet the profile's access point on `wanted`.
-    fn mismatch(&self, wanted: StationChannel) -> Option<String> {
+    ///
+    /// One that heeds others may be 20 MHz wide where it was to be 40: it looks for them before it comes up, and
+    /// narrows for them later.
+    fn mismatch(&self, wanted: StationChannel, heeds: bool) -> Option<String> {
         let channel = wanted.channel();
+        let narrowed = heeds
+            && Ghz2_4Channel::mhz20(channel.primary())
+                .is_ok_and(|narrow| self.on == Tuned::On(narrow));
         if !self.ap {
             Some("the interface is not of type AP".to_owned())
         } else if self.on.channel().primary() != channel.primary() {
@@ -931,7 +1329,7 @@ impl IwInfo {
                 self.on.channel().primary(),
                 channel.primary()
             ))
-        } else if self.on != Tuned::On(channel) {
+        } else if self.on != wanted.tuned() && !narrowed {
             Some(format!(
                 "the AP is {:?}, not the profile's {}",
                 self.on,

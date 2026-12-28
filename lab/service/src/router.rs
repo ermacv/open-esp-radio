@@ -13,14 +13,14 @@ use oer_lab_model::Stand;
 use oer_lab_records::{
     claims::spectrum::{Emits, Need, Spectrum},
     journal::{AirtimeChange, AirtimePhase, BoardEventKind},
-    router::{CAPTURE_OCTETS, RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    router::{CAPTURE_OCTETS, RouterAccessCategory, RouterOperation},
     spans,
 };
 use oer_lab_router::{
     channel::{Ghz2_4Channel, StationChannel, describe},
     mac::Mac,
     monitor,
-    router::Profile,
+    router::{self, Profile},
     ssh::{Remote, Ssh},
     station::{
         self,
@@ -46,6 +46,8 @@ struct Fixture {
     interface: String,
     /// The channels the stand may use on it.
     channels: Vec<u8>,
+    /// The modes the stand names for its radio.
+    phys: Vec<String>,
 }
 
 fn fixture(parent: oer_os_process::Parent, stand: &Stand) -> Result<Fixture> {
@@ -65,6 +67,7 @@ fn fixture(parent: oer_os_process::Parent, stand: &Stand) -> Result<Fixture> {
         ap_section: router.ap_section.clone(),
         interface: router.wireless_interface.expose().to_owned(),
         channels: router.channels.clone(),
+        phys: router.phys.clone(),
     })
 }
 
@@ -95,7 +98,9 @@ pub(crate) fn run(
             ssid,
             passphrase,
             channel,
-            width,
+            format,
+            security,
+            coexistence,
             forward_host,
         } => {
             if !router.channels.contains(channel) {
@@ -104,31 +109,45 @@ pub(crate) fn run(
                     router.channels
                 ));
             }
-            let profile = Profile::station_wpa2(
+            let channel = StationChannel::new(*channel, *format)?;
+            let profile = Profile::station(
                 &router.radio,
                 &router.ap_section,
                 &router.interface,
-                match width {
-                    RouterChannelWidth::Ht20 => StationChannel::ht20(*channel),
-                    RouterChannelWidth::Ht40 => StationChannel::ht40(*channel),
-                    RouterChannelWidth::He20 => StationChannel::he20(*channel),
-                }?,
-                ssid,
-                passphrase,
+                channel,
+                &router::Station {
+                    ssid,
+                    passphrase,
+                    security: *security,
+                    coexistence: *coexistence,
+                },
             )?;
+            router::admit(&mut router.ssh, &router.radio, channel, &router.phys)?;
             let profile = match forward_host {
                 Some(host) => profile.forwarding_host(*host),
                 None => profile,
             };
-            let applied = oer_lab_router::router::apply(&mut router.ssh, &profile)?;
+            let applied = router::apply(&mut router.ssh, &profile)?;
+            router::runs(&mut router.ssh, &profile)?;
             json(applied.describe())
+        }
+        RouterOperation::StopAccessPoint => {
+            router::stop(&mut router.ssh, &router.radio, &router.interface)?;
+            Ok(serde_json::Value::Null)
+        }
+        RouterOperation::StartAccessPoint => {
+            let Fixture {
+                ssh,
+                radio,
+                ap_section,
+                interface,
+                ..
+            } = &mut router;
+            router::start(ssh, radio, ap_section, interface)?;
+            Ok(serde_json::Value::Null)
         }
         RouterOperation::VerifyObservationTools => {
             station_wpa2::verify_observation_tools(&mut router.ssh)?;
-            Ok(serde_json::Value::Null)
-        }
-        RouterOperation::VerifyRuntime => {
-            station_wpa2::verify_runtime(&mut router.ssh, &router.radio, &router.interface)?;
             Ok(serde_json::Value::Null)
         }
         RouterOperation::GroupRekeySeconds => json(
@@ -352,7 +371,7 @@ fn wait(io: &OperationIo) {
 const AP_DOWN: Duration = Duration::from_secs(20);
 
 /// Park the router: its end state after a lease is the stand's AP section
-/// disabled, the rest of its configuration kept, and no wireless interface
+/// disabled, no `obss_interval` of ours on its radio, the rest of its configuration kept, and no wireless interface
 /// on its radio's PHY, so it does not radiate between leases: one netifd
 /// does not own, as a monitor a run added, is removed. A run's profile
 /// enables the section again. Its radio's airtime limits return to
@@ -379,12 +398,10 @@ fn end_state(quiet: Result<()>, airtime: Result<()>) -> Result<()> {
 
 /// The AP section disabled and no interface on the radio's PHY.
 fn quiet(router: &mut Fixture) -> Result<()> {
-    let section =
-        oer_lab_router::router::quote(&format!("wireless.{}.disabled=1", router.ap_section))?;
-    router.ssh.run(&format!(
-        "set -e\nuci set {section}\nuci commit wireless\nwifi reload\n"
-    ))?;
-    let radio = oer_lab_router::router::quote(&router.radio)?;
+    router
+        .ssh
+        .run(&router::park_script(&router.radio, &router.ap_section)?)?;
+    let radio = router::quote(&router.radio)?;
     // The radio's PHY index, then every interface: `iw dev` lists nothing
     // for a PHY without interfaces, so only the script's exit, which `run`
     // checks, tells that from a failure.
@@ -418,7 +435,7 @@ fn quiet(router: &mut Fixture) -> Result<()> {
 /// tells what stayed.
 fn removal(names: &[String]) -> Result<String> {
     names.iter().try_fold(String::new(), |script, name| {
-        let name = oer_lab_router::router::quote(name)?;
+        let name = router::quote(name)?;
         Ok(format!("{script}iw dev {name} del 2>/dev/null || true\n"))
     })
 }

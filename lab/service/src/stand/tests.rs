@@ -51,7 +51,7 @@ fn only_a_router_operation_that_sends_needs_the_air() {
     let board = || "02:00:00:00:00:01".to_owned();
     let alone = [Claim::board(&board()), Claim::shared(ROUTER)];
     let router = Operation::Router {
-        request: RouterOperation::VerifyRuntime,
+        request: RouterOperation::StopAccessPoint,
     };
     assert!(air_refusal(&router, &alone).is_some());
     assert!(air_refusal(&router, &[Claim::shared(ROUTER), Claim::shared(AIR)]).is_none());

@@ -177,8 +177,8 @@ the air, shared at least.
   profile enables the section again. Its operations are the logic of
   `oer-lab-router`: the AP profile on a channel the stand file allows (its
   isolated network forwarding UDP and TCP with one host when the run names
-  it), the station, DHCP and ping views, the station network's DHCP server
-  stopped or serving, the WPA2 checks, a deauthentication, the
+  it), its stop and its start, the station, DHCP and ping views, the station network's DHCP server
+  stopped or serving, a deauthentication, the
   routed network's check, the echo and departure observers, and the radio's
   airtime limits read back or set for one access category, on the radio and
   optionally on one station's own limits (mac80211 keeps a station's limits

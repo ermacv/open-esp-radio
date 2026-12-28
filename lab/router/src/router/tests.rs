@@ -14,7 +14,7 @@ const PASSPHRASE: &str = "made-up-passphrase";
 
 /// The HT20 profile's channel `primary`.
 fn on(primary: u8) -> StationChannel {
-    StationChannel::ht20(primary).unwrap()
+    StationChannel::new(primary, RouterFormat::Ht(RouterChannelWidth::Mhz20)).unwrap()
 }
 
 /// `primary` at 20 MHz.
@@ -239,7 +239,7 @@ fn the_profile_is_applied_verified_and_settles() {
     assert_eq!(applied.channel.primary(), 6);
     assert_eq!(applied.country, DE);
     assert_eq!(remote.pauses, 2);
-    let iw = profile().iw_script().unwrap();
+    let iw = iw_script(INTERFACE).unwrap();
     assert_eq!(
         remote.scripts,
         [
@@ -361,15 +361,33 @@ fn station_wpa2_profile() -> Profile {
     station_wpa2_on(on(6))
 }
 
+/// WPA2 without the protection of management frames, whose neighbours are ignored.
+const PLAIN: Station<'static> = Station {
+    ssid: SSID,
+    passphrase: PASSPHRASE,
+    security: RouterSecurity::Wpa2(ManagementProtection::Off),
+    coexistence: RouterCoexistence::Ignored,
+};
+
 fn station_wpa2_on(channel: StationChannel) -> Profile {
-    Profile::station_wpa2("radio9", "lab_ap", INTERFACE, channel, SSID, PASSPHRASE).unwrap()
+    Profile::station("radio9", "lab_ap", INTERFACE, channel, &PLAIN).unwrap()
+}
+
+fn station_of(security: RouterSecurity, coexistence: RouterCoexistence) -> Profile {
+    let station = Station {
+        security,
+        coexistence,
+        ..PLAIN
+    };
+    Profile::station("radio9", "lab_ap", INTERFACE, on(6), &station).unwrap()
 }
 
 fn show_station_wpa2() -> String {
     show_profiled().replace("encryption='psk2'", "encryption='psk2+ccmp'")
         + "wireless.radio9.ieee80211ax='0'\nwireless.lab_ap.ieee80211r='0'\n\
            wireless.lab_ap.ieee80211w='0'\n\
-           wireless.lab_ap.wpa_group_rekey='30'\n"
+           wireless.lab_ap.wpa_group_rekey='30'\nwireless.lab_ap.rsn_override='0'\n\
+           wireless.radio9.ht_coex='0'\nwireless.radio9.noscan='1'\n"
 }
 
 fn station_wpa2_router() -> Canned {
@@ -442,8 +460,17 @@ fn station_wpa2_scripted_router_applies_wpa2_ccmp_ht20_without_pmf_and_short_gtk
 fn station_wpa2_key_is_only_in_uci_stdin_and_is_quoted_without_shell_expansion() {
     // Include every shell-sensitive character that shlex may quote differently.
     for passphrase in [PASSPHRASE, "space ' \" $ ` \\ ; # $(false)"] {
-        let profile =
-            Profile::station_wpa2("radio9", "lab_ap", INTERFACE, on(6), SSID, passphrase).unwrap();
+        let profile = Profile::station(
+            "radio9",
+            "lab_ap",
+            INTERFACE,
+            on(6),
+            &Station {
+                passphrase,
+                ..PLAIN
+            },
+        )
+        .unwrap();
         let script = profile.apply_script().unwrap();
         let (prefix, rest) = script
             .split_once("uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n")
@@ -501,6 +528,9 @@ fn station_wpa2_refuses_incorrect_committed_security_width_and_rekey() {
         config.replace("htmode='HT20'", "htmode='HT40'"),
         config.replace("ieee80211ax='0'", "ieee80211ax='1'"),
         config.replace("wpa_group_rekey='30'", "wpa_group_rekey='0'"),
+        config.replace("rsn_override='0'", "rsn_override='1'"),
+        config.replace("ht_coex='0'", "ht_coex='1'"),
+        config.replace("noscan='1'", "noscan='0'"),
         config.replace("wireless.lab_ap.wpa_group_rekey='30'\n", ""),
     ] {
         let mut remote = station_wpa2_router();
@@ -511,7 +541,9 @@ fn station_wpa2_refuses_incorrect_committed_security_width_and_rekey() {
 
 #[test]
 fn an_he20_station_profile_turns_he_on_and_verifies_it() {
-    let profile = station_wpa2_on(StationChannel::he20(6).unwrap());
+    let profile = station_wpa2_on(
+        StationChannel::new(6, RouterFormat::He(RouterChannelWidth::Mhz20)).unwrap(),
+    );
     let script = profile.apply_script().unwrap();
     assert!(
         script.contains("'wireless.radio9.htmode=HE20'"),
@@ -552,9 +584,21 @@ fn an_he20_station_profile_turns_he_on_and_verifies_it() {
 #[test]
 fn an_he20_ap_is_20_mhz_wide() {
     let ht20 = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
-    assert_eq!(ht20.mismatch(StationChannel::he20(6).unwrap()), None);
+    assert_eq!(
+        ht20.mismatch(
+            StationChannel::new(6, RouterFormat::He(RouterChannelWidth::Mhz20)).unwrap(),
+            false
+        ),
+        None
+    );
     let wide = parse_iw_info(&iw40(13, 2462), SSID).unwrap();
-    assert!(wide.mismatch(StationChannel::he20(13).unwrap()).is_some());
+    assert!(
+        wide.mismatch(
+            StationChannel::new(13, RouterFormat::He(RouterChannelWidth::Mhz20)).unwrap(),
+            false
+        )
+        .is_some()
+    );
 }
 
 #[test]
@@ -577,7 +621,7 @@ fn station_wpa2_remote_failures_never_repeat_the_key_in_errors_or_debug() {
         let error = apply(&mut remote, &station_wpa2_profile()).unwrap_err();
         assert_eq!(
             error,
-            "router: applying or verifying the WPA2 station profile failed"
+            "router: applying or verifying the station profile failed"
         );
         assert!(!format!("{error:?}").contains(PASSPHRASE));
     }
@@ -600,13 +644,15 @@ fn station_wpa2_remote_failures_never_repeat_the_key_in_errors_or_debug() {
 fn station_wpa2_passphrase_admission_is_bounded_and_never_quotes_rejected_input() {
     for length in [8, 63] {
         assert!(
-            Profile::station_wpa2(
+            Profile::station(
                 "radio9",
                 "lab_ap",
                 INTERFACE,
                 on(6),
-                SSID,
-                &"x".repeat(length)
+                &Station {
+                    passphrase: &"x".repeat(length),
+                    ..PLAIN
+                }
             )
             .is_ok()
         );
@@ -619,11 +665,20 @@ fn station_wpa2_passphrase_admission_is_bounded_and_never_quotes_rejected_input(
         "bad\0password".into(),
         "non-ascii-ä".into(),
     ] {
-        let error = Profile::station_wpa2("radio9", "lab_ap", INTERFACE, on(6), SSID, &passphrase)
-            .unwrap_err();
+        let error = Profile::station(
+            "radio9",
+            "lab_ap",
+            INTERFACE,
+            on(6),
+            &Station {
+                passphrase: &passphrase,
+                ..PLAIN
+            },
+        )
+        .unwrap_err();
         assert_eq!(
             error,
-            "the WPA2 passphrase must be 8 to 63 printable ASCII bytes"
+            "the passphrase must be 8 to 63 printable ASCII bytes"
         );
     }
 }
@@ -866,7 +921,7 @@ fn iw_info_parses_and_refuses_garbage() {
     assert_eq!(info.bssid.octets(), [0x02, 0x5e, 0xc0, 0xde, 0xf6, 0xd0]);
     assert_eq!((info.on, info.ap), (Tuned::On(narrow(6)), true));
     assert!(info.stand_ssid);
-    assert_eq!(info.mismatch(on(6)), None);
+    assert_eq!(info.mismatch(on(6), false), None);
     assert_eq!(
         parse_iw_info(&iw(6, "20 MHz (no HT)", SSID), SSID)
             .unwrap()
@@ -878,7 +933,7 @@ fn iw_info_parses_and_refuses_garbage() {
     assert!(escaped.stand_ssid);
     let other = parse_iw_info(&iw(11, "20 MHz", "Other"), SSID).unwrap();
     assert!(!other.stand_ssid);
-    assert!(other.mismatch(on(6)).unwrap().contains("channel 11"));
+    assert!(other.mismatch(on(6), false).unwrap().contains("channel 11"));
     let good = iw(6, "20 MHz", SSID);
     for (text, reason) in [
         (
@@ -1029,7 +1084,9 @@ fn shell_quote_rejects_nul_and_preserves_other_words() {
 
 #[test]
 fn a_40_mhz_profile_takes_its_secondary_below_where_it_may() {
-    let wide = station_wpa2_on(StationChannel::ht40(6).unwrap());
+    let wide = station_wpa2_on(
+        StationChannel::new(6, RouterFormat::Ht(RouterChannelWidth::Mhz40Below)).unwrap(),
+    );
     let set = wide.apply_script().unwrap();
     assert!(
         set.contains("'wireless.radio9.htmode=HT40-'"),
@@ -1052,17 +1109,268 @@ fn iw40(channel: u8, centre: u32) -> String {
 #[test]
 fn iw_names_a_40_mhz_channel_by_its_centre() {
     let info = parse_iw_info(&iw40(13, 2462), SSID).unwrap();
-    assert_eq!(info.mismatch(StationChannel::ht40(13).unwrap()), None);
+    assert_eq!(
+        info.mismatch(
+            StationChannel::new(13, RouterFormat::Ht(RouterChannelWidth::Mhz40Below)).unwrap(),
+            false
+        ),
+        None
+    );
     // The secondary above, or 20 MHz, is not the profile's HT40-.
     let above = parse_iw_info(&iw40(9, 2462), SSID).unwrap();
-    assert!(above.mismatch(StationChannel::ht40(9).unwrap()).is_some());
+    assert!(
+        above
+            .mismatch(
+                StationChannel::new(9, RouterFormat::Ht(RouterChannelWidth::Mhz40Below)).unwrap(),
+                false
+            )
+            .is_some()
+    );
     let ht20 = parse_iw_info(&iw(13, "20 MHz", SSID), SSID).unwrap();
     assert!(
-        ht20.mismatch(StationChannel::ht40(13).unwrap())
-            .is_some_and(|reason| reason.contains("HT40-"))
+        ht20.mismatch(
+            StationChannel::new(13, RouterFormat::Ht(RouterChannelWidth::Mhz40Below)).unwrap(),
+            false
+        )
+        .is_some_and(|reason| reason.contains("HT40-"))
     );
-    assert_eq!(ht20.mismatch(on(13)), None);
+    assert_eq!(ht20.mismatch(on(13), false), None);
     // A 40 MHz line without its centre is no width the profile names.
     let unnamed = parse_iw_info(&iw40(13, 2462).replace(", center1: 2462 MHz", ""), SSID).unwrap();
     assert!(matches!(unnamed.on, Tuned::Other(_)));
+}
+
+/// What the running program's file says of a profile, by its lines that leave the router.
+fn running(extra: &str) -> String {
+    format!(
+        "ieee80211n=1\nht_coex=0\nht_capab=[SHORT-GI-20]\nnoscan=1\nfound=1\nwpa=2\n\
+         wpa_key_mgmt=WPA-PSK\nwpa_pairwise=CCMP\n{extra}"
+    )
+}
+
+fn answering(answer: Result<String>) -> Canned {
+    Canned::new(vec![("", vec![answer])])
+}
+
+#[test]
+fn each_security_has_openwrt_s_words_and_its_own_offers() {
+    use ManagementProtection::{Off, Offered, Required};
+    let sae = "wpa_key_mgmt=SAE";
+    let mixed = "wpa_key_mgmt=SAE WPA-PSK WPA-PSK-SHA256";
+    let protected = "wpa_key_mgmt=WPA-PSK WPA-PSK-SHA256";
+    for (security, settings, mgmt, extra) in [
+        (
+            RouterSecurity::Wpa2(Off),
+            ["encryption=psk2+ccmp", "ieee80211w=0", "rsn_override=0"],
+            "wpa_key_mgmt=WPA-PSK",
+            "",
+        ),
+        (
+            RouterSecurity::Wpa2(Offered),
+            ["encryption=psk2+ccmp", "ieee80211w=1", "rsn_override=0"],
+            protected,
+            "ieee80211w=1\n",
+        ),
+        (
+            RouterSecurity::Wpa2(Required),
+            ["encryption=psk2+ccmp", "ieee80211w=2", "rsn_override=0"],
+            protected,
+            "ieee80211w=2\n",
+        ),
+        (
+            RouterSecurity::Wpa3,
+            ["encryption=sae+ccmp", "ieee80211w=2", "rsn_override=0"],
+            sae,
+            "ieee80211w=2\n",
+        ),
+        (
+            RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
+            [
+                "encryption=sae-mixed+ccmp",
+                "ieee80211w=1",
+                "rsn_override=0",
+            ],
+            mixed,
+            "ieee80211w=1\n",
+        ),
+        (
+            RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+            [
+                "encryption=sae-mixed+ccmp",
+                "ieee80211w=1",
+                "rsn_override=1",
+            ],
+            mixed,
+            "ieee80211w=1\nrsn_override_key_mgmt=SAE\n",
+        ),
+    ] {
+        let profile = station_of(security, RouterCoexistence::Ignored);
+        let script = profile.apply_script().unwrap();
+        for setting in settings {
+            assert!(
+                script.contains(&format!("wireless.lab_ap.{setting}'")),
+                "{setting}"
+            );
+        }
+        let says = running(extra).replace("wpa_key_mgmt=WPA-PSK\n", &format!("{mgmt}\n"));
+        assert_eq!(runs(&mut answering(Ok(says.clone())), &profile), Ok(()));
+        // The same network is no other profile's, but where they differ in nothing.
+        for other in [
+            RouterSecurity::Wpa2(Off),
+            RouterSecurity::Wpa2(Required),
+            RouterSecurity::Wpa3,
+            RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
+            RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+        ] {
+            let another = station_of(other, RouterCoexistence::Ignored);
+            let held = runs(&mut answering(Ok(says.clone())), &another);
+            assert_eq!(held.is_ok(), other == security, "{security:?} {other:?}");
+        }
+    }
+}
+
+#[test]
+fn a_network_that_heeds_others_reads_reports_and_asks_for_scans() {
+    let heeded =
+        |scan_seconds| station_of(PLAIN.security, RouterCoexistence::Heeded { scan_seconds });
+    let script = heeded(30).apply_script().unwrap();
+    for setting in [
+        "uci set wireless.radio9.ht_coex=1",
+        "uci set wireless.radio9.noscan=0",
+        "uci add_list wireless.radio9.hostapd_options=obss_interval=30",
+    ] {
+        let quoted = setting.replacen("wireless", "'wireless", 1) + "'";
+        assert!(script.contains(&quoted), "{setting}");
+    }
+    let clears = script.find("uci -q delete").unwrap();
+    assert!(
+        clears < script.find("add_list").unwrap(),
+        "one line of ours"
+    );
+    let says = running("")
+        .replace("ht_coex=0", "ht_coex=1")
+        .replace("noscan=1", "noscan=0")
+        + "obss_interval=30\n";
+    assert_eq!(runs(&mut answering(Ok(says.clone())), &heeded(30)), Ok(()));
+    assert!(runs(&mut answering(Ok(says.clone())), &heeded(40)).is_err());
+    assert!(runs(&mut answering(Ok(says)), &station_wpa2_profile()).is_err());
+    for scan_seconds in [0, 9, 901] {
+        let station = Station {
+            coexistence: RouterCoexistence::Heeded { scan_seconds },
+            ..PLAIN
+        };
+        assert!(Profile::station("radio9", "lab_ap", INTERFACE, on(6), &station).is_err());
+    }
+}
+
+/// What is not one of the lines we ask for is refused, and in no error.
+#[test]
+fn what_the_router_runs_is_told_without_its_credentials() {
+    let profile = station_wpa2_profile();
+    let mut remote = answering(Ok(running("")));
+    runs(&mut remote, &profile).unwrap();
+    assert!(!remote.scripts[0].contains("wpa_passphrase"));
+    assert!(!remote.scripts[0].contains("sae_password"));
+    for answer in [
+        Ok(running(&format!("wpa_passphrase={PASSPHRASE}\n"))),
+        Ok(PASSPHRASE.to_owned()),
+        Err(PASSPHRASE.to_owned()),
+        Ok(running("").replace("found=1\n", "")),
+    ] {
+        let error = runs(&mut answering(answer), &profile).unwrap_err();
+        assert!(!error.contains(PASSPHRASE), "{error}");
+    }
+}
+
+#[test]
+fn a_mode_is_admitted_by_the_stand_file_and_the_radio_before_anything_is_set() {
+    let phys = ["legacy", "ht20", "he40"].map(str::to_owned);
+    let offers = "HT20\nHT40\nHE20\n";
+    let admits = |format, options: &str| {
+        let channel = StationChannel::new(6, format).unwrap();
+        let mut remote = answering(Ok(format!("{options}\n{offers}")));
+        let answer = admit(&mut remote, "radio9", channel, &phys);
+        for script in &remote.scripts {
+            assert!(!script.contains("uci set") && !script.contains("commit"));
+        }
+        answer
+    };
+    let ht20 = RouterFormat::Ht(RouterChannelWidth::Mhz20);
+    assert_eq!(admits(ht20, "nobody"), Ok(()));
+    assert_eq!(admits(RouterFormat::NonHt, "nobody"), Ok(()));
+    let refused = |format| admits(format, "nobody").unwrap_err();
+    assert!(refused(RouterFormat::Ht(RouterChannelWidth::Mhz40Above)).contains("`ht40`"));
+    assert!(refused(RouterFormat::He(RouterChannelWidth::Mhz40Above)).contains("offer HE40"));
+    // A line that a cut run of ours left is no reason to refuse the next one.
+    assert_eq!(admits(ht20, "us"), Ok(()));
+    assert!(admits(ht20, "another").unwrap_err().contains("not ours"));
+    assert!(admits(ht20, "").is_err());
+}
+
+#[test]
+fn the_end_state_takes_our_line_away_and_leaves_another_s() {
+    let script = park_script("radio9", "lab_ap").unwrap();
+    assert!(
+        script
+            .contains("if test \"$whose\" = us; then uci delete 'wireless.radio9.hostapd_options'")
+            || script.contains(
+                "if test \"$whose\" = us; then uci delete wireless.radio9.hostapd_options"
+            )
+    );
+    let off = script.find("lab_ap.disabled=1").unwrap();
+    assert!(off < script.find("uci commit wireless").unwrap());
+}
+
+#[test]
+fn an_access_point_is_stopped_once_its_interface_is_gone() {
+    let mut remote = Canned::new(vec![
+        ("wifi down", vec![Ok(String::new())]),
+        (
+            "if iw dev",
+            vec![Ok("there\n".to_owned()), Ok("gone\n".to_owned())],
+        ),
+    ]);
+    stop(&mut remote, "radio9", INTERFACE).unwrap();
+    assert_eq!(remote.pauses, 1);
+    remote.answer("if iw dev", vec![Ok("there\n".to_owned())]);
+    assert!(stop(&mut remote, "radio9", INTERFACE).is_err());
+}
+
+#[test]
+fn an_access_point_starts_as_it_was_applied_and_not_out_of_nothing() {
+    let answers = |applied: &str, info: Vec<Result<String>>| {
+        Canned::new(vec![
+            ("echo", vec![Ok(applied.to_owned())]),
+            ("wifi up", vec![Ok(String::new())]),
+            (IW_PREFIX, info),
+        ])
+    };
+    let starts = |remote: &mut Canned| start(remote, "radio9", "lab_ap", INTERFACE);
+    let not_yet = || Err("no such device".to_owned());
+    let mut remote = answers("0 6\n", vec![not_yet(), Ok(iw(6, "20 MHz", SSID))]);
+    starts(&mut remote).unwrap();
+    assert_eq!(remote.pauses, 1);
+    assert!(starts(&mut answers("0 6\n", vec![Ok(iw(11, "20 MHz", SSID))])).is_err());
+    // Parked, or never applied.
+    for applied in ["1 6\n", " 6\n"] {
+        let mut remote = answers(applied, vec![not_yet()]);
+        assert!(starts(&mut remote).is_err());
+        assert!(
+            !remote
+                .scripts
+                .iter()
+                .any(|script| script.starts_with("wifi up"))
+        );
+    }
+}
+
+/// It found others before it came up, or a station told it of some: that is what it was asked for.
+#[test]
+fn a_network_that_heeds_others_may_be_narrow_and_one_that_ignores_them_may_not() {
+    let wide = StationChannel::new(13, RouterFormat::Ht(RouterChannelWidth::Mhz40Below)).unwrap();
+    let narrow = parse_iw_info(&iw(13, "20 MHz", SSID), SSID).unwrap();
+    assert_eq!(narrow.mismatch(wide, true), None);
+    assert!(narrow.mismatch(wide, false).is_some());
+    let elsewhere = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
+    assert!(elsewhere.mismatch(wide, true).is_some());
 }

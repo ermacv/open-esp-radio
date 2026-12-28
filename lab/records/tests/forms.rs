@@ -17,7 +17,10 @@ use oer_lab_records::{
     owner::Owner,
     preempt::Preemption,
     readiness::{Emission, Readiness},
-    router::{CaptureWidth, EchoCount, RouterAccessCategory, RouterChannelWidth, RouterOperation},
+    router::{
+        CaptureWidth, EchoCount, ManagementProtection, RouterAccessCategory, RouterChannelWidth,
+        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
+    },
     standing::Standing,
     station_link::{
         Bitrate, RateFormat, RouterInstant, StationLink, Survey,
@@ -331,18 +334,24 @@ fn a_router_operation_is_tagged_by_its_name() {
                 ssid: "s".to_owned(),
                 passphrase: "p".to_owned(),
                 channel: 6,
-                width: RouterChannelWidth::Ht40,
+                format: RouterFormat::Ht(RouterChannelWidth::Mhz40Below),
+                security: RouterSecurity::Wpa2AndWpa3(RsnOverriding::Without),
+                coexistence: RouterCoexistence::Heeded { scan_seconds: 30 },
                 forward_host: Some(address),
             },
-            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"width":"ht40","forward_host":"10.0.0.1"}"#,
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":"without"},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
         ),
         (
             RouterOperation::VerifyObservationTools,
             r#"{"router":"verify-observation-tools"}"#,
         ),
         (
-            RouterOperation::VerifyRuntime,
-            r#"{"router":"verify-runtime"}"#,
+            RouterOperation::StopAccessPoint,
+            r#"{"router":"stop-access-point"}"#,
+        ),
+        (
+            RouterOperation::StartAccessPoint,
+            r#"{"router":"start-access-point"}"#,
         ),
         (
             RouterOperation::GroupRekeySeconds,
@@ -420,13 +429,41 @@ fn a_router_operation_is_tagged_by_its_name() {
     ] {
         form(&operation, json);
     }
-    for (width, json) in [
-        (RouterChannelWidth::Ht20, r#""ht20""#),
-        (RouterChannelWidth::Ht40, r#""ht40""#),
-        (RouterChannelWidth::He20, r#""he20""#),
+    for (format, json) in [
+        (RouterFormat::NonHt, r#""non-ht""#),
+        (
+            RouterFormat::Ht(RouterChannelWidth::Mhz20),
+            r#"{"ht":"mhz20"}"#,
+        ),
+        (
+            RouterFormat::He(RouterChannelWidth::Mhz40Above),
+            r#"{"he":"mhz40-above"}"#,
+        ),
     ] {
-        form(&width, json);
+        form(&format, json);
     }
+    for (security, json) in [
+        (
+            RouterSecurity::Wpa2(ManagementProtection::Off),
+            r#"{"wpa2":"off"}"#,
+        ),
+        (
+            RouterSecurity::Wpa2(ManagementProtection::Offered),
+            r#"{"wpa2":"offered"}"#,
+        ),
+        (
+            RouterSecurity::Wpa2(ManagementProtection::Required),
+            r#"{"wpa2":"required"}"#,
+        ),
+        (RouterSecurity::Wpa3, r#""wpa3""#),
+        (
+            RouterSecurity::Wpa2AndWpa3(RsnOverriding::With),
+            r#"{"wpa2-and-wpa3":"with"}"#,
+        ),
+    ] {
+        form(&security, json);
+    }
+    form(&RouterCoexistence::Ignored, r#""ignored""#);
     for (ac, json) in [
         (RouterAccessCategory::Vo, r#""vo""#),
         (RouterAccessCategory::Vi, r#""vi""#),

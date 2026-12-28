@@ -1,26 +1,73 @@
 //! The operations a client asks of the lab router, through the LAB
 //! service's protocol (`oer_lab_client::protocol`, which carries
-//! them as its payload), and the vocabulary they name: the station
-//! profile's channel width and the access categories of the AP radio's
+//! them as its payload), and the vocabulary they name: what the
+//! station profile's network is and the access categories of the AP radio's
 //! airtime limits.
 
 use std::{net::Ipv4Addr, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-/// The width of the station profile's channel.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+/// How wide a channel of 2.4 GHz is, and on which side of its primary its secondary lies.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RouterChannelWidth {
-    /// HT 20 MHz.
-    #[default]
-    Ht20,
-    /// HT 40 MHz, the secondary channel below the primary on channels 5 to
-    /// 13 and above it on 1 to 4.
-    Ht40,
-    /// HE 20 MHz, 802.11ax on: the HE20 station profile. Every other width
-    /// runs with HE off.
-    He20,
+    Mhz20,
+    Mhz40Above,
+    Mhz40Below,
+}
+
+/// What the network's frames may be at the most, and how wide: a network without HT has
+/// 20 MHz alone, so it names none.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouterFormat {
+    /// 802.11b and 802.11g rates.
+    NonHt,
+    Ht(RouterChannelWidth),
+    /// 802.11ax. The router's OpenWrt chooses the side of an HE network's secondary by itself:
+    /// above on channels 1 to 6, below on 7 to 13.
+    He(RouterChannelWidth),
+}
+
+/// The protection of management frames that a WPA2 network has.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ManagementProtection {
+    Off,
+    /// A station with it and one without it both join.
+    Offered,
+    Required,
+}
+
+/// Whether a network of WPA2 and WPA3 also has the elements of RSN overriding, by which a
+/// station that knows them joins otherwise than one that does not.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RsnOverriding {
+    Without,
+    With,
+}
+
+/// How a station joins the network, always with a passphrase and CCMP. WPA3 requires the
+/// protection of management frames, and beside WPA2 offers it: neither has a choice to name.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouterSecurity {
+    Wpa2(ManagementProtection),
+    Wpa3,
+    Wpa2AndWpa3(RsnOverriding),
+}
+
+/// What the network does about others on the channels that a 40 MHz one covers.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouterCoexistence {
+    /// Nothing: it stays as wide as it was told to be. For figures of throughput.
+    Ignored,
+    /// It asks its stations to look for others each `scan_seconds`, 10 to 900, and narrows where one
+    /// reports some.
+    Heeded { scan_seconds: u16 },
 }
 
 /// An access category of the AP radio's airtime queue limits.
@@ -134,26 +181,31 @@ pub struct CaptureReport {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "router", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum RouterOperation {
-    /// Apply the WPA2 station profile with `ssid` and `passphrase` on
-    /// `channel`, one the stand file's `[router]` allows, `width` wide, to
-    /// the stand's AP; its isolated network forwards UDP and TCP between its
+    /// Bring the stand's AP to a network of `ssid` and `passphrase` on `channel`, one that the stand
+    /// file's `[router]` allows, of `format`, which its `phys` and the radio itself offer, joined by
+    /// `security`; its isolated network forwards UDP and TCP between its
     /// stations and `forward_host` when given (a run's load generator or TCP
-    /// peer on the host), and its DHCP server serves. Result: the applied
+    /// peer on the host), and its DHCP server serves. What the router then runs
+    /// is held against this before the operation ends. Result: the applied
     /// profile's description.
     ApplyStationProfile {
         ssid: String,
         passphrase: String,
         channel: u8,
-        /// Absent from a client older than the width: HT20.
-        #[serde(default)]
-        width: RouterChannelWidth,
+        format: RouterFormat,
+        security: RouterSecurity,
+        coexistence: RouterCoexistence,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
     },
+    /// Take the applied network off the air, as a router that is switched off by its owner: its
+    /// stations are told. Its settings stay. Result: null, once the radio has no interface.
+    StopAccessPoint,
+    /// Have the applied network back on the air as it was. Result: null, once its interface is an
+    /// access point on its channel.
+    StartAccessPoint,
     /// Check that the router has its observation tools.
     VerifyObservationTools,
-    /// Check that the AP's runtime state matches a WPA2 profile.
-    VerifyRuntime,
     /// The AP's group rekey interval, in seconds; null where it renews none.
     GroupRekeySeconds,
     /// What the AP knows of station `mac`.
