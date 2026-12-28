@@ -42,7 +42,7 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 |---|---|---|
 | `AffineSpscQueue<T, DEPTH>` | values of `T`, one way, in order; the sender may reserve a slot (`try_reserve`) before it gives up its value, and send through the permit | `try_send` gives the value back; `try_reserve` gives no permit. In a queue whose depth is the number of values that can enter it, neither happens. A queue of depth one keeps the first value sent: a reservation refused means "an earlier value is kept" |
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
-| `Circulation<T, E, DEPTH>` | `DEPTH` tickets, a memory's handles or the permits of commands: down by a queue, each with a value of `T`, and up by another, each with its end of `E`, both in order. A split takes a `Grant` of a fresh brand (`generation`) and mints the brand's `DEPTH` tickets; the reunion takes the down queue's two ends, the up queue's reader and every ticket and gives `Whole`; the up queue's raiser stays with the one it was given to and ends with it | never full: each queue has a cell for every ticket of the brand, so `send` and `raise` answer nothing. **One circulation a brand**: a second circulation takes a scope of its own (two types cannot be proven different at compile time; a scope's fresh lifetime can) |
+| `Circulation<T, E, DEPTH>` | `DEPTH` tickets, a memory's handles or the permits of commands: down by a queue, each with a value of `T`, and up by another, each with its end of `E`, both in order. A split takes a `Grant` of a new brand, a type, and mints the brand's `DEPTH` tickets; the reunion takes the down queue's two ends, the up queue's reader and every ticket and gives `Whole`; the up queue's raiser stays with the one it was given to and ends with it | never full: each queue has a cell for every ticket of the brand, so `send` and `raise` answer nothing. **One circulation a brand**: a second circulation takes another. A brand is a scope's fresh lifetime (`generation`), which nothing leaves, or a type of one value in the program's life, a right of its series, which the grant uses up (`Grant::of`): so the ends of a static place go to a level's task |
 | `Lending<T, N>` | `N` values out and home again, in no order: `Lender::lend` gives one with its way home (`Lent`), a cell of its own | never full: the cell is the value's and empty while it is out, so `give_back` answers nothing, and no other lender's value can enter it |
 
 ## The forms that wait
@@ -96,7 +96,7 @@ most three preemptions is run by `loom`, with each load free to answer what the 
 it: the ring, the ends that wait, the latch, the lossy queue, the exchange, its question let
 go and its answering end gone, and the lending (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
 fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
-not among them: its brand is a scope's, and the checker's threads outlive one.
+not among them.
 
 ```console
 cargo test --release -p oer-portable-memory-hand-over --features loom --lib
@@ -108,8 +108,8 @@ The queue is this crate's `unsafe` home. Its slots are `UnsafeCell`s
 entered by the side the cursors name, and `AffineSpscQueue` is `Sync` for
 `T: Send`. Each site carries its `// SAFETY:`. A cell is written at one
 site, for a permit (the consumer's cursor shows it read) and for a
-circulation's ticket (the brand is the queue's alone and its tickets are
-`DEPTH`). A value is taken at one site, for a permit too, and for a reply of the exchange,
+circulation's ticket (the brand is the queue's alone, by its scope or by
+`placement::Single`'s contract, and its tickets are `DEPTH`). A value is taken at one site, for a permit too, and for a reply of the exchange,
 whose question was seen in its place and stays there until the reply takes it, and looked at in its place at
 one, for a reply alone. The latch,
 the exchange and the circulation forbid `unsafe`

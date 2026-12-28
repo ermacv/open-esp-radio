@@ -13,7 +13,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_wire::power::Dbm;
 use std::collections::VecDeque;
 
-use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
+use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, Scope, generation};
 use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Clock;
@@ -1075,8 +1075,8 @@ type LaneChannel = SupportedChannel<ModelCaps>;
 
 /// A radio's level that serves its lane, and the controller at the other end of it.
 struct Lane<'a, 'e, 'place, 'lane, 'id> {
-    level: Level<'a, 'place, 'lane, 'id, Port<'id>>,
-    controller: ControllerEnd<'place, 'lane, LaneChannel>,
+    level: Level<'a, 'place, 'id, Scope<'lane>, Port<'id>>,
+    controller: ControllerEnd<'place, Scope<'lane>, LaneChannel>,
     port: &'a mut Port<'id>,
     radio: Radio<'e, 'id>,
     until: Option<Instant>,
@@ -1084,7 +1084,7 @@ struct Lane<'a, 'e, 'place, 'lane, 'id> {
 }
 
 /// What came up, by its word.
-type CameUp<'lane> = Vec<RadioEnded<RadioTicket<'lane>>>;
+type CameUp<'lane> = Vec<RadioEnded<RadioTicket<Scope<'lane>>>>;
 
 impl<'lane, 'id> Lane<'_, '_, '_, 'lane, 'id> {
     /// A pass over what came.
@@ -1121,12 +1121,18 @@ impl<'lane, 'id> Lane<'_, '_, '_, 'lane, 'id> {
         std::iter::from_fn(|| self.controller.take()).collect()
     }
 
-    fn asked(&mut self, command: RadioCommand<RadioTicket<'lane>, LaneChannel>) -> CameUp<'lane> {
+    fn asked(
+        &mut self,
+        command: RadioCommand<RadioTicket<Scope<'lane>>, LaneChannel>,
+    ) -> CameUp<'lane> {
         self.controller.send(command);
         self.passes()
     }
 
-    fn runs(&mut self, tickets: RadioTickets<RadioTicket<'lane>>) -> RadioTicket<'lane> {
+    fn runs(
+        &mut self,
+        tickets: RadioTickets<RadioTicket<Scope<'lane>>>,
+    ) -> RadioTicket<Scope<'lane>> {
         let RadioTickets { asks, runs } = tickets;
         let on = permitted(1);
         let run = RadioCommand::Run { asks, runs, on };
@@ -1145,7 +1151,7 @@ impl<'lane, 'id> Lane<'_, '_, '_, 'lane, 'id> {
 fn over<'lane>(
     came: CameUp<'lane>,
     is: impl FnOnce(RadioAnswer) -> bool,
-) -> RadioTickets<RadioTicket<'lane>> {
+) -> RadioTickets<RadioTicket<Scope<'lane>>> {
     let Ok([RadioEnded::RunOver(runs), RadioEnded::Answer(asks, answer)]) =
         <[_; 2]>::try_from(came)
     else {
@@ -1160,8 +1166,8 @@ fn over<'lane>(
 fn on_the_lane(
     body: impl for<'lane, 'id> FnOnce(
         &mut Lane<'_, '_, '_, 'lane, 'id>,
-        RadioTickets<RadioTicket<'lane>>,
-    ) -> RadioTickets<RadioTicket<'lane>>,
+        RadioTickets<RadioTicket<Scope<'lane>>>,
+    ) -> RadioTickets<RadioTicket<Scope<'lane>>>,
 ) {
     let mut ground = EngineGround::new();
     let mut circulation = Circulation::<RadioWord<LaneChannel>, RadioEndWord, RADIO_TICKETS>::new();

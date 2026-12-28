@@ -55,7 +55,7 @@ fn a_unit_goes_up_and_its_ticket_comes_back_once_it_was_read() {
         };
         let home = Rc::new(Cell::new(0));
         let head = RxHead::of(&[0xd4, 0]).expect("a control frame has a head");
-        let lands = |radio: &mut RadioUnits<'_, '_, _, _, 1, 4>, from: u8| {
+        let lands = |radio: &mut RadioUnits<'_, _, _, _, 1, 4>, from: u8| {
             let address = Eui48::new([from; 6]);
             let station = VifRole::Station;
             let Some(ticket) = radio.desk.take(Class::Stranger, address, station) else {

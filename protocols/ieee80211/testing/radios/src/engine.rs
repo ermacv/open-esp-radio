@@ -10,7 +10,7 @@ use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
-use oer_portable_memory_hand_over::Ticket;
+use oer_portable_memory_hand_over::{Scope, Ticket};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::Length;
@@ -69,7 +69,7 @@ type Engine<'e, 'id, 's> = EngineOfStation<
     MODEL_TX_BUFFERS,
     MODEL_PLACES,
     WINDOW,
-    StationTicket<'s>,
+    StationTicket<Scope<'s>>,
 >;
 type StationPart<'e, 'id> = Part<
     'e,
@@ -262,12 +262,12 @@ impl BackoffSource for Nobody {
 
 /// The controller's end of the engine: what it hears goes up through the lane.
 pub struct Up<'p, 'u, const PEERS: usize = 1> {
-    pub units: RadioUnits<'p, 'u, ModelLent, ModelMeta, PEERS, UNITS>,
+    pub units: RadioUnits<'p, Scope<'u>, ModelLent, ModelMeta, PEERS, UNITS>,
     pub gave: Signal,
 }
 
 impl<'u, const PEERS: usize> Told<'_, ModelLent, ModelMeta, PEERS> for Up<'_, 'u, PEERS> {
-    type Units = UnitDesk<Ticket<'u, UNITS>, UNITS>;
+    type Units = UnitDesk<Ticket<Scope<'u>, UNITS>, UNITS>;
 
     fn units(&self) -> &Self::Units {
         &self.units.desk
@@ -277,12 +277,12 @@ impl<'u, const PEERS: usize> Told<'_, ModelLent, ModelMeta, PEERS> for Up<'_, 'u
     }
     fn heard(
         &mut self,
-        unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<'u, UNITS>, UNITS>, PEERS>,
+        unit: Heard<ModelLent, ModelMeta, UnitTicket<Ticket<Scope<'u>, UNITS>, UNITS>, PEERS>,
     ) {
         self.units.give(Given::Frame(unit));
         self.gave = Signal::Raised;
     }
-    fn stranger(&mut self, stranger: Stranger<UnitTicket<Ticket<'u, UNITS>, UNITS>>) {
+    fn stranger(&mut self, stranger: Stranger<UnitTicket<Ticket<Scope<'u>, UNITS>, UNITS>>) {
         self.units.give(Given::Stranger(stranger));
         self.gave = Signal::Raised;
     }
@@ -409,8 +409,8 @@ impl Radio for ByEngine {
 }
 
 struct Passes<'a, 'e, 'p, 'r, 's, 'u, 'id> {
-    radio: radio::Level<'a, 'p, 'r, 'id, Port<'id>>,
-    station: station::RadioEnd<'p, 's, ModelBlock, ModelCaps>,
+    radio: radio::Level<'a, 'p, 'id, Scope<'r>, Port<'id>>,
+    station: station::RadioEnd<'p, Scope<'s>, ModelBlock, ModelCaps>,
     up: Up<'p, 'u>,
     engine: Occupied<'e, Engine<'e, 'id, 's>>,
     port: &'a mut Port<'id>,

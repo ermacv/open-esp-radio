@@ -5,14 +5,19 @@
 //! sends it down has neither until it comes up.
 //!
 //! Neither end can refuse. Each queue has a cell for every ticket, so a send
-//! and a raise answer nothing. The proof is the _brand: a [`Grant`] is made only by
-//! [`generation`], once a scope, and a circulation's split consumes it and
-//! mints the brand's `DEPTH` tickets. No other value of the brand can be
-//! made, so no queue holds more values than it has cells.
+//! and a raise answer nothing. The proof is the brand, a type: a [`Grant`] of it is
+//! made once, a circulation's split consumes it and mints the brand's `DEPTH`
+//! tickets. No other value of the brand can be made, so no queue holds more
+//! values than it has cells.
 //!
-//! **One circulation a brand.** A second circulation takes a scope of its
-//! own. This is a limit of the language: two types cannot be proven
-//! different at compile time, a fresh lifetime of a scope can.
+//! **One circulation a brand.** A brand is new for one of two reasons, and a second
+//! circulation takes another of either:
+//!
+//! - it is a [`Scope`], the fresh lifetime of one body ([`generation`]). Nothing of it
+//!   leaves the body;
+//! - it is a [`Single`], a type of one value in the program's life, which the grant uses
+//!   up ([`Grant::of`]): a right of the program's series. Its ends go wherever the place
+//!   does, to a level's task among them, and its place is split once.
 //!
 //! A ticket of another scope does not enter:
 //!
@@ -49,78 +54,143 @@
 //!     .await;
 //! }
 //! ```
+//!
+//! Two rights of a program are two circulations:
+//!
+//! ```
+//! use oer_portable_memory_hand_over::{Circulation, Grant};
+//! use oer_portable_memory_placement::{Program, Rights};
+//! fn two(
+//!     rights: Rights<Program>,
+//!     a: &'static mut Circulation<u8, (), 2>,
+//!     b: &'static mut Circulation<u8, (), 2>,
+//! ) {
+//!     let (one, rights) = rights.next();
+//!     let (other, _rest) = rights.next();
+//!     let mut first = a.split(Grant::of(one));
+//!     let mut second = b.split(Grant::of(other));
+//!     let [ticket, _] = first.tickets;
+//!     first.send.send(ticket, 1);
+//!     let [ticket, _] = second.tickets;
+//!     second.send.send(ticket, 1);
+//! }
+//! ```
+//!
+//! One right is not two:
+//!
+//! ```compile_fail,E0382
+//! use oer_portable_memory_hand_over::{Circulation, Grant};
+//! use oer_portable_memory_placement::{Program, Right};
+//! fn two(
+//!     right: Right<Program>,
+//!     a: &'static mut Circulation<u8, (), 2>,
+//!     b: &'static mut Circulation<u8, (), 2>,
+//! ) {
+//!     let _first = a.split(Grant::of(right));
+//!     let _second = b.split(Grant::of(right));
+//! }
+//! ```
+//!
+//! And a ticket of another right does not enter:
+//!
+//! ```compile_fail,E0308
+//! use oer_portable_memory_hand_over::{Circulation, Grant};
+//! use oer_portable_memory_placement::{Program, Rights};
+//! fn two(
+//!     rights: Rights<Program>,
+//!     a: &'static mut Circulation<u8, (), 2>,
+//!     b: &'static mut Circulation<u8, (), 2>,
+//! ) {
+//!     let (one, rights) = rights.next();
+//!     let (other, _rest) = rights.next();
+//!     let first = a.split(Grant::of(one));
+//!     let mut second = b.split(Grant::of(other));
+//!     let [ticket, _] = first.tickets;
+//!     second.send.send(ticket, 1);
+//! }
+//! ```
+//!
+//! What may be made twice is no brand:
+//!
+//! ```compile_fail,E0277
+//! use oer_portable_memory_hand_over::Grant;
+//! let _grant = Grant::of(());
+//! ```
 #![forbid(unsafe_code)]
 
 use core::cell::Cell;
+use core::fmt::{Debug, Formatter};
 use core::marker::PhantomData;
 
+use oer_portable_memory_placement::Single;
 use oer_portable_values_bounded::Index;
 
 use super::{AffineSpscQueue, Leaves};
 
-/// The brand of one scope, invariant in `'id`: a marker, which names a
-/// brand and proves nothing. What proves a brand fresh is a [`Grant`].
-pub(crate) struct Brand<'id>(PhantomData<fn(&'id ()) -> &'id ()>);
+/// The marker of the brand `G`, invariant in it, so no other brand stands for it. It names a
+/// brand and proves nothing. What proves a brand new is a [`Grant`].
+type Brand<G> = PhantomData<fn(G) -> G>;
 
-impl<'id> Brand<'id> {
-    /// The marker of `'id`.
-    pub(crate) const fn new() -> Self {
-        Self(PhantomData)
-    }
-}
-
-impl Default for Brand<'_> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl Clone for Brand<'_> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl Copy for Brand<'_> {}
-
-impl core::fmt::Debug for Brand<'_> {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str("Brand")
-    }
-}
-
-/// The proof that the brand `'id` is new and held by nothing: made by
-/// [`generation`] alone, neither `Copy` nor `Clone`, consumed by a
-/// circulation's split.
+/// The brand of one scope: the lifetime that [`generation`] gives its body.
 #[derive(Debug)]
-pub struct Grant<'id> {
-    _brand: Brand<'id>,
+pub struct Scope<'id>(PhantomData<fn(&'id ()) -> &'id ()>);
+
+/// The proof that the brand `G` is new and held by nothing: made for a scope by
+/// [`generation`] and for a value there is one of by [`Self::of`], neither `Copy` nor
+/// `Clone`, consumed by a circulation's split.
+#[must_use = "a grant is one circulation's: split its place by it"]
+pub struct Grant<G> {
+    _brand: Brand<G>,
+}
+
+impl<G> Debug for Grant<G> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("Grant")
+    }
+}
+
+impl<S: Single + 'static> Grant<S> {
+    /// The grant of the brand `S`, for its one value, which is used up. No code makes a second
+    /// value of `S`, so there is no second grant.
+    pub fn of(single: S) -> Self {
+        drop(single);
+        Self {
+            _brand: PhantomData,
+        }
+    }
 }
 
 /// Run `body` with a fresh brand and its one grant. Nothing branded by
 /// `'id` leaves `body`; a nested scope has its own brand. The body's future
 /// is made here, before the caller's first poll, so a large body is not
 /// made a second time inside another future.
-pub fn generation<R>(body: impl for<'id> AsyncFnOnce(Grant<'id>) -> R) -> impl Future<Output = R> {
+pub fn generation<R>(
+    body: impl for<'id> AsyncFnOnce(Grant<Scope<'id>>) -> R,
+) -> impl Future<Output = R> {
     body(Grant {
-        _brand: Brand::new(),
+        _brand: PhantomData,
     })
 }
 
 /// One buffer's ticket: its index among the circulation's `DEPTH`, of the
-/// brand `'id`. Neither `Copy` nor `Clone`: one holder a buffer.
-#[derive(Debug)]
+/// brand `G`. Neither `Copy` nor `Clone`: one holder a buffer.
 #[must_use = "a ticket is a buffer: send it down, raise it up or give it to the reunion"]
-pub struct Ticket<'id, const DEPTH: usize> {
+pub struct Ticket<G, const DEPTH: usize> {
     index: Index<DEPTH>,
-    _brand: Brand<'id>,
+    _brand: Brand<G>,
 }
 
-impl<'id, const DEPTH: usize> Ticket<'id, DEPTH> {
+impl<G, const DEPTH: usize> Debug for Ticket<G, DEPTH> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> core::fmt::Result {
+        formatter.debug_tuple("Ticket").field(&self.index).finish()
+    }
+}
+
+impl<G, const DEPTH: usize> Ticket<G, DEPTH> {
     const fn new(index: Index<DEPTH>) -> Self {
         Self {
             index,
-            _brand: Brand::new(),
+            _brand: PhantomData,
         }
     }
 
@@ -158,10 +228,10 @@ impl<T, E, const DEPTH: usize> Circulation<T, E, DEPTH> {
     /// (its ends dropped, a scope unwound) is dropped first: the new
     /// tickets count from two empty queues. After a reunion there is nothing
     /// to drop.
-    pub fn split<'place, 'id>(
+    pub fn split<'place, G>(
         &'place mut self,
-        grant: Grant<'id>,
-    ) -> Circulating<'place, 'id, T, E, DEPTH> {
+        grant: Grant<G>,
+    ) -> Circulating<'place, G, T, E, DEPTH> {
         let Grant { _brand: _ } = grant;
         self.down.drain();
         self.up.drain();
@@ -169,22 +239,22 @@ impl<T, E, const DEPTH: usize> Circulation<T, E, DEPTH> {
         Circulating {
             send: CirculationSend {
                 place,
-                _brand: Brand::new(),
+                _brand: PhantomData,
                 _not_sync: PhantomData,
             },
             receive: CirculationReceive {
                 place,
-                _brand: Brand::new(),
+                _brand: PhantomData,
                 _not_sync: PhantomData,
             },
             raise: CirculationRaise {
                 place,
-                _brand: Brand::new(),
+                _brand: PhantomData,
                 _not_sync: PhantomData,
             },
             take: CirculationTake {
                 place,
-                _brand: Brand::new(),
+                _brand: PhantomData,
                 _not_sync: PhantomData,
             },
             tickets: Index::<DEPTH>::array().map(Ticket::new),
@@ -197,10 +267,10 @@ impl<T, E, const DEPTH: usize> Circulation<T, E, DEPTH> {
     /// queue's raiser stays with the one it was given to, which ends it with
     /// its own take-down: no ticket is left for it to raise, and the place is
     /// not split again while it lives.
-    pub fn reunite<'place, 'id>(
-        ends: Ends<'place, 'id, T, E, DEPTH>,
-        tickets: [Ticket<'id, DEPTH>; DEPTH],
-    ) -> Whole<'id> {
+    pub fn reunite<'place, G>(
+        ends: Ends<'place, G, T, E, DEPTH>,
+        tickets: [Ticket<G, DEPTH>; DEPTH],
+    ) -> Whole<G> {
         let Ends {
             send,
             receive,
@@ -215,55 +285,60 @@ impl<T, E, const DEPTH: usize> Circulation<T, E, DEPTH> {
         } in tickets
         {}
         Whole {
-            _brand: Brand::new(),
+            _brand: PhantomData,
         }
     }
 }
 
 /// What a split gives: the four ends and the tickets.
-pub struct Circulating<'place, 'id, T, E, const DEPTH: usize> {
+pub struct Circulating<'place, G, T, E, const DEPTH: usize> {
     /// The down queue's sender: the holder of free tickets.
-    pub send: CirculationSend<'place, 'id, T, E, DEPTH>,
+    pub send: CirculationSend<'place, G, T, E, DEPTH>,
     /// The down queue's receiver.
-    pub receive: CirculationReceive<'place, 'id, T, E, DEPTH>,
+    pub receive: CirculationReceive<'place, G, T, E, DEPTH>,
     /// The up queue's raiser.
-    pub raise: CirculationRaise<'place, 'id, T, E, DEPTH>,
+    pub raise: CirculationRaise<'place, G, T, E, DEPTH>,
     /// The up queue's reader: the holder of free tickets.
-    pub take: CirculationTake<'place, 'id, T, E, DEPTH>,
+    pub take: CirculationTake<'place, G, T, E, DEPTH>,
     /// Every ticket, free.
-    pub tickets: [Ticket<'id, DEPTH>; DEPTH],
+    pub tickets: [Ticket<G, DEPTH>; DEPTH],
 }
 
 /// The ends the reunion takes: all but the up queue's raiser.
-pub struct Ends<'place, 'id, T, E, const DEPTH: usize> {
+pub struct Ends<'place, G, T, E, const DEPTH: usize> {
     /// The down queue's sender.
-    pub send: CirculationSend<'place, 'id, T, E, DEPTH>,
+    pub send: CirculationSend<'place, G, T, E, DEPTH>,
     /// The down queue's receiver.
-    pub receive: CirculationReceive<'place, 'id, T, E, DEPTH>,
+    pub receive: CirculationReceive<'place, G, T, E, DEPTH>,
     /// The up queue's reader.
-    pub take: CirculationTake<'place, 'id, T, E, DEPTH>,
+    pub take: CirculationTake<'place, G, T, E, DEPTH>,
 }
 
-/// The reunion's proof: every ticket of `'id` came back, the place is
+/// The reunion's proof: every ticket of `G` came back, the place is
 /// empty.
-#[derive(Debug)]
 #[must_use = "the proof that the memory is whole is what its retirement takes"]
-pub struct Whole<'id> {
-    _brand: Brand<'id>,
+pub struct Whole<G> {
+    _brand: Brand<G>,
+}
+
+impl<G> Debug for Whole<G> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("Whole")
+    }
 }
 
 /// The down queue's one sender. Neither `Copy` nor `Clone`.
-pub struct CirculationSend<'place, 'id, T, E, const DEPTH: usize> {
+pub struct CirculationSend<'place, G, T, E, const DEPTH: usize> {
     place: &'place Circulation<T, E, DEPTH>,
-    _brand: Brand<'id>,
+    _brand: Brand<G>,
     // Moving the end is valid; sharing it between two producers is not.
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<'id, T, E, const DEPTH: usize> CirculationSend<'_, 'id, T, E, DEPTH> {
+impl<G, T, E, const DEPTH: usize> CirculationSend<'_, G, T, E, DEPTH> {
     /// Send `ticket`'s buffer down with `value`. It cannot refuse: the
     /// queue has a cell for every ticket of its brand.
-    pub fn send(&mut self, ticket: Ticket<'id, DEPTH>, value: T) {
+    pub fn send(&mut self, ticket: Ticket<G, DEPTH>, value: T) {
         let Ticket { index, _brand: _ } = ticket;
         // The cell's vacancy is the ticket's proof, not the consumer's cursor
         // (`AffineSpscQueue::publish`).
@@ -272,16 +347,16 @@ impl<'id, T, E, const DEPTH: usize> CirculationSend<'_, 'id, T, E, DEPTH> {
 }
 
 /// The down queue's one receiver. Neither `Copy` nor `Clone`.
-pub struct CirculationReceive<'place, 'id, T, E, const DEPTH: usize> {
+pub struct CirculationReceive<'place, G, T, E, const DEPTH: usize> {
     place: &'place Circulation<T, E, DEPTH>,
-    _brand: Brand<'id>,
+    _brand: Brand<G>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<'id, T, E, const DEPTH: usize> CirculationReceive<'_, 'id, T, E, DEPTH> {
+impl<G, T, E, const DEPTH: usize> CirculationReceive<'_, G, T, E, DEPTH> {
     /// The next buffer sent down, its ticket with it; `None` while none
     /// waits.
-    pub fn receive(&mut self) -> Option<(Ticket<'id, DEPTH>, T)> {
+    pub fn receive(&mut self) -> Option<(Ticket<G, DEPTH>, T)> {
         self.place
             .down
             .try_receive(Leaves::Octets)
@@ -291,33 +366,33 @@ impl<'id, T, E, const DEPTH: usize> CirculationReceive<'_, 'id, T, E, DEPTH> {
 }
 
 /// The up queue's one raiser. Neither `Copy` nor `Clone`.
-pub struct CirculationRaise<'place, 'id, T, E, const DEPTH: usize> {
+pub struct CirculationRaise<'place, G, T, E, const DEPTH: usize> {
     place: &'place Circulation<T, E, DEPTH>,
-    _brand: Brand<'id>,
+    _brand: Brand<G>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<'id, T, E, const DEPTH: usize> CirculationRaise<'_, 'id, T, E, DEPTH> {
+impl<G, T, E, const DEPTH: usize> CirculationRaise<'_, G, T, E, DEPTH> {
     /// Give `ticket` up with its `end`, behind those given up before. It cannot
     /// refuse: the queue has a cell for every ticket of its brand.
-    pub fn raise(&mut self, ticket: Ticket<'id, DEPTH>, end: E) {
+    pub fn raise(&mut self, ticket: Ticket<G, DEPTH>, end: E) {
         let Ticket { index, _brand: _ } = ticket;
         self.place.up.publish_next((index, end));
     }
 }
 
 /// The up queue's one reader. Neither `Copy` nor `Clone`.
-pub struct CirculationTake<'place, 'id, T, E, const DEPTH: usize> {
+pub struct CirculationTake<'place, G, T, E, const DEPTH: usize> {
     place: &'place Circulation<T, E, DEPTH>,
-    _brand: Brand<'id>,
+    _brand: Brand<G>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
-impl<'id, T, E, const DEPTH: usize> CirculationTake<'_, 'id, T, E, DEPTH> {
+impl<G, T, E, const DEPTH: usize> CirculationTake<'_, G, T, E, DEPTH> {
     /// The next ticket given up, with its end, in the order they were; `None` while
     /// none is.
     #[must_use = "a ticket taken and dropped is lost until the next split"]
-    pub fn take(&mut self) -> Option<(Ticket<'id, DEPTH>, E)> {
+    pub fn take(&mut self) -> Option<(Ticket<G, DEPTH>, E)> {
         self.place
             .up
             .try_receive(Leaves::Octets)

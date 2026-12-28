@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_wire::power::Dbm;
 
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_crypto_software_aes::SoftwareAes128;
-use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, generation};
+use oer_portable_memory_hand_over::{Circulating, Circulation, Ends, Scope, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_bounded::{Index, bits::U8};
@@ -114,7 +114,7 @@ type ApEngine<'r, 'id, 'bss, 'client, 'query, 'watch> = EngineOfAccessPoint<
     MODEL_TX_BUFFERS,
     MODEL_PLACES,
     { MODEL_PLACES - 1 },
-    LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>,
+    LaneTickets<Scope<'bss>, Scope<'client>, Scope<'query>, Scope<'watch>, CLIENTS>,
 >;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -592,11 +592,11 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
 
 /// What the machine under test shares with the engine.
 struct Shares<'bss, 'client, 'query, 'watch>(
-    PhantomData<LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
+    PhantomData<LaneTickets<Scope<'bss>, Scope<'client>, Scope<'query>, Scope<'watch>, CLIENTS>>,
 );
 
 impl<'bss, 'client, 'query, 'watch> AccessPointTypes for Shares<'bss, 'client, 'query, 'watch> {
-    type Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>;
+    type Tickets = LaneTickets<Scope<'bss>, Scope<'client>, Scope<'query>, Scope<'watch>, CLIENTS>;
     type Block = ModelBlock;
 }
 

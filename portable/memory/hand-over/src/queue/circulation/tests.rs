@@ -3,6 +3,7 @@ extern crate std;
 use super::*;
 use core::pin::pin;
 use core::task::{Context, Poll, Waker};
+use oer_portable_memory_placement::{Own, Place, Program, Right, Rights, own_series};
 use static_assertions::assert_not_impl_any;
 use std::vec;
 use std::vec::Vec;
@@ -19,7 +20,7 @@ fn run<R>(future: impl Future<Output = R>) -> R {
     }
 }
 
-fn indices<const DEPTH: usize>(tickets: &[Ticket<'_, DEPTH>]) -> Vec<usize> {
+fn indices<G, const DEPTH: usize>(tickets: &[Ticket<G, DEPTH>]) -> Vec<usize> {
     tickets.iter().map(|ticket| ticket.index().get()).collect()
 }
 
@@ -46,7 +47,7 @@ fn the_queue_fills_to_its_depth_by_the_tickets_and_gives_them_back_in_order() {
             back.push(ticket);
         }
         assert_eq!(indices(&back), [0, 1, 2, 3]);
-        let tickets: [Ticket<'_, 4>; 4] = back.try_into().unwrap();
+        let tickets: [Ticket<_, 4>; 4] = back.try_into().unwrap();
         let _whole = Circulation::reunite(
             Ends {
                 send,
@@ -224,9 +225,50 @@ fn tickets_go_round_between_two_threads() {
     }));
 }
 
+/// A program's lane: its place is a static, its brand a right, and the lower ends go to a
+/// thread of their own, which outlives every scope, as a level's task does.
+#[test]
+fn the_ends_of_a_static_place_go_to_a_thread_by_a_right_of_the_program() {
+    own_series! { Lanes; }
+    type Lies = Own<Lanes>;
+    static PLACE: Place<Lies, Circulation<u8, u8, 2>> = Place::new(Circulation::new());
+
+    let (lies, rights) = Rights::<Lies>::of_one_test().next();
+    let (brand, _rest) = rights.next();
+    let Circulating {
+        mut send,
+        mut receive,
+        mut raise,
+        mut take,
+        tickets,
+    } = PLACE.take(lies).split(Grant::of(brand));
+    for (value, ticket) in (1..).zip(tickets) {
+        send.send(ticket, value);
+    }
+    let receive = std::thread::spawn(move || {
+        while let Some((ticket, value)) = receive.receive() {
+            raise.raise(ticket, value * 10);
+        }
+        receive
+    })
+    .join()
+    .unwrap();
+    let (tickets, ends): (Vec<_>, Vec<_>) = core::iter::from_fn(|| take.take()).unzip();
+    assert_eq!(ends, [10, 20]);
+    let _whole = Circulation::reunite(
+        Ends {
+            send,
+            receive,
+            take,
+        },
+        tickets.try_into().unwrap(),
+    );
+}
+
 // A second grant would mint a brand's tickets twice.
-assert_not_impl_any!(Grant<'static>: Clone, Copy, Default);
+assert_not_impl_any!(Grant<Right<Program>>: Clone, Copy, Default);
+assert_not_impl_any!(Grant<Scope<'static>>: Clone, Copy, Default);
 
 // The queue writes a ticket's cell without a look at the consumer's cursor: a
 // second ticket of one index would write over a value that was not read.
-assert_not_impl_any!(Ticket<'static, 2>: Clone, Copy, Default);
+assert_not_impl_any!(Ticket<Scope<'static>, 2>: Clone, Copy, Default);

@@ -229,31 +229,31 @@ where
 pub struct StationLanes<
     'x,
     'place,
-    'radio,
-    'station,
-    'units,
+    OfRadio,
+    OfStation,
+    OfUnits,
     B,
     K: 'static,
     L,
     M,
     const UNITS: usize,
 > {
-    pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
-    pub station: &'x mut station::ControllerEnd<'place, 'station, B, K>,
-    pub units: &'x mut ControllerUnits<'place, 'units, L, M, 1, UNITS>,
+    pub radio: &'x mut radio::ControllerEnd<'place, OfRadio, SupportedChannel<K>>,
+    pub station: &'x mut station::ControllerEnd<'place, OfStation, B, K>,
+    pub units: &'x mut ControllerUnits<'place, OfUnits, L, M, 1, UNITS>,
 }
 
-impl<'radio, 'station, 'r, 'id, T, C, L, const UNITS: usize>
-    Lanes<'id, StationAlone<'r, 'id, T, C>, RadioTicket<'radio>>
-    for StationLanes<'_, '_, 'radio, 'station, '_, T::Block, C::Caps, L, T::RxMeta, UNITS>
+impl<'r, 'id, OfRadio, OfStation, OfUnits, T, C, L, const UNITS: usize>
+    Lanes<'id, StationAlone<'r, 'id, T, C>, RadioTicket<OfRadio>>
+    for StationLanes<'_, '_, OfRadio, OfStation, OfUnits, T::Block, C::Caps, L, T::RxMeta, UNITS>
 where
-    T: StaTypes<Ticket = StationTicket<'station>>,
+    T: StaTypes<Ticket = StationTicket<OfStation>>,
     C: InstanceChannel,
     L: AsRef<[u8]>,
 {
     const UNITS: usize = UNITS;
 
-    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<'radio>>> {
+    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<OfRadio>>> {
         self.radio.take()
     }
 
@@ -277,7 +277,7 @@ where
         UnitLane::WasRead
     }
 
-    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<'radio>, PortChannel<C>>) {
+    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<OfRadio>, PortChannel<C>>) {
         self.radio.send(command);
     }
 
@@ -291,12 +291,12 @@ where
 pub struct AccessPointLanes<
     'x,
     'place,
-    'radio,
-    'bss,
-    'client,
-    'query,
-    'watch,
-    'units,
+    OfRadio,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
+    OfUnits,
     B,
     K: 'static,
     L,
@@ -305,27 +305,35 @@ pub struct AccessPointLanes<
     const CLIENTS: usize,
     const UNITS: usize,
 > {
-    pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
-    pub access_point:
-        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, 'watch, B, K, CLIENTS>,
-    pub units: &'x mut ControllerUnits<'place, 'units, L, M, PEERS, UNITS>,
+    pub radio: &'x mut radio::ControllerEnd<'place, OfRadio, SupportedChannel<K>>,
+    pub access_point: &'x mut access_point::ControllerEnd<
+        'place,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
+        B,
+        K,
+        CLIENTS,
+    >,
+    pub units: &'x mut ControllerUnits<'place, OfUnits, L, M, PEERS, UNITS>,
 }
 
 /// The next end of an access point's four lanes, the BSS's last: its stop is told behind all others.
-fn access_point_ended<'bss, 'client, 'query, 'watch, T, K, const CLIENTS: usize>(
+fn access_point_ended<OfBss, OfClients, OfQueries, OfWatches, T, K, const CLIENTS: usize>(
     lanes: &mut access_point::ControllerEnd<
         '_,
-        'bss,
-        'client,
-        'query,
-        'watch,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
         T::Block,
         K,
         CLIENTS,
     >,
 ) -> Option<AccessPointEnded<T, K, CLIENTS>>
 where
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
+    T: AccessPointTypes<Tickets = LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>>,
 {
     if let Some(end) = lanes.take_client() {
         return Some(AccessPointEnded::Client(end));
@@ -339,20 +347,20 @@ where
     lanes.take_bss().map(AccessPointEnded::Bss)
 }
 
-fn give_access_point<'bss, 'client, 'query, 'watch, T, K, const CLIENTS: usize>(
+fn give_access_point<OfBss, OfClients, OfQueries, OfWatches, T, K, const CLIENTS: usize>(
     lanes: &mut access_point::ControllerEnd<
         '_,
-        'bss,
-        'client,
-        'query,
-        'watch,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
         T::Block,
         K,
         CLIENTS,
     >,
     order: AccessPointOrder<T, K, CLIENTS>,
 ) where
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
+    T: AccessPointTypes<Tickets = LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>>,
 {
     match order {
         AccessPointOrder::Bss(command) => lanes.send_bss(command),
@@ -363,13 +371,14 @@ fn give_access_point<'bss, 'client, 'query, 'watch, T, K, const CLIENTS: usize>(
 }
 
 impl<
-    'radio,
-    'bss,
-    'client,
-    'query,
-    'watch,
     'r,
     'id,
+    OfRadio,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
+    OfUnits,
     T,
     K,
     L,
@@ -379,16 +388,16 @@ impl<
     const CLIENTS: usize,
     const EXCHANGES: usize,
     const UNITS: usize,
-> Lanes<'id, AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<'radio>>
+> Lanes<'id, AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
     for AccessPointLanes<
         '_,
         '_,
-        'radio,
-        'bss,
-        'client,
-        'query,
-        'watch,
-        '_,
+        OfRadio,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
+        OfUnits,
         T::Block,
         K,
         L,
@@ -398,7 +407,7 @@ impl<
         UNITS,
     >
 where
-    T: AccessPointTypes<Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>>,
+    T: AccessPointTypes<Tickets = LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>>,
     K: Ieee80211Capabilities,
     L: AsRef<[u8]>,
     M: SignalMetadata,
@@ -406,7 +415,7 @@ where
 {
     const UNITS: usize = UNITS;
 
-    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<'radio>>> {
+    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<OfRadio>>> {
         self.radio.take()
     }
 
@@ -432,7 +441,7 @@ where
         UnitLane::WasRead
     }
 
-    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<'radio>, SupportedChannel<K>>) {
+    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<OfRadio>, SupportedChannel<K>>) {
         self.radio.send(command);
     }
 
@@ -446,13 +455,13 @@ where
 pub struct BothLanes<
     'x,
     'place,
-    'radio,
-    'station,
-    'bss,
-    'client,
-    'query,
-    'watch,
-    'units,
+    OfRadio,
+    OfStation,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
+    OfUnits,
     B,
     K: 'static,
     L,
@@ -461,22 +470,31 @@ pub struct BothLanes<
     const CLIENTS: usize,
     const UNITS: usize,
 > {
-    pub radio: &'x mut radio::ControllerEnd<'place, 'radio, SupportedChannel<K>>,
-    pub station: &'x mut station::ControllerEnd<'place, 'station, B, K>,
-    pub access_point:
-        &'x mut access_point::ControllerEnd<'place, 'bss, 'client, 'query, 'watch, B, K, CLIENTS>,
-    pub units: &'x mut ControllerUnits<'place, 'units, L, M, PEERS, UNITS>,
+    pub radio: &'x mut radio::ControllerEnd<'place, OfRadio, SupportedChannel<K>>,
+    pub station: &'x mut station::ControllerEnd<'place, OfStation, B, K>,
+    pub access_point: &'x mut access_point::ControllerEnd<
+        'place,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
+        B,
+        K,
+        CLIENTS,
+    >,
+    pub units: &'x mut ControllerUnits<'place, OfUnits, L, M, PEERS, UNITS>,
 }
 
 impl<
-    'radio,
-    'station,
-    'bss,
-    'client,
-    'query,
-    'watch,
     'r,
     'id,
+    OfRadio,
+    OfStation,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
+    OfUnits,
     S,
     T,
     K,
@@ -485,17 +503,17 @@ impl<
     const CLIENTS: usize,
     const EXCHANGES: usize,
     const UNITS: usize,
-> Lanes<'id, Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<'radio>>
+> Lanes<'id, Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
     for BothLanes<
         '_,
         '_,
-        'radio,
-        'station,
-        'bss,
-        'client,
-        'query,
-        'watch,
-        '_,
+        OfRadio,
+        OfStation,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
+        OfUnits,
         S::Block,
         K,
         L,
@@ -505,9 +523,9 @@ impl<
         UNITS,
     >
 where
-    S: StaTypes<Ticket = StationTicket<'station>>,
+    S: StaTypes<Ticket = StationTicket<OfStation>>,
     T: AccessPointTypes<
-            Tickets = LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>,
+            Tickets = LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>,
             Block = S::Block,
         >,
     K: Ieee80211Capabilities,
@@ -515,7 +533,7 @@ where
 {
     const UNITS: usize = UNITS;
 
-    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<'radio>>> {
+    fn radio_ended(&mut self) -> Option<RadioEnded<RadioTicket<OfRadio>>> {
         self.radio.take()
     }
 
@@ -553,7 +571,7 @@ where
         UnitLane::WasRead
     }
 
-    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<'radio>, SupportedChannel<K>>) {
+    fn ask_radio(&mut self, command: RadioCommand<RadioTicket<OfRadio>, SupportedChannel<K>>) {
         self.radio.send(command);
     }
 

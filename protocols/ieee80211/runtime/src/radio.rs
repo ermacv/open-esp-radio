@@ -37,43 +37,43 @@ use crate::installation::{MachineOf, Parties, drive};
 use crate::mover::walk;
 
 /// A ticket of the radio's lane.
-pub type RadioTicket<'lane> = Ticket<'lane, RADIO_TICKETS>;
+pub type RadioTicket<Lane> = Ticket<Lane, RADIO_TICKETS>;
 
-/// The radio's two ends of its lane, over channels `C`.
-pub struct RadioEnd<'place, 'lane, C> {
+/// The radio's two ends of its lane of the brand `Lane`, over channels `C`.
+pub struct RadioEnd<'place, Lane, C> {
     /// The commands.
-    pub commands: CirculationReceive<'place, 'lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub commands: CirculationReceive<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
     /// Their ends, and the runs'.
-    pub ends: CirculationRaise<'place, 'lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub ends: CirculationRaise<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
 }
 
 /// The controller's two ends of the radio's lane, over channels `C`.
-pub struct ControllerEnd<'place, 'lane, C> {
+pub struct ControllerEnd<'place, Lane, C> {
     /// The commands.
-    pub commands: CirculationSend<'place, 'lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub commands: CirculationSend<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
     /// Their ends, and the runs'.
-    pub ends: CirculationTake<'place, 'lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
+    pub ends: CirculationTake<'place, Lane, RadioWord<C>, RadioEndWord, RADIO_TICKETS>,
 }
 
-impl<'lane, C> ControllerEnd<'_, 'lane, C> {
+impl<Lane, C> ControllerEnd<'_, Lane, C> {
     /// Give `command` to the radio.
-    pub fn send(&mut self, command: RadioCommand<RadioTicket<'lane>, C>) {
+    pub fn send(&mut self, command: RadioCommand<RadioTicket<Lane>, C>) {
         command.part(|ticket, word| self.commands.send(ticket, word));
     }
 
     /// The next end that the radio gave. A controller reads all that lies here before it looks into
     /// another lane, and acts on a run's end behind every other.
-    pub fn take(&mut self) -> Option<RadioEnded<RadioTicket<'lane>>> {
+    pub fn take(&mut self) -> Option<RadioEnded<RadioTicket<Lane>>> {
         self.ends.take().map(RadioEnded::join)
     }
 }
 
 /// What the radio's level holds of the radio as a whole, each in its place.
-pub struct Level<'a, 'place, 'lane, 'id, P: RadioPort<'id>> {
-    pub keeper: &'a mut Keeper<'id, P::Channel, RadioTicket<'lane>>,
+pub struct Level<'a, 'place, 'id, Lane, P: RadioPort<'id>> {
+    pub keeper: &'a mut Keeper<'id, P::Channel, RadioTicket<Lane>>,
     pub mover: &'a mut Mover<'id, P::Channel>,
     pub machine: &'a mut MachineOf<'id, P>,
-    pub lane: &'a mut RadioEnd<'place, 'lane, P::Channel>,
+    pub lane: &'a mut RadioEnd<'place, Lane, P::Channel>,
 }
 
 /// What came to the level: what the pass over the data takes, and the installation's own.
@@ -267,7 +267,7 @@ enum Next<'id, C> {
 pub fn pass<
     'r,
     'id: 'r,
-    'lane,
+    Lane,
     P,
     S,
     X,
@@ -281,7 +281,7 @@ pub fn pass<
     const FRAMES: usize,
     const STAGING: usize,
 >(
-    level: &mut Level<'_, '_, 'lane, 'id, P>,
+    level: &mut Level<'_, '_, 'id, Lane, P>,
     came: Came,
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     owed: Rest,
@@ -325,7 +325,7 @@ where
 fn serve<
     'r,
     'id: 'r,
-    'lane,
+    Lane,
     P,
     S,
     X,
@@ -339,7 +339,7 @@ fn serve<
     const FRAMES: usize,
     const STAGING: usize,
 >(
-    level: &mut Level<'_, '_, 'lane, 'id, P>,
+    level: &mut Level<'_, '_, 'id, Lane, P>,
     input: Input<'id, P::Channel>,
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     turn: &mut Turn<'_, P, X>,

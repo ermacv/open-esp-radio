@@ -26,21 +26,21 @@ pub type UnitLane<L, M, const PEERS: usize, const UNITS: usize> =
     Circulation<UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>;
 
 /// A frame, or the word of a stranger, with its ticket.
-pub type UnitOf<'lane, L, M, const PEERS: usize, const UNITS: usize> =
-    Given<L, M, UnitTicket<Ticket<'lane, UNITS>, UNITS>, PEERS>;
+pub type UnitOf<Lane, L, M, const PEERS: usize, const UNITS: usize> =
+    Given<L, M, UnitTicket<Ticket<Lane, UNITS>, UNITS>, PEERS>;
 
 /// The radio's end.
-pub struct RadioUnits<'place, 'lane, L, M, const PEERS: usize, const UNITS: usize> {
+pub struct RadioUnits<'place, Lane, L, M, const PEERS: usize, const UNITS: usize> {
     /// The tickets that are home, and whose the others are.
-    pub desk: UnitDesk<Ticket<'lane, UNITS>, UNITS>,
+    pub desk: UnitDesk<Ticket<Lane, UNITS>, UNITS>,
     /// The units.
-    pub units: CirculationSend<'place, 'lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
+    pub units: CirculationSend<'place, Lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
     /// The words that they were read.
-    pub read: CirculationTake<'place, 'lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
+    pub read: CirculationTake<'place, Lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
 }
 
-impl<'lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
-    RadioUnits<'_, 'lane, L, M, PEERS, UNITS>
+impl<Lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
+    RadioUnits<'_, Lane, L, M, PEERS, UNITS>
 {
     /// Take the ticket of each unit that was read. A pass does it before its turn over the data,
     /// so that a frame which comes then finds it.
@@ -53,30 +53,30 @@ impl<'lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
     }
 
     /// Give `unit` to the controller, which is to be woken for it.
-    pub fn give(&mut self, unit: UnitOf<'lane, L, M, PEERS, UNITS>) {
+    pub fn give(&mut self, unit: UnitOf<Lane, L, M, PEERS, UNITS>) {
         let (ticket, unit) = unit.part();
         self.units.send(ticket, unit);
     }
 }
 
 /// The controller's end.
-pub struct ControllerUnits<'place, 'lane, L, M, const PEERS: usize, const UNITS: usize> {
+pub struct ControllerUnits<'place, Lane, L, M, const PEERS: usize, const UNITS: usize> {
     /// The units.
-    pub units: CirculationReceive<'place, 'lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
+    pub units: CirculationReceive<'place, Lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
     /// The words that they were read.
-    pub read: CirculationRaise<'place, 'lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
+    pub read: CirculationRaise<'place, Lane, UnitWord<L, M, PEERS, UNITS>, Index<UNITS>, UNITS>,
 }
 
-impl<'lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
-    ControllerUnits<'_, 'lane, L, M, PEERS, UNITS>
+impl<Lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
+    ControllerUnits<'_, Lane, L, M, PEERS, UNITS>
 {
     /// The next unit, in the order in which the frames came.
-    pub fn next_unit(&mut self) -> Option<UnitOf<'lane, L, M, PEERS, UNITS>> {
+    pub fn next_unit(&mut self) -> Option<UnitOf<Lane, L, M, PEERS, UNITS>> {
         self.units.receive().map(Given::join)
     }
 
     /// `unit` was read: it goes home, and its ticket back. The radio is to be woken for it.
-    pub fn was_read(&mut self, unit: UnitOf<'lane, L, M, PEERS, UNITS>) {
+    pub fn was_read(&mut self, unit: UnitOf<Lane, L, M, PEERS, UNITS>) {
         let (ticket, place) = unit.read().part();
         self.read.raise(ticket, place);
     }

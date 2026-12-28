@@ -3,6 +3,7 @@
 
 use std::vec::Vec;
 
+use oer_portable_memory_hand_over::Scope;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
@@ -80,7 +81,7 @@ struct Scripted<'p, 'r, 's, 'u> {
     side: RadioSide<'p, 'r, 's, 'u, Block, Vec<u8>>,
     air: Air,
     on: Option<Channel>,
-    run: Option<radio::RadioTicket<'r>>,
+    run: Option<radio::RadioTicket<Scope<'r>>>,
     released: bool,
     /// The station has the block.
     lent: bool,

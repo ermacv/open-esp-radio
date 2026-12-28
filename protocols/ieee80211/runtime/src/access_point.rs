@@ -25,94 +25,116 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
-/// The tickets of the four lanes `'bss`, `'client`, `'query` and `'watch` of an access point of `CLIENTS`
-/// clients.
-pub struct LaneTickets<'bss, 'client, 'query, 'watch, const CLIENTS: usize>(
-    PhantomData<(
-        Ticket<'bss, 1>,
-        Ticket<'client, 1>,
-        Ticket<'query, 1>,
-        Ticket<'watch, 1>,
-    )>,
+/// The tickets of the four lanes of an access point of `CLIENTS` clients, whose brands are `OfBss`,
+/// `OfClients`, `OfQueries` and `OfWatches`.
+pub struct LaneTickets<OfBss, OfClients, OfQueries, OfWatches, const CLIENTS: usize>(
+    PhantomData<(OfBss, OfClients, OfQueries, OfWatches)>,
 );
 
-impl<'bss, 'client, 'query, 'watch, const CLIENTS: usize> AccessPointTickets
-    for LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>
+impl<OfBss, OfClients, OfQueries, OfWatches, const CLIENTS: usize> AccessPointTickets
+    for LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>
 {
-    type Bss = Ticket<'bss, BSS_COMMANDS>;
-    type Client = Ticket<'client, CLIENTS>;
-    type Query = Ticket<'query, CLIENTS>;
-    type Watch = Ticket<'watch, CLIENTS>;
+    type Bss = Ticket<OfBss, BSS_COMMANDS>;
+    type Client = Ticket<OfClients, CLIENTS>;
+    type Query = Ticket<OfQueries, CLIENTS>;
+    type Watch = Ticket<OfWatches, CLIENTS>;
 }
 
 /// What goes through a lane of clients: whom it is of, and the word.
 pub type OfClient<W, const CLIENTS: usize> = (Client<CLIENTS>, W);
 
 /// The radio's two ends of a lane of commands `W` and ends `E`.
-pub struct Receives<'place, 'lane, W, E, const CELLS: usize> {
+pub struct Receives<'place, Lane, W, E, const CELLS: usize> {
     /// The commands.
-    pub commands: CirculationReceive<'place, 'lane, W, E, CELLS>,
+    pub commands: CirculationReceive<'place, Lane, W, E, CELLS>,
     /// Their ends.
-    pub ends: CirculationRaise<'place, 'lane, W, E, CELLS>,
+    pub ends: CirculationRaise<'place, Lane, W, E, CELLS>,
 }
 
 /// The controller's two ends of the same.
-pub struct Sends<'place, 'lane, W, E, const CELLS: usize> {
+pub struct Sends<'place, Lane, W, E, const CELLS: usize> {
     /// The commands.
-    pub commands: CirculationSend<'place, 'lane, W, E, CELLS>,
+    pub commands: CirculationSend<'place, Lane, W, E, CELLS>,
     /// Their ends.
-    pub ends: CirculationTake<'place, 'lane, W, E, CELLS>,
+    pub ends: CirculationTake<'place, Lane, W, E, CELLS>,
 }
 
 /// The radio's ends of an access point's lanes, over blocks `B` and a port of capabilities `K`.
-pub struct RadioEnd<'place, 'bss, 'client, 'query, 'watch, B, K: 'static, const CLIENTS: usize> {
-    pub bss: Receives<'place, 'bss, BssWord<B, K, CLIENTS>, BssEndWord<B, K>, BSS_COMMANDS>,
+pub struct RadioEnd<
+    'place,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
+    B,
+    K: 'static,
+    const CLIENTS: usize,
+> {
+    pub bss: Receives<'place, OfBss, BssWord<B, K, CLIENTS>, BssEndWord<B, K>, BSS_COMMANDS>,
     pub clients: Receives<
         'place,
-        'client,
+        OfClients,
         OfClient<ClientWord, CLIENTS>,
         OfClient<ClientEndWord, CLIENTS>,
         CLIENTS,
     >,
     pub queries: Receives<
         'place,
-        'query,
+        OfQueries,
+        OfClient<QueryWord, CLIENTS>,
+        OfClient<FrameEnd, CLIENTS>,
+        CLIENTS,
+    >,
+    pub watches: Receives<
+        'place,
+        OfWatches,
+        OfClient<WatchWord, CLIENTS>,
+        OfClient<Watched, CLIENTS>,
+        CLIENTS,
+    >,
+}
+
+/// The controller's ends of the same.
+pub struct ControllerEnd<
+    'place,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
+    B,
+    K: 'static,
+    const CLIENTS: usize,
+> {
+    pub bss: Sends<'place, OfBss, BssWord<B, K, CLIENTS>, BssEndWord<B, K>, BSS_COMMANDS>,
+    pub clients: Sends<
+        'place,
+        OfClients,
+        OfClient<ClientWord, CLIENTS>,
+        OfClient<ClientEndWord, CLIENTS>,
+        CLIENTS,
+    >,
+    pub queries: Sends<
+        'place,
+        OfQueries,
         OfClient<QueryWord, CLIENTS>,
         OfClient<FrameEnd, CLIENTS>,
         CLIENTS,
     >,
     pub watches:
-        Receives<'place, 'watch, OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>,
+        Sends<'place, OfWatches, OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>,
 }
 
-/// The controller's ends of the same.
-pub struct ControllerEnd<'place, 'bss, 'client, 'query, 'watch, B, K: 'static, const CLIENTS: usize>
-{
-    pub bss: Sends<'place, 'bss, BssWord<B, K, CLIENTS>, BssEndWord<B, K>, BSS_COMMANDS>,
-    pub clients: Sends<
-        'place,
-        'client,
-        OfClient<ClientWord, CLIENTS>,
-        OfClient<ClientEndWord, CLIENTS>,
-        CLIENTS,
-    >,
-    pub queries:
-        Sends<'place, 'query, OfClient<QueryWord, CLIENTS>, OfClient<FrameEnd, CLIENTS>, CLIENTS>,
-    pub watches:
-        Sends<'place, 'watch, OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>,
-}
-
-impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
-    ControllerEnd<'_, 'bss, 'client, 'query, 'watch, B, K, CLIENTS>
+impl<OfBss, OfClients, OfQueries, OfWatches, B, K, const CLIENTS: usize>
+    ControllerEnd<'_, OfBss, OfClients, OfQueries, OfWatches, B, K, CLIENTS>
 {
     /// Give `command` of the BSS to the radio.
-    pub fn send_bss(&mut self, command: BssCommand<Ticket<'bss, BSS_COMMANDS>, B, K, CLIENTS>) {
+    pub fn send_bss(&mut self, command: BssCommand<Ticket<OfBss, BSS_COMMANDS>, B, K, CLIENTS>) {
         let (ticket, word) = command.part();
         self.bss.commands.send(ticket, word);
     }
 
     /// Give `command` of a client.
-    pub fn send_client(&mut self, command: ClientCommand<Ticket<'client, CLIENTS>, CLIENTS>) {
+    pub fn send_client(&mut self, command: ClientCommand<Ticket<OfClients, CLIENTS>, CLIENTS>) {
         let ClientCommand {
             client,
             ticket,
@@ -122,7 +144,7 @@ impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
     }
 
     /// Give the question `command`.
-    pub fn send_query(&mut self, command: QueryCommand<Ticket<'query, CLIENTS>, CLIENTS>) {
+    pub fn send_query(&mut self, command: QueryCommand<Ticket<OfQueries, CLIENTS>, CLIENTS>) {
         let QueryCommand {
             client,
             ticket,
@@ -132,7 +154,7 @@ impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
     }
 
     /// Give the watch `command`.
-    pub fn send_watch(&mut self, command: WatchCommand<Ticket<'watch, CLIENTS>, CLIENTS>) {
+    pub fn send_watch(&mut self, command: WatchCommand<Ticket<OfWatches, CLIENTS>, CLIENTS>) {
         let WatchCommand {
             client,
             ticket,
@@ -142,12 +164,12 @@ impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
     }
 
     /// The next end of the BSS's that the radio gave.
-    pub fn take_bss(&mut self) -> Option<BssEnd<Ticket<'bss, BSS_COMMANDS>, B, K>> {
+    pub fn take_bss(&mut self) -> Option<BssEnd<Ticket<OfBss, BSS_COMMANDS>, B, K>> {
         self.bss.ends.take().map(BssEnd::join)
     }
 
     /// The next of a client's.
-    pub fn take_client(&mut self) -> Option<ClientEnd<Ticket<'client, CLIENTS>, CLIENTS>> {
+    pub fn take_client(&mut self) -> Option<ClientEnd<Ticket<OfClients, CLIENTS>, CLIENTS>> {
         let (ticket, (client, word)) = self.clients.ends.take()?;
         Some(ClientEnd {
             client,
@@ -157,7 +179,7 @@ impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
     }
 
     /// The next of a question's.
-    pub fn take_query(&mut self) -> Option<QueryEnd<Ticket<'query, CLIENTS>, CLIENTS>> {
+    pub fn take_query(&mut self) -> Option<QueryEnd<Ticket<OfQueries, CLIENTS>, CLIENTS>> {
         let (ticket, (client, end)) = self.queries.ends.take()?;
         Some(QueryEnd {
             client,
@@ -167,7 +189,7 @@ impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
     }
 
     /// The next of a watch's.
-    pub fn take_watch(&mut self) -> Option<WatchEnd<Ticket<'watch, CLIENTS>, CLIENTS>> {
+    pub fn take_watch(&mut self) -> Option<WatchEnd<Ticket<OfWatches, CLIENTS>, CLIENTS>> {
         let (ticket, (client, what)) = self.watches.ends.take()?;
         Some(WatchEnd {
             client,
@@ -184,10 +206,10 @@ impl<'bss, 'client, 'query, 'watch, B, K, const CLIENTS: usize>
 pub fn take_commands<
     'r,
     'id: 'r,
-    'bss,
-    'client,
-    'query,
-    'watch,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
     P,
     S,
     X,
@@ -202,10 +224,10 @@ pub fn take_commands<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lanes: &mut RadioEnd<
         '_,
-        'bss,
-        'client,
-        'query,
-        'watch,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
         <P as TxTypes>::Block,
         <P as PortBase<'id>>::Caps,
         CLIENTS,
@@ -222,7 +244,7 @@ where
     Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>: AccessPointCommanded<
             'id,
             P,
-            LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>,
+            LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>,
             PEERS,
             CLIENTS,
             MSDU,
@@ -278,10 +300,10 @@ pub struct Given {
 pub fn give_ends<
     'r,
     'id: 'r,
-    'bss,
-    'client,
-    'query,
-    'watch,
+    OfBss,
+    OfClients,
+    OfQueries,
+    OfWatches,
     P,
     S,
     X,
@@ -296,10 +318,10 @@ pub fn give_ends<
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     lanes: &mut RadioEnd<
         '_,
-        'bss,
-        'client,
-        'query,
-        'watch,
+        OfBss,
+        OfClients,
+        OfQueries,
+        OfWatches,
         <P as TxTypes>::Block,
         <P as PortBase<'id>>::Caps,
         CLIENTS,
@@ -316,7 +338,7 @@ where
     Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>: AccessPointCommanded<
             'id,
             P,
-            LaneTickets<'bss, 'client, 'query, 'watch, CLIENTS>,
+            LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>,
             PEERS,
             CLIENTS,
             MSDU,

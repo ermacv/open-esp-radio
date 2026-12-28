@@ -22,35 +22,34 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
 /// The ticket of a station's command.
-pub type StationTicket<'lane> = Ticket<'lane, STATION_COMMANDS>;
+pub type StationTicket<Lane> = Ticket<Lane, STATION_COMMANDS>;
 
 /// The radio's two ends of a station's lane, over blocks `B` and a port of capabilities `K`.
-pub struct RadioEnd<'place, 'lane, B, K: 'static> {
+pub struct RadioEnd<'place, Lane, B, K: 'static> {
     /// The commands.
     pub commands:
-        CirculationReceive<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
+        CirculationReceive<'place, Lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
     /// Their ends.
-    pub ends: CirculationRaise<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
+    pub ends: CirculationRaise<'place, Lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
 }
 
 /// The station's two ends of its lane, over blocks `B` and a port of capabilities `K`.
-pub struct ControllerEnd<'place, 'lane, B, K: 'static> {
+pub struct ControllerEnd<'place, Lane, B, K: 'static> {
     /// The commands.
-    pub commands:
-        CirculationSend<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
+    pub commands: CirculationSend<'place, Lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
     /// Their ends.
-    pub ends: CirculationTake<'place, 'lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
+    pub ends: CirculationTake<'place, Lane, StationWord<B, K>, EndWord<B, K>, STATION_COMMANDS>,
 }
 
-impl<'lane, B, K> ControllerEnd<'_, 'lane, B, K> {
+impl<Lane, B, K> ControllerEnd<'_, Lane, B, K> {
     /// Give `command` to the radio.
-    pub fn send(&mut self, command: StationCommand<StationTicket<'lane>, B, K>) {
+    pub fn send(&mut self, command: StationCommand<StationTicket<Lane>, B, K>) {
         let (ticket, word) = command.part();
         self.commands.send(ticket, word);
     }
 
     /// The next end that the radio gave.
-    pub fn take(&mut self) -> Option<StationEnd<StationTicket<'lane>, B, K>> {
+    pub fn take(&mut self) -> Option<StationEnd<StationTicket<Lane>, B, K>> {
         self.ends.take().map(StationEnd::join)
     }
 }
@@ -62,7 +61,7 @@ impl<'lane, B, K> ControllerEnd<'_, 'lane, B, K> {
 pub fn take_commands<
     'r,
     'id: 'r,
-    'lane,
+    Lane,
     P,
     S,
     X,
@@ -74,7 +73,7 @@ pub fn take_commands<
     const STAGING: usize,
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
+    lane: &mut RadioEnd<'_, Lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, X>,
 ) -> Rest
@@ -85,7 +84,7 @@ where
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
-        StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
+        StationCommanded<'id, P, StationTicket<Lane>, PEERS, MSDU, BYTES, FRAMES>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let mut rest = owed;
@@ -113,7 +112,7 @@ pub struct Given {
 pub fn give_ends<
     'r,
     'id: 'r,
-    'lane,
+    Lane,
     P,
     S,
     X,
@@ -125,7 +124,7 @@ pub fn give_ends<
     const STAGING: usize,
 >(
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    lane: &mut RadioEnd<'_, 'lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
+    lane: &mut RadioEnd<'_, Lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
     owed: Rest,
     turn: &mut Turn<'_, P, X>,
 ) -> Given
@@ -136,7 +135,7 @@ where
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
     Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
-        StationCommanded<'id, P, StationTicket<'lane>, PEERS, MSDU, BYTES, FRAMES>,
+        StationCommanded<'id, P, StationTicket<Lane>, PEERS, MSDU, BYTES, FRAMES>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let data = owed.and(engine.follows(turn));

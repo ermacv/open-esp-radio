@@ -10,7 +10,7 @@ use core::pin::pin;
 use core::task::{Context, Waker};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
-use oer_portable_memory_hand_over::{Circulation, Ends, generation};
+use oer_portable_memory_hand_over::{Circulation, Ends, Scope, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -190,7 +190,7 @@ impl<'r, 'id, 'b, 'c, 'q, 'w, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T, I
 passes! {
     impl ['e, 'p, 'b, 'c, 'q, 'w, 'id] over
         Occupied<'e, Engine<'e, 'id, 'b, 'c, 'q, 'w>>,
-        access_point::RadioEnd<'p, 'b, 'c, 'q, 'w, ModelBlock, ModelCaps, CLIENTS>;
+        access_point::RadioEnd<'p, Scope<'b>, Scope<'c>, Scope<'q>, Scope<'w>, ModelBlock, ModelCaps, CLIENTS>;
     takes |engine, lanes, owed, turn| access_point::take_commands(engine, lanes, owed, turn);
     gives |owed| {
         let own = access_point::give_ends(engine, lanes, owed, turn);
