@@ -66,6 +66,31 @@ pub const BEFORE_A_REGISTRATION: super::Before = super::Before {
     place: "before the registration",
 };
 
+/// The pair of `phy_set_tsens_power(1)` by itself, which the vendor's wake calls: ours is the
+/// power-on behind a switch-off.
+pub const POWER: Pair<Cold> = Pair {
+    name: "tsens-power",
+    vendor: "phy_set_tsens_power",
+    ours: "oer_ip_espressif_tsens_driver::SwitchedOff::power_on",
+    arguments: |_| vec![(Reg::A0, 1)],
+    run_ours: run_our_power_on,
+    differences: &[
+        "phy_set_tsens_power is ESP-IDF's override, from its source",
+        "the override's range write is the reading's",
+        "in a whole run, that of a wake stands before the wake",
+    ],
+    expected: super::Expected::Call(expected_power_on),
+    ..PAIR
+};
+
+/// **Ours powers the sensor before the wake and not in it**, as before a registration
+/// ([`BEFORE_A_REGISTRATION`]): its owner switched it off behind the close of RF, and switches it on
+/// again before it wakes RF.
+pub const BEFORE_A_WAKE: super::Before = super::Before {
+    run: "phy_wakeup_init",
+    place: "before the wake",
+};
+
 /// The vendor's function takes no argument.
 fn arguments(_case: Cold) -> Vec<(Reg, u32)> {
     Vec::new()
@@ -106,6 +131,23 @@ fn run_ours<'c>(
         let _powered = sensor.power_on_for_registration(settle, log);
         super::Made::accesses_from(log, begins)
     })
+    .map_err(|error| format!("{error:?}"))
+}
+
+/// Ours: the power-on behind a switch-off, as [`run_ours`] makes that of a registration.
+fn run_our_power_on<'c>(
+    _case: Cold,
+    counter: &crate::ours::Counting<'c, Devices>,
+    log: &'c JournalLog<Devices, Mark>,
+    memories: RadioMemories,
+) -> Result<super::Made, String> {
+    crate::registration::with_sensor_on_again(
+        log,
+        memories,
+        || crate::registration::settle_the_sensor(counter),
+        // The switch-off, at the end of the powered guard's scope, follows it.
+        |power_on, _hardware| super::Made::accesses_from(log, power_on),
+    )
     .map_err(|error| format!("{error:?}"))
 }
 
@@ -216,4 +258,24 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
     let mut expected = before.to_vec();
     expected.extend(idf_tsens_power_on(before));
     expected
+}
+
+/// How ours differs from the vendor's `phy_set_tsens_power(1)`: [`idf_tsens_power_on`] in the place
+/// of the weak leaf's read and write, by 1 and 2 of [`expected`]. The sensor is off as the override
+/// begins, which the leaf, whose vendor's run never switched it off, does not show: the bit is taken
+/// out of the word that it read.
+///
+/// Where ours powers the sensor is [`BEFORE_A_WAKE`]'s.
+fn expected_power_on(vendor: &[Step]) -> Vec<Step> {
+    let found: Vec<Step> = vendor
+        .iter()
+        .map(|step| match step {
+            Step::Access(access) => Step::Access(Access {
+                value: access.value & !words::SENSOR_POWER,
+                ..*access
+            }),
+            other => *other,
+        })
+        .collect();
+    idf_tsens_power_on(&found)
 }
