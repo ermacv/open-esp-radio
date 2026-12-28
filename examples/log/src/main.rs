@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 //! A program that logs: once a second its task says how long it runs. The line's text stays in
-//! the ELF, and `cargo fw monitor log --board <id>` shows it.
+//! the ELF, and `cargo fw monitor log` shows it.
 
 #[cfg(target_arch = "riscv32")]
 mod start;

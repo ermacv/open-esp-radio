@@ -13,6 +13,45 @@ the system and its boundaries.
 
 Not affiliated with or endorsed by Espressif Systems.
 
+## A first program on a board
+
+You need a board with an ESP32-S31, plugged in by its USB Serial/JTAG connector, and a Linux
+computer with `git`, a C compiler (`cc`) and [rustup](https://rustup.rs). Nothing else is
+installed and nothing is configured: rustup fetches the pinned toolchain by itself.
+
+```console
+git clone https://github.com/ermacv/open-esp-radio
+cd open-esp-radio
+cargo fw boards
+cargo fw build log
+cargo fw flash log
+cargo fw monitor log
+```
+
+`boards` lists what is plugged in. The first command builds the tool and the first `build` all that
+lies below the program, some minutes each. `flash` writes the program over what the board held
+and starts it. `monitor` shows what the program says, until Ctrl-C:
+
+```
+    5.048006 work     info  running for 5 s
+    6.048014 work     info  running for 6 s
+```
+
+The program is [`examples/log`](examples/log/src/start.rs). It runs on without the computer;
+`cargo fw reset` starts it again.
+
+| If | Then |
+| --- | --- |
+| several boards are plugged in | name one: `--board` with its MAC or its port, from `cargo fw boards` |
+| no board is listed | use the connector of the chip's own USB, and a cable that carries data |
+| the port may not be opened | the message names the group that owns it and the command that adds you to it |
+| the port is open in another program | the message names that program where you may see it |
+
+A check with a verdict: `cargo hil run aes` writes a test of the AES accelerator and ends with
+`4 pass, 0 fail, 0 incomplete`.
+[`cargo fw`](tools/fw/README.md) has the rest of the commands, [`examples`](examples/README.md) the other programs, and
+[`oer`](oer/README.md) is what a program of your own may name.
+
 ## Layout
 
 A folder is what its code knows: a package lies with the most specific thing it
