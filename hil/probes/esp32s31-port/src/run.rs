@@ -332,7 +332,9 @@ async fn live<'id, 'w>(
                         radio.renew(renew, timer.now()),
                         Answer::Renewed(Renewed::Renewed),
                     ),
-                    Ask::Agree(at) => Reply::Host(Answer::Agreed(radio.agree(at, timer).await)),
+                    Ask::Agree(at, window) => {
+                        Reply::Host(Answer::Agreed(radio.agree((at, window), timer).await))
+                    }
                     Ask::StartBss(asked) => host(
                         radio.start_bss(asked, timer.now()),
                         Answer::BssStarted(BssStarted::Started),
@@ -359,6 +361,7 @@ async fn live<'id, 'w>(
                         Reply::Host(Answer::RateSet(RateSet::Set))
                     }
                     Ask::Gather(asked) => Reply::Host(Answer::Gathered(radio.gathers(asked))),
+                    Ask::Sizes(asked) => Reply::Host(Answer::Watched(radio.sizes(asked, timer))),
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
@@ -765,14 +768,18 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Ask peer `at` for an agreement, and begin it as the peer grants it.
-    async fn agree(&mut self, at: u8, timer: &RadioTimer<'_>) -> Agreed {
+    async fn agree(&mut self, at: (u8, u8), timer: &RadioTimer<'_>) -> Agreed {
         match self.agrees(at, timer).await {
             Ok(agreed) => agreed,
             Err(refusal) => Agreed::Refused(refusal),
         }
     }
 
-    async fn agrees(&mut self, at: u8, timer: &RadioTimer<'_>) -> Result<Agreed, Refusal> {
+    async fn agrees(
+        &mut self,
+        (at, asked): (u8, u8),
+        timer: &RadioTimer<'_>,
+    ) -> Result<Agreed, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let own = role::own(&self.identity, at).get().octets();
         let peer = self
@@ -792,7 +799,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             }
         };
         self.ends.told.granted = Granted::Waits;
-        let owed = role::asks(self.on(timer.now()), at, (own, peer), first)?;
+        let owed = role::asks(self.on(timer.now()), at, (own, peer), (asked, first))?;
         self.owed = self.owed.and(owed);
         let mut went = false;
         let granted = loop {
@@ -865,6 +872,69 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 .map(|of| of.swap(0, Relaxed)),
             full: self.port.ring_full().unwrap_or(u16::MAX),
         })
+    }
+
+    /// The other measure: the level spins, for nothing else is to say when a unit lay in the ring.
+    fn sizes(&mut self, asked: service::Sizes, timer: &RadioTimer<'_>) -> service::Watched {
+        use core::sync::atomic::Ordering::Relaxed;
+        use oer_portable_machine_riscv::{cycle32, steps};
+        let full = self.port.ring_full().unwrap_or(0);
+        self.port.receive_sizes(asked.sizes);
+        let mut then = (asked.behind > 0).then_some(asked.then);
+        let until = timer
+            .now()
+            .saturating_add(Duration::from_micros(asked.micros.into()));
+        let mut looks = 0_u32;
+        steps::WATCHED_AT.store(0, Relaxed);
+        let mut last = cycle32().count();
+        loop {
+            let now = timer.now();
+            if now >= until {
+                break;
+            }
+            looks = looks.wrapping_add(1);
+            let down = self.port.watch(now);
+            if let Some(sizes) = then.take_if(|_| down >= usize::from(asked.behind)) {
+                let began = cycle32().count();
+                self.port.receive_sizes(sizes);
+                steps::event(32, cycle32().count().wrapping_sub(began));
+            }
+        }
+        let events = steps::WATCHED_AT.swap(u32::MAX, Relaxed);
+        self.port.receive_sizes([1, 1]);
+        let mut at = [[0_u16; 16]; 8];
+        let mut what = [[0_u8; 16]; 8];
+        let mut of = [[0_u16; 16]; 8];
+        let mut began = None;
+        let short = |value: u32| u16::try_from(value).unwrap_or(u16::MAX);
+        let kept = usize::try_from(events).unwrap_or(0).min(128);
+        let places = at
+            .iter_mut()
+            .flatten()
+            .zip(what.iter_mut().flatten())
+            .zip(of.iter_mut().flatten());
+        for (((at, what), of), [cycle, is, value]) in places.zip(&steps::WATCHED).take(kept) {
+            let (cycle, is, value) = (cycle.load(Relaxed), is.load(Relaxed), value.load(Relaxed));
+            *at = short(cycle.wrapping_sub(last) / 320);
+            last = cycle;
+            *what = u8::try_from(is).unwrap_or(u8::MAX);
+            *of = match is {
+                16 | 17 => {
+                    let since = began.map_or(0, |began: u32| value.wrapping_sub(began));
+                    began = Some(value);
+                    short(since)
+                }
+                _ => short(value),
+            };
+        }
+        service::Watched::Watched {
+            events: short(events),
+            at,
+            what,
+            of,
+            full: self.port.ring_full().unwrap_or(0).wrapping_sub(full),
+            looks,
+        }
     }
 
     /// How busy the channel is, window behind window of `micros`: the radio goes on meanwhile.

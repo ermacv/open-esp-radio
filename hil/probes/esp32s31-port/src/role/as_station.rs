@@ -207,7 +207,7 @@ pub(crate) fn asks(
     on: On<'_, '_, '_, '_, '_>,
     _at: u8,
     (own, peer): ([u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    first: (u8, SequenceNumber),
 ) -> Result<Rest, Refusal> {
     let frame = super::addba(on.port, (own, peer, peer), first, on.now)?;
     let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;

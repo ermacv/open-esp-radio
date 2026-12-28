@@ -216,7 +216,7 @@ pub(crate) fn asks(
     on: On<'_, '_, '_, '_, '_>,
     at: u8,
     (own, peer): ([u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    first: (u8, SequenceNumber),
 ) -> Result<Rest, Refusal> {
     let to = FrameTo::Client(named(at)?);
     let frame = super::addba(on.port, (own, peer, own), first, on.now)?;

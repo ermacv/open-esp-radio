@@ -319,4 +319,49 @@ pub mod steps {
     pub static LANDED: AtomicU32 = AtomicU32::new(0);
     #[cfg(not(target_arch = "riscv32"))]
     pub static LANDED: AtomicU32 = AtomicU32::new(0);
+
+    /// The events of a watch: the cycle, what it was, and its value.
+    #[cfg(target_arch = "riscv32")]
+    #[expect(
+        unsafe_code,
+        reason = "a measure: beside the code that runs without the cache"
+    )]
+    #[unsafe(link_section = ".critical.bss.watched")]
+    pub static WATCHED: [[AtomicU32; 3]; 128] = [const { [const { AtomicU32::new(0) }; 3] }; 128];
+    /// How many there are; at 128 and above none is kept.
+    #[cfg(target_arch = "riscv32")]
+    #[expect(
+        unsafe_code,
+        reason = "a measure: beside the code that runs without the cache"
+    )]
+    #[unsafe(link_section = ".critical.data.watched_at")]
+    pub static WATCHED_AT: AtomicU32 = AtomicU32::new(u32::MAX);
+    #[cfg(not(target_arch = "riscv32"))]
+    pub static WATCHED: [[AtomicU32; 3]; 128] = [const { [const { AtomicU32::new(0) }; 3] }; 128];
+    #[cfg(not(target_arch = "riscv32"))]
+    pub static WATCHED_AT: AtomicU32 = AtomicU32::new(u32::MAX);
+
+    /// Whether a watch goes on.
+    #[inline(always)]
+    pub fn watches() -> bool {
+        WATCHED_AT.load(core::sync::atomic::Ordering::Relaxed) != u32::MAX
+    }
+
+    /// Keep `what` with `value`, if a watch goes on.
+    #[inline(always)]
+    pub fn event(what: u32, value: u32) {
+        use core::sync::atomic::Ordering::Relaxed;
+        if !watches() {
+            return;
+        }
+        let at = WATCHED_AT.fetch_add(1, Relaxed);
+        if let Some([cycle, of, with]) = WATCHED.get(at as usize) {
+            #[cfg(target_arch = "riscv32")]
+            cycle.store(crate::cycle32().count(), Relaxed);
+            #[cfg(not(target_arch = "riscv32"))]
+            cycle.store(0, Relaxed);
+            of.store(what, Relaxed);
+            with.store(value, Relaxed);
+        }
+    }
 }

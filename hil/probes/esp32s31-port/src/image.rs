@@ -121,6 +121,11 @@ impl MacEvents for Counted<'_> {
             return status;
         }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
+        {
+            let bits = status.bits();
+            let cause = bits >> 5 & 1 | (bits >> 14 & 1) << 1 | (bits >> 24 & 1) << 2;
+            oer_portable_machine_riscv::steps::event(if cause == 0 { 8 } else { cause }, 0);
+        }
         if seen.contains(MacInterruptSeen::RxSuccess) {
             let landed = &oer_portable_machine_riscv::steps::LANDED;
             if landed.load(Ordering::Relaxed) == 0 {
@@ -235,6 +240,7 @@ pub(crate) enum Answer {
     RateSet(service::RateSet),
     ChannelWatched(service::ChannelWatched),
     Gathered(service::Gathered),
+    Watched(service::Watched),
     Streamed(service::Streamed),
     Pinged(service::Pinged),
     Relays(service::Relays),
@@ -269,6 +275,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::RateSet(answer) => frame.write(answer),
             Self::ChannelWatched(answer) => frame.write(answer),
             Self::Gathered(answer) => frame.write(answer),
+            Self::Watched(answer) => frame.write(answer),
             Self::Streamed(answer) => frame.write(answer),
             Self::Pinged(answer) => frame.write(answer),
             Self::Relays(answer) => frame.write(answer),

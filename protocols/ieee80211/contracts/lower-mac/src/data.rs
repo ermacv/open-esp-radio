@@ -563,7 +563,7 @@ pub trait PortWake<'id>: PortBase<'id> {
 
     /// A measure: whether what woke was a landing alone, which is taken and ends no wait.
     fn rests(&mut self, now: Instant) -> bool {
-        let _ = now;
+        let _: Instant = now;
         false
     }
 }

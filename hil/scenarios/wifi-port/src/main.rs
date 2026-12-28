@@ -13,8 +13,8 @@ use oer_hil_services_wifi_port::{
     Left, Lines, LinesTaken, Listen, Listening, Move, MoveUnder, Moved, MovedUnder, Pace, Ping,
     Pinged, Probe, Probed, Protection, Queues, Rate, RateSet, Received, Refusal, Reinstall,
     Reinstalled, Relay, Relayed, Relays, Renew, Renewed, Request, Send, SendGroup, Sent, SetRate,
-    Settled, StartBss, Started, Stay, Stop, Stopped, Stream, Streamed, Take, Taken, TakenBack,
-    Traffic, WatchChannel, Way as Ends, Window,
+    Settled, Sizes, StartBss, Started, Stay, Stop, Stopped, Stream, Streamed, Take, Taken,
+    TakenBack, Traffic, WatchChannel, Watched, Way as Ends, Window,
 };
 use oer_protocols_hil_protocol::{self as evidence, BootEvidence, GetBootStatus};
 use oer_protocols_host_link_wire::{Level, Service as _, base::SetLevels};
@@ -30,7 +30,11 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 19] = [
+const CASES: [Case; 20] = [
+    Case {
+        name: "sizes",
+        run: sizes,
+    },
     Case {
         name: "gathers",
         run: gathers,
@@ -1022,6 +1026,140 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
     one_way(cx, ((station, 0), (AP, 0)), first, "after-the-renewals")
 }
 
+/// A measure: what the two low octets of the MAC's receive control do to its causes.
+fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let each = [
+        [1, 1],
+        [2, 1],
+        [4, 1],
+        [8, 1],
+        [1, 2],
+        [1, 4],
+        [1, 8],
+        [1, 1],
+    ];
+    let still = |sizes| (sizes, 0, [1, 1]);
+    // An agreement of no frame is none.
+    for window in [0_u8, 2, 3, 4, 8, 10, 16] {
+        boot(cx)?;
+        let ap = start(cx, AP)?.access_point;
+        let peer = start(cx, station)?.station;
+        start_bss(cx, AP, Protection::Sealed(Key::Third))?;
+        for (role, peer) in [(AP, peer), (station, ap)] {
+            let protection = Protection::Sealed(Key::First);
+            let traffic = Traffic::Qos;
+            join(
+                cx,
+                role,
+                Join {
+                    at: 0,
+                    peer,
+                    protection,
+                    traffic,
+                },
+            )?;
+        }
+        let set = cx
+            .device(station)?
+            .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
+        check(set == RateSet::Set, format!("sizes: {station}: {set:?}"))?;
+        channel_is_clear(cx, &format!("sizes-{window}"))?;
+        if window == 0 {
+            for sizes in each {
+                let pace = Pace::Every { micros: 10_000 };
+                watched(cx, "lone", still(sizes), Loads::Paced(3, pace))?;
+                watched(cx, "one-behind-another", still(sizes), Loads::Stream(10))?;
+            }
+            continue;
+        }
+        let agreed = cx.device(station)?.call(Agree { at: 0, window }, STEP)?;
+        check(
+            matches!(agreed, Agreed::Agreed { .. }),
+            format!("sizes: {agreed:?}"),
+        )?;
+        let load = Loads::Stream(
+            u16::from(window)
+                .saturating_mul(2)
+                .saturating_add(1)
+                .min(24),
+        );
+        for sizes in each {
+            watched(cx, &format!("window-{window}"), still(sizes), load)?;
+        }
+        if window == 10 {
+            for (from, then) in [
+                ([1, 1], [4, 1]),
+                ([4, 1], [1, 1]),
+                ([1, 1], [1, 4]),
+                ([1, 4], [1, 1]),
+            ] {
+                for behind in [2, 3, 6] {
+                    watched(cx, "changed", (from, behind, then), load)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What the station sends under a watch.
+#[derive(Clone, Copy)]
+enum Loads {
+    Paced(u16, Pace),
+    Stream(u16),
+}
+
+fn watched(
+    cx: &mut Cx<'_>,
+    name: &str,
+    (sizes, behind, then): ([u8; 2], u8, [u8; 2]),
+    load: Loads,
+) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let micros = 80_000;
+    let asked = Sizes {
+        sizes,
+        micros,
+        behind,
+        then,
+    };
+    let row = format!("sizes/{name}/{sizes:?}-{behind}-{then:?}").replace(' ', "");
+    take(cx, AP)?;
+    let watch = cx.device(AP)?.post(asked)?;
+    std::thread::sleep(Duration::from_millis(5));
+    let settled = match load {
+        Loads::Paced(frames, pace) => {
+            let category = Category::BestEffort;
+            let send = Send {
+                to: 0,
+                first: 0,
+                frames,
+                pace,
+                category,
+            };
+            settled(station, cx.device(station)?.call(send, STEP)?)?
+        }
+        Loads::Stream(frames) => {
+            let stream = Stream {
+                to: 0,
+                frames,
+                full: true,
+            };
+            match cx.device(station)?.call(stream, STEP)? {
+                Streamed::Sent(settled) => settled,
+                other => return Err(Failure::Fail(format!("{row}: {other:?}"))),
+            }
+        }
+    };
+    let watched: Watched = cx.device(AP)?.wait(watch, STEP)?;
+    keep(cx, AP, &format!("{row}/watched"), &watched);
+    keep(cx, station, &format!("{row}/sent"), &settled);
+    let received = take(cx, AP)?;
+    keep(cx, AP, &format!("{row}/received"), &received);
+    check(!received.needs_stop, format!("{row}: {received:?}"))
+}
+
 /// A measure: units that wait for others, by number and age, under a stream of the first station and
 /// beside the second's lone frames.
 fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
@@ -1057,7 +1195,9 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         )?;
     }
-    let agreed = cx.device(station)?.call(Agree { at: 0 }, STEP)?;
+    let agreed = cx
+        .device(station)?
+        .call(Agree { at: 0, window: 16 }, STEP)?;
     check(
         matches!(agreed, Agreed::Agreed { .. }),
         format!("gathers: {agreed:?}"),
@@ -1155,7 +1295,7 @@ fn aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
         join(cx, role, link)?;
     }
     for role in [station, AP] {
-        let agreed = cx.device(role)?.call(Agree { at: 0 }, STEP)?;
+        let agreed = cx.device(role)?.call(Agree { at: 0, window: 16 }, STEP)?;
         check(
             matches!(agreed, Agreed::Agreed { window } if window > 1),
             format!("aggregates: {role} asked: {agreed:?}"),
@@ -1611,7 +1751,7 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         join(cx, role, link)?;
     }
-    let agreed = cx.device(AP)?.call(Agree { at: 0 }, STEP)?;
+    let agreed = cx.device(AP)?.call(Agree { at: 0, window: 16 }, STEP)?;
     check(
         matches!(agreed, Agreed::Agreed { window } if window > 1),
         format!("beacons-under-load: {AP} asked: {agreed:?}"),

@@ -270,7 +270,7 @@ const ASKS: Duration = Duration::from_millis(100);
 fn addba(
     port: &mut ProbePort<'_, '_, '_>,
     (own, peer, bssid): ([u8; 6], [u8; 6], [u8; 6]),
-    first: SequenceNumber,
+    (asked, first): (u8, SequenceNumber),
     now: Instant,
 ) -> Result<GivenFrame<Block>, Refusal> {
     const ACTION: FrameControlFields =
@@ -278,13 +278,7 @@ fn addba(
             Some(control) => control,
             None => panic!("an Action is a management frame"),
         };
-    const ASKED: BlockAckWindow = {
-        let window = BlockAckWindow::constant::<16>();
-        if window.get() as usize != WINDOW {
-            panic!("the window asked for is the one that a board of ours grants");
-        }
-        window
-    };
+    let asked = BlockAckWindow::new(u16::from(asked)).ok_or(Refusal::StepFailed)?;
     let order = FrameOrder {
         class: FrameClass::Management,
         sealed: FrameProtection::Unprotected,
@@ -295,7 +289,7 @@ fn addba(
     let body = encode_addba_request(
         DialogToken::new(1),
         PRIORITY.tid(),
-        ASKED,
+        asked,
         BlockAckTimeout::from_bytes([0; 2]),
         AmsduSupport::NotSupported,
         first,

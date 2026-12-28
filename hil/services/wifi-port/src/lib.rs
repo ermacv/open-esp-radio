@@ -84,6 +84,8 @@ oer_protocols_host_link_wire::messages! {
     topic ChannelWatched = "port/channel-watched";
     endpoint Gather = "port/gather" => Gathered;
     topic Gathered = "port/gathered";
+    endpoint Sizes = "port/sizes" => Watched;
+    topic Watched = "port/watched";
     endpoint Stream = "port/stream" => Streamed;
     topic Streamed = "port/streamed";
     endpoint Ping = "port/ping" => Pinged;
@@ -286,6 +288,8 @@ pub enum Probed {
 pub struct Agree {
     /// The peer's number.
     pub at: u8,
+    /// The window asked for.
+    pub window: u8,
 }
 
 /// What became of an [`Agree`].
@@ -618,6 +622,36 @@ pub struct Gathers {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Gathered {
     Gathered(Gathers),
+    Refused(Refusal),
+}
+
+/// A measure: the two octets of the MAC's receive control hold `sizes` for `micros`, in which the ring is
+/// gone over without a pause and nothing is told to the engine; behind `behind` units they hold `then`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Sizes {
+    pub sizes: [u8; 2],
+    pub micros: u32,
+    /// No change at zero.
+    pub behind: u8,
+    pub then: [u8; 2],
+}
+
+/// What a [`Sizes`] saw: of each event the microseconds since the last, what it was, and a value.
+///
+/// 1 to 7: an entry of the handler, bit 0 for the cause 5, bit 1 for 14 and bit 2 for 24. 8: an entry
+/// of another cause. 16, 17: a unit was found in the ring, 17 of an aggregate; the value is the time
+/// from the last one's PPDU to its own, as the receive header has it. 32: the octets were stored; the
+/// value is the cycles that it took.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Watched {
+    Watched {
+        events: u16,
+        at: [[u16; 16]; 8],
+        what: [[u8; 16]; 8],
+        of: [[u16; 16]; 8],
+        full: u16,
+        looks: u32,
+    },
     Refused(Refusal),
 }
 
@@ -1121,6 +1155,7 @@ oer_protocols_host_link_device::service! {
         SetRate(SetRate) => command set_rate,
         WatchChannel(WatchChannel) => command watch_channel,
         Gather(Gather) => command gather,
+        Sizes(Sizes) => command sizes,
         Stream(Stream) => command stream,
         Ping(Ping) => command ping,
         Relay(Relay) => command relay,

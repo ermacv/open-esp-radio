@@ -371,7 +371,10 @@ impl Owner {
             Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
             Command::Join(join) => self.whole(command, Ask::Join(*join)).await?,
             Command::Renew(renew) => self.whole(command, Ask::Renew(*renew)).await?,
-            Command::Agree(asked) => self.whole(command, Ask::Agree(asked.at)).await?,
+            Command::Agree(asked) => {
+                self.whole(command, Ask::Agree(asked.at, asked.window))
+                    .await?
+            }
             Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
             Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
             Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
@@ -386,6 +389,7 @@ impl Owner {
                 }
                 self.whole(command, Ask::Gather(*asked)).await?
             }
+            Command::Sizes(asked) => self.whole(command, Ask::Sizes(*asked)).await?,
             Command::Stream(asked) => Answer::Streamed(self.stream(asked).await?),
             Command::Ping(asked) => Answer::Pinged(self.ping(asked).await?),
             Command::WatchChannel(asked) => {
@@ -464,6 +468,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
         Command::Gather(_) => Answer::Gathered(service::Gathered::Refused(refusal)),
+        Command::Sizes(_) => Answer::Watched(service::Watched::Refused(refusal)),
         Command::Stream(_) => Answer::Streamed(service::Streamed::Refused(refusal)),
         Command::Ping(_) => Answer::Pinged(service::Pinged::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),

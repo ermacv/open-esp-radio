@@ -6,6 +6,28 @@ use super::Mac;
 use crate::registers::rx_csi_control::{Bits0_7Opaque, Bits8_15Opaque};
 
 impl<P: Placement> Mac<P> {
+    /// A measure: `low` and `high` in the two octets, each by a store of its own; what is no value
+    /// here is one.
+    pub fn receive_sizes(&mut self, [low, high]: [u8; 2]) {
+        self.words.modify_rx_csi_control(|w| {
+            w.set_bits_0_7_opaque(match low {
+                2 => Bits0_7Opaque::Two,
+                4 => Bits0_7Opaque::Four,
+                8 => Bits0_7Opaque::Eight,
+                _ => Bits0_7Opaque::Initialized,
+            });
+        });
+        self.words.modify_rx_csi_control(|w| {
+            w.set_bits_8_15_opaque(match high {
+                2 => Bits8_15Opaque::Two,
+                4 => Bits8_15Opaque::Four,
+                8 => Bits8_15Opaque::Eight,
+                _ => Bits8_15Opaque::Initialized,
+            });
+        });
+        self.words.order(oer_portable_machine_mmio::Fence::All);
+    }
+
     /// The tail's first three edges. After them the vendor sets the walker's
     /// beacon reload, its owner's, and starts the timer's update by the slow
     /// clock, which lies in another block: the preparation makes both.

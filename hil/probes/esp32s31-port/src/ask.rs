@@ -27,7 +27,7 @@ pub(crate) enum Ask {
     Stop,
     Join(Join),
     Renew(Renew),
-    Agree(u8),
+    Agree(u8, u8),
     StartBss(StartBss),
     HearGroup(Key),
     Probe(Probe),
@@ -36,6 +36,8 @@ pub(crate) enum Ask {
     SetRate(Rate),
     /// The measure.
     Gather(service::Gather),
+    /// The other measure.
+    Sizes(service::Sizes),
     /// Watch the channel in windows of so many microseconds.
     WatchChannel(u32),
     Lines,

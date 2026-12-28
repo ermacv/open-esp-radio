@@ -284,15 +284,24 @@ impl<
         let asks = self.gather.asks();
         while let Ok(down) = self.receive.ends.down.try_receive() {
             let streams = match &down {
-                Unit::Rebound { buffer, .. } if asks => {
+                Unit::Rebound { buffer, .. }
+                    if asks || oer_portable_machine_riscv::steps::watches() =>
+                {
                     let header = self
                         .arena
                         .floor(buffer)
                         .copy::<{ oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix::SIZE }>();
-                    matches!(
+                    let streams = matches!(
                         crate::received::aggregation(&header),
                         RxEvidence::HardwareObserved(Aggregation::Ampdu)
-                    )
+                    );
+                    oer_portable_machine_riscv::steps::event(
+                        if streams { 17 } else { 16 },
+                        oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix::new(&header)
+                            .timestamp()
+                            .value(),
+                    );
+                    streams
                 }
                 Unit::Rebound { .. } | Unit::Joined { .. } => true,
             };
@@ -376,6 +385,8 @@ pub trait ReceiveSide {
     /// Whether what lies down may wait on, a landing taken by the ring's service alone; `None`: nobody
     /// knows without a whole look.
     fn waits_on(&mut self, served: &mut Self::Serving, now: Instant) -> Option<bool>;
+    /// The units that are down.
+    fn down(&self) -> usize;
     /// The measure.
     fn gather(&mut self) -> &mut Gather;
     /// When it goes without another word.
@@ -528,6 +539,10 @@ impl<
         self.gathers(now);
         let units = self.receive.ends.gathered.len();
         Some(!self.gather.goes(now, units, false))
+    }
+
+    fn down(&self) -> usize {
+        self.receive.ends.gathered.len()
     }
 
     fn gather(&mut self) -> &mut Gather {
@@ -750,6 +765,22 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// time between them. `None`: no radio runs, whose MAC counts nothing.
     pub fn channel_busy(&mut self) -> Option<Reading<ChannelBusy>> {
         Some(self.parts.radio.runs()?.mac.open().mac().channel_busy())
+    }
+
+    /// The ring gone over, whatever was said, and no engine told: how many units are down.
+    pub fn watch(&mut self, now: Instant) -> usize {
+        if let Some(Runs { served, .. }) = self.parts.radio.runs() {
+            self.parts.rx.came(served);
+            let _waits = self.parts.rx.waits_on(served, now);
+        }
+        self.parts.rx.down()
+    }
+
+    /// The two octets.
+    pub fn receive_sizes(&mut self, sizes: [u8; 2]) {
+        if let Some(runs) = self.parts.radio.runs() {
+            runs.mac.open().mac_mut().receive_sizes(sizes);
+        }
     }
 
     /// The units that found no place in the ring, counted by the MAC.
