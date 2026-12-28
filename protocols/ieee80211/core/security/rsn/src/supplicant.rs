@@ -351,6 +351,11 @@ pub struct RsnPairwiseKeys {
 }
 
 impl RsnConnectedSupplicant {
+    /// The association's, by which every message of it is.
+    pub const fn akm(&self) -> Akm {
+        self.key_confirmation.akm()
+    }
+
     /// The replay frontier: the counter of the last key message whose MIC verified.
     pub const fn replay_counter(&self) -> ReplayCounter {
         self.frontier

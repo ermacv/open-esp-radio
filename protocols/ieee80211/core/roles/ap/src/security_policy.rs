@@ -2,6 +2,7 @@
 //! the association requests it admits.
 
 use oer_protocols_ieee80211_core_security_rsn::{
+    authenticator::RsnApSuite,
     element::{ValidatedRsnElement, validate_rsn_element},
     frames::OwnedAssociationSecurityIes,
 };
@@ -11,9 +12,9 @@ use oer_protocols_ieee80211_wire::scan::{ElementList, ElementOccurrence, Element
 use oer_protocols_ieee80211_wire::security::{
     BssSecurityElements, LinkProtection,
     rsn::{
-        Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RsnCapabilities,
-        RsnExtendedCapabilities, RsnxElement, rsn_group_management_element, rsnx_capabilities,
-        rsnx_element,
+        Akm, AkmSuite, CipherSuite, RSN_GROUP_MANAGEMENT_ELEMENT_LEN, RSN_TRANSITION_ELEMENT_LEN,
+        RsnCapabilities, RsnExtendedCapabilities, RsnxElement, rsn_group_management_element,
+        rsn_transition_element, rsnx_capabilities, rsnx_element,
     },
 };
 
@@ -21,7 +22,9 @@ use oer_protocols_ieee80211_wire::security::{
 ///
 /// WPA2 is the pre-shared key, and the network says that it is able to protect management frames
 /// and asks nobody to: an association protects them where the client is able to, and one that is
-/// not joins as before. WPA3 follows the vendor's: SAE alone, with
+/// not joins as before. WPA2 and WPA3 at once is the transition mode of the Wi-Fi Alliance's WPA3
+/// Specification 4.0, 2.3: the pre-shared key, by SHA-256 too, and SAE, of one password. The network
+/// is able to protect management frames, and who comes by SAE has to be. WPA3 follows the vendor's: SAE alone, with
 /// management frame protection required, BIP-CMAC-128 as the group management
 /// cipher, and both methods of the password element, which it announces by
 /// the H2E bit of its RSNXE.
@@ -36,6 +39,7 @@ use oer_protocols_ieee80211_wire::security::{
 pub enum ApSecurityPolicy {
     Open,
     Wpa2,
+    Wpa2AndWpa3,
     Wpa3,
 }
 
@@ -69,6 +73,20 @@ pub const AP_WPA3_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
         CipherSuite::BIP_CMAC_128,
     );
 
+/// RSN element of the access point of WPA2 and WPA3: CCMP group and pairwise ciphers, PSK, PSK by
+/// SHA-256 and SAE, MFPC without MFPR, no PMKID and BIP-CMAC-128. The suites stand in the order of
+/// hostapd's (`1d20147bd571ca6cc5d9d4a3ba1d5b17ec699d29` `src/ap/wpa_auth_ie.c`, `rsne_write_data`),
+/// the oldest first. DEPARTURE: the vendor's names no PSK by SHA-256 (ESP-IDF
+/// `b30ad8bac20b2d768f14438f5ccce8fe98412223` `components/wpa_supplicant/esp_supplicant/src/esp_hostap.c`,
+/// `hostap_init`), which the document asks for (2.3).
+pub const AP_WPA2_AND_WPA3_RSN_ELEMENT: [u8; RSN_TRANSITION_ELEMENT_LEN] = rsn_transition_element(
+    CipherSuite::CCMP_128,
+    CipherSuite::CCMP_128,
+    [AkmSuite::PSK, AkmSuite::PSK_SHA256, AkmSuite::SAE],
+    RsnCapabilities::NONE.with_mfpc(true),
+    CipherSuite::BIP_CMAC_128,
+);
+
 /// RSNXE of an access point that offers SAE hash to element.
 pub const AP_SAE_H2E_RSNX_ELEMENT: RsnxElement =
     rsnx_element(RsnExtendedCapabilities::from_bytes([0; 2]).with_sae_h2e(true));
@@ -78,6 +96,14 @@ const WPA3_ELEMENTS: BssSecurityElements =
         Some(elements) => elements,
         None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
     };
+
+const WPA2_AND_WPA3_ELEMENTS: BssSecurityElements = match BssSecurityElements::new(
+    &AP_WPA2_AND_WPA3_RSN_ELEMENT,
+    AP_SAE_H2E_RSNX_ELEMENT.as_bytes(),
+) {
+    Some(elements) => elements,
+    None => panic!("the RSN element and the RSNXE are within a beacon's room for them"),
+};
 
 /// The request asks for a security this access point does not offer, or
 /// says it in elements that are none.
@@ -89,7 +115,7 @@ impl ApSecurityPolicy {
     pub const fn link_protection(self) -> LinkProtection {
         match self {
             Self::Open => LinkProtection::Open,
-            Self::Wpa2 | Self::Wpa3 => LinkProtection::Ccmp,
+            Self::Wpa2 | Self::Wpa2AndWpa3 | Self::Wpa3 => LinkProtection::Ccmp,
         }
     }
 
@@ -99,6 +125,7 @@ impl ApSecurityPolicy {
         match self {
             Self::Open => BssSecurityElements::OPEN,
             Self::Wpa2 => WPA2_ELEMENTS,
+            Self::Wpa2AndWpa3 => WPA2_AND_WPA3_ELEMENTS,
             Self::Wpa3 => WPA3_ELEMENTS,
         }
     }
@@ -155,33 +182,45 @@ impl<'a> RsnRequest<'a> {
     }
 }
 
-/// What a request to a WPA2 BSS says beside its admission.
+/// What a request by the pre-shared key says beside its admission.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) struct PskRequest {
+    pub suite: RsnApSuite,
     pub ies: OwnedAssociationSecurityIes,
     /// The association protects its management frames as the client is able to: the access point is.
     pub management: FrameProtection,
 }
 
-/// Admit `request` to a WPA2 BSS: PSK over CCMP and without a PMKID, as it caches none.
+impl PskRequest {
+    /// `request` by `suite`, without a PMKID, as the access point caches none.
+    fn of(request: &RsnRequest<'_>, suite: RsnApSuite) -> Result<Self, NotOffered> {
+        if request.rsn.pmkids().next().is_some() {
+            return Err(NotOffered);
+        }
+        Ok(Self {
+            suite,
+            ies: request.elements()?,
+            management: if request.rsn.management_frame_protection().capable() {
+                FrameProtection::Protected
+            } else {
+                FrameProtection::Unprotected
+            },
+        })
+    }
+}
+
+/// Admit `request` to a WPA2 BSS: PSK over CCMP.
 pub(crate) fn admit_psk(
     request: &ApAssociationSecurityObservation<'_>,
 ) -> Result<PskRequest, NotOffered> {
     let request = RsnRequest::of(request)?;
-    if request.rsn.pmkids().next().is_some() || !request.rsn.lists_akm(Akm::Psk) {
+    if !request.rsn.lists_akm(Akm::Psk) {
         return Err(NotOffered);
     }
-    Ok(PskRequest {
-        ies: request.elements()?,
-        management: if request.rsn.management_frame_protection().capable() {
-            FrameProtection::Protected
-        } else {
-            FrameProtection::Unprotected
-        },
-    })
+    PskRequest::of(&request, RsnApSuite::Psk)
 }
 
-/// What a request to a WPA3 BSS says beside its admission.
+/// What a request by SAE says beside its admission.
 #[derive(Debug)]
 pub(crate) struct SaeRequest<'a> {
     pub ies: OwnedAssociationSecurityIes,
@@ -190,20 +229,50 @@ pub(crate) struct SaeRequest<'a> {
     pub sae_h2e: bool,
 }
 
+impl<'a> SaeRequest<'a> {
+    /// `request`, of a client that is able to protect its management frames.
+    fn of(request: RsnRequest<'a>) -> Result<Self, NotOffered> {
+        if !request.rsn.management_frame_protection().capable() {
+            return Err(NotOffered);
+        }
+        Ok(Self {
+            ies: request.elements()?,
+            sae_h2e: rsnx_capabilities(request.rsnxe)
+                .is_some_and(|capabilities| capabilities.sae_h2e()),
+            rsn: request.rsn,
+        })
+    }
+}
+
 /// Admit `request` to a WPA3 BSS: SAE over CCMP, able to protect its
 /// management frames. Whether a PMKSA stands for it is the caller's.
 pub(crate) fn admit_sae<'a>(
     request: &ApAssociationSecurityObservation<'a>,
 ) -> Result<SaeRequest<'a>, NotOffered> {
     let request = RsnRequest::of(request)?;
-    if !request.rsn.management_frame_protection().capable() || !request.rsn.lists_akm(Akm::Sae) {
+    if !request.rsn.lists_akm(Akm::Sae) {
         return Err(NotOffered);
     }
-    Ok(SaeRequest {
-        ies: request.elements()?,
-        sae_h2e: rsnx_capabilities(request.rsnxe)
-            .is_some_and(|capabilities| capabilities.sae_h2e()),
-        rsn: request.rsn,
+    SaeRequest::of(request)
+}
+
+/// By which of the two a request to a BSS of WPA2 and WPA3 asks.
+#[derive(Debug)]
+pub(crate) enum PersonalRequest<'a> {
+    Psk(PskRequest),
+    Sae(SaeRequest<'a>),
+}
+
+/// Admit `request` to a BSS of WPA2 and WPA3: by the one suite that it names, on which the PMK
+/// depends, so one that names several is refused.
+pub(crate) fn admit_personal<'a>(
+    request: &ApAssociationSecurityObservation<'a>,
+) -> Result<PersonalRequest<'a>, NotOffered> {
+    let request = RsnRequest::of(request)?;
+    Ok(match request.rsn.sole_akm().ok_or(NotOffered)? {
+        Akm::Psk => PersonalRequest::Psk(PskRequest::of(&request, RsnApSuite::Psk)?),
+        Akm::PskSha256 => PersonalRequest::Psk(PskRequest::of(&request, RsnApSuite::PskSha256)?),
+        Akm::Sae => PersonalRequest::Sae(SaeRequest::of(request)?),
     })
 }
 

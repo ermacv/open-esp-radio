@@ -148,9 +148,21 @@ impl AssociationSecurity {
     }
 }
 
-/// The longest RSN element a BSS advertises here: CCMP, two AKMs, no PMKID
+/// How a link that stands is protected, as the application is told of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinkSecurity {
+    Open,
+    Rsn {
+        /// By which its keys were made.
+        akm: rsn::Akm,
+        /// Whether its robust management frames are protected.
+        management: crate::frame::FrameProtection,
+    },
+}
+
+/// The longest RSN element a BSS advertises here: CCMP, three AKMs, no PMKID
 /// and a group management cipher.
-pub const RSNE_CAPACITY: usize = 32;
+pub const RSNE_CAPACITY: usize = rsn::RSN_TRANSITION_ELEMENT_LEN;
 /// The longest RSNXE a BSS advertises here: two octets of capabilities.
 pub const RSNXE_CAPACITY: usize = 4;
 

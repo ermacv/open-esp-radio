@@ -71,6 +71,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities};
 use oer_protocols_ieee80211_wire::power::{Dbm, Decibels};
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
+use oer_protocols_ieee80211_wire::security::LinkSecurity;
 use oer_protocols_ieee80211_wire::station::{
     AssociationCapabilities, HeUlMuPowerCapability, StaPowerCapability,
 };
@@ -331,6 +332,8 @@ pub struct Shown {
     pub told: Vec<Told>,
     /// How long after the beginning each was told.
     pub at: Vec<Duration>,
+    /// How each link is protected that the application was told of, the station's or a client's.
+    pub links: Vec<LinkSecurity>,
     /// The runs that the radio was asked for, by their channel.
     pub runs: Vec<u8>,
     /// What the rules of the models were held to.
@@ -501,6 +504,7 @@ pub(crate) struct Log {
     pub asks: VecDeque<Do>,
     pub told: Vec<Told>,
     pub at: Vec<Duration>,
+    pub links: Vec<LinkSecurity>,
     pub now: Instant,
     /// The curve engine has an answer, which nobody will tell of again.
     pub computed: bool,
@@ -514,6 +518,7 @@ impl Log {
             asks: VecDeque::new(),
             told: Vec::new(),
             at: Vec::new(),
+            links: Vec::new(),
             now: BEGINS,
             computed: false,
             down: None,
@@ -1021,6 +1026,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                             let shown = Shown {
                                 told: application.log.told,
                                 at: application.log.at,
+                                links: application.log.links,
                                 runs,
                                 seen,
                                 cuts: at,
@@ -1167,6 +1173,10 @@ pub fn profile(ours: bool, network: Network, talks: u8) -> StaProfile<ModelCaps>
             Network::Open => StaSecurity::Open,
             Network::Wpa2 => StaSecurity::Wpa2 {
                 pmk: Pmk::from_bytes(PMK),
+            },
+            Network::Wpa2AndWpa3 => StaSecurity::Wpa2AndWpa3 {
+                pmk: Pmk::from_bytes(PMK),
+                credential: credential(),
             },
             Network::Wpa3 => StaSecurity::Wpa3 {
                 credential: credential(),

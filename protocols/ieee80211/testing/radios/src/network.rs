@@ -36,6 +36,8 @@ pub enum Network {
     /// WPA2 with a key that both sides have: a link stands as the handshake's last message was
     /// delivered, which an end of the station's lane says.
     Wpa2,
+    /// Both, of a radio of ours alone.
+    Wpa2AndWpa3,
     /// WPA3, of a radio of ours alone: this network has none.
     Wpa3,
 }

@@ -48,6 +48,15 @@ impl<'a> ValidatedRsnElement<'a> {
             .any(|selector| Akm::from_suite_selector(selector) == Some(akm))
     }
 
+    /// The AKM of an element that names one alone, as an association's does (IEEE Std 802.11-2024, 12.6.3).
+    pub fn sole_akm(&self) -> Option<Akm> {
+        let mut suites = self.element.akm_suites().iter();
+        match (suites.next(), suites.next()) {
+            (Some(suite), None) => Akm::from_suite_selector(suite),
+            (None, _) | (_, Some(_)) => None,
+        }
+    }
+
     /// The PMKIDs the element lists, in order: a station resuming a cached PMKSA names its PMKID.
     pub fn pmkids(&self) -> impl Iterator<Item = Pmkid> + use<'a> {
         self.element.pmkids()
