@@ -1,4 +1,4 @@
-//! `cargo stand board reset|check|console|send|soak`: the stand's own ways to
+//! `cargo stand board reset|examine|check|send|soak`: the stand's own ways to
 //! reach a board's port.
 //!
 //! Opening a USB serial port with the default modem lines resets an
@@ -32,15 +32,16 @@ pub(crate) enum Via {
     Power,
 }
 
-/// `cargo stand board reset|check|console|send`.
+/// `cargo stand board reset|examine|check|send|soak`.
 #[derive(Debug, clap::Subcommand)]
 pub(crate) enum BoardCommand {
     /// Reset a board and print the reset reason its ROM reports.
     Reset {
         #[arg(value_name = "NAME|MAC")]
         board: String,
-        #[arg(long, value_enum, default_value = "rts")]
-        via: Via,
+        /// Which way: there is no other word for it than one of these.
+        #[arg(long, value_enum)]
+        via: Option<Via>,
     },
     /// Examine a board by its JTAG without a reset and without a power
     /// cycle: each hart's pc and cause registers, or why it could not be
@@ -55,17 +56,6 @@ pub(crate) enum BoardCommand {
         #[arg(value_name = "NAME|MAC")]
         board: String,
     },
-    /// Print a board's console for a bounded time without resetting it.
-    Console {
-        #[arg(value_name = "NAME|MAC")]
-        board: String,
-        /// How long, e.g. 10s or 2m.
-        #[arg(long = "for", default_value = "10s", value_parser = oer_lab_records::spans::parse)]
-        duration: Duration,
-        /// End at the first line containing this text; fail when none does.
-        #[arg(long)]
-        until: Option<String>,
-    },
     /// Send commands of the peers' text protocol to a board's console without
     /// resetting it, one after another, printing what the board says up to
     /// each `@OK`/`@ERR` answer; stops at the first `@ERR` or a missing answer.
@@ -75,7 +65,7 @@ pub(crate) enum BoardCommand {
         #[arg(value_name = "NAME|MAC")]
         board: String,
         /// How long each command may take to answer, e.g. 10s or 2m.
-        #[arg(long, default_value = "10s", value_parser = oer_lab_records::spans::parse)]
+        #[arg(long, default_value = "10s", value_parser = oer_os_command_line::duration)]
         timeout: Duration,
         /// The commands, each one line, e.g. `SYNC`.
         #[arg(value_name = "COMMAND", required = true)]
@@ -91,7 +81,7 @@ pub(crate) enum BoardCommand {
         #[arg(long)]
         cycles: Option<u32>,
         /// How long to run, e.g. 8h.
-        #[arg(long = "for", value_parser = oer_lab_records::spans::parse)]
+        #[arg(long = "for", value_parser = oer_os_command_line::duration)]
         duration: Option<Duration>,
         /// Reset paths, each once per cycle.
         #[arg(long, value_enum, value_delimiter = ',', default_value = "rts")]
@@ -100,6 +90,24 @@ pub(crate) enum BoardCommand {
         #[arg(long, default_value_t = 10)]
         batch: u32,
     },
+}
+
+/// What a reset without its path is told: every path, for a script may have the line that needed none.
+fn no_path(board: &str) -> String {
+    use clap::ValueEnum as _;
+    let paths = Via::value_variants().iter().filter_map(|via| {
+        let value = via.to_possible_value()?;
+        Some(format!(
+            "\n  --via {:<9} {}",
+            value.get_name(),
+            value.get_help()?
+        ))
+    });
+    format!(
+        "name how board {board} is reset:{}\nInto its image over RTS, as a person starts it again: `cargo fw reset \
+         --board {board}`",
+        paths.collect::<String>()
+    )
 }
 
 impl Via {
@@ -170,6 +178,7 @@ pub(crate) fn board(
 ) -> Result<std::process::ExitCode> {
     match command {
         BoardCommand::Reset { board, via } => {
+            let via = via.ok_or_else(|| no_path(&board))?;
             let target = target(&board)?;
             let mut lease = lease(&target, owner, format!("board reset {board} --via {via:?}"))?;
             let line = reset(&mut lease, &target, via.path())?;
@@ -196,27 +205,6 @@ pub(crate) fn board(
             let target = target(&board)?;
             let mut lease = lease(&target, owner, format!("board check {board}"))?;
             check(&target, &mut lease, &board)?;
-        }
-        BoardCommand::Console {
-            board,
-            duration,
-            until,
-        } => {
-            let target = target(&board)?;
-            let mut lease = lease(&target, owner, format!("board console {board}"))?;
-            let log = ctx
-                .root
-                .join("target/hil/console")
-                .join(target.mac.compact());
-            std::fs::create_dir_all(&log)?;
-            let log = log.join(format!("console-{}.log", oer_os_files::unix_seconds()?));
-            let (lines, input) = console_lines(&mut lease, &target)?;
-            let seen = capture(&lines, &HostClock::new(), duration, until.as_deref(), &log)?;
-            let _ = input.cancel();
-            eprintln!("stand: console of {board} written to {}", log.display());
-            if until.is_some() && !seen {
-                return Ok(std::process::ExitCode::FAILURE);
-            }
         }
         BoardCommand::Send {
             board,
@@ -499,8 +487,7 @@ fn check(target: &Target, lease: &mut Client, board: &str) -> Result<()> {
         println!("  chip profile: none: {why}");
     }
     // A text-protocol peer answers SYNC; a HIL runtime answers only its binary
-    // protocol, which the runner speaks; a board between leases waits in its
-    // ROM's download mode and answers nothing.
+    // protocol, which the runner speaks.
     let (lines, input) = console_lines(lease, target)?;
     input.send(b"\nSYNC\n")?;
     let mut heard = Vec::new();
@@ -519,8 +506,7 @@ fn check(target: &Target, lease: &mut Client, board: &str) -> Result<()> {
         ),
         _ => println!(
             "  answers: nothing within 2s (a HIL runtime speaks only the runner's protocol; \
-             a board between leases waits in its ROM's download mode; a hung or halted chip \
-             says nothing)"
+             a hung or halted chip says nothing)"
         ),
     }
     let _ = input.cancel();
@@ -751,9 +737,24 @@ mod tests {
         let parsed = Wrap::try_parse_from(["x", "reset", "chip-b", "--via", "jtag"]).unwrap();
         assert!(matches!(
             parsed.command,
-            BoardCommand::Reset { via: Via::Jtag, .. }
+            BoardCommand::Reset {
+                via: Some(Via::Jtag),
+                ..
+            }
         ));
         assert!(Wrap::try_parse_from(["x", "reset", "chip-b", "--via", "en"]).is_err());
+        // The line of before, without a path: it is read, and refused with every path there is.
+        assert!(matches!(
+            Wrap::try_parse_from(["x", "reset", "chip-b"])
+                .unwrap()
+                .command,
+            BoardCommand::Reset { via: None, .. }
+        ));
+        let refused = no_path("chip-b");
+        for path in ["rts", "jtag", "download", "power"] {
+            assert!(refused.contains(&format!("--via {path} ")), "{refused}");
+        }
+        assert!(refused.contains("cargo fw reset --board chip-b"));
         for via in ["rts", "jtag", "download", "power"] {
             assert!(
                 Wrap::try_parse_from(["x", "reset", "chip-b", "--via", via]).is_ok(),

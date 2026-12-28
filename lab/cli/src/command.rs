@@ -453,7 +453,7 @@ pub(crate) fn lease(
     Ok(crate::service::end_lease(&mut client, code))
 }
 
-/// `cargo stand board reset|check|console|soak`.
+/// `cargo stand board reset|examine|check|send|soak`.
 pub(crate) fn board(
     parent: oer_os_process::Parent,
     ctx: &Checkout,
@@ -471,6 +471,15 @@ enum ConfirmArg {
     /// No person acted: the release check's RTS reset shows the ROM
     /// answering, so the board never needed one.
     RomAnswers,
+}
+
+/// Where `board` hangs, and whether its power may be switched there.
+fn hub_port(board: &oer_lab_client::protocol::AttachedBoard) -> String {
+    let port = board.hub_port.as_deref().unwrap_or("unknown");
+    match &board.power {
+        Ok(()) => format!("hub port {port}, which may be switched"),
+        Err(why) => format!("hub port {port}, which may not be switched: {why}"),
+    }
 }
 
 /// `cargo stand devices [--json]` and its board commands.
@@ -637,6 +646,7 @@ pub(crate) fn devices(
     if cli.json {
         println!("{}", serde_json::to_string_pretty(&status.devices)?);
     } else {
+        let attached = client.inventory()?;
         for device in &status.devices {
             println!(
                 "{} [{}]{}: {}",
@@ -652,6 +662,12 @@ pub(crate) fn devices(
                     .as_ref()
                     .map_or_else(|| String::from("firmware unknown"), ToString::to_string)
             );
+            if let Some(board) = attached
+                .iter()
+                .find(|board| Some(&board.mac) == device.mac.as_ref())
+            {
+                println!("  {}", hub_port(board));
+            }
         }
     }
     Ok(std::process::ExitCode::SUCCESS)

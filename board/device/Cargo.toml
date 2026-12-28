@@ -21,6 +21,10 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serialport = { workspace = true }
 
+[features]
+# The uses of a test's boards.
+test-support = []
+
 [dev-dependencies]
 oer-os-files = { path = "../../os/files", features = ["test-support"] }
 oer-os-process = { path = "../../os/process", features = ["test-support"] }

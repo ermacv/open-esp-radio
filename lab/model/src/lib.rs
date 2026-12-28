@@ -47,6 +47,7 @@ pub mod hubs;
 pub mod paths;
 pub mod peer_line;
 pub mod rom;
+pub mod units;
 
 /// The crate's error type.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;

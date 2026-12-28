@@ -1,0 +1,28 @@
+[package]
+name = "oer-lab-access"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The way to a board: the one plugged into this computer, or the laboratory's service, by one set of operations"
+
+[dependencies]
+oer-board-device = { path = "../../board/device" }
+oer-board-identity = { path = "../../board/identity" }
+oer-build-chip-profile = { path = "../../build/chip/profile" }
+oer-build-image-bundle = { path = "../../build/image/bundle" }
+oer-build-repository-checkout = { path = "../../build/repository/checkout" }
+oer-lab-client = { path = "../client" }
+oer-lab-model = { path = "../model" }
+oer-lab-records = { path = "../records" }
+oer-os-files = { path = "../../os/files" }
+oer-os-process = { path = "../../os/process" }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+oer-board-device = { path = "../../board/device", features = ["test-support"] }
+
+[lints]
+workspace = true

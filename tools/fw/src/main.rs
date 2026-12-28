@@ -1,7 +1,7 @@
 //! `cargo fw`: build, flash and run the staged images of `examples`, `hil/images` and `hil/probes` on
-//! the stand's boards (README.md). This binary parses the
+//! a board (README.md). This binary parses the
 //! command line; its modules hold the commands, over the image pipeline
-//! (`oer-build-image-build`) and the stand's one board path (`oer-lab-board`).
+//! (`oer-build-image-build`) and the way to a board (`oer-lab-access`).
 #![expect(clippy::string_slice, reason = "the sites are the host line's debt")]
 #![expect(
     clippy::cast_possible_wrap,
@@ -11,11 +11,6 @@
 #![expect(
     clippy::arithmetic_side_effects,
     clippy::expect_used,
-    reason = "the sites are the host line's debt"
-)]
-#![expect(let_underscore_drop, reason = "the sites are the host line's debt")]
-#![expect(
-    clippy::let_underscore_must_use,
     reason = "the sites are the host line's debt"
 )]
 #![forbid(unsafe_code)]
@@ -34,7 +29,7 @@ mod tables;
 use oer_build_image_build::probe;
 
 #[derive(Parser)]
-#[command(about = "Build, flash and run staged firmware images on the stand's boards")]
+#[command(about = "Build, flash and run staged firmware images on a board")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -74,6 +69,34 @@ impl From<Severity> for oer_protocols_host_link_wire::Level {
             Severity::Debug => Self::Debug,
         }
     }
+}
+
+/// The way to a board.
+#[derive(clap::Args, Clone, Copy, Debug)]
+struct By {
+    /// Go to the board itself, past the laboratory's service of this computer, which does not see it then. A
+    /// board that somebody uses is refused.
+    #[arg(long)]
+    direct: bool,
+}
+
+impl From<By> for oer_lab_access::Asked {
+    fn from(by: By) -> Self {
+        match by.direct {
+            true => Self::Direct,
+            false => Self::Nothing,
+        }
+    }
+}
+
+/// Which board, and the way to it.
+#[derive(clap::Args, Clone, Debug)]
+struct At {
+    /// The board: its MAC, its port, or its name in the stand file. The only one that fits needs no name.
+    #[arg(long)]
+    board: Option<String>,
+    #[command(flatten)]
+    by: By,
 }
 
 #[derive(Subcommand)]
@@ -160,14 +183,13 @@ enum Command {
         #[arg(long)]
         jobs: Option<usize>,
     },
-    /// Write a built image into a board's flash and start it; it runs until
-    /// the command ends, then the board rests in its ROM's download mode. An
+    /// Write a built image into a board's flash and start it; it runs on behind
+    /// the command. An
     /// image of the ESP-IDF catalog is built first where its build is not current.
     Flash {
         image: String,
-        /// The board's stand id or MAC.
-        #[arg(long)]
-        board: String,
+        #[command(flatten)]
+        at: At,
         /// Write a probe that breaks a check: the last line names it.
         #[arg(long)]
         diagnostic: bool,
@@ -179,11 +201,11 @@ enum Command {
     /// `OER-RESULT:` line: exit 0 on pass, 1 on fail, 2 on a timeout.
     Run {
         image: String,
-        #[arg(long)]
-        board: String,
+        #[command(flatten)]
+        at: At,
         /// How long to wait for the result, such as `30s` or `2m`; the
         /// default is 30 s.
-        #[arg(long, value_parser = oer_lab_records::spans::parse)]
+        #[arg(long, value_parser = oer_os_command_line::duration)]
         timeout: Option<Duration>,
         /// Run a probe that breaks a check: the last line names it.
         #[arg(long)]
@@ -199,9 +221,8 @@ enum Command {
         #[arg(long, value_name = "NUMBER")]
         layout_seed: Option<NonZeroU32>,
     },
-    /// Print a board's console without resetting it, or after a reset into
-    /// its flashed image with `--start`. A board rests in its ROM's download
-    /// mode between leases. The lines of a program's log are text by the table of
+    /// Print a board's console without resetting it, a board of any chip, or after a
+    /// reset into its flashed image with `--start`. The lines of a program's log are text by the table of
     /// the image that is named; without it they are numbers.
     Monitor {
         /// The image that runs on the board, as `build` names it.
@@ -212,18 +233,28 @@ enum Command {
         /// Ask every lane of the program to let its lines through down to this level.
         #[arg(long, value_enum)]
         level: Option<Severity>,
-        #[arg(long)]
-        board: String,
+        #[command(flatten)]
+        at: At,
         /// Reset the board into its flashed image first.
         #[arg(long)]
         start: bool,
+        /// How long, such as `10s` or `2m`; until it is stopped without it.
+        #[arg(long = "for", value_name = "TIME", value_parser = oer_os_command_line::duration)]
+        within: Option<Duration>,
+        /// End at the first line with this text; exit 1 when none came.
+        #[arg(long, value_name = "TEXT")]
+        until: Option<String>,
     },
-    /// List the attached boards and their stand ids.
-    Boards,
-    /// Switch a board's hub port off and on again.
-    PowerCycle {
-        #[arg(long)]
-        board: String,
+    /// Start a board's flashed image again, by a reset over its USB.
+    Reset {
+        #[command(flatten)]
+        at: At,
+    },
+    /// List the attached boards. None is reset for it: a chip that nobody asked
+    /// yet is `?`.
+    Boards {
+        #[command(flatten)]
+        by: By,
     },
     /// The catalog of tracked ESP-IDF firmware: the stand's peers and the
     /// vendor references, built against the pinned ESP-IDF.
@@ -362,22 +393,25 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
             }
             Command::Flash {
                 image,
-                board,
+                at,
                 diagnostic,
                 layout_seed,
             } => {
                 return command::flash_image(
                     parent,
+                    (
+                        &command::way(parent, &root, at.by.into())?,
+                        at.board.as_deref(),
+                    ),
                     &root,
                     &image,
-                    &board,
                     image::WhenBroken::by_flag(diagnostic),
                     layout_seed,
                 );
             }
             Command::Run {
                 image,
-                board,
+                at,
                 timeout,
                 diagnostic,
                 features,
@@ -387,9 +421,12 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                 let timeout = timeout.unwrap_or(Duration::from_secs(30));
                 return command::run(
                     parent,
+                    (
+                        &command::way(parent, &root, at.by.into())?,
+                        at.board.as_deref(),
+                    ),
                     &root,
                     &image,
-                    &board,
                     timeout,
                     image::WhenBroken::by_flag(diagnostic),
                     // A board runs the product's level.
@@ -405,21 +442,32 @@ fn tool(parent: oer_os_process::Parent) -> ExitCode {
                 image,
                 texts,
                 level,
-                board,
+                at,
                 start,
-            } => command::monitor(
-                parent,
-                &root,
-                &board,
-                &command::Watched {
-                    start,
-                    image,
-                    texts,
-                    least: level.map(Severity::into),
-                },
-            )?,
-            Command::Boards => command::list_boards(parent)?,
-            Command::PowerCycle { board } => return command::power_cycle(parent, &board),
+                within,
+                until,
+            } => {
+                return command::monitor(
+                    &command::way(parent, &root, at.by.into())?,
+                    &root,
+                    at.board.as_deref(),
+                    &command::Watched {
+                        start,
+                        image,
+                        texts,
+                        least: level.map(Severity::into),
+                        within,
+                        until,
+                    },
+                );
+            }
+            Command::Reset { at } => {
+                let way = command::way(parent, &root, at.by.into())?;
+                return command::reset(&way, at.board.as_deref());
+            }
+            Command::Boards { by } => {
+                command::list_boards(&command::way(parent, &root, by.into())?)?;
+            }
             Command::Idf {
                 command: IdfCommand::List,
             } => idf::list(&root)?,
@@ -570,10 +618,42 @@ mod tests {
             "fw router",
             "fw build esp32s31-hart-1 --analysis",
             "fw run radio-root --board s31-a --load-1ms",
+            "fw power-cycle --board s31-a",
         ] {
             assert!(parse(line).is_err(), "{line}");
         }
     }
+    #[test]
+    fn a_board_needs_no_name_and_the_way_past_the_service_is_asked_for() {
+        let at = |line: &str| match parse(line).unwrap().command {
+            Command::Flash { at, .. }
+            | Command::Run { at, .. }
+            | Command::Monitor { at, .. }
+            | Command::Reset { at } => at,
+            _ => panic!("a command of a board"),
+        };
+        for command in ["flash aes", "run aes", "monitor", "monitor aes", "reset"] {
+            let plain = at(&format!("fw {command}"));
+            assert!(plain.board.is_none() && !plain.by.direct, "{command}");
+            let told = at(&format!("fw {command} --direct --board /dev/ttyACM0"));
+            assert!(told.board.as_deref() == Some("/dev/ttyACM0") && told.by.direct);
+        }
+        assert!(matches!(
+            parse("fw boards --direct").unwrap().command,
+            Command::Boards {
+                by: By { direct: true }
+            }
+        ));
+        let Command::Monitor { within, until, .. } = parse("fw monitor --for 10s --until linked")
+            .unwrap()
+            .command
+        else {
+            panic!("a monitor");
+        };
+        assert_eq!(within, Some(Duration::from_secs(10)));
+        assert_eq!(until.as_deref(), Some("linked"));
+    }
+
     #[test]
     fn a_timeout_has_its_unit() {
         let run = |timeout| parse(&format!("fw run aes --board s31-a --timeout {timeout}"));

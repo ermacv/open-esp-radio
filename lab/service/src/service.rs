@@ -6,7 +6,9 @@
 //! operations and waits until each one has returned; only then do its
 //! resources go to their drivers' recovery, and only a confirmed recovery
 //! lets the scheduler grant them again. A lost client therefore releases
-//! nothing while its hardware work still runs. A client that releases its
+//! nothing while its hardware work still runs. A board is held
+//! ([`oer_board_device::hold`]) from its grant to the end of that recovery, so that a command that goes
+//! past the service finds it taken. A client that releases its
 //! lease hears the end once every recovery ended, with each resource left
 //! unavailable.
 
@@ -39,6 +41,8 @@ use oer_lab_records::{
     history::LeaseOutcome,
 };
 
+use oer_board_device::hold::{Hold, Holds, NotHeld};
+use oer_board_identity::DeviceId;
 use oer_os_clock::{Received, WaitClock};
 use oer_os_process::lock::Released;
 
@@ -333,6 +337,8 @@ struct Shared {
     inner: Mutex<Inner>,
     changed: Condvar,
     drivers: Arc<dyn Drivers>,
+    /// Where a board that is lent is held.
+    holds: Arc<dyn Holds>,
     clock: Clock,
     /// The persisted scheduler state.
     state_path: PathBuf,
@@ -387,6 +393,8 @@ struct Inner {
     /// Resources whose driver still runs a recovery, also one past its
     /// deadline: nothing else touches them until it returns.
     recovering: std::collections::BTreeSet<String>,
+    /// The boards that are lent or being recovered, each held against a command that goes past the service.
+    held: BTreeMap<String, Hold>,
     /// Released leases whose client waits for their resources' recoveries.
     closing: BTreeMap<u64, Closing>,
     next_connection: u64,
@@ -512,7 +520,7 @@ impl Service {
     /// Resume the service whose state lives in `arbiter`'s directory, for
     /// the stand's stateful resources `stand`: leases it held end as
     /// abandoned, and every resource left without a confirmed end state is
-    /// recovered before it is granted. `clock` is its wall time, which its
+    /// recovered before it is granted. A board that is lent is held in `holds`. `clock` is its wall time, which its
     /// records name; `wait_clock` measures its leases and bounds its waits for
     /// recoveries, and
     /// `after_confirmation` is what each recovery's worker does once it
@@ -521,7 +529,7 @@ impl Service {
         run: String,
         arbiter: oer_lab_arbiter::Arbiter,
         stand: Vec<String>,
-        drivers: Arc<dyn Drivers>,
+        (drivers, holds): (Arc<dyn Drivers>, Arc<dyn Holds>),
         clock: Clock,
         wait_clock: Arc<dyn WaitClock>,
         after_confirmation: AfterConfirmation,
@@ -552,6 +560,7 @@ impl Service {
                     connections: BTreeMap::new(),
                     clients: BTreeMap::new(),
                     recovering: Default::default(),
+                    held: BTreeMap::new(),
                     closing: BTreeMap::new(),
                     next_connection: 1,
                     mode: Mode::Serving,
@@ -559,6 +568,7 @@ impl Service {
                 }),
                 changed: Condvar::new(),
                 drivers,
+                holds,
                 clock,
                 state_path,
                 history_path,
@@ -1359,7 +1369,15 @@ impl Service {
             // unavailable for that, and its mark goes, so a person can
             // return it.
             let confirmation = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                driver.shared.drivers.recover(&running)
+                match driver.held(&running.resource, "the LAB service, which resets it") {
+                    Ok(()) => driver.shared.drivers.recover(&running),
+                    // Somebody goes past the service: the board is not the service's to reset, and is what
+                    // that one leaves. The next lease finds it held, or free.
+                    Err(why) => {
+                        eprintln!("lab-service: {} is left as it is: {why}", running.resource);
+                        Confirmation::Ready
+                    }
+                }
             }))
             .unwrap_or_else(|_| Confirmation::Unavailable {
                 reason: "its recovery's driver ended without a confirmation".to_owned(),
@@ -1401,6 +1419,12 @@ impl Service {
         confirmation: Confirmation,
     ) {
         inner.recovering.remove(&recovery.resource);
+        // Before anybody hears that it is ready.
+        if let Some(hold) = inner.held.remove(&recovery.resource)
+            && let Err(error) = hold.release()
+        {
+            eprintln!("lab-service: {} is held still: {error}", recovery.resource);
+        }
         self.confirmed(inner, recovery, lease, confirmation);
         self.shared.changed.notify_all();
         self.pump(inner);
@@ -1560,6 +1584,22 @@ impl Service {
         self.shared.changed.notify_all();
     }
 
+    /// Hold `resource`, if it is a board that is not held yet, for `by`: from here to the end of its recovery
+    /// nobody goes past the service to it.
+    fn held(&self, resource: &str, by: &str) -> std::result::Result<(), NotHeld> {
+        let Some(mac) = resource.strip_prefix("board:") else {
+            return Ok(());
+        };
+        let mut inner = lock(&self.shared.inner);
+        if inner.held.contains_key(resource) {
+            return Ok(());
+        }
+        let mac = DeviceId::parse(mac).map_err(NotHeld::Unknown)?;
+        let hold = self.shared.holds.hold(&mac, by)?;
+        inner.held.insert(resource.to_owned(), hold);
+        Ok(())
+    }
+
     /// Make the resources lease `lease` was just granted ready for it, then
     /// tell its client. Until then the preparation is the lease's
     /// operation: an ending lease waits for it. A resource that could not be
@@ -1576,6 +1616,7 @@ impl Service {
             return;
         };
         let claims = held.claims.clone();
+        let by = format!("lease #{lease} of {}: {}", held.owner, held.work);
         let stop = Arc::new(AtomicBool::new(false));
         held.operations.insert(
             Work::Preparation,
@@ -1590,6 +1631,9 @@ impl Service {
             let failed = resources.iter().find_map(|(resource, _)| {
                 if stop.load(Ordering::SeqCst) {
                     return None;
+                }
+                if let Err(why) = service.held(resource, &by) {
+                    return Some((resource.clone(), why.to_string()));
                 }
                 service
                     .shared

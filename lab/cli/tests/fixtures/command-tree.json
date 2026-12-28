@@ -283,7 +283,6 @@
       "reset",
       "examine",
       "check",
-      "console",
       "send",
       "soak"
     ],
@@ -310,19 +309,6 @@
     ],
     "subcommands": [],
     "flags": [],
-    "forwards": false
-  },
-  {
-    "path": [
-      "stand",
-      "board",
-      "console"
-    ],
-    "subcommands": [],
-    "flags": [
-      "--for",
-      "--until"
-    ],
     "forwards": false
   },
   {

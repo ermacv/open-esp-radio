@@ -35,6 +35,15 @@ pub(crate) fn client() -> Result<Client> {
     use oer_lab_client::client::Greeting;
     let name = std::env::args().collect::<Vec<_>>().join(" ");
     let fs = oer_os_files::Host;
+    // Nothing is published where nobody will start it.
+    if !oer_lab_model::units::installed(&fs, &crate::install::home()?)? && Client::stream().is_err()
+    {
+        return Err(
+            "no laboratory is installed on this computer; `cargo fw` works on a board that is plugged into it, \
+             and `cargo stand install` makes a laboratory of it"
+                .into(),
+        );
+    }
     let tool = crate::install::tool_directory()?;
     let run = own_run(&fs)?;
     if !crate::run_dir::published(&fs, &tool)? {
@@ -54,6 +63,7 @@ pub(crate) fn client() -> Result<Client> {
                 }
                 return Ok(client);
             }
+            Greeting::Refused(reason) => return Err(reason.into()),
             Greeting::Retiring => {
                 retired += 1;
                 publish(&fs, &tool, &run)?;

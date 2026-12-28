@@ -21,12 +21,13 @@ how its power is switched, is `lab`'s, which stands on these crates.
 | `openocd` | The one OpenOCD: located in the ESP-IDF tools of the shared cache; reset, register and word reads without a reset |
 | `console` | The one serial line reader and its bounded reads |
 | `host` | What this host could not be read (`Unreadable`: a path of sysfs, `/dev` or the ESP-IDF tools, or the serial ports' enumeration) with its next step; absence is an answer only where it is the fact asked |
+| `hold` | Who uses a board now, for programs that do not ask one another: a lock on a file of the board's in the user's runtime directory, with the holder's words in it. The kernel ends it with the process |
 | `image` | A write with its receipt: what a board's flash holds, by digest |
 
 `image::write` takes the board's `DeviceId`, reads a verified bundle snapshot
 once, voids the previous receipt before the write and publishes the new one
-only after the whole write succeeded. No operation here takes a lock: who
-holds a board is its caller's to know.
+only after the whole write succeeded. No operation here takes the board's hold by itself: whoever uses a
+board holds it (`hold`) from before the first operation to behind the last.
 
 A read of the host that fails is a refusal, never "nothing there": a sysfs
 that cannot be read lists no board as absent, an enumeration of the serial

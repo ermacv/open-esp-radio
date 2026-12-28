@@ -9,15 +9,14 @@ use std::{
 };
 
 use oer_board_host_link::{Heard, Held, Naming, REOPENED, Voice};
-use oer_lab_model as stand;
-
-use oer_lab_client::client::{Client, Running};
-use oer_lab_client::protocol::{LeaseRequest, Operation};
-use oer_lab_records::claims::Claim;
+use oer_lab_access::{
+    self as access, Asked, Board, Program, Start, Uses, Way,
+    console::{Stops, line},
+};
 use oer_os_process::deadline::Deadline;
 
 use crate::{
-    console::{Followed, Opened, REOPENS, Stops, chunks, left},
+    console::{Followed, Opened, REOPENS, left},
     image::{self, WhenBroken},
     monitor::Monitor,
     tables::{Tables, by_name},
@@ -42,118 +41,53 @@ pub fn root() -> Result<PathBuf> {
     Ok(std::fs::canonicalize(manifest.join("../.."))?)
 }
 
-/// The stand board `selector` names, which this tool may reset and write.
-fn board(selector: &str) -> Result<stand::Board> {
-    let path = stand::path()?;
-    let stand = stand::Stand::load(&oer_os_files::Host, &path)?;
-    let board = stand.board(selector).cloned().ok_or_else(|| {
-        format!(
-            "the stand file {} has no board `{selector}`",
-            path.display()
-        )
-    })?;
-    if !SUPPORTED_CHIPS.contains(&board.chip.as_str()) {
-        return Err(format!(
-            "board {} is an {}: this tool resets and writes only {}",
-            board.id,
-            board.chip,
-            SUPPORTED_CHIPS.join(", ")
-        )
-        .into());
-    }
-    Ok(board)
+/// The line of this command, as whoever waits for its board reads it.
+fn typed() -> String {
+    let words = std::env::args().skip(1).collect::<Vec<_>>();
+    format!("cargo fw {}", words.join(" "))
 }
 
-/// A lease of `board` and the air from the LAB service, which runs every
-/// operation on it. A command that ends releases it and fails when the
-/// service could not bring the board back to its end state (its ROM's
-/// download mode or, for a board without a USB reset, its power off).
-fn lease(parent: oer_os_process::Parent, board: &stand::Board) -> Result<Client> {
-    let command = std::env::args().collect::<Vec<_>>().join(" ");
-    let mut client = Client::open(parent, &command)?;
-    client.acquire(
-        LeaseRequest {
-            owner: oer_lab_client::owner::from_environment()?.to_string(),
-            work: command,
-            scenarios: Vec::new(),
-            run: None,
-            // An image's radio works only on its command: the board alone.
-            claims: vec![Claim::board(&board.mac)],
-            maintenance: None,
-            divisible: false,
+/// Which way this command goes to a board, chosen as it begins.
+pub fn way(parent: oer_os_process::Parent, root: &Path, asked: Asked) -> Result<Way<'_>> {
+    Way::choose(
+        Program {
+            parent,
+            root,
+            name: "fw",
+            command: typed(),
         },
-        &mut |message| eprintln!("fw: {message}"),
-    )?;
-    Ok(client)
+        asked,
+    )
 }
 
-/// Write `image`'s `bundle` into `board` through the service, which records
-/// the board's receipt, journals the write and starts the image.
+/// What this tool does to a board that it writes or resets.
+const CHANGES: Uses = Uses::Changes(&SUPPORTED_CHIPS);
+
+/// Write `image`'s `bundle` into `board` and start it.
 fn write_image(
-    parent: oer_os_process::Parent,
-    root: &Path,
     image: &str,
     bundle: &ImageBundle,
-    board: &stand::Board,
-    client: &mut Client,
+    board: &Board,
+    held: &mut access::Held<'_>,
 ) -> Result<()> {
-    eprintln!("fw: writing {image} to {}", board.id);
-    let git =
-        |arguments: &[&str]| oer_build_repository_checkout::git::text(parent, root, arguments).ok();
-    let written = client.run(
-        Operation::Flash {
-            board: board.mac.clone(),
-            bundle: bundle.directory().display().to_string(),
-            image: oer_lab_records::journal::ImageIdentity {
-                name: image.to_owned(),
-                sha256: String::new(),
-                commit: git(&["rev-parse", "HEAD"]),
-                dirty: git(&["status", "--porcelain"]).map(|status| !status.is_empty()),
-                origin: std::env::args().collect::<Vec<_>>().join(" "),
-            },
-            owner: oer_lab_client::owner::from_environment()?.to_string(),
-            skip_carried: false,
-        },
-        &mut std::io::sink(),
-        None,
-    )?;
-    let segments = written
-        .pointer("/receipt/segments")
-        .and_then(serde_json::Value::as_array)
-        .ok_or("the service returned no receipt")?;
-    for segment in segments {
+    eprintln!("fw: writing {image} to {}", board.name());
+    for segment in held.write(image, bundle)?.segments {
         eprintln!(
             "fw:   {:<16} {:#08x} {:>8} bytes",
-            segment["description"].as_str().unwrap_or("?"),
-            segment["offset"].as_u64().unwrap_or_default(),
-            segment["bytes"].as_u64().unwrap_or_default()
+            segment.description, segment.offset, segment.bytes
         );
     }
     Ok(())
 }
 
-/// The console operation of `board`, with a reset into its image where `reset`.
-fn console(
-    client: &mut Client,
-    board: &stand::Board,
-    reset: bool,
-) -> std::result::Result<Running, String> {
-    client.start(Operation::Console {
-        board: board.mac.clone(),
-        reset,
-    })
-}
-
-/// What `board`'s console gives, followed over the resets that take its USB away; opened first
-/// with a reset into its image where `reset`.
+/// What `held`'s console gives, followed over the resets that take its USB away; opened first as `start` says.
 fn follow(
-    client: &mut Client,
-    board: &stand::Board,
-    reset: bool,
+    held: &mut access::Held<'_>,
+    start: Start,
 ) -> Result<Followed<Stops, impl FnMut() -> Opened<Stops>>> {
-    let first = chunks(console(client, board, reset)?);
+    let first = held.console(start)?;
     Ok(Followed::new(first, REOPENS, move || {
-        console(client, board, false).map(chunks)
+        held.console(Start::Joins)
     }))
 }
 
@@ -210,33 +144,27 @@ fn timestamp(time: SystemTime) -> String {
 
 pub fn run(
     parent: oer_os_process::Parent,
+    (way, named): (&Way<'_>, Option<&str>),
     root: &Path,
     image: &str,
-    selector: &str,
     timeout: Duration,
     broken: WhenBroken,
     choice: &image::Choice,
 ) -> Result<ExitCode> {
-    let board = board(selector)?;
-    // Before the board is leased: a broken check ends the command here.
+    let board = way.board(named, CHANGES)?;
+    // Before the board is held: a broken check ends the command here.
     let image::Built { bundle, report } = image::build(parent, root, image, broken, None, choice)?;
     let told = told(broken, image, Some(&report));
-    let mut client = lease(parent, &board)?;
-    write_image(parent, root, image, &bundle, &board, &mut client)?;
+    let mut held_board = way.hold(&board)?;
+    write_image(image, &bundle, &board, &mut held_board)?;
     if oer_build_image_build::console::of_image(parent, root, image)?
         == oer_build_image_build::console::Console::Hil
     {
-        let code = hil_run(image, &board, client, &bundle, timeout)?;
+        let code = hil_run(image, &board, held_board, &bundle, timeout)?;
         eprintln!("fw: ran {image}{told}");
         return Ok(code);
     }
-    let run = root
-        .join("target/fw/runs")
-        .join(format!("{}-{image}", timestamp(SystemTime::now())));
-    std::fs::create_dir_all(&run)?;
-    let log_path = run.join("log.txt");
-    let mut log = std::fs::File::create(&log_path)?;
-    let mut raw_log = std::fs::File::create(run.join("console.raw.txt"))?;
+    let mut kept = Kept::new(root, image)?;
     let tables = Tables::of_bundle(&bundle)?;
     let shown = tables.shown()?;
     let held = Held {
@@ -245,10 +173,10 @@ pub fn run(
         functions: &tables.functions,
     };
     let mut reader = Monitor::new(None);
-    let mut console = follow(&mut client, &board, true)?;
+    let mut console = follow(&mut held_board, Start::Resets)?;
     eprintln!(
         "fw: {} reset into {image}; reading its console for {}s",
-        board.id,
+        board.name(),
         timeout.as_secs()
     );
     let deadline = Deadline::after(Instant::now(), timeout);
@@ -261,7 +189,7 @@ pub fn run(
         } else {
             match console.next(left(&deadline).min(QUIET))? {
                 Some(octets) => {
-                    raw_log.write_all(&octets)?;
+                    kept.raw.write_all(&octets)?;
                     reader.take(&octets).lines
                 }
                 None => reader.quiet(),
@@ -270,7 +198,7 @@ pub fn run(
         for heard in heard {
             let text = heard.show(&held);
             println!("{text}");
-            writeln!(log, "{text}")?;
+            writeln!(kept.log, "{text}")?;
             flaws = flaws.saturating_add(usize::from(heard.is_a_flaw()));
             verdict = heard_verdict(&heard, &held);
             if verdict.is_some() {
@@ -282,7 +210,7 @@ pub fn run(
         }
     }
     drop(console);
-    eprintln!("fw: log {}", log_path.display());
+    eprintln!("fw: log {}", kept.path.display());
     let code = match verdict {
         // What did not come may be the end of the start before.
         Some(Verdict::Pass) if flaws > 0 => {
@@ -296,9 +224,9 @@ pub fn run(
             ExitCode::from(2)
         }
     };
-    let code = end_lease(&mut client, code);
+    let code = let_go(held_board, code);
     let last = format!("fw: ran {image}{told}");
-    writeln!(log, "{last}")?;
+    writeln!(kept.log, "{last}")?;
     eprintln!("{last}");
     Ok(code)
 }
@@ -318,16 +246,37 @@ fn told(
     broken.told([(image, checks)])
 }
 
-/// End the lease after its work answered `code`: the end is reported
-/// beside the work's result, and the code is the work's unless the work
-/// passed and the end did not
-/// ([`oer_lab_client::client::Ended::exit_code`]).
-fn end_lease(client: &mut Client, code: ExitCode) -> ExitCode {
-    let ended = client.release();
-    if let Some(report) = ended.report() {
+/// Let `held` go after its work answered `code`: an end that did not go well is told beside the work's result, and
+/// the code is the work's unless the work passed.
+fn let_go(held: access::Held<'_>, code: ExitCode) -> ExitCode {
+    let (code, report) = held.end(code);
+    if let Some(report) = report {
         eprintln!("fw: {report}");
     }
-    ended.exit_code(code)
+    code
+}
+
+/// What a command heard, kept: the lines as they were shown, and the octets as they came.
+struct Kept {
+    path: PathBuf,
+    log: std::fs::File,
+    raw: std::fs::File,
+}
+
+impl Kept {
+    /// A directory of its own for what `name` says.
+    fn new(root: &Path, name: &str) -> Result<Self> {
+        let run = root
+            .join("target/fw/runs")
+            .join(format!("{}-{name}", timestamp(SystemTime::now())));
+        std::fs::create_dir_all(&run)?;
+        let path = run.join("log.txt");
+        Ok(Self {
+            log: std::fs::File::create(&path)?,
+            raw: std::fs::File::create(run.join("console.raw.txt"))?,
+            path,
+        })
+    }
 }
 
 /// Print what the device said on `link` beside its answers.
@@ -349,9 +298,9 @@ fn print_notes(link: &oer_board_host_link::Link, held: &Held<'_, '_>) {
 /// the built image booted and said Hello within `timeout` (0), or not (2).
 fn hil_run(
     image: &str,
-    board: &stand::Board,
-    mut client: Client,
-    bundle: &oer_build_image_bundle::ImageBundle,
+    board: &Board,
+    mut held_board: access::Held<'_>,
+    bundle: &ImageBundle,
     timeout: Duration,
 ) -> Result<ExitCode> {
     let expected = bundle
@@ -366,19 +315,19 @@ fn hil_run(
         looked: &tables.looked,
         functions: &tables.functions,
     };
-    let mut open = |reset| -> Result<oer_board_host_link::Link> {
-        let line = oer_lab_client::line::bridge(console(&mut client, board, reset)?)?;
+    let mut open = |start| -> Result<oer_board_host_link::Link> {
+        let line = line(held_board.console(start)?)?;
         Ok(oer_board_host_link::Link::start(
             Box::new(line),
             std::sync::Arc::new(oer_os_clock::HostClock::new()),
         )?)
     };
     let deadline = Deadline::after(Instant::now(), timeout);
-    let mut link = open(true)?;
+    let mut link = open(Start::Resets)?;
     eprintln!(
         "fw: {} reset into {image}, which speaks over the host link: waiting {}s for its Hello; \
          its verdict is its scenario's (`cargo hil run`)",
-        board.id,
+        board.name(),
         timeout.as_secs()
     );
     // A start may begin with the reset of the whole chip that the program before it asked for,
@@ -393,7 +342,7 @@ fn hil_run(
         print_notes(&link, &held);
         eprintln!("fw: the console closed; waiting for the board");
         std::thread::sleep(REOPENS.pause);
-        link = open(false)?;
+        link = open(Start::Joins)?;
     };
     print_notes(&link, &held);
     drop(link);
@@ -417,32 +366,40 @@ fn hil_run(
             ExitCode::from(2)
         }
     };
-    Ok(end_lease(&mut client, code))
+    Ok(let_go(held_board, code))
 }
 
-/// Print `selector`'s console, after a reset into its flashed image when
-/// `start`, until the command is stopped. Without `start` it shows what the
-/// board runs now: in its ROM's download mode, unless an enclosing lease
-/// started an image.
-/// What `monitor` shows a board's lines by.
+/// What `monitor` shows a board's lines by, and until when.
 pub struct Watched {
     /// The board is reset into its flashed image first.
     pub start: bool,
     /// The image that runs on it: its texts are its bundle's.
     pub image: Option<String>,
     /// A file with the texts of an image, of another build too.
-    pub texts: Option<std::path::PathBuf>,
+    pub texts: Option<PathBuf>,
     /// What each lane is asked to let through.
     pub least: Option<oer_protocols_host_link_wire::Level>,
+    /// How long it is watched; until the command is stopped without it.
+    pub within: Option<Duration>,
+    /// The text whose first line ends the watch.
+    pub until: Option<String>,
 }
 
+/// Show a board's console, after a reset into its image where `watched` says so: until the time or the text that
+/// `watched` names, or until the command is stopped. What a bounded watch heard is kept.
+///
+/// It passes where the text came, or none was asked for.
 pub fn monitor(
-    parent: oer_os_process::Parent,
+    way: &Way<'_>,
     root: &Path,
-    selector: &str,
+    named: Option<&str>,
     watched: &Watched,
-) -> Result<()> {
-    let board = board(selector)?;
+) -> Result<ExitCode> {
+    let (uses, start) = match watched.start {
+        true => (CHANGES, Start::Resets),
+        false => (Uses::Watches, Start::Joins),
+    };
+    let board = way.board(named, uses)?;
     let tables = Tables::of(root, watched.image.as_deref(), watched.texts.clone())?;
     let shown = tables.shown()?;
     let held = Held {
@@ -451,79 +408,96 @@ pub fn monitor(
         functions: &tables.functions,
     };
 
-    let mut client = lease(parent, &board)?;
-    let first = chunks(console(&mut client, &board, watched.start)?);
-    let mut console = Followed::new(first, REOPENS, || {
-        console(&mut client, &board, false).map(chunks)
-    });
-    eprintln!("fw: console of {}", board.id);
+    let mut held_board = way.hold(&board)?;
+    let mut console = follow(&mut held_board, start)?;
+    eprintln!("fw: console of {}", board.name());
+    let bounded = watched.within.is_some() || watched.until.is_some();
+    let mut kept = match bounded {
+        true => Some(Kept::new(root, "monitor")?),
+        false => None,
+    };
+    let deadline = match watched.within {
+        Some(within) => Deadline::after(Instant::now(), within),
+        None => Deadline::never(),
+    };
     let mut monitor = Monitor::new(watched.least);
     // Whoever names an image or a level knows that the board speaks the link: a program whose
     // log waits to be asked says nothing before.
     let joins = watched.image.is_some() || watched.least.is_some();
     let mut asks: Vec<_> = joins.then(|| monitor.join()).into_iter().collect();
-    loop {
+    let mut came = false;
+    while !came {
+        let ended = deadline.has_passed(Instant::now());
         for ask in asks.drain(..) {
             if let Some(board) = console.held() {
                 board.send(&ask)?;
             }
         }
-        let lines = match console.next(QUIET)? {
-            Some(octets) => {
-                let told = monitor.take(&octets);
-                asks = told.asks;
-                if joins && octets == REOPENED {
-                    asks.push(monitor.join());
+        let lines = if ended {
+            monitor.end()
+        } else {
+            match console.next(left(&deadline).min(QUIET))? {
+                Some(octets) => {
+                    if let Some(kept) = &mut kept {
+                        kept.raw.write_all(&octets)?;
+                    }
+                    let told = monitor.take(&octets);
+                    asks = told.asks;
+                    if joins && octets == REOPENED {
+                        asks.push(monitor.join());
+                    }
+                    told.lines
                 }
-                told.lines
+                None => monitor.quiet(),
             }
-            None => monitor.quiet(),
         };
         for heard in lines {
-            println!("{}", heard.show(&held));
+            let text = heard.show(&held);
+            println!("{text}");
+            if let Some(kept) = &mut kept {
+                writeln!(kept.log, "{text}")?;
+            }
+            came = came || is_last(&text, watched.until.as_deref());
+        }
+        if ended {
+            break;
         }
     }
+    drop(console);
+    if let Some(kept) = &kept {
+        eprintln!("fw: log {}", kept.path.display());
+    }
+    let code = match &watched.until {
+        Some(until) if !came => {
+            eprintln!("fw: no line with `{until}` came");
+            ExitCode::FAILURE
+        }
+        Some(_) | None => ExitCode::SUCCESS,
+    };
+    Ok(let_go(held_board, code))
 }
 
-pub fn list_boards(parent: oer_os_process::Parent) -> Result<()> {
-    let boards = Client::open(parent, "cargo fw boards")?.inventory()?;
-    println!(
-        "{:<10} {:<18} {:<14} {:<13} {:<16} POWER-CYCLE",
-        "BOARD", "MAC", "USB", "TTY", "HUB PORT"
-    );
-    for board in boards {
-        if let Some(warning) = &board.warning {
-            eprintln!("warning: {warning}");
-        }
-        println!(
-            "{:<10} {:<18} {:<14} {:<13} {:<16} {}",
-            board.id.as_deref().unwrap_or("-"),
-            board.mac,
-            board.location,
-            board.tty.as_deref().unwrap_or("-"),
-            board.hub_port.as_deref().unwrap_or("-"),
-            match &board.power {
-                Ok(()) => "yes".to_owned(),
-                Err(why) => format!("no: {why}"),
-            }
-        );
-    }
+/// Whether `line` ends a watch that waits for `until`.
+fn is_last(line: &str, until: Option<&str>) -> bool {
+    until.is_some_and(|until| line.contains(until))
+}
+
+pub fn list_boards(way: &Way<'_>) -> Result<()> {
+    println!("{}", access::table(&way.boards()?));
     Ok(())
 }
 
-pub fn power_cycle(parent: oer_os_process::Parent, selector: &str) -> Result<ExitCode> {
-    let board = board(selector)?;
-    let mut client = lease(parent, &board)?;
-    eprintln!("fw: power-cycling {} through its hub port", board.id);
-    let after = client.run(
-        Operation::PowerCycle {
-            board: board.mac.clone(),
-        },
-        &mut std::io::sink(),
-        None,
-    )?;
-    eprintln!("fw: {} is back after {after} ms", board.id);
-    Ok(end_lease(&mut client, ExitCode::SUCCESS))
+/// Start the image of a board again.
+pub fn reset(way: &Way<'_>, named: Option<&str>) -> Result<ExitCode> {
+    let board = way.board(named, CHANGES)?;
+    let mut held = way.hold(&board)?;
+    let said = held.reset()?;
+    println!(
+        "fw: {} reset into its image: {}",
+        board.name(),
+        said.as_deref().unwrap_or("its ROM said no line")
+    );
+    Ok(let_go(held, ExitCode::SUCCESS))
 }
 
 pub fn build(
@@ -552,19 +526,16 @@ pub fn build(
     Ok(())
 }
 
-/// `cargo fw flash IMAGE --board BOARD`.
-///
-/// The board runs the image until the lease ends; then the service parks it
-/// in its ROM's download mode. `cargo fw monitor --start` runs it again.
+/// `cargo fw flash IMAGE`: the image is written and started, and runs on behind the command.
 pub fn flash_image(
     parent: oer_os_process::Parent,
+    (way, named): (&Way<'_>, Option<&str>),
     root: &Path,
     image_name: &str,
-    selector: &str,
     broken: WhenBroken,
     layout_seed: Option<NonZeroU32>,
 ) -> Result<ExitCode> {
-    let board = board(selector)?;
+    let board = way.board(named, CHANGES)?;
     if let Some(seed) = layout_seed {
         crate::idf::refuse_seed(&oer_os_files::Host, root, image_name, seed)?;
     }
@@ -584,9 +555,9 @@ pub fn flash_image(
             (bundle, Some(report))
         }
     };
-    let mut client = lease(parent, &board)?;
-    write_image(parent, root, image_name, &bundle, &board, &mut client)?;
-    let code = end_lease(&mut client, ExitCode::SUCCESS);
+    let mut held = way.hold(&board)?;
+    write_image(image_name, &bundle, &board, &mut held)?;
+    let code = let_go(held, ExitCode::SUCCESS);
     eprintln!(
         "fw: wrote {image_name}{}",
         told(broken, image_name, report.as_ref())
@@ -665,6 +636,13 @@ mod tests {
             of_a_line("OER-RESULT: pass example", &[]),
             Some(Verdict::Pass)
         );
+    }
+
+    #[test]
+    fn a_watch_ends_at_the_text_that_it_waits_for() {
+        assert!(is_last("rst:0x1 (POWERON)", Some("POWERON")));
+        assert!(!is_last("rst:0x1 (POWERON)", Some("linked")));
+        assert!(!is_last("rst:0x1 (POWERON)", None));
     }
 
     #[test]
