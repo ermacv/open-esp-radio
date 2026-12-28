@@ -323,11 +323,7 @@ impl<'a> Chip<'a> {
 /// The region `region` names in `image`'s script: a name of
 /// `[link.regions]`. The runtime sees stage two's PSRAM, the bootstrap the
 /// whole PSRAM and its flash window.
-pub(crate) fn region_name(
-    rows: &Layout,
-    image: SectionImage,
-    region: LinkRegion,
-) -> Result<&str> {
+pub(crate) fn region_name(rows: &Layout, image: SectionImage, region: LinkRegion) -> Result<&str> {
     let names = &rows.link.regions;
     Ok(match (image, region) {
         (_, LinkRegion::Sram) => &names.sram,
