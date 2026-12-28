@@ -880,6 +880,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         use oer_portable_machine_riscv::{cycle32, steps};
         let full = self.port.ring_full().unwrap_or(0);
         self.port.receive_sizes(asked.sizes);
+        self.port.close_auxiliaries(asked.closed);
         let mut then = (asked.behind > 0).then_some(asked.then);
         let until = timer
             .now()
@@ -902,6 +903,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
         let events = steps::WATCHED_AT.swap(u32::MAX, Relaxed);
         self.port.receive_sizes([1, 1]);
+        self.port.close_auxiliaries(false);
         let mut at = [[0_u16; 16]; 8];
         let mut what = [[0_u8; 16]; 8];
         let mut of = [[0_u16; 16]; 8];

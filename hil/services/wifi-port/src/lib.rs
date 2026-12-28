@@ -630,6 +630,8 @@ pub enum Gathered {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Sizes {
     pub sizes: [u8; 2],
+    /// The causes 5 and 24 are closed meanwhile.
+    pub closed: bool,
     pub micros: u32,
     /// No change at zero.
     pub behind: u8,

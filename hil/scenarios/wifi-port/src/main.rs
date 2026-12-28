@@ -1029,17 +1029,21 @@ fn key_change(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// A measure: what the two low octets of the MAC's receive control do to its causes.
 fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [station, _] = STATIONS;
+    // The sizes, and whether the causes 5 and 24 are closed.
     let each = [
-        [1, 1],
-        [2, 1],
-        [4, 1],
-        [8, 1],
-        [1, 2],
-        [1, 4],
-        [1, 8],
-        [1, 1],
+        ([1, 1], false),
+        ([2, 1], false),
+        ([4, 1], false),
+        ([8, 1], false),
+        ([1, 2], false),
+        ([1, 4], false),
+        ([1, 8], false),
+        ([1, 1], true),
+        ([4, 1], true),
+        ([1, 4], true),
+        ([1, 1], false),
     ];
-    let still = |sizes| (sizes, 0, [1, 1]);
+    let still = |(sizes, closed)| (sizes, 0, [1, 1], closed);
     // An agreement of no frame is none.
     for window in [0_u8, 2, 3, 4, 8, 10, 16] {
         boot(cx)?;
@@ -1095,7 +1099,7 @@ fn sizes(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 ([1, 4], [1, 1]),
             ] {
                 for behind in [2, 3, 6] {
-                    watched(cx, "changed", (from, behind, then), load)?;
+                    watched(cx, "changed", (from, behind, then, false), load)?;
                 }
             }
         }
@@ -1113,18 +1117,19 @@ enum Loads {
 fn watched(
     cx: &mut Cx<'_>,
     name: &str,
-    (sizes, behind, then): ([u8; 2], u8, [u8; 2]),
+    (sizes, behind, then, closed): ([u8; 2], u8, [u8; 2], bool),
     load: Loads,
 ) -> Result<(), Failure> {
     let [station, _] = STATIONS;
     let micros = 80_000;
     let asked = Sizes {
         sizes,
+        closed,
         micros,
         behind,
         then,
     };
-    let row = format!("sizes/{name}/{sizes:?}-{behind}-{then:?}").replace(' ', "");
+    let row = format!("sizes/{name}/{sizes:?}-{behind}-{then:?}-{closed}").replace(' ', "");
     take(cx, AP)?;
     let watch = cx.device(AP)?.post(asked)?;
     std::thread::sleep(Duration::from_millis(5));

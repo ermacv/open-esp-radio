@@ -776,6 +776,13 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
         self.parts.rx.down()
     }
 
+    /// The causes 5 and 24.
+    pub fn close_auxiliaries(&mut self, closed: bool) {
+        if let Some(runs) = self.parts.radio.runs() {
+            runs.mac.open().mac_mut().close_auxiliary_causes(closed);
+        }
+    }
+
     /// The two octets.
     pub fn receive_sizes(&mut self, sizes: [u8; 2]) {
         if let Some(runs) = self.parts.radio.runs() {
