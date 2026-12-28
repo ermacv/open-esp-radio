@@ -510,7 +510,7 @@ fn under_the_image_flags_every_call_is_marked_for_the_linker_s_relaxation() {
 fn loader_object(
     profile: &oer_build_chip_profile::Profile,
     trap_alignment: u64,
-    payload: usize,
+    (payload, ram): (usize, usize),
 ) -> Vec<u8> {
     use object::write::{Object, Symbol, SymbolSection};
     use object::{
@@ -542,6 +542,10 @@ fn loader_object(
         section: SymbolSection::Section(trap),
         flags: SymbolFlags::None,
     });
+    if ram > 0 {
+        let rest = object.add_section(vec![], b".text.rest".to_vec(), SectionKind::Text);
+        object.append_section_data(rest, &vec![0x13; ram], 4);
+    }
     let mut descriptor = vec![0; 256];
     descriptor[..4].copy_from_slice(&0xabcd5432_u32.to_le_bytes());
     descriptor[180] = 16;
@@ -561,8 +565,8 @@ fn loader_object(
     object.write().unwrap()
 }
 
-/// The octets of the fixture's payload.
-const PAYLOAD: usize = 64;
+/// The octets of the fixture's payload, and of its code in the RAM beside the entry and the trap.
+const PAYLOAD: (usize, usize) = (64, 0);
 
 /// The committed fixture of the staged encoder's test
 /// (`src/staged/fixtures/README.md`): the loader object's link through the
@@ -620,16 +624,16 @@ fn loader_fixture(
     linked
 }
 
-/// lld's run of [`loader_fixture`], its exception entry aligned to `trap_alignment`, its payload of
-/// `payload` octets.
+/// lld's run of [`loader_fixture`], its exception entry aligned to `trap_alignment`, with `payload` and `ram` octets of
+/// its payload and of code in the RAM.
 fn link_loader(
     directory: &Path,
     profile: &oer_build_chip_profile::Profile,
     split: bool,
     trap_alignment: u64,
-    payload: usize,
+    sizes: (usize, usize),
 ) -> std::process::Output {
-    let object = loader_object(profile, trap_alignment, payload);
+    let object = loader_object(profile, trap_alignment, sizes);
     let memory = profile.facts.memory.as_ref().unwrap();
     let staged = profile.facts.staged.as_ref().unwrap();
     // The bootstrap's script is the subject: the chip's rendered one,
@@ -737,7 +741,7 @@ fn a_payload_that_ends_about_a_page_is_encoded_with_each_segment_in_its_place() 
     for past in [-5_isize, -4, -3, -1, 0, 1, 4, 0x23, 0x24, 0x25] {
         let payload = page.checked_add_signed(past).unwrap();
         let directory = build.case(&format!("payload-{payload}"));
-        let linked = link_loader(&directory, &profile, true, alignment, payload);
+        let linked = link_loader(&directory, &profile, true, alignment, (payload, 0));
         assert!(
             linked.status.success(),
             "{past}: {}",
@@ -758,6 +762,66 @@ fn a_payload_that_ends_about_a_page_is_encoded_with_each_segment_in_its_place() 
             "{past}"
         );
     }
+}
+
+/// The packer fills the pages between two mapped segments with the RAM's octets. However many are left of the way
+/// behind them, also too few for the header of one record more, the second mapped segment lies where the script
+/// laid it, and the RAM has each of its octets.
+#[test]
+fn a_gap_that_the_ram_nearly_fills_is_encoded_with_each_segment_in_its_place() {
+    let profile = oer_build_chip_profile::Profile::tracked("esp32s31").unwrap();
+    let (stage, _) = oer_build_chip_boot_chain::tracked::second_stage("esp32s31").unwrap();
+    let table = oer_build_chip_boot_chain::partitions::read(
+        &mut oer_build_chip_boot_chain::tracked::Tracked,
+        "esp32s31",
+        16 << 20,
+    )
+    .unwrap();
+    let staged = profile.facts.staged.as_ref().unwrap();
+    let interrupts = profile.facts.interrupts.as_ref().unwrap();
+    let alignment = u64::from(interrupts.mtvec_alignment_bytes);
+    let header = staged.image_segment_header_bytes as usize;
+    // A payload that ends this far before a page, with the word that the script ends it by.
+    let short = 0x400;
+    let payload = staged.mmu_page_bytes as usize - header - 256 - short - 4;
+    let build = Build::new("toolchain-loader-gap", OnFailure::Remove);
+    let code = |name: &str, ram| {
+        let directory = build.case(name);
+        let linked = link_loader(&directory, &profile, true, alignment, (payload, ram));
+        assert!(
+            linked.status.success(),
+            "{}",
+            String::from_utf8_lossy(&linked.stderr)
+        );
+        let bytes = std::fs::read(directory.join("loader.elf")).unwrap();
+        let elf = oer_analysis_elf::Executable::read(&bytes).unwrap();
+        let code = elf.section_by_name(".text").unwrap().data.to_vec();
+        (directory, bytes, code)
+    };
+    let (_, _, least) = code("least", 4);
+    let mut refused = Vec::new();
+    for left in (0..=40).step_by(4) {
+        // Its record's header, and the header of the mapped segment.
+        let ram = short + header - 8 - 8 - left;
+        let (directory, bytes, code) = code(&format!("left-{left}"), 4 + ram - least.len());
+        assert_eq!(code.len(), ram);
+        let encoded = oer_build_image_build::staged::encode_application(
+            &profile,
+            &stage,
+            &table,
+            &bytes,
+            &loader_bundle(&directory, &profile),
+        );
+        match encoded {
+            Ok((_, report)) => assert_eq!(
+                report,
+                Some(oer_build_image_report::placement::BootstrapLoader { mapped_segments: 2 }),
+                "{left}"
+            ),
+            Err(error) => refused.push((left, error.to_string())),
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
 }
 
 #[test]
