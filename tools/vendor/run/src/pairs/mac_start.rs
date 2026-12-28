@@ -93,6 +93,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "the walker is off before the MAC is asked",
         "the core is held through the configuration, where the vendor masks and clears the bank",
         "the bank opens behind the preparation, for the causes with a handler alone",
+        "of a receive the success alone is open: bits 5 and 24, which the vendor opens, stay closed",
         "the second bank stays closed",
         "the receive buffers' words are the ring's cold publication's, the MAC's two limits round the \
          image's DMA memory among them",
@@ -354,11 +355,12 @@ const ADDRESS_CHECK: u32 = 0x8000_0000;
 ///    `HW_WIFIMAC_WORDS_ABOUT_A_START_20261223`: nothing stands in the bank.
 /// 3. **The bank opens behind the preparation**, once the core's gates are open, for the causes
 ///    that our handler serves: of the mask that the vendor stores at its end ours leaves out
-///    [`WITHOUT_A_HANDLER`]. Before it both banks are closed and cleared. SOURCE: the owner's word,
-///    2026-12-24, for the causes, and 2026-12-28 for the two that rise beside a receive's success,
-///    bits 5 and 24, which the vendor's handler clears and tells nobody of
-///    (`HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`);
+///    [`WITHOUT_A_HANDLER`] and [`BESIDE_A_RECEIVE`]. Before it both banks are closed and cleared.
+///    SOURCE: the owner's word, 2026-12-24, for the causes;
 ///    `HW_WIFIMAC_INTERRUPT_CLEAR_AT_ONCE_20261225` for the clears.
+///    **Of a receive the success alone is open.** The vendor opens bits 5 and 24 beside it, and its
+///    handler clears them and tells nobody; whatever they tell of the success tells too. SOURCE: the
+///    owner's word, 2026-12-28; `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228`.
 ///    **The second bank stays closed**, where `hal_he_init` opens the BSS color's collision, which
 ///    would raise the first bank's source and enter a handler that does not know it. SOURCE: the
 ///    owner's word, 2026-12-24; `HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`.
@@ -516,7 +518,7 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
         &mut steps,
         words::INTERRUPT_ENABLE,
         u32::MAX,
-        mask & !WITHOUT_A_HANDLER,
+        mask & !WITHOUT_A_HANDLER & !BESIDE_A_RECEIVE,
     );
     steps
 }
@@ -524,8 +526,11 @@ fn expected(vendor: &[Step]) -> Vec<Step> {
 /// The BSS color's collision, the second bank's one named cause.
 const COLOR_COLLISION: u32 = 1 << 12;
 
-/// The causes of the first bank that no handler of ours serves: bits 5, 6, 11, 23, 24, 27 and 28.
-const WITHOUT_A_HANDLER: u32 = 1 << 5 | 1 << 6 | 1 << 11 | 1 << 23 | 1 << 24 | 1 << 27 | 1 << 28;
+/// The causes of the first bank that no handler of ours serves: bits 6, 11, 23, 27 and 28.
+const WITHOUT_A_HANDLER: u32 = 1 << 6 | 1 << 11 | 1 << 23 | 1 << 27 | 1 << 28;
+
+/// Those that rise beside a receive's success: bits 5 and 24.
+const BESIDE_A_RECEIVE: u32 = 1 << 5 | 1 << 24;
 
 /// The units of one interrupt in the receive control, as the vendor stores them and as ours does.
 const UNITS: u32 = 0x0000_ff00;
