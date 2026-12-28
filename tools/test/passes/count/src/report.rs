@@ -1,9 +1,42 @@
 //! The report: Markdown, as a run of CI shows it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use crate::count::{Case, Of, STEPS};
+
+/// What a packet of an aggregate may cost in cycles, both harts together and everything on them
+/// counted: the condition of the throughput that is asked for, 112 Mb/s received.
+const CONDITIONS: [(&str, u64); 2] = [("received together", 26_900), ("sent together", 24_700)];
+
+/// Hundredths of a cycle an instruction takes: with its code in the cache, and as a board ran whole
+/// passes of the engine, the waits for lines among them.
+const PRICES: [u64; 2] = [210, 370];
+
+/// The engine's part of [`CONDITIONS`].
+fn conditions(now: &[Case]) -> String {
+    let mut text = String::new();
+    for case in now {
+        let Some((_, most)) = CONDITIONS
+            .iter()
+            .find(|(name, _)| case.name.starts_with(name))
+        else {
+            continue;
+        };
+        let instructions = each(case.engine.instructions, case.frames);
+        let [cached, seen] = PRICES.map(|price| instructions.saturating_mul(price) / 100);
+        text.push_str(&format!("| {} | {cached} | {seen} | {most} |\n", case.name));
+    }
+    if text.is_empty() {
+        return text;
+    }
+    format!(
+        "\nThe same in cycles a packet, beside what one may cost on both harts together, with the \
+         port, the network's stack and the application in it. An instruction is 2.1 cycles with its \
+         code in the cache, and 3.7 as a board ran whole passes.\n\n\
+         | case | the engine, cached | the engine, as on the board | may cost, all of it |\n\
+         |---|---:|---:|---:|\n{text}"
+    )
+}
 
 /// `total` over `count`, to the nearest.
 fn each(total: u64, count: u64) -> u64 {
@@ -66,20 +99,18 @@ fn functions(
     } else {
         ("", "")
     };
-    let _ = writeln!(
-        text,
-        "| function |{head} lines |{octets}\n|---|{line}---:|{under}"
-    );
+    text.push_str(&format!(
+        "| function |{head} lines |{octets}\n|---|{line}---:|{under}\n"
+    ));
     for (instructions, before, name) in rows.into_iter().take(most) {
         let of = now.get(name).cloned().unwrap_or_default();
-        let _ = write!(
-            text,
+        text.push_str(&format!(
             "| `{name}` | {} {} |",
             beside(instructions, before),
             each(of.lines, goes)
-        );
+        ));
         if sized {
-            let _ = write!(text, " {} |", of.octets);
+            text.push_str(&format!(" {} |", of.octets));
         }
         text.push('\n');
     }
@@ -93,16 +124,14 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
     );
     let of = |name: &str| before.and_then(|before| before.iter().find(|case| case.name == name));
     let (head, line) = heads(before.is_some());
-    let _ = writeln!(
-        text,
-        "| case |{head} lines | port and network |\n|---|{line}---:|---:|"
-    );
+    text.push_str(&format!(
+        "| case |{head} lines | port and network |\n|---|{line}---:|---:|\n"
+    ));
     for case in now {
         let was = before
             .map(|_| of(&case.name).map_or(0, |was| each(was.engine.instructions, was.frames)));
-        let _ = writeln!(
-            text,
-            "| {} | {} {} | {} |",
+        text.push_str(&format!(
+            "| {} | {} {} | {} |\n",
             case.name,
             beside(each(case.engine.instructions, case.frames), was),
             each(case.engine.lines, case.goes),
@@ -114,15 +143,14 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
                 ),
                 None => each(case.around, case.frames).to_string(),
             }
-        );
+        ));
     }
+    text.push_str(&conditions(now));
     for case in now {
         let was = of(&case.name);
-        let _ = writeln!(
-            text,
-            "\n<details><summary>{}</summary>\n\nSteps; one lies in another.\n\n| step |{head}\n|---|{line}",
+        text.push_str(&format!("\n<details><summary>{}</summary>\n\nSteps; one lies in another.\n\n| step |{head}\n|---|{line}\n",
             case.name
-        );
+        ));
         for (at, step) in STEPS.iter().enumerate() {
             let of = |case: &Case| {
                 let total = case.steps.get(at).copied().unwrap_or(0);
@@ -130,7 +158,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
             };
             let was = before.map(|_| was.map_or(0, of));
             if (of(case), was.unwrap_or(0)) != (0, 0) {
-                let _ = writeln!(text, "| `{step}` | {}", beside(of(case), was));
+                text.push_str(&format!("| `{step}` | {}\n", beside(of(case), was)));
             }
         }
         for (title, now, was) in [
@@ -145,7 +173,7 @@ pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String
                 was.map(|was| (&was.placed, was.frames)),
             ),
         ] {
-            let _ = writeln!(text, "\n{title}\n");
+            text.push_str(&format!("\n{title}\n\n"));
             functions(&mut text, (now, case.goes, case.frames), was, most);
         }
         text.push_str("\n</details>\n");
@@ -177,6 +205,20 @@ mod tests {
                 .collect(),
             ..Case::default()
         }
+    }
+
+    #[test]
+    fn an_aggregate_stands_beside_what_a_packet_may_cost() {
+        let together = Case {
+            name: String::from("received together with 1 client"),
+            ..case(&[("one", 40_000)])
+        };
+        let of_both = text(&[together, case(&[("one", 4)])], None, 9);
+        assert!(
+            of_both.contains("| received together with 1 client | 21000 | 37000 | 26900 |"),
+            "{of_both}"
+        );
+        assert!(!text(&[case(&[("one", 4)])], None, 9).contains("may cost"));
     }
 
     #[test]

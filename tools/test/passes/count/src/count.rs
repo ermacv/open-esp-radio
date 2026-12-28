@@ -38,11 +38,11 @@ const SENTINEL: u32 = 0xffff_fff0;
 const MOST: u64 = 500_000_000;
 /// The octets of a line of the code's cache.
 ///
-/// SOURCE: `soc/espressif/esp32s31/facts`, the L1 instruction cache's line.
+/// SOURCE(esp32s31): S31_CACHE_LINE_GEOMETRY, HW_S31_CODE_CACHE_LINE_WAIT_20261227.
 const LINE: u32 = 64;
 
 /// The engine's steps that the report tells, by the names of their functions: those that the
-/// board's counters stood around (`research/757-6` of the notes). They lie in each other:
+/// counters of a stand run stood around ([the page](../README.md)). They lie in each other:
 /// `intake` holds those from `answers` to `publish`, `grants` asks too, `publish` has the attempts.
 pub(crate) const STEPS: [&str; 14] = [
     "receive_round",

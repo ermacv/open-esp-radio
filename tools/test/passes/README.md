@@ -44,6 +44,15 @@ the network of the case are apart: their numbers say nothing of the chip's.
 - **Lines**: how many lines of 64 octets of the function's code one pass of the
   case runs through. Two functions may share a line.
 
+## Beside the condition
+
+A packet may cost 26 900 cycles received and 24 700 sent, on both harts together
+and with everything on them: the port, the network's stack, the application.
+That is what 112 Mb/s received asks for. The report puts the engine's part of an
+aggregate's packet beside it, at two prices of an instruction: 2.1 cycles, its
+code in the cache, and 3.7, as a board ran whole passes of the engine (392 000
+cycles for 105 800 instructions a forwarded frame, `relay` behind #2745).
+
 ## What it is worth
 
 A number is of the instructions and not of the time: a line of code that is not

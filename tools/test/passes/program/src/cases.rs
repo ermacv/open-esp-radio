@@ -623,9 +623,11 @@ macro_rules! cases {
             run(Way::$way, $linked);
         })*
 
+        // USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
         #[used]
         static CASES: [fn(); [$($together),*].len()] = [$($name),*];
         /// The frames of each case between two marks.
+        // USED-BY: `oer-tools-test-passes-count`, as the table above.
         #[used]
         static FRAMES: [u32; [$($together),*].len()] = [$($together as u32),*];
     };
