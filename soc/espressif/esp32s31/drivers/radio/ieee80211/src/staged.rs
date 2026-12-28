@@ -244,15 +244,16 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         freed
     }
 
-    /// The units that are down taken into the free places, in the ring's order; what the port cannot
+    /// The units that are down taken into the free places, in the ring's order, which `staged` says; what the port cannot
     /// give goes back at once, counted.
     pub fn stage<const BYTES: usize, const DOWN: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
         reception: &impl Reception,
-    ) -> (StagedPlaces, Up) {
-        self.stage_by(arena, ends, reception, |buffer| {
+        staged: &mut StagedPlaces,
+    ) -> Up {
+        self.stage_by(arena, ends, (reception, staged), |buffer| {
             arena.floor(buffer).copy::<HEADER>()
         })
     }
@@ -263,10 +264,10 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN>,
-        reception: &impl Reception,
+        (reception, staged): (&impl Reception, &mut StagedPlaces),
         header: impl Fn(&Handle<H::Brand>) -> [u8; HEADER],
-    ) -> (StagedPlaces, Up) {
-        let (mut staged, mut up) = (StagedPlaces::EMPTY, Up::Nothing);
+    ) -> Up {
+        let mut up = Up::Nothing;
         while let Some(at) = self.free() {
             let Ok(down) = ends.down.try_receive() else {
                 break;
@@ -320,7 +321,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
                 }
             }
         }
-        (staged, up)
+        up
     }
 
     /// Take the unit staged at `place`; `None`: none is staged there.

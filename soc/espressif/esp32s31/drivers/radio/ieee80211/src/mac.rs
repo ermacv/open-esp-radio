@@ -185,7 +185,7 @@ pub trait HandlerRaise {
 }
 
 /// The MAC bank's handler: one entry over it ([`mac_entry`]), which pends from this handler's witness
-/// (`here`): who serves the ring for a receive (`RxSuccess` or `Auxiliary`), the port's task for a
+/// (`here`): who serves the ring for a receive (`RxSuccess`), the port's task for a
 /// chain's end and for what closes the line.
 pub fn wifi_interrupt<E, R, S, P>(
     events: &mut E,
@@ -275,15 +275,12 @@ impl<S, P> MacRaise<S, P> {
         P: HandlerPend<R>,
     {
         self.seen.raise(seen);
-        // `Auxiliary` pends the ring's server too, not `RxSuccess` alone (the vendor's
-        // choice): for an addressed, acknowledged frame its entry comes first,
-        // often with the unit complete in the ring, and the `RxSuccess` entry
-        // 11 878 to 12 390 cycles later at 54 Mb/s and 17 170 to 18 408 at
-        // 6 Mb/s (37 to 58 us at 320 cycles a us), the time of the response on
-        // air.
+        // As the vendor, by `RxSuccess` alone. For an addressed, acknowledged frame `Auxiliary`
+        // has an entry of its own, 11 878 to 12 390 cycles before it at 54 Mb/s and 17 170 to
+        // 18 408 at 6 Mb/s (37 to 58 us at 320 cycles a us), the time of the response on air. The
+        // unit often lies in the ring by then: it waits for that long, and its server is woken once.
         // SOURCE: HW_RX_AUXILIARY_BEFORE_RX_SUCCESS_20261202.
-        if seen.contains(MacInterruptSeen::RxSuccess) || seen.contains(MacInterruptSeen::Auxiliary)
-        {
+        if seen.contains(MacInterruptSeen::RxSuccess) {
             self.ring.pend(here);
         }
         if !seen.intersection(PORTS).is_empty() {

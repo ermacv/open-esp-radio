@@ -3212,12 +3212,11 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         returned.len()
     }
 
-    fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
+    fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
         self.counts.services = self.counts.services.saturating_add(1);
-        let mut staged = StagedPlaces::EMPTY;
         if self.seen.contains(&Anomaly::WalkerLast) {
             // The place that saw the anomaly gives nothing until the stop.
-            return staged;
+            return;
         }
         if self.has(Fault::TakenPlaceWritten)
             && let Some(taken) = self.places.iter_mut().find(|place| place.holds())
@@ -3225,7 +3224,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             taken.bytes.fill(LEFT_OCTET);
         }
         while let Some(free) = self.vacancy() {
-            if staged.places().len() >= self.frontier
+            if staged.len() >= self.frontier
                 || (self.has(Fault::ServiceOneShort) && self.free_places() == 1)
             {
                 break;
@@ -3280,7 +3279,6 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             };
             staged.push(free.widen());
         }
-        staged
     }
 
     fn round_take(&mut self, _: &Sealed, place: Index<PORT_PLACES>) -> Option<Taken<Self::Held>> {

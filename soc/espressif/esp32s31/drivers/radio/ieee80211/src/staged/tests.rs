@@ -118,7 +118,7 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
         self.staging.open(self.ends.spares)
     }
-    fn round_service(&mut self, _: &Sealed) -> StagedPlaces {
+    fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
         let Self {
             staging,
             arena,
@@ -127,11 +127,10 @@ impl<H: Home> ReceivePort<'_> for Bench<H> {
             rules,
             ..
         } = self;
-        let (staged, up) = staging.stage_by(arena, ends, rules, |buffer| {
+        let up = staging.stage_by(arena, ends, (rules, staged), |buffer| {
             headers.borrow()[&arena.bytes(buffer)[NUMBER]]
         });
         self.up.push(up);
-        staged
     }
     fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<Held<H>>> {
         self.staging.take(&self.arena, place)
