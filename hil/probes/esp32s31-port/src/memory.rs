@@ -312,7 +312,7 @@ type OfLanes = Next<OfFragments>;
 static LANES: Place<OfLanes, [MaybeUninit<NetLanes>; SIDES]> =
     Place::new([const { MaybeUninit::uninit() }; SIDES]);
 type OfMarks = Next<OfLanes>;
-static MARKS: Place<OfMarks, [Marks; SIDES]> = Place::new([const { Marks::new() }; SIDES]);
+static MARKS: Place<OfMarks, [Marks<PEERS>; SIDES]> = Place::new([const { Marks::new() }; SIDES]);
 type OfNetEnds = Next<OfMarks>;
 /// The places of the two ends of an interface's lanes.
 type NetEnds = (MaybeUninit<NetRadio>, MaybeUninit<NetPort>);
