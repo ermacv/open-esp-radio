@@ -159,7 +159,6 @@ impl Point {
     }
 
     /// The point of two coordinates on the curve.
-    #[cfg(test)]
     pub fn of(x: &Number, y: &Number) -> Option<Self> {
         use p256::{EncodedPoint, elliptic_curve::sec1::FromEncodedPoint as _};
         let encoded = EncodedPoint::from_affine_coordinates(&octets(x), &octets(y), false);

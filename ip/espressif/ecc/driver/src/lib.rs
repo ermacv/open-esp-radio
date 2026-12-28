@@ -262,7 +262,8 @@ where
 ///
 /// SOURCE: `TRM_S31_V02_ECC`, 14.4.3: the constant-time mode is a
 /// multiplication's of a point. `HW730_S31_ECC_SCALARS_20261228`: its time still tells of the scalar
-/// by up to some 3 us of 7.4 ms, the same each time, and showed nothing of the point.
+/// by up to some 3 us of 7.4 ms, the same each time. `HW730_S31_ECC_POINTS_20261228`: it told nothing
+/// of the point.
 const fn calculation(work: WorkMode) -> Calculation {
     Calculation {
         work,
