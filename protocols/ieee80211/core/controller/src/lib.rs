@@ -30,11 +30,13 @@ use oer_protocols_radio_contracts_installation::PoolPath;
 
 pub mod access_point;
 pub mod both;
+pub mod failing;
 pub mod permission;
 mod radio;
 pub mod retry;
 pub mod station;
 
+use failing::{Failing, IsDown, RadioFailure, RadioPolicy, Verdict};
 use permission::{Permission, kind};
 use radio::{Heard, Radio};
 
@@ -55,6 +57,8 @@ use sealed::Sealed;
 pub enum On {
     Runs,
     Off,
+    /// It failed, and is not asked to run before then.
+    Pauses(Instant),
 }
 
 /// What the roles want of the radio.
@@ -174,12 +178,16 @@ pub trait Roles<'id>: Sealed {
     #[doc(hidden)]
     fn deadline(&self) -> Option<Instant>;
     #[doc(hidden)]
-    fn not_started(&mut self, now: Instant, why: NotStarted);
+    fn not_started(&mut self, now: Instant, on: On, why: NotStarted);
+    /// The radio failed for the last time: each role that is wanted is given up, before it hears of that failure.
+    #[doc(hidden)]
+    fn radio_off(&mut self, why: RadioFailure);
     /// The run is over: each of them ends it.
     #[doc(hidden)]
     fn run_over(
         &mut self,
         now: Instant,
+        on: On,
         by: ArbiterEnd,
         arbiter: &mut Arbiter<'id, Self::Channel, Self::ArbiterPath>,
     );
@@ -274,6 +282,9 @@ pub enum Action<'a, 'id, R: Roles<'id> + 'a, T> {
     Role(R::Order),
     /// To the curve engine, whose answer is [`Controller::computed`].
     Compute(R::Operation<'a>),
+    /// All that is under the port is to be taken down, no run being there. Its end is [`Controller::is_down`], and
+    /// the radio is not asked to run before it.
+    TakeDown,
     /// To the application.
     Tell(R::Told),
     /// The last one: the installation is released.
@@ -286,6 +297,7 @@ pub enum Action<'a, 'id, R: Roles<'id> + 'a, T> {
 pub struct Controller<'a, 'id, R: Roles<'id>, T> {
     arbiter: &'a mut Arbiter<'id, R::Channel, R::ArbiterPath>,
     radio: Radio<T, R::Channel>,
+    failing: Failing,
     roles: R,
     life: Life<'id>,
     decided: Decided<'id, R::Channel, R::ArbiterPath>,
@@ -309,18 +321,21 @@ enum Life<'id> {
 
 impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
     /// The controller of a stopped radio, made in `place`, where it stays, of the `roles` and of the
-    /// tickets of the radio's lane, with the application's permissions. Nothing is wanted yet.
+    /// tickets of the radio's lane, with the application's permissions; a radio that fails is tried again by
+    /// `policy`. Nothing is wanted yet.
     pub fn place<'p>(
         place: &'p mut MaybeUninit<Self>,
         arbiter: &'a mut Arbiter<'id, R::Channel, R::ArbiterPath>,
         roles: R::Parts,
         tickets: RadioTickets<T>,
+        policy: &'static RadioPolicy,
     ) -> (Occupied<'p, Self>, Permissions<'id, R::Permissions>) {
         let controller = Occupied::fill(
             place,
             Self {
                 arbiter,
                 radio: Radio::Off(tickets),
+                failing: Failing::new(policy),
                 roles: R::of(roles),
                 life: Life::Lives,
                 decided: Decided::Nothing,
@@ -360,8 +375,14 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
     pub fn radio_ended(&mut self, now: Instant, ended: RadioEnded<T>) {
         match self.radio.hear(ended) {
             Heard::Nothing => {}
-            Heard::Started(on) => self.arbiter.begins(on),
-            Heard::NotStarted(why) => self.roles.not_started(now, why),
+            Heard::Started(on) => {
+                self.failing.started(now);
+                self.arbiter.begins(on);
+            }
+            Heard::NotStarted(why) => {
+                let on = self.radio_failed(now, RadioFailure::Start(why));
+                self.roles.not_started(now, on, why);
+            }
             Heard::Moved => self.arbiter.moved(MoveDone::Moved),
             Heard::NotBegun => self.arbiter.moved(MoveDone::NotBegun),
         }
@@ -381,8 +402,32 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
     pub fn ends_read(&mut self, now: Instant) {
         if let Some(by) = self.radio.fell() {
             self.arbiter.ends(by);
-            self.roles.run_over(now, by, self.arbiter);
+            let on = match by {
+                ArbiterEnd::PortFailed => self.radio_failed(now, RadioFailure::RunOver),
+                ArbiterEnd::Stopped => {
+                    self.failing.halted();
+                    On::Off
+                }
+            };
+            self.roles.run_over(now, on, by, self.arbiter);
         }
+    }
+
+    /// The radio failed: what that is for the roles, which are given up behind the last failure.
+    fn radio_failed(&mut self, now: Instant, why: RadioFailure) -> On {
+        match self.failing.failed(now) {
+            Verdict::Again(from) => On::Pauses(from),
+            Verdict::Off => {
+                self.roles.radio_off(why);
+                On::Off
+            }
+        }
+    }
+
+    /// Hear that all under the port is down, which [`Action::TakeDown`] asked for.
+    pub fn is_down(&mut self, now: Instant, down: IsDown) {
+        self.failing.is_down(down);
+        self.failing.due(now);
     }
 
     /// Take a received frame. A turn takes as many as their lane has tickets at the most, for they come
@@ -414,15 +459,20 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
 
     /// Act on the deadlines that are over at `now`.
     pub fn due(&mut self, now: Instant, events: &mut impl EventSink<R::Event>) {
+        self.failing.due(now);
         self.roles.due(now, events);
     }
 
     /// When the controller wants a turn though nothing comes.
     pub fn deadline(&self) -> Option<Instant> {
-        [self.roles.deadline(), self.arbiter.poll_deadline()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.roles.deadline(),
+            self.arbiter.poll_deadline(),
+            self.failing.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// The next step at `now`; `None` when nothing is left until an input or [`Self::deadline`].
@@ -457,6 +507,12 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         {
             return Some(Action::Role(order));
         }
+        // One that shuts down releases the installation, and what is under it is the application's then.
+        if let Life::Lives = self.life
+            && self.failing.goes_down()
+        {
+            return Some(Action::TakeDown);
+        }
         if let Some(command) = self.asks_the_radio(now) {
             return Some(Action::Radio(command));
         }
@@ -466,7 +522,10 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
         let on = if self.radio.serves() {
             On::Runs
         } else {
-            On::Off
+            match self.failing.holds() {
+                Some(until) => On::Pauses(until),
+                None => On::Off,
+            }
         };
         match self.roles.step(now, on, self.arbiter, lent, events) {
             Step::Orders(order) => Some(Action::Role(order)),
@@ -489,15 +548,19 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
     }
 
     /// What the radio is asked for the roles: to run for one that is tried, and to stop when no one of
-    /// them needs it. A command of a role's that is out is waited for in either case.
+    /// them needs it. A command of a role's that is out is waited for in either case, and so is what holds a
+    /// radio back that failed.
     fn asks_the_radio(&mut self, now: Instant) -> Option<RadioCommand<T, PortChannel<R::Channel>>> {
         match (self.roles.wants(), &self.life) {
-            (Wants::Run(on), Life::Lives) => self.radio.run(on, on.supported()),
+            (Wants::Run(on), Life::Lives) if self.failing.holds().is_none() => {
+                self.radio.run(on, on.supported())
+            }
             (Wants::Nothing, Life::Lives) => self.radio.halt(),
             (Wants::Nothing, Life::ShutsDown(_)) => {
                 if self.radio.is_off() {
                     // There is no run: they end as behind one, which gives their permits.
-                    self.roles.run_over(now, ArbiterEnd::Stopped, self.arbiter);
+                    self.roles
+                        .run_over(now, On::Off, ArbiterEnd::Stopped, self.arbiter);
                 }
                 self.radio.halt()
             }
@@ -510,7 +573,11 @@ impl<'a, 'id, R: Roles<'id>, T> Controller<'a, 'id, R, T> {
 
     /// The installation is released: everything goes back.
     fn retires(&mut self) -> Option<Retired<'id, T, R::Permits>> {
-        if !self.radio.is_released() || !matches!(self.life, Life::ShutsDown(_)) {
+        if !self.radio.is_released()
+            || !matches!(self.life, Life::ShutsDown(_))
+            // Its end comes to this controller yet.
+            || self.failing.awaits_down()
+        {
             return None;
         }
         let roles = self.roles.gives()?;

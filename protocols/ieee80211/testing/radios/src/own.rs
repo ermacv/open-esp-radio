@@ -24,6 +24,7 @@ use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointAlone, AccessPointAsk, AccessPointParts, AccessPointPolicy, AccessPointRefused,
     AccessPointTold,
 };
+use oer_protocols_ieee80211_core_controller::failing::IsDown;
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -165,6 +166,12 @@ impl<'r, 'id, 'b, 'c, 'q, 'w, T> Above<'id, Alone<'r, 'id, 'b, 'c, 'q, 'w>, T, I
     fn completion(&mut self) -> Option<Completion<ResponderAsker>> {
         self.log.computed = false;
         self.curve.completion()
+    }
+    fn take_down(&mut self) {
+        self.log.take_down();
+    }
+    fn is_down(&mut self) -> Option<IsDown> {
+        self.log.down.take()
     }
     fn retired(
         &mut self,
@@ -394,6 +401,7 @@ pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owne
                                                 arbiter,
                                                 roles,
                                                 RadioTickets::of(radio.tickets),
+                                                plan.radio,
                                             );
                                         let mut radio_up = radio::ControllerEnd {
                                             commands: radio.send,
