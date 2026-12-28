@@ -3,15 +3,10 @@
 use oer_portable_values_wire::Reader;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
-    block_ack::frame::BarControlFields,
+    block_ack::{BlockAckVariant, frame::BarControlFields},
     qos::Tid,
     sequence::{SequenceControl, SequenceNumber},
 };
-
-/// BA Type of a Compressed BlockAck.
-///
-/// SOURCE: IEEE Std 802.11-2024, 9.3.1.8.1, Table 9-37 (BlockAck frame variant encoding).
-const COMPRESSED: u8 = 2;
 
 /// A Compressed BlockAck.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,7 +36,7 @@ impl<'a> BlockAck<'a> {
         let originator = Eui48::read(&mut reader).ok()?;
         let recipient = Eui48::read(&mut reader).ok()?;
         let control = BarControlFields::from_bytes(reader.read().ok()?);
-        if control.bar_type() != COMPRESSED {
+        if control.bar_type() != BlockAckVariant::Compressed {
             return None;
         }
         let starting = SequenceControl::from_bytes(reader.read().ok()?);

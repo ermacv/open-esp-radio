@@ -7,7 +7,7 @@ use crate::{Akm, Kck, Ptk, RsnInterface, RsnKeyConfirmationKey};
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::eapol::{
-    EapolKey, EapolParseError, KeyDataElements, KeyInformation,
+    EapolKey, EapolLength, EapolParseError, KeyDataElements, KeyInformation,
 };
 use oer_protocols_ieee80211_wire::element::ElementId;
 
@@ -117,7 +117,7 @@ impl<'a> EapolKeyFrame<'a> {
         EapolKeyMessage::of(self.key_info(), self.key_data())
     }
 
-    pub const fn key_length(self) -> u16 {
+    pub const fn key_length(self) -> EapolLength {
         self.0.key_length()
     }
 

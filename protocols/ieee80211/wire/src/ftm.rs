@@ -799,16 +799,16 @@ oer_portable_values_wire::bitfield! {
         pub retry, with_retry: u8 = 2..7;
         pub status_reserved, with_status_reserved: bool = 7..8;
         pub bursts, with_bursts: (u8) = 8..12;
-        pub duration, with_duration: (u8) = 12..16;
-        pub min_delta, with_min_delta: {u8} = 16..24;
-        pub partial_tsf, with_partial_tsf: {u16} = 24..40;
+        duration, with_duration: (u8) = 12..16;
+        min_delta, with_min_delta: {u8} = 16..24;
+        partial_tsf, with_partial_tsf: {u16} = 24..40;
         pub no_partial_tsf, with_no_partial_tsf: bool = 40..41;
         pub asap_capable, with_asap_capable: bool = 41..42;
         pub asap, with_asap: bool = 42..43;
         pub ftms, with_ftms: (u8) = 43..48;
         pub bandwidth_reserved, with_bandwidth_reserved: u8 = 48..50;
         pub bandwidth, with_bandwidth: (u8) = 50..56;
-        pub burst_period, with_burst_period: {u16} = 56..72;
+        burst_period, with_burst_period: {u16} = 56..72;
     }
 }
 oer_portable_values_wire::bitfield! {
@@ -817,7 +817,7 @@ oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.6.7.33 (Fine Timing Measurement
     /// frame format).
     pub struct FtmTimestampField[6] (little) {
-        pub picoseconds, with_picoseconds: (u64) = 0..48;
+        picoseconds, with_picoseconds: (u64) = 0..48;
     }
 }
 

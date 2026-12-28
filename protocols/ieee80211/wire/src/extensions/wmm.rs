@@ -319,7 +319,7 @@ oer_portable_values_wire::bitfield! {
         pub aci, with_aci: (u8) = 5..7;
         pub ecw_min, with_ecw_min: (u8) = 8..12;
         pub ecw_max, with_ecw_max: (u8) = 12..16;
-        pub txop, with_txop: {u16} = 16..32;
+        txop, with_txop: {u16} = 16..32;
     }
 }
 oer_portable_values_wire::bitfield! {

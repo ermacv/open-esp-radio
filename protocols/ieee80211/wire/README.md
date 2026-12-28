@@ -35,21 +35,6 @@ Counted RSN lists retain complete borrowed byte spans and yield fixed arrays.
 The writers of an access point's own frames take an array that holds their
 longest frame, which the build checks, and answer its length.
 
-## Known defects
-
-- **Channel 14 is admitted regardless of the regulatory domain and the PHY.**
-  `channel.rs::Ghz2_4Channel::new` accepts channel 14 at 20 MHz, while
-  the ESP32-S31 PHY rejects it (`PhyChipChannelRequest::validate`). A caller
-  gets a channel the radio cannot tune and that most countries forbid.
-  Channel 14 is legal only where the regulatory domain allows it and the PHY
-  supports it.
-- **A-MSDU subframes are parsed lazily** (`data.rs::AmsduSubframes`): a
-  malformed later subframe surfaces only after earlier ones were yielded.
-- **`ccmp.rs::ccmp_header`** is a public, unvalidated header builder with
-  only test callers.
-- **Listen Interval** is read and dropped (`ap.rs::parse_ap_management_request`):
-  an access point cannot bound what it keeps for a sleeping client by it.
-
 Channels hold a one-byte index into a const table of admitted geometries;
 frequency accessors and `RadioChannel::span` are total table reads. PHY rates
 hold only their parameters; exhaustive const maps supply rates and N_DBPS. PPDU duration

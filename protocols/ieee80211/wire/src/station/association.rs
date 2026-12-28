@@ -557,22 +557,8 @@ pub fn parse_association_response(
             wmm_element = crate::scan::ElementPresence::Present;
             wmm_parameters = parse_wmm_parameter_element(element).or(wmm_parameters);
         }
-        if id == ElementId::TIMEOUT_INTERVAL
-            && let [
-                _,
-                _,
-                crate::management::TIMEOUT_INTERVAL_ASSOCIATION_COMEBACK,
-                a,
-                b,
-                c,
-                d,
-                ..,
-            ] = *element
-        {
-            let comeback =
-                crate::management::TimeoutIntervalValue::from_bytes([a, b, c, d]).value();
-            association_comeback =
-                (comeback != 0).then_some(crate::tsf::ComebackTime::new(comeback));
+        if id == ElementId::TIMEOUT_INTERVAL {
+            association_comeback = crate::management::association_comeback(element);
         }
         remaining = tail;
     }

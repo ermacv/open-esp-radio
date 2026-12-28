@@ -12,8 +12,7 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::eapol::{
-    GTK_KDE_LEN, GtkKde, GtkKdeInfo, IGTK_KDE_LEN, IgtkKde, Kde, KeyDataElements, key_data_padding,
-    write_key_data_padding,
+    GtkKde, GtkKdeInfo, IgtkKde, Kde, KeyDataElements, key_data_padding,
 };
 use oer_protocols_ieee80211_wire::element::ElementId;
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
@@ -170,55 +169,38 @@ impl<const N: usize> RsnPlainKeyData<N> {
         gtk: &RsnGtk,
         igtk: Option<&RsnIgtk>,
     ) -> Result<Self, RsnFrameError> {
-        let igtk_len = if igtk.is_some() { IGTK_KDE_LEN } else { 0 };
-        let elements_len = rsne
-            .len()
-            .checked_add(rsnxe.len())
-            .ok_or(RsnFrameError::CapacityExceeded)?;
-        let unpadded_len = elements_len
-            .checked_add(GTK_KDE_LEN)
-            .and_then(|len| len.checked_add(igtk_len))
-            .ok_or(RsnFrameError::CapacityExceeded)?;
-        let padding = key_data_padding(unpadded_len).ok_or(RsnFrameError::CapacityExceeded)?;
-        let len = unpadded_len
-            .checked_add(padding)
-            .ok_or(RsnFrameError::CapacityExceeded)?;
-        let mut bytes = heapless::Vec::new();
-        bytes
-            .resize(len, 0)
-            .map_err(|_| RsnFrameError::CapacityExceeded)?;
-        let (elements, rest) = bytes
-            .as_mut_slice()
-            .split_at_mut_checked(elements_len)
-            .ok_or(RsnFrameError::CapacityExceeded)?;
-        for (target, source) in elements.iter_mut().zip(rsne.iter().chain(rsnxe)) {
-            *target = *source;
-        }
-        let (gtk_kde, rest) = rest
-            .split_first_chunk_mut::<GTK_KDE_LEN>()
-            .ok_or(RsnFrameError::CapacityExceeded)?;
-        *gtk_kde = GtkKde {
-            info: GtkKdeInfo::new(gtk.key_id),
-            key: gtk.key().as_bytes(),
-        }
-        .encode();
-        let padding_bytes = match igtk {
-            Some(igtk) => {
-                let (igtk_kde, rest) = rest
-                    .split_first_chunk_mut::<IGTK_KDE_LEN>()
-                    .ok_or(RsnFrameError::CapacityExceeded)?;
-                *igtk_kde = IgtkKde {
+        // Filled in its place: what a refusal leaves of a key is erased with it.
+        let mut data = Self {
+            bytes: heapless::Vec::new(),
+        };
+        data.push(rsne)?;
+        data.push(rsnxe)?;
+        data.push(
+            &GtkKde {
+                info: GtkKdeInfo::new(gtk.key_id),
+                key: gtk.key().as_bytes(),
+            }
+            .encode(),
+        )?;
+        if let Some(igtk) = igtk {
+            data.push(
+                &IgtkKde {
                     key_id: igtk.key_id().field(),
                     packet_number: igtk.packet_number(),
                     key: igtk.key().as_bytes(),
                 }
-                .encode();
-                rest
-            }
-            None => rest,
-        };
-        write_key_data_padding(padding_bytes);
-        Ok(Self { bytes })
+                .encode(),
+            )?;
+        }
+        let padding = key_data_padding(&data.bytes);
+        data.push(padding)?;
+        Ok(data)
+    }
+
+    fn push(&mut self, octets: &[u8]) -> Result<(), RsnFrameError> {
+        self.bytes
+            .extend_from_slice(octets)
+            .map_err(|_| RsnFrameError::CapacityExceeded)
     }
 
     pub fn as_bytes(&self) -> &[u8] {

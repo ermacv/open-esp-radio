@@ -66,6 +66,9 @@ oer_portable_values_wire::bitfield! {
 }
 
 impl EapolLength {
+    /// No octets.
+    pub const ZERO: Self = Self::of(0);
+
     /// The field holding `value`.
     pub const fn of(value: u16) -> Self {
         Self::from_bytes([0; 2]).with_value(value)
@@ -201,26 +204,25 @@ impl GtkKdeInfo {
     }
 }
 
-/// The header of a KDE of `data_type` whose data has `data_len` octets;
-/// `None` when the KDE would not fit its one-octet Length.
-pub const fn kde_header(data_type: KdeDataType, data_len: usize) -> Option<[u8; KDE_HEADER_LEN]> {
+/// The header of a KDE of `data_type` whose data has `DATA` octets, which
+/// the build checks to fit its one-octet Length.
+const fn kde_header<const DATA: usize>(data_type: KdeDataType) -> [u8; KDE_HEADER_LEN] {
     // Length counts the OUI, the Data Type and the data.
-    let Some(length) = data_len.checked_add(4) else {
-        return None;
-    };
-    let Ok(length) = oer_portable_values_bounded::Length::<{ u8::MAX as usize }>::new(length)
-    else {
-        return None;
+    let length = const {
+        match oer_portable_values_bounded::Length::<{ u8::MAX as usize }>::new(DATA + 4) {
+            Ok(length) => length.to_u8(),
+            Err(_) => panic!("a KDE's data fits its one-octet Length"),
+        }
     };
     let [o0, o1, o2] = RSN_OUI;
-    Some([
+    [
         ElementId::VENDOR_SPECIFIC.value(),
-        length.to_u8(),
+        length,
         o0,
         o1,
         o2,
         data_type.value(),
-    ])
+    ]
 }
 
 /// One KDE of the IEEE 802.11 OUI: its Data Type and data.
@@ -403,8 +405,8 @@ impl<'a> EapolKey<'a> {
         self.key_information
     }
 
-    pub const fn key_length(self) -> u16 {
-        self.key_length.value()
+    pub const fn key_length(self) -> EapolLength {
+        self.key_length
     }
 
     pub const fn replay_counter(self) -> ReplayCounter {
@@ -459,7 +461,7 @@ pub struct EapolKeyFields<'a> {
 pub struct EapolKeyFixedFields {
     pub protocol_version: EapolProtocolVersion,
     pub key_information: KeyInformation,
-    pub key_length: u16,
+    pub key_length: EapolLength,
     pub replay_counter: ReplayCounter,
     pub nonce: Nonce,
     pub key_rsc: [u8; 8],
@@ -503,7 +505,7 @@ impl EapolKeyFields<'_> {
             &EapolLength::of(body_len).to_bytes(),
             &[RSN_KEY_DESCRIPTOR_TYPE],
             &fields.key_information.to_bytes(),
-            &EapolLength::of(fields.key_length).to_bytes(),
+            &fields.key_length.to_bytes(),
             &KeyReplayCounter::of(fields.replay_counter).to_bytes(),
             fields.nonce.octets(),
             &[0; 16],
@@ -550,10 +552,7 @@ pub const PMKID_KDE_LEN: usize = KDE_HEADER_LEN + RSN_PMKID_LEN;
 
 /// The complete PMKID KDE, which Message 1 names its PMK by.
 pub fn pmkid_kde(pmkid: &Pmkid) -> [u8; PMKID_KDE_LEN] {
-    const HEADER: [u8; KDE_HEADER_LEN] = match kde_header(KdeDataType::PMKID, RSN_PMKID_LEN) {
-        Some(header) => header,
-        None => panic!("PMKID KDE geometry"),
-    };
+    const HEADER: [u8; KDE_HEADER_LEN] = kde_header::<{ RSN_PMKID_LEN }>(KdeDataType::PMKID);
     let mut kde = [0; PMKID_KDE_LEN];
     for (target, source) in kde.iter_mut().zip(HEADER.iter().chain(pmkid.octets())) {
         *target = *source;
@@ -580,10 +579,7 @@ impl<'a> GtkKde<'a> {
     /// The complete KDE.
     pub fn encode(&self) -> [u8; GTK_KDE_LEN] {
         const HEADER: [u8; KDE_HEADER_LEN] =
-            match kde_header(KdeDataType::GTK, GTK_KDE_LEN - KDE_HEADER_LEN) {
-                Some(header) => header,
-                None => panic!("GTK KDE geometry"),
-            };
+            kde_header::<{ GTK_KDE_LEN - KDE_HEADER_LEN }>(KdeDataType::GTK);
         let mut kde = [0; GTK_KDE_LEN];
         let [info] = self.info.to_bytes();
         for (target, source) in kde
@@ -623,10 +619,7 @@ impl<'a> IgtkKde<'a> {
     /// The complete KDE.
     pub fn encode(&self) -> [u8; IGTK_KDE_LEN] {
         const HEADER: [u8; KDE_HEADER_LEN] =
-            match kde_header(KdeDataType::IGTK, IGTK_KDE_LEN - KDE_HEADER_LEN) {
-                Some(header) => header,
-                None => panic!("IGTK KDE geometry"),
-            };
+            kde_header::<{ IGTK_KDE_LEN - KDE_HEADER_LEN }>(KdeDataType::IGTK);
         let mut kde = [0; IGTK_KDE_LEN];
         let id = self.key_id.to_bytes();
         for (target, source) in kde.iter_mut().zip(
@@ -642,33 +635,25 @@ impl<'a> IgtkKde<'a> {
     }
 }
 
-/// The padding octets a Key Data field of `unpadded` octets takes before AES
-/// key wrap: to at least 16 octets and a multiple of 8, the first padding
-/// octet 0xdd and the rest zero. `None` when the padded length overflows.
+/// The padding that goes behind the Key Data `unpadded` before AES key wrap: to
+/// at least 16 octets and a multiple of 8, the first padding octet 0xdd and
+/// the rest zero.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 12.7.2 (Key Data padding) and RFC 3394
 /// (the key wrap takes at least two 64-bit blocks).
-pub const fn key_data_padding(unpadded: usize) -> Option<usize> {
-    let padding = match 16_usize.checked_sub(unpadded) {
+pub fn key_data_padding(unpadded: &[u8]) -> &'static [u8] {
+    static PADDING: [u8; 16] = {
+        let mut octets = [0; 16];
+        octets[0] = ElementId::VENDOR_SPECIFIC.value();
+        octets
+    };
+    let length = match PADDING.len().checked_sub(unpadded.len()) {
         Some(short) if short > 0 => short,
         // The octets that round the length up to a multiple of eight.
-        _ => unpadded.wrapping_neg() % 8,
+        _ => unpadded.len().wrapping_neg() % 8,
     };
-    match unpadded.checked_add(padding) {
-        Some(_) => Some(padding),
-        None => None,
-    }
-}
-
-/// Write Key Data padding into `padding`: 0xdd, then zeros.
-pub fn write_key_data_padding(padding: &mut [u8]) {
-    let mut octets = padding.iter_mut();
-    if let Some(first) = octets.next() {
-        *first = ElementId::VENDOR_SPECIFIC.value();
-    }
-    for octet in octets {
-        *octet = 0;
-    }
+    // Never longer than the padding of nothing.
+    PADDING.get(..length).unwrap_or(&PADDING)
 }
 
 /// A Key Data field whose elements cannot be read.
@@ -764,7 +749,7 @@ mod tests {
         let fixed = EapolKeyFixedFields {
             protocol_version: EapolProtocolVersion::V2004,
             key_information: KeyInformation::from_raw(0x13ca),
-            key_length: 0x0110,
+            key_length: EapolLength::of(0x0110),
             replay_counter: ReplayCounter::new(0x0102_0304_0506_0708),
             nonce: Nonce::new(nonce),
             key_rsc,
@@ -781,7 +766,7 @@ mod tests {
         let key = EapolKey::parse(bytes).unwrap();
         assert_eq!(key.protocol_version(), EapolProtocolVersion::V2004);
         assert_eq!(key.key_information().raw(), 0x13ca);
-        assert_eq!(key.key_length(), 0x0110);
+        assert_eq!(key.key_length(), EapolLength::of(0x0110));
         assert_eq!(
             key.replay_counter(),
             ReplayCounter::new(0x0102_0304_0506_0708)
@@ -827,7 +812,7 @@ mod tests {
 
     #[test]
     fn a_kde_round_trips_and_a_short_or_foreign_one_is_refused() {
-        let header = kde_header(KdeDataType::GTK, 18).unwrap();
+        let header = kde_header::<18>(KdeDataType::GTK);
         assert_eq!(header, [0xdd, 22, 0x00, 0x0f, 0xac, 1]);
         let mut element = [0_u8; 24];
         element[..6].copy_from_slice(&header);
@@ -838,7 +823,6 @@ mod tests {
         assert_eq!(Kde::parse(&element[..5]), None);
         element[2] = 0x50;
         assert_eq!(Kde::parse(&element), None);
-        assert_eq!(kde_header(KdeDataType::GTK, 252), None);
     }
     /// Message 4 of a PSK handshake: version 1, Key Information 0x030a,
     /// replay counter 9, a MIC of 0xa5 and no Key Data.
@@ -847,7 +831,7 @@ mod tests {
             fixed: EapolKeyFixedFields {
                 protocol_version: EapolProtocolVersion::V2001,
                 key_information: KeyInformation::from_raw(0x030a),
-                key_length: 0,
+                key_length: EapolLength::ZERO,
                 replay_counter: ReplayCounter::new(9),
                 nonce: Nonce::new([0; 32]),
                 key_rsc: [0; 8],
@@ -866,7 +850,7 @@ mod tests {
             fixed: EapolKeyFixedFields {
                 protocol_version: EapolProtocolVersion::V2004,
                 key_information: KeyInformation::from_raw(0x008a),
-                key_length: 0x0110,
+                key_length: EapolLength::of(0x0110),
                 replay_counter: ReplayCounter::new(1),
                 nonce: Nonce::new([0; 32]),
                 key_rsc: [0; 8],
@@ -876,7 +860,10 @@ mod tests {
         .encode(&mut place)
         .unwrap();
         assert_eq!(&packet[7..9], &[0x01, 0x10]);
-        assert_eq!(EapolKey::parse(packet).unwrap().key_length(), 0x0110);
+        assert_eq!(
+            EapolKey::parse(packet).unwrap().key_length(),
+            EapolLength::of(0x0110)
+        );
     }
 
     #[test]
@@ -954,7 +941,7 @@ mod tests {
                 fixed: EapolKeyFixedFields {
                     protocol_version: EapolProtocolVersion::V2001,
                     key_information: KeyInformation::EMPTY,
-                    key_length: 0,
+                    key_length: EapolLength::ZERO,
                     replay_counter: ReplayCounter::new(0),
                     nonce: Nonce::new([0; 32]),
                     key_rsc: [0; 8],
@@ -1010,13 +997,11 @@ mod tests {
         let cut = [48, 4, 1, 0];
         let elements: std::vec::Vec<_> = KeyDataElements::new(&cut).collect();
         assert_eq!(elements, [Err(MalformedKeyData)]);
-        assert_eq!(key_data_padding(0), Some(16));
-        assert_eq!(key_data_padding(15), Some(1));
-        assert_eq!(key_data_padding(16), Some(0));
-        assert_eq!(key_data_padding(17), Some(7));
-        assert_eq!(key_data_padding(usize::MAX), None);
-        let mut padding = [0xa5; 3];
-        write_key_data_padding(&mut padding);
-        assert_eq!(padding, [0xdd, 0, 0]);
+        for (unpadded, padding) in [(0, 16), (13, 3), (15, 1), (16, 0), (17, 7), (24, 0)] {
+            let octets = key_data_padding(&[0xa5; 24][..unpadded]);
+            assert_eq!(octets.len(), padding, "{unpadded}");
+            assert!(octets.iter().skip(1).all(|octet| *octet == 0));
+            assert!(octets.first().is_none_or(|first| *first == 0xdd));
+        }
     }
 }

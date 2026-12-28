@@ -30,7 +30,7 @@ pub enum TwtWireError {
     InvalidElement,
     UnsupportedAction(S1gAction),
     UnsupportedControl(u8),
-    UnsupportedNegotiationType(u8),
+    UnsupportedNegotiationType(TwtNegotiationType),
     InvalidFlowId(u8),
     UnsupportedSetupCommand(IndividualTwtSetupCommand),
     RequestCommandFromResponder,
@@ -223,7 +223,7 @@ impl TwtControlFields {
     const fn supported(value: u8) -> Result<Self, TwtWireError> {
         let fields = Self::from_bytes([value]);
         let negotiation_type = fields.negotiation_type();
-        if negotiation_type != 0 {
+        if !matches!(negotiation_type, TwtNegotiationType::Individual) {
             return Err(TwtWireError::UnsupportedNegotiationType(negotiation_type));
         }
         if fields.ndp_paging() || fields.reserved() != 0 {
@@ -532,7 +532,7 @@ impl IndividualTwtTeardown {
             return Err(TwtWireError::InvalidElement);
         }
         let negotiation_type = TwtTeardownFields::from_bytes([flags]).negotiation_type();
-        if negotiation_type != 0 {
+        if !matches!(negotiation_type, TwtNegotiationType::Individual) {
             return Err(TwtWireError::UnsupportedNegotiationType(negotiation_type));
         }
         if TwtTeardownFields::from_bytes([flags]).reserved() != 0 {
@@ -586,11 +586,29 @@ pub fn parse_individual_twt_action(body: &[u8]) -> Result<IndividualTwtAction, T
 }
 
 oer_portable_values_wire::bitfield! {
+    /// What a TWT element, or a teardown, is about.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.198, Table 9-346 (Negotiation
+    /// Type subfield).
+    #[derive(Hash)]
+    pub enum TwtNegotiationType: u8 [2] {
+        /// The service periods of two stations.
+        Individual = 0,
+        /// The next beacon that a station wakes for.
+        WakeTbtt = 1,
+        /// The broadcast schedules that a beacon announces.
+        BroadcastSchedules = 2,
+        /// A station's part in a broadcast schedule.
+        BroadcastMembership = 3,
+    }
+}
+
+oer_portable_values_wire::bitfield! {
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.198 (TWT element).
     pub struct TwtControlFields[1] (little) {
         pub ndp_paging, with_ndp_paging: bool = 0..1;
         pub responder_pm, with_responder_pm: bool = 1..2;
-        pub negotiation_type, with_negotiation_type: u8 = 2..4;
+        pub negotiation_type, with_negotiation_type: (TwtNegotiationType) = 2..4;
         pub information_disabled, with_information_disabled: bool = 4..5;
         pub duration_unit, with_duration_unit: bool = 5..6;
         pub reserved, with_reserved: u8 = 6..8;
@@ -603,9 +621,9 @@ oer_portable_values_wire::bitfield! {
     /// Target Wake Time, Nominal Minimum TWT Wake Duration, TWT Wake
     /// Interval Mantissa and TWT Channel.
     pub struct IndividualTwtFields[12] (little) {
-        pub target_wake_time, with_target_wake_time: {u64} = 0..64;
-        pub nominal_minimum_wake_duration, with_nominal_minimum_wake_duration: {u8} = 64..72;
-        pub wake_interval_mantissa, with_wake_interval_mantissa: {u16} = 72..88;
+        target_wake_time, with_target_wake_time: {u64} = 0..64;
+        nominal_minimum_wake_duration, with_nominal_minimum_wake_duration: {u8} = 64..72;
+        wake_interval_mantissa, with_wake_interval_mantissa: {u16} = 72..88;
         pub twt_channel, with_twt_channel: {u8} = 88..96;
     }
 }
@@ -629,7 +647,7 @@ oer_portable_values_wire::bitfield! {
     pub struct TwtTeardownFields[1] (little) {
         pub flow_id, with_flow_id: u8 = 0..3;
         pub reserved, with_reserved: u8 = 3..5;
-        pub negotiation_type, with_negotiation_type: u8 = 5..7;
+        pub negotiation_type, with_negotiation_type: (TwtNegotiationType) = 5..7;
         pub all, with_all: bool = 7..8;
     }
 }

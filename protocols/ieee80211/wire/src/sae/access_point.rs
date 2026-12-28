@@ -8,15 +8,15 @@ use oer_portable_values_bounded::Length;
 
 use super::{
     ElementIdExtension, Reader, SAE_ANTI_CLOGGING_TOKEN_LEN, SAE_COMMIT_LEN, SAE_COMMIT_VALUES_LEN,
-    SAE_CONFIRM_LEN, SAE_FIELD_LEN, SAE_GROUP_P256, SaeCommitValues, SaeField, SaePwe,
+    SAE_CONFIRM_LEN, SAE_FIELD_LEN, SaeCommitValues, SaeField, SaeGroup, SaePwe,
     anti_clogging_token_container_header, contains_offered_group, extension_element_at,
 };
 
 /// Why an access point refuses a station's commit before any computation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SaeCommitRefusal {
-    /// A group other than 19: status 77 with that group.
-    UnsupportedGroup(u16),
+    /// A group other than P-256: status 77 with that group.
+    UnsupportedGroup(SaeGroup),
     /// A truncated body, a malformed trailing element or a rejection of the
     /// one group offered: status 1.
     Unspecified,
@@ -50,8 +50,9 @@ impl<'a> SaeReceivedCommit<'a> {
     pub fn parse(body: &'a [u8], pwe: SaePwe) -> Result<Self, SaeCommitRefusal> {
         let h2e = pwe == SaePwe::HashToElement;
         let mut reader = Reader::new(body);
-        let group = reader.u16_le().map_err(|_| SaeCommitRefusal::Unspecified)?;
-        if group != SAE_GROUP_P256 {
+        let group = reader.read().map_err(|_| SaeCommitRefusal::Unspecified)?;
+        let group = SaeField::from_bytes(group).group();
+        if group != SaeGroup::P256 {
             return Err(SaeCommitRefusal::UnsupportedGroup(group));
         }
         let mut token = None;
@@ -109,10 +110,11 @@ pub struct SaeBody {
 }
 
 /// The header of the container of a token under H2E.
-const CONTAINER: [u8; 3] = match anti_clogging_token_container_header(SAE_ANTI_CLOGGING_TOKEN_LEN) {
-    Some(header) => header,
-    None => panic!("the anti-clogging token fits its container"),
-};
+const CONTAINER: [u8; 3] =
+    match anti_clogging_token_container_header(&[0; SAE_ANTI_CLOGGING_TOKEN_LEN]) {
+        Some(header) => header,
+        None => panic!("the anti-clogging token fits its container"),
+    };
 
 const _: () = {
     if SAE_FIELD_LEN + CONTAINER.len() + SAE_ANTI_CLOGGING_TOKEN_LEN > SAE_COMMIT_LEN
@@ -139,7 +141,7 @@ impl SaeBody {
     /// The access point's own Commit. It carries no token and no element.
     pub fn commit(values: &SaeCommitValues) -> Self {
         Self::of([
-            &SaeField::of(SAE_GROUP_P256).to_bytes(),
+            &SaeGroup::P256.field().to_bytes(),
             &values.scalar,
             &values.element,
         ])
@@ -152,15 +154,15 @@ impl SaeBody {
 
     /// The refusal of a Commit of `group`, which it repeats (IEEE Std
     /// 802.11-2024, 12.4.7.3).
-    pub fn unsupported_group(group: u16) -> Self {
-        Self::of([&SaeField::of(group).to_bytes()])
+    pub fn unsupported_group(group: SaeGroup) -> Self {
+        Self::of([&group.field().to_bytes()])
     }
 
     /// The request to send the Commit again with `token`: after the group,
     /// and under H2E in its container.
     pub fn token(token: &[u8; SAE_ANTI_CLOGGING_TOKEN_LEN], pwe: SaePwe) -> Self {
         Self::of([
-            &SaeField::of(SAE_GROUP_P256).to_bytes(),
+            &SaeGroup::P256.field().to_bytes(),
             match pwe {
                 SaePwe::HashToElement => &CONTAINER,
                 SaePwe::HuntingAndPecking => &[],
@@ -207,7 +209,10 @@ mod tests {
         assert_eq!(SaeBody::commit(&VALUES).as_bytes(), commit_body());
         let confirm = [0x33; SAE_CONFIRM_LEN];
         assert_eq!(SaeBody::confirm(&confirm).as_bytes(), confirm);
-        assert_eq!(SaeBody::unsupported_group(0x0201).as_bytes(), [1, 2]);
+        assert_eq!(
+            SaeBody::unsupported_group(SaeGroup::new(0x0201)).as_bytes(),
+            [1, 2]
+        );
         // The station reads the token it is asked for, by either method.
         let token = [0x5a; SAE_ANTI_CLOGGING_TOKEN_LEN];
         for (pwe, length) in [
@@ -277,7 +282,7 @@ mod tests {
         other_group[0] = 20;
         assert_eq!(
             SaeReceivedCommit::parse(&other_group, SaePwe::HuntingAndPecking),
-            Err(SaeCommitRefusal::UnsupportedGroup(20))
+            Err(SaeCommitRefusal::UnsupportedGroup(SaeGroup::new(20)))
         );
         assert_eq!(
             SaeReceivedCommit::parse(&commit[..SAE_COMMIT_LEN - 1], SaePwe::HuntingAndPecking),

@@ -5,15 +5,15 @@ use super::{Akm, Kck, KeyInformation, RSN_GTK_LEN, RSN_MIC_LEN};
 use crate::AkmKeys;
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
 use oer_protocols_ieee80211_wire::eapol::{
-    EapolEncodeError, EapolKeyFields, EapolKeyFixedFields, EapolProtocolVersion, Nonce,
-    ReplayCounter, set_key_mic,
+    EapolEncodeError, EapolKeyFields, EapolKeyFixedFields, EapolLength, EapolProtocolVersion,
+    Nonce, ReplayCounter, set_key_mic,
 };
 
 /// The Key Length field these EAPOL-Key frames carry: `RSN_GTK_LEN`
 /// octets (IEEE Std 802.11-2024, 12.7.2).
-const GTK_KEY_LENGTH: u16 = 16;
+const GTK_KEY_LENGTH: EapolLength = EapolLength::of(16);
 const _: () = {
-    if GTK_KEY_LENGTH as usize != RSN_GTK_LEN {
+    if GTK_KEY_LENGTH.value() as usize != RSN_GTK_LEN {
         panic!("the Key Length field names the GTK's length");
     }
 };
@@ -97,7 +97,7 @@ pub(crate) fn message2(
                 .with_pairwise(true)
                 .with_mic(true)
                 .with_secure(secure == SecureBit::Set),
-            key_length: 0,
+            key_length: EapolLength::ZERO,
             replay_counter,
             nonce: supplicant_nonce,
             key_rsc: [0; 8],
@@ -150,7 +150,7 @@ pub(crate) fn group_message2(akm: Akm, replay_counter: ReplayCounter) -> EapolKe
                 .with_descriptor_version(akm.key_descriptor_version())
                 .with_mic(true)
                 .with_secure(true),
-            key_length: 0,
+            key_length: EapolLength::ZERO,
             replay_counter,
             nonce: Nonce::ZERO,
             key_rsc: [0; 8],

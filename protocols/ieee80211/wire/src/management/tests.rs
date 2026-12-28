@@ -222,3 +222,23 @@ fn an_identifier_has_its_place_among_the_identifiers() {
         assert_eq!(place.get() + 1, usize::from(value));
     }
 }
+
+/// Only an interval of the comeback's type is one: a key's lifetime is a count of seconds, and neither
+/// a zero nor a cut element says a time.
+#[test]
+fn a_timeout_interval_is_read_by_its_type() {
+    use crate::tsf::ComebackTime;
+    let element = association_comeback_element(ComebackTime::new(0x0102));
+    assert_eq!(element, [56, 5, 3, 2, 1, 0, 0]);
+    let read = |change: &dyn Fn(&mut [u8; 7])| {
+        let mut element = element;
+        change(&mut element);
+        association_comeback(&element)
+    };
+    assert_eq!(read(&|_| ()), Some(ComebackTime::new(0x0102)));
+    for other in [0, 1, 2, 4] {
+        assert_eq!(read(&|element| element[2] = other), None, "{other}");
+    }
+    assert_eq!(read(&|element| element[3..].fill(0)), None);
+    assert_eq!(association_comeback(&element[..6]), None);
+}

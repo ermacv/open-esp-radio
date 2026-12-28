@@ -23,12 +23,29 @@ use oer_portable_values_wire::{Reader, Writer};
 /// frame body: Finite Cyclic Group, Send-Confirm).
 pub const SAE_FIELD_LEN: usize = 2;
 
-/// The only finite cyclic group this stack offers and accepts: the 256-bit
-/// random ECP group (NIST P-256).
+/// A finite cyclic group, by its number.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 12.4.4.1 (the group numbers of the IANA
 /// "Group Description" registry); RFC 5903, group 19.
-pub const SAE_GROUP_P256: u16 = 19;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SaeGroup(u16);
+
+impl SaeGroup {
+    /// The 256-bit random ECP group, NIST P-256: the only one that this
+    /// stack offers and accepts.
+    pub const P256: Self = Self(19);
+
+    /// The group that the registry numbers so.
+    pub const fn new(number: u16) -> Self {
+        Self(number)
+    }
+
+    /// The Finite Cyclic Group field that names it.
+    pub const fn field(self) -> SaeField {
+        SaeField::of(self.0)
+    }
+}
+
 /// Octets of one group-19 scalar or field element: the length of the P-256
 /// prime.
 ///
@@ -70,6 +87,12 @@ impl SaeField {
     pub const fn of(value: u16) -> Self {
         Self::from_bytes([0; SAE_FIELD_LEN]).with_value(value)
     }
+
+    /// The group that a Finite Cyclic Group field, or one of the Rejected
+    /// Groups, names.
+    pub const fn group(self) -> SaeGroup {
+        SaeGroup::new(self.value())
+    }
 }
 /// An SAE Commit body of group 19 without an anti-clogging token or
 /// optional elements: group, scalar and element.
@@ -96,7 +119,7 @@ pub enum SaeBodyError {
     /// an output too short for the body.
     Malformed,
     /// A Commit of another group.
-    UnsupportedGroup(u16),
+    UnsupportedGroup(SaeGroup),
 }
 
 /// One peer's commit: its scalar and element as byte values.
@@ -115,8 +138,9 @@ impl SaeCommitValues {
     pub fn parse(body: &[u8], pwe: SaePwe) -> Result<Self, SaeBodyError> {
         let h2e = pwe == SaePwe::HashToElement;
         let mut reader = Reader::new(body);
-        let group = reader.u16_le().map_err(|_| SaeBodyError::Malformed)?;
-        if group != SAE_GROUP_P256 {
+        let group = reader.read().map_err(|_| SaeBodyError::Malformed)?;
+        let group = SaeField::from_bytes(group).group();
+        if group != SaeGroup::P256 {
             return Err(SaeBodyError::UnsupportedGroup(group));
         }
         let values = Self::read(&mut reader).ok_or(SaeBodyError::Malformed)?;
@@ -156,7 +180,7 @@ impl SaeCommitValues {
         let h2e = pwe == SaePwe::HashToElement;
         let token = token.unwrap_or(&[]);
         let container = if h2e && !token.is_empty() {
-            Some(anti_clogging_token_container_header(token.len()).ok_or(SaeBodyError::Malformed)?)
+            Some(anti_clogging_token_container_header(token).ok_or(SaeBodyError::Malformed)?)
         } else {
             None
         };
@@ -167,7 +191,7 @@ impl SaeCommitValues {
         let body = output.get_mut(..length).ok_or(SaeBodyError::Malformed)?;
         let mut writer = Writer::new(&mut *body);
         let mut write = || -> Result<(), oer_portable_values_wire::Error> {
-            writer.u16_le(SAE_GROUP_P256)?;
+            writer.write(&SaeGroup::P256.field().to_bytes())?;
             if !h2e {
                 writer.write(token)?;
             }
@@ -259,7 +283,7 @@ fn extension_element_at(bytes: &[u8]) -> Option<(ElementIdExtension, &[u8], &[u8
 /// Whether a Rejected Groups payload of little-endian groups names group 19.
 fn contains_offered_group(mut groups: &[u8]) -> bool {
     while let Some((group, rest)) = groups.split_first_chunk::<SAE_FIELD_LEN>() {
-        if SaeField::from_bytes(*group).value() == SAE_GROUP_P256 {
+        if SaeField::from_bytes(*group).group() == SaeGroup::P256 {
             return true;
         }
         groups = rest;
@@ -267,13 +291,13 @@ fn contains_offered_group(mut groups: &[u8]) -> bool {
     false
 }
 
-/// The three header octets of an Anti-Clogging Token Container carrying a
-/// `token_len`-octet token; `None` when the element cannot carry it.
+/// The three header octets of an Anti-Clogging Token Container carrying
+/// `token`; `None` when the element cannot carry it.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 9.4.2.246 (Anti-Clogging Token Container
 /// element: Element ID, Length, Element ID Extension, Anti-Clogging Token).
-pub const fn anti_clogging_token_container_header(token_len: usize) -> Option<[u8; 3]> {
-    let Some(length) = token_len.checked_add(1) else {
+pub const fn anti_clogging_token_container_header(token: &[u8]) -> Option<[u8; 3]> {
+    let Some(length) = token.len().checked_add(1) else {
         return None;
     };
     let Ok(length) = oer_portable_values_bounded::Length::<{ u8::MAX as usize }>::new(length)
@@ -322,7 +346,7 @@ mod tests {
         body[0] = 20;
         assert_eq!(
             SaeCommitValues::parse(&body, SaePwe::HuntingAndPecking),
-            Err(SaeBodyError::UnsupportedGroup(20))
+            Err(SaeBodyError::UnsupportedGroup(SaeGroup::new(20)))
         );
         body[0] = 19;
         assert_eq!(
@@ -440,9 +464,9 @@ mod tests {
     #[test]
     fn a_token_container_header_names_its_length_and_refuses_overflow() {
         assert_eq!(
-            anti_clogging_token_container_header(32),
+            anti_clogging_token_container_header(&[0; 32]),
             Some([255, 33, 93])
         );
-        assert_eq!(anti_clogging_token_container_header(255), None);
+        assert_eq!(anti_clogging_token_container_header(&[0; 255]), None);
     }
 }

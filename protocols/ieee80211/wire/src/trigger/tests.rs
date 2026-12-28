@@ -419,7 +419,10 @@ fn parses_all_dependent_user_forms() {
     let mu_bar = parse_trigger_mu_bar_dependent(&[0x05, 0xa0, 0x30, 0x12]).unwrap();
     assert_eq!(mu_bar.bar_control.to_bytes(), [0x05, 0xa0]);
     assert!(mu_bar.ack_policy());
-    assert_eq!(mu_bar.bar_type(), 2);
+    assert_eq!(
+        mu_bar.bar_type(),
+        crate::block_ack::BlockAckVariant::Compressed
+    );
     assert_eq!(mu_bar.tid(), 10);
     assert_eq!(mu_bar.bar_information.to_bytes(), [0x30, 0x12]);
     assert_eq!(mu_bar.starting_sequence_number(), seq(0x123));

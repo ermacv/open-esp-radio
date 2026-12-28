@@ -92,7 +92,7 @@ fn link<'r, 'e, 'p, 'id>(
     Some(free.link(link, Carrying::Carrying, turn))
 }
 
-/// The rates that a Probe Request names, in units of 500 kb/s: the basic ones of 802.11g.
+/// The rates that a Probe Request names, none of them marked as basic.
 const RATES: [AdvertisedRate; 3] = [
     AdvertisedRate::Other(SupportedRate::Ofdm6M),
     AdvertisedRate::Other(SupportedRate::Ofdm12M),

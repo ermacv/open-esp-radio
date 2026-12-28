@@ -646,7 +646,7 @@ impl TriggerMuBarDependentInfo {
         self.bar_control.ack_policy()
     }
 
-    pub const fn bar_type(self) -> u8 {
+    pub const fn bar_type(self) -> crate::block_ack::BlockAckVariant {
         self.bar_control.bar_type()
     }
 

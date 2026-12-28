@@ -223,10 +223,16 @@ fn builders_produce_classified_m1_to_m4() {
         m4.key_frame().unwrap().message(),
         EapolKeyMessage::PairwiseMessage4
     );
-    assert_eq!(m1.key_frame().unwrap().key_length(), RSN_GTK_LEN as u16);
-    assert_eq!(m2.key_frame().unwrap().key_length(), 0);
-    assert_eq!(m3.key_frame().unwrap().key_length(), RSN_GTK_LEN as u16);
-    assert_eq!(m4.key_frame().unwrap().key_length(), 0);
+    assert_eq!(
+        m1.key_frame().unwrap().key_length().value(),
+        RSN_GTK_LEN as u16
+    );
+    assert_eq!(m2.key_frame().unwrap().key_length().value(), 0);
+    assert_eq!(
+        m3.key_frame().unwrap().key_length().value(),
+        RSN_GTK_LEN as u16
+    );
+    assert_eq!(m4.key_frame().unwrap().key_length().value(), 0);
     assert_eq!(
         m1.key_frame().unwrap().protocol_version(),
         oer_protocols_ieee80211_wire::eapol::EapolProtocolVersion::V2004
