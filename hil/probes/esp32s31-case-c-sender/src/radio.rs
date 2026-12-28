@@ -83,10 +83,11 @@ pub(crate) const POLICY: oer_soc_espressif_esp32s31_drivers_radio_session::Polic
 pub(crate) fn split(
     place: &'static mut MaybeUninit<Radio>,
     radio: oer_soc_espressif_esp32s31_hal::system::root::RadioHardware,
+    reference: oer_soc_espressif_esp32s31_hal::radio::domain::Reference,
     identity: Identity,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> (SessionParts, PortParts) {
-    let (radio, partitions) = radio.split(place);
+    let (radio, partitions) = radio.split(place, reference);
     let oer_soc_espressif_esp32s31_hal::system::root::ProtocolPartitions {
         wifi,
         phy: right,

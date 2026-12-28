@@ -627,8 +627,8 @@ where
 /// set-up's order, inside the module's take-down frame
 /// ([`PhyModule::take_down`]):
 ///
-/// 1. the frame holds the PHY's module clock (a no-op where RF is open:
-///    the accounting's set holds it), so the PHY's registers are clocked
+/// 1. the frame has the PHY's module clock on (RF closed: it switches it on), so the PHY's registers
+///    are clocked
 ///    for the writes, and withdraws the grant-protect request (a
 ///    calibration's level writes its fields' known values back at its own
 ///    end, inside the operation that made it);
@@ -636,8 +636,8 @@ where
 /// 3. TSENS and the SAR-I2C reference are released where they are held;
 /// 4. the PHY's own power, enable and reset fields are written off
 ///    (`own_fields::switch_off`); configuration is the next take's;
-/// 5. the frame releases the calibration's module, then the PHY's module:
-///    the last release, which this function has no way to leave out.
+/// 5. the frame releases the PHY's module, which this function has no way to leave out. The
+///    calibration's ended with its own guard.
 ///
 /// No wait but the bounded settles of its writes, and no refusal: a write
 /// that misses its bound is in the answer, and the rest goes on. Generic

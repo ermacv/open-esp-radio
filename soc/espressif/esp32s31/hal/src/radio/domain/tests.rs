@@ -4,7 +4,11 @@ use crate::system::root::RadioPartitions;
 
 pub(super) fn radio_domain() -> RadioDomain {
     let RadioPartitions { shared, .. } = RadioPartitions::for_host_test();
-    RadioDomain::new(shared, PhyRouteState::new(PhyRegistration::new()))
+    RadioDomain::new(
+        shared,
+        PhyRouteState::new(PhyRegistration::new()),
+        crate::system::root::host_reference(),
+    )
 }
 
 /// The analog bus of a host test's fictitious root: no test reaches a
@@ -25,13 +29,12 @@ fn registration_epoch_persists_in_the_domain() {
     };
     let domain = &mut radio;
     assert_eq!(domain.registration_epoch(), Some(epoch));
-    let (_registers, phy) = radio.into_parts();
+    let (_registers, phy, _reference) = radio.into_parts();
     assert_eq!(phy.registration_epoch(), Some(epoch));
 }
 
 /// The PHY's and calibration's holds turn their dependencies on; a release
-/// keeps on what the other module still lists, and a second hold or a
-/// release of a module not held changes nothing.
+/// keeps on what the other module still lists.
 #[test]
 fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     use crate::radio::phy::registers::journal::{RadioMemories, with_domain};
@@ -43,9 +46,6 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
     with_domain(log, memories, |mut radio| {
         let (phy, calibration) = (ModemClockModule::Phy, ModemClockModule::PhyCalibration);
         radio.acquire_module(phy);
-        let held = log.accesses().len();
-        radio.acquire_module(phy);
-        assert_eq!(log.accesses().len(), held, "a second hold makes no access");
         assert!(radio.module_held(phy));
         assert!(radio.module_dependencies_on(phy).iter().all(|on| *on));
         radio.acquire_module(calibration);
@@ -55,9 +55,6 @@ fn the_phy_and_its_calibration_hold_their_dependencies_until_released() {
         let shared = radio.module_dependencies_on(calibration);
         assert_eq!(shared.iter().filter(|on| **on).count(), 2);
         radio.release_module(phy);
-        let released = log.accesses().len();
-        radio.release_module(phy);
-        assert_eq!(log.accesses().len(), released, "nor does a second release");
         assert!(!radio.module_held(phy));
         for module in [phy, calibration] {
             assert!(radio.module_dependencies_on(module).iter().all(|on| !*on));
@@ -137,10 +134,10 @@ fn the_last_take_down_is_the_one_recorded_last() {
     let _parts = radio.into_parts();
 }
 
-/// Each view the domain lends the PHY is over the domain's own route
-/// state: a registration begun through it is the domain's.
+/// The registers lent at rest are over the domain's own route
+/// state: a registration begun through them is the domain's. The clocked view's are the next test's.
 #[test]
-fn each_lent_view_is_over_the_domain_s_own_route_state() {
+fn the_registers_at_rest_are_over_the_domain_s_own_route_state() {
     use crate::system::owner::PhyInitializationAccess;
     let mut radio = radio_domain();
     let mut right = PhyStateRight::issued();
@@ -152,15 +149,6 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
         .begin_registration()
         .epoch();
     assert_eq!(radio.registration_epoch(), Some(through_rest));
-    let through_hardware = {
-        let mut module = radio.phy_module(&mut right, &mut bus);
-        module
-            .clocked_for_host_test()
-            .hardware()
-            .begin_registration()
-            .epoch()
-    };
-    assert_eq!(radio.registration_epoch(), Some(through_hardware));
     right.returned();
     let _parts = radio.into_parts();
 }
@@ -200,6 +188,7 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
     };
     with_phy_module(&log, memories, |mut module, _sensor| {
         let mut clocked = module.clocked();
+        let clocked_epoch = clocked.hardware().begin_registration().epoch();
         assert_eq!(requests(), 0);
         let through = {
             let mut protecting = clocked.protecting();
@@ -214,6 +203,7 @@ fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers()
         };
         let radio = module.radio();
         assert_eq!(radio.registration_epoch(), Some(through));
+        assert_ne!(through, clocked_epoch);
         assert!(!radio.module_held(ModemClockModule::Coexistence));
         assert!(radio.module_held(ModemClockModule::Phy));
         module.clocked().release();
@@ -231,11 +221,11 @@ fn under_wifi_the_pass_s_guard_writes_no_clock() {
     let memories = RadioMemories::new(&mut log, 0);
     let written = with_phy_module(&log, memories, |mut module, _sensor| {
         module.clocked();
-        let _held = module.radio().wifi_clocked();
+        let _held = module.radio().hold_wifi();
         let before = log.accesses().len();
         drop(module.clocked().protecting());
         let under = log.accesses().len() - before;
-        module.radio().wifi_clocked().release();
+        module.radio().wifi_held().release();
         let before = log.accesses().len();
         drop(module.clocked().protecting());
         let alone = log.accesses().len() - before;

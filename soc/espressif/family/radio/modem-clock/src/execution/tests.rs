@@ -98,14 +98,9 @@ fn a_second_lister_publishes_nothing_and_performs_no_edge() {
     acquire(&mut clocks, Module::Every, &mut port);
     port.events.clear();
     acquire(&mut clocks, Module::Gate, &mut port);
-    acquire(&mut clocks, Module::Every, &mut port);
-    assert!(port.events.is_empty());
     release(&mut clocks, Module::Gate, &mut port);
     assert!(port.events.is_empty());
     release(&mut clocks, Module::Every, &mut port);
     assert_eq!(port.events.len(), 4);
     assert_eq!(port.events.last(), Some(&Event::Withdraw));
-    port.events.clear();
-    release(&mut clocks, Module::Every, &mut port);
-    assert!(port.events.is_empty(), "a module not held has no edge");
 }

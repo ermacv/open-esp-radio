@@ -75,8 +75,10 @@ fn pulse<L: ResetLine<resets::Mac>>(line: &L) {
 /// The partition round-trips through the level's owner without MMIO.
 #[test]
 fn wifi_off_returns_its_partition() {
-    let (_radio, partitions) =
-        RadioHardware::for_host_test().split(crate::system::root::host_place());
+    let (_radio, partitions) = RadioHardware::for_host_test().split(
+        crate::system::root::host_place(),
+        crate::system::root::host_reference(),
+    );
     let (off, rx_dma) = WifiOff::from_partition(partitions.wifi);
     let _partition = off.into_partition(rx_dma);
 }
@@ -96,11 +98,11 @@ fn the_level_is_clocks_then_power_and_back() {
         },
         |log| {
             over(log, |_, mut domain, mut wifi| {
-                let _powered = domain.wifi_clocked().power_up();
+                let _powered = domain.hold_wifi().power_up();
                 // Its bank, the last of the way up.
                 wifi.mac.power_interrupts.mask_all_power_interrupts();
                 domain.reset_wifi_mac_block(WIDTH, |line| pulse(line));
-                let mut clocked = domain.wifi_clocked();
+                let mut clocked = domain.wifi_held();
                 clocked.power_down();
                 clocked.release();
             });
@@ -115,11 +117,11 @@ fn the_level_is_clocks_then_power_and_back() {
 fn the_power_down_leaves_every_word_as_the_power_up_found_it() {
     let mut log = Log::new(AsWritten);
     over(&mut log, |log, mut domain, _| {
-        let clocked = domain.wifi_clocked();
+        let clocked = domain.hold_wifi();
         let from = log.accesses().len();
         let _powered = clocked.power_up();
         let selected = writes(log).len();
-        domain.wifi_clocked().power_down();
+        domain.wifi_held().power_down();
         assert!(writes(log).len() > selected);
         let made = log.accesses().split_off(from);
         for word in &made {
@@ -225,7 +227,7 @@ fn a_second_life_is_as_the_first() {
 fn bus_opens() -> Access {
     let mut log = Log::new(AsWritten);
     over(&mut log, |log, mut domain, _| {
-        domain.wifi_clocked();
+        domain.hold_wifi();
         *writes(log).first().expect("a first hold writes")
     })
 }

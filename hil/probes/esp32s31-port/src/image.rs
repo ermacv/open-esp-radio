@@ -424,6 +424,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     let alarm = Timg0LevelAlarm::new(chip.timg0_alarm.alarm, alarm_line);
 
+    let (_clocks, shares) = chip.clocks.running();
     let (
         mut session,
         PortParts {
@@ -431,7 +432,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             identity,
             cycles,
         },
-    ) = radio::split(RADIO.take(radio_place), chip.radio, identity, chip.cycles);
+    ) = radio::split(
+        RADIO.take(radio_place),
+        chip.radio,
+        shares.radio,
+        identity,
+        chip.cycles,
+    );
     let (link, mut session_link) = LINK
         .take(link)
         .write(Link::new(|| RadioNotify::new(pend())))
@@ -472,7 +479,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         ),
         &on_hart,
     );
-    let (_clocks, shares) = chip.clocks.running();
     let mut console = crate::console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
     let app = own.timer();

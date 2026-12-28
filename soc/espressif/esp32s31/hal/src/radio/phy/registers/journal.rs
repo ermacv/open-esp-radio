@@ -227,7 +227,20 @@ fn domain<'l, A: Answers, M: Copy>(
             shared_radio,
         },
         PhyRouteState::new(crate::radio::phy::registration::PhyRegistration::new()),
+        reference(log, memories)?,
     ))
+}
+
+/// The radio's share of a clock tree over `log`'s memory. No access.
+fn reference<A: Answers, M: Copy>(
+    log: &JournalLog<A, M>,
+    memories: RadioMemories,
+) -> Result<crate::radio::domain::Reference, HostTooSmall> {
+    let (_trunk, shares) = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks::new(
+        pac::hp_sys_clkrst::HpSysClkrstBootClock::new(Block::hooked(log, memories.hp_sys_clkrst)?),
+    )
+    .share_out();
+    Ok(shares.radio)
 }
 
 /// The modem's register bus clock's gate, as [`modem_bus_clock`] reads it.
