@@ -1,4 +1,13 @@
-//! `#[hot(N)]`: how hot a function is, said where it is written.
+//! `#[hot(N)]`: how hot a function is, said where it is written; and
+//! [`#[uncached]`](macro@uncached): that one runs without the cache.
+//!
+//! They say different things. A level is a gain that an image may take or
+//! leave. `#[uncached]` is a property that the code around the function counts
+//! on, and no image leaves it: the link places the function, all that it
+//! reaches by direct calls and the constant tables they read in SRAM, or is
+//! refused with the path. What it reads through a pointer the link does not
+//! see; the type of the place says that
+//! (`oer_portable_memory_placement::Uncached`).
 //!
 //! Level 1 is the best gain a byte; a higher level is worth less or costs
 //! more. The attribute says nothing of memory: an image names the highest
@@ -14,8 +23,9 @@
 //!
 //! The section attribute is unsafe in Rust 2024; this crate is its home
 //! (`docs/unsafe.md`). Its contract: it takes functions only, and writes
-//! section names of the one family `.hot.<N>.text.*`, which the platform's
-//! runtime script maps to executable memory, chosen or not. A wrong level
+//! section names of two families, `.hot.<N>.text.*` and `.uncached.text.*`,
+//! which the platform's runtime script maps to executable memory, chosen or
+//! not. A wrong level
 //! costs SRAM, never soundness. The using crate keeps
 //! `#![forbid(unsafe_code)]`: the attribute is the expansion's, not its own.
 
@@ -37,7 +47,26 @@ use plan::{Delim, Shape, Token};
 /// ```
 #[proc_macro_attribute]
 pub fn hot(attribute: TokenStream, item: TokenStream) -> TokenStream {
-    let written = match plan::plan(&shapes(attribute), &shapes(item.clone())) {
+    let placed = plan::plan(&shapes(attribute), &shapes(item.clone()));
+    marked(placed, item)
+}
+
+/// Mark a function that runs without the cache, with all that it reaches by
+/// direct calls. It takes nothing, and no image leaves it out.
+///
+/// ```ignore
+/// #[oer_portable_memory_hot::uncached]
+/// fn walk_the_ring() {}
+/// ```
+#[proc_macro_attribute]
+pub fn uncached(attribute: TokenStream, item: TokenStream) -> TokenStream {
+    let placed = plan::uncached(&shapes(attribute), &shapes(item.clone()));
+    marked(placed, item)
+}
+
+/// `item` behind what its mark writes.
+fn marked(placed: Result<plan::Placement, plan::Refusal>, item: TokenStream) -> TokenStream {
+    let written = match placed {
         Ok(placement) => placement.attributes(),
         Err(refused) => refused.tokens(),
     };

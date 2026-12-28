@@ -39,7 +39,7 @@ use oer_ip_espressif_wifi_mac_block::{
 };
 use oer_portable_memory_dma::arena::{Arena, Brand, HandleSet, Held, Home, Loan};
 use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_placement::Occupied;
+use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_portable_time_values::{Duration, Instant};
@@ -145,6 +145,7 @@ impl<
     ///
     /// ```
     /// # use oer_portable_memory_dma::arena::{Arena, HandleSet, Home};
+    /// # use oer_portable_memory_placement::{Uncached, UncachedRef, UncachedShared};
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     /// #     HalRing, Receive, server::TaskServer, staged::Staging, wifi::RxSide,
     /// # };
@@ -155,10 +156,10 @@ impl<
     /// #         for oer_portable_memory_placement::Program;
     /// # }
     /// # struct Port;
-    /// # static SET: HandleSet<Rx> = HandleSet::new();
+    /// # static SET: UncachedShared<HandleSet<Rx>> = UncachedShared::placed(HandleSet::new());
     /// # impl Home for Port {
     /// #     type Brand = Rx;
-    /// #     const SET: &'static HandleSet<Rx> = &SET;
+    /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     /// #     fn came() {}
     /// # }
     /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
@@ -166,14 +167,14 @@ impl<
     /// // transmit side; and one long place.
     /// pub fn side(
     ///     arena: Arena<Rx, 1024>,
-    ///     staging: &'static mut Staging<Port, 192, 2>,
+    ///     staging: Uncached<'static, Staging<Port, 192, 2>>,
     ///     receive: Receive<Server, 192, 4, 1>,
     /// ) -> RxSide<'static, Port, Server, 1024, 192, 4, 1, 2> {
     ///     RxSide::new::<3>(arena, staging, receive)
     /// }
     /// # let _made: fn(
     /// #     Arena<Rx, 1024>,
-    /// #     &'static mut Staging<Port, 192, 2>,
+    /// #     Uncached<'static, Staging<Port, 192, 2>>,
     /// #     Receive<Server, 192, 4, 1>,
     /// # ) -> RxSide<'static, Port, Server, 1024, 192, 4, 1, 2> = side;
     /// ```
@@ -182,6 +183,7 @@ impl<
     ///
     /// ```compile_fail,E0080
     /// # use oer_portable_memory_dma::arena::{Arena, HandleSet, Home};
+    /// # use oer_portable_memory_placement::{Uncached, UncachedRef, UncachedShared};
     /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     /// #     HalRing, Receive, server::TaskServer, staged::Staging, wifi::RxSide,
     /// # };
@@ -192,30 +194,42 @@ impl<
     /// #         for oer_portable_memory_placement::Program;
     /// # }
     /// # struct Port;
-    /// # static SET: HandleSet<Rx> = HandleSet::new();
+    /// # static SET: UncachedShared<HandleSet<Rx>> = UncachedShared::placed(HandleSet::new());
     /// # impl Home for Port {
     /// #     type Brand = Rx;
-    /// #     const SET: &'static HandleSet<Rx> = &SET;
+    /// #     const SET: UncachedRef<HandleSet<Rx>> = SET.shared();
     /// #     fn came() {}
     /// # }
     /// type Server = TaskServer<HalRing<Rx, 1024, 2, WifiRxDmaRegisters>, 192>;
     /// // A cell too few in the queue down.
     /// pub fn side(
     ///     arena: Arena<Rx, 1024>,
-    ///     staging: &'static mut Staging<Port, 192, 2>,
+    ///     staging: Uncached<'static, Staging<Port, 192, 2>>,
     ///     receive: Receive<Server, 192, 3, 1>,
     /// ) -> RxSide<'static, Port, Server, 1024, 192, 3, 1, 2> {
     ///     RxSide::new::<3>(arena, staging, receive)
     /// }
     /// # let _made: fn(
     /// #     Arena<Rx, 1024>,
-    /// #     &'static mut Staging<Port, 192, 2>,
+    /// #     Uncached<'static, Staging<Port, 192, 2>>,
     /// #     Receive<Server, 192, 3, 1>,
     /// # ) -> RxSide<'static, Port, Server, 1024, 192, 3, 1, 2> = side;
     /// ```
+    ///
+    /// The staging runs without the cache, so its places lie in memory that is not cached. The borrow
+    /// of another static is none:
+    ///
+    /// ```compile_fail,E0308
+    /// # use oer_portable_memory_dma::arena::Home;
+    /// # use oer_portable_memory_placement::{Place, Program, Right, Uncached};
+    /// # use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::staged::Staging;
+    /// fn places<H: Home>(anywhere: &'static mut Staging<H, 192, 2>) -> Uncached<'static, Staging<H, 192, 2>> {
+    ///     anywhere
+    /// }
+    /// ```
     pub const fn new<const ROOMS: usize>(
         arena: Arena<H::Brand, BYTES>,
-        staging: &'p mut Staging<H, L, STAGING>,
+        staging: Uncached<'p, Staging<H, L, STAGING>>,
         receive: Receive<V, L, DOWN, LONG>,
     ) -> Self {
         const {
@@ -235,7 +249,7 @@ impl<
         }
         Self {
             arena,
-            staging,
+            staging: staging.into_mut(),
             receive,
         }
     }
@@ -415,6 +429,7 @@ impl<
         self.receive.came(served);
     }
 
+    #[oer_portable_memory_hot::uncached]
     fn has_work(&mut self, served: Option<&mut V::Serving>) -> Signal {
         if self.staging.came_home().is_raised() {
             return Signal::Raised;
@@ -436,10 +451,12 @@ impl<
         self.staging.home()
     }
 
+    #[oer_portable_memory_hot::uncached]
     fn open(&mut self) -> usize {
         self.staging.open(self.receive.ends.spares)
     }
 
+    #[oer_portable_memory_hot::uncached]
     fn service(
         &mut self,
         served: &mut V::Serving,
@@ -485,6 +502,7 @@ impl<
         self.staging.lend(&self.arena, place, held)
     }
 
+    #[oer_portable_memory_hot::uncached]
     fn close(&mut self, served: Option<&V::Serving>, back: PlaceSet, hart: &V::Hart) -> Rest {
         let (rest, up) = self.staging.close(&self.receive.ends, back);
         let left = match (served, up) {
@@ -555,13 +573,14 @@ pub struct PortParts<C: PortTypes, W: ReceiveSide> {
 }
 
 impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
-    /// The parts of a stopped radio, built in `place`, where they stay for the program's life: the
+    /// The parts of a stopped radio, built in `place`, which is not cached, for the ring's server is
+    /// among them, and where they stay for the program's life: the
     /// receive side and what a start takes (`rest`), what each cold start asks and the PHY's targets
     /// with the board's limits, what the MAC's handler latches and the session's link, the settles'
     /// counter, the clock and the proof of the hart that the ports run on. `channel` is what a port
     /// answers before the first start.
     pub fn build<'p>(
-        place: &'p mut MaybeUninit<Self>,
+        place: Uncached<'p, MaybeUninit<Self>>,
         (rx, rest): (W, RestParts<C, W>),
         (cold, targets, limits): (Cold<C::Platform>, C::Targets, PowerLimits),
         (seen, session): (MacSeen, PortLink<C::Notify, C::Mac>),
@@ -586,7 +605,7 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
             channel,
             radio: Radio::Rests(AtRest::new(rest, way, Down::never_started())),
         };
-        Occupied::fill(place, parts)
+        Occupied::fill(place.into_mut(), parts)
     }
 }
 

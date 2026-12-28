@@ -16,6 +16,7 @@
 //! drops the value, and its vacating gives the value and the empty place back.
 //! [`Ground`] is octets that name no type: the empty place of one value after another,
 //! whose types no static can name.
+//! [`Uncached`] is a borrow whose type says that its value lies in memory that no cache stands before.
 //! [`pinned!`] lays a value in a local and pins it there.
 //!
 //! Memory the hardware reads or writes is `portable/memory/dma`'s, a hand-over
@@ -28,6 +29,7 @@ mod once_value;
 mod pinned;
 pub mod retained;
 mod right;
+mod uncached;
 pub mod zeroed;
 
 pub use claim_cell::{Claim, ClaimCell, Held, HoldKey, KEYS, KeyOutOfRange};
@@ -37,3 +39,4 @@ pub use once_value::{Asked, OnceValue};
 pub use right::{Next, Place, Placed, Program, Right, Rights, Single, Sole};
 #[cfg(any(test, feature = "test-support"))]
 pub use right::{OfOneTest, Once, Own, Test};
+pub use uncached::{Uncached, UncachedRef, UncachedShared, UncachedStatic};

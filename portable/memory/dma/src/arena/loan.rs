@@ -6,6 +6,8 @@
 
 use core::marker::PhantomData;
 
+use oer_portable_memory_placement::UncachedRef;
+
 use super::{ArenaPlace, Brand, Handle, HandleSet, Whole};
 
 /// Where the loans of a brand come home to, and who is told.
@@ -15,8 +17,9 @@ use super::{ArenaPlace, Brand, Handle, HandleSet, Whole};
 pub trait Home: Sized + 'static {
     /// The brand of the buffers lent.
     type Brand: Brand;
-    /// The set where their handles rest.
-    const SET: &'static HandleSet<Self::Brand>;
+    /// The set where their handles rest, in memory that is not cached: who takes them from it may
+    /// run without the cache.
+    const SET: UncachedRef<HandleSet<Self::Brand>>;
 
     /// A [`Loan`]'s handle has come to rest in [`Self::SET`].
     fn came();

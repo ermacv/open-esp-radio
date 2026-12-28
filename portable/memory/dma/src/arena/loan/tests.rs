@@ -15,7 +15,7 @@ static TOLD: AtomicU32 = AtomicU32::new(0);
 
 impl Home for Port {
     type Brand = Ln;
-    const SET: &'static HandleSet<Ln> = &SET;
+    const SET: UncachedRef<HandleSet<Ln>> = UncachedRef::host(&SET);
 
     fn came() {
         // The handle rests already when its home is told.

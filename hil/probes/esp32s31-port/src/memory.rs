@@ -6,12 +6,12 @@ use core::{marker::PhantomData, mem::MaybeUninit};
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
 use oer_portable_memory_dma::{
-    arena::{Arena, Brand, Handle, HandleSet, Home, Loan},
+    arena::{Arena, Brand, HandleSet, Home, Loan},
     placed::Placed,
 };
-use oer_portable_memory_hand_over::{AffineSpscQueue, AtomicWaker, Lending};
+use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_memory_placement::{
-    Ground, Next, Occupied, Place, Rights as Places, zeroed::zeroed,
+    Ground, Next, Occupied, Place, Rights as Places, Uncached, UncachedRef, zeroed::zeroed,
 };
 use oer_portable_values_bounded::Index;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Interface, Lanes, Marks};
@@ -37,7 +37,7 @@ use oer_protocols_ieee80211_wire::{
 };
 use oer_protocols_network_contracts_ethernet::CopyPlace;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    MacSeen, OwnRing, PortEnds, Receive, RingRest,
+    MacSeen, OwnRing, Receive, ReceiveQueues, RingRest,
     capabilities::CAPS,
     link::PortLink,
     server::TaskServer,
@@ -53,7 +53,6 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends};
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 
 use crate::ends::{Net, Steady};
@@ -119,12 +118,12 @@ oer_soc_espressif_esp32s31_hal::dma_static! {
 
 /// Where a loan of the port's comes home.
 pub(crate) struct Lent;
-static HOME: HandleSet<PortBuffers> = HandleSet::new();
-/// The spares.
-static SPARES: HandleSet<PortBuffers> = HandleSet::new();
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    static HOME: HandleSet<PortBuffers> = HandleSet::new(), shared, in "receive_home";
+}
 impl Home for Lent {
     type Brand = PortBuffers;
-    const SET: &'static HandleSet<PortBuffers> = &HOME;
+    const SET: UncachedRef<HandleSet<PortBuffers>> = HOME.shared();
     /// Nothing lends a unit here: a dropped loan is the port's at its next round.
     fn came() {}
 }
@@ -184,19 +183,21 @@ impl Ieee80211Capabilities for Caps {
     };
 }
 
+type BetweenThem = ReceiveQueues<HandleSet<PortBuffers>, LONG_OCTETS, DOWN, LONG>;
 type OfRing = OfPort;
-static RING_PLACE: Place<OfRing, MaybeUninit<Ring>> = Place::new(MaybeUninit::uninit());
 type OfStaging = Next<OfRing>;
-static STAGES: Place<OfStaging, Staging<Lent, LONG_OCTETS, STAGING>> = Place::new(Staging::new());
 type OfDown = Next<OfStaging>;
-static DOWN_QUEUE: Place<
-    OfDown,
-    AffineSpscQueue<Down<'static, Handle<PortBuffers>, LONG_OCTETS>, DOWN>,
-> = Place::new(AffineSpscQueue::new());
-type OfLong = Next<OfDown>;
-static LONG_LENT: Place<OfLong, Lending<&'static mut [u8; LONG_OCTETS], LONG>> =
-    Place::new(Lending::new());
-type OfPlaces = Next<OfLong>;
+type OfPlaces = Next<OfDown>;
+// What the receive ring's walk and the staging behind it read and write: they run without the
+// cache.
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    static RING_PLACE: MaybeUninit<Ring> = MaybeUninit::uninit(), for OfRing, in "receive_ring";
+    static STAGES: Staging<Lent, LONG_OCTETS, STAGING> = Staging::new(), for OfStaging, in "receive_stages";
+    static BETWEEN: BetweenThem = ReceiveQueues::new(), for OfDown, in "receive_queues";
+    /// Where the port's parts lie: their type names the lines that the program lends. The ring's
+    /// server is among them, and what a unit is judged by.
+    static PORT: Ground<PORT_OCTETS> = zeroed, for OfPortGround, in "receive_port";
+}
 static LONG_PLACES: Place<OfPlaces, [[u8; LONG_OCTETS]; LONG]> =
     Place::new([[0; LONG_OCTETS]; LONG]);
 type OfBook = Next<OfPlaces>;
@@ -220,8 +221,6 @@ type OfGroupKey = Next<OfBss>;
 type OfBssKey = Next<Next<OfBss>>;
 type OfNet = Next<Next<Next<OfBss>>>;
 type OfPortGround = Next<OfNet>;
-/// Where the port's parts lie: their type names the lines that the program lends.
-static PORT: Place<OfPortGround, Ground<PORT_OCTETS>> = Place::new(zeroed());
 pub(crate) const PORT_OCTETS: usize = size_of::<ProbeParts<'static>>();
 type OfAirGround = Next<OfPortGround>;
 /// Where what each queue carries lies.
@@ -386,7 +385,7 @@ pub(crate) struct Memory {
     pub(crate) table: Placed<TxTable<DmaWindow, BUFFERS>>,
     pub(crate) arena: Arena<PortBuffers, PLACE>,
     pub(crate) ground: &'static mut Ground<ENGINE_OCTETS>,
-    pub(crate) port: &'static mut Ground<PORT_OCTETS>,
+    pub(crate) port: Uncached<'static, Ground<PORT_OCTETS>>,
     pub(crate) air: &'static mut Ground<AIR_OCTETS>,
     pub(crate) fragments: &'static mut Fragments,
     pub(crate) net: &'static mut MaybeUninit<(Net, Steady)>,
@@ -415,7 +414,6 @@ impl Memory {
         let (ring, rights) = rights.next();
         let (stages, rights) = rights.next();
         let (down, rights) = rights.next();
-        let (long, rights) = rights.next();
         let (places, rights) = rights.next();
         let (book, rights) = rights.next();
         let (rest, rights) = rights.next();
@@ -466,16 +464,13 @@ impl Memory {
             book.give(at, TxRoom::of(arena.whole(room)));
         }
         // The rest are the ring's spares.
-        for spare in fresh {
-            SPARES.put(spare);
-        }
-        let (down_tx, down_rx) = DOWN_QUEUE.take(down).split();
-        let places = LONG_LENT.take(long).of(LONG_PLACES.take(places).each_mut());
+        let long = LONG_PLACES.take(places).each_mut();
+        let (at, down) = ReceiveQueues::open(BETWEEN.take(down), long, fresh);
         let memory = Self {
             seen,
             link,
-            ring: RingRest {
-                parts: Occupied::fill(
+            ring: RingRest::new(
+                Occupied::fill(
                     REST.take(rest),
                     RxRingParts {
                         table: RxTable::new(RX_TABLE.share(rx_table)),
@@ -484,24 +479,14 @@ impl Memory {
                         ring: handles,
                     },
                 ),
-                place: RING_PLACE.take(ring),
+                RING_PLACE.take(ring),
                 cycles,
-            },
-            at: Ends {
-                down: down_tx,
-                spares: &SPARES,
-                places,
-            },
+            ),
+            at,
             rx: RxSide::new::<BUFFERS>(
                 arena,
                 STAGES.take(stages),
-                Receive::new(
-                    TaskServer::new(),
-                    PortEnds {
-                        down: down_rx,
-                        spares: &SPARES,
-                    },
-                ),
+                Receive::new(TaskServer::new(), down),
             ),
             book,
             table: TX_TABLE.take(tx_table),

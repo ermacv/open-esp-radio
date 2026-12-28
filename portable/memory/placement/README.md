@@ -2,8 +2,9 @@
 
 `oer-portable-memory-placement` gives a value its place and says who may enter it there: a static's
 memory given once (`Place`), a cell lent to one holder at a time (`ClaimCell`), a value written once
-(`OnceValue`), memory that the boot zeroes (`zeroed`) or that a reset leaves (`retained`), and a local
-that pins what is made in it (`pinned!`). Each says its contract at its type; what their `unsafe` argues
+(`OnceValue`), memory that the boot zeroes (`zeroed`) or that a reset leaves (`retained`), a borrow whose
+type says that no cache stands before its value (`Uncached`), and a local that pins what is made in it
+(`pinned!`). Each says its contract at its type; what their `unsafe` argues
 from is in [docs/unsafe.md](../../../docs/unsafe.md).
 
 ## A future is awaited where it was made

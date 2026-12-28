@@ -110,7 +110,7 @@ pub struct Ended<A, R: KeeperRing> {
 /// The walk's anomaly.
 // As hot as the entries that call it: its place in SRAM does not hang on whether it is
 // inlined there.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_hot::uncached]
 pub(crate) fn service<
     R: KeeperRing,
     const L: usize,

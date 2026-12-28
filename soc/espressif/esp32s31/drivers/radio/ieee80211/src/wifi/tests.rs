@@ -493,8 +493,8 @@ where
         let clock: &'static VirtualClock = Box::leak(Box::default());
         let rest = RestParts {
             ring: SuiteRest {
-                ring: RingRest {
-                    parts: Occupied::fill(
+                ring: RingRest::new(
+                    Occupied::fill(
                         Box::leak(Box::new(MaybeUninit::uninit())),
                         RxRingParts {
                             table: RxTable::new(table),
@@ -505,9 +505,11 @@ where
                                 .unwrap_or_else(|_| panic!("a buffer a descriptor")),
                         },
                     ),
-                    place: Box::leak(Box::new(MaybeUninit::uninit())),
-                    cycles: session.counter(),
-                },
+                    oer_portable_memory_placement::Uncached::host(Box::leak(Box::new(
+                        MaybeUninit::uninit(),
+                    ))),
+                    session.counter(),
+                ),
                 session: Rc::clone(&session),
             },
             at: Ends {
@@ -533,7 +535,7 @@ where
         };
         let side = RxSide::new::<FRAMES>(
             arena,
-            Box::leak(Box::new(Staging::new())),
+            oer_portable_memory_placement::Uncached::host(Box::leak(Box::new(Staging::new()))),
             Receive::new(TaskServer::new(), PortEnds { down, spares }),
         );
         let (raise, seen) = mac_hand_over(
@@ -545,7 +547,9 @@ where
         asks::listens(raise, session.events());
         Self {
             parts: PortParts::build(
-                Box::leak(Box::new(MaybeUninit::uninit())),
+                oer_portable_memory_placement::Uncached::host(Box::leak(Box::new(
+                    MaybeUninit::uninit(),
+                ))),
                 (
                     Lingering {
                         side,
@@ -1032,9 +1036,9 @@ macro_rules! home {
             struct $home;
             impl Home for $home {
                 type Brand = Rx;
-                const SET: &'static HandleSet<Rx> = {
+                const SET: oer_portable_memory_placement::UncachedRef<HandleSet<Rx>> = {
                     static SET: HandleSet<Rx> = HandleSet::new();
-                    &SET
+                    oer_portable_memory_placement::UncachedRef::host(&SET)
                 };
                 fn came() {
                     Asks::ask();
@@ -1558,9 +1562,9 @@ fn an_engine_runs_on_the_port() {
     }
     impl Home for Nowhere {
         type Brand = Rx;
-        const SET: &'static HandleSet<Rx> = {
+        const SET: oer_portable_memory_placement::UncachedRef<HandleSet<Rx>> = {
             static SET: HandleSet<Rx> = HandleSet::new();
-            &SET
+            oer_portable_memory_placement::UncachedRef::host(&SET)
         };
         fn came() {}
     }

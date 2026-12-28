@@ -42,8 +42,11 @@ extern crate std;
 
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
-use oer_portable_memory_hand_over::{AffineSpscReceiver, LatchRaise, LatchTake};
-use oer_portable_memory_placement::Occupied;
+use oer_portable_memory_dma::arena::{Brand, Handle, HandleSet};
+use oer_portable_memory_hand_over::{
+    AffineSpscQueue, AffineSpscReceiver, LatchRaise, LatchTake, Lending,
+};
+use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_soc_espressif_family_contracts_platform::LevelRun;
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends, Served, Spares, Stop};
 
@@ -339,7 +342,7 @@ where
 
 /// One entry's service: the ring served and counted, the port raised for
 /// what went down; the walk's anomaly given back.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_hot::uncached]
 fn entry<
     R: KeeperRing,
     U: LevelRun,
@@ -361,15 +364,92 @@ fn entry<
 }
 
 /// The port's ends of what goes between the ring's server and it. A long place comes down with its
-/// way home.
+/// way home. [`ReceiveQueues::open`] alone gives them, with the server's.
 pub struct PortEnds<S: Spares + 'static, const L: usize, const DOWN: usize> {
     /// Units down.
-    pub down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
+    pub(crate) down: AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN>,
     /// Where the spares rest.
-    pub spares: &'static S,
+    pub(crate) spares: &'static S,
+}
+
+/// What lies between the ring's server and the port, in its place: the units on their way down in
+/// `DOWN` cells, the set of the ring's spares, and the way home of `PLACES` long places of `L`
+/// octets. Both sides reach it without the cache, so it opens in memory that is not cached alone.
+pub struct ReceiveQueues<
+    S: Spares + 'static,
+    const L: usize,
+    const DOWN: usize,
+    const PLACES: usize,
+> {
+    down: AffineSpscQueue<Down<'static, S::Buffer, L>, DOWN>,
+    spares: S,
+    lent: Lending<&'static mut [u8; L], PLACES>,
+}
+
+impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize>
+    ReceiveQueues<HandleSet<B>, L, DOWN, PLACES>
+{
+    /// With nothing in it.
+    pub const fn new() -> Self {
+        Self {
+            down: AffineSpscQueue::new(),
+            spares: HandleSet::new(),
+            lent: Lending::new(),
+        }
+    }
+
+    /// The server's ends and the port's, `spares` at rest and `long` at home.
+    pub fn open<const LONGEST: usize>(
+        state: Uncached<'static, Self>,
+        long: [&'static mut [u8; L]; PLACES],
+        spares: impl Iterator<Item = Handle<B>>,
+    ) -> (
+        Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
+        PortEnds<HandleSet<B>, L, DOWN>,
+    ) {
+        let Self {
+            down,
+            spares: rest,
+            lent,
+        } = state.into_mut();
+        let rest = &*rest;
+        for spare in spares {
+            rest.put(spare);
+        }
+        let (sender, receiver) = down.split();
+        (
+            Ends {
+                down: sender,
+                spares: rest,
+                places: lent.of(long),
+            },
+            PortEnds {
+                down: receiver,
+                spares: rest,
+            },
+        )
+    }
+}
+
+impl<B: Brand, const L: usize, const DOWN: usize, const PLACES: usize> Default
+    for ReceiveQueues<HandleSet<B>, L, DOWN, PLACES>
+{
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<S: Spares + 'static, const L: usize, const DOWN: usize> PortEnds<S, L, DOWN> {
+    /// The units that are down, for who serves the port itself.
+    pub const fn down(&self) -> &AffineSpscReceiver<'static, Down<'static, S::Buffer, L>, DOWN> {
+        &self.down
+    }
+
+    /// Where the spares rest.
+    pub const fn spares(&self) -> &'static S {
+        self.spares
+    }
+
     /// Every unit that is down goes back unread: its buffer to the spares, its long place home.
     pub(crate) fn bring_home(&self) {
         while let Ok(down) = self.down.try_receive() {

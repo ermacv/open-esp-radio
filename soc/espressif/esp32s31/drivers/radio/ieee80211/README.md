@@ -37,6 +37,14 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   owed since the start or since the MAC said that it received, or the last one
   ended before the ring's end. The reason stands until a walk is made. The
   service of a round walks always: the end of a removed key's doubt stands on it.
+- **The ring's path runs without the cache**, code and state, so that a walk waits for nothing that
+  the engine or the network did to it. Its functions are `#[uncached]`: the link places them and all
+  that they reach in SRAM, or is refused with the path. Its state is taken by its type alone
+  (`Uncached`): the ring's order (`RingRest::new`), what lies between the server and the port
+  (`ReceiveQueues`), the staging places (`RxSide::new`), the port's parts (`PortParts::build`) and the
+  set where a loan comes home (`Home::SET`). The long places are ordinary memory: a joined frame is
+  copied there. `HalRing::new` takes a ring that somebody else published, and its place is theirs to
+  see to.
 - **The port's receive side** (`Receive`) starts the ring's server with
   the published ring, the acceptance point; its stop ends the service and brings home what was
   still down, unread. It refuses nothing.
