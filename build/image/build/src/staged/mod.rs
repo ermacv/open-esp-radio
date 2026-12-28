@@ -372,9 +372,15 @@ pub fn encode_application(
             crate::boot::mmu_page_bytes(&profile.facts)?,
         )?,
     )?;
-    audit_application_image(&encoded.application, table.application().size)?;
-    let report = audit_loader_mappings(profile, stage, &encoded.application)?;
-    Ok((encoded.application, report))
+    let memory = profile
+        .facts
+        .memory
+        .as_ref()
+        .ok_or("mapped loader segments need the chip's flash window")?;
+    let application = encode::lay::in_its_place(encoded.application, memory.flash_xip)?;
+    audit_application_image(&application, table.application().size)?;
+    let report = audit_loader_mappings(profile, stage, &application)?;
+    Ok((application, report))
 }
 
 /// The second stage's segment-count contract is independent of ELF

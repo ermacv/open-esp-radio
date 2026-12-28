@@ -22,6 +22,7 @@ use espflash::{
 };
 use sha2::{Digest as _, Sha256};
 
+pub mod lay;
 pub mod stage_two;
 
 /// The flash settings an [`Encoding`] names.

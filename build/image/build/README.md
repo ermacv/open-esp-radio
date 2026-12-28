@@ -382,6 +382,10 @@ pipeline audits the application against the table's application partition.
 The binary partition table, its check and the OTA selection are
 `oer-build-chip-boot-chain`'s (`partitions`); the pipeline writes the
 table and checks the binary table of a catalog ESP-IDF build with it.
+A mapped segment lies in the file at its offset in the window, and `espflash` fills the way to it with the RAM's
+segments. Where those end 4 or 8 octets short of it, no record's header fits any more and it goes a page too far;
+the records are laid anew then (`encode::lay`). An image whose segments are in their places is what `espflash` made.
+
 `espflash` remains the image encoder and a stand host tool, including its
 transitive dependencies. The build needs no `espflash` executable.
 
