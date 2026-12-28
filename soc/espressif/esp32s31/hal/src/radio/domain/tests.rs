@@ -222,22 +222,6 @@ fn each_lent_view_is_over_the_domain_s_own_route_state() {
             .epoch()
     };
     assert_eq!(radio.registration_epoch(), Some(through_hardware));
-    let through_loan = {
-        let mut module = radio.phy_module(&mut right, &mut bus);
-        let mut clocked = module.clocked_for_host_test();
-        let mut loan = clocked.loan();
-        loan.hardware_mut().begin_registration().epoch()
-    };
-    assert_eq!(radio.registration_epoch(), Some(through_loan));
-    let through_split = {
-        let mut module = radio.phy_module(&mut right, &mut bus);
-        let mut clocked = module.clocked_for_host_test();
-        let mut loan = clocked.loan();
-        let (hardware, _grant) = loan.hardware_and_grant();
-        hardware.begin_registration().epoch()
-    };
-    assert_eq!(radio.registration_epoch(), Some(through_split));
-    assert_ne!(through_hardware, through_split);
     right.returned();
     let _parts = radio.into_parts();
 }
@@ -254,4 +238,75 @@ fn the_macs_reset_is_its_own_line() {
     };
     fn held<L, P: ResetBy<resets::Mac, L>>() {}
     held::<ModemSysconResetsWifiMac<'_, At<ModemSyscon>>, At<WifiMac>>();
+}
+
+/// The pass's guard holds the coexistence's clock for its life, by itself where nobody else does; a
+/// registration begun through its loan is the domain's; and its request is the one of event 48.
+#[test]
+fn the_pass_s_guard_holds_the_arbiter_s_clock_and_lends_the_domain_s_registers() {
+    use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+    use crate::system::owner::PhyInitializationAccess as _;
+    use oer_ip_espressif_coex_block::grant_protect::Priority;
+    use oer_portable_machine_model::{AsWritten, Direction, JournalLog};
+    use oer_soc_espressif_esp32s31_testing_models::regions;
+
+    let mut log = JournalLog::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, 0);
+    let requests = || {
+        let accesses = log.accesses();
+        let of_the_block = accesses.iter().filter(|access| {
+            access.region == regions::coex::REGION && access.direction == Direction::Write
+        });
+        of_the_block.count()
+    };
+    with_phy_module(&log, memories, |mut module, _sensor| {
+        let mut clocked = module.clocked();
+        assert_eq!(requests(), 0);
+        let through = {
+            let mut protecting = clocked.protecting();
+            let mut loan = protecting.loan();
+            let (hardware, mut grant) = loan.hardware_and_grant();
+            let through = hardware.begin_registration().epoch();
+            let requested = grant.request(Priority::constant::<15>());
+            assert_eq!(requests(), 6);
+            drop(requested);
+            assert_eq!(requests(), 8);
+            through
+        };
+        let radio = module.radio();
+        assert_eq!(radio.registration_epoch(), Some(through));
+        assert!(!radio.module_held(ModemClockModule::Coexistence));
+        assert!(radio.module_held(ModemClockModule::Phy));
+        module.clocked().release();
+    })
+    .expect("each memory holds its block's window");
+}
+
+/// Where Wi-Fi's module holds the arbiter's clock, the pass's guard writes nothing of the clocks.
+#[test]
+fn under_wifi_the_pass_s_guard_writes_no_clock() {
+    use crate::radio::phy::registers::journal::{RadioMemories, with_phy_module};
+    use oer_portable_machine_model::{AsWritten, JournalLog};
+
+    let mut log = JournalLog::new(AsWritten);
+    let memories = RadioMemories::new(&mut log, 0);
+    let written = with_phy_module(&log, memories, |mut module, _sensor| {
+        module.clocked();
+        let _held = module.radio().wifi_clocked();
+        let before = log.accesses().len();
+        drop(module.clocked().protecting());
+        let under = log.accesses().len() - before;
+        module.radio().wifi_clocked().release();
+        let before = log.accesses().len();
+        drop(module.clocked().protecting());
+        let alone = log.accesses().len() - before;
+        module.clocked().release();
+        (under, alone)
+    })
+    .expect("each memory holds its block's window");
+    assert_eq!(written.0, 0);
+    assert_ne!(
+        written.1, 0,
+        "the clock goes on and off where nobody else holds it"
+    );
 }

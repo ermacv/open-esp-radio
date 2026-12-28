@@ -134,9 +134,9 @@ engine. OER follows those brackets: each calibration branch runs inside the
 request's guard (programmed at its making; inside it a level whose take-down
 restores the TX gain compensation, so the restore comes before the release),
 the RFPLL and the TX power run inside one at the vendor's positions, and all
-go through `PhyGrantProtectPort`, whose `protect` gives the guard. The radio
-domain lends one `PhyGrantProtect` request beside the shared PHY, so
-the request is programmed in every configuration, including Wi-Fi alone. The
+go through `PhyGrantProtectPort`, whose `protect` gives the guard. The pass's
+guard (`Clocked::protecting`) holds the arbiter's clock and lends the timer of the request beside
+the shared PHY, so the request is programmed in every configuration, including Wi-Fi alone. The
 hooks do not themselves wait for a grant acknowledgement or prove MAC/DMA
 quiescence. OER retains the exclusive mutable radio-domain borrow through the
 complete call; the current pending-state admission supplies no additional

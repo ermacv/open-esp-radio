@@ -9,6 +9,5 @@ pub mod platform;
 pub(crate) mod power_state;
 pub mod shared_clock;
 pub mod values;
-pub use super::coex::timer_bank::CoexGrantTimerRegisters;
 pub use clock_device::ModemClockDevice;
 pub use ownership::SharedRadioRegisters;

@@ -10,7 +10,7 @@
 //!   forced TX/RX ⊃ the forced digital gain ⊃ the baseband off ⊃ the
 //!   baseband channel at bandwidth 0.
 //!
-//! The grant protect is the HAL's guard (`PhyGrantProtectPort::protect`);
+//! The grant protect is the coexistence block's guard (`PhyGrantProtectPort::protect`);
 //! inside it a level whose take-down restores the TX gain compensation, so
 //! the restore comes before the release: the vendor's `g_phyFuns[48](1)`
 //! before `phy_release_grant_protect`, in both branches.

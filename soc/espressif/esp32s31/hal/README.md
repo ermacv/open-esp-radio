@@ -96,12 +96,11 @@ The radio domain answers each coexistence event's priority from the family's
 vendor table ([`oer-soc-espressif-family-radio-coex`](../../family/radio/coex/README.md)),
 which no code changes; Wi-Fi's cold initialisation publishes those
 priorities to its MAC. Coexistence timer 5 carries the PHY grant-protect
-request (`coex::PhyGrantProtect`), with the priority of event 48, checked
-against the timer's field at compile time; no other coexistence timer is
-programmed. The request is a guard (`PhyGrantProtect::protect` gives
-`PhyGrantProtected`): its making programs the timer, its end disables it,
-and it borrows the request's place, so it does not nest and outlives no
-operation.
+request, an operation of the block's unit (`ip/espressif/coex`); no other
+coexistence timer is programmed. The block's clock is the coexistence module's, which the
+PHY's module does not hold: `Clocked::protecting` holds it for a pass, a guard as
+`calibrating` is, and its loan alone lends the request. Under Wi-Fi, whose
+module holds the same clock, neither its hold nor its release writes.
 
 `Root::into_bootstrap` returns unstarted owners without setting up the console,
 opening the timer clock or checking its latch. The family cold-start runner

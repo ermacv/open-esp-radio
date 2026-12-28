@@ -2637,6 +2637,8 @@ version = "0.1.0"
 dependencies = [
  "oer-build-registers-shape",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
 ]
 
@@ -4191,6 +4193,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-radio-phy"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-coex-block",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-fe-model",
  "oer-ip-espressif-tsens-driver",

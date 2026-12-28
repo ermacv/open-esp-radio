@@ -48,16 +48,34 @@ pub trait PhyGrantProtectPort {
     fn protect(&mut self) -> Self::Protected<'_>;
 }
 
-impl<'o, P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement>
-    PhyGrantProtectPort for oer_soc_espressif_esp32s31_hal::radio::coex::PhyGrantProtect<'o, P>
+/// The request's priority: event 48's in the vendor's table.
+///
+/// SOURCE(esp32s31): BLOB_LIBCOEX_PHY_GRANT_PROTECT.
+const GRANT_PROTECT: oer_ip_espressif_coex_block::grant_protect::Priority = {
+    use oer_soc_espressif_esp32s31_hal::radio::coex::{CoexEventId, CoexPtiTable};
+    match CoexEventId::new(48) {
+        Some(event) => CoexPtiTable::VENDOR.pti(event).index(),
+        None => panic!("event 48 is a coexistence event"),
+    }
+};
+
+/// The coexistence's arbiter, as the pass's guard lends it: the block's timer five, its clock held
+/// ([`Protecting`](oer_soc_espressif_esp32s31_hal::radio::domain::Protecting)).
+pub(crate) struct Arbiter<
+    'c,
+    P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement,
+>(pub(crate) oer_ip_espressif_coex_block::grant_protect::Clocked<'c, P::Coex>);
+
+impl<P: oer_soc_espressif_esp32s31_hal::radio::phy::registers::RadioPlacement> PhyGrantProtectPort
+    for Arbiter<'_, P>
 {
     type Protected<'a>
-        = oer_soc_espressif_esp32s31_hal::radio::coex::PhyGrantProtected<'a, 'o, P>
+        = oer_ip_espressif_coex_block::grant_protect::Requested<'a, P::Coex>
     where
         Self: 'a;
 
     fn protect(&mut self) -> Self::Protected<'_> {
-        oer_soc_espressif_esp32s31_hal::radio::coex::PhyGrantProtect::protect(self)
+        self.0.request(GRANT_PROTECT)
     }
 }
 

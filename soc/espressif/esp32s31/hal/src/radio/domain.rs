@@ -31,9 +31,9 @@ use crate::radio::coex::{CoexEventId, CoexPti, CoexPtiTable};
 use crate::{radio::phy::route::PhyRouteState, system::owner::PhyRegistrationEpoch};
 
 mod lent;
-pub use lent::{PhyHardware, PhyLoan, WithCalibration, WithoutCalibration};
+pub use lent::{PhyHardware, PhyLoan, WithCalibration, WithCoexistence, WithoutCalibration};
 mod phy_module;
-pub use phy_module::{Calibrating, Clocked, PhyModule};
+pub use phy_module::{Calibrating, Clocked, PhyModule, Protecting};
 
 /// Shared registers and the PHY and clock state that must stay with them.
 struct SharedRadioState<P: RadioPlacement = ChipPlacement> {
@@ -292,7 +292,7 @@ impl RadioDomain {
     }
 }
 
-impl RadioDomain {
+impl<P: RadioPlacement> RadioDomain<P> {
     /// The registration that currently describes the shared PHY.
     pub fn registration_epoch(&self) -> Option<PhyRegistrationEpoch> {
         self.state().phy.registration_epoch()
@@ -339,7 +339,7 @@ impl RadioDomain {
         self.registers().radio_phy().observe_power()
     }
 
-    pub(crate) fn registers(&self) -> &SharedRadioRegisters {
+    pub(crate) fn registers(&self) -> &SharedRadioRegisters<P> {
         &self.state().registers
     }
 }

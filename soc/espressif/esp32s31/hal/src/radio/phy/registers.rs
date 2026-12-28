@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_mac_block::registers as wifi_mac;
 use oer_portable_machine_mmio::{At, ClockedBy, Placement};
 use oer_soc_espressif_esp32s31_pac::instances;
 
-use crate::radio::domain::WithCalibration;
+use crate::radio::domain::{WithCalibration, WithCoexistence};
 
 #[cfg(test)]
 pub(crate) mod host;
@@ -32,6 +32,16 @@ impl PhyPlacement for ChipPlacement {
 }
 /// The calibration module of the PHY's clocks holds `CLK_WIFI_APB_EN`.
 impl ClockedBy<clocks::Bus, WithCalibration> for At<instances::WifiBb> {}
+/// The coexistence module of the modem's clocks holds `CLK_COEX_EN`.
+impl ClockedBy<oer_ip_espressif_coex_block::grant_protect::clocks::Function, WithCoexistence>
+    for At<instances::Coex>
+{
+}
+#[cfg(test)]
+impl ClockedBy<oer_ip_espressif_coex_block::grant_protect::clocks::Function, WithCoexistence>
+    for oer_portable_machine_mmio::Host<'_>
+{
+}
 #[cfg(test)]
 impl ClockedBy<clocks::Bus, WithCalibration> for oer_portable_machine_mmio::Host<'_> {}
 #[cfg(test)]
@@ -56,7 +66,9 @@ pub trait RadioPlacement: PhyPlacement {
     type I2cRam: Placement;
     type BtBb: Placement;
     type ModemDatadump: Placement;
-    type Coex: Placement;
+    /// The coexistence's block, whose clock runs while its module is held.
+    type Coex: Placement
+        + ClockedBy<oer_ip_espressif_coex_block::grant_protect::clocks::Function, WithCoexistence>;
     /// The coexistence blocks the radio domain holds at this placement.
     type Coexistence: crate::radio::modem::ownership::CoexistenceBlocks<Self::Coex>;
 }

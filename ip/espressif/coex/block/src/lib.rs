@@ -9,6 +9,8 @@
 //! [`registers`] is rendered from the unit's facts (`../facts/`): each register's fields and each
 //! division's type with its accessors.
 
+pub mod grant_protect;
+
 /// The registers and the divisions, rendered from the unit's facts.
 #[expect(
     clippy::fn_params_excessive_bools,
