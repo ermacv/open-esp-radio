@@ -24,6 +24,7 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 
 use crate::machine::EapolProtection;
 use crate::scan::{ScanObservation, ScanTable};
+use crate::security::StaSecurityPolicy;
 
 /// A received management frame: its decoded MAC header.
 ///
@@ -147,6 +148,7 @@ pub fn observe_scan<const N: usize>(
     management: Management<'_>,
     meta: &impl RxMetadata,
     network: Option<&[u8]>,
+    policy: StaSecurityPolicy,
 ) -> ScanObservation {
     let common = meta.common();
     let rssi = match common.rssi_dbm {
@@ -155,8 +157,8 @@ pub fn observe_scan<const N: usize>(
     };
     let channel = common.channel;
     match network {
-        Some(ssid) => scan.observe_network(management.frame(), channel, rssi, ssid),
-        None => scan.observe_management(management.frame(), channel, rssi),
+        Some(ssid) => scan.observe_network(management.frame(), channel, rssi, (ssid, policy)),
+        None => scan.observe_management(management.frame(), channel, rssi, policy),
     }
 }
 

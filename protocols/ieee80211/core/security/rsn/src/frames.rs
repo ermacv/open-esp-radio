@@ -38,6 +38,10 @@ pub enum RsnFrameError {
     UnexpectedIgtk,
     RsnIeMismatch,
     RsnxeMismatch,
+    /// An element that overrides the RSN element or the RSNXE came, and the beacon had none.
+    UnexpectedOverride,
+    /// The elements of an access point with RSN overriding are not those of its beacon.
+    OverriddenMismatch,
 }
 
 mod key_data;

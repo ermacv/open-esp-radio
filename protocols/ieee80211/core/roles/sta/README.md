@@ -77,6 +77,14 @@ protection; `personal_rsn` chooses the RSN capabilities (SPP A-MSDU capable,
 MFPC under management protection, MFPR where the policy takes SAE alone, the RSNXE where it says
 something, the group management cipher where the access point names it), whose
 RSN element and RSNXE `oer-protocols-ieee80211-wire` encodes (`station::SelectedRsn::rsn`).
+**An access point may override its RSN element** (Wi-Fi Alliance, WPA3 Specification 4.0, 2.4 and 15): it shows a
+pre-shared key there, for stations that stumble over more, and SAE in a vendor's element beside it. The scan takes one of
+them as it reads the frame, the first that the policy admits of RSNE Override 2, RSNE Override and the RSN element, and
+keeps beside the record which it was and a digest of all of them (`scan::Overriding`), whose own octets no record has
+room for. The request and Message 2 name the element (RSN Selection), each SNonce ends with the cookie that asks the
+access point to say all of them in its Message 3, and that Message 3 is compared with the digest. So whoever takes the
+stronger element out of a beacon, or changes one, ends the handshake with reason 17, and so does one that puts it in.
+
 SPP A-MSDUs are agreed where the access point shows them in its RSNXE (IEEE Std 802.11-2024, 9.4.2.240,
 10.11) or in its RSN Capabilities, as the edition of 2020 has it. The station shows them in the old place to
 everybody, and in its RSNXE to an access point that does so itself (`SppOffer`).

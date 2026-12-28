@@ -13,6 +13,7 @@
 
 use crate::AkmKeys;
 use crate::MicFailure;
+use crate::announced::{AnnouncedParameters, RsnParametersDigest};
 use crate::{
     Akm, EapolKeyFrame, Kek, Pmk, Ptk, PtkContext, RsnKeyConfirmationKey,
     frames::{
@@ -20,7 +21,7 @@ use crate::{
         group_message2, message2, message4, parse_group_gtk_key_data, parse_gtk_key_data,
     },
     keys::RsnKeyInstall,
-    nonce::FreshNonce,
+    nonce::SupplicantNonce,
     state::RsnStateError,
 };
 use oer_portable_crypto_contracts_engine::block::Aes128Engine;
@@ -30,6 +31,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_cipher::key_data::RsnKeyData;
 use oer_protocols_ieee80211_wire::eapol::{KeyInformation, Nonce, ReplayCounter};
 use oer_protocols_ieee80211_wire::security::GroupManagementCipher;
+use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RsnStaResponseWait {
@@ -383,7 +385,7 @@ impl RsnConnectedSupplicant {
         &mut self,
         key: EapolKeyFrame<'_>,
         pmk: &Pmk,
-        supplicant_nonce: FreshNonce,
+        supplicant_nonce: SupplicantNonce,
     ) -> Result<(), RsnConnectedSupplicantError<S>> {
         let refused = |error| Err(RsnConnectedSupplicantError::Renewal(error));
         if key.key_info().descriptor_version() != self.association.akm.key_descriptor_version() {
@@ -538,8 +540,7 @@ impl RsnConnectedSupplicant {
             KeysOf::Message3 => (
                 parse_gtk_key_data(
                     plain,
-                    self.association.authenticator_security_ies.rsn_ie(),
-                    self.association.authenticator_security_ies.rsnxe(),
+                    self.association.announced.get(),
                     self.association.group_management,
                 )?,
                 RsnStaAnswer::Message4(replay_counter),
@@ -586,7 +587,7 @@ struct Association {
     /// echoes.
     association_security_ies: OwnedAssociationSecurityIes,
     /// The access point's, which Message 3's key data must repeat.
-    authenticator_security_ies: OwnedAssociationSecurityIes,
+    announced: OwnedParameters,
     /// The group management cipher, when both RSN elements advertise MFPC:
     /// management frames are protected.
     group_management: Option<GroupManagementCipher>,
@@ -613,6 +614,40 @@ enum Message3Refused<S> {
 impl<S> From<RsnStateError> for Message3Refused<S> {
     fn from(error: RsnStateError) -> Self {
         Self::Refused(RsnStaError::Rejected(error))
+    }
+}
+
+/// [`AnnouncedParameters`], kept.
+#[derive(Clone)]
+enum OwnedParameters {
+    Plain(OwnedAssociationSecurityIes),
+    Overridden {
+        digest: RsnParametersDigest,
+        taken: RsnVariant,
+    },
+}
+
+impl OwnedParameters {
+    fn of(announced: AnnouncedParameters<'_>) -> Result<Self, RsnFrameError> {
+        Ok(match announced {
+            AnnouncedParameters::Plain { rsn_ie, rsnxe } => {
+                Self::Plain(OwnedAssociationSecurityIes::try_copy(rsn_ie, rsnxe)?)
+            }
+            AnnouncedParameters::Overridden { digest, taken } => Self::Overridden { digest, taken },
+        })
+    }
+
+    fn get(&self) -> AnnouncedParameters<'_> {
+        match self {
+            Self::Plain(elements) => AnnouncedParameters::Plain {
+                rsn_ie: elements.rsn_ie(),
+                rsnxe: elements.rsnxe(),
+            },
+            Self::Overridden { digest, taken } => AnnouncedParameters::Overridden {
+                digest: *digest,
+                taken: *taken,
+            },
+        }
     }
 }
 
@@ -673,13 +708,8 @@ impl Association {
         let mut buffer = RsnKeyData::new();
         let plain = unwrap_key_data(engine, keyed.ptk.kek(), key.key_data(), &mut buffer)
             .map_err(|error| Message3Refused::End(error.into_end()))?;
-        parse_gtk_key_data(
-            plain,
-            self.authenticator_security_ies.rsn_ie(),
-            self.authenticator_security_ies.rsnxe(),
-            self.group_management,
-        )
-        .map_err(|error| Message3Refused::End(RsnStaEnd::KeyData(error)))
+        parse_gtk_key_data(plain, self.announced.get(), self.group_management)
+            .map_err(|error| Message3Refused::End(RsnStaEnd::KeyData(error)))
     }
 }
 
@@ -694,9 +724,8 @@ pub struct RsnStaAssociation<'a> {
     pub group_management: Option<GroupManagementCipher>,
     /// The RSN element and the RSNXE of the station's Association Request.
     pub own_elements: &'a [u8],
-    /// The access point's, as its beacon has them; the RSNXE is empty when it has none.
-    pub rsn_ie: &'a [u8],
-    pub rsnxe: &'a [u8],
+    /// What the access point's beacon said.
+    pub announced: AnnouncedParameters<'a>,
 }
 
 /// One station's four-way handshake with the access point it associated
@@ -759,7 +788,7 @@ impl RsnStaHandshake {
     /// An element of either side is none, or the two do not fit.
     pub fn new(
         association: RsnStaAssociation<'_>,
-        supplicant_nonce: FreshNonce,
+        supplicant_nonce: SupplicantNonce,
     ) -> Result<Self, RsnFrameError> {
         let RsnStaAssociation {
             local,
@@ -767,18 +796,19 @@ impl RsnStaHandshake {
             akm,
             group_management,
             own_elements,
-            rsn_ie,
-            rsnxe,
+            announced,
         } = association;
+        let own = OwnedAssociationSecurityIes::try_copy_bytes(own_elements)?;
         Ok(Self {
             association: Association {
                 akm,
                 local,
                 authenticator,
-                association_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(
-                    own_elements,
-                )?,
-                authenticator_security_ies: OwnedAssociationSecurityIes::try_copy(rsn_ie, rsnxe)?,
+                association_security_ies: match announced {
+                    AnnouncedParameters::Plain { .. } => own,
+                    AnnouncedParameters::Overridden { taken, .. } => own.selecting(taken)?,
+                },
+                announced: OwnedParameters::of(announced)?,
                 group_management,
             },
             supplicant_nonce: supplicant_nonce.get(),

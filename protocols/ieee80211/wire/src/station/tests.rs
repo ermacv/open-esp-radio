@@ -950,6 +950,7 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
             phy,
             operates: of_every_class(),
             security: &SelectedRsn::OPEN,
+            selection: None,
         }
         .encode(&mut output, elements)
         .unwrap();
@@ -1011,6 +1012,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         phy: AssociationPhyElements::NonHt,
         operates: of_every_class(),
         security: &SelectedRsn::OPEN,
+        selection: None,
     }
     .encode(&mut output, &capabilities)
     .unwrap()
@@ -1075,10 +1077,13 @@ fn the_longest_association_request_has_its_capacity() {
         },
         operates: of_every_class(),
         security: &security,
+        selection: Some(crate::security::overriding::RsnVariant::RsneOverride2),
     };
     let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];
     let length = request.encode(&mut output, &elements).unwrap().len();
     assert_eq!(length, ASSOCIATION_REQUEST_CAPACITY);
+    // The selection is the last.
+    assert!(output.ends_with(&[0xdd, 5, 0x50, 0x6f, 0x9a, 0x2c, 2]));
     let short = &mut output[..ASSOCIATION_REQUEST_CAPACITY - 1];
     assert!(request.encode(short, &elements).is_err());
 }

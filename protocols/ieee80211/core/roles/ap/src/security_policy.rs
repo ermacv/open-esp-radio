@@ -76,9 +76,9 @@ pub const AP_WPA3_RSN_ELEMENT: [u8; RSN_GROUP_MANAGEMENT_ELEMENT_LEN] =
 /// RSN element of the access point of WPA2 and WPA3: CCMP group and pairwise ciphers, PSK, PSK by
 /// SHA-256 and SAE, MFPC without MFPR, no PMKID and BIP-CMAC-128. The suites stand in the order of
 /// hostapd's (`1d20147bd571ca6cc5d9d4a3ba1d5b17ec699d29` `src/ap/wpa_auth_ie.c`, `rsne_write_data`),
-/// the oldest first. DEPARTURE: the vendor's names no PSK by SHA-256 (ESP-IDF
+/// the oldest first. PSK by SHA-256 is there as the document asks (2.3). The vendor's has it not (ESP-IDF
 /// `b30ad8bac20b2d768f14438f5ccce8fe98412223` `components/wpa_supplicant/esp_supplicant/src/esp_hostap.c`,
-/// `hostap_init`), which the document asks for (2.3).
+/// `hostap_init`).
 pub const AP_WPA2_AND_WPA3_RSN_ELEMENT: [u8; RSN_TRANSITION_ELEMENT_LEN] = rsn_transition_element(
     CipherSuite::CCMP_128,
     CipherSuite::CCMP_128,

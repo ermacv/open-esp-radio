@@ -845,7 +845,7 @@ const fn window(attempt: Attempt, reached: Reached, policy: &ApPolicyValues) -> 
 /// Why a client's EAPOL changed nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EapolRefused {
-    /// No handshake runs.
+    /// No handshake runs, or the network has no PMK of it any more.
     State,
     /// The handshake refused it.
     Handshake,
@@ -1271,15 +1271,15 @@ impl Place {
         }
     }
 
-    /// Take `frame`, the EAPOL of the client, with the `pmk` it shares with
-    /// the access point lent to the step.
+    /// Take `frame`, the EAPOL of the client. The step is lent the PMK that the client shares with the
+    /// access point, which `pmk` finds by the handshake's AKM.
     ///
     /// # Errors
     ///
     /// The client is as it was.
-    pub fn on_eapol<E: Aes128Engine>(
+    pub fn on_eapol<'k, E: Aes128Engine>(
         &mut self,
-        pmk: &Pmk,
+        pmk: impl FnOnce(Akm) -> Option<&'k Pmk>,
         frame: EapolKeyFrame<'_>,
         aes: &mut E,
         now: Instant,
@@ -1290,6 +1290,7 @@ impl Place {
             // repeated Message 4 changes nothing, and no key is renewed.
             return Err(EapolRefused::State);
         };
+        let pmk = pmk(client.handshake.akm()).ok_or(EapolRefused::State)?;
         match client.handshake.on_eapol(pmk, frame, aes) {
             Ok(RsnApEapol::Keyed) => {
                 client.step = Exchanging::Send(Attempt::constant::<0>());

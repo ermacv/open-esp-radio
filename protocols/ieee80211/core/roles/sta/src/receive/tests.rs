@@ -1,6 +1,7 @@
 use super::{Management, Received, classify, observe_scan};
 use crate::scan::ScanObservation;
 use crate::scan::tests::empty;
+use crate::security::StaSecurityPolicy;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{Channel, ChannelWidth, RxEvidence, RxMeta};
 use oer_protocols_ieee80211_core_upper_mac::receive::RxDropReason;
@@ -106,7 +107,13 @@ fn observe_scan_takes_the_configured_channel_without_a_ds_element() {
     let beacon = management(8, &[]);
     let meta = on_channel(6, RxEvidence::HardwareObserved(-40));
     assert_eq!(
-        observe_scan(&mut scan, classified_management(&beacon), &meta, None),
+        observe_scan(
+            &mut scan,
+            classified_management(&beacon),
+            &meta,
+            None,
+            StaSecurityPolicy::Open
+        ),
         ScanObservation::Inserted
     );
     let record = scan.records().next().unwrap();
@@ -121,7 +128,13 @@ fn observe_scan_takes_the_configured_channel_without_a_ds_element() {
     // With a DS Parameter Set the element names the channel.
     let mut scan = empty::<2>();
     let beacon = management(8, &[3, 1, 11]);
-    let _ = observe_scan(&mut scan, classified_management(&beacon), &meta, None);
+    let _ = observe_scan(
+        &mut scan,
+        classified_management(&beacon),
+        &meta,
+        None,
+        StaSecurityPolicy::Open,
+    );
     assert_eq!(scan.observations().next().unwrap().channel, on(11));
 }
 
@@ -139,6 +152,7 @@ fn observe_scan_records_an_unavailable_signal_as_none() {
             classified_management(&beacon),
             &on_channel(1, rssi),
             None,
+            StaSecurityPolicy::Open,
         );
         assert_eq!(scan.observations().next().unwrap().rssi, recorded);
     }
@@ -155,6 +169,7 @@ fn observe_scan_ignores_management_that_is_no_beacon_or_probe_response() {
             classified_management(&authentication),
             &on_channel(1, RxEvidence::HardwareObserved(-40)),
             None,
+            StaSecurityPolicy::Open
         ),
         ScanObservation::Ignored
     );
@@ -181,7 +196,7 @@ fn classify_and_observe_never_panic(count: usize) {
             Ok(Received::Management(management)) => {
                 let _ = (management.subtype(), management.header().body());
                 assert_eq!(management.frame(), frame);
-                let _ = observe_scan(&mut scan, management, &meta, None);
+                let _ = observe_scan(&mut scan, management, &meta, None, StaSecurityPolicy::Open);
             }
             Ok(Received::Data(header)) => assert!(header.control().is_data()),
             Err(reason) => assert_eq!(reason, RxDropReason::Header),

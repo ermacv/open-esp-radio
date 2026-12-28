@@ -4,6 +4,7 @@
 //! mutated real frames) and, `#[ignore]`d, with [`FULL`]. The SAE exchange,
 //! a scalar multiplication per accepted commit, runs a tenth as many.
 
+use crate::announced::AnnouncedParameters;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_security_cipher::ccmp_mpdu::CcmpAssociation;
 
@@ -95,13 +96,8 @@ fn key_data(count: usize) {
     let (_, plain) = message3();
     inputs(&[&plain], count, 200, |bytes| {
         for protection in [None, BIP] {
-            drop(parse_gtk_key_data(bytes, &RSN_IE, &[], protection));
-            drop(parse_gtk_key_data(
-                bytes,
-                &RSN_IE,
-                &[0xf4, 1, 0x20],
-                protection,
-            ));
+            drop(parse_gtk_key_data(bytes, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[] }, protection));
+            drop(parse_gtk_key_data(bytes, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[0xf4, 1, 0x20] }, protection));
             drop(parse_group_gtk_key_data(bytes, protection));
         }
     });
@@ -344,7 +340,7 @@ fn the_seeds_are_real_frames() {
     // the parsers' depths rather than stopping at the first check.
     assert!(EapolKeyFrame::parse(&MESSAGE3).is_ok());
     let (_, plain) = message3();
-    assert!(parse_gtk_key_data(&plain, &RSN_IE, &[], BIP).is_ok());
+    assert!(parse_gtk_key_data(&plain, AnnouncedParameters::Plain { rsn_ie: &RSN_IE, rsnxe: &[] }, BIP).is_ok());
     assert!(validate_rsn_element(&RSN_IE).is_ok());
     let _ = GroupKeyId::new(1);
 }

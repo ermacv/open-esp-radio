@@ -3,7 +3,8 @@
 use chacha20::{ChaCha20, KeyIvInit};
 use cipher::StreamCipher;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
-use oer_protocols_ieee80211_wire::eapol::Nonce;
+use oer_protocols_ieee80211_wire::eapol::{NONCE_LEN, Nonce};
+use oer_protocols_ieee80211_wire::security::overriding::SNONCE_COOKIE;
 use zeroize::Zeroizing;
 
 /// A nonce of ours, for a handshake that has none yet: it was drawn, and is not zeros.
@@ -23,6 +24,37 @@ impl FreshNonce {
     /// The nonce `drawn`; `None` of zeros.
     pub fn of(drawn: Nonce) -> Option<Self> {
         (!drawn.is_zero()).then_some(Self(drawn))
+    }
+
+    pub const fn get(self) -> Nonce {
+        self.0
+    }
+}
+
+/// An SNonce of ours, drawn for one handshake: it ends as that of a station that reads the elements of RSN
+/// overriding does, on every network.
+///
+/// By it an access point knows that it may say all of its elements in Message 3, and the PTK binds it
+/// (Wi-Fi Alliance, WPA3 Specification 4.0, 15.3). The other 26 octets are drawn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SupplicantNonce(Nonce);
+
+impl SupplicantNonce {
+    /// A nonce of `random`.
+    ///
+    /// # Errors
+    ///
+    /// It gives none. Zeros are no draw.
+    pub fn draw<R: RandomSource>(random: &mut R) -> Result<Self, RandomRefused> {
+        let drawn: [u8; 26] = draw(random)?;
+        if drawn == [0; 26] {
+            return Err(RandomRefused);
+        }
+        let mut nonce = [0; NONCE_LEN];
+        for (octet, said) in nonce.iter_mut().zip(drawn.into_iter().chain(SNONCE_COOKIE)) {
+            *octet = said;
+        }
+        Ok(Self(Nonce::new(nonce)))
     }
 
     pub const fn get(self) -> Nonce {
@@ -118,6 +150,12 @@ mod tests {
         assert_eq!(FreshNonce::draw(&mut Fills(0)), Err(RandomRefused));
         let drawn = FreshNonce::draw(&mut Fills(7)).map(FreshNonce::get);
         assert_eq!(drawn, Ok(Nonce::new([7; 32])));
+        // A station's: 26 octets are drawn, and the last six are the same on every network.
+        assert_eq!(SupplicantNonce::draw(&mut Fills(0)), Err(RandomRefused));
+        let drawn = SupplicantNonce::draw(&mut Fills(7)).unwrap().get();
+        let (random, cookie) = drawn.octets().split_at(26);
+        assert_eq!(random, [7; 26]);
+        assert_eq!(cookie, [0x50, 0x6f, 0x9a, 0, 0, 0x29]);
     }
 
     #[test]
