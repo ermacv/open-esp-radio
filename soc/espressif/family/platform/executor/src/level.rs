@@ -524,6 +524,7 @@ pub async fn drive<C: Clock, A: LevelAlarm, F: Future>(
     alarm: &mut A,
     mut body: Pin<&mut F>,
 ) -> F::Output {
+    // `Ready` is handed on, so `body` is not polled after its end.
     core::future::poll_fn(|cx| {
         timer.asked.set(None);
         match body.as_mut().poll(cx) {

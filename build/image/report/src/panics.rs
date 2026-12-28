@@ -4,10 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The name of the row of the compiler's resumed-future checks, outside
-/// the budgets.
-pub const COMPILER_RESUMED: &str = "compiler-async-fn-resumed";
-
 /// One ELF's panic sites.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -17,8 +13,6 @@ pub struct Panics {
     /// The distinct sites the hardware interrupt contexts reach together,
     /// and their budget.
     pub hardware: Budgeted,
-    /// The distinct compiler resumed-future checks, outside the budgets.
-    pub resumed: usize,
     /// Each difference from a budget.
     pub warnings: Vec<String>,
     pub roots: Vec<PanicRoot>,
@@ -45,16 +39,13 @@ pub struct PanicRoot {
     pub hardware: bool,
     /// Its budgeted sites by layer key, in the layers' order.
     pub by_layer: Vec<(String, usize)>,
-    /// Its compiler resumed-future checks.
-    pub resumed: usize,
 }
 
 /// One panic site.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanicSite {
-    /// The layer key of the function that holds it, or
-    /// [`COMPILER_RESUMED`].
+    /// The layer key of the function that holds it.
     pub class: String,
     pub caller: String,
     pub site: u32,
@@ -71,15 +62,11 @@ impl Panics {
             .layers
             .iter()
             .fold(0_usize, |sum, layer| sum.saturating_add(layer.sites));
-        push_line!(
-            out,
-            "panic sites (excluding compiler resumed-future checks, distinct over all roots): {total}"
-        );
+        push_line!(out, "panic sites (distinct over all roots): {total}");
         out.push_str("layer\tsites\tbudget\n");
         for layer in self.layers.iter().chain([&self.hardware]) {
             push_line!(out, "{}\t{}\t{}", layer.name, layer.sites, layer.budget);
         }
-        push_line!(out, "{COMPILER_RESUMED}\t{}\texcluded", self.resumed);
         for warning in &self.warnings {
             push_line!(out, "warning: {warning}");
         }
@@ -103,10 +90,9 @@ impl Panics {
             };
             push_line!(
                 out,
-                "  {}{}: {sites}{by_layer}; {COMPILER_RESUMED} {}",
+                "  {}{}: {sites}{by_layer}",
                 root.label,
-                if root.hardware { " (hardware)" } else { "" },
-                root.resumed
+                if root.hardware { " (hardware)" } else { "" }
             );
         }
         out.push_str("sites:\n");

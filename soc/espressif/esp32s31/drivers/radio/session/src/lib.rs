@@ -212,6 +212,8 @@ impl Run {
                     None => core::future::pending().await,
                 }
             });
+            // The first `Ready` ends the wait, and all four end with this block: none is polled
+            // after its end.
             poll_fn(|cx| {
                 if let Poll::Ready(home) = home.as_mut().poll(cx) {
                     return Poll::Ready(Next::Home(home));
@@ -425,6 +427,7 @@ async fn either<A, B>(
 ) -> Came<A, B> {
     pinned!(mut first = first);
     pinned!(mut other = other);
+    // The first `Ready` ends the wait: neither is polled after its end.
     poll_fn(|cx| match first.as_mut().poll(cx) {
         Poll::Ready(first) => Poll::Ready(Came::First(first)),
         Poll::Pending => other.as_mut().poll(cx).map(Came::Other),

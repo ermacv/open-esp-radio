@@ -2,7 +2,8 @@
 
 /// Await `$future` pinned in place, polled by [`poll_apart`] in a frame of
 /// its own: inlined into one poll, its temporaries would lie beside the
-/// PHY's deepest calls on the radio executor's interrupt stack.
+/// PHY's deepest calls on the radio executor's interrupt stack. `Ready` is handed on, so it is
+/// not polled after its end.
 macro_rules! apart {
     ($future:expr) => {{
         oer_portable_memory_placement::pinned!(mut future = $future);
