@@ -17,6 +17,8 @@ use crate::registers::{AcknowledgeMacTxCompletionConsumed, MacWords, dictionarie
 /// The descriptor-bound preparation owner calls this after vector formatting,
 /// before ENABLE|VALID. A single fresh-read update preserves spacing and
 /// replaces any CTS/RTS request retained from a previous PHY or attempt.
+/// The vendor's start leaves the CTS request as it is: none of his chains asks
+/// for one. Ours do, so each chain takes the last one's request off.
 #[inline(always)]
 pub(super) fn configure_protection<P: Placement>(
     control: &mut MacWords<P>,
