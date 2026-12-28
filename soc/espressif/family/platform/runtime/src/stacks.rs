@@ -54,10 +54,6 @@ mod guard;
 mod tcontrol;
 #[cfg(all(target_arch = "riscv32", stack_paint))]
 pub use depth::{Depth, HartDepths};
-#[cfg_attr(
-    all(not(target_arch = "riscv32"), not(test)),
-    expect(dead_code, reason = "the hart's code alone reads its stacks")
-)]
 mod stretch;
 pub use stretch::Stretch;
 

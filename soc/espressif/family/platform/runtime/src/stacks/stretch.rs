@@ -20,6 +20,7 @@ impl Stretch {
     }
 
     /// Between two symbols, whose addresses `bounds` are; none where nothing lies there.
+    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn linked(bounds: &core::ops::Range<usize>) -> Option<Self> {
         Self::new(
             Address::of_usize(bounds.start)?,
@@ -51,11 +52,13 @@ impl Stretch {
 
     /// Whether `sp` may be the stack pointer of code on this stack: of an empty one it is the
     /// end.
+    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn holds_sp(self, sp: Address<Image>) -> bool {
         (self.start..=self.end).contains(&sp)
     }
 
     /// Its upper part from the word at `address` on; none where that is no word of it.
+    #[cfg(any(test, target_arch = "riscv32"))]
     pub(crate) fn part_above(self, address: Address<Image>) -> Option<Self> {
         (self.contains(address) && address.get().is_multiple_of(4)).then_some(Self {
             start: address,
