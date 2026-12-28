@@ -9,7 +9,6 @@
 //! `phy_set_chan_freq_sw_start`, `phy_wait_freq_set_busy`, `phy_nrx_freq_set`).
 
 use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
-#[cfg(test)]
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::{

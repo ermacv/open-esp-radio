@@ -13,7 +13,6 @@
 //! only from externally delivered readiness/timer completions.
 
 use oer_portable_time_contracts_settle::SettleCounter;
-#[cfg(test)]
 use oer_soc_espressif_esp32s31_hal::{
     system::owner::SharedPhyAccess,
     types::{PhyEstimatorMeasurement, PhyEstimatorStart},

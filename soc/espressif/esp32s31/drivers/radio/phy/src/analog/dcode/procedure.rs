@@ -5,7 +5,6 @@
 //! generator's four field writes, and the two six-bit D-codes.
 
 use oer_portable_time_contracts_settle::SettleCounter;
-#[cfg(test)]
 use oer_soc_espressif_esp32s31_hal::system::owner::SharedPhyAccess;
 
 use super::PhyDcodeOutcome;
