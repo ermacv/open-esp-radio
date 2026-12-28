@@ -117,6 +117,7 @@
       "--security",
       "--format",
       "--coexist",
+      "--laptop",
       "--restart"
     ],
     "forwards": false
@@ -187,7 +188,8 @@
       "laptop"
     ],
     "subcommands": [
-      "listen"
+      "listen",
+      "serve"
     ],
     "flags": [],
     "forwards": false
@@ -204,6 +206,22 @@
       "--width",
       "--seconds",
       "--output"
+    ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "laptop",
+      "serve"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--channel",
+      "--network",
+      "--coexist",
+      "--unscanned",
+      "--seconds"
     ],
     "forwards": false
   },

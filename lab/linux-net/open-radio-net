@@ -13,7 +13,7 @@ SELF=$(/usr/bin/readlink -f "$0")
 ROOT=${SELF%/lab/linux-net/open-radio-net}
 # CAP_NET_BIND_SERVICE (10), CAP_NET_ADMIN (12) and CAP_NET_RAW (13).
 AMBIENT=0x3400
-HOSTAPD="$ROOT/target/hil/hostapd/hostapd"
+HOSTAPD="${XDG_DATA_HOME:-${HOME:?}/.local/share}/open-esp-radio/hostapd/hostapd"
 UDHCPC="$ROOT/target/hil/udhcpc/busybox"
 CLIENT_TOOL="$ROOT/target/debug/open-radio-net-client"
 README=lab/linux-net/README.md

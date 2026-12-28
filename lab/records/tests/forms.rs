@@ -273,6 +273,37 @@ fn the_stand_s_report_names_every_part() {
 
 #[test]
 fn a_laptop_operation_keeps_its_form() {
+    use oer_lab_records::laptop::{
+        LaptopCoexistence, LaptopNetwork, LaptopOperation, LaptopServed,
+    };
+    let serve = |network| LaptopOperation::Serve {
+        ssid: "s".to_owned(),
+        passphrase: "a-secret".to_owned(),
+        channel: 9,
+        network,
+    };
+    form(
+        &serve(LaptopNetwork::Dsss),
+        r#"{"laptop":"serve","ssid":"s","passphrase":"a-secret","channel":9,"network":"dsss"}"#,
+    );
+    let wide = serve(LaptopNetwork::Ht {
+        width: RouterChannelWidth::Mhz40Below,
+        security: RouterSecurity::Wpa3,
+        coexistence: LaptopCoexistence::HeededUnscanned { scan_seconds: 30 },
+    });
+    form(
+        &wide,
+        r#"{"laptop":"serve","ssid":"s","passphrase":"a-secret","channel":9,"network":{"ht":{"width":"mhz40-below","security":"wpa3","coexistence":{"heeded-unscanned":{"scan_seconds":30}}}}}"#,
+    );
+    assert!(!format!("{wide:?}").contains("a-secret"));
+    form(
+        &LaptopServed {
+            began: RouterChannelWidth::Mhz40Below,
+            ended: RouterChannelWidth::Mhz20,
+            joins: 1,
+        },
+        r#"{"began":"mhz40-below","ended":"mhz20","joins":1}"#,
+    );
     form(
         &oer_lab_records::laptop::LaptopOperation::Listen {
             channel: 13,

@@ -2885,6 +2885,7 @@ version = "0.1.0"
 dependencies = [
  "oer-lab-capture",
  "oer-lab-fixture",
+ "oer-lab-records",
  "oer-os-process",
 ]
 

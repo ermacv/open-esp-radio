@@ -1,18 +1,30 @@
 //! `cargo stand laptop`: the Wi-Fi radio of the lab's laptop through the LAB service, under a lease of its own or
 //! the caller's.
 
-use std::{io::Write as _, path::PathBuf, process::ExitCode, time::Duration};
+use std::{
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::ExitCode,
+    time::Duration,
+};
 
-use oer_lab_client::{client::Event, protocol::Operation};
+use oer_lab_client::{
+    client::{Client, Event},
+    protocol::Operation,
+};
 use oer_lab_records::{
     claims::{
         Claim,
         spectrum::{Emits, Need, Spectrum},
     },
-    laptop::LaptopOperation,
+    laptop::{LaptopCoexistence, LaptopNetwork, LaptopOperation},
     readiness::LAPTOP,
-    router::{CAPTURE_OCTETS, CaptureReport, CaptureWidth},
+    router::{
+        CAPTURE_OCTETS, CaptureReport, CaptureWidth, ManagementProtection, RouterChannelWidth,
+        RouterSecurity,
+    },
 };
+use oer_os_process::Parent;
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 use crate::Result;
@@ -39,6 +51,65 @@ enum LaptopCommand {
         #[arg(long, value_name = "FILE")]
         output: PathBuf,
     },
+    /// Be an access point for so long: a network of WPA2, by a name and a passphrase that are
+    /// made for it and that nobody is told, or an 802.11b one that carries nothing. Print how
+    /// wide it came up and how wide it was at its end.
+    Serve {
+        #[arg(long)]
+        channel: u8,
+        #[arg(long, value_enum, default_value_t = NetworkArg::Ht20)]
+        network: NetworkArg,
+        /// Heed others on its channels, and ask the stations for a scan every so many seconds.
+        #[arg(long, value_name = "SECONDS")]
+        coexist: Option<u16>,
+        /// Begin at 40 MHz whoever is there, and heed the stations' reports alone.
+        #[arg(long, requires = "coexist")]
+        unscanned: bool,
+        #[arg(long, value_name = "SECONDS")]
+        seconds: u16,
+    },
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum)]
+pub(crate) enum NetworkArg {
+    /// 802.11b.
+    Dsss,
+    Ht20,
+    Ht40Above,
+    Ht40Below,
+}
+
+impl NetworkArg {
+    pub(crate) const fn of(
+        self,
+        security: RouterSecurity,
+        coexist: Option<u16>,
+        unscanned: bool,
+    ) -> LaptopNetwork {
+        let width = match self {
+            Self::Dsss => return LaptopNetwork::Dsss,
+            Self::Ht20 => RouterChannelWidth::Mhz20,
+            Self::Ht40Above => RouterChannelWidth::Mhz40Above,
+            Self::Ht40Below => RouterChannelWidth::Mhz40Below,
+        };
+        LaptopNetwork::Ht {
+            width,
+            security,
+            coexistence: match (coexist, unscanned) {
+                (None, _) => LaptopCoexistence::Ignored,
+                (Some(scan_seconds), false) => LaptopCoexistence::Heeded { scan_seconds },
+                (Some(scan_seconds), true) => LaptopCoexistence::HeededUnscanned { scan_seconds },
+            },
+        }
+    }
+
+    pub(crate) const fn width(self) -> ChannelWidth {
+        match self {
+            Self::Dsss | Self::Ht20 => ChannelWidth::Mhz20,
+            Self::Ht40Above => ChannelWidth::Mhz40Above,
+            Self::Ht40Below => ChannelWidth::Mhz40Below,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -58,48 +129,106 @@ impl WidthArg {
     }
 }
 
-pub(crate) fn laptop(owner: String, cli: LaptopCli) -> Result<ExitCode> {
-    let LaptopCommand::Listen {
-        channel,
-        width,
-        seconds,
-        output,
-    } = cli.command;
+pub(crate) fn laptop(
+    parent: Parent,
+    root: &Path,
+    owner: String,
+    cli: LaptopCli,
+) -> Result<ExitCode> {
+    match cli.command {
+        LaptopCommand::Listen {
+            channel,
+            width,
+            seconds,
+            output,
+        } => listen(owner, channel, width, seconds, &output),
+        LaptopCommand::Serve {
+            channel,
+            network,
+            coexist,
+            unscanned,
+            seconds,
+        } => {
+            // Before the lease: a build holds nobody up.
+            oer_lab_fixture::hostapd::build(parent, root)?;
+            let on =
+                Ghz2_4Channel::new(channel, network.width()).map_err(|error| error.to_string())?;
+            let mut claims = vec![Claim::exclusive(LAPTOP)];
+            claims.extend(Spectrum::wifi(on, Need::None, Emits::Normal).claims());
+            let mut client =
+                crate::service::lease(owner, String::from("stand laptop serve"), claims)?;
+            let request = LaptopOperation::Serve {
+                ssid: format!("oer-laptop-{}", crate::phone::random(4)?),
+                passphrase: crate::phone::random(16)?,
+                channel,
+                network: network.of(
+                    RouterSecurity::Wpa2(ManagementProtection::Off),
+                    coexist,
+                    unscanned,
+                ),
+            };
+            let mut nothing = |_: &[u8]| Ok(());
+            let served = during(&mut client, request, seconds, "serves", &mut nothing)?;
+            println!("{}", serde_json::to_string_pretty(&served)?);
+            Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+        }
+    }
+}
+
+fn listen(
+    owner: String,
+    channel: u8,
+    width: WidthArg,
+    seconds: u16,
+    output: &Path,
+) -> Result<ExitCode> {
     let (recorded, width) = width.of();
     let on = Ghz2_4Channel::new(channel, width).map_err(|error| error.to_string())?;
-    let mut file = std::fs::File::create_new(&output)
+    let mut file = std::fs::File::create_new(output)
         .map_err(|error| format!("{}: {error}", output.display()))?;
     let mut claims = vec![Claim::exclusive(LAPTOP)];
     claims.extend(Spectrum::wifi(on, Need::None, Emits::None).claims());
     let mut client = crate::service::lease(owner, String::from("stand laptop listen"), claims)?;
-    let mut running = client.start(Operation::Laptop {
-        request: LaptopOperation::Listen {
-            channel,
-            width: recorded,
-            octets: CAPTURE_OCTETS,
-        },
+    let request = LaptopOperation::Listen {
+        channel,
+        width: recorded,
+        octets: CAPTURE_OCTETS,
+    };
+    let report = during(&mut client, request, seconds, "listens", &mut |octets| {
+        Ok(file.write_all(octets)?)
     })?;
+    let report: CaptureReport = serde_json::from_value(report)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+}
+
+/// Run `request` for `seconds` from the moment that the laptop does it, its octets to `takes`: its result.
+fn during(
+    client: &mut Client,
+    request: LaptopOperation,
+    seconds: u16,
+    does: &str,
+    takes: &mut dyn FnMut(&[u8]) -> Result<()>,
+) -> Result<serde_json::Value> {
+    let mut running = client.start(Operation::Laptop { request })?;
     let stop = std::sync::Arc::new(running.input());
-    let result = loop {
+    loop {
         match running.event() {
             Event::Ready => {
-                eprintln!("stand: the laptop listens");
+                eprintln!("stand: the laptop {does}");
                 let stop = std::sync::Arc::clone(&stop);
                 std::thread::spawn(move || {
-                    // A signal ends the wait early, and the capture with it.
+                    // A signal ends the wait early, and the operation with it.
                     drop(oer_os_process::sleep(Duration::from_secs(seconds.into())));
                     drop(stop.cancel());
                 });
             }
-            Event::Output(bytes) => file.write_all(&bytes)?,
-            Event::Lost(bytes) => {
+            Event::Output(octets) => takes(&octets)?,
+            Event::Lost(octets) => {
                 drop(stop.cancel());
-                eprintln!("stand: {bytes} octets of the capture were lost on their way here");
+                eprintln!("stand: {octets} octets were lost on their way here");
             }
-            Event::Finished(result) => break result,
+            Event::Finished(result) => return Ok(result?),
         }
-    };
-    let report: CaptureReport = serde_json::from_value(result?)?;
-    println!("{}", serde_json::to_string_pretty(&report)?);
-    Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+    }
 }

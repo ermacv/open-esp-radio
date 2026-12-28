@@ -11,6 +11,7 @@ description = "The Wi-Fi radio of the laboratory's laptop: taken, given back, an
 [dependencies]
 oer-lab-capture = { path = "../capture" }
 oer-lab-fixture = { path = "../fixture" }
+oer-lab-records = { path = "../records" }
 oer-os-process = { path = "../../os/process" }
 
 [lints]

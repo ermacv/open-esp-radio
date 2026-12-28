@@ -3,10 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::router::CaptureWidth;
+use crate::router::{CaptureWidth, RouterChannelWidth, RouterSecurity};
 
 /// One operation on the laptop's radio.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "laptop", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum LaptopOperation {
     /// Listen as the router's [`MonitorCapture`] does, by the same words: on `channel`, `width` wide, which lies in a
@@ -25,4 +25,70 @@ pub enum LaptopOperation {
         width: CaptureWidth,
         octets: u16,
     },
+    /// Be the access point of the network `ssid` on `channel` until the operation stops. The client hears `Ready` once
+    /// it is on the air. A network of [`LaptopNetwork::Ht`] has a DHCP server and answers a ping at
+    /// [`SERVED_ADDRESS`]. The lease holds the air. Result: a [`LaptopServed`].
+    Serve {
+        ssid: String,
+        passphrase: String,
+        channel: u8,
+        network: LaptopNetwork,
+    },
+}
+
+impl core::fmt::Debug for LaptopOperation {
+    /// Without the passphrase.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Listen { channel, width, .. } => write!(f, "Listen({channel}, {width:?})"),
+            Self::Serve {
+                ssid,
+                channel,
+                network,
+                ..
+            } => write!(f, "Serve({ssid}, {channel}, {network:?})"),
+        }
+    }
+}
+
+/// The laptop's own address in a network that it serves.
+pub const SERVED_ADDRESS: core::net::Ipv4Addr = core::net::Ipv4Addr::new(10, 232, 0, 1);
+
+/// What the laptop's network is.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaptopNetwork {
+    /// 802.11b, 20 MHz: a neighbour for others, joined by WPA2 and carrying nothing.
+    Dsss,
+    Ht {
+        width: RouterChannelWidth,
+        security: RouterSecurity,
+        coexistence: LaptopCoexistence,
+    },
+}
+
+/// What the laptop's network does about others on the channels that a 40 MHz one covers.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LaptopCoexistence {
+    /// It stays as wide as it was told to be, whatever its stations report.
+    Ignored,
+    /// It looks for others before it is 40 MHz wide, asks its stations for them each `scan_seconds`, 10 to 900, and
+    /// narrows by their reports.
+    Heeded { scan_seconds: u16 },
+    /// The same, but that it does not look itself: it begins at 40 MHz beside whatever is there, and a station's report
+    /// has something to narrow. For that one run, by a patch of ours (`lab/linux-net/hostapd`).
+    HeededUnscanned { scan_seconds: u16 },
+}
+
+/// A network that the laptop served.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaptopServed {
+    /// How wide it came up.
+    pub began: RouterChannelWidth,
+    /// How wide it was as it was stopped.
+    pub ended: RouterChannelWidth,
+    /// How often a station joined it.
+    pub joins: u32,
 }

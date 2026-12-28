@@ -1,16 +1,20 @@
 //! `cargo stand phone`: the lab's phone through the LAB service, under a lease of
 //! its own or the caller's.
 
-use std::{io::Read as _, net::Ipv4Addr, process::ExitCode};
+use std::{io::Read as _, net::Ipv4Addr, path::Path, process::ExitCode};
 
-use oer_lab_client::{client::Client, protocol::Operation};
+use oer_lab_client::{
+    client::{Client, Event, Running},
+    protocol::Operation,
+};
 use oer_lab_records::{
     claims::{
         Claim,
         spectrum::{Emits, Need, Spectrum},
     },
+    laptop::{LaptopOperation, SERVED_ADDRESS},
     phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
-    readiness::{PHONE, ROUTER},
+    readiness::{LAPTOP, PHONE, ROUTER},
     router::{
         EchoCount, ManagementProtection, RouterChannelWidth, RouterCoexistence, RouterFormat,
         RouterOperation, RouterSecurity, RsnOverriding,
@@ -19,7 +23,9 @@ use oer_lab_records::{
 
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
-use crate::Result;
+use oer_os_process::Parent;
+
+use crate::{Result, laptop::NetworkArg};
 
 #[derive(clap::Parser)]
 #[command(name = "cargo stand phone", no_binary_name = true)]
@@ -50,6 +56,9 @@ struct CheckArgs {
     /// The network heeds others on its channels and asks for a scan every so many seconds.
     #[arg(long, value_name = "SECONDS")]
     coexist: Option<u16>,
+    /// The laptop is the access point and not the router.
+    #[arg(long, conflicts_with = "restart")]
+    laptop: bool,
     /// The network stops and starts once: the phone leaves it, and joins it again by a tap.
     #[arg(long)]
     restart: bool,
@@ -123,7 +132,7 @@ impl FormatArg {
 const SERIES: usize = 2;
 const SENT: usize = SERIES * 10;
 
-pub(crate) fn phone(owner: String, cli: PhoneCli) -> Result<ExitCode> {
+pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -> Result<ExitCode> {
     match cli.command {
         PhoneCommand::State => {
             let mut client = crate::service::lease(
@@ -146,17 +155,23 @@ pub(crate) fn phone(owner: String, cli: PhoneCli) -> Result<ExitCode> {
                 .and_then(|router| router.channels.first())
                 .copied()
                 .ok_or("the stand file names no [router] with a channel for the phone to join")?;
+            if args.laptop {
+                oer_lab_fixture::hostapd::build(parent, root)?;
+            }
             let mut client = crate::service::lease(
                 owner,
                 String::from("stand phone check"),
-                [Claim::exclusive(PHONE), Claim::exclusive(ROUTER)]
-                    .into_iter()
-                    // Its channel alone, so that an ear may stand beside it there.
-                    .chain(
-                        Spectrum::wifi(args.format.over(channel)?, Need::Strict, Emits::Normal)
-                            .claims(),
-                    )
-                    .collect(),
+                [
+                    Claim::exclusive(PHONE),
+                    Claim::exclusive(if args.laptop { LAPTOP } else { ROUTER }),
+                ]
+                .into_iter()
+                // Its channel alone, so that an ear may stand beside it there.
+                .chain(
+                    Spectrum::wifi(args.format.over(channel)?, Need::Strict, Emits::Normal)
+                        .claims(),
+                )
+                .collect(),
             )?;
             let whole = check(&mut client, channel, &args)?;
             let code = if whole {
@@ -202,23 +217,29 @@ const NOTICES: std::time::Duration = std::time::Duration::from_secs(60);
 /// Whether every echo was answered.
 fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
     let (ssid, passphrase) = (format!("oer-phone-{}", random(4)?), random(16)?);
-    let profile = router(
-        client,
-        RouterOperation::ApplyStationProfile {
-            ssid: ssid.clone(),
-            passphrase: passphrase.clone(),
-            channel,
-            format: args.format.on(channel),
-            security: args.security.is(),
-            coexistence: args
-                .coexist
-                .map_or(RouterCoexistence::Ignored, |scan_seconds| {
-                    RouterCoexistence::Heeded { scan_seconds }
-                }),
-            forward_host: None,
-        },
-    )?;
-    println!("network: {:?}, {profile}", args.security);
+    // The laptop serves as long as its operation runs, and its end tells of the network.
+    let served = if args.laptop {
+        Some(serves(client, channel, args, &ssid, &passphrase)?)
+    } else {
+        let profile = router(
+            client,
+            RouterOperation::ApplyStationProfile {
+                ssid: ssid.clone(),
+                passphrase: passphrase.clone(),
+                channel,
+                format: args.format.on(channel),
+                security: args.security.is(),
+                coexistence: args
+                    .coexist
+                    .map_or(RouterCoexistence::Ignored, |scan_seconds| {
+                        RouterCoexistence::Heeded { scan_seconds }
+                    }),
+                forward_host: None,
+            },
+        )?;
+        println!("network: {:?}, {profile}", args.security);
+        None
+    };
     let join = || PhoneOperation::Join {
         ssid: ssid.clone(),
         passphrase: Some(passphrase.clone()),
@@ -254,30 +275,84 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
         let echoes: PhoneEchoes = asks(
             client,
             PhoneOperation::Ping {
-                address: STATION_NETWORK,
+                address: if args.laptop {
+                    SERVED_ADDRESS
+                } else {
+                    STATION_NETWORK
+                },
                 count: EchoCount::Ten,
             },
         )?;
         from_the_phone.extend(echoes.answered_us);
     }
-    println!("phone to router: {}", said(&from_the_phone));
-    let mut from_the_router = Vec::new();
-    for _ in 0..SERIES {
-        let echoes = router(
-            client,
-            RouterOperation::Ping {
-                address,
-                count: EchoCount::Ten,
-            },
-        )?;
-        from_the_router.extend(answered(&echoes)?);
+    println!("phone to the access point: {}", said(&from_the_phone));
+    let mut whole = from_the_phone.len() == SENT;
+    // The laptop has no operation that pings: its echoes are the phone's.
+    if !args.laptop {
+        let mut from_the_router = Vec::new();
+        for _ in 0..SERIES {
+            let echoes = router(
+                client,
+                RouterOperation::Ping {
+                    address,
+                    count: EchoCount::Ten,
+                },
+            )?;
+            from_the_router.extend(answered(&echoes)?);
+        }
+        println!("router to phone: {}", said(&from_the_router));
+        whole &= from_the_router.len() == SENT;
     }
-    println!("router to phone: {}", said(&from_the_router));
     let () = asks(client, PhoneOperation::Forget { ssid })?;
     println!("forgotten");
-    Ok([from_the_phone, from_the_router]
-        .iter()
-        .all(|answered_us| answered_us.len() == SENT))
+    if let Some(running) = served {
+        running.cancel()?;
+        println!("the laptop: {}", running.finish(&mut std::io::sink())?);
+    }
+    Ok(whole)
+}
+
+/// The laptop's network of `args`, once it is on the air.
+fn serves(
+    client: &mut Client,
+    channel: u8,
+    args: &CheckArgs,
+    ssid: &str,
+    passphrase: &str,
+) -> Result<Running> {
+    let network = match args.format {
+        FormatArg::Ht20 => NetworkArg::Ht20,
+        FormatArg::Ht40 if channel < 7 => NetworkArg::Ht40Above,
+        FormatArg::Ht40 => NetworkArg::Ht40Below,
+        FormatArg::NonHt | FormatArg::He20 | FormatArg::He40 => {
+            return Err("the laptop serves ht20 and ht40".into());
+        }
+    };
+    let mut running = client.start(Operation::Laptop {
+        request: LaptopOperation::Serve {
+            ssid: ssid.to_owned(),
+            passphrase: passphrase.to_owned(),
+            channel,
+            network: network.of(args.security.is(), args.coexist, false),
+        },
+    })?;
+    loop {
+        match running.event() {
+            Event::Ready => break,
+            Event::Finished(result) => {
+                return Err(match result {
+                    Ok(_) => "the laptop's network ended before it began".into(),
+                    Err(why) => why.into(),
+                });
+            }
+            Event::Output(_) | Event::Lost(_) => {}
+        }
+    }
+    println!(
+        "network: {:?}, the laptop's, on channel {channel}",
+        args.security
+    );
+    Ok(running)
 }
 
 /// The time of each echo in the router's report of a series, each once.
@@ -314,7 +389,7 @@ fn said(answered_us: &[u32]) -> String {
 }
 
 /// So many octets of the host's random source, as hexadecimal digits.
-fn random(octets: usize) -> Result<String> {
+pub(crate) fn random(octets: usize) -> Result<String> {
     let mut drawn = vec![0; octets];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(&mut drawn))

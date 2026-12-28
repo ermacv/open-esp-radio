@@ -1,0 +1,40 @@
+Add oer_ht40_unscanned: a 2.4 GHz network of 40 MHz comes up without the scan for
+its neighbours. Nothing else changes: with ht_coex=1 and noscan=0 a station's
+20/40 report is read as before, and narrows the network. For a test alone, whose
+narrowing would have nothing left to narrow beside the neighbours of a house.
+It goes on top of 300-noscan.patch.
+
+--- a/hostapd/config_file.c
++++ b/hostapd/config_file.c
+@@ -3668,6 +3668,8 @@
+ 		conf->noscan = atoi(pos);
+ 	} else if (os_strcmp(buf, "ht_coex") == 0) {
+ 		conf->no_ht_coex = !atoi(pos);
++	} else if (os_strcmp(buf, "oer_ht40_unscanned") == 0) {
++		conf->oer_ht40_unscanned = atoi(pos);
+ 	} else if (os_strcmp(buf, "ieee80211n") == 0) {
+ 		conf->ieee80211n = atoi(pos);
+ 	} else if (os_strcmp(buf, "ht_capab") == 0) {
+--- a/src/ap/ap_config.h
++++ b/src/ap/ap_config.h
+@@ -1142,6 +1142,7 @@
+ 	u16 ht_capab;
+ 	int noscan;
+ 	int no_ht_coex;
++	int oer_ht40_unscanned;
+ 	int ieee80211n;
+ 	int secondary_channel;
+ 	int no_pri_sec_switch;
+--- a/src/ap/hw_features.c
++++ b/src/ap/hw_features.c
+@@ -625,6 +625,10 @@
+ 		iface->conf->noscan)
+ 		return 0;
+ 
++	/* A test begins at 40 MHz and has a report of a station narrow it */
++	if (iface->conf->oer_ht40_unscanned)
++		return 0;
++
+ 	hostapd_set_state(iface, HAPD_IFACE_HT_SCAN);
+ 	wpa_printf(MSG_DEBUG, "Scan for neighboring BSSes prior to enabling "
+ 		   "40 MHz channel");
