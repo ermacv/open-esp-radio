@@ -120,7 +120,7 @@ fn qualifiers_and_raw_names_are_read_past() {
         assert_eq!(
             plan(&shapes("3"), &shapes(item)),
             Ok(Placement {
-                level: 3,
+                mark: Mark::Hot(3),
                 name: "checksum".into()
             }),
             "{item}"
@@ -142,6 +142,25 @@ fn anything_but_a_function_is_refused() {
     assert_eq!(
         Refusal::NotAFunction.message(),
         "#[hot] takes a function only"
+    );
+}
+
+#[test]
+fn a_function_without_the_cache_has_a_section_that_no_level_names() {
+    let written = |given: &str, item: &str| {
+        uncached(&shapes(given), &shapes(item)).map(|placement| source(&placement.attributes()))
+    };
+    assert_eq!(
+        written("", "pub(crate) fn walk<const N: usize>() {}"),
+        Ok("# [cfg_attr (target_os = \"none\" , inline (never))] \
+            # [cfg_attr (target_os = \"none\" , unsafe (link_section = \
+            concat ! (\".uncached.text.\" , module_path ! () , \"::walk\")))]"
+            .into())
+    );
+    assert_eq!(written("1", "fn walk() {}"), Err(Refusal::Given));
+    assert_eq!(
+        written("", "static RING: u8 = 0;"),
+        Err(Refusal::UncachedNotAFunction)
     );
 }
 

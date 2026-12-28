@@ -52,9 +52,9 @@ macro_rules! home {
 
         impl Home for $home {
             type Brand = $brand;
-            const SET: &'static HandleSet<$brand> = {
+            const SET: oer_portable_memory_placement::UncachedRef<HandleSet<$brand>> = {
                 static SET: HandleSet<$brand> = HandleSet::new();
-                &SET
+                oer_portable_memory_placement::UncachedRef::host(&SET)
             };
             fn came() {}
         }

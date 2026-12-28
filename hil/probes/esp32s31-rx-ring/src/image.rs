@@ -136,8 +136,13 @@ type OfKeeperStart = Next<OfRest>;
 type OfKeeperEnd = Next<OfKeeperStart>;
 type OfRx = Next<OfKeeperEnd>;
 type OfRxTable = Next<OfRx>;
+type OfRing = Next<OfRxTable>;
+pub(crate) type OfQueues = Next<OfRing>;
 pub(crate) type Ring = RxRing<RingRx, BYTES, RING, WifiRxDmaRegisters>;
-static RING_PLACE: static_cell::StaticCell<MaybeUninit<Ring>> = static_cell::StaticCell::new();
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// Where the ring is published: its services run without the cache.
+    static RING_PLACE: MaybeUninit<Ring> = MaybeUninit::uninit(), for OfRing, in "receive_ring";
+}
 /// The radio's domain, for the image's life: the program's first place.
 static RADIO: Place<First, MaybeUninit<crate::radio::Radio>> = Place::new(MaybeUninit::uninit());
 
@@ -1107,7 +1112,7 @@ async fn window(
         // It stands until the stop: one, however often it is asked.
         counts.indications = u32::from(receive.needs_stop(running).is_raised());
         let mut back = false;
-        while let Ok(down) = receive.ends.down.try_receive() {
+        while let Ok(down) = receive.ends.down().try_receive() {
             back = true;
             match down {
                 keeper::Down::Rebound { buffer, len } => {
@@ -1121,7 +1126,7 @@ async fn window(
                     }
                     take(&mut counts, marks.as_deref_mut(), (&header, frame), &seen);
                     tally(seen, &mut counts);
-                    receive.ends.spares.put(buffer);
+                    receive.ends.spares().put(buffer);
                 }
                 keeper::Down::Joined { place, len } => {
                     counts.chains = counts.chains.saturating_add(1);
@@ -2141,17 +2146,18 @@ impl RingParts {
         (stored, lies): (&'static mut PortStored, &'static mut MaybeUninit<RingRest>),
     ) -> Result<Self, Failure> {
         let (rx, dma) = dma.next();
-        let (rx_table, _left) = dma.next();
+        let (rx_table, rights) = dma.next();
+        let (ring, rights) = rights.next();
+        let (queues, _left) = rights.next();
         let table = RxTable::new(RX_TABLE.share(rx_table));
         let (arena, mut fresh) = Arena::<RingRx, BYTES>::claim(rx);
         let handles: [Handle<RingRx>; RING] = first_of(&mut fresh).ok_or((phase::RING, 3))?;
         let (line, resting, pend, places) = keeper;
         // Every spare put to rest, once an image.
-        let (receive, keeper, question) = crate::receive::claim(line, resting, pend, places, fresh)
-            .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
-        let place = RING_PLACE
-            .try_init(MaybeUninit::uninit())
-            .ok_or((phase::RING, 6))?;
+        let (receive, keeper, question) =
+            crate::receive::claim(line, resting, pend, places, (queues, fresh))
+                .map_err(|crate::receive::Unclaimed(index)| (phase::RING, 8 + index))?;
+        let place = RING_PLACE.take(ring).into_mut();
         Ok(Self {
             table,
             arena,
@@ -2236,7 +2242,7 @@ impl Kept<'_> {
 
     /// The spares at rest.
     fn spares(&self) -> usize {
-        self.receive.ends.spares.resting()
+        self.receive.ends.spares().resting()
     }
 }
 

@@ -1,4 +1,4 @@
-//! What `#[hot(N)]` writes, decided from the shapes of its tokens.
+//! What `#[hot(N)]` and `#[uncached]` write, decided from the shapes of their tokens.
 
 /// The greatest level. The image pipeline takes the same
 /// (`oer_build_image_checks::linker::hot::GREATEST_LEVEL`; its test applies
@@ -107,10 +107,19 @@ fn macro_call(name: &'static str, arguments: Vec<Token>) -> Vec<Token> {
     ]
 }
 
-/// A function's placement: its level and its name.
+/// What a mark says of its function.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Mark {
+    /// How much it is worth in the SRAM.
+    Hot(u8),
+    /// That it runs without the cache.
+    Uncached,
+}
+
+/// A function's placement: its mark and its name.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Placement {
-    level: u8,
+    mark: Mark,
     name: String,
 }
 
@@ -121,8 +130,12 @@ pub enum Refusal {
     NoLevel,
     /// The level is not one decimal literal from 1 to the greatest.
     Level(String),
-    /// The item is not a function.
+    /// `#[hot]`'s item is not a function.
     NotAFunction,
+    /// `#[uncached]` was given something.
+    Given,
+    /// `#[uncached]`'s item is not a function.
+    UncachedNotAFunction,
 }
 
 impl Refusal {
@@ -150,16 +163,22 @@ impl Refusal {
                 "#[hot] takes a level from 1 to {GREATEST_LEVEL} as a decimal literal, not `{given}`"
             ),
             Self::NotAFunction => "#[hot] takes a function only".into(),
+            Self::Given => "#[uncached] takes nothing: no image chooses it".into(),
+            Self::UncachedNotAFunction => "#[uncached] takes a function only".into(),
         }
     }
 }
 
 impl Placement {
     /// The attributes written before the function, on a bare-metal target
-    /// only: a place of its own, and a section of its own named by level,
+    /// only: a place of its own, and a section of its own named by its mark,
     /// module path and name.
     pub fn attributes(&self) -> Vec<Token> {
-        let mut section = vec![Token::Str(format!(".hot.{}.text.", self.level)), punct(',')];
+        let family = match self.mark {
+            Mark::Hot(level) => format!(".hot.{level}.text."),
+            Mark::Uncached => ".uncached.text.".into(),
+        };
+        let mut section = vec![Token::Str(family), punct(',')];
         section.extend(macro_call("module_path", Vec::new()));
         section.extend([punct(','), Token::Str(format!("::{}", self.name))]);
         let mut link_section = vec![Token::Ident("link_section"), punct('=')];
@@ -180,7 +199,22 @@ impl Placement {
 pub fn plan(attribute: &[Shape], item: &[Shape]) -> Result<Placement, Refusal> {
     let level = level(attribute)?;
     let name = function_name(item).ok_or(Refusal::NotAFunction)?;
-    Ok(Placement { level, name })
+    Ok(Placement {
+        mark: Mark::Hot(level),
+        name,
+    })
+}
+
+/// The placement of `item`, which runs without the cache; `attribute` is empty.
+pub fn uncached(attribute: &[Shape], item: &[Shape]) -> Result<Placement, Refusal> {
+    if !attribute.is_empty() {
+        return Err(Refusal::Given);
+    }
+    let name = function_name(item).ok_or(Refusal::UncachedNotAFunction)?;
+    Ok(Placement {
+        mark: Mark::Uncached,
+        name,
+    })
 }
 
 fn level(attribute: &[Shape]) -> Result<u8, Refusal> {

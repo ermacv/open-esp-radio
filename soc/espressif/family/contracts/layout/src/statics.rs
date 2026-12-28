@@ -36,6 +36,69 @@ macro_rules! zeroed_static {
     };
 }
 
+/// Statics in SRAM, which no cache stands before, whose borrow says so by its type
+/// ([`Uncached`](oer_portable_memory_placement::Uncached)): the state of code that
+/// runs without the cache. One names the right that opens it, or is `shared`.
+/// `zeroed` costs the image nothing; another value lies in it.
+///
+/// ```
+/// # use core::sync::atomic::AtomicU32;
+/// # use oer_portable_memory_placement::{Program, Right, Uncached};
+/// oer_soc_espressif_family_contracts_layout::uncached_static! {
+///     /// What a walk reads and writes.
+///     static STATE: [u32; 4] = [1; 4], for Program, in "state";
+///     static ROOM: [u32; 4] = zeroed, for Program, in "room";
+///     static COUNT: AtomicU32 = AtomicU32::new(0), shared, in "count";
+/// }
+/// fn walk(right: Right<Program>) {
+///     let state: Uncached<'static, [u32; 4]> = STATE.take(right);
+///     COUNT.shared().store(state[0], core::sync::atomic::Ordering::Relaxed);
+/// }
+/// ```
+///
+/// Another static's borrow is none:
+///
+/// ```compile_fail,E0308
+/// use oer_portable_memory_placement::{Place, Program, Right, Uncached};
+/// static ANYWHERE: Place<Program, u32> = Place::new(0);
+/// fn walk(right: Right<Program>) -> Uncached<'static, u32> {
+///     ANYWHERE.take(right)
+/// }
+/// ```
+#[macro_export]
+macro_rules! uncached_static {
+    () => {};
+    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = zeroed, for $right:ty, in $tail:literal; $($rest:tt)*) => {
+        $(#[$attribute])*
+        // The section is sound: the caller names its tail alone, and the
+        // static's one initializer is zero bytes, as the boot leaves them.
+        #[unsafe(link_section = $crate::section!(".critical.bss", $tail))]
+        $vis static $name: $crate::statics::__placement::UncachedStatic<$right, $ty> =
+            $crate::statics::__placement::UncachedStatic::placed(
+                $crate::statics::__placement::zeroed::zeroed(),
+            );
+        $crate::uncached_static! { $($rest)* }
+    };
+    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, for $right:ty, in $tail:literal; $($rest:tt)*) => {
+        $(#[$attribute])*
+        // The section is sound: the caller names its tail alone, and the
+        // image loads the initializer there.
+        #[unsafe(link_section = $crate::section!(".critical.data", $tail))]
+        $vis static $name: $crate::statics::__placement::UncachedStatic<$right, $ty> =
+            $crate::statics::__placement::UncachedStatic::placed($init);
+        $crate::uncached_static! { $($rest)* }
+    };
+    ($(#[$attribute:meta])* $vis:vis static $name:ident: $ty:ty = $init:expr, shared, in $tail:literal; $($rest:tt)*) => {
+        $(#[$attribute])*
+        // The section is sound: the caller names its tail alone, and the
+        // image loads the initializer there.
+        #[unsafe(link_section = $crate::section!(".critical.data", $tail))]
+        $vis static $name: $crate::statics::__placement::UncachedShared<$ty> =
+            $crate::statics::__placement::UncachedShared::placed($init);
+        $crate::uncached_static! { $($rest)* }
+    };
+}
+
 /// One record in reset-retained RTC fast memory, behind a
 /// [`RetainedCell`](oer_portable_memory_placement::retained::RetainedCell) whose
 /// claim is in the critical BSS, which every boot zeroes: a fatal path reaches

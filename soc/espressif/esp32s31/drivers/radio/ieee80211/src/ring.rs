@@ -6,7 +6,7 @@ use oer_ip_espressif_wifi_mac_block::receive::{
     RxRing, RxRingParts, Walker, WalkerEdge, WalkerEnabled,
 };
 use oer_portable_memory_dma::arena::{Brand, HandleSet};
-use oer_portable_memory_placement::Occupied;
+use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::radio::ieee80211::client::{OpenMac, ResetMac};
@@ -95,7 +95,7 @@ where
 
     // Of its own beside the entry, which is as hot: its place in SRAM does not hang
     // on whether it is inlined there.
-    #[oer_portable_memory_hot::hot(1)]
+    #[oer_portable_memory_hot::uncached]
     fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
@@ -128,10 +128,33 @@ pub struct RingRest<
 > {
     /// Its parts.
     pub parts: Occupied<'static, Parts<B, BYTES, N, M>>,
-    /// Its place while it is published.
-    pub place: &'static mut MaybeUninit<Ring<B, BYTES, N, M>>,
+    /// Its place while it is published, which is not cached ([`Self::new`]).
+    place: &'static mut MaybeUninit<Ring<B, BYTES, N, M>>,
     /// What its doorbell's settles count on.
     pub cycles: C,
+}
+
+impl<
+    B: Brand<Window = DmaWindow> + 'static,
+    const BYTES: usize,
+    const N: usize,
+    M: MacPlacement + 'static,
+    C,
+> RingRest<B, BYTES, N, M, C>
+{
+    /// The ring of `parts`, which is published in `place`: its services run without the cache, so
+    /// its order lies in memory that is not cached.
+    pub const fn new(
+        parts: Occupied<'static, Parts<B, BYTES, N, M>>,
+        place: Uncached<'static, MaybeUninit<Ring<B, BYTES, N, M>>>,
+        cycles: C,
+    ) -> Self {
+        Self {
+            parts,
+            place: place.into_mut(),
+            cycles,
+        }
+    }
 }
 
 /// The HAL's ring as a port publishes and releases it: beside it the empty place of its parts.
@@ -163,7 +186,7 @@ where
     }
 
     // As hot as the service that it passes on.
-    #[oer_portable_memory_hot::hot(1)]
+    #[oer_portable_memory_hot::uncached]
     fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,

@@ -7,15 +7,15 @@ use oer_ip_espressif_wifi_mac_receive_order::{Cursor, Pointer, Stray};
 use oer_portable_machine_mmio::LayoutWord;
 use oer_portable_memory_dma::arena::{Handle, HandleSet};
 use oer_portable_memory_hand_over::{
-    AffineSpscQueue, Latch, Lending,
+    Latch,
     exchange::{Answering, Asked, Asking, Exchange},
 };
-use oer_portable_memory_placement::{Occupied, pinned};
+use oer_portable_memory_placement::{Occupied, Right, pinned};
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::Rest as PortRest;
 use oer_soc_espressif_esp32s31_composition::Esp32s31;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    self as port, HalRing, Indication, KeeperOutcome, KeeperRecord, Orders, PortEnds,
+    self as port, HalRing, Indication, KeeperOutcome, KeeperRecord, Orders, ReceiveQueues,
     server::{KeeperParts, LevelServer},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
@@ -25,9 +25,10 @@ use oer_soc_espressif_family_interrupt_table::Pend;
 use oer_soc_espressif_family_platform_executor::{
     LevelLine, LevelRaise, OwnLevel, Resting, Running as LevelRunning,
 };
-use oer_soc_espressif_family_radio_ieee80211_receive_keeper::{Down, Ends};
 
-use crate::image::{BYTES, COPY, KeeperTask, RING, RadioTask, RingRx, WakeToken, WifiIrq};
+use crate::image::{
+    BYTES, COPY, KeeperTask, OfQueues, RING, RadioTask, RingRx, WakeToken, WifiIrq,
+};
 
 /// The long places a chain is joined into.
 pub(crate) const LONG: usize = 2;
@@ -149,7 +150,7 @@ impl port::KeeperRing for Stamped {
     }
 
     // As hot as the entry that calls it and the ring's service that it stamps.
-    #[oer_portable_memory_hot::hot(1)]
+    #[oer_portable_memory_hot::uncached]
     fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES_: usize>(
         &mut self,
         ends: &mut oer_soc_espressif_family_radio_ieee80211_receive_keeper::Ends<
@@ -387,13 +388,11 @@ pub(crate) type AtRest =
 /// Its keeper running.
 pub(crate) type Running = port::server::KeeperServes<LevelRunning<KeeperLevel>>;
 
-static DOWN: static_cell::ConstStaticCell<
-    AffineSpscQueue<Down<'static, Handle<RingRx>, COPY>, RING>,
-> = static_cell::ConstStaticCell::new(AffineSpscQueue::new());
-/// Where the ring's spares rest, for the image's life.
-static SPARES: HandleSet<RingRx> = HandleSet::new();
-static PLACE: static_cell::ConstStaticCell<Lending<&'static mut [u8; COPY], LONG>> =
-    static_cell::ConstStaticCell::new(Lending::new());
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// What lies between the keeper and the port, the ring's spares among it, for the image's life.
+    static QUEUES: ReceiveQueues<HandleSet<RingRx>, COPY, RING, LONG> = ReceiveQueues::new(),
+        for OfQueues, in "receive_queues";
+}
 /// The long places, in ordinary memory: the keeper copies chains into them.
 static PLACES: static_cell::ConstStaticCell<[[u8; COPY]; LONG]> =
     static_cell::ConstStaticCell::new([[0; COPY]; LONG]);
@@ -418,11 +417,9 @@ pub(crate) fn claim(
     resting: Resting<KeeperLevel>,
     pend: RadioFromKeeper,
     lies: KeeperPlaces,
-    spares: impl Iterator<Item = Handle<RingRx>>,
+    (queues, spares): (Right<OfQueues>, impl Iterator<Item = Handle<RingRx>>),
 ) -> Result<(Receive, AtRest, StateQuestion), Unclaimed> {
-    let (Some(down), Some(place), Some(places), Some(orders), Some(indication), Some(question)) = (
-        DOWN.try_take(),
-        PLACE.try_take(),
+    let (Some(places), Some(orders), Some(indication), Some(question)) = (
         PLACES.try_take(),
         ORDERS.try_take(),
         INDICATION.try_take(),
@@ -430,29 +427,16 @@ pub(crate) fn claim(
     ) else {
         return Err(Unclaimed(0));
     };
-    let (down_tx, down_rx) = down.split();
     let (order, orders_taken) = orders.split();
     let (indicated, indications) = indication.split();
     let (asking, answerer) = question.split();
-    for handle in spares {
-        SPARES.put(handle);
-    }
+    let (ends, port_ends) = ReceiveQueues::open(QUEUES.take(queues), places.each_mut(), spares);
     Ok((
-        port::Receive::new(
-            LevelServer::new(line, order, indications),
-            PortEnds {
-                down: down_rx,
-                spares: &SPARES,
-            },
-        ),
+        port::Receive::new(LevelServer::new(line, order, indications), port_ends),
         port::server::AtRest::new(
             resting,
             KeeperParts {
-                ends: Ends {
-                    down: down_tx,
-                    spares: &SPARES,
-                    places: place.of(places.each_mut()),
-                },
+                ends,
                 orders: orders_taken,
                 indication: indicated,
                 pend,
