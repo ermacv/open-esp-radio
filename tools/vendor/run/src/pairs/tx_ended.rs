@@ -32,7 +32,7 @@ use oer_portable_values_address_space::{Address, Image as Space, Offset};
 use oer_soc_espressif_esp32s31_hal::radio::phy::registers::journal::RadioMemories;
 
 use super::mac_start::{OPERATING_SYSTEM, operating_system};
-use super::{Datum, Devices, Made, Pair, Pointee, Start, Step, Structures, structure};
+use super::{Datum, Devices, Made, Pair, Start, Step, Structures, structure};
 
 /// What ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,15 +50,9 @@ const QUEUE: MacTxQueueIndex = MacTxQueueIndex::Two;
 /// queue is in a Trigger's flow, and the vendor's count of a TXOP's frames is none.
 const FILL: u32 = 1 << 21 | 1 << QUEUE as u32;
 
-/// The frame's structures, and the queues of the traffic identifiers.
+/// The frame's structures.
 const FRAME: Address<Space> = Address::new(0xfff8_1000);
 const FLAGS: Address<Space> = Address::new(0xfff8_2000);
-const LANES: Address<Space> = Address::new(0xfff8_3000);
-/// The system's, and the queues'.
-const POINTERS: [(&str, Pointee); 3] = {
-    let [table, functions] = OPERATING_SYSTEM;
-    [table, functions, ("pTxRx", Pointee::Given(LANES))]
-};
 /// The frame's flag of an aggregate.
 const AGGREGATE: u32 = 1 << 19;
 
@@ -105,7 +99,7 @@ const BASE: Pair<Ended> = Pair {
         given,
         left: |_| Vec::new(),
     }),
-    pointers: &POINTERS,
+    pointers: &OPERATING_SYSTEM,
     // The frame, the queue's number, and that the queue's chain is with the MAC.
     data: &[
         instance(0, FRAME.get()),
@@ -145,7 +139,6 @@ fn given(ended: Ended) -> Vec<Segment> {
     segments.extend([
         structure(FRAME, &[(52, &FLAGS.get().to_le_bytes())]),
         structure(FLAGS, &[(0, &flags.to_le_bytes())]),
-        structure(LANES, &[]),
     ]);
     segments
 }

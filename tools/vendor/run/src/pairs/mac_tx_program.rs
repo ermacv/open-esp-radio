@@ -98,7 +98,7 @@ pub enum Case {
 
 /// The pair's cases: HE's twice, so that the same steps show that nothing uses
 /// the unwritten octets.
-const CASES: [Case; 11] = [
+pub(super) const CASES: [Case; 11] = [
     Case::NonHt(Answer::Ack),
     Case::NonHt(Answer::None),
     Case::NonHt(Answer::BlockAck),
@@ -114,7 +114,7 @@ const CASES: [Case; 11] = [
 
 /// What each word reads first: ones, but the BSS color, which is
 /// [`COLOR`] where the vendor reads it back.
-const FILL: u32 = !(0x3f << 21) | COLOR.get() << 21;
+pub(super) const FILL: u32 = !(0x3f << 21) | COLOR.get() << 21;
 const COLOR: U32<6> = U32::constant::<0x15>();
 
 /// The PHY's powers, two octets a rate, in the vendor's table: at 54 Mb/s, at
@@ -137,6 +137,33 @@ const fn powers(rate: u32, first: [u8; 2], second: [u8; 2]) -> Datum {
     }
 }
 
+/// The vendor's data: his powers and his switch of the certification.
+pub(super) const DATA: &[Datum] = &[
+    powers(8, [0; 2], CONTROL_POWER),
+    powers(12, NON_HT_POWER, [0; 2]),
+    powers(20, [0; 2], HT_POWER),
+    powers(22, [0; 2], HE_POWER),
+    // The vendor's certification switch: zero asks for LDPC in HE. The ROM starts
+    // it as one, for BCC (its data at 0x2f07fc50), and the certification's call
+    // alone writes it.
+    Datum {
+        object: "esp_wifi_cert_tx_bcc",
+        offset: Offset::new(0),
+        value: 0,
+    },
+];
+
+/// What the vendor's stack holds where nothing wrote it.
+pub(super) fn unwritten(case: Case) -> Unwritten {
+    match case {
+        Case::NonHt(_) | Case::Beacon | Case::Ht | Case::HtAlone | Case::HtUnderRts => {
+            Unwritten::Refused
+        }
+        Case::He { unwritten } => Unwritten::Holds(unwritten),
+        Case::HeAlone | Case::HeWithoutControl { .. } => Unwritten::Holds(0),
+    }
+}
+
 /// The pair.
 pub const PAIR: Pair<Case> = Pair {
     name: "mac-tx-program",
@@ -150,27 +177,8 @@ pub const PAIR: Pair<Case> = Pair {
         left: |_| Vec::new(),
     }),
     pointers: &OPERATING_SYSTEM,
-    data: &[
-        powers(8, [0; 2], CONTROL_POWER),
-        powers(12, NON_HT_POWER, [0; 2]),
-        powers(20, [0; 2], HT_POWER),
-        powers(22, [0; 2], HE_POWER),
-        // The vendor's certification switch: zero asks for LDPC in HE. The ROM starts
-        // it as one, for BCC (its data at 0x2f07fc50), and the certification's call
-        // alone writes it.
-        Datum {
-            object: "esp_wifi_cert_tx_bcc",
-            offset: Offset::new(0),
-            value: 0,
-        },
-    ],
-    stack: |case| match case {
-        Case::NonHt(_) | Case::Beacon | Case::Ht | Case::HtAlone | Case::HtUnderRts => {
-            Unwritten::Refused
-        }
-        Case::He { unwritten } => Unwritten::Holds(unwritten),
-        Case::HeAlone | Case::HeWithoutControl { .. } => Unwritten::Holds(0),
-    },
+    data: DATA,
+    stack: unwritten,
     answers: super::Answers::Left,
     cases: &CASES,
     fill: FILL,
@@ -199,8 +207,8 @@ pub const BEACON: Pair<Case> = Pair {
 /// peer, the table of TXOPs, the DMA descriptor and the buffer it points to. The
 /// descriptor's low twenty bits are [`HEAD`]'s, which CONTROL takes.
 const QUEUE: Address<Space> = Address::new(0xfffd_0000);
-const FRAME: Address<Space> = Address::new(0xfffd_1000);
-const FLAGS: Address<Space> = Address::new(0xfffd_2000);
+pub(super) const FRAME: Address<Space> = Address::new(0xfffd_1000);
+pub(super) const FLAGS: Address<Space> = Address::new(0xfffd_2000);
 const PEER: Address<Space> = Address::new(0xfffd_3000);
 const TXOPS: Address<Space> = Address::new(0xfffd_4000);
 const BUFFER: Address<Space> = Address::new(0xfffd_5000);
@@ -211,7 +219,7 @@ const HEAD: u32 = 0x2f01_2344;
 const CONFIGURATION: Address<Space> = Address::new(0);
 
 /// What a case puts into the vendor's structures.
-struct Frame {
+pub(super) struct Frame {
     /// The flags' first word: bit 31, HE; 30, an HE frame is answered by an ACK or,
     /// an aggregate, by a BlockAck; 29, a TXOP is held; 22, an aggregate; 19, a
     /// BlockAck answers a frame without HE; 14, a QoS frame; 8, an RTS goes first;
@@ -228,7 +236,7 @@ struct Frame {
     /// for HE's MPDU alone, none for HT's. SOURCE: the vendor's own firmware,
     /// `HIL_VENDOR_HT20_MCS0_SINGLE_PPDU_2026_07_29`, `HIL_VENDOR_HT_AMPDU_PPDU` and
     /// `HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29`. A frame without HT has no use of it.
-    ends: u8,
+    pub(super) ends: u8,
     /// The flags' word at +8: bit 15, 40 MHz.
     width: u32,
     /// The rate by the library's number.
@@ -266,7 +274,7 @@ impl Case {
         }
     }
 
-    const fn frame(self) -> Frame {
+    pub(super) const fn frame(self) -> Frame {
         const AGGREGATE: u32 = 1 << 22 | 1 << 14;
         const ANSWERED_HE: u32 = 1 << 31 | 1 << 30;
         /// A station's MPDU alone, at 54 Mb/s.
@@ -348,7 +356,7 @@ impl Case {
 }
 
 /// The octets of an aggregate, and the least of one of its MPDUs.
-const AGGREGATE_OCTETS: u32 = 0x1234;
+pub(super) const AGGREGATE_OCTETS: u32 = 0x1234;
 /// Those of a frame alone, its FCS among them.
 const ONE_OCTETS: u32 = 291;
 const HT_LEAST: u16 = 300;
@@ -374,6 +382,11 @@ const HE_CONTROL: u32 = 0x1234_5678;
 /// - the configuration's: how many traffic identifiers an answer to a Trigger may
 ///   hold, at +92.
 fn given(case: Case) -> Vec<Segment> {
+    given_with(case, DESCRIPTOR)
+}
+
+/// The same with the frame's DMA descriptor at `descriptor`.
+pub(super) fn given_with(case: Case, descriptor: Address<Space>) -> Vec<Segment> {
     let frame = case.frame();
     let [low, high, ..] = AGGREGATE_OCTETS.to_le_bytes();
     let mut segments = operating_system();
@@ -389,8 +402,8 @@ fn given(case: Case) -> Vec<Segment> {
         structure(
             FRAME,
             &[
-                (4, &DESCRIPTOR.get().to_le_bytes()),
-                (8, &DESCRIPTOR.get().to_le_bytes()),
+                (4, &descriptor.get().to_le_bytes()),
+                (8, &descriptor.get().to_le_bytes()),
                 (20, &[0, high]),
                 (22, &[low, 0]),
                 (34, &MSDU_OCTETS.to_le_bytes()),
@@ -426,7 +439,7 @@ fn given(case: Case) -> Vec<Segment> {
             ],
         ),
         structure(
-            DESCRIPTOR,
+            descriptor,
             &[
                 (0, &(1_u32 << 30).to_le_bytes()),
                 (4, &BUFFER.get().to_le_bytes()),
@@ -444,9 +457,14 @@ const ONE: TxPsdu<2304> = TxPsdu::of(Length::<2304>::constant::<287>(), TxMic::N
 /// Ours for `case`. The queue's timeout and its contention are other procedures'
 /// on both sides, and ours leaves a protection to the start (3 of [`expected`]).
 fn program(case: Case) -> Result<Program, String> {
+    program_within(case, U16::constant::<1>())
+}
+
+/// The same with `timeout` for the queue's, in time units.
+pub(super) fn program_within(case: Case, timeout: U16<11>) -> Result<Program, String> {
     let queue = |interface| {
         Ok::<_, String>(MacTxQueueSettings {
-            timeout: MacTxTimeout::time_units(U16::<11>::constant::<1>()),
+            timeout: MacTxTimeout::time_units(timeout),
             // The lesser of the packet's six and the coexistence's one.
             scheduler_priority: Pti::from_bits(U32::constant::<1>()),
             packet_priority: Pti::from_bits(U32::constant::<6>()),
@@ -596,8 +614,8 @@ fn run_ours<'c>(
 /// `MULTI_BSSID_CONTROL`, which holds the BSS color.
 const BSS_COLOR_WORD: Offset = Offset::new(0x020);
 /// Queue one's `PROTECTION`, and in it the RTS that software asks for.
-const PROTECTION: Offset = Offset::new(0xd54);
-const SOFTWARE_RTS: u32 = 1 << 31;
+pub(super) const PROTECTION: Offset = Offset::new(0xd54);
+pub(super) const SOFTWARE_RTS: u32 = 1 << 31;
 
 /// What the vendor does to queue one for a Trigger, with one frame: its
 /// `QUEUE_CONTROL` read, the MU EDCA timer enabled, the tail and the entry of the
@@ -693,7 +711,7 @@ fn expected_of(case: Case, vendor: &[Step]) -> Vec<Step> {
 ///
 /// Of the first, two reads and no other: a third would stay expected, and the pair
 /// parts. Of the second, the eleven steps in their order, or none.
-fn expected(vendor: &[Step]) -> Vec<Step> {
+pub(super) fn expected(vendor: &[Step]) -> Vec<Step> {
     let at = |step: &Step, place: (Offset, Direction)| {
         matches!(step, Step::Access(access)
             if access.region == regions::wifi_mac::REGION && (access.offset, access.direction) == place)
