@@ -652,7 +652,7 @@ fn the_port_sets_the_work_and_debug_modes_and_reads_the_baseband_s_enable() {
                 expected = Some(
                     phy_blocks(hardware)
                         .modem_syscon_radio
-                        .read_wifi_bb_cfg()
+                        .read()
                         .wifi_enable()
                         == oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Enabled,
                 );

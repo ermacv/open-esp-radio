@@ -220,7 +220,9 @@ fn domain<'l, A: Answers, M: Copy>(
         )?),
     };
     let platform = crate::power::platform::PlatformClocks::of_parts(
-        pac::modem_lpcon::ModemLpconChipClocks::new(Block::hooked(log, memories.modem_lpcon)?),
+        oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates::new(
+            pac::modem_lpcon::ModemLpconChipClocks::new(Block::hooked(log, memories.modem_lpcon)?),
+        ),
         pac::hp_sys_clkrst::HpSysClkrstPll160::new(Block::hooked(log, memories.hp_sys_clkrst)?),
     );
     Ok(crate::radio::domain::RadioDomain::new(
@@ -353,9 +355,16 @@ fn parts<A: Answers, M: Copy>(
             active_power: oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower::new(
                 pmu_active_ck_power,
             ),
-            modem_syscon_radio,
-            modem_syscon_clocks,
-            modem_syscon_resets,
+            modem_syscon_radio:
+                oer_soc_espressif_esp32s31_ip_modem_syscon_block::BasebandConfig::new(
+                    modem_syscon_radio,
+                ),
+            modem_syscon_clocks: oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates::new(
+                modem_syscon_clocks,
+            ),
+            modem_syscon_resets: oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemResets::new(
+                modem_syscon_resets,
+            ),
             phy_agc_recovered_gaps,
             phy_bb_recovered_gaps,
             phy_brx_recovered_gaps,
@@ -370,8 +379,13 @@ fn parts<A: Answers, M: Copy>(
             phy_iq_estimator_oracle,
             bluetooth_lp_timer_clock,
             coex_lp_clock,
-            modem_lpcon_power,
-            modem_lpcon_phy_tick,
+            modem_lpcon_power:
+                oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerSources::new(
+                    modem_lpcon_power,
+                ),
+            modem_lpcon_phy_tick: oer_soc_espressif_esp32s31_ip_modem_lpcon_block::PhyTick::new(
+                modem_lpcon_phy_tick,
+            ),
             lp_aon_radio_clock,
             lp_aon_clkrst,
             phy_memory,

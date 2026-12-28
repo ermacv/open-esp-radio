@@ -404,11 +404,7 @@ fn the_bss_bandwidth_writes_its_offset_the_modem_s_40_mhz_state_then_the_filter(
                 frequency.wifi_mac.modify_channel_tx_offset_control(|w| {
                     w.set_primary_20_channel_offset(offset);
                 });
-                blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                    w.set_bss_cbw_40_digital(state);
-                    // Both states clear the adjacent bit.
-                    w.clear_bit_3_opaque();
-                });
+                blocks.modem_syscon_radio.set_40mhz(state);
                 let frequency = &mut blocks.phy_frequency_channel_oracle;
                 frequency.fe.modify_fbw_bt_filter_control(|w| {
                     w.clear_bit_16_opaque().clear_bit_19_opaque();
@@ -458,7 +454,6 @@ fn the_software_boundary_reads_the_number_control() {
 #[test]
 fn the_common_control_s_preparation_clears_bit_0_and_the_wifi_enable() {
     // SOURCE: BLOB_LIBPHY_PHY_INIT (`register_chipv7_phy`).
-    use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable;
     same_over_fills(
         |hardware| {
             super::prepare_common_phy_control(hardware);
@@ -466,10 +461,7 @@ fn the_common_control_s_preparation_clears_bit_0_and_the_wifi_enable() {
         |hardware| {
             phy_blocks_mut(hardware)
                 .modem_syscon_radio
-                .modify_wifi_bb_cfg(|w| {
-                    w.clear_bit_0_opaque();
-                    w.set_wifi_enable(WifiEnable::Disabled);
-                });
+                .clear_cold_start();
         },
     );
 }

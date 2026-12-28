@@ -1,7 +1,6 @@
 //! Shared modem clocks, resets, power and channel-disjoint event routing.
 #![forbid(unsafe_code)]
 mod clock_device;
-mod low_power_phy;
 pub(crate) mod ops;
 #[cfg(test)]
 mod ops_tests;
@@ -9,11 +8,7 @@ pub mod ownership;
 pub mod platform;
 pub(crate) mod power_state;
 pub mod shared_clock;
-pub mod syscon;
 pub mod values;
 pub use super::coex::timer_bank::CoexGrantTimerRegisters;
 pub use clock_device::ModemClockDevice;
 pub use ownership::SharedRadioRegisters;
-pub use syscon::*;
-
-// SOURCE: S31_MODEM_SYSCON_STRUCT, S31_MODEM_LPCON_STRUCT. State-map flags within a four-bit field.

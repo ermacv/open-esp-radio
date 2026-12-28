@@ -185,7 +185,7 @@ impl<T: SharedPhyContext + ?Sized> oer_soc_espressif_family_radio_phy::pbus::Pbu
         matches!(
             crate::phy_blocks(self.0)
                 .modem_syscon_radio
-                .read_wifi_bb_cfg()
+                .read()
                 .wifi_enable(),
             oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Enabled
         )

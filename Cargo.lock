@@ -4144,6 +4144,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-wdt-block",
  "oer-soc-espressif-esp32s31-ip-memspi2-block",
  "oer-soc-espressif-esp32s31-ip-memspi3-block",
+ "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
  "oer-soc-espressif-esp32s31-ip-spi-mem-c-block",
@@ -4358,6 +4360,28 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-modem-lpcon-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-modem-syscon-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]

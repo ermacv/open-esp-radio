@@ -95,12 +95,8 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
     ) -> Result<BasebandOpen<'a>, BasebandClosed> {
         use oer_soc_espressif_esp32s31_pac::dictionaries::{ClockGate, Reset};
         let syscon = &self.peripherals.modem_syscon_clocks;
-        let gates = syscon.read_clk_conf1();
-        let reset = self
-            .peripherals
-            .modem_syscon_resets
-            .read_modem_rst_conf()
-            .rst_wifibb();
+        let gates = syscon.conf1();
+        let reset = self.peripherals.modem_syscon_resets.lines().rst_wifibb();
         let gated = [
             gates.clk_wifibb_22m_en(),
             gates.clk_wifibb_40m_en(),
@@ -146,35 +142,20 @@ impl<P: RadioPlacement> RadioPhyRegisters<P> {
             && conf.modem_apb_clk_en()
             && !conf.modem_rst_en();
         let modem = open.then(|| ModemWords {
-            syscon_clk_conf: parts.modem_syscon_clocks.read_clk_conf().record_word(),
-            syscon_clk_conf1: parts.modem_syscon_clocks.read_clk_conf1().record_word(),
-            syscon_clk_conf_power_st: parts
-                .modem_syscon_clocks
-                .read_clk_conf_power_st()
-                .record_word(),
-            syscon_modem_rst_conf: parts
-                .modem_syscon_resets
-                .read_modem_rst_conf()
-                .record_word(),
-            syscon_wifi_bb_cfg: parts.modem_syscon_radio.read_wifi_bb_cfg().record_word(),
+            syscon_clk_conf: parts.modem_syscon_clocks.conf().record_word(),
+            syscon_clk_conf1: parts.modem_syscon_clocks.conf1().record_word(),
+            syscon_clk_conf_power_st: parts.modem_syscon_clocks.maps().record_word(),
+            syscon_modem_rst_conf: parts.modem_syscon_resets.lines().record_word(),
+            syscon_wifi_bb_cfg: parts.modem_syscon_radio.read().record_word(),
             lpcon_lp_timer_conf: parts
                 .bluetooth_lp_timer_clock
                 .read_lp_timer_conf()
                 .record_word(),
             lpcon_coex_lp_clk_conf: parts.coex_lp_clock.read_coex_lp_clk_conf().record_word(),
-            lpcon_wifi_lp_clk_conf: parts
-                .modem_lpcon_power
-                .read_wifi_lp_clk_conf()
-                .record_word(),
-            lpcon_modem_32k_clk_conf: parts
-                .modem_lpcon_power
-                .read_modem_32k_clk_conf()
-                .record_word(),
-            lpcon_clk_conf_power_st: parts
-                .modem_lpcon_power
-                .read_clk_conf_power_st()
-                .record_word(),
-            lpcon_tick_conf: parts.modem_lpcon_phy_tick.read_tick_conf().record_word(),
+            lpcon_wifi_lp_clk_conf: parts.modem_lpcon_power.wifi().record_word(),
+            lpcon_modem_32k_clk_conf: parts.modem_lpcon_power.modem_32khz().record_word(),
+            lpcon_clk_conf_power_st: parts.modem_lpcon_power.maps().record_word(),
+            lpcon_tick_conf: parts.modem_lpcon_phy_tick.read().record_word(),
         });
         let words = RadioPowerWords {
             pmu_hp_active_icg_modem: parts.pmu_radio.read_hp_active_icg_modem().record_word(),

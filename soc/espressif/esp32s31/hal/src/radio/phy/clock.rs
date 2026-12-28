@@ -20,7 +20,9 @@ pub fn calibration_clock_enabled(
 /// register transaction that keeps every other `WIFI_BB_CFG` bit; it must not
 /// be decomposed into role-level toggles.
 pub fn clear_rf_baseband_control(registers: &mut impl SharedPhyAccess) {
-    ops::clear_rf_baseband_control(&mut phy_blocks_mut(registers).modem_syscon_radio);
+    phy_blocks_mut(registers)
+        .modem_syscon_radio
+        .set_wifi(oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::WifiEnable::Disabled);
 }
 
 /// Apply complete pinned `libphy.a[phy_init.o]::phy_close_fe_bb_clk`.

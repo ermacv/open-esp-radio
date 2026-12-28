@@ -8,15 +8,14 @@ use super::{
     power_detector::platform,
     registers::{RadioPhyParts, RadioPhyRegisters, RadioPlacement},
 };
-use crate::radio::modem::ops as modem;
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::AgcUpdate;
 
 // SOURCE: ROM_REV0_PHY_AGC. The system update follows all fourteen AGC edges.
 pub(crate) fn update_agc<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     agc::update_baseband_registers(&mut parts.phy_agc_oracle);
-    modem::set_wifi_baseband_agc_update_mode(
-        &mut parts.modem_syscon_radio,
-        crate::radio::modem::WifiBasebandAgcUpdate::RegisterUpdatesEnabled,
-    );
+    parts
+        .modem_syscon_radio
+        .set_agc_update(AgcUpdate::RegisterUpdatesEnabled);
 }
 pub(crate) fn begin_rxiq_root_correction<P: RadioPlacement>(parts: &mut RadioPhyParts<P>) {
     bb::begin_rxiq_root_correction(&mut parts.phy_baseband_config_oracle);
@@ -38,10 +37,9 @@ pub(crate) fn initialize_baseband<P: RadioPlacement>(parts: &mut RadioPhyParts<P
     bb::initialize_baseband_prefix(&mut parts.phy_baseband_config_oracle);
     frequency::initialize_nrx_baseband(&mut parts.phy_frequency_channel_oracle);
     bb::initialize_baseband_middle(&mut parts.phy_baseband_config_oracle);
-    modem::set_wifi_baseband_agc_update_mode(
-        &mut parts.modem_syscon_radio,
-        crate::radio::modem::WifiBasebandAgcUpdate::Initialization,
-    );
+    parts
+        .modem_syscon_radio
+        .set_agc_update(AgcUpdate::Initialization);
     bb::initialize_baseband_tail(&mut parts.phy_baseband_config_oracle);
 }
 // SOURCE: complete rev0 ROM phy_bb_bss_cbw40.
@@ -52,15 +50,12 @@ pub(crate) fn configure_bss_cbw<P: RadioPlacement>(
     use crate::radio::phy::frequency::PhyChannelWidth;
     use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital;
     frequency::configure_bss_cbw_prefix(&mut parts.phy_frequency_channel_oracle, width);
-    modem::set_wifi_baseband_40mhz_state(
-        &mut parts.modem_syscon_radio,
-        match width {
-            PhyChannelWidth::Mhz20 => BssCbw40Digital::Disabled,
-            PhyChannelWidth::Mhz40SecondaryAbove | PhyChannelWidth::Mhz40SecondaryBelow => {
-                BssCbw40Digital::Enabled
-            }
-        },
-    );
+    parts.modem_syscon_radio.set_40mhz(match width {
+        PhyChannelWidth::Mhz20 => BssCbw40Digital::Disabled,
+        PhyChannelWidth::Mhz40SecondaryAbove | PhyChannelWidth::Mhz40SecondaryBelow => {
+            BssCbw40Digital::Enabled
+        }
+    });
     frequency::configure_bss_cbw_suffix(&mut parts.phy_frequency_channel_oracle, width);
 }
 // SOURCE: ROM_REV0_PHY_POWER_DETECTOR.

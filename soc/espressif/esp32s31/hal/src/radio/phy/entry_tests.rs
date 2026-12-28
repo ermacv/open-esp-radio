@@ -85,11 +85,7 @@ fn the_wifi_enable_entries_write_the_wifi_enable_each_way() {
                 }
             },
             |hardware| {
-                phy_blocks_mut(hardware)
-                    .modem_syscon_radio
-                    .modify_wifi_bb_cfg(|w| {
-                        w.set_wifi_enable(value);
-                    });
+                phy_blocks_mut(hardware).modem_syscon_radio.set_wifi(value);
             },
         );
     }
@@ -114,14 +110,10 @@ fn the_take_down_entry_switches_the_parts_off() {
         |hardware| super::own_fields::switch_off(hardware),
         |hardware| {
             let blocks = phy_blocks_mut(hardware);
-            blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                w.set_wifi_enable(WifiEnable::Disabled);
-            });
-            blocks.modem_syscon_radio.modify_wifi_bb_cfg(|w| {
-                w.set_bit_28_opaque(
-                    oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Disabled,
-                );
-            });
+            blocks.modem_syscon_radio.set_wifi(WifiEnable::Disabled);
+            blocks.modem_syscon_radio.set_mac_side(
+                oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::Bit28Opaque::Disabled,
+            );
             blocks.active_power.disable_frontend_baseband_i2c_power();
         },
     );
