@@ -174,6 +174,23 @@ impl Span {
         (mean, u16::try_from(most).unwrap_or(u16::MAX))
     }
 }
+/// Cycles: the radio's polls, its turns, the network's turns by the clock, the radio's part of those,
+/// the time since the last take; and the network's turns.
+pub(crate) static BUSY: [core::sync::atomic::AtomicU32; 6] =
+    [const { core::sync::atomic::AtomicU32::new(0) }; 6];
+pub(crate) fn cycles() -> u32 {
+    oer_portable_machine_riscv::cycle32().count()
+}
+pub(crate) fn busy(at: usize, since: u32) {
+    BUSY[at].fetch_add(
+        cycles().wrapping_sub(since),
+        core::sync::atomic::Ordering::SeqCst,
+    );
+}
+pub(crate) fn radio_busy() -> u32 {
+    use core::sync::atomic::Ordering::SeqCst;
+    BUSY[0].load(SeqCst).wrapping_add(BUSY[1].load(SeqCst))
+}
 /// Lent until written, written until taken, taken until settled, settled until lent.
 pub(crate) static SPANS: [Span; 4] = [const { Span::new() }; 4];
 

@@ -567,17 +567,22 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             pinned!(mut came = data::wait(self.engine, self.port, net, self.owed, timer));
             pinned!(mut asked = asked);
             poll_fn(|cx| {
+                let began = crate::ends::cycles();
                 if asked.as_mut().poll(cx).is_ready() {
                     return Poll::Ready(None);
                 }
-                came.as_mut().poll(cx).map(Some)
+                let came = came.as_mut().poll(cx).map(Some);
+                crate::ends::busy(0, began);
+                came
             })
             .await
         };
         match came {
             None => Passed::Command,
             Some(came) => {
+                let began = crate::ends::cycles();
                 self.turn(came, timer);
+                crate::ends::busy(1, began);
                 Passed::Turned
             }
         }
@@ -1037,6 +1042,15 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         beacons.heard = a.1;
         beacons.risen = b.1;
         beacons.untold = c.1;
+        let of = |at: usize| crate::ends::BUSY[at].swap(0, core::sync::atomic::Ordering::SeqCst);
+        let clock = crate::ends::cycles();
+        let since = crate::ends::BUSY[4].swap(clock, core::sync::atomic::Ordering::SeqCst);
+        let of = [of(0), of(1), of(2), of(3), clock.wrapping_sub(since), of(5)];
+        beacons.kbps = Some((of[0] / 320, of[1] / 320));
+        beacons.stamps = Some((
+            u64::from(of[2] / 320) << 32 | u64::from(of[3] / 320),
+            u64::from(of[4] / 320) << 32 | u64::from(of[5]),
+        ));
         Received {
             probe_responses,
             beacons,

@@ -363,6 +363,15 @@ impl Network {
     /// Read what came and answer what is lent, until neither port has anything: each wakes `cx` for what
     /// comes next.
     fn turn(&mut self, cx: &mut Context<'_>, now: Instant) {
+        let (began, busy) = (crate::ends::cycles(), crate::ends::radio_busy());
+        self.turned(cx, now);
+        crate::ends::busy(2, began);
+        let radio = crate::ends::radio_busy().wrapping_sub(busy);
+        crate::ends::BUSY[3].fetch_add(radio, core::sync::atomic::Ordering::SeqCst);
+        crate::ends::BUSY[5].fetch_add(1, core::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn turned(&mut self, cx: &mut Context<'_>, now: Instant) {
         let Self {
             sides,
             spare,
