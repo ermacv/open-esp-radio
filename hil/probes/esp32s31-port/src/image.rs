@@ -13,6 +13,7 @@ use oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::MacInterruptEve
 
 use oer_hil_agent::lanes::{LanePlace, Lanes, Logs};
 use oer_hil_agent::lent;
+use oer_hil_services_profile::sampler as profile;
 use oer_hil_services_wifi_port::{self as service, Request};
 use oer_portable_memory_hand_over::{
     AffineSpscQueue, AtomicWaker, Latch, WakingSpscQueue, WakingSpscReceiver, exchange::Exchange,
@@ -21,6 +22,7 @@ use oer_portable_memory_placement::{Next, Occupied, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_protocols_host_link_line::text;
+use oer_soc_espressif_esp32s31_composition::sampler::{self, Harts, SamplerPart};
 use oer_soc_espressif_esp32s31_composition::{
     Esp32s31,
     addresses::Addresses,
@@ -57,16 +59,27 @@ use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_executor: 2; radio: 4; }
+    contexts { app: 1; radio_executor: 2; radio: 4; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     radio: RadioTask = TaskPart => RadioLevel, line 17, context radio_executor, hart 0, Task;
     radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio, hart 0, Hardware;
     // Four words, no state: the handler's ends of its two hand-overs and two pends of the port's
     // task, which serves the ring itself.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
+    sample: SampleToken = SamplePart => SamplerPart::enter, line 43, context profile, hart 0, Hardware;
     console_usb: ConsoleUsb = ConsoleInterrupt => crate::console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }
+
+/// The samples that wait for the host.
+const SAMPLES: usize = 341;
+type OfSampler = Next<OfLane>;
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    static SAMPLER: Place<OfSampler, Memory43> = Place::new(Memory43::new()), in critical_data "sampler";
+    static SAMPLED: sampler::Signal = sampler::signal::<SAMPLES, SampleToken, WakeToken>(), in critical_data "sampler_signal";
+}
+type Memory43 = sampler::Memory<SAMPLES>;
+type SamplePart = SamplerPart<SAMPLES>;
 
 /// The radio level's line.
 type RadioLinePend = LinePend<'static, 17>;
@@ -122,6 +135,16 @@ impl MacEvents for Counted<'_> {
             MacInterruptSeen::TxTimeout,
             MacInterruptSeen::TxQueueCollision,
         ];
+        // A measure: the entries by what they saw of the receive side: the first without RxSuccess.
+        let entry = usize::from(seen.contains(MacInterruptSeen::RxSuccess));
+        if seen.contains(MacInterruptSeen::Auxiliary) || entry == 1 {
+            if let Some(of) = oer_protocols_ieee80211_core_datapath::engine::WAKES
+                .last()
+                .and_then(|of| of.get(entry))
+            {
+                of.fetch_add(1, Ordering::Relaxed);
+            }
+        }
         if ends.into_iter().any(|end| seen.contains(end)) {
             // ORDERING: as at `ends`.
             ENDS.fetch_add(1, Ordering::Relaxed);
@@ -275,6 +298,12 @@ async fn end(
     }
 }
 
+/// The image's requests.
+type Requests = oer_protocols_host_link_device::service::Either<profile::Request, Request>;
+/// What commands of the profile: nothing.
+struct NoCommand;
+impl profile::Commander for NoCommand {}
+
 /// What is answered beside the port: how the program found the radio.
 struct Observing {
     started: service::Started,
@@ -288,7 +317,7 @@ impl service::Observer for Observing {
 
 oer_protocols_hil_agent::image_keys! {
     /// The probe: the base module and the port's requests.
-    KEYS = [Request]
+    KEYS = [profile::Request, Request]
 }
 const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
     keys: KEYS,
@@ -333,7 +362,7 @@ type OfLane = Next<OfEnds>;
 /// The lane of the radio's task. The host asks for its lines, or it is off.
 static LANE: Place<OfLane, LanePlace<LINES>> = Place::new(LanePlace::new(Logs::WhenAsked));
 /// The port's own places, from here on ([`run::Memory::take`]).
-pub(crate) type OfPort = Next<OfLane>;
+pub(crate) type OfPort = Next<OfSampler>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -348,6 +377,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let Interrupts {
         alarm,
         console_usb,
+        sample,
         wake,
         radio: radio_token,
         radio_alarm: radio_alarm_token,
@@ -396,6 +426,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (release, rights) = rights.next();
     let (endings, rights) = rights.next();
     let (lane, rights) = rights.next();
+    let (sampler_at, rights) = rights.next();
 
     // The radio's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
@@ -468,6 +499,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (_clocks, shares) = chip.clocks.running();
     let mut console = crate::console::device(&hart, chip.console, console_usb, shares.console);
     let on_hart = hart.on_hart();
+    let (sampler, ticks) = SAMPLER
+        .take(sampler_at)
+        .split(chip.timg1_alarm, Harts::Own, &SAMPLED);
+    let mut ticks = hart.router().bind(sample, ticks);
+    let sampler = sampler.on(&mut ticks, &on_hart);
+    let mut observing = (
+        oer_hil_agent::profile::served(sampler),
+        Observing { started },
+    );
     let app = own.timer();
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
@@ -501,12 +541,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         }
     );
     let (ends, asked) = ENDINGS.take(endings).split();
-    let mut owner = Owner {
-        radio: lent::Line::new(asks, lent::Blank::new(REPLY.take(reply))),
-        network: lent::Line::new(orders, lent::Blank::new(SAID.take(said_at))),
-        answer: ANSWER.take(answer),
-        ends,
-    };
+    let mut commanding = (
+        NoCommand,
+        Owner {
+            radio: lent::Line::new(asks, lent::Blank::new(REPLY.take(reply))),
+            network: lent::Line::new(orders, lent::Blank::new(SAID.take(said_at))),
+            answer: ANSWER.take(answer),
+            ends,
+        },
+    );
     let network_timer = own.timer();
     pinned!(behind = async { network::serve(network, ordered, &network_timer).await });
     let ends_timer = own.timer();
@@ -515,15 +558,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, &console_timer).await;
-            oer_hil_agent::serve::<Request, _, _>(
+            oer_hil_agent::serve::<Requests, _, _>(
                 console.stream(),
                 boot,
                 &last,
                 IMAGE,
                 oer_hil_agent::Mount {
                     writer: WRITER.take(writer),
-                    observer: &mut Observing { started },
-                    commander: &mut owner,
+                    observer: &mut observing,
+                    commander: &mut commanding,
                     lanes: &mut lanes,
                 },
             )

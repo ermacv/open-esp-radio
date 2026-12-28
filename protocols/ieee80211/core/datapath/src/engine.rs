@@ -1856,7 +1856,7 @@ where
                 }
             };
             // A poll that finds nothing is known once the network has answered.
-            part(31, || self.end_polls(turn.port));
+            part(99, || self.end_polls(turn.port));
             // Behind the grants: what the data left the port is the engine's own.
             part(7, || self.parts.write_own(turn.port, turn.now));
             let did = if again == Again::ByAFrame

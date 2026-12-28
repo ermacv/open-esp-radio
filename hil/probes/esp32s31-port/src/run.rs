@@ -600,11 +600,30 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             | usize::from(self.owed == oer_protocols_ieee80211_core_datapath::engine::Rest::Round)
                 << 4;
         let before = DID.load(Relaxed);
+        let began = (
+            oer_portable_machine_riscv::instret32(),
+            oer_portable_machine_riscv::cycle32().count(),
+        );
         self.owed = part(22, || data::turn(self.engine, self.owed, came, &mut turn));
         if let Some([ran, idle]) = WAKES.get(woke) {
             ran.fetch_add(1, Relaxed);
             if DID.load(Relaxed) == before {
                 idle.fetch_add(1, Relaxed);
+                if let Some([cycles, count, ran]) =
+                    oer_protocols_ieee80211_core_datapath::engine::STEPS.last()
+                {
+                    cycles.fetch_add(
+                        oer_portable_machine_riscv::cycle32()
+                            .count()
+                            .wrapping_sub(began.1),
+                        Relaxed,
+                    );
+                    count.fetch_add(
+                        oer_portable_machine_riscv::instret32().wrapping_sub(began.0),
+                        Relaxed,
+                    );
+                    ran.fetch_add(1, Relaxed);
+                }
             }
         }
         self.lines.pass(ends());

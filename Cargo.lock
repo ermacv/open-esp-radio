@@ -2127,6 +2127,7 @@ dependencies = [
  "heapless",
  "oer-build-chip-render",
  "oer-hil-agent",
+ "oer-hil-services-profile",
  "oer-hil-services-wifi-port",
  "oer-ip-espressif-tsens-driver",
  "oer-ip-espressif-wifi-mac-block",

@@ -22,6 +22,7 @@ gate = []
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 heapless = "0.9.3"
 oer-hil-agent = { path = "../../agent" }
+oer-hil-services-profile = { path = "../../services/profile" }
 oer-hil-services-wifi-port = { path = "../../services/wifi-port" }
 oer-protocols-bridges-ieee80211-ethernet = { path = "../../../protocols/bridges/ieee80211-ethernet" }
 oer-protocols-network-contracts-ethernet = { path = "../../../protocols/network/contracts/ethernet" }
@@ -73,6 +74,7 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run port`'s.
 console = "hil"
+instrumentation = ["profile"]
 
 [package.metadata.open-radio.panic-budget]
 # Reachable panic sites by layer (the image check's `*-panics.txt`): each a
