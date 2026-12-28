@@ -580,6 +580,10 @@ pub struct Gather {
     pub micros: u16,
     /// A unit of no aggregate ends the wait.
     pub lone: bool,
+    /// A landing that ends no wait is answered in the wait.
+    pub cheap: bool,
+    /// Instead of the wait: the cause of a landing is closed for `micros` behind a round with units.
+    pub pause: bool,
 }
 
 /// The counts of a [`Gather`].
@@ -601,7 +605,11 @@ pub struct Gathers {
     pub instructions: u32,
     pub polls: u32,
     /// The ring's service, the staging and the look at the facts: 64 instructions, 64 cycles, times.
-    pub steps: [[u32; 3]; 3],
+    pub steps: [[u32; 3]; 4],
+    /// The entries of the MAC's handler and of the level's timer.
+    pub interrupts: [u32; 2],
+    /// The units without a place in the ring.
+    pub full: u16,
 }
 
 /// The answer.

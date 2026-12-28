@@ -832,6 +832,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             units: asked.units.into(),
             age: Duration::from_micros(asked.micros.into()),
             lone: if asked.lone { Lone::Ends } else { Lone::Waits },
+            cheap: asked.cheap,
+            pause: asked
+                .pause
+                .then(|| Duration::from_micros(asked.micros.into())),
         });
         let counts = self.port.gather().go_by(rule);
         let [cycles, instructions, polls] =
@@ -853,6 +857,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             steps: counts
                 .steps
                 .map(|[ran, cycles, often]| [ran / 64, cycles / 64, often]),
+            interrupts: crate::image::ENTRIES
+                .each_ref()
+                .map(|of| of.swap(0, Relaxed)),
+            full: self.port.ring_full().unwrap_or(u16::MAX),
         })
     }
 

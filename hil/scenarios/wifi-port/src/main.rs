@@ -1068,15 +1068,17 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
             .call(SetRate { rate: Rate::HtMcs7 }, STEP)?;
         check(set == RateSet::Set, format!("gathers: {role}: {set:?}"))?;
     }
-    let mut rows = vec![(0_u8, 0_u16, false)];
-    for lone in [true, false] {
-        for units in [4, 8, 16] {
-            for micros in [500, 1_000] {
-                rows.push((units, micros, lone));
-            }
-        }
-    }
-    rows.push((0, 0, false));
+    // Units, microseconds, whether a landing is answered in the wait, whether the cause is closed.
+    let rows = [
+        (0_u8, 0_u16, false, false),
+        (4, 1_000, false, false),
+        (4, 1_000, true, false),
+        (1, 200, false, true),
+        (1, 300, false, true),
+        (1, 500, false, true),
+        (4, 1_000, true, false),
+        (0, 0, false, false),
+    ];
     for (name, rate, full, frames) in [
         ("ht40", Rate::HtMcs7Wide, true, 20_000),
         ("ht20", Rate::HtMcs7, true, 12_000),
@@ -1085,13 +1087,16 @@ fn gathers(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
         check(set == RateSet::Set, format!("gathers: {station}: {set:?}"))?;
         channel_is_clear(cx, name)?;
-        for (at, &(units, micros, lone)) in rows.iter().enumerate() {
-            let row = format!("{name}/{at}-{units}-{micros}-{lone}");
+        for (at, &(units, micros, cheap, pause)) in rows.iter().enumerate() {
+            let lone = true;
+            let row = format!("{name}/{at}-{units}-{micros}-{cheap}-{pause}");
             take(cx, AP)?;
             let gather = Gather {
                 units,
                 micros,
                 lone,
+                cheap,
+                pause,
             };
             let begun = cx.device(AP)?.call(gather, STEP)?;
             check(

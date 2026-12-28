@@ -1,6 +1,7 @@
 //! A measure: when a round takes the units that are down. It asks for no fact of the chip and does not
 //! say who serves the ring: it is told of units as they come down, by whoever sends them.
 
+use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_portable_time_values::{Duration, Instant};
 
 /// What a unit that is of no aggregate does to a wait.
@@ -21,6 +22,31 @@ pub struct Rule {
     pub age: Duration,
     /// And so may one of no aggregate.
     pub lone: Lone,
+    /// A landing that ends no wait is answered in the wait itself.
+    pub cheap: bool,
+    /// Instead of all that: a round that took units closes the cause of a landing for so long.
+    pub pause: Option<Duration>,
+}
+
+/// The cause of a landing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cause {
+    Open,
+    /// Closed by a round: the pause begins at the next look.
+    Fresh,
+    /// Closed until then.
+    Until(Instant),
+}
+
+/// What a look does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Looks {
+    /// By what the handler said.
+    AsSaid,
+    /// It goes over the ring, whatever was said.
+    Anyway,
+    /// It leaves the ring alone.
+    Not,
 }
 
 /// What ended the waits, and what was seen.
@@ -41,7 +67,7 @@ pub struct Counts {
     pub longest: u32,
     /// The ring's service, the staging and the look at the facts, the first of all in it: the
     /// instructions and the cycles, in 64s, and how often.
-    pub steps: [[u32; 3]; 3],
+    pub steps: [[u32; 3]; 4],
 }
 
 /// When a step began.
@@ -95,6 +121,10 @@ pub struct Gather {
     last: Option<Instant>,
     /// The answer was to wait: until then.
     until: Option<Instant>,
+    /// The cause of a landing.
+    pub cause: Cause,
+    /// What the handler said and no look answered.
+    pub kept: MacInterruptSeenSet,
     /// When the round opened.
     pub at: Option<Instant>,
     pub counts: Counts,
@@ -107,6 +137,8 @@ impl Gather {
             waiting: None,
             last: None,
             until: None,
+            cause: Cause::Open,
+            kept: MacInterruptSeenSet::EMPTY,
             at: None,
             counts: Counts {
                 rounds: 0,
@@ -119,7 +151,7 @@ impl Gather {
                 offered: 0,
                 waited: 0,
                 longest: 0,
-                steps: [[0; 3]; 3],
+                steps: [[0; 3]; 4],
             },
         }
     }
@@ -130,9 +162,58 @@ impl Gather {
         core::mem::take(&mut self.counts)
     }
 
+    /// Whether a landing is answered in the wait.
+    pub fn cheap(&self) -> bool {
+        self.rule.is_some_and(|rule| rule.cheap)
+    }
+
+    /// What a look does at `now`, beside other work.
+    pub fn looks(&mut self, now: Instant, beside: bool) -> Looks {
+        let pause = self.rule.and_then(|rule| rule.pause);
+        if self.cause == Cause::Fresh {
+            self.cause = Cause::Until(now.saturating_add(pause.unwrap_or(Duration::ZERO)));
+        }
+        match self.cause {
+            Cause::Open | Cause::Fresh => Looks::AsSaid,
+            Cause::Until(until) if until <= now || beside => Looks::Anyway,
+            Cause::Until(_) => Looks::Not,
+        }
+    }
+
+    /// Whether the cause opens: a pause is over and nothing lies in the ring.
+    pub fn opens(&mut self, now: Instant, works: bool) -> bool {
+        let over = matches!(self.cause, Cause::Until(until) if until <= now) && !works;
+        if over {
+            self.cause = Cause::Open;
+        }
+        over
+    }
+
+    /// A round that took units or none is over: whether the cause is to be closed or opened.
+    pub fn closes(&mut self, units: usize) -> Option<bool> {
+        let pauses = self.rule.is_some_and(|rule| rule.pause.is_some());
+        match (pauses && units > 0, self.cause) {
+            (true, Cause::Open) => {
+                self.cause = Cause::Fresh;
+                Some(true)
+            }
+            (true, _) => {
+                self.cause = Cause::Fresh;
+                None
+            }
+            (false, Cause::Open) => None,
+            (false, _) if pauses => None,
+            (false, _) => {
+                self.cause = Cause::Open;
+                Some(false)
+            }
+        }
+    }
+
     /// Whether a unit is asked what it is of.
     pub fn asks(&self) -> bool {
-        self.rule.is_some_and(|rule| rule.lone == Lone::Ends)
+        self.rule
+            .is_some_and(|rule| rule.lone == Lone::Ends && rule.pause.is_none())
     }
 
     /// A unit came down, of an aggregate or not.
@@ -165,6 +246,9 @@ impl Gather {
         let (Some(rule), Some(waiting)) = (self.rule, &self.waiting) else {
             return true;
         };
+        if rule.pause.is_some() {
+            return true;
+        }
         let until = waiting.since.saturating_add(rule.age);
         let why = waiting
             .now
@@ -181,7 +265,10 @@ impl Gather {
 
     /// When a round is due without another word.
     pub const fn until(&self) -> Option<Instant> {
-        self.until
+        match self.cause {
+            Cause::Until(until) => Some(until),
+            Cause::Open | Cause::Fresh => self.until,
+        }
     }
 
     /// A round takes `units`.

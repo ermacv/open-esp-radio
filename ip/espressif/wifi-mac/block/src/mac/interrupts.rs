@@ -80,6 +80,18 @@ impl<P: Placement> Mac<P> {
         self.words.order(Fence::All);
     }
 
+    /// A measure: the cause of a receive alone, closed or open, the others as they are.
+    pub fn close_receive_cause(&mut self, closed: bool) {
+        self.words.modify_enable(|w| {
+            w.set_rx_success(if closed {
+                RxSuccess::Disabled
+            } else {
+                RxSuccess::Enabled
+            });
+        });
+        self.words.order(Fence::All);
+    }
+
     /// Close both banks and clear what stands in them: both enables zero, then one sample of the
     /// first bank's RAW, which no enable hides anything of, stored into its clear word, and the
     /// second bank's one cause cleared by a store of its bit alone. What rises behind the sample

@@ -139,13 +139,8 @@ where
     if owed == Rest::Round || !came.is_empty() {
         return came;
     }
-    let deadline = wake_at(engine.deadline(), port.deadline());
-    pinned!(mut time = async {
-        match deadline {
-            Some(at) => timer.wait_until(at).await,
-            None => pending().await,
-        }
-    });
+    let mut deadline = wake_at(engine.deadline(), port.deadline());
+    pinned!(mut time = until(timer, deadline));
     let mut woken = false;
     // The first `Ready` of `time` ends the wait: it is not polled after its end.
     poll_fn(|cx| {
@@ -154,9 +149,32 @@ where
             woken = true;
             return Poll::Pending;
         }
-        Poll::Ready(Came::poll(port, network, cx, timer.now()))
+        let now = timer.now();
+        if deadline.is_none_or(|at| now < at) && port.rests(now) {
+            let network = network.poll_ready(cx);
+            if !network.sends.is_raised() && !network.receives.is_raised() {
+                let due = wake_at(engine.deadline(), port.deadline());
+                if due == deadline {
+                    return Poll::Pending;
+                }
+                deadline = due;
+                time.set(until(timer, deadline));
+                if time.as_mut().poll(cx).is_pending() {
+                    return Poll::Pending;
+                }
+            }
+        }
+        Poll::Ready(Came::poll(port, network, cx, now))
     })
     .await
+}
+
+/// Until `at`, or for good.
+async fn until(timer: &impl Timer, at: Option<Instant>) {
+    match at {
+        Some(at) => timer.wait_until(at).await,
+        None => pending().await,
+    }
 }
 
 /// The sooner of the engine's deadline and the port's.

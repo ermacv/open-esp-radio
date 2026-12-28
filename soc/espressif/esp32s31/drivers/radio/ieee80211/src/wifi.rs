@@ -72,7 +72,8 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 
 pub mod radio;
 
-use crate::gather::{Gather, begins};
+use crate::gather::{Cause, Gather, Looks, begins};
+use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_protocols_ieee80211_contracts_lower_mac::{Aggregation, RxEvidence};
 use oer_soc_espressif_family_radio_ieee80211_receive_keeper::Down as Unit;
 use radio::{AtRest, LastRun, Radio, RestParts, Runs};
@@ -287,13 +288,11 @@ impl<
                     let header = self
                         .arena
                         .floor(buffer)
-                        .copy::<{ crate::received::HEADER }>();
-                    header.first_chunk().is_some_and(|prefix| {
-                        matches!(
-                            crate::received::aggregation(prefix),
-                            RxEvidence::HardwareObserved(Aggregation::Ampdu)
-                        )
-                    })
+                        .copy::<{ oer_soc_espressif_esp32s31_hal::layouts::WifiRxControlPrefix::SIZE }>();
+                    matches!(
+                        crate::received::aggregation(&header),
+                        RxEvidence::HardwareObserved(Aggregation::Ampdu)
+                    )
                 }
                 Unit::Rebound { .. } | Unit::Joined { .. } => true,
             };
@@ -374,6 +373,9 @@ pub trait ReceiveSide {
         now: Instant,
         beside: bool,
     ) -> Signal;
+    /// Whether what lies down may wait on, a landing taken by the ring's service alone; `None`: nobody
+    /// knows without a whole look.
+    fn waits_on(&mut self, served: &mut Self::Serving, now: Instant) -> Option<bool>;
     /// The measure.
     fn gather(&mut self) -> &mut Gather;
     /// When it goes without another word.
@@ -515,6 +517,17 @@ impl<
             true => Signal::Raised,
             false => nobody_down,
         }
+    }
+
+    #[oer_portable_memory_hot::uncached]
+    fn waits_on(&mut self, served: &mut V::Serving, now: Instant) -> Option<bool> {
+        if !self.staging.has_room().is_raised() {
+            return None;
+        }
+        self.receive.look(served);
+        self.gathers(now);
+        let units = self.receive.ends.gathered.len();
+        Some(!self.gather.goes(now, units, false))
     }
 
     fn gather(&mut self) -> &mut Gather {
@@ -737,6 +750,19 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// time between them. `None`: no radio runs, whose MAC counts nothing.
     pub fn channel_busy(&mut self) -> Option<Reading<ChannelBusy>> {
         Some(self.parts.radio.runs()?.mac.open().mac().channel_busy())
+    }
+
+    /// The units that found no place in the ring, counted by the MAC.
+    pub fn ring_full(&mut self) -> Option<u16> {
+        Some(
+            self.parts
+                .radio
+                .runs()?
+                .mac
+                .open()
+                .mac()
+                .receive_buffer_full_count(),
+        )
     }
 
     /// The measure.
@@ -995,7 +1021,17 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         };
         let served = &mut runs.served;
         let hart = &self.parts.hart;
+        let before = self.parts.rx.gather().counts.units;
         let emptied = self.parts.rx.service(served, &heard, hart, staged);
+        let took = self.parts.rx.gather().counts.units.wrapping_sub(before);
+        let closes = self
+            .parts
+            .rx
+            .gather()
+            .closes(usize::try_from(took).unwrap_or(usize::MAX));
+        if let Some(closed) = closes {
+            runs.mac.open().mac_mut().close_receive_cause(closed);
+        }
         if let (Emptied::Yes, Some(began)) = (emptied, began) {
             self.parts.writes.round_emptied(began);
         }
@@ -1272,19 +1308,30 @@ where
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
-        let seen = self.parts.seen.take();
+        let kept = core::mem::replace(&mut self.parts.rx.gather().kept, MacInterruptSeenSet::EMPTY);
+        let seen = self.parts.seen.take().union(kept);
+        let looks = self.parts.rx.gather().looks(now, tx.is_raised());
         let (rx, ring) = match self.parts.radio.runs() {
-            Some(Runs { served, .. }) => {
-                if seen.contains(MacInterruptSeen::RxSuccess) {
+            Some(Runs { served, mac, .. }) => {
+                if seen.contains(MacInterruptSeen::RxSuccess) || looks == Looks::Anyway {
                     self.parts.rx.came(served);
                 }
-                (
-                    self.parts.rx.has_work(Some(served), now, tx.is_raised()),
-                    self.parts.rx.needs_stop(served),
-                )
+                let works = match looks {
+                    Looks::Not => Signal::Quiet,
+                    Looks::AsSaid | Looks::Anyway => {
+                        self.parts.rx.has_work(Some(served), now, tx.is_raised())
+                    }
+                };
+                if self.parts.rx.gather().opens(now, works.is_raised()) {
+                    mac.open().mac_mut().close_receive_cause(false);
+                }
+                (works, self.parts.rx.needs_stop(served))
             }
             // A start owes a walk, whatever was said before it.
-            None => (self.parts.rx.has_work(None, now, true), Signal::Quiet),
+            None => {
+                self.parts.rx.gather().cause = Cause::Open;
+                (self.parts.rx.has_work(None, now, true), Signal::Quiet)
+            }
         };
         let (needs_stop, is) = self.parts.needs.look(ring, seen, &mut self.parts.session);
         if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {
@@ -1292,6 +1339,33 @@ where
         }
         self.parts.rx.gather().counts.ends(2, began);
         Facts { tx, rx, needs_stop }
+    }
+
+    // In the wait of the level's task: a landing alone, which ends no wait.
+    #[oer_portable_memory_hot::uncached]
+    fn rests(&mut self, now: Instant) -> bool {
+        const LANDING: MacInterruptSeenSet = MacInterruptSeen::RxSuccess
+            .set()
+            .union(MacInterruptSeen::Auxiliary.set());
+        if !self.parts.rx.gather().cheap() {
+            return false;
+        }
+        let began = begins();
+        let seen = self.parts.seen.take();
+        let landed = seen.contains(MacInterruptSeen::RxSuccess) && seen.without(LANDING).is_empty();
+        let rests = match self.parts.radio.runs() {
+            Some(Runs { served, .. }) if landed => {
+                self.parts.rx.came(served);
+                self.parts.rx.waits_on(served, now)
+            }
+            _ => None,
+        };
+        let gather = self.parts.rx.gather();
+        if rests.is_none() {
+            gather.kept = gather.kept.union(seen);
+        }
+        gather.counts.ends(3, began);
+        rests == Some(true)
     }
 
     /// The next look at the ready edge of a MAC that starts, which the start's own poll moves, or the

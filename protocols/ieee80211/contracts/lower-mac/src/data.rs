@@ -560,6 +560,12 @@ pub trait PortWake<'id>: PortBase<'id> {
     /// instant, or none; of a start under way the start's own poll does. No poll of the facts moves
     /// it nearer: its caller sleeps to the one it read.
     fn deadline(&self) -> Option<Instant>;
+
+    /// A measure: whether what woke was a landing alone, which is taken and ends no wait.
+    fn rests(&mut self, now: Instant) -> bool {
+        let _ = now;
+        false
+    }
 }
 
 /// The data engine's port: the gate, receive, the link's and the

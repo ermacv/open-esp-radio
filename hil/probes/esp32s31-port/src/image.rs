@@ -85,6 +85,8 @@ pub(crate) type WifiPart =
 
 /// The timer's handler: its alarm acknowledged, the radio's task pended.
 pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarm>) -> Leaves {
+    let [_, timer] = &ENTRIES;
+    timer.fetch_add(1, Ordering::Relaxed);
     if alarm.part.acknowledge().came() {
         alarm.pend.from_handler(&here);
     }
@@ -94,6 +96,8 @@ pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarm>
 oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The samples of the MAC's handler that held a chain's end.
     static ENDS: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_ends";
+    /// A measure: the entries of the MAC's handler and of the timer's.
+    pub(crate) static ENTRIES: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)], in critical_data "port_probe_entries";
 }
 
 /// The chains' ends that the handler has seen.
@@ -153,6 +157,8 @@ impl MacEvents for Counted<'_> {
 
 /// The MAC bank's handler: the port's, over the counted events.
 pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiIrq>) -> Leaves {
+    let [mac, _] = &ENTRIES;
+    mac.fetch_add(1, Ordering::Relaxed);
     driver::wifi_interrupt(&mut Counted(&mut part.part), &mut part.pend, here)
 }
 
