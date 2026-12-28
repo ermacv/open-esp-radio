@@ -38,8 +38,8 @@ const CASES: [Case; 5] = [
         run: again,
     },
     Case {
-        name: "an-hour",
-        run: an_hour,
+        name: "five-minutes",
+        run: five_minutes,
     },
 ];
 
@@ -50,10 +50,12 @@ const GIVES_UP: Duration = Duration::from_secs(60);
 const DOWN: Duration = Duration::from_secs(5);
 /// The octets that go over TCP and come back.
 const STREAM: usize = 64 * 1024;
-/// The hour, a series of a hundred pings at a time.
-const SERIES: usize = 36;
-/// Of the echoes of the hour, those that may be missing.
-const MISSING: usize = 36;
+/// How often the router renews its group key, in seconds, by its profile for a station.
+const REKEYS: u64 = 30;
+/// The echoes of the five minutes, ten a second.
+const ECHOES: u32 = 3_000;
+/// Of those, how many may be missing.
+const MISSING: usize = 30;
 
 fn main() -> Main {
     let scenario =
@@ -207,33 +209,38 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     leaves(cx)
 }
 
-/// An hour of standing linked, a ping a second.
-fn an_hour(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (_network, _) = in_a_network(cx)?;
+/// Five minutes of a link whose group key the router renews twice a minute: ten echoes a second.
+///
+/// An access point ends the link of a station that does not answer a group key handshake
+/// (IEEE Std 802.11-2024, 12.7.7.4), so a link that stands has answered each.
+fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = in_a_network(cx)?;
+    let rekeys = network.renews_its_group_key(cx)?;
+    check(
+        rekeys == Some(REKEYS),
+        format!("the router renews its group key every {rekeys:?} s, not {REKEYS}"),
+    )?;
     let address = leases(cx, LINK)?;
     let before = stands(cx)?;
-    let mut answered = Vec::new();
-    for series in 0..SERIES {
-        let some = traffic::series(cx, &format!("hour-{series}"), address)?;
-        answered.push(some.len());
-        let now = stands(cx)?;
-        check(
-            now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
-            format!("the link fell in series {series}: {now:?}"),
-        )?;
-    }
+    let missing = traffic::steady(address, ECHOES)?;
+    let now = stands(cx)?;
     let lost = refused(cx)?;
-    let missing = (100 * SERIES).saturating_sub(answered.iter().sum());
     cx.measure(
-        "hour",
+        "five-minutes",
         json!({
-            "answered": answered,
             "missing": missing,
             "lost_for_want_of_room": lost.for_want_of_room(),
             "refused": format!("{lost:?}"),
         }),
     );
-    check(missing <= MISSING, format!("{missing} echoes are missing"))?;
+    check(
+        now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
+        format!("the link fell: {now:?}"),
+    )?;
+    check(
+        missing.len() <= MISSING,
+        format!("{} echoes are missing", missing.len()),
+    )?;
     // The radio is down once every buffer is home.
     ends(cx)
 }

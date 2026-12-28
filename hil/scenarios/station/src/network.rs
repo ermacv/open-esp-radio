@@ -72,6 +72,19 @@ impl Network {
         Ok(network)
     }
 
+    /// Every how many seconds the router renews its group key.
+    pub fn renews_its_group_key(&self, cx: &mut Cx<'_>) -> Result<Option<u64>, Failure> {
+        let given = cx
+            .operate(
+                "group-rekey",
+                Operation::Router {
+                    request: RouterOperation::GroupRekeySeconds,
+                },
+            )?
+            .finished(READY)?;
+        Ok(given.result.as_u64())
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

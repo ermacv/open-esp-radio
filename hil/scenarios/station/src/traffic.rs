@@ -1,5 +1,6 @@
 //! What goes over the link: the router's pings, and this host's datagrams and stream by the router.
 
+use std::collections::BTreeSet;
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::time::{Duration, Instant};
@@ -14,16 +15,6 @@ const STEP: Duration = Duration::from_secs(10);
 /// What a series of pings takes beside its second an echo.
 const BESIDE: Duration = Duration::from_secs(30);
 
-/// Ten pings of the router: the round trips of those that came back, in microseconds.
-pub fn pings(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
-    echoes(cx, name, address, EchoCount::Ten)
-}
-
-/// A hundred.
-pub fn series(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
-    echoes(cx, name, address, EchoCount::Hundred)
-}
-
 /// Whether the device answers at all.
 pub fn answers(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<(), Failure> {
     let answered = pings(cx, name, address)?;
@@ -34,12 +25,9 @@ pub fn answers(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<(), Fai
     )
 }
 
-fn echoes(
-    cx: &mut Cx<'_>,
-    name: &str,
-    address: Ipv4Addr,
-    count: EchoCount,
-) -> Result<Vec<u64>, Failure> {
+/// Ten pings of the router: the round trips of those that came back, in microseconds.
+pub fn pings(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
+    let count = EchoCount::Ten;
     let given = cx
         .operate(
             name,
@@ -62,6 +50,46 @@ fn echoes(
 
 fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
     move |error| Failure::Fail(format!("{what}: {error}"))
+}
+
+/// How often an echo of [`steady`] goes.
+const PERIOD: Duration = Duration::from_millis(100);
+
+/// `count` datagrams, ten a second, each with its number: the numbers of those that did not come back while
+/// the series went, or within a second of it.
+pub fn steady(address: Ipv4Addr, count: u32) -> Result<Vec<u32>, Failure> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    socket.connect((address, ECHO)).map_err(io("a socket"))?;
+    let mut missing: BTreeSet<u32> = (0..count).collect();
+    let mut next = Instant::now();
+    let mut hears = |until: Instant| -> Result<(), Failure> {
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            socket
+                .set_read_timeout(Some(left))
+                .map_err(io("a socket"))?;
+            let mut heard = [0; 1_500];
+            // One that does not come is counted, and no fault of the host's.
+            if let Ok(length) = socket.recv(&mut heard)
+                && let Some(Ok(number)) = heard.get(..length).map(<[u8; 4]>::try_from)
+            {
+                missing.remove(&u32::from_be_bytes(number));
+            }
+        }
+    };
+    for number in 0..count {
+        socket
+            .send(&number.to_be_bytes())
+            .map_err(io("a datagram"))?;
+        next = next.checked_add(PERIOD).unwrap_or(next);
+        hears(next)?;
+    }
+    let last = next.checked_add(Duration::from_secs(1)).unwrap_or(next);
+    hears(last)?;
+    Ok(missing.into_iter().collect())
 }
 
 /// Ten datagrams, one behind the other's echo or its time: how many came back whole.

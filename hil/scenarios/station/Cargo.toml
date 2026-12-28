@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "The HIL scenario of a Wi-Fi station: it joins the stand's router by WPA2 and by WPA3, leases an address, echoes, ends and starts again, and stands linked for an hour"
+description = "The HIL scenario of a Wi-Fi station: it joins the stand's router by WPA2 and by WPA3, leases an address, echoes, ends and starts again, and keeps its link while the group key is renewed"
 
 [dependencies]
 oer-hil-host-air = { path = "../../host/air" }
